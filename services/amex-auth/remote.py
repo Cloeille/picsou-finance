@@ -19,6 +19,7 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable
 
+import anyio
 import httpx
 from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
 from picsou_sidecar import KEY_HEADER
@@ -368,18 +369,21 @@ async def view(websocket: WebSocket, process_id: str) -> None:
         return
     offered = websocket.scope.get("subprotocols", [])
     await websocket.accept(subprotocol="binary" if "binary" in offered else None)
-    pumps = [
-        asyncio.create_task(_pump_to_vnc(websocket, writer)),
-        asyncio.create_task(_pump_from_vnc(websocket, reader)),
-    ]
+    # An anyio task group, not bare asyncio tasks: Starlette cancels the session
+    # through an anyio cancel scope, which must reach both pumps.
     try:
-        await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+        async with anyio.create_task_group() as pumps:
+
+            async def run(pump, *args) -> None:
+                await pump(*args)
+                pumps.cancel_scope.cancel()
+
+            pumps.start_soon(run, _pump_to_vnc, websocket, writer)
+            pumps.start_soon(run, _pump_from_vnc, websocket, reader)
     finally:
-        for pump in pumps:
-            pump.cancel()
-        await asyncio.gather(*pumps, return_exceptions=True)
         writer.close()
-        try:
-            await websocket.close()
-        except (RuntimeError, WebSocketDisconnect):
-            pass
+        with anyio.CancelScope(shield=True):
+            try:
+                await websocket.close()
+            except (RuntimeError, WebSocketDisconnect):
+                pass
