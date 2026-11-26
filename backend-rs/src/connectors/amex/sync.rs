@@ -29,6 +29,7 @@ use crate::ledger::model::AccountType;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{clean, limit};
 use crate::ledger::valuation::{self, SnapshotContext};
+use crate::native_sidecars::is_native_url;
 
 const BANK: SidecarBank = SidecarBank::Amex;
 const PROVIDER: &str = "American Express";
@@ -41,11 +42,39 @@ const VALIDATION_TIMEOUT: Duration = Duration::from_secs(40);
 const ACCOUNTS_TIMEOUT: Duration = Duration::from_secs(90);
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(4 * 90);
 const WEBVIEW_TIMEOUT: Duration = Duration::from_secs(30);
+/// The Desktop WebView closes after 5 minutes.
 const WEBVIEW_ATTEMPT_SECONDS: i64 = 360;
+/// The sidecar keeps a remote-browser attempt 10 minutes (the member may leave to read a code).
+const REMOTE_ATTEMPT_SECONDS: i64 = 660;
 const NO_SESSION: &str = "American Express did not return a session";
 
-pub fn webview_supported(state: &AppState) -> bool {
+/// Picsou Desktop: the interactive login runs in the app's own WebView, through the Tauri bridge.
+fn is_desktop(state: &AppState) -> bool {
     state.config.desktop.eq_ignore_ascii_case("true")
+}
+
+/// Server and Docker installs: the sidecar runs a real Firefox on a VNC display the browser views.
+fn remote_browser_available(state: &AppState) -> bool {
+    let base = state.connectors.base_url(BANK.service_name());
+    !base.is_empty() && !is_native_url(base)
+}
+
+pub fn webview_supported(state: &AppState) -> bool {
+    is_desktop(state) || remote_browser_available(state)
+}
+
+/// The sidecar path prefix of the interactive login: the Tauri bridge or the remote browser.
+fn webview_prefix(state: &AppState) -> &'static str {
+    if is_desktop(state) {
+        "/webview"
+    } else {
+        "/remote"
+    }
+}
+
+/// The sidecar keeps one Firefox profile per member, so the trusted-device cookie survives logins.
+fn profile_key(member_id: i64) -> String {
+    format!("member-{member_id}")
 }
 
 #[derive(Debug, Clone)]
@@ -137,11 +166,28 @@ fn webview_logins(state: &AppState) -> Arc<WebviewLogins> {
     state.connectors.jobs.local::<WebviewLogins>("amex-webview")
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebviewStartResponse {
     pub process_id: String,
     pub status: String,
+    /// True when the login runs in the sidecar's browser, which the client views over the
+    /// WebSocket; absent on Desktop.
+    pub remote_view: Option<bool>,
+}
+
+/// The size of the client's screen, for the sidecar's virtual display (the sidecar clamps it).
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+pub struct Viewport {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The optional body of the start request.
+#[derive(Debug, Default, Deserialize)]
+pub struct WebviewStartRequest {
+    pub viewport: Option<Viewport>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -179,7 +225,7 @@ fn require_webview(state: &AppState) -> AppResult<()> {
         Ok(())
     } else {
         Err(AppError::NotFound(
-            "American Express interactive WebView login is only available in Picsou Desktop"
+            "American Express interactive login is not available: no sidecar is configured"
                 .to_owned(),
         ))
     }
@@ -411,6 +457,7 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
     for process_id in cancelled_webviews {
         cancel_bridge_webview(state, &process_id).await;
     }
+    forget_remote_profile(state, member_id).await;
     Ok(removed)
 }
 
@@ -419,20 +466,78 @@ async fn cancel_bridge_webview(state: &AppState, process_id: &str) {
         return;
     }
     let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
-    let path = format!("/webview/cancel/{process_id}");
+    let path = format!("{}/cancel/{process_id}", webview_prefix(state));
     let _ = http
         .send::<Value>(http::Method::POST, &path, Some(&json!({})), WEBVIEW_TIMEOUT)
         .await;
 }
 
-pub async fn start_webview(state: &AppState, member_id: i64) -> AppResult<WebviewStartResponse> {
+/// Best effort: removes the member's Firefox profile (and its trusted-device cookie) from the
+/// sidecar once the connection is removed.
+async fn forget_remote_profile(state: &AppState, member_id: i64) {
+    if is_desktop(state) || !remote_browser_available(state) {
+        return;
+    }
+    let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
+    let body = json!({ "profileKey": profile_key(member_id) });
+    let _ = http
+        .send(
+            http::Method::POST,
+            "/remote/forget",
+            Some(&body),
+            WEBVIEW_TIMEOUT,
+        )
+        .await;
+}
+
+/// The checks before the browser is wired to the sidecar's display: the remote browser exists
+/// (not Desktop) and the attempt is the member's own and still open. Every refusal is a 404, so
+/// another member's id is indistinguishable from an unknown one.
+pub fn authorize_remote_view(state: &AppState, process_id: &str, member_id: i64) -> AppResult<()> {
+    if is_desktop(state) || !remote_browser_available(state) {
+        return Err(AppError::NotFound(
+            "American Express remote browser is not available".to_owned(),
+        ));
+    }
+    webview_logins(state)
+        .owned_attempt(process_id, member_id, state.clock.now())
+        .map(|_| ())
+        .map_err(|_| AppError::NotFound("American Express sign-in attempt not found".to_owned()))
+}
+
+/// The sidecar's WebSocket endpoint of the attempt's display, and the key it expects.
+pub fn remote_view_target(state: &AppState, process_id: &str) -> (String, Option<String>) {
+    let base = state.connectors.base_url(BANK.service_name());
+    let url = format!(
+        "{}/remote/view/{process_id}",
+        base.replacen("http", "ws", 1)
+    );
+    (url, state.connectors.api_key().map(str::to_owned))
+}
+
+pub async fn start_webview(
+    state: &AppState,
+    member_id: i64,
+    viewport: Option<Viewport>,
+) -> AppResult<WebviewStartResponse> {
     require_webview(state)?;
     let logins = webview_logins(state);
     let generation = logins.generation(member_id);
+    let desktop = is_desktop(state);
+    let body = if desktop {
+        json!({})
+    } else {
+        let mut body = json!({ "profileKey": profile_key(member_id) });
+        if let Some(viewport) = viewport {
+            body["viewport"] = json!(viewport);
+        }
+        body
+    };
+    let path = format!("{}/start", webview_prefix(state));
     let started: BridgeWebviewStart = client(state)
         .post(
-            "/webview/start",
-            &json!({}),
+            &path,
+            &body,
             WEBVIEW_TIMEOUT,
             "Could not start the American Express WebView login",
             None,
@@ -456,7 +561,12 @@ pub async fn start_webview(state: &AppState, member_id: i64) -> AppResult<Webvie
                     process_id.clone(),
                     PendingWebview {
                         member_id,
-                        deadline: now + chrono::Duration::seconds(WEBVIEW_ATTEMPT_SECONDS),
+                        deadline: now
+                            + chrono::Duration::seconds(if desktop {
+                                WEBVIEW_ATTEMPT_SECONDS
+                            } else {
+                                REMOTE_ATTEMPT_SECONDS
+                            }),
                         generation,
                     },
                 );
@@ -469,7 +579,11 @@ pub async fn start_webview(state: &AppState, member_id: i64) -> AppResult<Webvie
         cancel_bridge_webview(state, &process_id).await;
         return Err(err.into());
     }
-    Ok(WebviewStartResponse { process_id, status })
+    Ok(WebviewStartResponse {
+        process_id,
+        status,
+        remote_view: (!desktop).then_some(true),
+    })
 }
 
 pub async fn poll_webview_status(
@@ -482,7 +596,7 @@ pub async fn poll_webview_status(
     let current = logins.owned_attempt(process_id, member_id, state.clock.now())?;
     let c = client(state);
     let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
-    let path = format!("/webview/status/{process_id}");
+    let path = format!("{}/status/{process_id}", webview_prefix(state));
     let raw = http
         .send::<()>(http::Method::GET, &path, None, WEBVIEW_TIMEOUT)
         .await
