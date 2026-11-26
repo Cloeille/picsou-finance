@@ -131,7 +131,7 @@ services:
   # `--build` builds them before the sidecars (Compose v2.33+).
   sidecar-python:
     image: ghcr.io/cloeille/picsou-finance/sidecar-python:latest
-    profiles: ["bourso", "cic", "cmes", "degiro", "natixis", "sofidy", "all-connectors"]
+    profiles: ["amex", "bourso", "cic", "cmes", "degiro", "natixis", "sofidy", "all-connectors"]
     build:
       context: ../services/base
       target: python
@@ -147,7 +147,7 @@ services:
 
   sidecar-camoufox:
     image: ghcr.io/cloeille/picsou-finance/sidecar-camoufox:latest
-    profiles: ["amex", "bnp", "revolut", "all-connectors"]
+    profiles: ["bnp", "revolut", "all-connectors"]
     build:
       context: ../services/base
       target: camoufox
@@ -344,13 +344,17 @@ services:
       context: ../services/amex-auth
       dockerfile: Dockerfile
       args:
-        SIDECAR_BASE: sidecar-camoufox
+        SIDECAR_BASE: sidecar-python
       additional_contexts:
-        sidecar-camoufox: service:sidecar-camoufox
+        sidecar-python: service:sidecar-python
     restart: unless-stopped
+    # Reaps the Firefox processes the login leaves behind.
     init: true
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
+    volumes:
+      # Firefox profiles: they keep AMEX's trusted-device cookie between logins.
+      - amex-profiles:/data
 
   # Deprecated in favor of APP_NATIVE_SIDECARS=true (runs natively in-process in the app).
   degiro-auth:
@@ -439,6 +443,7 @@ volumes:
   picsou_data:
   ollama_models:
   revolut_profiles:
+  amex-profiles:
   caddy_data:
   caddy_config:
 

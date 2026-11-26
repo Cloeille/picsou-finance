@@ -1,6 +1,6 @@
 """Runs the browserless sidecars outside a container, as the desktop app will (#235).
 
-For each sidecar on the `python` base (sidecars.py): its unittest modules from its folder,
+For each sidecar on the `python` base that the desktop serves (sidecars.py): its unittest modules from its folder,
 then a start with uvicorn bound to 127.0.0.1 on a free port and one GET /health. The
 shared package comes from services/base on PYTHONPATH, where the image has it in its
 site-packages. CI runs it under uv (see ci.yml); locally, any Python of the base
@@ -20,7 +20,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sidecars import ROOT, inventory  # noqa: E402
+from sidecars import ROOT, desktop_served, inventory  # noqa: E402
 
 HEALTH_TIMEOUT_S = 30
 # Loopback only: ignore proxy variables and the Windows proxy settings.
@@ -80,7 +80,7 @@ def check(service):
 
 
 def main(names):
-    browserless = [sidecar["service"] for sidecar in inventory() if sidecar["base"] == "python"]
+    browserless = [sidecar["service"] for sidecar in inventory() if sidecar["base"] == "python" and desktop_served(sidecar)]
     unknown = set(names) - set(browserless)
     if unknown:
         sys.exit(f"not a browserless sidecar: {', '.join(sorted(unknown))}")
