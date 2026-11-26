@@ -18,6 +18,18 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 
+vi.mock('@novnc/novnc', () => ({
+  default: class {
+    scaleViewport = false
+    resizeSession = true
+    focusOnClick = true
+    sendKey = vi.fn()
+    _sendMouse = vi.fn()
+    disconnect = vi.fn()
+    addEventListener = vi.fn()
+  },
+}))
+
 const { AmexPanel } = await import('./AmexPanel')
 
 const DISCONNECTED = {
@@ -69,7 +81,7 @@ describe('AmexPanel', () => {
 
     fireEvent.click(connectBtn)
 
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amex/webview/start'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amex/webview/start', { viewport: { width: 1024, height: 658 } }))
     expect(await screen.findByText('sync.amex.webview.waiting')).toBeInTheDocument()
 
     fireEvent.click(screen.getByText('common.cancel'))
@@ -106,5 +118,31 @@ describe('AmexPanel', () => {
     )
     expect(await screen.findByText('sync.amex.sessionActive')).toBeInTheDocument()
     expect(apiPost.mock.calls.filter(([url]) => url === '/amex/auth/initiate')).toHaveLength(0)
+  })
+
+  it('shows the remote browser instead of the spinner when start answers remoteView', async () => {
+    apiGet.mockResolvedValue({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
+    apiPost.mockResolvedValue({
+      data: { processId: 'rv-1', status: 'WAITING_LOGIN', remoteView: true },
+    })
+    renderPanel()
+
+    fireEvent.click(await screen.findByText('sync.amex.webview.connect'))
+
+    expect(await screen.findByLabelText('sync.remoteView.screen')).toBeInTheDocument()
+    expect(screen.getByLabelText('sync.remoteView.input')).toBeInTheDocument()
+    expect(screen.queryByText('sync.amex.webview.waiting')).toBeNull()
+    expect(screen.getByText('common.cancel')).toBeInTheDocument()
+  })
+
+  it('shows the spinner card without the remote browser when remoteView is absent', async () => {
+    apiGet.mockResolvedValue({ data: { ...DISCONNECTED, webviewLoginSupported: true } })
+    apiPost.mockResolvedValue({ data: { processId: 'wv-3', status: 'WAITING_LOGIN' } })
+    renderPanel()
+
+    fireEvent.click(await screen.findByText('sync.amex.webview.connect'))
+
+    expect(await screen.findByText('sync.amex.webview.waiting')).toBeInTheDocument()
+    expect(screen.queryByLabelText('sync.remoteView.screen')).toBeNull()
   })
 })

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { NativeSelect } from '@/components/shared/NativeSelect'
+import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
 import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
 import type { ReactNode } from "react"
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query"
@@ -41,7 +42,8 @@ type AuthState =
   | "ERROR"
 
 export interface SidecarWebviewActions {
-  start: () => Promise<{ processId: string; status: string }>
+  /** `remoteView: true` means the login runs in a remote browser the panel shows itself. */
+  start: () => Promise<{ processId: string; status: string; remoteView?: boolean }>
   getStatus: (processId: string) => Promise<{ status: string; errorCode?: string }>
   cancel: (processId: string) => Promise<{ cancelled: boolean }>
 }
@@ -164,6 +166,11 @@ export interface SidecarSessionPanelProps {
    * advertises `status.webviewLoginSupported === true`.
    */
   webview?: SidecarWebviewActions
+  /**
+   * WebSocket path (process id appended) of the remote browser. When the start
+   * result says `remoteView`, the waiting card shows it instead of a spinner.
+   */
+  remoteViewPath?: string
 }
 
 /**
@@ -187,6 +194,7 @@ export function SidecarSessionPanel({
   recoveryAction,
   successSummary,
   webview,
+  remoteViewPath,
 }: SidecarSessionPanelProps) {
   const { t } = useTranslation()
   const [authState, setAuthState] = useState<AuthState>("IDLE")
@@ -197,6 +205,7 @@ export function SidecarSessionPanel({
   const [remember, setRemember] = useState(false)
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
+  const [webviewRemoteView, setWebviewRemoteView] = useState(false)
   const [error, setErrorState] = useState<string | null>(null)
   const [errorCode, setErrorCode] = useState<string | null>(null)
   const setError = useCallback((message: string | null, code?: string | null) => {
@@ -321,6 +330,7 @@ export function SidecarSessionPanel({
   const webviewInProgress =
     authState === "WEBVIEW_WAITING" || authState === "WEBVIEW_FETCHING"
   const webviewPending = authState === "WEBVIEW_STARTING"
+  const showRemoteView = authState === "WEBVIEW_WAITING" && webviewRemoteView && remoteViewPath !== undefined
   const backgroundError =
     syncStatus === "FAILED"
       ? (messageForCode(status.data?.lastSyncError) ??
@@ -424,6 +434,7 @@ export function SidecarSessionPanel({
         return
       }
       setWebviewProcessId(result.processId)
+      setWebviewRemoteView(result.remoteView === true)
       setAuthState("WEBVIEW_WAITING")
     } catch (value) {
       setError(formatError(value), extractTypedErrorCode(value))
@@ -614,7 +625,21 @@ export function SidecarSessionPanel({
         </Card>
       )}
 
-      {!connected && webviewInProgress && (
+      {!connected && webviewInProgress && showRemoteView && webviewProcessId && remoteViewPath && (
+        <Card size="sm">
+          <CardContent className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm">{t(key("webview.remoteWaiting"))}</p>
+              <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
+                {t("common.cancel")}
+              </Button>
+            </div>
+            <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
+          </CardContent>
+        </Card>
+      )}
+
+      {!connected && webviewInProgress && !showRemoteView && (
         <Card size="sm">
           <CardContent className="flex items-center gap-3">
             <ArrowsClockwise className="size-5 shrink-0 animate-spin text-muted-foreground" />

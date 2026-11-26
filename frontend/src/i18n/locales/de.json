@@ -1770,6 +1770,19 @@
         "invalidCode": "Falscher SMS-Code. Bitte prüfen Sie ihn und geben Sie ihn erneut ein."
       }
     },
+    "remoteView": {
+      "screen": "Remote-Browser",
+      "input": "Tastatureingabe",
+      "placeholder": "Hier tippen, um zu schreiben",
+      "scrollUp": "Nach oben scrollen",
+      "scrollDown": "Nach unten scrollen",
+      "backspace": "Rücktaste",
+      "tab": "Tabulator",
+      "enter": "Eingabe",
+      "hint": "Du holst deinen Code in einer anderen App? Komm hierher zurück, die Anmeldung wartet.",
+      "connecting": "Verbindung zum Remote-Bildschirm wird hergestellt…",
+      "reconnecting": "Verbindung unterbrochen. Neuer Versuch gleich…"
+    },
     "amex": {
       "title": "American Express",
       "login": "Benutzer-ID",
@@ -1805,6 +1818,7 @@
       "recoverHistory": "Verfügbaren Verlauf abrufen",
       "recoveringHistory": "Verlauf wird abgerufen…",
       "webview": {
+        "remoteWaiting": "Melde dich im Browser unten an.",
         "hint": "Melde dich direkt im offiziellen American Express Portal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
         "connect": "Bei American Express anmelden",
         "reconnect": "American Express erneut verbinden",

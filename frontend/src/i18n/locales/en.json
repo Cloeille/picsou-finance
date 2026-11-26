@@ -2231,6 +2231,19 @@
         "originNotSecure": "Louve Invest needs Picsou to be reached over HTTPS. Open Picsou through its HTTPS address and connect again."
       }
     },
+    "remoteView": {
+      "screen": "Remote browser",
+      "input": "Keyboard input",
+      "placeholder": "Tap here to type",
+      "scrollUp": "Scroll up",
+      "scrollDown": "Scroll down",
+      "backspace": "Backspace",
+      "tab": "Tab",
+      "enter": "Enter",
+      "hint": "Fetching your code in another app? Come back here, the login waits.",
+      "connecting": "Connecting to the remote screen…",
+      "reconnecting": "Connection lost. Retrying shortly…"
+    },
     "amex": {
       "title": "American Express",
       "login": "User ID",
@@ -2266,6 +2279,7 @@
         "serverError": "Unable to reach American Express. Please try again."
       },
       "webview": {
+        "remoteWaiting": "Sign in in the browser below.",
         "hint": "Sign in directly on the official American Express portal in a dedicated window. Picsou never sees your credentials.",
         "connect": "Sign in to American Express",
         "reconnect": "Reconnect American Express",
