@@ -19,7 +19,7 @@ log = logging.getLogger("amex-auth")
 
 LOGIN_URL = "https://www.americanexpress.com/fr-fr/account/login/"
 XVNC_BINARY = "Xvnc"
-FIREFOX_BINARY = "firefox-esr"
+FIREFOX_BINARY = "firefox"
 SOCKET_DIR = "/tmp"
 X_LOCK_PATTERN = "/tmp/.X{n}-lock"
 X_SOCKET_PATTERN = "/tmp/.X11-unix/X{n}"

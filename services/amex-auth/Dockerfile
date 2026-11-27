@@ -3,8 +3,21 @@ FROM ${SIDECAR_BASE}
 
 # A plain Firefox the card member drives through VNC (docs/decisions/2026-11-26-amex-remote-browser-login.md).
 # Xvnc is the display and the VNC server in one process. No Xvfb, no Camoufox, no automation driver.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        firefox-esr tigervnc-standalone-server fonts-liberation \
+# Mozilla's own Firefox release, not Debian's ESR: Akamai left the ESR build's sensor
+# unvalidated (_abck ~-1~) and ignored the login click, while the current release passed.
+# The signing key is checked against Mozilla's published fingerprint before use.
+ARG MOZILLA_KEY_FINGERPRINT=35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates wget gnupg \
+    && install -d -m 0755 /etc/apt/keyrings \
+    && wget -qO /etc/apt/keyrings/packages.mozilla.org.asc https://packages.mozilla.org/apt/repo-signing-key.gpg \
+    && gpg --show-keys --with-colons /etc/apt/keyrings/packages.mozilla.org.asc \
+        | grep -q "^fpr:::::::::${MOZILLA_KEY_FINGERPRINT}:" \
+    && echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" \
+        > /etc/apt/sources.list.d/mozilla.list \
+    && printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        firefox tigervnc-standalone-server fonts-dejavu fonts-liberation \
+    && apt-get purge -y gnupg wget && apt-get autoremove -y \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /tmp/requirements.txt

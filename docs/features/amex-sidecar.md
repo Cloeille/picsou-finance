@@ -16,7 +16,7 @@ All routes sit behind `X-Picsou-Sidecar-Key`. Authenticated requests with an inv
 
 | Route | What it does |
 |-------|--------------|
-| `POST /remote/start` `{profileKey, viewport?}` | Starts one `Xvnc` display and `firefox-esr --kiosk` on AMEX's login page, with the profile `/data/profiles/<profileKey>`. `profileKey` matches `^[a-z0-9-]{1,64}$` (the backend sends `member-<id>`). `viewport` is clamped to 320..1920 x 480..1200, default 412x860 (a phone). Answers `{processId, status: "WAITING_LOGIN"}`. A start for a profile that already has a live attempt cancels the old one first. At most 2 live attempts, else HTTP 503 `UPSTREAM_UNAVAILABLE`. |
+| `POST /remote/start` `{profileKey, viewport?}` | Starts one `Xvnc` display and `firefox --kiosk` on AMEX's login page, with the profile `/data/profiles/<profileKey>`. `profileKey` matches `^[a-z0-9-]{1,64}$` (the backend sends `member-<id>`). `viewport` is clamped to 320..1920 x 480..1200, default 412x860 (a phone). Answers `{processId, status: "WAITING_LOGIN"}`. A start for a profile that already has a live attempt cancels the old one first. At most 2 live attempts, else HTTP 503 `UPSTREAM_UNAVAILABLE`. |
 | `GET /remote/status/{processId}` | `WAITING_LOGIN`, `FETCHING`, `DONE` (with `sessionState`, delivered once, then the attempt is forgotten), `FAILED` (with `errorCode`) or `CANCELLED`. Unknown id: 404. |
 | `POST /remote/cancel/{processId}` | `{cancelled: bool}`. Stops Firefox, then Xvnc. |
 | `POST /remote/forget` `{profileKey}` | 204. Cancels a live attempt and deletes the profile directory (called when the member removes the connection). |
@@ -50,7 +50,7 @@ Backend sync persists these optional fields on `account`, exposes them through a
 
 ### Image
 
-`amex-auth` builds on the shared `python` base like the browserless sidecars (`ARG SIDECAR_BASE=picsou-sidecar-python`), and adds `firefox-esr`, `tigervnc-standalone-server` and `fonts-liberation` with apt. It runs as the non-root `amex` user and starts uvicorn directly: no Xvfb entrypoint. Compose keeps `init: true` to reap Firefox's child processes (the chart sets `shareProcessNamespace`). `/data` is a volume owned by `amex`; the profiles are `/data/profiles/<profileKey>` (`AMEX_PROFILES_DIR`). uvicorn serves the WebSocket through the `websockets` package, pinned in `services/amex-auth/requirements.txt` and installed in this image only, not in the shared base. See [docker-deployment.md](./docker-deployment.md#shared-sidecar-bases--servicesbasedockerfile).
+`amex-auth` builds on the shared `python` base like the browserless sidecars (`ARG SIDECAR_BASE=picsou-sidecar-python`), and adds Mozilla's current `firefox` release (from `packages.mozilla.org`, key fingerprint checked at build time), `tigervnc-standalone-server` and fonts with apt. Not Debian's `firefox-esr`: on a real login Akamai never validated its sensor and the submit did nothing. It runs as the non-root `amex` user and starts uvicorn directly: no Xvfb entrypoint. Compose keeps `init: true` to reap Firefox's child processes (the chart sets `shareProcessNamespace`). `/data` is a volume owned by `amex`; the profiles are `/data/profiles/<profileKey>` (`AMEX_PROFILES_DIR`). uvicorn serves the WebSocket through the `websockets` package, pinned in `services/amex-auth/requirements.txt` and installed in this image only, not in the shared base. See [docker-deployment.md](./docker-deployment.md#shared-sidecar-bases--servicesbasedockerfile).
 
 ### History recovery
 
@@ -111,7 +111,7 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 - `test_remote.py`: profile key validation, viewport clamping, URL-based login detection (dashboard, `FETCHING`, `DONE`, 401 keeps waiting, a store left by an earlier login ignored), session state shape, status consumed once, 600 s expiry, cancel, 2-attempt cap, forget, SIGTERM then SIGKILL, WebSocket key and process checks and byte relay. Firefox is never started: a fake launcher stands in.
 - `test_firefox_profile.py`: the LZ4 block decoder on hand-built blocks, mozlz4, session store, cookie reading from a copy, `user.js`.
 - `test_parsers.py`, `test_sidecar_auth.py` inside the built container.
-- Real smoke (by hand, not in CI): in the built image, `POST /remote/start`, an `Xvnc` socket and a `firefox-esr` process exist, the WebSocket returns `RFB 003.008`, `POST /remote/cancel` leaves no process.
+- Real smoke (by hand, not in CI): in the built image, `POST /remote/start`, an `Xvnc` socket and a `firefox` process exist, the WebSocket returns `RFB 003.008`, `POST /remote/cancel` leaves no process.
 - `AmexSyncServiceTest`, `AmexAdapterTest`, `AmexControllerTest`
 - `RecurringSeriesServiceTest`, `HistoryServiceTest`, `AccountServiceTest` (card sign)
 - `TransactionsList.test.tsx` (header actions), `AccountForm.test.tsx` and `MonthEndBalanceModal.test.tsx` (card amount owed), `features/accounts/hooks.test.tsx` (debts out of the cash line), `money-axis.test.tsx` (chart axis masking)

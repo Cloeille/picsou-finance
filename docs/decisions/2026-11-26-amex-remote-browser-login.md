@@ -16,12 +16,12 @@ So the login is what Akamai guards. Reading the data is not.
 
 ## Decision
 
-The sidecar stops logging in. The card member does, in a real Firefox that runs in the sidecar and is shown in the Picsou page through VNC (noVNC). The sidecar starts `Xvnc` and `firefox-esr --kiosk` with a persistent profile, relays the VNC bytes over an authenticated WebSocket, and detects the end of the login by reading the profile's files, never by talking to the browser. Then the existing httpx read path (`/accounts`) runs unchanged on the cookies it found.
+The sidecar stops logging in. The card member does, in a real Firefox that runs in the sidecar and is shown in the Picsou page through VNC (noVNC). The sidecar starts `Xvnc` and `firefox --kiosk` with a persistent profile, relays the VNC bytes over an authenticated WebSocket, and detects the end of the login by reading the profile's files, never by talking to the browser. Then the existing httpx read path (`/accounts`) runs unchanged on the cookies it found.
 
 - Routes: `POST /remote/start`, `GET /remote/status/{id}`, `POST /remote/cancel/{id}`, `POST /remote/forget`, WebSocket `/remote/view/{id}`. Same JSON shapes as the Desktop WebView bridge, so the backend and UI reuse the Desktop flow.
 - Detection: `sessionstore-backups/recovery.jsonlz4` gives the selected tab's URL; the dashboard or overview on `global.americanexpress.com` means logged in. The cookies come from a copy of `cookies.sqlite` plus the session store; `GET /member` returning 200 proves them.
 - `sessionState` keeps its format. `/initiate`, `/complete` and all Camoufox and Playwright code are deleted.
-- The image moves from the `camoufox` base to the `python` base, plus `firefox-esr`, `tigervnc-standalone-server` and `fonts-liberation`. Profiles live on a volume mounted on `/data`.
+- The image moves from the `camoufox` base to the `python` base, plus Mozilla's current `firefox` release, `tigervnc-standalone-server` and fonts. Profiles live on a volume mounted on `/data`.
 
 ## Alternatives considered
 
