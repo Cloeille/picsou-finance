@@ -113,11 +113,11 @@ describe('RemoteBrowserView', () => {
     expect(event.defaultPrevented).toBe(true)
   })
 
-  it('scrolls down with wheel button 5, pressed then released, four ticks', () => {
+  it('scrolls down one wheel tick (button 5, pressed then released) per press', () => {
     renderView()
     fireEvent.click(screen.getByLabelText('sync.remoteView.scrollDown'))
     const calls = last()._sendMouse.mock.calls
-    expect(calls).toHaveLength(8)
+    expect(calls).toHaveLength(2)
     expect(calls[0]).toEqual([window.innerWidth / 2, Math.round((window.innerHeight - 110) / 2), 16])
     expect(calls[1]).toEqual([window.innerWidth / 2, Math.round((window.innerHeight - 110) / 2), 0])
   })
@@ -126,15 +126,17 @@ describe('RemoteBrowserView', () => {
     renderView()
     fireEvent.click(screen.getByLabelText('sync.remoteView.scrollUp'))
     const masks = last()._sendMouse.mock.calls.map((call) => call[2])
-    expect(masks).toEqual([8, 0, 8, 0, 8, 0, 8, 0])
+    expect(masks).toEqual([8, 0])
   })
 
-  it('scrolls one tick per 25 px of vertical swipe', () => {
+  it('scrolls one tick per 60 px of vertical swipe and ignores a shorter drag', () => {
     renderView()
     const screenEl = screen.getByLabelText('sync.remoteView.screen')
     const touch = (clientY: number) => ({ touches: [{ clientY }] })
     fireEvent.touchStart(screenEl, touch(300))
     fireEvent.touchMove(screenEl, touch(260))
+    expect(last()._sendMouse).not.toHaveBeenCalled()
+    fireEvent.touchMove(screenEl, touch(230))
     fireEvent.touchEnd(screenEl)
     const masks = last()._sendMouse.mock.calls.map((call) => call[2])
     expect(masks).toEqual([16, 0])

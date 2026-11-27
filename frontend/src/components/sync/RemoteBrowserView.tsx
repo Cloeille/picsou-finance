@@ -12,8 +12,8 @@ const KEY_ENTER = 0xff0d
 
 const WHEEL_UP = 1 << 3
 const WHEEL_DOWN = 1 << 4
-const WHEEL_TICKS_PER_BUTTON = 4
-const SWIPE_STEP_PX = 25
+const WHEEL_TICKS_PER_BUTTON = 1
+const SWIPE_STEP_PX = 60
 
 /** Xvnc blacklists a client that reconnects too fast: wait 5 s, doubling up to 40 s. */
 const RECONNECT_BASE_MS = 5_000
