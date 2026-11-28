@@ -39,6 +39,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     "lbp",
     "bnp",
     "louve",
+    "saxo",
 ];
 
 /// The sources whose sync track T6 owns (the bank sidecars), each as MemberSyncService runs it:

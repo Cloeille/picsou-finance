@@ -175,6 +175,19 @@ inputs. Encrypted browser state and observable job status live in
 `SidecarSession`. See the
 [Fortuneo ADR](./decisions/2026-07-26-fortuneo-isolated-atomic-history-sync.md).
 
+### 6b. Saxo
+
+```text
+Client -> SaxoController -> SaxoSyncService
+       -> internal FastAPI/Playwright sidecar (saxo-auth) -> SaxoInvestor -> Saxo OpenAPI
+```
+
+The sidecar drives the SaxoInvestor login and its second factor, then reads the
+platform's own OpenAPI answers (accounts, balances, positions) from the signed-in
+page; no page is parsed. The backend validates the snapshot (all or nothing) and
+writes it through the shared portfolio writer. See the
+[Saxo ADR](./decisions/2026-11-28-saxo-investor-browser-sidecar.md).
+
 ### 7. Crypto exchange
 
 ```
@@ -303,6 +316,7 @@ and the [ADR](./decisions/2026-11-04-sso-login-alongside-passwords.md).
 | Bourse Direct | PEA/CTO sync via internal Python sidecar | `BOURSE_DIRECT_AUTH_URL` |
 | Amundi Épargne Salariale | PEE/PEG/PERCO/PER sync via internal Python sidecar | `AMUNDI_AUTH_URL` |
 | Fortuneo | Current accounts, PEA/PEA-PME/CTO and transaction history via internal Python sidecar | `FORTUNEO_AUTH_URL` |
+| Saxo | SaxoInvestor EUR accounts (cash and positions, valued by Saxo) via internal Python sidecar | `SAXO_AUTH_URL` |
 | BoursoBank | Current accounts, livrets and PEA/CTO sync via internal Python sidecar | `BOURSO_AUTH_URL` |
 | CORUM | SCPI shares and CORUM Life (assurance-vie) contracts via internal Python sidecar (`corum-auth`) | `CORUM_AUTH_URL` |
 | Caisse d'Epargne | Current account, Livret A, Livret Jeune, LDDS, card, loans and PER via internal Python sidecar; browser-assisted login (keypad + Sécur'Pass), on demand | `CAISSE_EPARGNE_AUTH_URL` |

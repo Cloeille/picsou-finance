@@ -557,6 +557,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             }
             K::Bourso => delete_sidecar(&mut *conn, SidecarBank::Bourso, member_id).await?,
             K::Fortuneo => delete_sidecar(&mut *conn, SidecarBank::Fortuneo, member_id).await?,
+            K::Saxo => delete_sidecar(&mut *conn, SidecarBank::Saxo, member_id).await?,
             K::Corum => delete_sidecar(&mut *conn, SidecarBank::Corum, member_id).await?,
             K::Bnp => delete_sidecar(&mut *conn, SidecarBank::Bnp, member_id).await?,
             K::Degiro => {
@@ -1293,6 +1294,7 @@ impl SidecarSources for ConnectorSidecars {
             "bourse-direct" => connectors::bourse_direct::resync_reporting(state, member_id).await,
             "amundi" => connectors::amundi::resync_reporting(state, member_id).await,
             "fortuneo" => connectors::fortuneo::resync_reporting(state, member_id).await,
+            "saxo" => connectors::saxo::resync_reporting(state, member_id).await,
             "amex" => connectors::amex::resync_reporting(state, member_id).await,
             "degiro" => connectors::degiro::user_sync_reporting(state, member_id).await,
             "cmes" => connectors::cmes::resync_reporting(state, member_id).await,

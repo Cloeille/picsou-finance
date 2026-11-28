@@ -27,7 +27,7 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 
 | Shared piece | Used by the modal in | Used by the Sync page in |
 |---|---|---|
-| `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Bourso, Caisse d'Epargne, Banque Populaire, Bourse Direct, DEGIRO, Amundi, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab` |
+| `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Bourso, Caisse d'Epargne, Banque Populaire, Bourse Direct, DEGIRO, Amundi, Saxo, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab` |
 | `components/sync/InstitutionSearch.tsx` | `BankWizard` (`layout="modal"`) | `BankSyncTab` (`layout="page"`) |
 | `components/sync/CryptoExchangeForm.tsx` | `ExchangeWizard` | `CryptoExchangeTab` |
 | `components/sync/CryptoWalletForm.tsx` | `WalletWizard` | `CryptoWalletTab` |
@@ -54,6 +54,7 @@ AccountsPage → "Add account" button
        ├─ Wise Jars → WisePanel (onConnected → handleDone)
        ├─ Amundi → AmundiPanel (onConnected → handleDone)
        ├─ Fortuneo → FortuneoPanel (onConnected → handleDone)
+       ├─ Saxo → SaxoPanel (onConnected → handleDone)
        ├─ American Express → AmexPanel (onConnected → handleDone)
        ├─ CORUM → CorumPanel (onConnected → handleDone)
        ├─ Sofidy → SofidyPanel (onConnected → handleDone)

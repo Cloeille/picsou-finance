@@ -25,6 +25,7 @@ test.describe('Sync page tabs', () => {
       'Bourse Direct',
       'DEGIRO',
       'Interactive Brokers',
+      'Saxo',
       'SimpleFIN',
       'Wise Jars',
       'Amundi',

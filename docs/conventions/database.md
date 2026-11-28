@@ -79,6 +79,7 @@ V{n}__description.sql
 | `V149__trade_republic_sidecar_session.sql` | Trade Republic joins `sidecar_session` (bank and error-code CHECKs widened, Banque Populaire kept); `trade_republic_session` dropped, members reconnect once |
 | `V150__bnp_sidecar_session.sql` | BNP Paribas / Hello bank! joins `sidecar_session` (bank and error-code CHECKs rebuilt from V149 with `BNP` added); no table of its own, so nothing to copy |
 | `V153__louve_invest_sync.sql` | `louve_connection` (one row per member: encrypted token set, status, grant generation, last sync, pending OAuth attempt), like `wise_connection`; `scpi_position.louve_fund_code` + per-member unique index; `LOUVE` provider and `UNSUPPORTED_OWNERSHIP` outcome on `scpi_provider_fund`. The instance's Louve client ids live in `app_setting` (`louve.client-id:<sha-256 of the redirect URI>`), not in a table |
+| `V159__saxo_sidecar_session.sql` | Saxo joins `sidecar_session`: `SAXO` added to `ck_sidecar_session_bank` and its branch to `ck_sidecar_session_last_sync_error` (rebuilt from V150); SQLite `V6__saxo_sidecar_session.sql` rebuilds the table |
 
 Note: V8 is absent by design (skipped — never rolled into another migration). Numbering after V32 is not contiguous (V33–V36 unused).
 

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Saxo sync (SaxoInvestor).** A new Saxo tab (Sync page and Add Account) connects with the
+  SaxoInvestor identifier and password, then the second factor Saxo asks for: a code by SMS or
+  from an authenticator app, or an approval in the Saxo app. Picsou stores neither the password
+  nor the code, only the encrypted browser session. Each EUR account becomes a securities account
+  (or a PEA) with its cash and its shares, ETFs, funds and bonds, valued by Saxo; derivatives and
+  accounts in another currency are left out. Runs in the new `saxo-auth` sidecar (Compose profile
+  `saxo`), and is part of the daily and Sync All runs.
 - **Explainable and actionable unclassified diversification amounts.** In Analysis → Diversification,
   the overall "unclassified" badge and each dimension's (Sectors, Regions) unclassified badge are
   now buttons that open a breakdown dialog listing every contributing position (including funds

@@ -2183,6 +2183,67 @@ Domain failures use `422` RFC 7807 responses with a stable `code` property:
 
 ---
 
+### 15b. Saxo — `/api/saxo`
+
+Read-only. The `saxo-auth` sidecar signs in on SaxoInvestor with the member's
+identifier and password, then a code (SMS or authenticator) or an approval in the
+Saxo app; it persists the platform's encrypted browser state as a sidecar session,
+then the import continues asynchronously. One account per active EUR Saxo account
+(`saxo_<AccountKey>`), typed `COMPTE_TITRES` or `PEA`, with its cash and its
+shares, ETFs, funds and bonds valued by Saxo in EUR. Derivatives and accounts in
+another currency are not imported.
+
+#### `POST /api/saxo/auth/initiate`
+
+- **Auth:** Required
+- **Rate limit:** 5 attempts per IP per 15 minutes
+
+**Request body:**
+```json
+{ "login": "identifiant", "password": "secret" }
+```
+
+**Response `200` — `SaxoAuthInitResponse`:**
+```json
+{ "processId": "uuid", "mfaRequired": true, "mfaType": "OTP" }
+```
+
+`mfaType` is `OTP` for a six-digit code (SMS or authenticator) or `APP_PUSH` when
+the member approves in the Saxo app. Without a second factor the session is stored
+at once and `mfaRequired` is `false`.
+
+---
+
+#### `POST /api/saxo/auth/complete`
+
+- **Auth:** Required
+- **Rate limit:** 5 attempts per IP per 15 minutes
+
+**Request body** — `code` is omitted for an app approval:
+```json
+{ "processId": "uuid", "code": "123456" }
+```
+
+**Response `200` — `SaxoSessionStatus`**, normally with `syncStatus: "QUEUED"`.
+For an app approval the request stays open until the member approves, or fails
+with `APP_VALIDATION_TIMEOUT`.
+
+---
+
+#### `POST /api/saxo/sync`, `GET /api/saxo/status`, `DELETE /api/saxo/session`
+
+Same shapes as Amundi's: `202` with the session status (`syncBuckets` rate limit),
+`200` with `isActive`, `syncStatus`, `lastSyncStartedAt`, `lastSyncCompletedAt`
+and `lastSyncError`, and `204` (imported accounts and history are retained).
+
+Domain failures use `422` RFC 7807 responses with a stable `code` property:
+`INVALID_CREDENTIALS`, `INVALID_OTP`, `APP_VALIDATION_TIMEOUT`,
+`AUTH_ATTEMPT_EXPIRED`, `SESSION_EXPIRED`, `PORTFOLIO_INCOMPLETE`,
+`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`, `INVALID_DATA`, or
+`INTERNAL_ERROR`. Authentication rate limiting returns `429`.
+
+---
+
 ### 16. DEGIRO — `/api/degiro`
 
 The connector is read-only and **session-only**: DEGIRO's session cookie expires

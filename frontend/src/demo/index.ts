@@ -1435,6 +1435,15 @@ handlers.set(key('POST', '/amundi/auth/complete'), () => demoAmundiStatus)
 handlers.set(key('POST', '/amundi/sync'), () => demoAmundiStatus)
 handlers.set(key('DELETE', '/amundi/session'), () => null)
 
+// Saxo: same convention, a disconnected session and fake-successful mutations.
+handlers.set(key('GET', '/saxo/status'), () => demoAmundiStatus)
+handlers.set(key('POST', '/saxo/auth/initiate'), () => ({
+  processId: null, mfaRequired: false, mfaType: null,
+}))
+handlers.set(key('POST', '/saxo/auth/complete'), () => demoAmundiStatus)
+handlers.set(key('POST', '/saxo/sync'), () => demoAmundiStatus)
+handlers.set(key('DELETE', '/saxo/session'), () => null)
+
 // Crédit Mutuel Épargne Salariale — same convention. Sync all lists CMES as an
 // expired session whenever its status is not IDLE, so the `{}` fallback would
 // show a phantom connection.
