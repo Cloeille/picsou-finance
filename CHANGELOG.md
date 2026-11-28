@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fortuneo: sign-in no longer stalls behind the cookie banner.** When the consent banner appeared after
+  the login form, it covered the "Connexion" button and the sign-in timed out. The banner is now dismissed
+  again before the click, with Enter as a fallback.
 - **Hidden accounts no longer count in the essential-expense estimate.** A current account synced
   twice, with one copy hidden, counted every debit twice.
 - **Hidden accounts no longer fill the categorization queue.** Their rows count nowhere in the
