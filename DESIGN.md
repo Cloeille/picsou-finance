@@ -78,7 +78,7 @@ Density is earned, never default. A surface earns its whitespace; a figure earns
 One deep emerald, honest neutrals, and a reserved growth ramp for charts. The palette never raises its voice.
 
 ### Primary
-- **Emerald** (`#0B6B4F`, `oklch(0.471 0.094 166.5)`, foreground `#FFFFFF` `oklch(1 0 0)`): the brand anchor. A deep, composed emerald that carries identity without aggression (6.45:1 on white canvas and card, 5.91:1 on muted tracks). Used on primary actions, active tabs, links, and focus rings (`--ring`). Its rarity is the point — it appears on the small fraction of the screen that *does* something. Brand accents in the coin wordmark and brand collateral include Tranche (`#06452F`), Liseré (`#BDE8D6`), and Encre (`#0E1116`).
+- **Emerald** (`#0B6B4F`, `oklch(0.471 0.094 166.5)`, foreground `#FFFFFF` `oklch(1 0 0)`): the brand anchor. A deep, composed emerald that carries identity without aggression (6.45:1 on white canvas and card, 5.91:1 on muted tracks). Used on primary actions, active tabs, links, and focus rings (`--ring`). Its rarity is the point — it appears on the small fraction of the screen that *does* something. Brand accents in the coin wordmark and brand collateral include Tranche (`#06452F`), Liseré (`#5FBF98`), and Encre (`#0E1116`).
 - **Emerald (dark)** (`#49C89B`, `oklch(0.75 0.13 166)`, foreground Forest `#062A1F` `oklch(0.256 0.046 168.5)`): the dark-mode counterpart, lifted so primary text, tinted badges and progress fills clear WCAG AA on the dark card (8.52:1 as text, 7.19:1 against a muted track). Primary fills take a deep Forest label (7.36:1 at rest, and 4.89:1 on the translucent `bg-primary/80` hover over the dark canvas). Ink drawn on a member's own avatar colour is white, never `primary-foreground`.
 
 ### Neutral

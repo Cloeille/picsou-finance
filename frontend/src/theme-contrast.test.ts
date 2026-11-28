@@ -78,6 +78,12 @@ describe.each([':root', '.dark'])('%s primary and sidebar tokens meet WCAG AA', 
     expect(contrast(t.foreground!, t.background!)).toBeGreaterThanOrEqual(7)
     expect(contrast(t.foreground!, t.card!)).toBeGreaterThanOrEqual(7)
   })
+
+  it('goal calendar base ring (chart-4) and overshoot arc (foreground) stand out from the card, track and each other', () => {
+    expect(contrast(t['chart-4']!, t.card!)).toBeGreaterThanOrEqual(3)
+    expect(contrast(t['chart-4']!, t.muted!)).toBeGreaterThanOrEqual(3)
+    expect(contrast(t.foreground!, t['chart-4']!)).toBeGreaterThanOrEqual(3)
+  })
 })
 
 // Scoped to dark: light mode's white label on emerald/80 over white measures 4.2:1, matching the

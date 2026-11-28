@@ -118,4 +118,17 @@ describe('GoalCalendarPage year grid', () => {
     const legend = screen.getByText('goals.legendProgress').parentElement!
     expect(within(legend).getByText('goals.legendOvershoot')).toBeInTheDocument()
   })
+
+  it('uses primary ink for achieved percentages and separates the overshoot arc from the base ring', () => {
+    renderPage()
+
+    const october = monthButton('Oct.')
+    const pctLabel = within(october).getByText(/\+8\s%/)
+    expect(pctLabel).toHaveStyle({ color: 'var(--primary)' })
+
+    const circles = october.querySelectorAll('svg circle')
+    expect(circles).toHaveLength(3)
+    expect(circles[1]).toHaveAttribute('stroke', 'var(--chart-4)')
+    expect(circles[2]).toHaveAttribute('stroke', 'var(--foreground)')
+  })
 })

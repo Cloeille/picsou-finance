@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import indexCss from './index.css?raw'
 import viteConfig from '../vite.config.ts?raw'
+import desktopSplashHtml from '../../desktop/ui/index.html?raw'
 import fr from './i18n/locales/fr.json'
 import { WHATS_NEW_RELEASES } from './lib/whats-new'
 
@@ -109,26 +110,38 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
   })
 
-  it('forbids blue/indigo/sky chrome classes and keeps brand tokens emerald in index.css', () => {
-    const chromeBlueRx = /\b(?:bg|text|border|ring|stroke|fill|from|to|via)-(?:blue|indigo|sky)-\d/
+  it('forbids blue/indigo/sky/cyan chrome classes and keeps brand tokens emerald in index.css and desktop splash', () => {
+    const chromeBlueRx =
+      /\b(?:bg|text|border|ring|stroke|fill|from|to|via|outline|decoration|accent|caret|divide|shadow)-(?:blue|indigo|sky|cyan)-\d/
+
+    // Self-check that extended utility prefixes and cyan are caught without matching emerald.
+    expect(chromeBlueRx.test('outline-blue-500')).toBe(true)
+    expect(chromeBlueRx.test('decoration-indigo-600')).toBe(true)
+    expect(chromeBlueRx.test('accent-sky-500')).toBe(true)
+    expect(chromeBlueRx.test('caret-cyan-600')).toBe(true)
+    expect(chromeBlueRx.test('divide-blue-200')).toBe(true)
+    expect(chromeBlueRx.test('shadow-cyan-500/20')).toBe(true)
+    expect(chromeBlueRx.test('text-emerald-700')).toBe(false)
+
     const violations: string[] = []
     for (const [file, content] of sourceEntries) {
       if (chromeBlueRx.test(content)) violations.push(file)
     }
     expect(
       violations,
-      'Blue/indigo/sky UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md & CONTRIBUTING.md).',
+      'Blue/indigo/sky/cyan UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md & CONTRIBUTING.md).',
     ).toEqual([])
 
     const nonSliceCss = indexCss
       .split('\n')
       .filter((line) => !/^\s*--slice-\d+:/.test(line))
       .join('\n')
-    expect(nonSliceCss, 'Do not re-introduce blue/indigo/sky utilities in index.css outside --slice-N').not.toMatch(
-      /\b(?:blue|indigo|sky)-\d/,
+    const legacyBlueHueRx = /oklch\([\d.]+ [\d.]+ (?:254|259|262|264|265|267)\b/
+    expect(nonSliceCss, 'Do not re-introduce blue/indigo/sky/cyan utilities in index.css outside --slice-N').not.toMatch(
+      /\b(?:blue|indigo|sky|cyan)-\d/,
     )
     expect(nonSliceCss, 'Do not re-introduce legacy Coffre Blue hues in index.css').not.toMatch(
-      /oklch\([\d.]+ [\d.]+ (?:254|259|262|264|265|267)\b/,
+      legacyBlueHueRx,
     )
 
     for (const token of ['primary', 'ring', 'sidebar-primary', 'sidebar-ring']) {
@@ -139,6 +152,22 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
         expect(hue, `--${token} hue must stay in the emerald range (155..175)`).toBeGreaterThanOrEqual(155)
         expect(hue, `--${token} hue must stay in the emerald range (155..175)`).toBeLessThanOrEqual(175)
       }
+    }
+
+    expect(desktopSplashHtml, 'Do not keep legacy Coffre Blue hues in desktop/ui/index.html').not.toMatch(
+      legacyBlueHueRx,
+    )
+    expect(desktopSplashHtml, 'Do not refer to Coffre Blue in desktop/ui/index.html').not.toMatch(
+      /Coffre Blue/i,
+    )
+    const desktopPrimaryMatches = [
+      ...desktopSplashHtml.matchAll(/--primary:\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g),
+    ]
+    expect(desktopPrimaryMatches.length, 'Expected light and dark --primary definitions in desktop/ui/index.html').toBe(2)
+    for (const match of desktopPrimaryMatches) {
+      const hue = Number(match[3])
+      expect(hue, 'desktop/ui/index.html --primary hue must stay in the emerald range (155..175)').toBeGreaterThanOrEqual(155)
+      expect(hue, 'desktop/ui/index.html --primary hue must stay in the emerald range (155..175)').toBeLessThanOrEqual(175)
     }
   })
 

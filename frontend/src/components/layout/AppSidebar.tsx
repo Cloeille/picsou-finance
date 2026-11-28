@@ -191,9 +191,9 @@ export function AppSidebar() {
 
   return (
     <nav
-      className="hidden h-[calc(100vh-2rem)] w-64 shrink-0 flex-col rounded-xl bg-background px-2.5 py-3.5 md:flex"
+      className="hidden h-[calc(100vh-2rem)] w-64 shrink-0 flex-col rounded-xl bg-background px-2.5 py-[var(--sidebar-pad-y)] [--sidebar-pad-y:0.875rem] md:flex"
     >
-      <div className="mb-[var(--page-header-gap)] flex h-[calc(var(--page-header-height)+var(--main-content-pad-y)-0.875rem)] items-start px-3">
+      <div className="mb-[var(--page-header-gap)] flex h-[calc(var(--page-header-height)+var(--main-content-pad-y)-var(--sidebar-pad-y))] items-start px-3">
         <PicsouWordmark className="h-[27px]" />
       </div>
 

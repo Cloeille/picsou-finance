@@ -34,7 +34,7 @@ const SCENARIO_COLORS: Record<ProjectionScenario['key'], string> = {
 }
 
 const CUSTOM_KEY = 'CUSTOM'
-const CUSTOM_COLOR = 'var(--primary)'
+const CUSTOM_COLOR = 'var(--foreground)'
 const CONTRIBUTED_COLOR = 'var(--color-muted-foreground)'
 const CONTRIBUTED_KEY = 'contributed'
 
@@ -432,8 +432,9 @@ export function ProjectionSection() {
                           type="monotone"
                           dataKey={key}
                           stroke={`var(--color-${key})`}
-                          fill={`url(#fill-${key})`}
+                          fill={key === CUSTOM_KEY ? 'none' : `url(#fill-${key})`}
                           strokeWidth={2}
+                          strokeDasharray={key === CUSTOM_KEY ? '6 3' : undefined}
                           dot={false}
                         />
                       ))}
@@ -454,11 +455,19 @@ export function ProjectionSection() {
                             shown ? 'text-muted-foreground' : 'text-muted-foreground/50 line-through',
                           )}
                         >
-                          <span
-                            className={cn('size-2 shrink-0 rounded-full', !shown && 'opacity-40')}
-                            style={{ backgroundColor: entry.color }}
-                            aria-hidden="true"
-                          />
+                          {entry.key === CUSTOM_KEY ? (
+                            <span
+                              className={cn('inline-block w-3.5 shrink-0 border-t-2 border-dashed', !shown && 'opacity-40')}
+                              style={{ borderTopColor: entry.color }}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <span
+                              className={cn('size-2 shrink-0 rounded-full', !shown && 'opacity-40')}
+                              style={{ backgroundColor: entry.color }}
+                              aria-hidden="true"
+                            />
+                          )}
                           {entry.label}
                         </button>
                       </li>

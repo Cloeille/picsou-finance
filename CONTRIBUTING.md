@@ -111,7 +111,7 @@ is rejected with the matching rule and expected pattern.
 
 ### 3. Layout widths, spacing & grids
 - **Main workspace width**: pages sit inside `AppLayout` (`mx-auto w-full max-w-7xl` with
-  `p-4 md:px-6 md:py-2 lg:px-8`), keeping wide monitors centered and airy. Do not break out of this
+  `p-4 md:px-6 md:py-[var(--main-content-pad-y)] lg:px-8`), keeping wide monitors centered and airy. Do not break out of this
   container with arbitrary full-bleed wrappers or cramped `px-1` padding.
 - **Sidebar**: Picsou uses one single full-height desktop sidebar (`w-64`, `AppSidebar.tsx`) with
   the navigation items, the compact `SidebarWhatsNewCard` ("Nouveautés" + GitHub star), and one
