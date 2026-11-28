@@ -94,34 +94,43 @@ line is priced by its last close on or before that day, within `MAX_FALLBACK_AGE
 the snapshot was built, so weekends and holidays are covered. A line whose ticker price that day
 contradicts its ISIN price (the #690 factor of two) gives a candidate balance: the line's
 contribution swapped, `quantity x (isin price - ticker price)`. The day is rewritten only if its
-recorded balance is at least twice off that day's `invested_amount`, either way, and the
-candidate is back within twice of it.
+recorded balance is at least twice off that day's `invested_amount`, either way, and the candidate
+is back within twice of it. Only days before a cutoff are examined: the date of the first boot of
+this version, stored once in `app_setting` (`isin_history.rewrite_cutoff`, `YYYY-MM-DD`), even when
+no account holds an ISIN line yet. Days written since are valued by ISIN (#701) and never moved,
+even on an account that is never flagged done.
 
 - Only the balance and `invested_amount` come from that day. The lines and their quantities are
   today's, so cash paid in or withdrawn since does not sway the test, but a line added since does.
 - A day with an ordinary gain or loss is never moved, whichever way the ticker was off. A
   corrected day is no longer suspect, so a rerun changes nothing.
-- Never touched: MANUAL snapshots, today's snapshot, crypto accounts, never-market-priced
-  providers (Natixis, CMES), lines whose quantity is zero, days with no positive invested amount,
-  and days where any line lacks its ticker or ISIN price: a day is corrected whole or not at all,
-  so a retry can finish it.
+- Never touched: MANUAL snapshots, today's snapshot and any day on or after the cutoff, crypto
+  accounts, never-market-priced providers (Natixis, CMES), lines whose quantity is zero, days with
+  no positive invested amount, and days where any line lacks its ticker or ISIN close: a day is
+  corrected whole or not at all, so a retry can finish it once the missing history arrives. A
+  missing ticker close cannot be told apart from a backfill that failed (a Yahoo 429), so it
+  skips the day too.
 - The write applies only to a row still DERIVED, so a row marked MANUAL meanwhile (by another
   instance) is left alone.
 - Each account is flagged once done (`app_setting` `isin_history.rewrite_done.<account id>`, the
-  value is the count of snapshots rewritten). It is flagged only when each ISIN has a price for
-  every past snapshot day of the backfill window (12 months, less its first week). Otherwise, for
-  example when `price_backfill` failed and only one hourly point exists, it is retried at the next
-  boot. One failing account does not stop the others.
+  value is the count of snapshots rewritten). It is flagged only when every line has both its
+  ticker and its ISIN close on each examined day of the backfill window (12 months, less its first
+  week). Otherwise, for example when `price_backfill` failed for the ISIN (one hourly point only)
+  or for the ticker (a Yahoo 429), it is retried at the next boot. An account that is never
+  flagged (an ISIN or a ticker no source quotes) only re-examines the same days before the
+  cutoff. An account with no DERIVED day before the cutoff is flagged at once. One failing
+  account does not stop the others.
 - Each rewritten snapshot is logged at INFO: account id, date, old and new balance.
 - **The rewrite is irreversible.** The old balances are not kept in the database, only in the
   logs. Back up the database before upgrading. To replay the rewrite for one account, delete its
   flag (`DELETE FROM app_setting WHERE setting_key = 'isin_history.rewrite_done.<id>'`) and restart.
-- Limits: today's quantity is used for every past day (a snapshot keeps no per-line quantities),
-  and lines sold to zero are not looked at. The backfill fetches 12 months of prices; every past
-  DERIVED day with both prices is examined, so an older day is corrected only if its prices were
-  recorded earlier. `invested_amount` is left as it was, and a day whose real value was already
-  twice off its cost (a doubled position) can be read as suspect. Once an account is flagged, a
-  line added later is not looked at, and a day skipped stays as it is.
+  The cutoff is kept, so the replay examines the same days.
+- Limits: today's quantity is used for every past day (a snapshot keeps no per-line quantities), and
+  lines sold to zero are not looked at. The backfill fetches 12 months of prices; every DERIVED day
+  before the cutoff with its prices is examined, so an older day is corrected only if its prices
+  were recorded earlier. `invested_amount` is left as it was, and a day whose real value was already
+  twice off its cost (a doubled position) can be read as suspect. Once an account is flagged, a line
+  added later is not looked at, and a day skipped stays as it is.
 
 ## Technical choices
 
@@ -178,10 +187,13 @@ service ordering and cache with fake sources and a fixed clock.
 `cargo test --test integration ledger::manual_isin`: a manual buy and a CSV row entered by
 ISIN keep it, and existing manual lines are linked to the ISIN known for their ticker (#703).
 
-`make integration-backend TEST=market::isin_history_rewrite` (add `DB=sqlite` for SQLite): the
-#683 PEA recomputed from its ISIN prices once, a manual snapshot kept, a retry when the ISIN
-history is missing or holds a single recent point, a day with a line still unpriced left whole
-for the retry, weekend days rewritten from Friday's close, a line sold to zero left out, a ticker
-that agrees with the ISIN, a day already right with a ticker far below, a never-market-priced
-account left alone, a later cash payment that does not sway the rewrite, and right days with an
-ordinary gain or loss left alone (#705).
+`make integration-backend TEST=market::isin_history_rewrite` (add `DB=sqlite` for SQLite): the #683
+PEA recomputed from its ISIN prices once, a manual snapshot kept, a retry when the ISIN history is
+missing or holds a single recent point, a day with a line still unpriced left whole for the retry,
+weekend days rewritten from Friday's close, a line sold to zero left out, a ticker that agrees with
+the ISIN, a day already right with a ticker far below, a never-market-priced account left alone, a
+later cash payment that does not sway the rewrite, right days with an ordinary gain or loss left
+alone, a day after the cutoff left alone, a ticker history arriving after the ISIN history still
+corrected, a second ticker history missing at the first run left whole for the retry, the cutoff
+fixed before any ISIN line exists, today's snapshot left alone, and a snapshot turned MANUAL after
+the read not written (#705).

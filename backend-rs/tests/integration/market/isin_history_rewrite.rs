@@ -2,7 +2,7 @@
 //! recomputed from LU1829219390's daily prices, a second run changes nothing, and snapshots
 //! entered by hand are left alone.
 
-use picsou::market::runners::{SqlAppSettings, rewrite_isin_history};
+use picsou::market::runners::{ISIN_HISTORY_CUTOFF_KEY, SqlAppSettings, rewrite_isin_history};
 use picsou::testing::TestApp;
 use rust_decimal::Decimal;
 
@@ -410,4 +410,227 @@ async fn a_day_with_a_line_still_unpriced_is_left_for_the_retry() {
         .collect();
     // 80 x 4.40 + 10 x 3 + 100 and 80 x 4.42 + 10 x 3 + 100.
     assert_eq!(days[..2], [d("482"), d("483.6")]);
+}
+
+async fn cutoff(app: &TestApp) -> Option<String> {
+    picsou::db::query_scalar("SELECT value FROM app_setting WHERE setting_key = $1")
+        .bind(ISIN_HISTORY_CUTOFF_KEY)
+        .fetch_optional(&app.state.db)
+        .await
+        .unwrap()
+}
+
+/// The first run fixes the cutoff at its own day. A later day, valued by ISIN since #701, is never
+/// examined, even above twice its cost and with the account's flag cleared.
+#[tokio::test]
+async fn a_snapshot_after_the_cutoff_is_left_alone() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    let settings = SqlAppSettings(app.state.db.clone());
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        2
+    );
+    assert_eq!(cutoff(&app).await.as_deref(), Some("2026-01-15"));
+
+    app.clock.set("2026-01-20T10:00:00Z".parse().unwrap());
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+             ('MULYF', '2026-01-16', 376.28), ('{LU}', '2026-01-16', 4.40);\
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) \
+             VALUES ({pea}, '2026-01-16', 30202.40, 404.65, 'DERIVED');\
+             DELETE FROM app_setting WHERE setting_key LIKE 'isin_history.rewrite_done.%'"
+        ),
+    )
+    .await;
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        0
+    );
+    assert_eq!(cutoff(&app).await.as_deref(), Some("2026-01-15"));
+    let last = balances(&app, pea).await.pop().unwrap();
+    assert_eq!(last, ("2026-01-16".to_owned(), d("30202.40")));
+}
+
+/// MULYF's history failed to backfill at the first boot (a Yahoo 429): nothing can be corrected,
+/// and the account must not be flagged done, so the retry corrects it once the history arrives.
+#[tokio::test]
+async fn a_ticker_history_arriving_after_the_isin_history_is_still_corrected() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    sql(&app, "DELETE FROM price_snapshot WHERE ticker = 'MULYF'").await;
+    let settings = SqlAppSettings(app.state.db.clone());
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        0
+    );
+    assert_eq!(flags(&app).await, 0);
+
+    sql(
+        &app,
+        "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+         ('MULYF', '2026-01-10', 376.28), ('MULYF', '2026-01-11', 376.28), \
+         ('MULYF', '2026-01-12', 376.28), ('MULYF', '2026-01-13', 376.28)",
+    )
+    .await;
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        2
+    );
+    assert_eq!(flags(&app).await, 1);
+    assert_eq!(balances(&app, pea).await[0].1.normalize(), d("452"));
+}
+
+/// A second wrong line whose ticker history failed to backfill (a Yahoo 429): its days are not
+/// half-corrected through MULYF alone, which would bring them within twice the cost for good, and
+/// the retry corrects them whole once that history arrives.
+#[tokio::test]
+async fn a_day_whose_second_ticker_history_is_missing_is_left_whole_for_the_retry() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    // 10 units of IE00B4L5Y983 under the wrong ticker OLD (30 against 3). Correcting MULYF alone
+    // would give 452 + 300 = 752, within twice the cost.
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO account_holding (account_id, ticker, isin, quantity, created_at, updated_at) \
+             VALUES ({pea}, 'OLD', 'IE00B4L5Y983', 10, now(), now());\
+             INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+             ('IE00B4L5Y983', '2026-01-10', 3), ('IE00B4L5Y983', '2026-01-11', 3), \
+             ('IE00B4L5Y983', '2026-01-12', 3);\
+             UPDATE balance_snapshot SET balance = balance + 300 WHERE account_id = {pea} \
+             AND source = 'DERIVED' AND date <> '2026-01-12'"
+        ),
+    )
+    .await;
+    let settings = SqlAppSettings(app.state.db.clone());
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        0
+    );
+    assert_eq!(flags(&app).await, 0);
+    assert_eq!(balances(&app, pea).await[0].1.normalize(), d("30502.4"));
+
+    sql(
+        &app,
+        "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+         ('OLD', '2026-01-10', 30), ('OLD', '2026-01-11', 30), ('OLD', '2026-01-12', 30)",
+    )
+    .await;
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        2
+    );
+    let days: Vec<Decimal> = balances(&app, pea)
+        .await
+        .into_iter()
+        .map(|(_, b)| b.normalize())
+        .collect();
+    // 80 x 4.40 + 10 x 3 + 100 and 80 x 4.42 + 10 x 3 + 100.
+    assert_eq!(days[..2], [d("482"), d("483.6")]);
+}
+
+/// The cutoff is fixed at the first boot even when no account holds an ISIN line yet: an account
+/// that gets one later is not examined on days valued by ISIN since.
+#[tokio::test]
+async fn the_cutoff_is_fixed_before_any_isin_line_exists() {
+    let app = TestApp::with_admin().await;
+    let settings = SqlAppSettings(app.state.db.clone());
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        0
+    );
+    assert_eq!(cutoff(&app).await.as_deref(), Some("2026-01-15"));
+
+    app.clock.set("2026-03-01T10:00:00Z".parse().unwrap());
+    let pea = pea_683(&app).await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+             ('MULYF', '2026-02-20', 376.28), ('{LU}', '2026-02-20', 4.40);\
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) \
+             VALUES ({pea}, '2026-02-20', 30202.40, 404.65, 'DERIVED')"
+        ),
+    )
+    .await;
+    // The two January days before the cutoff are corrected, the February one is not.
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        2
+    );
+    let last = balances(&app, pea).await.pop().unwrap();
+    assert_eq!(last, ("2026-02-20".to_owned(), d("30202.40")));
+}
+
+/// Today's snapshot is never examined, even under a cutoff later than today, so only the guard
+/// on today keeps it.
+#[tokio::test]
+async fn todays_derived_snapshot_is_left_alone() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO app_setting (setting_key, value) VALUES ('{ISIN_HISTORY_CUTOFF_KEY}', '2026-02-01') \
+             ON CONFLICT (setting_key) DO UPDATE SET value = EXCLUDED.value;\
+             INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+             ('MULYF', '2026-01-15', 376.28), ('{LU}', '2026-01-15', 4.40);\
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) \
+             VALUES ({pea}, '2026-01-15', 30202.40, 404.65, 'DERIVED')"
+        ),
+    )
+    .await;
+    let settings = SqlAppSettings(app.state.db.clone());
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        2
+    );
+    let last = balances(&app, pea).await.pop().unwrap();
+    assert_eq!(last, ("2026-01-15".to_owned(), d("30202.40")));
+}
+
+/// The rewrite's write: a row marked MANUAL after it was read (by another instance) is left alone.
+#[tokio::test]
+async fn a_snapshot_turned_manual_after_the_read_is_not_written() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    let id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM balance_snapshot WHERE account_id = $1 AND date = '2026-01-10'",
+    )
+    .bind(pea)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    sql(
+        &app,
+        &format!("UPDATE balance_snapshot SET source = 'MANUAL' WHERE id = {id}"),
+    )
+    .await;
+
+    let written = picsou::ledger::snapshots::update_derived_balance(&app.state.db, id, d("452"))
+        .await
+        .unwrap();
+    assert!(!written);
+    assert_eq!(balances(&app, pea).await[0].1.normalize(), d("30202.4"));
+
+    sql(
+        &app,
+        &format!("UPDATE balance_snapshot SET source = 'DERIVED' WHERE id = {id}"),
+    )
+    .await;
+    assert!(
+        picsou::ledger::snapshots::update_derived_balance(&app.state.db, id, d("452"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(balances(&app, pea).await[0].1.normalize(), d("452"));
 }
