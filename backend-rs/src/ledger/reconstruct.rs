@@ -37,7 +37,11 @@ pub async fn reconstruct(
         account.account_type,
         AccountType::Pea | AccountType::CompteTitres
     );
-    if !securities_replay && !account.account_type.is_ledger() {
+    // Liabilities are skipped too: their rows include pending card lines that are not settled
+    // movements, and walking them back would shift every earlier day permanently.
+    if !securities_replay
+        && (!account.account_type.is_ledger() || account.account_type.is_liability())
+    {
         return Ok(0);
     }
     let ledger = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
@@ -163,7 +167,11 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
 }
 
 /// Walks a cash ledger backwards from the balance at `as_of`: the balance at the end of a day is
-/// that anchor minus everything booked after it, exact as long as the ledger is complete.
+/// that anchor minus everything booked after it, exact as long as the ledger is complete. The
+/// walk runs in the account's native currency and each derived day is converted to EUR once, at
+/// one rate, so the anchor and the derived days share the same rate basis. An account whose
+/// ledger does not reconcile with the snapshots already stored is skipped entirely: a partial
+/// ledger would write permanently wrong days, and existing rows are never overwritten.
 async fn cash(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -172,20 +180,74 @@ async fn cash(
     balance_as_of_eur: Decimal,
     as_of: NaiveDate,
 ) -> AppResult<Vec<NewSnapshot>> {
+    let native =
+        !account.currency.trim().is_empty() && !account.currency.eq_ignore_ascii_case("EUR");
+    // On a foreign-currency account, one rate converts the anchor and every derived day alike.
+    let rate = if native {
+        Some(to_eur_or_fail(prices, Decimal::ONE, &account.currency).await?)
+    } else {
+        None
+    };
     let mut daily_movement: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
     for tx in ledger.iter().filter(|tx| tx.date <= as_of) {
-        let amount_eur = to_eur_or_fail(prices, tx.amount, &tx.native_currency).await?;
-        *daily_movement.entry(tx.date).or_default() += amount_eur;
+        let amount = if native {
+            tx.amount
+        } else {
+            to_eur_or_fail(prices, tx.amount, &tx.native_currency).await?
+        };
+        *daily_movement.entry(tx.date).or_default() += amount;
     }
     let Some(oldest) = daily_movement.keys().next().copied() else {
         return Ok(Vec::new());
     };
-    let mut existing = existing_dates(conn, account.id, oldest, as_of).await?;
+    let existing_snaps =
+        snapshots::find_by_account_between(conn, account.id, oldest, as_of).await?;
+    let mut existing: HashSet<NaiveDate> = existing_snaps.iter().map(|s| s.date).collect();
+    // Reconcile the walk against the snapshots already known: the implied balance at each of
+    // their dates must match what is stored, within a small tolerance.
+    let tolerance = Decimal::new(1, 2); // 0.01 EUR
+    for snap in &existing_snaps {
+        let after: Decimal = daily_movement
+            .range((
+                std::ops::Bound::Excluded(snap.date),
+                std::ops::Bound::Unbounded,
+            ))
+            .map(|(_, m)| *m)
+            .sum();
+        let implied_eur = match rate {
+            Some(r) => (divide(balance_as_of_eur, r, 8, HALF_UP) - after) * r,
+            None => balance_as_of_eur - after,
+        };
+        if (implied_eur - snap.balance).abs() > tolerance {
+            tracing::warn!(
+                "History reconstruction skipped account {}: its ledger does not reconcile with the snapshot of {} (implied {}, stored {})",
+                account.id,
+                snap.date,
+                implied_eur,
+                snap.balance
+            );
+            return Ok(Vec::new());
+        }
+    }
     let mut created = Vec::new();
-    let mut running = balance_as_of_eur;
+    let mut running = match rate {
+        Some(r) => divide(balance_as_of_eur, r, 8, HALF_UP),
+        None => balance_as_of_eur,
+    };
     for (day, movement) in daily_movement.iter().rev() {
         // A cash account has no cost basis distinct from its balance.
-        add_if_absent(&mut created, account, *day, running, running, &mut existing);
+        let (balance, invested) = match rate {
+            Some(r) => (running * r, running * r),
+            None => (running, running),
+        };
+        add_if_absent(
+            &mut created,
+            account,
+            *day,
+            balance,
+            invested,
+            &mut existing,
+        );
         running -= *movement;
     }
     Ok(created)
@@ -382,8 +444,9 @@ async fn persist(
     if created.is_empty() {
         return Ok(0);
     }
-    // ON CONFLICT DO NOTHING: a concurrent sync may have written the same date first, and one
-    // failed insert must not abort the whole transaction on PostgreSQL.
+    // ON CONFLICT DO NOTHING: a concurrent sync may have written the same date first. Under
+    // REPEATABLE READ a conflicting insert can still raise 40001; the caller's per-account
+    // savepoint rolls that back without aborting the whole sweep.
     let mut written = 0u64;
     for snapshot in created {
         written += snapshots::insert_if_absent(&mut *conn, snapshot, now).await?;
