@@ -174,7 +174,7 @@
 | Logos beside holding tickers (crypto: batched CoinGecko lookup; shares/ETFs: Yahoo quote page, stored in PostgreSQL) | 2026-11-05 | [holding-logos.md](./features/holding-logos.md) |
 | La Banque Postale sync (sidecar replacing Enable Banking) | 2026-11-06 | [la-banque-postale.md](./features/la-banque-postale.md) |
 | BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-11-09 | [bnp-paribas.md](./features/bnp-paribas.md) |
-| Add Account modal (unified sync + manual) | 2026-08-13 | [add-account-modal.md](./features/add-account-modal.md) |
+| Add Account modal (unified sync + manual) | 2026-11-28 | [add-account-modal.md](./features/add-account-modal.md) |
 | Account visibility (hidden accounts, `/sync` Comptes tab) | 2026-07-15 | [account-visibility.md](./features/account-visibility.md) |
 | Docker deployment and migration-safe releases | 2026-11-26 | [docker-deployment.md](./features/docker-deployment.md) |
 | Production release backup, preflight, migration and rollback | 2026-10-08 | [release-deployment.md](./features/release-deployment.md) |
