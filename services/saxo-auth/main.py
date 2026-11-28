@@ -207,7 +207,11 @@ class SessionCollector:
 
     def __init__(self) -> None:
         self.base: str | None = None
+        # Where a portfolio call succeeded: the base that serves the data. The platform also sends
+        # its bearer to the relay for calls (logging) that relay serves no portfolio for.
+        self.port_base: str | None = None
         self.authorization: str | None = None
+        self.bearer_targets: set[str] = set()
 
     @property
     def signed_in(self) -> bool:
@@ -218,20 +222,33 @@ class SessionCollector:
 
     def _on_response(self, response: Any) -> None:
         try:
+            header = response.request.headers.get("authorization")
+            bearer = header if header and header.lower().startswith("bearer ") else None
+            if bearer is not None and len(self.bearer_targets) < 20:
+                # Host and first path segments only, for a diagnostic line: never the token.
+                parts = urlsplit(response.url)
+                prefix = "/".join(parts.path.split("/")[:3])
+                self.bearer_targets.add(f"{parts.netloc}{prefix} {response.status}")
             base = openapi_base(response.url)
             if base is None or response.status != 200:
                 return
-            header = response.request.headers.get("authorization")
             path = response.url[len(base):]
         except Exception:  # noqa: BLE001 - a dead response must never break the login
             return
-        bearer = header if header and header.lower().startswith("bearer ") else None
-        if bearer is None and not path.startswith(SIGNED_IN_PREFIX):
+        if path.startswith(SIGNED_IN_PREFIX):
+            self.port_base = base
+        elif bearer is None:
             return
-        if self.base is None or bearer is not None:
+        if self.base is None:
             self.base = base
         if bearer is not None:
             self.authorization = bearer
+
+    def candidate_bases(self) -> list[str]:
+        """The bases to read the portfolio from, best first: where a portfolio call succeeded,
+        then Saxo's gateway, then the relay."""
+        ordered = [self.port_base, OPENAPI_BASES[1], OPENAPI_BASES[0]]
+        return list(dict.fromkeys(base for base in ordered if base))
 
     async def wait_until(self, deadline: float) -> bool:
         while not self.signed_in and time.monotonic() < deadline:
@@ -700,8 +717,28 @@ class _Reader:
         raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")
 
 
-async def read_accounts(reader: _Reader) -> list[dict[str, Any]]:
-    client = await reader.get("/port/v1/clients/me")
+async def open_reader(page: Page, collector: SessionCollector) -> tuple[_Reader, dict[str, Any]]:
+    """The reader on the first base that serves the client, with that answer. A base that does not
+    know the portfolio (404) gives way to the next; any other refusal stands."""
+    for base in collector.candidate_bases():
+        reader = _Reader(page, base, collector.authorization)
+        try:
+            client = await reader.get("/port/v1/clients/me")
+        except HTTPException as exc:
+            if exc.detail != "UPSTREAM_FORMAT_CHANGED":
+                raise
+            log.info("Saxo base does not serve the portfolio (host=%s)", urlsplit(base).netloc)
+            continue
+        log.info("Saxo portfolio read through host=%s", urlsplit(base).netloc)
+        return reader, client
+    log.warning("Saxo found no base serving the portfolio (bearer calls seen: %s)",
+                ", ".join(sorted(collector.bearer_targets)) or "none")
+    raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+
+
+async def read_accounts(reader: _Reader, client: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    if client is None:
+        client = await reader.get("/port/v1/clients/me")
     client_key = client.get("ClientKey")
     if not isinstance(client_key, str) or not client_key:
         raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
@@ -748,8 +785,8 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
                 # The stored session no longer opens the platform: Saxo shows its login again.
                 raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
             raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        reader = _Reader(page, collector.base or OPENAPI_BASES[0], collector.authorization)
-        return [AccountPayload.model_validate(account) for account in await read_accounts(reader)]
+        reader, client = await open_reader(page, collector)
+        return [AccountPayload.model_validate(account) for account in await read_accounts(reader, client)]
     except SaxoFormatError as exc:
         log.warning("Saxo portfolio rejected (code=%s)", exc.code)
         raise HTTPException(status_code=502, detail=exc.code) from exc
