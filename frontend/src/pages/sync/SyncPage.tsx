@@ -37,6 +37,7 @@ const BourseDirectTab = lazyWithRetry(() => import('./BourseDirectTab').then((m)
 const AccountsVisibilityTab = lazyWithRetry(() => import('./AccountsVisibilityTab').then((m) => ({ default: m.AccountsVisibilityTab })))
 const DegiroTab = lazyWithRetry(() => import('./DegiroTab').then((m) => ({ default: m.DegiroTab })))
 const AmundiTab = lazyWithRetry(() => import('./AmundiTab').then((m) => ({ default: m.AmundiTab })))
+const SaxoTab = lazyWithRetry(() => import('./SaxoTab').then((m) => ({ default: m.SaxoTab })))
 const CmesTab = lazyWithRetry(() => import('./CmesTab').then((m) => ({ default: m.CmesTab })))
 const NatixisTab = lazyWithRetry(() => import('./NatixisTab').then((m) => ({ default: m.NatixisTab })))
 const CicTab = lazyWithRetry(() => import('./CicTab').then((m) => ({ default: m.CicTab })))
@@ -133,6 +134,7 @@ export function SyncPage() {
       case 'yomoni': return <YomoniTab />
       case 'wise': return <WiseTab />
       case 'amundi': return <AmundiTab />
+      case 'saxo': return <SaxoTab />
       case 'cmes': return <CmesTab />
       case 'natixis': return <NatixisTab />
       case 'cic': return <CicTab />
