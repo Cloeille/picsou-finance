@@ -6,10 +6,10 @@ colors:
   vault-dark: "oklch(0.145 0 0)"
   card-light: "oklch(1 0 0)"
   card-dark: "oklch(0.205 0 0)"
-  coffre-blue: "oklch(0.488 0.243 264.376)"
-  coffre-blue-dark: "oklch(0.707 0.165 254.624)"
-  coffre-blue-foreground: "oklch(0.97 0.014 254.604)"
-  coffre-blue-foreground-dark: "oklch(0.19 0.06 267.935)"
+  emerald: "oklch(0.471 0.094 166.5)"
+  emerald-dark: "oklch(0.75 0.13 166)"
+  emerald-foreground: "oklch(1 0 0)"
+  emerald-foreground-dark: "oklch(0.256 0.046 168.5)"
   ledger-ink: "oklch(0.145 0 0)"
   ledger-ink-dark: "oklch(0.985 0 0)"
   quiet-slate: "oklch(0.45 0 0)"
@@ -26,7 +26,7 @@ colors:
   growth-green-3: "oklch(0.596 0.145 163.225)"
   growth-green-4: "oklch(0.508 0.118 165.612)"
   growth-green-5: "oklch(0.432 0.095 166.913)"
-  focus-ring: "oklch(0.708 0 0)"
+  focus-ring: "oklch(0.471 0.094 166.5)"
 typography:
   display:
     fontFamily: "'Plus Jakarta Sans Variable', sans-serif"
@@ -69,17 +69,17 @@ Picsou is a strongbox that does not need to look austere. The interface carries 
 
 The system rejects the four traps named in PRODUCT.md. It is not generic fintech flash — no violet gradients, no neon, no flat-design mascots. It is not a cold technical dashboard — the human behind the numbers stays legible. It is not hollow marketing — the numbers are always real and always present. And it is not a traditional banking app — the user's patrimony, not the bank's product catalog, owns the screen. What sits between these rejections is the register: credible without being cold, warm without being childish, composed enough that the data breathes.
 
-Density is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one confident blue carries the brand, neutrals carry everything else, and a green family reserved for growth-positive charts. Components are flat by default: depth is conveyed by tonal layering and a hairline ring, never by drop shadows. Motion is present where it carries feedback (a press, a sync, a value change) and silent everywhere else.
+Density is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one deep emerald (`#0B6B4F`) carries the brand, pure white and neutral grays carry everything else, and a matching emerald chart ramp renders ordered series. Components are flat by default: depth is conveyed by tonal layering and a hairline ring, never by drop shadows. Motion is present where it carries feedback (a press, a sync, a value change) and silent everywhere else.
 
 **Key Characteristics:** restrained palette, flat surfaces with hairline rings, single-sans typographic hierarchy, calm motion, WCAG AA with AAA on every figure the user came to read.
 
 ## 2. Colors: The Vault Palette
 
-One confident blue, honest neutrals, and a reserved green family for growth. The palette never raises its voice.
+One deep emerald, honest neutrals, and a reserved growth ramp for charts. The palette never raises its voice.
 
 ### Primary
-- **Coffre Blue** (`oklch(0.488 0.243 264.376)`): the brand anchor. A saturated blue-violet that carries identity without aggression. Used on primary actions, the active nav state, links, and focusable emphasis. Its rarity is the point — it appears on the small fraction of the screen that *does* something.
-- **Coffre Blue (dark)** (`oklch(0.707 0.165 254.624)`, foreground `oklch(0.19 0.06 267.935)`): the dark-mode counterpart, lifted so primary text, tinted badges and progress fills clear WCAG AA on the dark card (6.8:1 as text, 5.7:1 against a muted track). No blue can do that and also carry near-white text, so in dark mode primary fills take a deep navy label (7.0:1, and 4.8:1 on the translucent `bg-primary/80` hover over the canvas). Ink drawn on a member's own avatar colour is white, never `primary-foreground`.
+- **Emerald** (`#0B6B4F`, `oklch(0.471 0.094 166.5)`, foreground `#FFFFFF` `oklch(1 0 0)`): the brand anchor. A deep, composed emerald that carries identity without aggression (6.45:1 on white canvas and card, 5.91:1 on muted tracks). Used on primary actions, active tabs, links, and focus rings (`--ring`). Its rarity is the point — it appears on the small fraction of the screen that *does* something. Brand accents in the coin wordmark and brand collateral include Tranche (`#06452F`), Liseré (`#BDE8D6`), and Encre (`#0E1116`).
+- **Emerald (dark)** (`#49C89B`, `oklch(0.75 0.13 166)`, foreground Forest `#062A1F` `oklch(0.256 0.046 168.5)`): the dark-mode counterpart, lifted so primary text, tinted badges and progress fills clear WCAG AA on the dark card (8.52:1 as text, 7.19:1 against a muted track). Primary fills take a deep Forest label (7.36:1 at rest, and 4.89:1 on the translucent `bg-primary/80` hover over the dark canvas). Ink drawn on a member's own avatar colour is white, never `primary-foreground`.
 
 ### Neutral
 - **Vault Light / Ledger Ink** (`oklch(1 0 0)` background, `oklch(0.145 0 0)` ink): the canvas and its text. True white and near-black, achromatic — no warm drift, no cream. The clarity is deliberate: financial figures read against pure contrast.
@@ -94,9 +94,9 @@ One confident blue, honest neutrals, and a reserved green family for growth. The
 - **Growth Green family** (`chart-1` through `chart-5`, `oklch(0.845→0.432 0.143→0.095 ~165)`): a five-step green ramp reserved for charts and positive-value visualization. Lightened for area fills, deepened for primary series. Hue is held near-constant so the family reads as one gesture; lightness does the differentiation, keeping the palette accessible beyond hue alone. Dark mode shifts `chart-2`…`chart-5` one emerald step lighter (`0.845→0.508`) so the darkest series still clears 3:1 against the dark card, and the net-worth area wash drops to `--chart-area-opacity: 0.08` so lines drawn over it keep that 3:1.
 
 ### Named Rules
-**The One Voice Rule.** Coffre Blue is the only saturated color permitted on interactive chrome. It appears on ≤10% of any given screen. Its rarity is what makes it read as confidence rather than decoration.
+**The One Voice Rule.** Emerald (`#0B6B4F` light / `#49C89B` dark) is the only saturated color permitted on interactive chrome — no blue, indigo, sky, yellow, or amber chrome. It appears on ≤10% of any given screen. Its rarity is what makes it read as confidence rather than decoration.
 
-**The Green Is For Growth Rule.** The Growth Green family never appears on buttons, prose, or chrome. It is reserved for charts and positive financial movement: signed variations and flows that would turn Alert Red when negative (net cashflow, upcoming net, P&L, gains/losses, period changes) and incoming transaction inflows use Growth Green 4 (`text-emerald-700`, `oklch(0.508 0.118 165.612)`, 5.37:1 on light card / 4.92:1 on light muted) in light mode and dark `chart-2` (`dark:text-emerald-400`, `oklch(0.765 0.177 163.223)`, 9.27:1 on dark card) in dark mode, paired with Alert Red (`text-destructive`, 4.76:1 light / 6.19:1 dark) for negative variations and neutral Ledger Ink for zero — always through the shared `signedAmountClass` helper or `<CurrencyDisplay colorBySign />`. Mixing green into unrelated UI chrome dilutes both the brand voice and the semantic.
+**The Green Is For Growth Rule.** Outside `primary` interactive chrome, the Growth Green chart ramp (`--chart-1..5`) and signed-movement emerald (`text-emerald-700`, `oklch(0.508 0.118 165.612)`, 5.37:1 on light card / 4.92:1 on light muted; `dark:text-emerald-400`, `oklch(0.765 0.177 163.223)`, 9.27:1 on dark card) are reserved for charts and positive financial movement: signed variations and flows that would turn Alert Red when negative (net cashflow, upcoming net, P&L, gains/losses, period changes) and incoming transaction inflows, paired with Alert Red (`text-destructive`, 4.76:1 light / 6.19:1 dark) for negative variations and neutral Ledger Ink for zero — always through the shared `signedAmountClass` helper or `<CurrencyDisplay colorBySign />`. Never tint unsigned amounts or static surfaces green.
 
 **The Critical Ink Rule.** Unsigned amounts, balances, totals, wealth headlines, ceilings, targets, and alerts — any absolute figure the user came to read — render in Ledger Ink (`oklch(0.145 0 0)`), never in Quiet Slate and never tinted green. Quiet Slate is for supporting prose only. This is how the system meets AAA on critical content while keeping Growth Green and Alert Red strictly scoped to signed movement.
 
@@ -135,7 +135,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 
 ### Buttons
 - **Shape:** rounded-md (0.5rem), `bg-clip-padding` to keep backgrounds crisp on the radius.
-- **Primary:** Coffre Blue (`bg-primary`) with `primary-foreground` text; hover drops to 80% opacity (`hover:bg-primary/80`) for a settled, not flashy, response. Default height 2.5rem (h-10), padding px-8.
+- **Primary:** Emerald (`bg-primary`) with `primary-foreground` text (white in light mode, Forest `#062A1F` in dark mode); hover drops to 80% opacity (`hover:bg-primary/80`) for a settled, not flashy, response. Default height 2.5rem (h-10), padding px-8.
 - **Active feedback:** `active:not-aria-[haspopup]:scale-[0.96]` — a subtle 4% press scale, the "posé et vivant" gesture. Buttons with popovers (dropdowns) do not scale, since the click opens rather than commits.
 - **Secondary / Outline / Ghost:** secondary uses Soft Secondary surface; outline uses Hairline Border with input-tinted background; ghost is transparent until hover, where it picks up Muted Surface. All share the same height, radius, and motion as Primary.
 - **Destructive:** a tinted red (`bg-destructive/10`), not a solid red — the danger is legible without shouting, and darkens on hover.
@@ -144,7 +144,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 
 ### Badges
 - **Shape:** rounded-full, height 1.25rem (h-5), 0.625rem text — the smallest typographic element in the system.
-- **Variants:** default (Coffre Blue), secondary (Soft Secondary), destructive (Alert Red at 10% tint), outline (bordered, input-tinted). Same tonal logic as buttons, miniaturized.
+- **Variants:** default (Emerald), secondary (Soft Secondary), destructive (Alert Red at 10% tint), outline (bordered, input-tinted). Same tonal logic as buttons, miniaturized.
 
 ### Cards
 - **Corner:** rounded-4xl (1.625rem) — the most generous radius in the system. Cards are the soft containers of the dashboard.
@@ -165,7 +165,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Z-index tiers:** `MobileBottomNav` (`z-40`) < `Dialog`/`Sheet` (`z-50`) < `DropdownMenu`/`Select` (`z-[60]`, `collisionPadding={16}`) < `Tooltip` (`z-[70]`).
 
 ### Navigation
-- **Sidebar (desktop):** single full-height sidebar (`w-64`), compact navigation items, "What's new" + GitHub star card above one unified bottom account menu (Settings, Sync, Hide/show amounts, Admin, Logout).
+- **Sidebar (desktop):** single full-height sidebar (`w-64`), Picsou coin wordmark (`picsou-wordmark.svg`, 27px tall) pinned at top, navigation items aligned via shared `--page-header-height` / `--page-header-gap` CSS tokens so the top outline of the first tab lines up with the first card below `PageHeader`, "What's new" + GitHub star card above one unified bottom account menu (Settings, Sync, Hide/show amounts, Admin, Logout).
 - **Mobile bottom nav:** fixed `z-40` bottom bar on small screens.
 - **Tab bars:** unified bordered segmented bar (`rounded-lg border border-border/60 bg-background/80 p-1`) with solid `bg-primary text-primary-foreground` active pill. Tabs are text-only across every section (no leading icons). When categories exceed 5 active items, overflow and empty categories collapse into a right-aligned custom "More" dropdown.
 
@@ -183,7 +183,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 ## 6. Do's and Don'ts
 
 ### Do:
-- **Do** keep Coffre Blue to ≤10% of any screen. It marks interactive identity and nothing else.
+- **Do** keep Emerald (`#0B6B4F` light / `#49C89B` dark) to ≤10% of any screen. It marks interactive identity and nothing else.
 - **Do** render every amount, balance, and alert in Ledger Ink (`oklch(0.145 0 0)`). Critical figures meet AAA this way.
 - **Do** use the Growth Green family *only* in charts and for positive financial movement.
 - **Do** keep cards flat at rest — a hairline ring (`ring-1 ring-foreground/10`) defines the edge, no shadow.

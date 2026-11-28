@@ -222,7 +222,7 @@ const DashboardPage = lazy(() =>
 
 - Imported via `@import "tailwindcss"` in `index.css`.
 - oklch color tokens for both light and dark themes (defined in `:root` and `.dark`).
-- Font: **Geist Variable** (`@fontsource-variable/geist`).
+- Font: **Plus Jakarta Sans Variable** (`@fontsource-variable/plus-jakarta-sans`).
 - Radius scale from `--radius` base.
 
 ### shadcn/ui

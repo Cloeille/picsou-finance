@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Emerald visual identity, coin wordmark, and aligned sidebar navigation.** Replaced Coffre Blue
+  across all interactive chrome (buttons, active tabs, focus rings, sidebar primary tokens, and
+  hardcoded blue chrome utilities) with Emerald (`#0B6B4F` with white ink in light mode; `#49C89B`
+  with `#062A1F` Forest ink in dark mode), preserving pure neutral surfaces and WCAG AA/AAA
+  contrast. Replaced the text brand mark and legacy white logos with the new vector coin wordmark
+  (`picsou-wordmark.svg`) following light and dark themes, and aligned the top of the first desktop
+  sidebar tab flush with the first card below `PageHeader` using shared CSS layout tokens.
 - **Single essential-expense suggestion in the allocation targets dialog.** The "My allocation
   targets" modal now shows one suggestion instead of two: the estimate derived from observed
   months (rounded to the euro) is used first for both suggestions and empty-field prefilling, with

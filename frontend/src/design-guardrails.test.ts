@@ -10,8 +10,18 @@ const allTsxRaw = import.meta.glob<string>('./**/*.tsx', {
   eager: true,
 })
 
+const allTsRaw = import.meta.glob<string>('./**/*.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+})
+
 const tsxEntries = Object.entries(allTsxRaw)
   .filter(([file]) => !file.includes('.test.'))
+  .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
+
+const sourceEntries = [...Object.entries(allTsxRaw), ...Object.entries(allTsRaw)]
+  .filter(([file]) => !file.includes('.test.') && !file.startsWith('./demo/'))
   .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
 
 function sourceOf(relPath: string): string {
@@ -95,8 +105,41 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Yellow/amber UI chrome is forbidden in Picsou. Use neutral muted surfaces, Coffre Blue primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
+      'Yellow/amber UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
     ).toEqual([])
+  })
+
+  it('forbids blue/indigo/sky chrome classes and keeps brand tokens emerald in index.css', () => {
+    const chromeBlueRx = /\b(?:bg|text|border|ring|stroke|fill|from|to|via)-(?:blue|indigo|sky)-\d/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (chromeBlueRx.test(content)) violations.push(file)
+    }
+    expect(
+      violations,
+      'Blue/indigo/sky UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md & CONTRIBUTING.md).',
+    ).toEqual([])
+
+    const nonSliceCss = indexCss
+      .split('\n')
+      .filter((line) => !/^\s*--slice-\d+:/.test(line))
+      .join('\n')
+    expect(nonSliceCss, 'Do not re-introduce blue/indigo/sky utilities in index.css outside --slice-N').not.toMatch(
+      /\b(?:blue|indigo|sky)-\d/,
+    )
+    expect(nonSliceCss, 'Do not re-introduce legacy Coffre Blue hues in index.css').not.toMatch(
+      /oklch\([\d.]+ [\d.]+ (?:254|259|262|264|265|267)\b/,
+    )
+
+    for (const token of ['primary', 'ring', 'sidebar-primary', 'sidebar-ring']) {
+      const matches = [...nonSliceCss.matchAll(new RegExp(`--${token}:\\s*oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`, 'g'))]
+      expect(matches.length, `Expected :root and .dark definitions for --${token}`).toBe(2)
+      for (const match of matches) {
+        const hue = Number(match[3])
+        expect(hue, `--${token} hue must stay in the emerald range (155..175)`).toBeGreaterThanOrEqual(155)
+        expect(hue, `--${token} hue must stay in the emerald range (155..175)`).toBeLessThanOrEqual(175)
+      }
+    }
   })
 
   it('forbids bare variant="link" buttons', () => {

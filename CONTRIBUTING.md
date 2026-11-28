@@ -97,16 +97,17 @@ is rejected with the matching rule and expected pattern.
   look like prefilled values; use explicit unit labels (e.g., `Montant (€)`).
 
 ### 2. Palette & restraint
-- **No yellow or amber UI chrome**: never use `bg-amber-*`, `text-amber-*`, `border-amber-*`,
-  `bg-yellow-*`, `text-yellow-*`, or `border-yellow-*` for banners, cards, badges, warnings, or
-  buttons. Use neutral muted surfaces, Coffre Blue (`primary`) for primary interactive state, or
-  `destructive` red for real errors and destructive actions. *(Enforced in CI; only the 3 tiny
-  semantic status dots in `PriceFreshnessDot`, `LoanMonthlyBreakdownCard`, and `SetupStepAdmin` are
-  exempt.)*
-- **No blue-on-blue icon boxes**: icons inside neutral containers use `bg-muted text-foreground` or
-  `text-muted-foreground`, never saturated blue boxes inside blue cards.
+- **No yellow, amber, or blue UI chrome**: never use `bg-amber-*`, `text-amber-*`, `border-amber-*`,
+  `bg-yellow-*`, `text-yellow-*`, `border-yellow-*`, or `blue-*`/`indigo-*`/`sky-*` classes for
+  banners, cards, badges, warnings, or buttons. Use neutral muted surfaces, Emerald (`primary`,
+  `#0B6B4F` light / `#49C89B` dark) for primary interactive state, or `destructive` red for real
+  errors and destructive actions. *(Enforced in CI; only the 3 tiny semantic status dots in
+  `PriceFreshnessDot`, `LoanMonthlyBreakdownCard`, and `SetupStepAdmin` are exempt from the
+  amber rule, and categorical `--slice-N` chart tokens are exempt from the blue rule.)*
+- **No saturated-on-saturated icon boxes**: icons inside neutral containers use `bg-muted text-foreground` or
+  `text-muted-foreground`, never saturated boxes inside saturated cards.
 - **No bare `variant="link"` buttons**: use `variant="outline"` or `variant="ghost"` buttons for
-  actions, never unstyled blue text link-buttons. *(Enforced in CI.)*
+  actions, never unstyled text link-buttons. *(Enforced in CI.)*
 
 ### 3. Layout widths, spacing & grids
 - **Main workspace width**: pages sit inside `AppLayout` (`mx-auto w-full max-w-7xl` with

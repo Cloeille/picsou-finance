@@ -31,6 +31,7 @@ import { useProfileStore } from '@/stores/profile-store'
 import { cn } from '@/lib/utils'
 import { NAV_ITEMS, FAMILY_NAV_ITEM } from './sidebar-nav-items'
 import { SidebarWhatsNewCard } from './SidebarWhatsNewCard'
+import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 
 function AccountMenuFooterItems({
   showAdmin,
@@ -121,7 +122,7 @@ function NavItem({
       variant={isActive ? 'muted' : 'default'}
       className={cn(
         'min-h-[54px] rounded-xl px-3 py-2',
-        isActive && 'bg-muted ring-1 ring-border',
+        isActive && 'border-border bg-muted',
       )}
     >
       <NavLink to={to} end={end}>
@@ -192,10 +193,8 @@ export function AppSidebar() {
     <nav
       className="hidden h-[calc(100vh-2rem)] w-64 shrink-0 flex-col rounded-xl bg-background px-2.5 py-3.5 md:flex"
     >
-      <div className="mb-3 flex items-center px-3">
-        <span className="font-heading text-[22px] font-bold leading-7 tracking-tight text-foreground select-none">
-          Picsou
-        </span>
+      <div className="mb-[var(--page-header-gap)] flex h-[calc(var(--page-header-height)+var(--main-content-pad-y)-0.875rem)] items-start px-3">
+        <PicsouWordmark className="h-[27px]" />
       </div>
 
       <div className="flex flex-col gap-1.5">

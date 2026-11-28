@@ -52,7 +52,7 @@ function contrast(x: Rgb, y: Rgb): number {
   return (hi! + 0.05) / (lo! + 0.05)
 }
 
-describe.each([':root', '.dark'])('%s primary tokens meet WCAG AA', (selector) => {
+describe.each([':root', '.dark'])('%s primary and sidebar tokens meet WCAG AA', (selector) => {
   const t = themeTokens(selector)
 
   it('primary text reads on the canvas, a card and its own 10% tint', () => {
@@ -65,13 +65,23 @@ describe.each([':root', '.dark'])('%s primary tokens meet WCAG AA', (selector) =
     expect(contrast(t['primary-foreground']!, t.primary!)).toBeGreaterThanOrEqual(4.5)
   })
 
+  it('sidebar-primary reads on the sidebar surface and carries sidebar-primary-foreground cleanly', () => {
+    expect(contrast(t['sidebar-primary']!, t.sidebar!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(t['sidebar-primary-foreground']!, t['sidebar-primary']!)).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('a primary progress fill stands out from its muted track', () => {
     expect(contrast(t.primary!, t.muted!)).toBeGreaterThanOrEqual(3)
   })
+
+  it('Ledger Ink (foreground) keeps WCAG AAA on canvas and cards for critical figures', () => {
+    expect(contrast(t.foreground!, t.background!)).toBeGreaterThanOrEqual(7)
+    expect(contrast(t.foreground!, t.card!)).toBeGreaterThanOrEqual(7)
+  })
 })
 
-// Scoped to dark: light mode's white label on blue/80 over white measures 4.2:1 and predates
-// the dark tokens.
+// Scoped to dark: light mode's white label on emerald/80 over white measures 4.2:1, matching the
+// previous light button hover behavior.
 describe('.dark primary button', () => {
   const t = themeTokens('.dark')
 

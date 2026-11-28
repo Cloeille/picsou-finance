@@ -201,7 +201,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                         <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-violet-600 border-2 border-background" />
                       )}
                       {hasManual && (
-                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-blue-500 border-2 border-background" />
+                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-primary border-2 border-background" />
                       )}
                       <ProgressRing pct={pct} color={color} />
                       <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none gap-1">

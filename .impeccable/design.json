@@ -19,19 +19,19 @@
           "oklch(0.145 0 0)"
         ]
       },
-      "coffre-blue": {
+      "emerald": {
         "role": "primary",
-        "displayName": "Coffre Blue",
-        "canonical": "oklch(0.488 0.243 264.376)",
+        "displayName": "Emerald",
+        "canonical": "oklch(0.471 0.094 166.5)",
         "tonalRamp": [
-          "oklch(0.97 0.014 254.604)",
-          "oklch(0.85 0.06 264)",
-          "oklch(0.7 0.14 264)",
-          "oklch(0.6 0.2 264)",
-          "oklch(0.488 0.243 264.376)",
-          "oklch(0.424 0.199 265.638)",
-          "oklch(0.35 0.16 265)",
-          "oklch(0.25 0.1 265)"
+          "oklch(0.896 0.051 167.8)",
+          "oklch(0.82 0.10 166)",
+          "oklch(0.75 0.13 166)",
+          "oklch(0.60 0.12 166)",
+          "oklch(0.471 0.094 166.5)",
+          "oklch(0.347 0.071 163.3)",
+          "oklch(0.256 0.046 168.5)",
+          "oklch(0.18 0.03 168)"
         ]
       },
       "ledger-ink": {
@@ -153,8 +153,8 @@
     {
       "name": "Primary Button",
       "kind": "button",
-      "refersTo": "coffre-blue",
-      "description": "The default action button — Coffre Blue, settled hover, press-scale feedback. Used for the one primary action per region.",
+      "refersTo": "emerald",
+      "description": "The default action button — Emerald (#0B6B4F light / #49C89B dark), settled hover, press-scale feedback. Used for the one primary action per region.",
       "html": "<button class=\"ds-btn-primary\">Sync accounts</button>",
       "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; height: 2.5rem; padding: 0 2rem; gap: 0.5rem; background: var(--primary); color: var(--primary-foreground); font-size: 0.875rem; font-weight: 500; border: 1px solid transparent; border-radius: 0.5rem; cursor: pointer; transition: background-color 150ms cubic-bezier(0.4,0,0.2,1), transform 150ms cubic-bezier(0.4,0,0.2,1); } .ds-btn-primary:hover { background: color-mix(in oklab, var(--primary) 80%, transparent); } .ds-btn-primary:active { transform: scale(0.96); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; box-shadow: 0 0 0 4px color-mix(in oklab, var(--ring) 20%, transparent); }"
     },
@@ -188,7 +188,7 @@
       "refersTo": "hairline-border",
       "description": "Hairline-bordered input, faintly tinted background. Focus transitions border and glow together; invalid rings Alert Red.",
       "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"Search transactions\" />",
-      "css": ".ds-input { height: 2.5rem; width: 100%; padding: 0.5rem 1rem; background: color-mix(in oklab, var(--input) 20%, transparent); border: 1px solid var(--input); border-radius: 0.5rem; color: var(--foreground); font-size: 0.875rem; font-family: 'Geist Variable', sans-serif; outline: none; transition: border-color 150ms cubic-bezier(0.4,0,0.2,1), box-shadow 150ms; } .ds-input::placeholder { color: color-mix(in oklab, var(--muted-foreground) 80%, transparent); } .ds-input:focus { border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 20%, transparent); } .ds-input:aria-invalid { border-color: var(--destructive); box-shadow: 0 0 0 2px color-mix(in oklab, var(--destructive) 20%, transparent); }"
+      "css": ".ds-input { height: 2.5rem; width: 100%; padding: 0.5rem 1rem; background: color-mix(in oklab, var(--input) 20%, transparent); border: 1px solid var(--input); border-radius: 0.5rem; color: var(--foreground); font-size: 0.875rem; font-family: 'Plus Jakarta Sans Variable', sans-serif; outline: none; transition: border-color 150ms cubic-bezier(0.4,0,0.2,1), box-shadow 150ms; } .ds-input::placeholder { color: color-mix(in oklab, var(--muted-foreground) 80%, transparent); } .ds-input:focus { border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 20%, transparent); } .ds-input:aria-invalid { border-color: var(--destructive); box-shadow: 0 0 0 2px color-mix(in oklab, var(--destructive) 20%, transparent); }"
     },
     {
       "name": "Dashboard Card",
@@ -196,44 +196,44 @@
       "refersTo": "card-light",
       "description": "The soft container of the dashboard. Generous radius (rounded-4xl), hairline ring, no shadow at rest. Small bold title per the Small-Bold Rule.",
       "html": "<div class=\"ds-card\"><div class=\"ds-card-header\"><span class=\"ds-card-title\">Net worth</span></div><div class=\"ds-card-body\"><span class=\"ds-card-value\">€42,180.50</span></div></div>",
-      "css": ".ds-card { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 1rem 1rem 1rem; background: var(--card); color: var(--card-foreground); border-radius: 1.625rem; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent); } .ds-card-header { padding: 0 1rem; } .ds-card-title { font-size: 0.875rem; font-weight: 700; font-family: 'Geist Variable', sans-serif; color: var(--card-foreground); } .ds-card-body { padding: 0 1rem; } .ds-card-value { font-size: 1.5rem; font-weight: 700; color: var(--foreground); font-family: 'Geist Variable', sans-serif; }"
+      "css": ".ds-card { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 1rem 1rem 1rem; background: var(--card); color: var(--card-foreground); border-radius: 1.625rem; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent); } .ds-card-header { padding: 0 1rem; } .ds-card-title { font-size: 0.875rem; font-weight: 700; font-family: 'Plus Jakarta Sans Variable', sans-serif; color: var(--card-foreground); } .ds-card-body { padding: 0 1rem; } .ds-card-value { font-size: 1.5rem; font-weight: 700; color: var(--foreground); font-family: 'Plus Jakarta Sans Variable', sans-serif; }"
     },
     {
       "name": "Badge",
       "kind": "chip",
-      "refersTo": "coffre-blue",
+      "refersTo": "emerald",
       "description": "Rounded-full chip, the smallest typographic element (0.625rem). Same tonal logic as buttons, miniaturized. For status labels and tags.",
       "html": "<span class=\"ds-badge ds-badge-primary\">Active</span>",
-      "css": ".ds-badge { display: inline-flex; align-items: center; justify-content: center; height: 1.25rem; padding: 0.125rem 0.5rem; gap: 0.25rem; border: 1px solid transparent; border-radius: 9999px; font-size: 0.625rem; font-weight: 500; font-family: 'Geist Variable', sans-serif; line-height: 1; white-space: nowrap; } .ds-badge-primary { background: var(--primary); color: var(--primary-foreground); } .ds-badge-secondary { background: var(--secondary); color: var(--secondary-foreground); } .ds-badge-destructive { background: color-mix(in oklab, var(--destructive) 10%, transparent); color: var(--destructive); } .ds-badge-outline { background: color-mix(in oklab, var(--input) 20%, transparent); color: var(--foreground); border-color: var(--border); }"
+      "css": ".ds-badge { display: inline-flex; align-items: center; justify-content: center; height: 1.25rem; padding: 0.125rem 0.5rem; gap: 0.25rem; border: 1px solid transparent; border-radius: 9999px; font-size: 0.625rem; font-weight: 500; font-family: 'Plus Jakarta Sans Variable', sans-serif; line-height: 1; white-space: nowrap; } .ds-badge-primary { background: var(--primary); color: var(--primary-foreground); } .ds-badge-secondary { background: var(--secondary); color: var(--secondary-foreground); } .ds-badge-destructive { background: color-mix(in oklab, var(--destructive) 10%, transparent); color: var(--destructive); } .ds-badge-outline { background: color-mix(in oklab, var(--input) 20%, transparent); color: var(--foreground); border-color: var(--border); }"
     },
     {
       "name": "Sidebar Nav Item",
       "kind": "nav",
       "refersTo": "quiet-slate",
-      "description": "Desktop sidebar navigation item. Quiet Slate at rest, Ledger Ink on hover, Coffre Blue accent when active.",
+      "description": "Desktop sidebar navigation item. Quiet Slate at rest, Ledger Ink on hover, muted pill with hairline border when active.",
       "html": "<a class=\"ds-nav-item ds-nav-item-active\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"9\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"5\"/><rect x=\"14\" y=\"12\" width=\"7\" height=\"9\"/><rect x=\"3\" y=\"16\" width=\"7\" height=\"5\"/></svg><span>Dashboard</span></a>",
-      "css": ".ds-nav-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 0.5rem; color: var(--muted-foreground); font-size: 0.875rem; font-weight: 500; font-family: 'Geist Variable', sans-serif; text-decoration: none; transition: background-color 150ms cubic-bezier(0.4,0,0.2,1), color 150ms; cursor: pointer; } .ds-nav-item svg { flex-shrink: 0; } .ds-nav-item:hover { background: var(--muted); color: var(--foreground); } .ds-nav-item-active { background: color-mix(in oklab, var(--sidebar-primary) 12%, transparent); color: var(--sidebar-primary); font-weight: 600; } .ds-nav-item-active:hover { background: color-mix(in oklab, var(--sidebar-primary) 18%, transparent); color: var(--sidebar-primary); } .ds-nav-item:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
+      "css": ".ds-nav-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 0.5rem; color: var(--muted-foreground); font-size: 0.875rem; font-weight: 500; font-family: 'Plus Jakarta Sans Variable', sans-serif; text-decoration: none; transition: background-color 150ms cubic-bezier(0.4,0,0.2,1), color 150ms; cursor: pointer; } .ds-nav-item svg { flex-shrink: 0; } .ds-nav-item:hover { background: var(--muted); color: var(--foreground); } .ds-nav-item-active { background: color-mix(in oklab, var(--sidebar-primary) 12%, transparent); color: var(--sidebar-primary); font-weight: 600; } .ds-nav-item-active:hover { background: color-mix(in oklab, var(--sidebar-primary) 18%, transparent); color: var(--sidebar-primary); } .ds-nav-item:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
     }
   ],
   "narrative": {
     "northStar": "Le Coffre Lumineux",
-    "overview": "Picsou is a strongbox that does not need to look austere. The interface carries real financial data — balances, holdings, net worth — and treats it with the calm seriousness of a private ledger, lit from within rather than bolted shut. The light is the point: the user opens the app to see where they stand, and every surface is arranged so the answer arrives in one glance, without flash, without noise.\n\nThe system rejects four traps: generic fintech flash (violet gradients, neon), cold technical dashboards (jargon, forgetting the human), hollow marketing (animated numbers without real data), and traditional banking apps (product catalog over patrimony). What sits between these rejections is the register: credible without being cold, warm without being childish, composed enough that the data breathes.\n\nDensity is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one confident blue carries the brand, neutrals carry everything else, and a green family reserved for growth-positive charts. Components are flat by default: depth is conveyed by tonal layering and a hairline ring, never by drop shadows.",
+    "overview": "Picsou is a strongbox that does not need to look austere. The interface carries real financial data — balances, holdings, net worth — and treats it with the calm seriousness of a private ledger, lit from within rather than bolted shut. The light is the point: the user opens the app to see where they stand, and every surface is arranged so the answer arrives in one glance, without flash, without noise.\n\nThe system rejects four traps: generic fintech flash (violet gradients, neon), cold technical dashboards (jargon, forgetting the human), hollow marketing (animated numbers without real data), and traditional banking apps (product catalog over patrimony). What sits between these rejections is the register: credible without being cold, warm without being childish, composed enough that the data breathes.\n\nDensity is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one deep emerald (#0B6B4F) carries the brand, pure white and neutral grays carry everything else, and a matching emerald chart ramp renders ordered series. Components are flat by default: depth is conveyed by tonal layering and a hairline ring, never by drop shadows.",
     "keyCharacteristics": [
-      "Restrained palette — one confident blue, honest neutrals, reserved green for growth",
+      "Restrained palette — one deep emerald (#0B6B4F), honest neutrals, matching emerald growth ramp",
       "Flat surfaces with hairline rings — no shadows at rest",
-      "Single-sans typographic hierarchy — Geist Variable, weight and size only",
+      "Single-sans typographic hierarchy — Plus Jakarta Sans Variable, weight and size only",
       "Calm motion — feedback where it carries meaning, silence elsewhere",
       "WCAG AA with AAA on every figure the user came to read"
     ],
     "rules": [
       {
         "name": "The One Voice Rule",
-        "body": "Coffre Blue is the only saturated color permitted on interactive chrome. It appears on ≤10% of any given screen. Its rarity is what makes it read as confidence rather than decoration.",
+        "body": "Emerald (#0B6B4F light / #49C89B dark) is the only saturated color permitted on interactive chrome. It appears on ≤10% of any given screen. Its rarity is what makes it read as confidence rather than decoration.",
         "section": "colors"
       },
       {
         "name": "The Green Is For Growth Rule",
-        "body": "The Growth Green family never appears on buttons, text, or chrome. It is reserved for charts and positive financial movement. Mixing it into the UI vocabulary dilutes both the brand voice and the semantic.",
+        "body": "Outside primary interactive chrome, the Growth Green ramp (--chart-1..5) and signed-movement emerald are reserved for charts and positive financial movement. Never tint unsigned amounts or static surfaces green.",
         "section": "colors"
       },
       {
@@ -263,12 +263,12 @@
       }
     ],
     "dos": [
-      "Do keep Coffre Blue to ≤10% of any screen. It marks interactive identity and nothing else.",
+      "Do keep Emerald (#0B6B4F light / #49C89B dark) to ≤10% of any screen. It marks interactive identity and nothing else.",
       "Do render every amount, balance, and alert in Ledger Ink (oklch(0.145 0 0)). Critical figures meet AAA this way.",
-      "Do use the Growth Green family only in charts and for positive financial movement.",
+      "Do use the Growth Green ramp only in charts and for positive financial movement.",
       "Do keep cards flat at rest — a hairline ring (ring-1 ring-foreground/10) defines the edge, no shadow.",
       "Do reserve shadows for elements that physically float (dialogs, sheets, popovers, tooltips), and keep them soft and diffuse.",
-      "Do use a single typeface (Geist Variable) and build hierarchy from weight and size alone.",
+      "Do use a single typeface (Plus Jakarta Sans Variable) and build hierarchy from weight and size alone.",
       "Do respect prefers-reduced-motion — it is enforced globally in the base stylesheet, and feature motion must work inside that net.",
       "Do make charts distinguishable beyond hue: the Growth Green ramp steps lightness, never relying on hue alone."
     ],
@@ -280,7 +280,7 @@
       "Don't use colored drop shadows or glows as decoration. A shadow that does not say 'this floats' does not exist.",
       "Don't use border-left or border-right greater than 1px as a colored stripe accent. Full borders or background tints only.",
       "Don't apply background-clip: text with a gradient. Emphasis comes from weight or size, never from gradient text.",
-      "Don't pair Geist with a similar geometric sans to 'add variety.' One family, weights and sizes — that is the hierarchy.",
+      "Don't pair Plus Jakarta Sans with another sans or display face to 'add variety.' One family, weights and sizes — that is the hierarchy.",
       "Don't enlarge card titles past 0.875rem. The grid of confident small labels is what makes the dashboard scannable.",
       "Don't put Quiet Slate on critical figures. It is for supporting prose only."
     ]

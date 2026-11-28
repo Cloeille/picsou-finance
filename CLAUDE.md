@@ -83,7 +83,7 @@ Authoritative design files: [`PRODUCT.md`](PRODUCT.md) (strategy: register, user
 - **Register**: product (dashboard serves the product). **Platform**: web (iOS companion under evaluation).
 - **North Star**: "Le Coffre Lumineux" — a strongbox that doesn't need to look austere; credible without being cold, calm, private.
 - **Brand personality**: credible, warm, composed. Rejects generic fintech flash, cold technical dashboards, hollow marketing, and traditional banking apps.
-- **Palette**: restrained — **Coffre Blue** (oklch 0.488 0.243 264.376) is the only saturated color on interactive chrome, ≤10% of any screen. **Growth Green** family is reserved for charts/positive movement only.
+- **Palette**: restrained — **Emerald** (`#0B6B4F`, `oklch(0.471 0.094 166.5)` in light mode; `#49C89B`, `oklch(0.75 0.13 166)` with `#062A1F` Forest ink in dark mode) is the only saturated color on interactive chrome, ≤10% of any screen. Neutral white/gray surfaces stay pure (no beige, cream, or tinted canvas). **Growth Green** chart ramp (`--chart-1..5`) is reserved for charts/positive movement.
 - **Critical figures** (amounts, balances, alerts) render in **Ledger Ink** (oklch 0.145 0 0), never Quiet Slate — this is how the system meets AAA on the content the user came to read. AA everywhere else.
 - **Elevation**: flat by default; hairline ring (`ring-1 ring-foreground/10`) separates cards from canvas, no shadows at rest. Shadows only on floating elements (dialogs, sheets, popovers).
 - **Typography**: single family (Plus Jakarta Sans Variable) — hierarchy from weight and size, never a second face. Card titles small-bold (0.875rem / 700).
