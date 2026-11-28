@@ -606,6 +606,24 @@ class ErrorMappingTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(name), self.assertRaises(fetcher.UpstreamFormatChanged):
                 await run_fetch(ce)
 
+    async def test_synthesis_parse_error_logs_field_path_without_account_data(self):
+        synth = synthesis()
+        synth["items"][0]["identification"]["contractPfmId"] = "SECRET-BAD-ID"
+        synth["items"][0]["identity"]["contractLabel"] = "SECRET-HOLDER-LABEL"
+
+        with self.assertLogs("bpce", "WARNING") as logs:
+            with self.assertRaises(fetcher.UpstreamFormatChanged):
+                await run_fetch(FakeCE(synth=synth))
+
+        rendered = "\n".join(logs.output)
+        self.assertIn(
+            "synthesis unreadable: code=INVALID_SYNTHESIS rejected=items[0].contractPfmId: expected an integer id",
+            rendered,
+        )
+        self.assertIn("accounts fetch failed: UPSTREAM_FORMAT_CHANGED stage=synthesis cause=format", rendered)
+        for secret in ("SECRET-BAD-ID", "SECRET-HOLDER-LABEL", BALANCE_MARKER, SECRET_TOKEN, "0000000011"):
+            self.assertNotIn(secret, rendered)
+
     async def test_a_serialisation_failure_fails_the_whole_import_only_for_the_current_account(self):
         real = fetcher._serialise_account
 
@@ -679,6 +697,32 @@ class UnsupportedPassThroughTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["unsupported"], [{"externalId": "1003", "familyCode": "7", "subFamilyCode": "01"}])
         self.assertNotIn("1003", {a["externalId"] for a in result["accounts"]})
         self.assertNotIn("1003", {r.url.params["accountIds"] for r in ce.tx_requests()})
+
+    async def test_current_account_with_null_pfm_id_is_listed_unsupported_and_rest_imports(self):
+        synth = copy.deepcopy(FIXTURES["synthesis_products"])
+        extra = copy.deepcopy(synth["items"][0])
+        extra["identification"]["contractPfmId"] = None
+        extra["identification"]["contractId"] = {"entityCode": "00000", "id": "0000000099"}
+        extra["identity"]["augmentedCards"] = None
+        synth["items"].insert(0, extra)
+        ce = FakeCE(synth=synth)
+
+        with self.assertLogs("bpce", "INFO") as logs:
+            result = await run_fetch(ce)
+
+        self.assertIn(
+            {"externalId": "contract:0000000099", "familyCode": "1", "subFamilyCode": None},
+            result["unsupported"],
+        )
+        self.assertEqual({a["externalId"] for a in result["accounts"]}, ALL_IDS)
+        self.assertNotIn("contract:0000000099", {r.url.params["accountIds"] for r in ce.tx_requests()})
+        self.assertTrue(
+            any(
+                line.endswith("unsupported contract: family=1 sub=None pfmId=absent idShape=9999999999")
+                for line in logs.output
+            ),
+            logs.output,
+        )
 
     async def test_unsupported_contracts_are_logged_by_codes_and_masked_id_shape_only(self):
         synth = synthesis()

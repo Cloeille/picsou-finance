@@ -1,6 +1,6 @@
 # Feature: Caisse d'Epargne sync
 
-> Last updated: 2026-11-26
+> Last updated: 2026-11-28
 > Status: sidecar, backend and frontend are in the codebase. `docker/docker-compose.yml` runs the `caisse-epargne-auth` sidecar; `application.yml` gives the backend its URL. The user connects from the Sync page (Caisse d'Epargne tab) or the add-account modal: a pop-up shows the bank's virtual keypad, the user clicks his own digits, then approves in Sécur'Pass. There is no keypad table: the sidecar never maps a key image to a digit. Sync is on demand only. Tested offline only: no test covers a full login against the real bank, and the card-transaction `accountIds` is still unverified live (see the sidecar README).
 
 ## Context
@@ -31,7 +31,7 @@ Its session is a `sidecar_session` row with `bank = 'CAISSE_EPARGNE'` (table `ca
 
 ### Supported products
 
-- **Current account** (`CURRENT_ACCOUNT` → `CHECKING`), with its transactions.
+- **Current account** (`CURRENT_ACCOUNT` → `CHECKING`), with its transactions. A family-`1` contract carrying an explicit `identification.contractPfmId: null` has no PFM feed and is listed in `unsupported` (keyed by `contract:<contractId.id>`, with its cards skipped) so every other account still imports; an absent `contractPfmId` key or a malformed non-null id still fails the synthesis. A synthesis parse error logs `synthesis unreadable: code=<code> rejected=<field path>` (field names and positions only, never account values) before failing with `UPSTREAM_FORMAT_CHANGED`.
 - **Livret A** (`LIVRET_A` → `LIVRET_A`), with its transactions.
 - **Livret Jeune** (`LIVRET_JEUNE` → `LIVRET_JEUNE`), with its transactions. The bank files it under the Livret A's code (`3/01`); the product label tells them apart (`JEUNE` in the label). A `3/01` product labelled like a LEP (`LEP`, `EPARGNE POPULAIRE`, whole words) is imported as a `LEP`. An account first imported as a Livret A is re-typed on the next successful import of that account (same external id, history kept). Until then it keeps its type and balance: a run where its transactions cannot be read leaves it out, like any other savings account, except for a LEP (below), which is imported without its transactions.
 - **LDDS** (`LDDS` → `LDDS`), with its transactions. It is a product of its own: it shares the Livret A's regulated rate, never its ceiling. The bank sends each account's own ceiling (`ceiling` in the sidecar contract); nothing hardcodes an LDDS ceiling or reuses the Livret A's.
