@@ -51,6 +51,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Fortuneo: sign-in no longer stalls behind the cookie banner.** When the consent banner appeared after
   the login form, it covered the "Connexion" button and the sign-in timed out. The banner is now dismissed
   again before the click, with Enter as a fallback.
+- **Hidden accounts no longer count in the essential-expense estimate.** A current account synced
+  twice, with one copy hidden, counted every debit twice.
+- **Hidden accounts no longer fill the categorization queue.** Their rows count nowhere in the
+  budget, yet they still showed in the "to categorize" list and its counts, were sent to the AI
+  categorization job, and were counted by the rule preview and "Apply rules". A bank account synced
+  by two connectors, one copy hidden, no longer adds its rows to the queue twice. Hiding or showing
+  an account now refreshes the budget pages and the queue right away (#838).
+- **Crédit Mutuel Épargne Salariale and Natixis fund codes are no longer sent to Yahoo Finance.**
+  The holdings page still asked live prices for their `CMES-` and `NATIXIS-` codes, and the weekly
+  dividend pass asked their dividends, which only got a 404 each time. Neither asks for them now.
+- **An expired BoursoBank session asks for a new login with the in-process connector.** BoursoBank
+  sends an expired session to its logout page, then to another domain, and the connector answered
+  "BoursoBank changed its pages" for good. It now reads that redirect as an expired session, so
+  Picsou logs in again with saved credentials or asks you to.
+- **CIC logins confirmed on the phone go through with the in-process connector.** CIC closes an
+  idle connection just as the next confirmation check goes out on it, and that one failed check
+  withdrew the login as "CIC is temporarily unavailable". The check (and its withdrawal) is now
+  sent again once on a fresh connection, for CIC and Crédit Mutuel Épargne Salariale alike.
 - **Unclassified amounts and wrong synthetic-ETF exposure in Analysis → Diversification.**
   - Summed distinct raw sub-sector/country labels mapping to the same canonical key while never
     summing identical raw labels: known Boursorama 2-way French sector collisions (`Biens de
