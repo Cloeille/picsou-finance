@@ -4,7 +4,6 @@
 mod accounts;
 mod admin;
 mod ai;
-mod archive;
 mod budget;
 mod connectors;
 mod db_dual_engine;

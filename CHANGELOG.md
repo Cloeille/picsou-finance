@@ -13,12 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows by name with the date of the values it keeps, and accounts BoursoBank aggregates from other
   banks show as a count. A sync whose only BoursoBank account is an unreadable PER now succeeds instead
   of failing.
-- **Encrypted archive to move an instance between Docker and the desktop app.**
-  `picsou export-archive <out>` packs a PostgreSQL or SQLite instance (database, encryption key,
-  Enable Banking key) into one file sealed with AES-256-GCM under a passphrase from
-  `PICSOU_ARCHIVE_PASSPHRASE`, and `picsou import-archive <in> [--replace]` restores it into a
-  SQLite database, moving any previous data to `backups/` first. First step of #865: importing
-  into PostgreSQL is not supported yet.
 - **Explainable and actionable unclassified diversification amounts.** In Analysis → Diversification,
   the overall "unclassified" badge and each dimension's (Sectors, Regions) unclassified badge are
   now buttons that open a breakdown dialog listing every contributing position (including funds

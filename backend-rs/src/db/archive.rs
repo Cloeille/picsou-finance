@@ -1,6 +1,6 @@
-//! Encrypted portable archive of a Picsou instance (`picsou export-archive <out>` and
-//! `picsou import-archive <in> [--replace]`), the way to move data between the Docker and the
-//! desktop install (issue #865, slice 1).
+//! Encrypted portable archive of a Picsou instance, the format only (issue #865, slice 1): the way
+//! to move data between the Docker and the desktop install. Export, import and the CLI come in the
+//! next slice.
 //!
 //! The archive is a zip (`manifest.json`, `picsou.db`, `secrets/crypto_key` and, when the
 //! instance has one, `keys/enablebanking-private.pem`) sealed as a whole:
@@ -9,23 +9,21 @@
 //! password, logs and backups never enter it.
 //!
 //! Messages carry paths, table names and counts only: never the passphrase, a key or SQL text.
+//! Key material and the plaintext zip live in `Zeroizing` buffers.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io::{Cursor, Read, Write};
-use std::path::{Path, PathBuf};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngExt;
-use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use zeroize::Zeroizing;
 
-use super::sqlite::export_pg::{ExportError, export_pg_to_sqlite};
-use super::sqlite::migrate::{HISTORY_TABLE, migrations};
-use super::sqlite::{SqliteDb, SqliteError};
-use crate::clock::{Clock, SystemClock};
+use super::sqlite::migrate::migrations;
 use crate::config::Env;
+use crate::crypto::encryption::CryptoEncryption;
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const PASSPHRASE_VARIABLE: &str = "PICSOU_ARCHIVE_PASSPHRASE";
@@ -40,10 +38,18 @@ const MANIFEST_ENTRY: &str = "manifest.json";
 const DB_ENTRY: &str = "picsou.db";
 const CRYPTO_KEY_ENTRY: &str = "secrets/crypto_key";
 const ENABLEBANKING_ENTRY: &str = "keys/enablebanking-private.pem";
+/// The only entries an archive may hold.
+const ENTRIES: [&str; 4] = [
+    MANIFEST_ENTRY,
+    DB_ENTRY,
+    CRYPTO_KEY_ENTRY,
+    ENABLEBANKING_ENTRY,
+];
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
+/// A key file is a few hundred bytes at most (an RSA PEM is about 2 KiB).
+const MAX_KEY_BYTES: u64 = 64 << 10;
 /// The whole archive is held in memory, so one entry is capped well below AES-GCM's limit.
-const MAX_ENTRY_BYTES: u64 = 1 << 30;
-const DEFAULT_ENABLEBANKING_KEY_PATH: &str = "/data/keys/enablebanking-private.pem";
+pub const MAX_ENTRY_BYTES: u64 = 1 << 30;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
@@ -51,14 +57,6 @@ pub enum ArchiveError {
     PassphraseMissing,
     #[error("{PASSPHRASE_VARIABLE} must have at least {MIN_PASSPHRASE_CHARS} characters")]
     PassphraseTooShort,
-    #[error("output file already exists: {0}")]
-    OutputExists(PathBuf),
-    #[error(
-        "no encryption key to archive: set CRYPTO_ENCRYPTION_KEY or put crypto_key in PICSOU_SECRETS_DIR"
-    )]
-    NoCryptoKey,
-    #[error("SQLite database file does not exist: {0}")]
-    SourceMissing(PathBuf),
     #[error("not a Picsou archive")]
     NotAnArchive,
     #[error("wrong passphrase or corrupted archive")]
@@ -73,29 +71,11 @@ pub enum ArchiveError {
         "archive has SQLite migration V{0}, which this binary does not know: update Picsou first"
     )]
     NewerSchema(String),
-    #[error("target database already holds data: {0} (pass --replace to move it to backups/)")]
-    TargetNotEmpty(PathBuf),
-    #[error(
-        "no place for the encryption key: set APP_CRYPTO_KEY_PATH or PICSOU_SECRETS_DIR on the target"
-    )]
-    NoKeyDestination,
-    #[error(
-        "CRYPTO_ENCRYPTION_KEY is set on the target and differs from the archived key: the server would ignore the imported key, unset it first"
-    )]
-    KeyOverridden,
-    #[error("imported database failed verification: {0}")]
-    Verification(String),
     #[error("{context}: {source}")]
     Io {
         context: &'static str,
         source: std::io::Error,
     },
-    #[error("SQLite error: {0}")]
-    Sqlite(#[from] SqliteError),
-    #[error("SQLite driver error: {0}")]
-    Rusqlite(#[from] rusqlite::Error),
-    #[error("PostgreSQL export failed: {0}")]
-    Export(#[from] ExportError),
 }
 
 fn io_err(context: &'static str) -> impl FnOnce(std::io::Error) -> ArchiveError {
@@ -133,47 +113,30 @@ pub struct Manifest {
     pub created_at: String,
 }
 
-/// What an archive holds once opened. Key material is zeroed on drop.
-#[derive(Debug)]
+/// What an archive holds once opened. Key material is zeroed on drop and never printed.
 pub struct Contents {
     pub manifest: Manifest,
     pub database: Vec<u8>,
-    pub crypto_key: Vec<u8>,
-    pub enablebanking_key: Option<Vec<u8>>,
+    pub crypto_key: Zeroizing<Vec<u8>>,
+    pub enablebanking_key: Option<Zeroizing<Vec<u8>>>,
 }
 
-impl Drop for Contents {
-    fn drop(&mut self) {
-        self.crypto_key.fill(0);
-        if let Some(key) = self.enablebanking_key.as_mut() {
-            key.fill(0);
-        }
+impl fmt::Debug for Contents {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Contents")
+            .field("manifest", &self.manifest)
+            .field("database_bytes", &self.database.len())
+            .field("crypto_key_bytes", &self.crypto_key.len())
+            .field(
+                "enablebanking_key_bytes",
+                &self.enablebanking_key.as_ref().map(|key| key.len()),
+            )
+            .finish()
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct ExportReport {
-    pub source_engine: SourceEngine,
-    pub tables: usize,
-    pub rows: u64,
-    pub enablebanking_key: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct ImportReport {
-    pub tables: usize,
-    pub rows: u64,
-    pub backup_dir: Option<PathBuf>,
-    pub enablebanking_key: bool,
-}
-
-pub enum ExportSource<'a> {
-    Postgres(&'a PgPool),
-    Sqlite(&'a Path),
-}
-
 /// Reads the passphrase from `PICSOU_ARCHIVE_PASSPHRASE`: required, at least 12 characters.
-pub fn passphrase(env: &Env) -> Result<String, ArchiveError> {
+pub fn passphrase(env: &Env) -> Result<Zeroizing<String>, ArchiveError> {
     let value = env
         .raw(PASSPHRASE_VARIABLE)
         .filter(|v| !v.is_empty())
@@ -181,15 +144,18 @@ pub fn passphrase(env: &Env) -> Result<String, ArchiveError> {
     if value.chars().count() < MIN_PASSPHRASE_CHARS {
         return Err(ArchiveError::PassphraseTooShort);
     }
-    Ok(value.to_owned())
+    Ok(Zeroizing::new(value.to_owned()))
 }
 
 fn derive_cipher(passphrase: &str, salt: &[u8]) -> Result<Aes256Gcm, ArchiveError> {
-    let mut key = [0u8; 32];
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(passphrase.as_bytes(), salt, PBKDF2_ITERATIONS, &mut key);
-    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| ArchiveError::Decrypt);
-    key.fill(0);
-    cipher
+    let mut key = Zeroizing::new([0u8; 32]);
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(
+        passphrase.as_bytes(),
+        salt,
+        PBKDF2_ITERATIONS,
+        key.as_mut_slice(),
+    );
+    Aes256Gcm::new_from_slice(key.as_slice()).map_err(|_| ArchiveError::Decrypt)
 }
 
 /// Seals `plain` under the passphrase: header (magic, salt, nonce), then the AES-GCM ciphertext,
@@ -217,7 +183,7 @@ pub fn seal(plain: &[u8], passphrase: &str) -> Result<Vec<u8>, ArchiveError> {
 }
 
 /// Opens a sealed archive. A wrong passphrase and a modified byte are the same error.
-pub fn open(file: &[u8], passphrase: &str) -> Result<Vec<u8>, ArchiveError> {
+pub fn open(file: &[u8], passphrase: &str) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
     let header_len = MAGIC.len() + SALT_BYTES + NONCE_BYTES;
     if file.len() < header_len || &file[..MAGIC.len()] != MAGIC {
         return Err(ArchiveError::NotAnArchive);
@@ -237,20 +203,21 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Vec<u8>, ArchiveError> {
                 aad: header,
             },
         )
+        .map(Zeroizing::new)
         .map_err(|_| ArchiveError::Decrypt)
 }
 
 /// Builds the zip of an archive.
-pub fn pack(contents: &Contents) -> Result<Vec<u8>, ArchiveError> {
+pub fn pack(contents: &Contents) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
     let manifest = serde_json::to_vec_pretty(&contents.manifest)
         .map_err(|_| corrupt("manifest cannot be written"))?;
     let mut entries: Vec<(&str, &[u8])> = vec![
         (MANIFEST_ENTRY, &manifest),
-        (DB_ENTRY, &contents.database),
-        (CRYPTO_KEY_ENTRY, &contents.crypto_key),
+        (DB_ENTRY, contents.database.as_slice()),
+        (CRYPTO_KEY_ENTRY, contents.crypto_key.as_slice()),
     ];
     if let Some(key) = &contents.enablebanking_key {
-        entries.push((ENABLEBANKING_ENTRY, key));
+        entries.push((ENABLEBANKING_ENTRY, key.as_slice()));
     }
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
@@ -265,58 +232,82 @@ pub fn pack(contents: &Contents) -> Result<Vec<u8>, ArchiveError> {
         .map_err(|_| corrupt("cannot finish the zip"))?
         .into_inner();
     bytes.shrink_to_fit();
-    Ok(bytes)
+    Ok(Zeroizing::new(bytes))
 }
 
 fn read_entry<R: Read + std::io::Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
     limit: u64,
-) -> Result<Option<Vec<u8>>, ArchiveError> {
+) -> Result<Option<Zeroizing<Vec<u8>>>, ArchiveError> {
     let entry = match zip.by_name(name) {
         Ok(entry) => entry,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(_) => return Err(corrupt(format!("cannot read {name}"))),
     };
-    let mut bytes = Vec::new();
+    let mut bytes = Zeroizing::new(Vec::new());
     entry
         .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| corrupt(format!("cannot read {name}")))?;
     if bytes.len() as u64 > limit {
-        bytes.fill(0);
         return Err(corrupt(format!("{name} is too large")));
     }
     Ok(Some(bytes))
 }
 
-/// Parses the zip of an archive and checks the manifest (format and migration) before anything
-/// else is looked at.
+/// The secret loader reads a key file without its trailing newlines.
+pub fn trim_newline(bytes: &[u8]) -> &[u8] {
+    let end = bytes.iter().rposition(|b| *b != b'\n').map_or(0, |i| i + 1);
+    &bytes[..end]
+}
+
+/// Checks that `bytes` (trailing newlines ignored) parse as a Picsou encryption key: base64 of
+/// 16, 24 or 32 bytes.
+pub fn check_crypto_key(bytes: &[u8]) -> Result<(), ArchiveError> {
+    let trimmed = trim_newline(bytes);
+    if trimmed.is_empty() {
+        return Err(corrupt("secrets/crypto_key is empty"));
+    }
+    std::str::from_utf8(trimmed)
+        .ok()
+        .and_then(|key| CryptoEncryption::new(key).ok())
+        .map(|_| ())
+        .ok_or_else(|| corrupt("secrets/crypto_key is not a valid encryption key"))
+}
+
+/// Parses the zip of an archive and checks the entries and the manifest (format and migration)
+/// before anything else is looked at.
 pub fn unpack(zip_bytes: &[u8]) -> Result<Contents, ArchiveError> {
     let mut zip = zip::ZipArchive::new(Cursor::new(zip_bytes))
         .map_err(|_| corrupt("the content is not a zip"))?;
+    if zip.has_duplicate_names() {
+        return Err(corrupt("the zip has duplicate entry names"));
+    }
+    for name in zip.file_names() {
+        let known = name.as_deref().is_ok_and(|name| ENTRIES.contains(&name));
+        if !known {
+            return Err(corrupt("the zip has an unexpected entry"));
+        }
+    }
     let manifest_bytes = read_entry(&mut zip, MANIFEST_ENTRY, MAX_MANIFEST_BYTES)?
         .ok_or_else(|| corrupt("manifest.json is missing"))?;
     let manifest = parse_manifest(&manifest_bytes)?;
-    let mut required = |name: &str| {
-        read_entry(&mut zip, name, MAX_ENTRY_BYTES)?
-            .ok_or_else(|| corrupt(format!("{name} is missing")))
-    };
-    let database = required(DB_ENTRY)?;
-    let crypto_key = required(CRYPTO_KEY_ENTRY)?;
-    if crypto_key.is_empty() {
-        return Err(corrupt("secrets/crypto_key is empty"));
-    }
-    let enablebanking_key = read_entry(&mut zip, ENABLEBANKING_ENTRY, MAX_ENTRY_BYTES)?;
+    let mut database = read_entry(&mut zip, DB_ENTRY, MAX_ENTRY_BYTES)?
+        .ok_or_else(|| corrupt(format!("{DB_ENTRY} is missing")))?;
+    let crypto_key = read_entry(&mut zip, CRYPTO_KEY_ENTRY, MAX_KEY_BYTES)?
+        .ok_or_else(|| corrupt(format!("{CRYPTO_KEY_ENTRY} is missing")))?;
+    check_crypto_key(&crypto_key)?;
+    let enablebanking_key = read_entry(&mut zip, ENABLEBANKING_ENTRY, MAX_KEY_BYTES)?;
     Ok(Contents {
         manifest,
-        database,
+        database: std::mem::take(&mut *database),
         crypto_key,
         enablebanking_key,
     })
 }
 
-fn parse_manifest(bytes: &[u8]) -> Result<Manifest, ArchiveError> {
+pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, ArchiveError> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| corrupt("manifest.json is not valid JSON"))?;
     let version = value
@@ -341,455 +332,13 @@ fn parse_manifest(bytes: &[u8]) -> Result<Manifest, ArchiveError> {
     Ok(manifest)
 }
 
-fn quote_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
-/// Row count of every application table (the migration history is not one).
-fn table_counts(conn: &Connection) -> Result<BTreeMap<String, u64>, rusqlite::Error> {
-    let mut stmt = conn.prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' \
-         AND substr(name, 1, 7) <> 'sqlite_' AND name <> ?1 ORDER BY name",
-    )?;
-    let names = stmt
-        .query_map([HISTORY_TABLE], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    names
-        .into_iter()
-        .map(|name| {
-            let sql = format!("SELECT COUNT(*) FROM {}", quote_ident(&name));
-            let count: i64 = conn.query_row(&sql, [], |r| r.get(0))?;
-            Ok((name, u64::try_from(count).unwrap_or(0)))
-        })
-        .collect()
-}
-
-/// The highest migration version the history table records, by numeric order.
-fn latest_migration(conn: &Connection) -> Result<String, ArchiveError> {
-    let mut stmt = conn.prepare(&format!("SELECT version FROM {HISTORY_TABLE}"))?;
-    let versions = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    versions
-        .into_iter()
-        .max_by_key(|v| v.parse::<u64>().unwrap_or(0))
-        .ok_or_else(|| corrupt("the database has no migration history"))
-}
-
-fn open_read_only(path: &Path) -> Result<Connection, rusqlite::Error> {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-}
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) {}
-
-/// Creates a new file readable by its owner only; never overwrites.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(io_err("cannot write a file"))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(io_err("cannot write a file"))
-}
-
-fn ensure_dir(dir: &Path) -> Result<(), ArchiveError> {
-    if dir.as_os_str().is_empty() || dir.exists() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(dir).map_err(io_err("cannot create a directory"))?;
-    set_mode(dir, 0o700);
-    Ok(())
-}
-
-/// A private scratch directory beside the output, removed on every path.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn create(parent: &Path) -> Result<Self, ArchiveError> {
-        let name = format!(
-            ".picsou-archive-{}-{:016x}",
-            std::process::id(),
-            rand::rng().random::<u64>()
-        );
-        let dir = parent.join(name);
-        std::fs::create_dir_all(&dir).map_err(io_err("cannot create a scratch directory"))?;
-        set_mode(&dir, 0o700);
-        Ok(Self(dir))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn crypto_key_for_export(env: &Env) -> Result<Vec<u8>, ArchiveError> {
-    if let Some(key) = env.raw("CRYPTO_ENCRYPTION_KEY").filter(|v| !v.is_empty()) {
-        return Ok(key.as_bytes().to_vec());
-    }
-    let dir = env
-        .raw("PICSOU_SECRETS_DIR")
-        .filter(|v| !v.is_empty())
-        .ok_or(ArchiveError::NoCryptoKey)?;
-    match std::fs::read(Path::new(dir).join("crypto_key")) {
-        Ok(key) if !key.is_empty() => Ok(key),
-        _ => Err(ArchiveError::NoCryptoKey),
-    }
-}
-
-/// The secret loader reads a key file without its trailing newlines.
-fn trim_newline(bytes: &[u8]) -> &[u8] {
-    let end = bytes.iter().rposition(|b| *b != b'\n').map_or(0, |i| i + 1);
-    &bytes[..end]
-}
-
-fn enablebanking_key_path(env: &Env) -> PathBuf {
-    PathBuf::from(
-        env.raw("ENABLEBANKING_PRIVATE_KEY_PATH")
-            .filter(|v| !v.is_empty())
-            .unwrap_or(DEFAULT_ENABLEBANKING_KEY_PATH),
-    )
-}
-
-/// Writes a sealed archive of the instance to `output`, which must not exist.
-pub async fn export_archive(
-    source: ExportSource<'_>,
-    output: &Path,
-    env: &Env,
-) -> Result<ExportReport, ArchiveError> {
-    let passphrase = passphrase(env)?;
-    if output.exists() {
-        return Err(ArchiveError::OutputExists(output.to_path_buf()));
-    }
-    let crypto_key = crypto_key_for_export(env)?;
-    let enablebanking_key = std::fs::read(enablebanking_key_path(env)).ok();
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    ensure_dir(parent)?;
-    let scratch = Scratch::create(parent)?;
-    let snapshot = scratch.0.join(DB_ENTRY);
-    let source_engine = match source {
-        ExportSource::Postgres(pool) => {
-            export_pg_to_sqlite(pool, &snapshot).await?;
-            SourceEngine::Postgres
-        }
-        ExportSource::Sqlite(path) => {
-            snapshot_sqlite(path, &snapshot).await?;
-            SourceEngine::Sqlite
-        }
-    };
-    let (sqlite_migration, table_counts) = {
-        let conn = open_read_only(&snapshot)?;
-        (latest_migration(&conn)?, table_counts(&conn)?)
-    };
-    if !migrations().iter().any(|m| m.version == sqlite_migration) {
-        return Err(ArchiveError::NewerSchema(sqlite_migration));
-    }
-    let report = ExportReport {
-        source_engine,
-        tables: table_counts.len(),
-        rows: table_counts.values().sum(),
-        enablebanking_key: enablebanking_key.is_some(),
-    };
-    let contents = Contents {
-        manifest: Manifest {
-            format_version: FORMAT_VERSION,
-            app_version: env
-                .raw("APP_VERSION")
-                .filter(|v| !v.is_empty())
-                .unwrap_or(env!("CARGO_PKG_VERSION"))
-                .to_owned(),
-            source_engine,
-            sqlite_migration,
-            table_counts,
-            created_at: SystemClock.now().to_rfc3339(),
-        },
-        database: std::fs::read(&snapshot).map_err(io_err("cannot read the snapshot"))?,
-        crypto_key,
-        enablebanking_key,
-    };
-    let mut zip = pack(&contents)?;
-    let sealed = seal(&zip, &passphrase);
-    zip.fill(0);
-    let sealed = sealed?;
-    let staged = scratch.0.join("archive");
-    write_private(&staged, &sealed)?;
-    if output.exists() {
-        return Err(ArchiveError::OutputExists(output.to_path_buf()));
-    }
-    std::fs::rename(&staged, output).map_err(io_err("cannot move the archive into place"))?;
-    Ok(report)
-}
-
-/// A consistent copy of a live SQLite database (`VACUUM INTO`).
-async fn snapshot_sqlite(source: &Path, snapshot: &Path) -> Result<(), ArchiveError> {
-    if !source.exists() {
-        return Err(ArchiveError::SourceMissing(source.to_path_buf()));
-    }
-    let target = snapshot
-        .to_str()
-        .ok_or_else(|| corrupt("the scratch path is not valid UTF-8"))?
-        .to_owned();
-    let db = SqliteDb::open(source)?;
-    let copied = db.with_conn(|conn| {
-        conn.execute("VACUUM INTO ?1", [&target])?;
-        Ok(())
-    });
-    db.close().await;
-    copied?;
-    set_mode(snapshot, 0o600);
-    Ok(())
-}
-
-fn sidecars(db: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    ["", "-wal", "-shm"].into_iter().map(|suffix| {
-        let mut name = db.as_os_str().to_os_string();
-        name.push(suffix);
-        PathBuf::from(name)
-    })
-}
-
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    std::fs::copy(from, to)?;
-    set_mode(to, 0o600);
-    std::fs::remove_file(from)
-}
-
-/// Files moved aside and files placed by an import, so a failed import can be undone.
-#[derive(Default)]
-struct Placement {
-    moved: Vec<(PathBuf, PathBuf)>,
-    placed: Vec<PathBuf>,
-    backup_dir: Option<PathBuf>,
-    backup_root: PathBuf,
-}
-
-impl Placement {
-    fn move_aside(&mut self, original: &Path) -> Result<(), ArchiveError> {
-        if !original.exists() {
-            return Ok(());
-        }
-        let dir = match &self.backup_dir {
-            Some(dir) => dir.clone(),
-            None => {
-                ensure_dir(&self.backup_root)?;
-                let secs = SystemClock.now().timestamp();
-                let mut dir = self.backup_root.join(format!("{secs}-before-import"));
-                let mut attempt = 1;
-                while dir.exists() {
-                    attempt += 1;
-                    dir = self
-                        .backup_root
-                        .join(format!("{secs}-before-import-{attempt}"));
-                }
-                std::fs::create_dir(&dir).map_err(io_err("cannot create the backup directory"))?;
-                set_mode(&dir, 0o700);
-                self.backup_dir = Some(dir.clone());
-                dir
-            }
-        };
-        let name = original.file_name().unwrap_or_default();
-        let mut backup = dir.join(name);
-        if backup.exists() {
-            let mut renamed = name.to_os_string();
-            renamed.push(".2");
-            backup = dir.join(renamed);
-        }
-        move_file(original, &backup).map_err(io_err("cannot move a file to backups"))?;
-        set_mode(&backup, 0o600);
-        self.moved.push((original.to_path_buf(), backup));
-        Ok(())
-    }
-
-    fn place(&mut self, dest: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
-        if let Some(parent) = dest.parent() {
-            ensure_dir(parent)?;
-        }
-        write_private(dest, bytes)?;
-        self.placed.push(dest.to_path_buf());
-        Ok(())
-    }
-
-    fn rollback(&mut self) {
-        for path in self.placed.drain(..).rev() {
-            let _ = std::fs::remove_file(path);
-        }
-        for (original, backup) in self.moved.drain(..).rev() {
-            let _ = move_file(&backup, &original);
-        }
-        if let Some(dir) = self.backup_dir.take() {
-            let _ = std::fs::remove_dir(dir);
-        }
-    }
-}
-
-/// Whether the SQLite file at `path` holds an `app_user` row. A file that cannot be read counts
-/// as holding data: it is not ours to overwrite without `--replace`.
-fn holds_data(path: &Path) -> bool {
-    if !path.exists() {
-        return false;
-    }
-    let Ok(conn) = open_read_only(path) else {
-        return true;
-    };
-    let table = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_user')",
-        [],
-        |r| r.get::<_, bool>(0),
-    );
-    match table {
-        Ok(false) => false,
-        Ok(true) => conn
-            .query_row("SELECT EXISTS (SELECT 1 FROM app_user)", [], |r| {
-                r.get::<_, bool>(0)
-            })
-            .unwrap_or(true),
-        Err(_) => true,
-    }
-}
-
-/// Opens the placed database like the server, brings it to this binary's schema and compares
-/// every archived table's row count to the manifest.
-async fn verify_placed(db_path: &Path, manifest: &Manifest) -> Result<u64, ArchiveError> {
-    let db = SqliteDb::open(db_path)?;
-    let outcome = check_placed(&db, manifest);
-    db.close().await;
-    outcome
-}
-
-fn check_placed(db: &SqliteDb, manifest: &Manifest) -> Result<u64, ArchiveError> {
-    db.migrate()?;
-    db.verify_schema()?;
-    let integrity = db.check_integrity()?;
-    if !integrity.integrity_ok {
-        return Err(ArchiveError::Verification("integrity_check failed".into()));
-    }
-    if !integrity.foreign_key_violations.is_empty() {
-        return Err(ArchiveError::Verification(format!(
-            "foreign_key_check reports {} violation(s)",
-            integrity.foreign_key_violations.len()
-        )));
-    }
-    let counts = db.with_conn(|conn| Ok(table_counts(conn)?))?;
-    for (table, expected) in &manifest.table_counts {
-        let actual = counts.get(table).copied().unwrap_or(0);
-        if actual != *expected {
-            return Err(ArchiveError::Verification(format!(
-                "row count mismatch on table [{table}]: archive had {expected}, database has {actual}"
-            )));
-        }
-    }
-    Ok(manifest.table_counts.values().sum())
-}
-
-/// Restores an archive into the SQLite database file `db_path`.
-///
-/// Nothing is touched before the passphrase, the format and the migration are accepted. A target
-/// that holds users is refused unless `replace`; with `replace` (or an empty target) the old
-/// database and keys move to `<db dir>/backups/<unix-secs>-before-import/`, and they come back if
-/// the imported database fails verification. The target's `jwt_secret` is left alone.
-pub async fn import_archive(
-    archive: &Path,
-    db_path: &Path,
-    replace: bool,
-    env: &Env,
-) -> Result<ImportReport, ArchiveError> {
-    let passphrase = passphrase(env)?;
-    let file = std::fs::read(archive).map_err(io_err("cannot read the archive"))?;
-    let mut zip = open(&file, &passphrase)?;
-    let contents = unpack(&zip);
-    zip.fill(0);
-    let contents = contents?;
-
-    let key_dest = env
-        .raw("APP_CRYPTO_KEY_PATH")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            env.raw("PICSOU_SECRETS_DIR")
-                .filter(|v| !v.is_empty())
-                .map(|dir| Path::new(dir).join("crypto_key"))
-        })
-        .ok_or(ArchiveError::NoKeyDestination)?;
-    if env
-        .raw("CRYPTO_ENCRYPTION_KEY")
-        .filter(|v| !v.is_empty())
-        .is_some_and(|key| key.as_bytes() != trim_newline(&contents.crypto_key))
-    {
-        return Err(ArchiveError::KeyOverridden);
-    }
-    if !replace && holds_data(db_path) {
-        return Err(ArchiveError::TargetNotEmpty(db_path.to_path_buf()));
-    }
-
-    let mut placement = Placement {
-        backup_root: db_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."))
-            .join("backups"),
-        ..Placement::default()
-    };
-    let enablebanking_dest = contents
-        .enablebanking_key
-        .is_some()
-        .then(|| enablebanking_key_path(env));
-    let outcome = async {
-        for path in sidecars(db_path) {
-            placement.move_aside(&path)?;
-        }
-        placement.move_aside(&key_dest)?;
-        if let Some(dest) = &enablebanking_dest {
-            placement.move_aside(dest)?;
-        }
-        placement.place(db_path, &contents.database)?;
-        placement.place(&key_dest, &contents.crypto_key)?;
-        if let (Some(dest), Some(key)) = (&enablebanking_dest, &contents.enablebanking_key) {
-            placement.place(dest, key)?;
-        }
-        verify_placed(db_path, &contents.manifest).await
-    }
-    .await;
-    match outcome {
-        Ok(rows) => Ok(ImportReport {
-            tables: contents.manifest.table_counts.len(),
-            rows,
-            backup_dir: placement.backup_dir.clone(),
-            enablebanking_key: enablebanking_dest.is_some(),
-        }),
-        Err(err) => {
-            for path in sidecars(db_path) {
-                let _ = std::fs::remove_file(path);
-            }
-            placement.rollback();
-            Err(err)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const PASSPHRASE: &str = "correct horse battery";
+    /// base64 of 32 bytes.
+    const KEY: &[u8] = b"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
     fn manifest(version: u32, migration: &str) -> Manifest {
         Manifest {
@@ -806,8 +355,8 @@ mod tests {
         Contents {
             manifest,
             database: b"SQLite format 3\0 pretend".to_vec(),
-            crypto_key: b"0123456789abcdef0123456789abcdef".to_vec(),
-            enablebanking_key: Some(b"-----BEGIN PRIVATE KEY-----".to_vec()),
+            crypto_key: Zeroizing::new(KEY.to_vec()),
+            enablebanking_key: Some(Zeroizing::new(b"-----BEGIN PRIVATE KEY-----".to_vec())),
         }
     }
 
@@ -815,11 +364,34 @@ mod tests {
         migrations().last().expect("a migration").version.to_owned()
     }
 
+    fn manifest_json() -> Vec<u8> {
+        serde_json::to_vec(&manifest(FORMAT_VERSION, &latest())).expect("json")
+    }
+
+    /// A zip with exactly these entries, whatever they are called.
+    fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .expect("entry");
+            zip.write_all(bytes).expect("write");
+        }
+        zip.finish().expect("finish").into_inner()
+    }
+
+    fn valid_entries<'a>(manifest: &'a [u8], key: &'a [u8]) -> Vec<(&'a str, &'a [u8])> {
+        vec![
+            (MANIFEST_ENTRY, manifest),
+            (DB_ENTRY, b"SQLite format 3\0 pretend"),
+            (CRYPTO_KEY_ENTRY, key),
+        ]
+    }
+
     #[test]
     fn seal_then_open_returns_the_plaintext() {
         let sealed = seal(b"zip bytes", PASSPHRASE).expect("seal");
         assert_eq!(&sealed[..8], MAGIC);
-        assert_eq!(open(&sealed, PASSPHRASE).expect("open"), b"zip bytes");
+        assert_eq!(*open(&sealed, PASSPHRASE).expect("open"), b"zip bytes");
     }
 
     #[test]
@@ -870,7 +442,7 @@ mod tests {
             Err(ArchiveError::PassphraseTooShort)
         ));
         assert_eq!(
-            with(Some("twelve chars")).expect("accepted"),
+            *with(Some("twelve chars")).expect("accepted"),
             "twelve chars"
         );
     }
@@ -902,12 +474,93 @@ mod tests {
 
     #[test]
     fn an_archive_without_a_database_is_corrupt() {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        zip.start_file(MANIFEST_ENTRY, zip::write::SimpleFileOptions::default())
-            .expect("entry");
-        zip.write_all(&serde_json::to_vec(&manifest(FORMAT_VERSION, &latest())).expect("json"))
-            .expect("write");
-        let bytes = zip.finish().expect("finish").into_inner();
+        let bytes = zip_of(&[(MANIFEST_ENTRY, &manifest_json())]);
         assert!(matches!(unpack(&bytes), Err(ArchiveError::Corrupt(_))));
+    }
+
+    #[test]
+    fn an_unexpected_entry_is_rejected() {
+        let manifest = manifest_json();
+        let mut entries = valid_entries(&manifest, KEY);
+        entries.push(("secrets/jwt_secret", b"not part of an archive"));
+        let err = unpack(&zip_of(&entries)).expect_err("unexpected entry");
+        assert!(
+            matches!(&err, ArchiveError::Corrupt(reason) if reason.contains("unexpected entry")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_entry_name_is_rejected() {
+        let manifest = manifest_json();
+        let mut entries = valid_entries(&manifest, KEY);
+        // Same length as the real name, patched back below: the writer refuses a repeated name.
+        entries.push(("picsou.dc", b"a second database"));
+        let mut bytes = zip_of(&entries);
+        let from = b"picsou.dc";
+        let to = b"picsou.db";
+        let mut patched = 0;
+        let mut at = 0;
+        while let Some(found) = bytes[at..].windows(from.len()).position(|w| w == from) {
+            bytes[at + found..at + found + from.len()].copy_from_slice(to);
+            at += found + from.len();
+            patched += 1;
+        }
+        assert_eq!(patched, 2, "local header and central directory");
+        let err = unpack(&bytes).expect_err("duplicate entry");
+        assert!(
+            matches!(&err, ArchiveError::Corrupt(reason) if reason.contains("duplicate")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_key_entry_over_the_small_cap_is_rejected() {
+        let manifest = manifest_json();
+        let oversized = vec![b'a'; usize::try_from(MAX_KEY_BYTES).expect("fits") + 1];
+        let err = unpack(&zip_of(&valid_entries(&manifest, &oversized))).expect_err("too large");
+        assert!(
+            matches!(&err, ArchiveError::Corrupt(reason) if reason.contains("too large")),
+            "{err}"
+        );
+        let mut entries = valid_entries(&manifest, KEY);
+        entries.push((ENABLEBANKING_ENTRY, &oversized));
+        let err = unpack(&zip_of(&entries)).expect_err("too large");
+        assert!(
+            matches!(&err, ArchiveError::Corrupt(reason) if reason.contains("too large")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_archived_encryption_key_must_parse() {
+        for key in [&b"not base64 !"[..], b"", b"\n", b"c2hvcnQ="] {
+            assert!(
+                matches!(check_crypto_key(key), Err(ArchiveError::Corrupt(_))),
+                "{key:?}"
+            );
+        }
+        let manifest = manifest_json();
+        let err = unpack(&zip_of(&valid_entries(&manifest, b"not base64 !"))).expect_err("key");
+        assert!(
+            matches!(&err, ArchiveError::Corrupt(reason) if reason == "secrets/crypto_key is not a valid encryption key"),
+            "{err}"
+        );
+        check_crypto_key(KEY).expect("a valid key");
+        let with_newline = [KEY, b"\n"].concat();
+        check_crypto_key(&with_newline).expect("trailing newline is ignored");
+        unpack(&zip_of(&valid_entries(&manifest, &with_newline))).expect("unpack");
+    }
+
+    #[test]
+    fn debug_output_never_shows_key_material() {
+        let shown = format!("{:?}", contents(manifest(FORMAT_VERSION, &latest())));
+        assert!(shown.contains("app_user"), "{shown}");
+        assert!(shown.contains("crypto_key_bytes: 44"), "{shown}");
+        // A derived `Debug` prints the bytes of each field as a list.
+        for field in ["database:", "crypto_key:", "enablebanking_key:"] {
+            assert!(!shown.contains(field), "{field} {shown}");
+        }
+        assert!(!shown.contains("[77, 68"), "{shown}");
     }
 }

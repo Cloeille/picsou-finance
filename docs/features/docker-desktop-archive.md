@@ -5,69 +5,62 @@
 ## Context
 
 A Docker install (PostgreSQL or SQLite) and the desktop app (SQLite) each keep their data and
-their encryption key in places the other does not read. `picsou export-archive` packs one instance
-into a single passphrase-protected file, and `picsou import-archive` restores it on a SQLite
-install. Slice 1 of #865: the commands. Switching from the desktop app back to Docker, and any
-in-app button, come later.
+their encryption key in places the other does not read. The plan (#865) is one
+passphrase-protected file that carries an instance from one to the other. This slice is the
+file format only, as a library (`db::archive`): sealing, opening, packing and unpacking. There is
+no command yet: `picsou export-archive` and `picsou import-archive` come in the next slice.
 
 ## How it works
 
-### Usage
+### Layout
 
-The passphrase comes from `PICSOU_ARCHIVE_PASSPHRASE` only (at least 12 characters, never
-printed). The commands read the database from `DATABASE_URL` or `SPRING_DATASOURCE_URL`, like
-`picsou migrate`.
+The archive is a zip sealed as a whole:
 
-Docker, export (PostgreSQL or SQLite source):
-
-```bash
-docker compose exec -e PICSOU_ARCHIVE_PASSPHRASE='a long passphrase' app \
-  picsou export-archive /data/picsou.picsou-archive
-docker compose cp app:/data/picsou.picsou-archive .
+```
+PICSOUA1 | salt (32) | nonce (12) | AES-256-GCM(zip) | tag (16)
 ```
 
-The archive holds the database, `crypto_key`, and the Enable Banking key when the instance has
-one. It never holds `jwt_secret`, `sidecar_api_key`, `postgres_password`, logs or backups.
+The zip holds, and may hold nothing else:
 
-Desktop, import (the app closed). Set the variables the desktop shell sets, with `<data>` the
-app's data directory:
+| Entry | Content |
+|-------|---------|
+| `manifest.json` | Format version, app version, source engine, SQLite migration, row counts, creation time |
+| `picsou.db` | A SQLite database |
+| `secrets/crypto_key` | The encryption key (base64, as `crypto_key` in the secrets directory) |
+| `keys/enablebanking-private.pem` | The Enable Banking key, when the instance has one |
 
-```bash
-PICSOU_ARCHIVE_PASSPHRASE='a long passphrase' \
-DATABASE_URL=sqlite:///<data>/picsou.db \
-PICSOU_SECRETS_DIR=<data>/secrets \
-APP_CRYPTO_KEY_PATH=<data>/secrets/crypto_key \
-ENABLEBANKING_PRIVATE_KEY_PATH=<data>/secrets/enablebanking-private.pem \
-picsou import-archive picsou.picsou-archive [--replace]
-```
+It never holds `jwt_secret`, `sidecar_api_key`, `postgres_password`, logs or backups.
 
-An import into a database that has any user is refused unless `--replace` is given. With
-`--replace` (or on an empty target) the old `picsou.db` (with `-wal`/`-shm`) and keys move to
-`<data>/backups/<unix-seconds>-before-import/` first. The target's `jwt_secret` is kept: users
-sign in again.
+### Crypto
+
+- The key is PBKDF2-HMAC-SHA256 of the passphrase, 600 000 iterations, with a random 32-byte salt.
+- The nonce is random; the header (magic, salt, nonce) is authenticated as associated data.
+- A wrong passphrase and a modified byte give the same error: the file does not say which.
+- The passphrase comes from `PICSOU_ARCHIVE_PASSPHRASE` (at least 12 characters, never printed).
+- The passphrase, the derived key, the plaintext zip and the archived keys live in `Zeroizing`
+  buffers. `Contents` has a hand-written `Debug` that prints the manifest and sizes only.
+
+### Manifest
+
+`format_version` (1), `app_version`, `source_engine` (`postgres` or `sqlite`),
+`sqlite_migration` (latest applied), `table_counts` (one row count per table) and `created_at`.
+
+### Checks on opening
+
+`unpack` accepts an archive only when:
+
+1. the zip has no duplicate entry name and no entry outside the four above;
+2. the manifest is valid JSON, its `format_version` is not newer than this binary supports, and
+   its `sqlite_migration` is one this binary knows (a newer one means "update Picsou first");
+3. `picsou.db` and `secrets/crypto_key` are present;
+4. `secrets/crypto_key` parses as a Picsou key (`check_crypto_key`: base64 of 16, 24 or 32
+   bytes, trailing newlines ignored);
+5. the key entries are at most 64 KiB and the manifest at most 1 MiB; the database entry is
+   capped at 1 GiB (`MAX_ENTRY_BYTES`), because the whole archive is held in memory.
 
 ### Key files
 
-- `backend-rs/src/db/archive.rs` — format, seal/open, export and import
-- `backend-rs/src/db/release_cli.rs` — the two subcommands, messages and exit codes
-- `backend-rs/src/db/sqlite/export_pg.rs` — PostgreSQL to SQLite conversion reused by the export
-
-### Flow
-
-```
-export: PostgreSQL --export_pg_to_sqlite--> temp picsou.db ┐
-        SQLite     --VACUUM INTO----------> temp picsou.db ┤
-        + crypto_key (+ pem) + manifest.json --zip--> seal --> out (0600, temp file + rename)
-
-import: open (passphrase) -> manifest checks -> refuse non-empty target unless --replace
-        -> move old files to backups/ -> place db + keys -> migrate, verify, integrity,
-           row counts == manifest -> on any failure restore the moved files
-```
-
-Format: `PICSOUA1 | salt (32) | nonce (12) | AES-256-GCM(zip)`, key = PBKDF2-HMAC-SHA256 (600 000
-iterations) of the passphrase. The header is authenticated. `manifest.json` carries
-`format_version` (1), `app_version`, `source_engine`, `sqlite_migration` (latest applied), per-table
-row counts and `created_at`.
+- `backend-rs/src/db/archive.rs`: format, seal/open, pack/unpack
 
 ## Technical choices
 
@@ -75,25 +68,22 @@ row counts and `created_at`.
 |--------|-----|----------------------|
 | Seal the whole zip | Table names, counts and the key stay hidden; one check covers every entry | Encrypt only the key file |
 | Passphrase from the environment | No new dependency and no prompt to script around | Interactive prompt (needs a terminal crate) |
-| `VACUUM INTO` for a SQLite source | A consistent snapshot of a live WAL database | Copying `picsou.db` and its `-wal` |
-| Refuse a newer format or migration before writing | An older binary must not open data it cannot read | Import then fail in `migrate` |
+| Closed list of entries | An archive cannot smuggle a file the importer did not plan for | Extract whatever the zip holds |
+| Refuse a newer format or migration | An older binary must not open data it cannot read | Open, then fail in `migrate` |
+| `zeroize` for secrets | `fill(0)` on a `Vec` can be optimized away; `Zeroizing` cannot | Manual `Drop` |
 
 ## Gotchas / Pitfalls
 
-- A wrong passphrase and a modified file give the same error: nothing is written.
+- The archive contains the encryption key: keep the file and the passphrase apart.
 - An archive from a newer Picsou (format or SQLite migration unknown to this binary) is refused:
   update Picsou first.
-- Importing into PostgreSQL is not supported yet (#865): the command stops with an error.
-- The archive contains the encryption key: keep the file and the passphrase apart.
-- The Docker default Enable Banking key path is `/data/keys/enablebanking-private.pem`; on the
-  desktop the key is placed at `ENABLEBANKING_PRIVATE_KEY_PATH`.
 
 ## Tests
 
-- Unit (`db/archive.rs`): seal/open round trip, wrong passphrase, tampered byte, short
-  passphrase, newer format, unknown migration.
-- Integration (`tests/integration/archive.rs`): SQLite to SQLite, PostgreSQL to SQLite, refusal of
-  a non-empty target, `--replace` backups, rollback on a failed verification.
+Unit tests in `db/archive.rs`: seal/open round trip, wrong passphrase, tampered byte, short
+passphrase, pack/unpack round trip, newer format, unknown migration, missing database,
+unexpected entry, duplicate entry name, key entry over the cap, invalid encryption key, `Debug`
+hiding the keys.
 
 ## Links
 
