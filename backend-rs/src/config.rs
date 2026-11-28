@@ -506,6 +506,7 @@ pub struct Config {
 /// the override exists so tests can point a provider at a stub.
 pub const SYNC_URLS: &[(&str, &str, &str)] = &[
     ("binance", "BINANCE_BASE_URL", "https://api.binance.com"),
+    ("kraken", "KRAKEN_BASE_URL", "https://api.kraken.com"),
     ("wise", "WISE_API_URL", "https://api.wise.com"),
     (
         "yomoni-cognito",

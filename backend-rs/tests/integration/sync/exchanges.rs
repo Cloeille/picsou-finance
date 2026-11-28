@@ -23,6 +23,7 @@ async fn app_with(server: &MockServer) -> TestApp {
     TestApp::builder()
         .env("BINANCE_BASE_URL", server.uri())
         .env("MERIA_BASE_URL", server.uri())
+        .env("KRAKEN_BASE_URL", server.uri())
         .with_admin()
         .spawn()
         .await
@@ -92,6 +93,18 @@ async fn binance(server: &MockServer, response: ResponseTemplate) {
 
 fn balances(entries: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({"balances": entries}))
+}
+
+/// Kraken issues base64 secrets; this one decodes to "synthetic-kraken-secret".
+const KRAKEN_SECRET: &str = "c3ludGhldGljLWtyYWtlbi1zZWNyZXQ=";
+
+async fn kraken(server: &MockServer, response: Value) {
+    Mock::given(method("POST"))
+        .and(path("/0/private/Balance"))
+        .and(header("API-Key", KEY))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response))
+        .mount(server)
+        .await;
 }
 
 async fn add(client: &Client, body: Value) -> picsou::testing::Response {
@@ -967,14 +980,14 @@ async fn credentials_are_checked_before_any_network_call_and_never_echoed() {
             "BINANCE does not use a region.",
         ),
         (
-            json!({"type": "KRAKEN", "apiKey": KEY, "apiSecret": SECRET}),
-            422,
-            "This exchange isn't supported yet.",
+            json!({"type": "KRAKEN", "apiKey": KEY}),
+            400,
+            "KRAKEN requires an API secret as well as an API key.",
         ),
         (
-            json!({"type": 1}),
-            422,
-            "This exchange isn't supported yet.",
+            json!({"type": 1, "apiKey": KEY, "apiSecret": SECRET, "region": "eu"}),
+            400,
+            "KRAKEN does not use a region.",
         ),
     ] {
         let response = add(&client, body).await;
@@ -1199,5 +1212,148 @@ async fn meria_oversized_status_response_fails_connection_test() {
 
     let response = add(&client, json!({"type": "MERIA", "apiKey": KEY})).await;
     assert_eq!(response.status, 422, "{}", response.text());
+    assert_eq!(session_count(&app).await, 0);
+}
+
+#[tokio::test]
+async fn kraken_signs_the_balance_read_and_splits_spot_from_staking() {
+    let server = MockServer::start().await;
+    // The nonce rises across calls (and across tests sharing the process): check the signature
+    // against the body each request carries.
+    let signed = |request: &Request| {
+        let body = String::from_utf8_lossy(&request.body).into_owned();
+        let Some(nonce) = body.strip_prefix("nonce=") else {
+            return false;
+        };
+        let expected =
+            exchanges::kraken_signature(KRAKEN_SECRET, "/0/private/Balance", nonce, &body);
+        nonce.parse::<i64>().unwrap_or(0) >= epoch().timestamp_millis()
+            && request
+                .headers
+                .get("API-Sign")
+                .and_then(|v| v.to_str().ok())
+                == expected.as_deref()
+    };
+    Mock::given(method("POST"))
+        .and(path("/0/private/Balance"))
+        .and(header("API-Key", KEY))
+        .and(signed)
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "error": [],
+            "result": {
+                "XXBT": "0.5000000000",
+                "DOT": "2",
+                "DOT.S": "1",
+                "DOT.P": "0.5",
+                "ZEUR": "0.0000",
+                "KFEE": "1000.00",
+                "SUI": "0"
+            }
+        })))
+        .mount(&server)
+        .await;
+    let app = app_with(&server).await;
+    price(&app, "BTC", "40000").await;
+    price(&app, "DOT", "5").await;
+    let client = app.login_admin().await;
+
+    let response = add(
+        &client,
+        json!({"type": "KRAKEN", "apiKey": KEY, "apiSecret": KRAKEN_SECRET}),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let account = response.json();
+    assert_eq!(account["currentBalance"].to_string(), "20017.50");
+    let account_id = account["id"].as_i64().unwrap();
+    assert_eq!(
+        holdings(&app, account_id).await,
+        vec![("BTC".to_owned(), d("0.5")), ("DOT".to_owned(), d("3.5"))]
+    );
+    let member_id = admin_member(&app).await;
+    let positions: Vec<(String, String, String)> =
+        exchanges::get_positions(&app.state, account_id, member_id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let line = serde_json::to_value(p).unwrap();
+                (
+                    line["product"].as_str().unwrap().to_owned(),
+                    line["ticker"].as_str().unwrap().to_owned(),
+                    line["quantity"].to_string(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        positions,
+        [
+            ("SPOT", "BTC", "0.50000000"),
+            ("SPOT", "DOT", "2.00000000"),
+            ("STAKING", "DOT", "1.50000000")
+        ]
+        .map(|(p, t, q)| (p.to_owned(), t.to_owned(), q.to_owned()))
+    );
+    let nonces: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+        .collect();
+    assert_eq!(nonces.len(), 2, "a connection test, then the sync");
+    assert_ne!(nonces[0], nonces[1], "Kraken refuses a repeated nonce");
+}
+
+#[tokio::test]
+async fn kraken_errors_save_nothing_and_a_rejected_key_says_which_permission() {
+    let server = MockServer::start().await;
+    kraken(&server, json!({"error": ["EAPI:Invalid key"]})).await;
+    let app = app_with(&server).await;
+    let client = app.login_admin().await;
+    let credentials = json!({"type": "KRAKEN", "apiKey": KEY, "apiSecret": KRAKEN_SECRET});
+
+    let rejected = add(&client, credentials.clone()).await;
+    assert_eq!(rejected.status, 422);
+    assert_eq!(
+        detail(&rejected),
+        "Kraken rejected the API key. Check that it is active and has the \"Query Funds\" permission."
+    );
+
+    let not_base64 = add(
+        &client,
+        json!({"type": "KRAKEN", "apiKey": KEY, "apiSecret": "not base64!"}),
+    )
+    .await;
+    assert_eq!(not_base64.status, 422);
+    assert_eq!(
+        detail(&not_base64),
+        "This Kraken API secret is not valid. Copy the private key again from Kraken."
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    let unreachable = "Could not connect to KRAKEN. Please check your API keys.";
+    for (result, message) in [
+        (json!({"error": ["EService:Unavailable"]}), unreachable),
+        (
+            json!({"error": ["EAPI:Invalid nonce"]}),
+            "Kraken refused the request nonce. Use an API key dedicated to Picsou, then try again.",
+        ),
+        (
+            json!({"error": []}),
+            "Kraken returned an unreadable response for /0/private/Balance.",
+        ),
+        (
+            json!({"error": [], "result": {"XXBT": "lots"}}),
+            "Kraken returned a balance that is not a number.",
+        ),
+    ] {
+        server.reset().await;
+        kraken(&server, result).await;
+        let failed = add(&client, credentials.clone()).await;
+        assert_eq!(failed.status, 422, "{}", failed.text());
+        assert_eq!(detail(&failed), message);
+    }
     assert_eq!(session_count(&app).await, 0);
 }

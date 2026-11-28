@@ -4,7 +4,7 @@
 
 ## Context
 
-Picsou tracks cryptocurrency holdings from two sources: centralized exchanges (Binance, Meria, OKX) and on-chain wallets (Bitcoin, EVM, Solana). The `EVM` chain is a **multichain fan-out**: a single `0x` address is tracked across every enabled EVM network (Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base, Avalanche C-Chain) — see the [EVM multichain wallets ADR](../decisions/2026-07-17-evm-multichain-wallets.md). Exchange credentials are encrypted at rest with AES-256-GCM. On-chain wallets query public blockchain RPCs (no API key). All crypto balances are converted to EUR via the `PriceService`.
+Picsou tracks cryptocurrency holdings from two sources: centralized exchanges (Binance, Kraken, Meria, OKX) and on-chain wallets (Bitcoin, EVM, Solana). The `EVM` chain is a **multichain fan-out**: a single `0x` address is tracked across every enabled EVM network (Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base, Avalanche C-Chain) — see the [EVM multichain wallets ADR](../decisions/2026-07-17-evm-multichain-wallets.md). Exchange credentials are encrypted at rest with AES-256-GCM. On-chain wallets query public blockchain RPCs (no API key). All crypto balances are converted to EUR via the `PriceService`.
 
 ## How it works
 
@@ -32,6 +32,24 @@ receive an `ExchangeCredentials` record with a redacted string representation.
 ### Binance adapter
 
 `BinanceAdapter` implements `CryptoExchangePort`. It calls the Binance REST API (`GET /api/v3/account`) with HMAC-SHA256 signed requests. Returns one `SPOT` `ExchangePosition` per asset with a non-zero balance (free + locked) — it reads `/api/v3/account`, which does not cover Binance Earn. The `testConnection()` method validates credentials before saving.
+
+### Kraken adapter
+
+`Kraken` (`backend-rs/src/sync/exchanges/kraken.rs`) calls `POST /0/private/Balance` with a form
+body `nonce=<epoch ms>` and the headers `API-Key` and `API-Sign`: base64 of HMAC-SHA512, keyed by
+the base64-decoded secret, over the URI path followed by the SHA-256 of nonce + body. The key needs
+the **Query Funds** permission only. A secret that is not base64 is refused before any call.
+
+Kraken answers HTTP 200 with an `error` array. `EAPI:Invalid key`, `EAPI:Invalid signature` and
+`EGeneral:Permission denied` read as a rejected key, shown to the user with the permission to
+check; any other error, a missing `result` or an amount that is not a number fails the sync.
+
+`Balance` lists spot and earn balances under one map. Legacy codes are renamed (`XXBT` and `XBT`
+to `BTC`, `XETH` and `ETH2` to `ETH`, `XXDG` to `DOGE`, `ZEUR` to `EUR`...). A suffixed key (`DOT.S`,
+`KSM.P`, `XBT.M`, `SOL.B`, `USDC.F`) is a `STAKING` position of its base asset, summed per asset;
+`.HOLD` stays `SPOT`. Tests point `KRAKEN_BASE_URL` at a stub, like `BINANCE_BASE_URL`.
+[Kraken REST authentication](https://docs.kraken.com/api/docs/guides/spot-rest-auth),
+[Get Account Balance](https://docs.kraken.com/api/docs/rest-api/get-account-balance)
 
 ### Meria adapter
 
