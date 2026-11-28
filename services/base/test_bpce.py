@@ -223,6 +223,54 @@ class SkippedFamiliesTest(unittest.TestCase):
         ]
         self.assertEqual(kinds(items)[0], [("contract:L1", "LOAN"), ("contract:P1", "PER")])
 
+    def test_current_account_with_null_pfm_id_is_unsupported_and_other_accounts_import(self):
+        skipped = contract(None, "1", None, "Compte", balance=25.0, contract_id="CC-NOPFM")
+        skipped["identity"]["augmentedCards"] = [dict(CardSwitchTest.CARD)]
+        items = [
+            skipped,
+            contract(1, "1", None, "Compte"),
+            contract(2, "3", "01", "Livret A"),
+        ]
+        accounts, unsupported = kinds(items)
+        self.assertEqual(accounts, [("1", "CURRENT_ACCOUNT"), ("2", "LIVRET_A")])
+        self.assertEqual(unsupported, [
+            {
+                "externalId": "contract:CC-NOPFM",
+                "hasPfmId": False,
+                "familyCode": "1",
+                "subFamilyCode": None,
+                "productLabel": "Compte",
+            }
+        ])
+
+    def test_current_account_with_null_pfm_id_handles_any_sub_family_shape(self):
+        for raw_sub, expected in (({"code": "01"}, "01"), ({}, "?"), ("bad", "?")):
+            with self.subTest(raw_sub=raw_sub):
+                item = contract(None, "1", None, "Compte", contract_id="CC-SUB")
+                item["identity"]["subProductFamilyPFM"] = raw_sub
+                accounts, unsupported = kinds([item, contract(1, "1", None, "Compte")])
+                self.assertEqual(accounts, [("1", "CURRENT_ACCOUNT")])
+                self.assertEqual(unsupported[0]["subFamilyCode"], expected)
+
+    def test_current_account_with_malformed_or_missing_pfm_id_still_raises(self):
+        for bad in ("1001", True, 1.5, [], {}):
+            with self.subTest(bad=bad):
+                item = contract(bad, "1", None, "Compte", contract_id="CC-BAD")
+                with self.assertRaises(accounts_parser.ParseError) as ctx:
+                    kinds([item])
+                self.assertEqual(ctx.exception.code, accounts_parser.INVALID_SYNTHESIS)
+
+        missing_key = contract(1, "1", None, "Compte")
+        del missing_key["identification"]["contractPfmId"]
+        with self.assertRaises(accounts_parser.ParseError) as ctx:
+            kinds([missing_key])
+        self.assertEqual(ctx.exception.code, accounts_parser.INVALID_SYNTHESIS)
+
+        missing_contract_id = contract(None, "1", None, "Compte", contract_id="   ")
+        with self.assertRaises(accounts_parser.ParseError) as ctx:
+            kinds([missing_contract_id])
+        self.assertEqual(ctx.exception.code, accounts_parser.INVALID_SYNTHESIS)
+
 
 class FetchImportTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_livret_jeune_reads_its_pfm_transactions_and_skipped_families_are_never_fetched(self):
@@ -274,6 +322,22 @@ class FetchImportTest(unittest.IsolatedAsyncioTestCase):
                 base_url="https://www.rs.other.test",
             )
         self.assertEqual(sent, [])
+
+    async def test_synthesis_parse_error_logs_field_path_without_account_data(self):
+        bad = contract("SECRET-PFM-VAL", "1", None, "Compte", balance=9876.54, contract_id="SECRET-CID")
+        bad["identity"]["contractLabel"] = "SECRET ACCOUNT LABEL"
+        transport = httpx.MockTransport(lambda _r: httpx.Response(200, json={"items": [bad]}))
+        with self.assertLogs("bpce", "WARNING") as logs:
+            with self.assertRaises(fetcher.UpstreamFormatChanged):
+                await fetcher.fetch_import(SITE, "SECRET-ACCESS-TOKEN", transport=transport, today=date(2026, 11, 5))
+        rendered = "\n".join(logs.output)
+        self.assertIn(
+            "synthesis unreadable: code=INVALID_SYNTHESIS rejected=items[0].contractPfmId: expected an integer id",
+            rendered,
+        )
+        self.assertIn("accounts fetch failed: UPSTREAM_FORMAT_CHANGED stage=synthesis cause=format", rendered)
+        for secret in ("SECRET-PFM-VAL", "SECRET-CID", "SECRET ACCOUNT LABEL", "9876.54", "SECRET-ACCESS-TOKEN"):
+            self.assertNotIn(secret, rendered)
 
 
 

@@ -60,7 +60,7 @@ Supported products, from `productFamilyPFM.code` / `subProductFamilyPFM.code`
 
 | Family / sub | `kind` | `externalId` |
 | --- | --- | --- |
-| `1` | `CURRENT_ACCOUNT` | `contractPfmId` |
+| `1` | `CURRENT_ACCOUNT` | `contractPfmId`; with an explicit null `contractPfmId`, listed in `unsupported` (keyed by `contract:<contractId.id>`) |
 | `3` / `01` (or label `LIVRET A` without a sub code) | `LIVRET_A` | `contractPfmId` |
 | `3` / `28` | `LDDS` | `contractPfmId` |
 | `3` / `04` | `PEL` (observed live 2026-11-06) | `contractPfmId`; without one, listed in `unsupported` |
@@ -275,7 +275,9 @@ still fails the whole import, and so does the overall deadline.
 When the synthesis or the current account fails, the import logs a line naming the step
 and the cause, so a 502 can be told apart without a debug build: `accounts fetch failed:
 <code> stage=<synthesis|transactions|serialisation> cause=<status-NNN|too-large|<httpx
-exception class>|format|page-cap>`. A current account the parser or the serialiser rejects logs
+exception class>|format|page-cap>`. A synthesis payload the parser rejects logs
+`synthesis unreadable: code=<code> rejected=<field path>` just before it (field names and
+positions only, never a value). A current account the parser or the serialiser rejects logs
 `accounts import rejected: <code>` or `accounts serialisation rejected: <type>` just before
 it. No URL, body, identifier or token is logged, and the transport exception's message is
 never printed (it can quote a URL). The one exception is the diagnostic line of a contract

@@ -1,6 +1,6 @@
 # Feature: Banque Populaire sync
 
-> Last updated: 2026-11-14
+> Last updated: 2026-11-28
 > Status: sidecar, backend and frontend are in the codebase. Docker Compose (profile `banque-populaire`) and the Helm chart run the `banque-populaire-auth` sidecar. The user connects from the Sync page (Banque Populaire tab) or the add-account modal: they pick their regional bank, type their identifier, click their own digits on the bank's keypad, then approve in Sécur'Pass. Sync is on demand only. Full logins and syncs through Picsou ran against real Rives de Paris (2026-11-05) and Val de France (2026-11-08) accounts (see "Verification boundaries").
 
 ## Context
@@ -48,7 +48,7 @@ Banque Populaire accounts look like the ones Enable Banking creates for the same
 
 | BPCE family / sub | Picsou type | Observed live |
 |---|---|---|
-| `1` current account | `CHECKING`, with transactions | yes ("Compte De Cheques", "Compte Individuel") |
+| `1` current account | `CHECKING`, with transactions (a contract with an explicit `contractPfmId: null` is listed in `unsupported` instead of failing the synthesis) | yes ("Compte De Cheques", "Compte Individuel") |
 | card in `augmentedCards` | not imported (`Site.cards=False`): never an account, its operations never read, not listed in `unsupported` (a card is not a contract) | yes (Visa Premier, reported with `cardCreditIndicator=true`) |
 | `3/01` labelled Livret A | `LIVRET_A`, with transactions | yes ("Livret A-Particuliers", "Livret A") |
 | `3/01` labelled Livret Jeune | `LIVRET_JEUNE`, with transactions | yes ("Livret Jeune") |
