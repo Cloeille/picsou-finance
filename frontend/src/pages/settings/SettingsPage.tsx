@@ -48,6 +48,7 @@ import { useInstanceStatus } from '@/features/admin/hooks'
 import { useBudgetSettings, useUpdateBudgetSettings } from '@/features/budget/hooks'
 import { SecuritySection } from './security/SecuritySection'
 import { DesktopLockCard } from './security/DesktopLockCard'
+import { ArchiveExportCard } from './security/ArchiveExportCard'
 import { AccessKeysSection } from './sections/AccessKeysSection'
 import { ProfileSection } from './sections/ProfileSection'
 import { SyncSettingsSection } from './sections/SyncSettingsSection'
@@ -632,6 +633,7 @@ export function SettingsPage() {
               <SecuritySection exportOnly />
             </SectionCard>
           )}
+          <ArchiveExportCard />
         </div>
       )}
 
