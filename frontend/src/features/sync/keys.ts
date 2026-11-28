@@ -20,6 +20,7 @@ export const syncKeys = {
   cic: () => [...syncKeys.all, 'cic'] as const,
   amex: () => [...syncKeys.all, 'amex'] as const,
   fortuneo: () => [...syncKeys.all, 'fortuneo'] as const,
+  saxo: () => [...syncKeys.all, 'saxo'] as const,
   corum: () => [...syncKeys.all, 'corum'] as const,
   sofidy: () => [...syncKeys.all, 'sofidy'] as const,
   louve: () => [...syncKeys.all, 'louve'] as const,

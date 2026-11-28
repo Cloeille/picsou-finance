@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useLocation, useSearchParams } from 'react-router'
 import {
   Buildings,
+  ChartLineUp,
   Eye,
   MagnifyingGlass,
   X,
@@ -57,6 +58,7 @@ import { BourseDirectTab } from './BourseDirectTab'
 import { AccountsVisibilityTab } from './AccountsVisibilityTab'
 import { DegiroTab } from './DegiroTab'
 import { AmundiTab } from './AmundiTab'
+import { SaxoTab } from './SaxoTab'
 import { CmesTab } from './CmesTab'
 import { NatixisTab } from './NatixisTab'
 import { CicTab } from './CicTab'
@@ -101,6 +103,7 @@ const CONNECTORS: ConnectorDef[] = [
   { id: 'bourse-direct', category: 'investing', labelKey: 'sync.bourseDirect.title', icon: BourseDirectLogo, keywords: 'bourse direct pea cto' },
   { id: 'degiro', category: 'investing', labelKey: 'sync.degiro.title', icon: DegiroLogo, keywords: 'degiro courtier' },
   { id: 'ibkr', category: 'investing', labelKey: 'sync.ibkr.title', icon: IbkrLogo, keywords: 'interactive brokers flex' },
+  { id: 'saxo', category: 'investing', labelKey: 'sync.saxo.title', icon: ChartLineUp, keywords: 'saxo saxoinvestor saxo banque saxo bank' },
   { id: 'amundi', category: 'investing', labelKey: 'sync.amundi.title', icon: AmundiLogo, keywords: 'amundi epargne salariale pee per' },
   { id: 'cmes', category: 'investing', labelKey: 'sync.cmes.title', icon: CmesLogo, keywords: 'cmes credit mutuel cic epargne salariale' },
   { id: 'natixis', category: 'investing', labelKey: 'sync.natixis.title', icon: NatixisLogo, keywords: 'natixis interepargne pee per' },
@@ -189,6 +192,7 @@ export function SyncPage() {
       case 'simplefin': return <SimplefinTab />
       case 'wise': return <WiseTab />
       case 'amundi': return <AmundiTab />
+      case 'saxo': return <SaxoTab />
       case 'cmes': return <CmesTab />
       case 'natixis': return <NatixisTab />
       case 'cic': return <CicTab />

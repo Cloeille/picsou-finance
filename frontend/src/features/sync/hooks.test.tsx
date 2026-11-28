@@ -42,6 +42,7 @@ vi.mock("./api", () => ({
   cicApi: {},
   amexApi: {},
   fortuneoApi,
+  saxoApi: {},
   corumApi,
   sofidyApi,
 }))

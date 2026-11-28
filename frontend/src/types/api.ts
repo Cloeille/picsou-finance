@@ -1545,6 +1545,23 @@ export type FortuneoErrorCode =
 
 export type FortuneoAuthInitResponse = SidecarAuthInitResponse
 
+export type SaxoSessionStatus = SidecarSessionStatusOf<SaxoErrorCode>
+
+/** The codes the Saxo sidecar can report: a code by SMS or authenticator, or an app approval. */
+export type SaxoErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'INVALID_OTP'
+  | 'APP_VALIDATION_TIMEOUT'
+  | 'AUTH_ATTEMPT_EXPIRED'
+  | 'SESSION_EXPIRED'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
+export type SaxoAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'OTP'>
+
 export type AmundiSessionStatus = SidecarSessionStatusOf<AmundiErrorCode>
 
 export type AmundiErrorCode =

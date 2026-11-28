@@ -1308,6 +1308,7 @@
       "amex": "American Express credit card: balance and transactions",
       "corum": "CORUM SCPI and CORUM Life insurance: units, valuation and operations",
       "sofidy": "Sofidy SCPI units, at the withdrawal price",
+      "saxo": "Saxo accounts held through SaxoInvestor: cash and positions, read-only",
       "louve": "SCPI units bought through Louve Invest, read-only, at the withdrawal price",
       "property": "House, apartment, land…",
       "fortuneo": "Sync your Fortuneo accounts",
@@ -2221,6 +2222,39 @@
         "formatChanged": "The Sofidy website format changed. Your existing data was kept.",
         "invalidData": "Sofidy returned inconsistent data. Your existing data was kept.",
         "serverError": "Could not reach Sofidy. Please try again."
+      }
+    },
+    "saxo": {
+      "title": "Saxo",
+      "login": "Username or account number",
+      "password": "Password",
+      "connect": "Connect",
+      "connecting": "Connecting…",
+      "otpCode": "6-digit security code",
+      "otpPrompt": "Enter the code Saxo sent you by SMS, or the one shown in your authenticator app.",
+      "validate": "Submit code",
+      "validating": "Validating…",
+      "appValidationPrompt": "Open the Saxo app and approve the sign-in.",
+      "appValidationHint": "This page updates on its own as soon as you approve.",
+      "sync": "Sync",
+      "syncing": "Syncing…",
+      "queued": "Sync queued…",
+      "syncSuccess": "Saxo accounts synced.",
+      "clearSession": "Disconnect",
+      "noSession": "No active session",
+      "sessionActive": "Session active",
+      "scope": "Signs in on SaxoInvestor and reads your EUR accounts as the platform shows them: cash and the shares, ETFs, funds and bonds they hold, valued by Saxo. Derivatives (CFDs, options, futures, FX) and accounts in another currency are not synced. Your password and codes are never stored.",
+      "errors": {
+        "appValidationTimeout": "The app approval was not confirmed in time. Please start over.",
+        "authAttemptExpired": "The authentication attempt expired. Please start over.",
+        "formatChanged": "The Saxo website format changed. Your existing data was kept.",
+        "invalidCode": "Invalid or expired security code. Please start over.",
+        "invalidCredentials": "Invalid Saxo credentials.",
+        "invalidData": "Saxo returned inconsistent data. Your existing data was kept.",
+        "portfolioIncomplete": "Saxo returned an incomplete portfolio. Your existing data was kept.",
+        "serverError": "Could not reach Saxo. Please try again.",
+        "sessionExpired": "The Saxo session expired. Please reconnect.",
+        "tooManyAttempts": "Too many attempts. Please wait before retrying."
       }
     },
     "louve": {

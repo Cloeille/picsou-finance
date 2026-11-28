@@ -109,7 +109,7 @@ type SyncConnection = {
   running?: boolean
   id: string
   providerType: 'bank' | 'exchange' | 'wallet' | 'tr' | 'finary' | 'bourso' | 'revolut'
-    | 'amundi' | 'fortuneo' | 'bourse-direct' | 'degiro' | 'ibkr' | 'simplefin' | 'wise'
+    | 'amundi' | 'fortuneo' | 'bourse-direct' | 'degiro' | 'ibkr' | 'saxo' | 'simplefin' | 'wise'
     | 'amex' | 'corum' | 'sofidy' | 'louve' | 'caisse-epargne' | 'banque-populaire' | 'lbp' | 'bnp' | 'cmes' | 'natixis' | 'cic'
   name: string
   status: string
@@ -135,6 +135,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   'bourse-direct': ChartLineUp,
   degiro: ChartLineUp,
   ibkr: ChartLineUp,
+  saxo: ChartLineUp,
   simplefin: Bank,
   wise: PiggyBank,
   amex: CreditCard,
@@ -158,6 +159,7 @@ const REAUTH_TAB: Partial<Record<SyncConnection['providerType'], string>> = {
   'bourse-direct': 'bourse-direct',
   degiro: 'degiro',
   ibkr: 'ibkr',
+  saxo: 'saxo',
   simplefin: 'simplefin',
   wise: 'wise',
   amex: 'amex',
@@ -247,6 +249,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
   const { data: revolutStatus } = useRevolutStatus()
   const { data: finaryStatus } = useFinaryConnectionStatus()
   const { data: amundiStatus } = useProviderStatus("amundi")
+  const { data: saxoStatus } = useProviderStatus("saxo")
   const { data: fortuneoStatus } = useProviderStatus("fortuneo")
   const { data: bourseDirectStatus } = useProviderStatus("bourseDirect")
   const { data: degiroStatus } = useDegiroSessionStatus()
@@ -293,6 +296,12 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
       active: amundiStatus?.isActive ?? false, lastSyncedAt: amundiStatus?.lastSyncCompletedAt ?? null,
       failed: amundiStatus?.syncStatus === 'FAILED',
       running: isJobRunning(amundiStatus?.syncStatus),
+    },
+    {
+      type: 'saxo' as const, name: 'Saxo', provider: 'Saxo',
+      active: saxoStatus?.isActive ?? false, lastSyncedAt: saxoStatus?.lastSyncCompletedAt ?? null,
+      failed: saxoStatus?.syncStatus === 'FAILED',
+      running: isJobRunning(saxoStatus?.syncStatus),
     },
     {
       type: 'fortuneo' as const, name: 'Fortuneo', provider: 'Fortuneo',
@@ -422,7 +431,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
       running: isJobRunning(cicStatus?.syncStatus),
       canReconnect: cicStatus?.canReconnect === true,
     },
-  ], [cicStatus, cmesStatus, natixisStatus, amexStatus, corumStatus, sofidyStatus, louveStatus, amundiStatus, fortuneoStatus, boursoStatus, caisseEpargneStatus, banquePopulaireStatus, lbpStatus, bnpStatus, bourseDirectStatus, degiroStatus, ibkrStatus, simplefinStatus, wiseStatus])
+  ], [cicStatus, cmesStatus, natixisStatus, amexStatus, corumStatus, sofidyStatus, louveStatus, amundiStatus, saxoStatus, fortuneoStatus, boursoStatus, caisseEpargneStatus, banquePopulaireStatus, lbpStatus, bnpStatus, bourseDirectStatus, degiroStatus, ibkrStatus, simplefinStatus, wiseStatus])
 
   const retryBankMutation     = useRetryBankSync()
   const reconnectBankMutation = useReconnectBankSync()
@@ -438,6 +447,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
   const syncLbpMutation = useProviderSync("lbp")
   const syncBnpMutation = useProviderSync("bnp")
   const syncAmundiMutation       = useProviderSync("amundi")
+  const syncSaxoMutation         = useProviderSync("saxo")
   const syncFortuneoMutation     = useProviderSync("fortuneo")
   const syncBourseDirectMutation = useProviderSync("bourseDirect")
   const syncDegiroMutation       = useSyncDegiro()
@@ -674,6 +684,9 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
       case 'amundi':
         syncAmundiMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
+      case 'saxo':
+        syncSaxoMutation.mutate(undefined, rowCallbacks(formatGeneric))
+        break
       case 'fortuneo':
         syncFortuneoMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
@@ -750,6 +763,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
     syncLbpMutation,
     syncBnpMutation,
     syncAmundiMutation,
+    syncSaxoMutation,
     syncFortuneoMutation,
     syncBourseDirectMutation,
     syncDegiroMutation,

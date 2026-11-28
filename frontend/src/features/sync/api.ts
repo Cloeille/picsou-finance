@@ -52,6 +52,8 @@ import type {
   DegiroAuthInitResponse,
   AmundiSessionStatus,
   AmundiAuthInitResponse,
+  SaxoSessionStatus,
+  SaxoAuthInitResponse,
   CmesSessionStatus,
   CmesAuthInitResponse,
   NatixisSessionStatus,
@@ -512,6 +514,10 @@ export const bourseDirectApi = sidecarApi<BourseDirectSessionStatus, BourseDirec
 // --- Amundi Épargne Salariale (`code` is omitted for an app push: the user approves on their phone) ---
 
 export const amundiApi = sidecarApi<AmundiSessionStatus, AmundiAuthInitResponse>('/amundi')
+
+// --- Saxo (SaxoInvestor; `code` is omitted for an approval in the Saxo app) ---
+
+export const saxoApi = sidecarApi<SaxoSessionStatus, SaxoAuthInitResponse>('/saxo')
 
 // --- Crédit Mutuel Épargne Salariale (CIC savers too) ---
 

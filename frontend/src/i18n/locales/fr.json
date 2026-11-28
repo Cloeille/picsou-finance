@@ -1308,6 +1308,7 @@
       "amex": "Suivez le solde et les opérations de votre carte American Express.",
       "corum": "Suivez vos parts de SCPI et votre assurance-vie CORUM Life.",
       "sofidy": "Suivez vos parts de SCPI Sofidy et leur valeur de retrait.",
+      "saxo": "Suivez, en lecture seule, vos comptes Saxo détenus via SaxoInvestor : liquidités et positions.",
       "louve": "Suivez, en lecture seule, vos parts de SCPI achetées via Louve Invest et leur valeur de retrait.",
       "property": "Estimez et suivez vos biens immobiliers (maison, appartement ou terrain).",
       "fortuneo": "Synchronisez vos comptes courants, PEA et comptes-titres Fortuneo.",
@@ -2221,6 +2222,39 @@
         "formatChanged": "Le format du site Sofidy a changé. Vos données existantes ont été conservées.",
         "invalidData": "Sofidy a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
         "serverError": "Impossible de joindre Sofidy. Veuillez réessayer."
+      }
+    },
+    "saxo": {
+      "title": "Saxo",
+      "login": "Identifiant ou numéro de compte",
+      "password": "Mot de passe",
+      "connect": "Se connecter",
+      "connecting": "Connexion en cours…",
+      "otpCode": "Code de sécurité à 6 chiffres",
+      "otpPrompt": "Saisissez le code reçu de Saxo par SMS, ou celui affiché dans votre application d'authentification.",
+      "validate": "Valider le code",
+      "validating": "Validation en cours…",
+      "appValidationPrompt": "Ouvrez l'application Saxo et approuvez la connexion.",
+      "appValidationHint": "Cette page se met à jour toute seule dès que vous avez approuvé.",
+      "sync": "Synchroniser",
+      "syncing": "Synchronisation en cours…",
+      "queued": "Synchronisation en attente…",
+      "syncSuccess": "Comptes Saxo synchronisés.",
+      "clearSession": "Déconnecter",
+      "noSession": "Aucune session active",
+      "sessionActive": "Session active",
+      "scope": "Se connecte à SaxoInvestor et lit vos comptes en EUR tels que la plateforme les affiche : liquidités, et actions, ETF, fonds et obligations détenus, valorisés par Saxo. Les produits dérivés (CFD, options, futures, Forex) et les comptes dans une autre devise ne sont pas synchronisés. Votre mot de passe et vos codes ne sont jamais conservés.",
+      "errors": {
+        "appValidationTimeout": "La validation dans l'application n'a pas été confirmée à temps. Veuillez recommencer.",
+        "authAttemptExpired": "La tentative de connexion a expiré. Veuillez recommencer.",
+        "formatChanged": "Le format du site Saxo a changé. Vos données existantes sont conservées.",
+        "invalidCode": "Code de sécurité invalide ou expiré. Veuillez recommencer.",
+        "invalidCredentials": "Identifiants Saxo invalides.",
+        "invalidData": "Saxo a renvoyé des données incohérentes. Vos données existantes sont conservées.",
+        "portfolioIncomplete": "Saxo a renvoyé un portefeuille incomplet. Vos données existantes sont conservées.",
+        "serverError": "Impossible de joindre Saxo. Veuillez réessayer.",
+        "sessionExpired": "La session Saxo a expiré. Veuillez vous reconnecter.",
+        "tooManyAttempts": "Trop de tentatives. Veuillez patienter avant de réessayer."
       }
     },
     "louve": {

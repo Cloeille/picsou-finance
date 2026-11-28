@@ -47,6 +47,7 @@ import { LbpPanel } from '@/components/sync/LbpPanel'
 import { BnpPanel } from '@/components/sync/BnpPanel'
 import { DegiroPanel } from '@/components/sync/DegiroPanel'
 import { AmundiPanel } from '@/components/sync/AmundiPanel'
+import { SaxoPanel } from '@/components/sync/SaxoPanel'
 import { NatixisPanel } from '@/components/sync/NatixisPanel'
 import { FortuneoPanel } from '@/components/sync/FortuneoPanel'
 import { AmexPanel } from '@/components/sync/AmexPanel'
@@ -61,6 +62,7 @@ import { useDesktopUnavailable } from '@/features/desktop/hooks'
 import { Badge } from '@/components/ui/badge'
 import {
   Buildings,
+  ChartLineUp,
   HouseLine,
   PencilSimpleLine,
   ArrowRight,
@@ -84,7 +86,7 @@ interface AddAccountModalProps {
 
 type WizardStep =
   | 'selector' | 'banks' | 'exchanges' | 'wallets' | 'tr' | 'revolut' | 'bourso' | 'caisseEpargne' | 'banquePopulaire'
-  | 'lbp' | 'bnp' | 'bourseDirect' | 'degiro' | 'ibkr' | 'simplefin' | 'wise' | 'amundi' | 'natixis' | 'fortuneo' | 'amex' | 'corum' | 'sofidy' | 'louve'
+  | 'lbp' | 'bnp' | 'bourseDirect' | 'degiro' | 'ibkr' | 'saxo' | 'simplefin' | 'wise' | 'amundi' | 'natixis' | 'fortuneo' | 'amex' | 'corum' | 'sofidy' | 'louve'
   | 'finary' | 'property' | 'manual'
 
 // ---------------------------------------------------------------------------
@@ -117,6 +119,7 @@ const SOURCES: Array<{
   { key: 'bourseDirect', category: 'investing', icon: BourseDirectLogo, labelKey: 'sync.bourseDirect.title', descKey: 'addAccount.desc.bourseDirect' },
   { key: 'degiro', category: 'investing', icon: DegiroLogo, labelKey: 'sync.degiro.title', descKey: 'addAccount.desc.degiro' },
   { key: 'ibkr', category: 'investing', icon: IbkrLogo, labelKey: 'sync.ibkr.title', descKey: 'addAccount.desc.ibkr' },
+  { key: 'saxo', category: 'investing', icon: ChartLineUp, labelKey: 'sync.saxo.title', descKey: 'addAccount.desc.saxo' },
   { key: 'amundi', category: 'investing', icon: AmundiLogo, labelKey: 'sync.amundi.title', descKey: 'addAccount.desc.amundi' },
   { key: 'natixis', category: 'investing', icon: NatixisLogo, labelKey: 'sync.natixis.title', descKey: 'addAccount.desc.natixis' },
   { key: 'corum', category: 'investing', icon: CorumLogo, labelKey: 'sync.corum.title', descKey: 'addAccount.desc.corum' },
@@ -146,6 +149,7 @@ const PANEL_STEPS: Partial<Record<WizardStep, ComponentType<{ onConnected?: () =
   simplefin: SimplefinPanel,
   wise: WisePanel,
   amundi: AmundiPanel,
+  saxo: SaxoPanel,
   natixis: NatixisPanel,
   fortuneo: FortuneoPanel,
   amex: AmexPanel,

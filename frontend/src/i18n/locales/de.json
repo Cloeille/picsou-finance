@@ -1001,6 +1001,7 @@
       "amex": "American Express Kreditkarte: Kontostand und Transaktionen",
       "corum": "CORUM-SCPI und CORUM-Life-Lebensversicherung: Anteile, Bewertung und Umsätze",
       "sofidy": "Sofidy-SCPI-Anteile zum Rücknahmepreis",
+      "saxo": "Saxo-Konten über SaxoInvestor: Barbestand und Positionen, nur lesend",
       "louve": "Über Louve Invest gekaufte SCPI-Anteile, nur lesend, zum Rücknahmepreis",
       "property": "Haus, Wohnung, Grundstück…",
       "revolut": "Phone + passcode, on-demand sync",
@@ -1958,6 +1959,39 @@
         "formatChanged": "Das Format der Sofidy-Website hat sich geändert. Ihre bestehenden Daten wurden beibehalten.",
         "invalidData": "Sofidy hat widersprüchliche Daten geliefert. Ihre bestehenden Daten wurden beibehalten.",
         "serverError": "Sofidy ist nicht erreichbar. Bitte erneut versuchen."
+      }
+    },
+    "saxo": {
+      "title": "Saxo",
+      "login": "Benutzername oder Kontonummer",
+      "password": "Passwort",
+      "connect": "Verbinden",
+      "connecting": "Verbindung wird hergestellt…",
+      "otpCode": "6-stelliger Sicherheitscode",
+      "otpPrompt": "Geben Sie den Code ein, den Saxo Ihnen per SMS geschickt hat, oder den Code aus Ihrer Authenticator-App.",
+      "validate": "Code senden",
+      "validating": "Wird geprüft…",
+      "appValidationPrompt": "Öffnen Sie die Saxo-App und bestätigen Sie die Anmeldung.",
+      "appValidationHint": "Diese Seite aktualisiert sich von selbst, sobald Sie bestätigt haben.",
+      "sync": "Synchronisieren",
+      "syncing": "Wird synchronisiert…",
+      "queued": "Synchronisierung in der Warteschlange…",
+      "syncSuccess": "Saxo-Konten synchronisiert.",
+      "clearSession": "Trennen",
+      "noSession": "Keine aktive Sitzung",
+      "sessionActive": "Sitzung aktiv",
+      "scope": "Meldet sich bei SaxoInvestor an und liest Ihre EUR-Konten so, wie die Plattform sie anzeigt: Barbestand sowie Aktien, ETFs, Fonds und Anleihen, von Saxo bewertet. Derivate (CFDs, Optionen, Futures, Devisen) und Konten in einer anderen Währung werden nicht synchronisiert. Ihr Passwort und Ihre Codes werden nie gespeichert.",
+      "errors": {
+        "appValidationTimeout": "Die Bestätigung in der App kam nicht rechtzeitig. Bitte beginnen Sie von vorn.",
+        "authAttemptExpired": "Der Anmeldeversuch ist abgelaufen. Bitte beginnen Sie von vorn.",
+        "formatChanged": "Das Format der Saxo-Website hat sich geändert. Ihre vorhandenen Daten wurden beibehalten.",
+        "invalidCode": "Ungültiger oder abgelaufener Sicherheitscode. Bitte beginnen Sie von vorn.",
+        "invalidCredentials": "Ungültige Saxo-Zugangsdaten.",
+        "invalidData": "Saxo hat widersprüchliche Daten geliefert. Ihre vorhandenen Daten wurden beibehalten.",
+        "portfolioIncomplete": "Saxo hat ein unvollständiges Portfolio geliefert. Ihre vorhandenen Daten wurden beibehalten.",
+        "serverError": "Saxo ist nicht erreichbar. Bitte versuchen Sie es erneut.",
+        "sessionExpired": "Die Saxo-Sitzung ist abgelaufen. Bitte verbinden Sie sich erneut.",
+        "tooManyAttempts": "Zu viele Versuche. Bitte warten Sie, bevor Sie es erneut versuchen."
       }
     },
     "louve": {
