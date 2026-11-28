@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
 import { orderAccountsForList, splitCollapsed } from '@/features/accounts/display'
 import { useHistory } from '@/features/history/hooks'
+import { useNetWorthIntraday } from '@/features/dashboard/hooks'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
 import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
@@ -13,6 +14,8 @@ import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
 import { AccountCard } from '@/components/shared/AccountCard'
 import { AccountsStackedChart } from '@/components/shared/AccountsStackedChart'
+import { NetWorthChart } from '@/components/shared/NetWorthChart'
+import { type TimeRange } from '@/components/shared/TimeRangeSelector'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
@@ -310,6 +313,26 @@ export function AccountsPage() {
   const hasPnl = filteredNonPockets.some(
     a => HOLDING_ACCOUNT_TYPES.includes(a.type) || hasMeasurableGain(a)
   )
+
+  // Cash-only filters (CHECKING, SAVINGS) have PnL = 0 by construction, so show the summed
+  // balance history of their accounts over the selected period instead of hiding the chart.
+  const isCashFilter = filter === 'CHECKING' || filter === 'SAVINGS'
+  const showBalanceChart = !hasPnl && isCashFilter && filteredNonPockets.length > 0
+  const [balanceRange, setBalanceRange] = useState<TimeRange>('1Y')
+  const cashAccountIds = useMemo(
+    () => (showBalanceChart ? filteredNonPockets.map((a) => a.id) : []),
+    [showBalanceChart, filteredNonPockets],
+  )
+  const cashHistoryMonths = balanceRange === 'ALL' ? 1200 : 12
+  const { data: cashHistoryData, isLoading: isCashHistoryLoading } = useHistory(cashAccountIds, cashHistoryMonths)
+  const { data: cashIntradayData, isLoading: isCashIntradayLoading } = useNetWorthIntraday(
+    cashAccountIds,
+    showBalanceChart && balanceRange === '24H',
+  )
+  const isBalanceChartLoading = isCashHistoryLoading || (balanceRange === '24H' && isCashIntradayLoading)
+  const hasBalanceChartData =
+    (cashHistoryData != null && cashHistoryData.length > 0)
+    || (balanceRange === '24H' && cashIntradayData != null && cashIntradayData.length > 0)
 
   // Summary card values (pockets excluded — their balance is already in the wallet)
   const totalBalance = filteredNonPockets.reduce(
@@ -666,6 +689,29 @@ export function AccountsPage() {
                   <Skeleton className="h-[250px] w-full rounded-xl" />
                 ) : (
                   <AccountsStackedChart accounts={chartAccounts} data={chartPnlData} />
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Balance history chart for cash-only filters (CHECKING, SAVINGS) */}
+          {showBalanceChart && (isBalanceChartLoading || hasBalanceChartData) && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('accounts.balanceHistory')}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {isBalanceChartLoading ? (
+                  <Skeleton className="h-[250px] w-full rounded-xl" />
+                ) : (
+                  <NetWorthChart
+                    data={cashHistoryData ?? []}
+                    intraday={cashIntradayData ?? []}
+                    range={balanceRange}
+                    onRangeChange={setBalanceRange}
+                    showInvested={false}
+                    totalLabel={t('accounts.balance')}
+                  />
                 )}
               </CardContent>
             </Card>

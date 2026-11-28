@@ -287,6 +287,7 @@
     "snapshots": "Monatliche Stände",
     "addSnapshot": "Speichern",
     "monthlyHistory": "Saldo zum Monatsende",
+    "balanceHistory": "Saldoverlauf",
     "pnl": "Gewinn",
     "filters": {
       "ALL": "Alle",

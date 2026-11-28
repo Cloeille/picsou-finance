@@ -287,6 +287,7 @@
     "snapshots": "Registros mensuales",
     "addSnapshot": "Guardar",
     "monthlyHistory": "Saldo a fin de mes",
+    "balanceHistory": "Evolución del saldo",
     "pnl": "Ganancia",
     "filters": {
       "ALL": "Todo",

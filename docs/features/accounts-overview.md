@@ -1,10 +1,10 @@
-# Feature: Accounts Overview (PnL chart + summary card + asset type filters)
+# Feature: Accounts Overview (PnL & balance history charts + summary card + asset type filters)
 
-> Last updated: 2026-11-26
+> Last updated: 2026-11-28
 
 ## Context
 
-The Accounts page (`/accounts`) shows a grid of account cards. Users need a visual overview of PnL evolution over time, with the ability to filter by asset type (stocks, savings, crypto, etc.). A summary card at top shows the total balance and PnL for the current filter, similar to the Dashboard hero card.
+The Accounts page (`/accounts`) shows a grid of account cards. Users need a visual overview of PnL evolution over time for assets with a cost basis, and balance evolution over time for cash-only filters (`CHECKING`, `SAVINGS`), with the ability to filter by asset type (stocks, savings, crypto, etc.). A summary card at top shows the total balance and PnL for the current filter, similar to the Dashboard hero card.
 
 ## How it works
 
@@ -208,10 +208,28 @@ Data preparation depends on the active filter:
 The chart is rendered on the same `hasPnl` test as the summary line, so the Immobilier filter now
 draws a curve too: historical balance minus a constant cost basis, over real data — the daily
 snapshot job already records the balance `PropertyValuationService` writes each month. For cash-only
-filters (SAVINGS, CHECKING) the chart stays hidden, since PnL is always 0.
+filters (`SAVINGS`, `CHECKING`), PnL is always 0, so the PnL chart is replaced by the balance
+history chart below.
 
 Both branches of `chartPnlData` group by **account object**, not by id string, because a property's
 PnL is only computable from the account itself — that is where its cost basis lives.
+
+### Balance history chart (cash-only filters)
+
+When the active filter is `CHECKING` or `SAVINGS` and at least one non-pocket account matches it,
+the page renders the summed balance over time in place of the hidden PnL chart, using the shared
+`NetWorthChart` component (`showInvested={false}`, `totalLabel={t('accounts.balance')}`) and
+`TimeRangeSelector` (`24H`, `7D`, `1M`, `3M`, `YTD`, `1Y`, `ALL`, defaulting to `1Y`).
+
+- **Data source**: `useHistory(cashAccountIds, months)` (`GET /api/history?accountIds=...&months=<12|1200>&split=false`),
+  enabled only when a cash filter is active and non-empty. Querying only the filtered non-pocket cash
+  account IDs lets the backend scope snapshot dates to those accounts (avoiding leading zero-balance
+  dates from older unrelated accounts) while applying ownership-share weighting and EUR conversion.
+  Selecting `ALL` fetches `months=1200`; selecting `24H` enables `useNetWorthIntraday(cashAccountIds)`
+  (`GET /api/history/net-worth/intraday`).
+- **Styling & privacy**: draws the Growth Green (`--chart-1`) dot-free area curve with a hairline
+  grid, dynamic `yAxisWidth` (`money.tick`), neutral Ledger Ink tooltip amounts, and full privacy-mode
+  masking on both the Y axis and tooltip.
 
 ### Asset type filters
 
@@ -244,7 +262,9 @@ It also injects each account's current balance at today's date if no snapshot ex
 - `frontend/src/components/shared/AccountCard.tsx` — one card; `AccountAvatar` / `PropertyAvatar`
 - `frontend/src/lib/property-icons.ts` — `PROPERTY_KIND_ICONS`, shared with `AddPropertyModal`
 - `frontend/src/components/shared/AccountsStackedChart.tsx` — PnL line chart component
-- `frontend/src/features/accounts/hooks.ts` — `useAllAccountsHistory` hook (returns `AccountsHistoryData`)
+- `frontend/src/components/shared/NetWorthChart.tsx` — summed balance area chart reused for `CHECKING` / `SAVINGS` (`showInvested={false}`, `totalLabel`)
+- `frontend/src/features/history/hooks.ts` — `useHistory` hook (`GET /api/history`)
+- `frontend/src/features/dashboard/hooks.ts` — `useNetWorthIntraday` hook (`GET /api/history/net-worth/intraday`, used on `24H`)
 - `frontend/src/demo/index.ts` — mock history data (12 months per account)
 
 ### Flow
@@ -252,10 +272,13 @@ It also injects each account's current balance at today's date if no snapshot ex
 ```
 AccountsPage
   ├─ useAccounts()                    → list of all accounts
-  ├─ useAllAccountsHistory()          → { balances, invested } merged time series
+  ├─ useHistory(allAccountIds, 12, true) → split time series for PnL & summary
+  ├─ useHistory(cashAccountIds, 12|1200) → summed cash balance series (only on CHECKING / SAVINGS)
+  ├─ useNetWorthIntraday(cashAccountIds) → 24H series (only when 24H selected on CHECKING / SAVINGS)
   │
-  ├─ filteredAccounts (useMemo)       → accounts matching current filter
-  ├─ hasHoldings                      → true if any filtered account is investment type
+  ├─ filteredNonPockets (useMemo)     → non-pocket accounts matching current filter
+  ├─ hasPnl                           → true if any filtered account has holdings or measurable property gain
+  ├─ showBalanceChart                 → true on CHECKING / SAVINGS with non-empty filteredNonPockets
   │
   ├─ Summary card (totalBalance + PnL)
   │
@@ -263,7 +286,8 @@ AccountsPage
   │   ├─ ALL  → aggregate (balance - invested) per type group per date
   │   └─ else → (balance - invested) per individual account per date
   │
-  ├─ <AccountsStackedChart> (only if hasHoldings)
+  ├─ <AccountsStackedChart> (when hasPnl)
+  ├─ <NetWorthChart showInvested={false}> (when showBalanceChart)
   │
   └─ Account card grid
 ```
@@ -277,7 +301,7 @@ AccountsPage
 | `LineChart` instead of stacked `AreaChart` | PnL can be negative — stacking breaks with negative values | Stacked areas with clamping |
 | Separate `balances` / `invested` arrays from hook | Clean separation — chart consumes computed PnL, not raw data | Single array with `inv_` prefixed keys |
 | Forward-fill missing balance and invested values | Accounts may not have snapshots for every date; chart needs continuous data | Interpolation (would invent non-real values) |
-| Hide chart for cash-only filters | SAVINGS/CHECKING have PnL = 0 — a flat line chart adds no value | Show empty chart with flat zero lines |
+| Summed balance chart via `NetWorthChart` for `CHECKING` / `SAVINGS` | Cash accounts have PnL = 0; showing their summed balance matches the summary card above, follows Growth Green + Ledger Ink rules, and scopes snapshot dates to cash accounts via `useHistory(cashAccountIds)` | Hiding the chart completely, or drawing one colored PnL-styled line per cash account |
 
 ## Gotchas / Pitfalls
 
@@ -325,12 +349,12 @@ AccountsPage
   the scheduled payment with its cadence, rows hidden when null, nothing without a contract.
   `AccountDetailPage.test.tsx` shows the section on an assurance-vie with contract figures and
   leaves it off otherwise.
-- `frontend/src/pages/accounts/AccountsPage.test.tsx` — verifies the header action buttons share a wrapping container (`flex flex-wrap`) for mobile viewports, alongside Immobilier PnL, closed peer loans, category filters, and account reordering.
-- Nothing covers the PnL chart, the summary card or the filters yet.
+- `frontend/src/pages/accounts/AccountsPage.test.tsx` — verifies the header action buttons share a wrapping container (`flex flex-wrap`) for mobile viewports, Immobilier PnL, closed peer loans, category filters, account reordering, and the balance history chart for `CHECKING` and `SAVINGS` (plus unchanged PnL chart on other filters and `ALL`/`24H` range queries).
+- `frontend/src/components/shared/NetWorthChart.test.tsx` & `frontend/src/lib/money-axis.test.tsx` — cover `totalLabel`, `showInvested={false}` (neutral Ledger Ink tooltip without invested/PnL rows), and live privacy-mode masking of the Y axis.
 
 ## Links
 
-- i18n keys: `accounts.lifeContract.*`, `accounts.pnl`, `accounts.total`, `accounts.filters.*`, `accounts.lastSync`,
+- i18n keys: `accounts.lifeContract.*`, `accounts.pnl`, `accounts.balance`, `accounts.balanceHistory`, `accounts.total`, `accounts.filters.*`, `accounts.lastSync`,
   `accounts.lastValuation`, `property.kind.*`
 - Related: [dashboard-time-range-isolation.md](./dashboard-time-range-isolation.md) — Dashboard PnL chart
 - Related: [live-prices-holdings.md](./live-prices-holdings.md) — per-holding PnL calculation

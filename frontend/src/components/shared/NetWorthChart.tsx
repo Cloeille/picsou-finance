@@ -39,6 +39,8 @@ interface NetWorthChartProps {
   todayMs?: number
   // Optional label for the today reference line.
   todayLabel?: string
+  // Optional label for the primary total series (tooltip + legend). Defaults to `dashboard.netWorth`.
+  totalLabel?: string
 }
 
 function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
@@ -190,7 +192,7 @@ function getXAxisFormatter(range: TimeRange, locale: string, spanMs: number) {
     capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
 }
 
-export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel }: NetWorthChartProps) {
+export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel, totalLabel }: NetWorthChartProps) {
   const money = useMoney()
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -306,9 +308,11 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     money.tick,
   ), [filteredData, showInvested, money])
 
+  const resolvedTotalLabel = totalLabel ?? t('dashboard.netWorth')
+
   const chartConfig = useMemo(() => ({
     total: {
-      label: t('dashboard.netWorth'),
+      label: resolvedTotalLabel,
       color: 'var(--chart-1)',
     },
     invested: {
@@ -326,17 +330,17 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
       label: projection?.label ?? '',
       color: 'var(--muted-foreground)',
     },
-  }) satisfies ChartConfig, [t, target?.label, projection?.label])
+  }) satisfies ChartConfig, [t, resolvedTotalLabel, target?.label, projection?.label])
 
   const labels = useMemo(() => ({
-    total: t('dashboard.netWorth'),
+    total: resolvedTotalLabel,
     invested: t('dashboard.invested'),
     target: target?.label ?? '',
     projection: projection?.label ?? '',
     performance: t('dashboard.portfolioPerformance'),
     locale,
     currency: 'EUR',
-  }), [t, locale, target?.label, projection?.label])
+  }), [t, resolvedTotalLabel, locale, target?.label, projection?.label])
 
   const xAxisFormatter = useMemo(() => {
     const spanMs = xDomain ? xDomain[1] - xDomain[0] : 0

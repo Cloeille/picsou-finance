@@ -307,6 +307,7 @@
     "importError": "Import error: {{message}}",
     "addSnapshot": "Save",
     "monthlyHistory": "Month-end balance",
+    "balanceHistory": "Balance history",
     "pnl": "Gain",
     "filters": {
       "ALL": "All",

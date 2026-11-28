@@ -211,3 +211,39 @@ describe('NetWorthChart Y axis width', () => {
     expect(axisWidth({ invested: 100_000, showInvested: true })).toBeGreaterThan(withoutInvestedData)
   })
 })
+
+describe('NetWorthChart balance-only mode (totalLabel + showInvested=false)', () => {
+  it('uses totalLabel in legend and tooltip, hides invested/PnL rows, and keeps balance in neutral ink', () => {
+    activeTooltipPayload = [
+      {
+        dataKey: 'total',
+        value: 4200,
+        payload: { date: '2026-03-01', total: 4200, invested: 4200, pnl: 0 },
+      },
+    ]
+
+    render(
+      <NetWorthChart
+        data={[{ date: '2026-03-01', total: 4200, invested: 4200, pnl: 0 }]}
+        range="ALL"
+        onRangeChange={() => {}}
+        showInvested={false}
+        totalLabel="accounts.balance"
+      />,
+    )
+
+    expect(screen.getByTestId('series-total')).toBeInTheDocument()
+    expect(screen.queryByTestId('series-invested')).not.toBeInTheDocument()
+
+    const tooltip = screen.getByTestId('active-tooltip')
+    expect(tooltip).toHaveTextContent('accounts.balance')
+    expect(screen.getAllByText('accounts.balance')).toHaveLength(2)
+    expect(screen.queryByText('dashboard.netWorth')).not.toBeInTheDocument()
+    expect(tooltip).not.toHaveTextContent('dashboard.invested')
+    expect(tooltip).not.toHaveTextContent('dashboard.portfolioPerformance')
+
+    const amountEl = within(tooltip).getByText('4200')
+    expect(amountEl).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(amountEl).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+})

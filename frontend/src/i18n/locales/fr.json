@@ -307,6 +307,7 @@
     "importError": "Erreur lors de l'import : {{message}}",
     "addSnapshot": "Enregistrer",
     "monthlyHistory": "Solde en fin de mois",
+    "balanceHistory": "Évolution du solde",
     "pnl": "Gain",
     "filters": {
       "ALL": "Tout",
