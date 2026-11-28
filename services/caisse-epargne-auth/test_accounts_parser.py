@@ -210,6 +210,54 @@ class ContractsTest(unittest.TestCase):
         s["items"] = []
         self.assertEqual(parse_synthesis(s), [])
 
+    def test_current_account_with_null_pfm_id_is_unsupported_and_other_accounts_import(self):
+        # Issue #859: a family-1 contract with explicit contractPfmId = null has no PFM feed;
+        # it is listed in unsupported (with its cards skipped) while every other account imports.
+        s = products()
+        skipped = copy.deepcopy(contract(s, 1001))
+        skipped["identification"]["contractPfmId"] = None
+        skipped["identification"]["contractId"] = {"entityCode": "00000", "id": "0000000099"}
+        skipped["identity"]["augmentedCards"][0]["cardPfmId"] = 2099
+        s["items"].insert(0, skipped)
+
+        accounts, unsupported = _parse_synthesis(s)
+        account_ids = {a["externalId"] for a in accounts}
+        self.assertEqual(account_ids, {"1001", "2001", "1002", "1003", PER_ID, LOAN_ID})
+        self.assertNotIn("2099", account_ids)
+        self.assertIn(
+            {
+                "externalId": "contract:0000000099",
+                "familyCode": "1",
+                "subFamilyCode": None,
+                "productLabel": "CPT DEPOT PART.",
+                "hasPfmId": False,
+            },
+            unsupported,
+        )
+
+    def test_current_account_with_malformed_non_null_pfm_id_still_raises(self):
+        for bad in ("1001", True, 1.5, [], {}):
+            with self.subTest(bad=bad):
+                s = synthesis()
+                contract(s, 1001)["identification"]["contractPfmId"] = bad
+                with self.assertRaises(ParseError) as e:
+                    parse_synthesis(s)
+                self.assertEqual(e.exception.code, "INVALID_SYNTHESIS")
+
+    def test_current_account_with_null_pfm_id_and_unusable_contract_id_still_raises(self):
+        for mutate in (
+            lambda ident: ident.pop("contractId"),
+            lambda ident: ident["contractId"].update(id="   "),
+        ):
+            with self.subTest(mutate=mutate):
+                s = synthesis()
+                ident = contract(s, 1001)["identification"]
+                ident["contractPfmId"] = None
+                mutate(ident)
+                with self.assertRaises(ParseError) as e:
+                    parse_synthesis(s)
+                self.assertEqual(e.exception.code, "INVALID_SYNTHESIS")
+
 
 # ─── Cards ──────────────────────────────────────────────────────────────────
 
