@@ -22,14 +22,15 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngExt;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{Connection as _, PgConnection, PgPool};
 use zeroize::Zeroizing;
 
 use super::sqlite::export_pg::{ExportError, export_pg_to_sqlite_verified};
 use super::sqlite::migrate::{HISTORY_TABLE, migrations};
 use super::sqlite::{SqliteDb, SqliteError};
+use super::{archive_pg, connect_options, flyway, schema};
 use crate::clock::{Clock, SystemClock};
-use crate::config::{Config, Env};
+use crate::config::{Config, Datasource, Env};
 use crate::crypto::encryption::CryptoEncryption;
 use crate::crypto::secrets::crypto_key_file;
 
@@ -94,6 +95,10 @@ pub enum ArchiveError {
     TargetNotEmpty(PathBuf),
     #[error("the target database is open by a running Picsou: stop the app first ({0})")]
     InUse(PathBuf),
+    #[error(
+        "target database already holds data (pass --replace to overwrite it; PostgreSQL data is not backed up, only the key files move to backups/)"
+    )]
+    DatabaseNotEmpty,
     #[error("no place for the encryption key: set PICSOU_SECRETS_DIR on the target")]
     NoKeyDestination,
     #[error(
@@ -133,6 +138,13 @@ pub enum ArchiveError {
         primary: Box<ArchiveError>,
         failures: Vec<String>,
     },
+    /// The driver error is kept for its SQLSTATE only: its text can quote a value.
+    #[error("PostgreSQL import failed on [{table}]")]
+    Import { table: String, source: sqlx::Error },
+    #[error("a value of [{table}.{column}] cannot be converted for PostgreSQL")]
+    Convert { table: String, column: String },
+    #[error("PostgreSQL migration failed: {0}")]
+    Migrate(#[from] flyway::MigrationError),
 }
 
 fn format_size_limit(limit: u64) -> String {
@@ -484,7 +496,7 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, ArchiveError> {
     Ok(manifest)
 }
 
-fn quote_ident(name: &str) -> String {
+pub(super) fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
@@ -1171,49 +1183,153 @@ fn reject_symlink(path: &Path) -> Result<(), ArchiveError> {
     }
 }
 
-/// Restores an archive into the SQLite database file `db_path`.
-///
-/// Nothing of the target is touched before the passphrase, the format, the migration, the row
-/// counts and the schema of the archived database are accepted: it is written to a staging
-/// directory beside the target and verified there. Once verified, an exclusive lock on
-/// `<db_path>.lock` (shared with [`SqliteDb::open`]) is held across the final target checks,
-/// placement, and any rollback so the server cannot open the database mid-import and another
-/// import cannot race with it. A target that holds users is refused unless `replace`, and so is
-/// one a running Picsou or external SQLite connection has open. With `replace` (or an empty
-/// target) the old database and keys move to `<db dir>/backups/<unix-secs>-before-import/`, the
-/// staged database is renamed into place, and the keys are written; if any step fails, what was
-/// placed is removed and what was moved comes back. The target's `jwt_secret` is left alone.
+/// Where an archive is restored.
+#[derive(Clone, Copy)]
+pub enum ImportTarget<'a> {
+    Sqlite(&'a Path),
+    Postgres(&'a Datasource),
+}
+
+/// An archive that passed every check that needs no access to the target's database.
+struct Prepared {
+    contents: Contents,
+    key_dest: PathBuf,
+    enablebanking_dest: Option<PathBuf>,
+}
+
+impl Prepared {
+    /// Reads, decrypts and parses the archive, then refuses a key the server would ignore and a
+    /// key destination that is a symbolic link.
+    fn open(archive: &Path, env: &Env) -> Result<Self, ArchiveError> {
+        let passphrase = passphrase(env)?;
+        let file = read_sealed(archive)?;
+        let zip = open(&file, &passphrase)?;
+        drop(file);
+        let contents = unpack(&zip)?;
+        drop(zip);
+
+        let key_dest = crypto_key_file(env).ok_or(ArchiveError::NoKeyDestination)?;
+        let enablebanking_dest = match &contents.enablebanking_key {
+            Some(_) => Some(
+                enablebanking_key_path(env).ok_or(ArchiveError::NoEnableBankingKeyDestination)?,
+            ),
+            None => None,
+        };
+        if env
+            .raw("CRYPTO_ENCRYPTION_KEY")
+            .filter(|v| !v.is_empty())
+            .is_some_and(|key| key.as_bytes() != trim_newline(&contents.crypto_key))
+        {
+            return Err(ArchiveError::KeyOverridden);
+        }
+        let prepared = Self {
+            contents,
+            key_dest,
+            enablebanking_dest,
+        };
+        prepared.reject_symlinks()?;
+        Ok(prepared)
+    }
+
+    fn reject_symlinks(&self) -> Result<(), ArchiveError> {
+        reject_symlink(&self.key_dest)?;
+        if let Some(dest) = &self.enablebanking_dest {
+            reject_symlink(dest)?;
+        }
+        Ok(())
+    }
+
+    /// Moves the target's keys to backups/.
+    fn move_keys_aside(&self, placement: &mut Placement) -> Result<(), ArchiveError> {
+        placement.move_aside(&self.key_dest)?;
+        if let Some(dest) = &self.enablebanking_dest {
+            placement.move_aside(dest)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the archived keys where the server reads them.
+    fn place_keys(&self, placement: &mut Placement) -> Result<(), ArchiveError> {
+        placement.place(&self.key_dest, trim_newline(&self.contents.crypto_key))?;
+        if let (Some(dest), Some(key)) =
+            (&self.enablebanking_dest, &self.contents.enablebanking_key)
+        {
+            placement.place(dest, key)?;
+        }
+        Ok(())
+    }
+
+    fn report(&self, rows: u64, placement: &Placement) -> ImportReport {
+        ImportReport {
+            tables: self.contents.manifest.table_counts.len(),
+            rows,
+            backup_dir: placement.backup_dir.clone(),
+            enablebanking_key: self.enablebanking_dest.is_some(),
+        }
+    }
+}
+
+/// Undoes `placement` after `err`, and keeps both errors when the undo itself fails.
+fn roll_back(placement: &mut Placement, err: ArchiveError) -> ArchiveError {
+    let failures = placement.rollback();
+    if failures.is_empty() {
+        err
+    } else {
+        ArchiveError::RollbackIncomplete {
+            primary: Box::new(err),
+            failures,
+        }
+    }
+}
+
+/// Restores an archive into the SQLite database file `db_path` (see [`import_archive_into`]).
 pub async fn import_archive(
     archive: &Path,
     db_path: &Path,
     replace: bool,
     env: &Env,
 ) -> Result<ImportReport, ArchiveError> {
-    let passphrase = passphrase(env)?;
-    let file = read_sealed(archive)?;
-    let zip = open(&file, &passphrase)?;
-    drop(file);
-    let contents = unpack(&zip)?;
-    drop(zip);
+    import_archive_into(archive, ImportTarget::Sqlite(db_path), replace, env).await
+}
 
-    let key_dest = crypto_key_file(env).ok_or(ArchiveError::NoKeyDestination)?;
-    let enablebanking_dest = match &contents.enablebanking_key {
-        Some(_) => {
-            Some(enablebanking_key_path(env).ok_or(ArchiveError::NoEnableBankingKeyDestination)?)
-        }
-        None => None,
-    };
-    if env
-        .raw("CRYPTO_ENCRYPTION_KEY")
-        .filter(|v| !v.is_empty())
-        .is_some_and(|key| key.as_bytes() != trim_newline(&contents.crypto_key))
-    {
-        return Err(ArchiveError::KeyOverridden);
+/// Restores an archive into a SQLite file or a PostgreSQL database.
+///
+/// Nothing of the target is touched before the passphrase, the format, the migration, the key,
+/// the row counts and the schema of the archived database are accepted: it is written to a
+/// staging directory and verified there. A target that holds users is refused unless `replace`.
+/// The target's `jwt_secret` is left alone.
+///
+/// SQLite: once verified, an exclusive lock on `<db_path>.lock` (shared with [`SqliteDb::open`])
+/// is held across the final target checks, placement, and any rollback, so the server cannot
+/// open the database mid-import and another import cannot race with it. A target that a running
+/// Picsou or an external SQLite connection has open is refused. The old database and keys move to
+/// `<db dir>/backups/<unix-secs>-before-import/`, the staged database is renamed into place, and
+/// the keys are written; if any step fails, what was placed is removed and what was moved comes
+/// back.
+///
+/// PostgreSQL: the target is migrated with Flyway, then every table is reloaded in one
+/// transaction. The keys are placed first (the old ones go to `backups/` beside
+/// `PICSOU_SECRETS_DIR`) and put back when the transaction rolls back: restoring local files
+/// cannot fail halfway the way a commit followed by a failed key write would, which would leave
+/// data the key cannot decrypt. The PostgreSQL data itself has no backup copy.
+pub async fn import_archive_into(
+    archive: &Path,
+    target: ImportTarget<'_>,
+    replace: bool,
+    env: &Env,
+) -> Result<ImportReport, ArchiveError> {
+    let prepared = Prepared::open(archive, env)?;
+    match target {
+        ImportTarget::Sqlite(db_path) => import_sqlite(&prepared, db_path, replace).await,
+        ImportTarget::Postgres(datasource) => import_postgres(&prepared, datasource, replace).await,
     }
-    reject_symlink(&key_dest)?;
-    if let Some(dest) = &enablebanking_dest {
-        reject_symlink(dest)?;
-    }
+}
+
+async fn import_sqlite(
+    prepared: &Prepared,
+    db_path: &Path,
+    replace: bool,
+) -> Result<ImportReport, ArchiveError> {
     if !replace && holds_data(db_path) {
         return Err(ArchiveError::TargetNotEmpty(db_path.to_path_buf()));
     }
@@ -1222,8 +1338,8 @@ pub async fn import_archive(
     ensure_dir(parent)?;
     let staging = Scratch::create(parent, ".picsou-import")?;
     let staged_db = staging.0.join(DB_ENTRY);
-    write_private(&staged_db, &contents.database)?;
-    let rows = verify_staged(&staged_db, &contents.manifest).await?;
+    write_private(&staged_db, &prepared.contents.database)?;
+    let rows = verify_staged(&staged_db, &prepared.contents.manifest).await?;
 
     // Hold the exclusive interlock from before target checks through placement and rollback so
     // startup (`SqliteDb::open`) and concurrent imports stay out until the target is consistent.
@@ -1235,10 +1351,7 @@ pub async fn import_archive(
     if !replace && holds_data(db_path) {
         return Err(ArchiveError::TargetNotEmpty(db_path.to_path_buf()));
     }
-    reject_symlink(&key_dest)?;
-    if let Some(dest) = &enablebanking_dest {
-        reject_symlink(dest)?;
-    }
+    prepared.reject_symlinks()?;
     ensure_not_in_use(db_path)?;
 
     let mut placement = Placement::new(parent.join("backups"), SystemClock.now().timestamp());
@@ -1246,39 +1359,71 @@ pub async fn import_archive(
         for path in sidecars(db_path) {
             placement.move_aside(&path)?;
         }
-        placement.move_aside(&key_dest)?;
-        if let Some(dest) = &enablebanking_dest {
-            placement.move_aside(dest)?;
-        }
+        prepared.move_keys_aside(&mut placement)?;
         for (from, to) in sidecars(&staged_db).zip(sidecars(db_path)) {
             if from.exists() {
                 placement.install(&from, &to)?;
             }
         }
-        placement.place(&key_dest, trim_newline(&contents.crypto_key))?;
-        if let (Some(dest), Some(key)) = (&enablebanking_dest, &contents.enablebanking_key) {
-            placement.place(dest, key)?;
-        }
-        Ok(())
+        prepared.place_keys(&mut placement)
     })();
     match outcome {
-        Ok(()) => Ok(ImportReport {
-            tables: contents.manifest.table_counts.len(),
-            rows,
-            backup_dir: placement.backup_dir.clone(),
-            enablebanking_key: enablebanking_dest.is_some(),
-        }),
-        Err(err) => {
-            let failures = placement.rollback();
-            if failures.is_empty() {
-                Err(err)
-            } else {
-                Err(ArchiveError::RollbackIncomplete {
-                    primary: Box::new(err),
-                    failures,
-                })
-            }
-        }
+        Ok(()) => Ok(prepared.report(rows, &placement)),
+        Err(err) => Err(roll_back(&mut placement, err)),
+    }
+}
+
+pub(super) fn pg_err(table: &str) -> impl FnOnce(sqlx::Error) -> ArchiveError {
+    let table = table.to_owned();
+    move |source| ArchiveError::Import { table, source }
+}
+
+async fn import_postgres(
+    prepared: &Prepared,
+    datasource: &Datasource,
+    replace: bool,
+) -> Result<ImportReport, ArchiveError> {
+    // The key lives in `PICSOU_SECRETS_DIR`: staging and backups go beside that directory.
+    let secrets = parent_of(&prepared.key_dest);
+    let home = parent_of(secrets).to_path_buf();
+    ensure_dir(&home)?;
+    let staging = Scratch::create(&home, ".picsou-import")?;
+    let staged = staging.0.join(DB_ENTRY);
+    write_private(&staged, &prepared.contents.database)?;
+    verify_staged(&staged, &prepared.contents.manifest).await?;
+
+    let mut conn = PgConnection::connect_with(&connect_options(datasource))
+        .await
+        .map_err(pg_err("<connection>"))?;
+    let outcome = load_postgres(prepared, &mut conn, &staged, &home, replace).await;
+    let _ = conn.close().await;
+    outcome
+}
+
+async fn load_postgres(
+    prepared: &Prepared,
+    conn: &mut PgConnection,
+    staged: &Path,
+    home: &Path,
+    replace: bool,
+) -> Result<ImportReport, ArchiveError> {
+    if !replace && archive_pg::holds_data(conn).await? {
+        return Err(ArchiveError::DatabaseNotEmpty);
+    }
+    flyway::migrate(conn).await?;
+    schema::check(conn).await?;
+    prepared.reject_symlinks()?;
+
+    let mut placement = Placement::new(home.join("backups"), SystemClock.now().timestamp());
+    let outcome = async {
+        prepared.move_keys_aside(&mut placement)?;
+        prepared.place_keys(&mut placement)?;
+        archive_pg::load(conn, staged, &prepared.contents.manifest).await
+    }
+    .await;
+    match outcome {
+        Ok(rows) => Ok(prepared.report(rows, &placement)),
+        Err(err) => Err(roll_back(&mut placement, err)),
     }
 }
 

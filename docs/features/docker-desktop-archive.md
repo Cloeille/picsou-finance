@@ -7,11 +7,11 @@
 A Docker install (PostgreSQL or SQLite) and the desktop app (SQLite) each keep their data and
 their encryption key in places the other does not read. `picsou export-archive` packs one instance
 into a single passphrase-protected file, and `picsou import-archive` restores it on a SQLite
-install. Slice 1 of #865 (the format, `db::archive`) shipped first; this slice adds the commands.
+install or into a Docker PostgreSQL database. Slice 1 of #865 (the format, `db::archive`)
+shipped first, then the commands for a SQLite target; this slice adds the PostgreSQL target.
 
-Not done yet: importing into PostgreSQL, so moving from the desktop app back to a Docker
-install that runs PostgreSQL is deferred, as is any in-app button. A Docker install on SQLite
-(`compose.sqlite.yml`) already works in both directions through export and import.
+Not done yet: any in-app button. A Docker install on SQLite (`compose.sqlite.yml`) and one on
+PostgreSQL both work in both directions through export and import.
 
 ## How it works
 
@@ -79,9 +79,30 @@ replaced keys move to `<data>/backups/<unix-seconds>-before-import/` first (seco
 key, any existing Enable Banking key file on the target is left in place and is not moved to
 backups. The target's `jwt_secret` is kept: users sign in again.
 
+Docker, import into PostgreSQL (slice 3). Copy the archive into the container, import, then
+restart the app so its caches and the encryption key are reloaded:
+
+```bash
+docker compose cp picsou.picsou-archive app:/data/
+read -rs -p "Archive passphrase: " PICSOU_ARCHIVE_PASSPHRASE; echo
+export PICSOU_ARCHIVE_PASSPHRASE
+docker compose exec -e PICSOU_ARCHIVE_PASSPHRASE app \
+  picsou import-archive /data/picsou.picsou-archive --replace
+unset PICSOU_ARCHIVE_PASSPHRASE
+docker compose restart app
+```
+
+Without `--replace` the import is refused when the database has any user. The command runs
+Flyway on the target first, so an archive from a SQLite install (or an older Picsou) lands on the
+current schema. `crypto_key` goes to `PICSOU_SECRETS_DIR/crypto_key` (required);
+the old key moves to `backups/<unix-seconds>-before-import/` beside `PICSOU_SECRETS_DIR`.
+`CRYPTO_ENCRYPTION_KEY`, when set and different, is refused, as for SQLite.
+
 ### Key files
 
 - `backend-rs/src/db/archive.rs`: format, seal/open, export and import
+- `backend-rs/src/db/archive_pg.rs`: the load into PostgreSQL (SQLite value to bind, FK order,
+  sequences, counts)
 - `backend-rs/src/db/release_cli.rs`: the two subcommands, messages and exit codes
 - `backend-rs/src/db/sqlite/export_pg.rs`: PostgreSQL to SQLite conversion reused by the export (holds Flyway's shared advisory lock and verifies migration history inside the `REPEATABLE READ` snapshot)
 - `backend-rs/src/db/sqlite/mod.rs`: `SqliteDb::open` shared `<db>.lock` interlock with `import_archive`
@@ -105,6 +126,19 @@ import: open (passphrase) -> format and manifest checks -> fast read-only target
         -> rename the staged db into place, write the keys
         -> on any failure: remove only what was placed, move back only what was moved
            (and report retained backup paths if any rollback step fails)
+```
+
+PostgreSQL import, after the same open and checks (no PostgreSQL access before they pass):
+
+```
+write picsou.db to a 0700 staging dir beside PICSOU_SECRETS_DIR
+  -> exact row counts and table set == manifest, then SQLite migrate + verify_schema + integrity
+  -> refuse non-empty target (any app_user) unless --replace
+  -> Flyway migrate + schema.tsv check on the target
+  -> place keys (old ones to backups/)
+  -> ONE transaction: TRUNCATE every schema.tsv table RESTART IDENTITY CASCADE,
+     INSERT parents first, reset every sequence to max(id), counts == manifest == SQLite
+  -> commit, or roll back the transaction and put the old keys back
 ```
 
 Format: `PICSOUA1 | salt (32) | nonce (12) | AES-256-GCM(zip)`, key = PBKDF2-HMAC-SHA256 (600 000
@@ -141,6 +175,9 @@ row counts and `created_at`.
 | Seal the whole zip | Table names, counts and the key stay hidden; one check covers every entry | Encrypt only the key file |
 | Passphrase from the environment | No new dependency and no prompt to script around | Interactive prompt (needs a terminal crate) |
 | `VACUUM INTO` for a SQLite source | A consistent snapshot of a live WAL database | Copying `picsou.db` and its `-wal` |
+| Insert parents first, self-references set afterwards | No foreign key is deferrable, and `session_replication_role = replica` needs a superuser the app role is not | `SET CONSTRAINTS ALL DEFERRED`; disabling triggers |
+| Place keys before the PostgreSQL commit, restore them on rollback | Restoring local files cannot fail halfway; a commit followed by a failed key write would leave data the key cannot decrypt | Place keys after the commit |
+| No PostgreSQL backup copy | The transaction is the rollback; `pg_dump` is the operator's tool | Dump the old rows into the archive directory |
 | Refuse a newer format or migration before writing | An older binary must not open data it cannot read | Import then fail in `migrate` |
 | Stage and verify the database before touching the target | A failure leaves the target (including any uncheckpointed WAL) untouched, and the code never deletes a file it did not create | Place, verify, then roll back |
 | Shared `<db>.lock` interlock plus SQLite exclusive probe | Keeps `SqliteDb::open` and concurrent imports out through placement and rollback (even before the target file exists), and still detects external SQLite clients | Short-lived SQLite probe alone |
@@ -151,7 +188,10 @@ row counts and `created_at`.
 - A wrong passphrase and a modified file give the same error: nothing is written.
 - An archive from a newer Picsou (format or SQLite migration unknown to this binary) is refused:
   update Picsou first.
-- Importing into PostgreSQL is not supported yet (#865): the command stops with an error.
+- Importing into PostgreSQL gives no backup copy of the old rows: `--replace` empties every
+  application table first. Take a `pg_dump` before if you may want them back.
+- A PostgreSQL import is all or nothing for the data (one transaction), but the app keeps its old
+  caches and key until restarted: restart it after the import.
 - The archive contains the encryption key: keep the file and the passphrase apart.
 - When `ENABLEBANKING_PRIVATE_KEY_PATH` is unset, the default is `.local/keys/enablebanking-private.pem`
   under `SPRING_PROFILES_ACTIVE=dev` and `/data/keys/enablebanking-private.pem` otherwise; on the
@@ -199,7 +239,10 @@ row counts and `created_at`.
   `a_stale_rollback_journal_is_moved_aside_on_replace`,
   `sqlite_export_succeeds_while_picsou_holds_shared_lock`,
   `empty_enablebanking_key_path_uses_inline_key_and_refuses_import_when_empty`,
-  `import_refuses_symlinked_key_destinations_before_moving_anything` (Unix).
+  `import_refuses_symlinked_key_destinations_before_moving_anything` (Unix).,
+  `a_sqlite_instance_round_trips_into_an_empty_postgres`,
+  `a_postgres_instance_replaces_another_one_only_with_replace`,
+  `a_failed_load_into_postgres_rolls_back_rows_and_key` (always on PostgreSQL).
 
 ## Links
 

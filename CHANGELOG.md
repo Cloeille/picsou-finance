@@ -59,7 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PICSOU_ARCHIVE_PASSPHRASE`, and `picsou import-archive <in> [--replace]` restores it into a
   SQLite database with the app stopped. The import checks the archived database in a staging
   directory first, then moves any previous data to `backups/`, and puts it back if a step fails.
-  First step of #865: importing into PostgreSQL is not supported yet.
+  Importing into PostgreSQL works too (`docker compose exec ... app picsou import-archive <in>
+  --replace`, then restart the app): the target is migrated, then reloaded in one transaction and
+  rolled back on any mismatch. #865.
 - **Favourite accounts on the dashboard (#805).** A Pin to dashboard button on an account page
   adds a compact card for that account to your dashboard: its balance and, for an account with
   holdings, its performance over the selected period. Pins are yours alone, shared accounts
