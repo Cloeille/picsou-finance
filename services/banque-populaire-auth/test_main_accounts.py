@@ -591,6 +591,42 @@ class AccountsTest(unittest.TestCase):
         response = self.post("/accounts")
         self.assertEqual((response.status_code, response.json()), (401, {"detail": "SESSION_EXPIRED"}))
 
+    def test_a_current_account_with_null_pfm_id_is_unsupported_and_rest_imports(self):
+        skipped = contract(None, "1", None, "Compte De Cheques", balance=50.0, contract_id="CC-NOPFM")
+        self.bank.synthesis = {"items": [skipped, *SYNTHESIS["items"]]}
+
+        response = self.post("/accounts")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertIn(
+            {"externalId": "contract:CC-NOPFM", "familyCode": "1", "subFamilyCode": None},
+            body["unsupported"],
+        )
+        self.assertEqual(len(body["accounts"]), 11)
+        self.assertIn("1001", {a["externalId"] for a in body["accounts"]})
+        self.assertNotIn(
+            "contract:CC-NOPFM",
+            {r.url.params.get("accountIds") for r in self.bank.requests if r.url.path == fetcher.TRANSACTIONS_PATH},
+        )
+
+    def test_a_current_account_with_malformed_pfm_id_fails_and_logs_field_path_only(self):
+        items = copy.deepcopy(SYNTHESIS["items"])
+        items[0]["identification"]["contractPfmId"] = "SECRET-BAD-PFM"
+        self.bank.synthesis = {"items": items}
+
+        with self.assertLogs("bpce", "WARNING") as logs:
+            response = self.post("/accounts")
+
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_FORMAT_CHANGED"}))
+        rendered = "\n".join(logs.output)
+        self.assertIn(
+            "synthesis unreadable: code=INVALID_SYNTHESIS rejected=items[0].contractPfmId: expected an integer id",
+            rendered,
+        )
+        for secret in ("SECRET-BAD-PFM", ACCESS_TOKEN, "BP-COOKIE-SECRET", "SECRET-LOGIN-HINT", "1234.5"):
+            self.assertNotIn(secret, rendered)
+
     def test_a_chain_step_off_banque_populaire_is_refused_before_it_is_sent(self):
         for action in (
             "https://www.icgauth.caisse-epargne.fr/dacsrest/api/v1u0/saml2/sso",
