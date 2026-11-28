@@ -813,13 +813,16 @@ async def initiate(req: InitiateRequest) -> dict:
             raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
         # The consent banner can render after the form (late TrustCommander
         # load): dismiss it again, and fall back to Enter if it still covers
-        # the button.
+        # the button. no_wait_after keeps the timeout on the click itself: a
+        # click that went through but whose navigation is slow must not be
+        # submitted a second time.
         await _dismiss_cookie_consent(page)
         try:
-            await submit.click(timeout=10_000)
+            await submit.click(timeout=10_000, no_wait_after=True)
         except PlaywrightTimeoutError:
-            log.info("Fortuneo submit button covered; submitting with Enter")
-            await password_field.press("Enter")
+            if await password_field.is_visible():
+                log.info("Fortuneo submit button covered; submitting with Enter")
+                await password_field.press("Enter")
 
         outcome = await _wait_for_login_outcome(page, client_id_holder, LOGIN_RESULT_TIMEOUT_SECONDS)
 

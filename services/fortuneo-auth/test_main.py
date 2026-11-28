@@ -829,10 +829,27 @@ class LoginSubmitTest(unittest.IsolatedAsyncioTestCase):
     async def test_enter_submits_the_form_when_the_banner_still_covers_the_button(self):
         submit, password_field, dismiss = AsyncMock(), AsyncMock(), AsyncMock()
         submit.click.side_effect = PlaywrightTimeoutError("covered")
+        password_field.is_visible.return_value = True
 
         await self._initiate(submit, password_field, dismiss)
 
         password_field.press.assert_awaited_once_with("Enter")
+
+    async def test_the_click_does_not_wait_for_the_navigation_it_starts(self):
+        submit, password_field, dismiss = AsyncMock(), AsyncMock(), AsyncMock()
+
+        await self._initiate(submit, password_field, dismiss)
+
+        self.assertTrue(submit.click.await_args.kwargs.get("no_wait_after"))
+
+    async def test_enter_is_not_pressed_once_the_login_form_is_gone(self):
+        submit, password_field, dismiss = AsyncMock(), AsyncMock(), AsyncMock()
+        submit.click.side_effect = PlaywrightTimeoutError("slow")
+        password_field.is_visible.return_value = False
+
+        await self._initiate(submit, password_field, dismiss)
+
+        password_field.press.assert_not_awaited()
 
 
 class TransactionParsingTest(unittest.IsolatedAsyncioTestCase):
