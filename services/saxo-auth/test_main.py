@@ -22,6 +22,7 @@ from main import (
     _restore_script,
     app,
     on_base,
+    open_reader,
     openapi_base,
     read_accounts,
 )
@@ -80,6 +81,24 @@ class SessionCollectorTest(unittest.TestCase):
         collector._on_response(FakeResponse(f"{GATEWAY}/port/v1/clients/me", status=401,
                                             headers={"authorization": "Bearer t"}))
         self.assertFalse(collector.signed_in)
+
+    def test_the_portfolio_is_read_where_a_portfolio_call_succeeded_not_where_the_last_bearer_went(self):
+        collector = SessionCollector()
+        collector._on_response(FakeResponse(f"{GATEWAY}/port/v1/balances/me",
+                                            headers={"authorization": "Bearer t1"}))
+        collector._on_response(FakeResponse(f"{SITE}/oapi/tradingplatform/log",
+                                            headers={"authorization": "Bearer t2"}))
+        self.assertEqual(collector.candidate_bases(), [GATEWAY, RELAY])
+        self.assertEqual(collector.authorization, "Bearer t2")
+        self.assertEqual(collector.bearer_targets,
+                         {"gateway.saxobank.com/openapi/port 200", "www.saxoinvestor.fr/oapi/tradingplatform 200"})
+
+    def test_without_a_portfolio_call_the_gateway_is_tried_before_the_relay(self):
+        collector = SessionCollector()
+        collector._on_response(FakeResponse(f"{SITE}/oapi/tradingplatform/log",
+                                            headers={"authorization": "Bearer t"}))
+        self.assertTrue(collector.signed_in)
+        self.assertEqual(collector.candidate_bases(), [GATEWAY, RELAY])
 
     def test_a_cookie_session_on_the_relay_signs_in_without_a_header(self):
         collector = SessionCollector()
@@ -201,6 +220,25 @@ class ReadAccountsTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             run(read_accounts(_Reader(page, GATEWAY, None)))
         self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
+
+    def test_a_base_without_the_portfolio_gives_way_to_the_next(self):
+        answers, _ = portfolio_answers()
+        answers[f"{RELAY}/port/v1/clients/me"] = (404, "")
+        collector = SessionCollector()
+        collector.port_base = RELAY
+        collector.authorization = "Bearer t1"
+        page = FakePage(answers)
+        reader, client = run(open_reader(page, collector))
+        self.assertEqual(reader.base, GATEWAY)
+        self.assertEqual(client["ClientKey"], "ck-1")
+        accounts = run(read_accounts(reader, client))
+        self.assertEqual([a["externalId"] for a in accounts], ["ak-eur"])
+
+    def test_no_base_serving_the_portfolio_is_a_format_change(self):
+        collector = SessionCollector()
+        with self.assertRaises(HTTPException) as raised:
+            run(open_reader(FakePage({}), collector))
+        self.assertEqual(raised.exception.detail, "UPSTREAM_FORMAT_CHANGED")
 
     def test_a_forbidden_read_is_an_outage_not_an_ended_session(self):
         page = FakePage({f"{GATEWAY}/port/v1/clients/me": (403, "<html>Access Denied</html>")})
