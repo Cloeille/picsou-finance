@@ -62,6 +62,7 @@ const SIDECARS: &[(&str, &str, Sessions)] = &[
     ),
     ("amundi-auth", BASE_CHROMIUM, Sessions::Bank("AMUNDI")),
     ("fortuneo-auth", BASE_CHROMIUM, Sessions::Bank("FORTUNEO")),
+    ("saxo-auth", BASE_CHROMIUM, Sessions::Bank("SAXO")),
     ("corum-auth", BASE_CHROMIUM, Sessions::Bank("CORUM")),
     ("lbp-auth", BASE_CHROMIUM, Sessions::Table("lbp_session")),
     ("amex-auth", BASE_CAMOUFOX, Sessions::Bank("AMEX")),

@@ -358,6 +358,10 @@ sidecars:
     enabled: true
     urlEnv: AMUNDI_AUTH_URL
     port: 8001
+  saxo-auth:
+    enabled: true
+    urlEnv: SAXO_AUTH_URL
+    port: 8001
   fortuneo-auth:
     enabled: true
     urlEnv: FORTUNEO_AUTH_URL

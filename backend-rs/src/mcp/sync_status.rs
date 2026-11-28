@@ -38,6 +38,7 @@ pub async fn describe(state: &AppState, member_id: i64) -> String {
     for (source, bank) in [
         ("bnp", SidecarBank::Bnp),
         ("fortuneo", SidecarBank::Fortuneo),
+        ("saxo", SidecarBank::Saxo),
         ("amex", SidecarBank::Amex),
     ] {
         push_reader(

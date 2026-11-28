@@ -17,6 +17,7 @@ pub mod fortuneo;
 pub mod lbp;
 pub mod natixis;
 pub mod revolut;
+pub mod saxo;
 pub mod seams;
 pub mod sidecar;
 pub mod sofidy;
@@ -51,6 +52,7 @@ pub fn register(routes: &mut Routes) {
     lbp::register(routes);
     natixis::register(routes);
     revolut::register(routes);
+    saxo::register(routes);
     sofidy::register(routes);
     trade_republic::register(routes);
 }
@@ -163,6 +165,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     natixis::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("natixis", e))?;
+    saxo::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("saxo", e))?;
     sofidy::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("sofidy", e))?;

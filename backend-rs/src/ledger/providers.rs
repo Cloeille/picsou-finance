@@ -17,6 +17,8 @@ pub const CAISSE_EPARGNE_ID_PREFIX: &str = "ce_";
 pub const BANQUE_POPULAIRE: &str = "Banque Populaire";
 /// The externalAccountId prefix of Banque Populaire accounts.
 pub const BANQUE_POPULAIRE_ID_PREFIX: &str = "bp_";
+/// Saxo values every line in EUR itself (the sidecar imports EUR accounts only).
+pub const SAXO: &str = "Saxo";
 
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
 /// would understate them, so their own total wins when a line cannot be priced.
@@ -29,6 +31,7 @@ pub const PROVIDER_VALUED: &[&str] = &[
     FORTUNEO,
     BNP,
     HELLO_BANK,
+    SAXO,
 ];
 
 /// Provider-valued accounts never priced from market quotes: Natixis and CMES employer funds are
