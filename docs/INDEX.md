@@ -100,6 +100,7 @@
 | 2026-11-22 | [Dual-engine database architecture (Embedded SQLite + PostgreSQL)](./decisions/2026-11-22-sqlite-dual-engine.md) | Proposed |
 | 2026-11-24 | [A dependency cache and test shards for the Rust CI jobs](./decisions/2026-11-24-rust-ci-cache-and-shards.md) | Active |
 | 2026-11-25 | [How Picsou names a fund the provider does not identify](./decisions/2026-11-25-tracked-fund-isin.md) | Active |
+| 2026-11-28 | [Saxo through a SaxoInvestor browser sidecar that reads the platform's own OpenAPI calls](./decisions/2026-11-28-saxo-investor-browser-sidecar.md) | Proposed (not yet run against a real account) |
 | 2026-11-30 | [Changelog fragments instead of edits to CHANGELOG.md](./decisions/2026-11-30-changelog-fragments.md) | Active |
 | 2026-12-01 | [AI categorization without a member switch](./decisions/2026-12-01-ai-categorization-without-member-switch.md) | Active |
 | 2026-12-02 | [Dual-transport MCP (`AUTO`) by default](./decisions/2026-12-02-mcp-auto-dual-transport.md) | Active |
@@ -203,6 +204,7 @@
 | Real estate valuation | 2026-08-11 | [real-estate-valuation.md](./features/real-estate-valuation.md) |
 | SCPI shares | 2026-11-17 | [scpi.md](./features/scpi.md) |
 | Louve Invest SCPI sync (official MCP server, OAuth, no sidecar) | 2026-11-17 | [louve-invest.md](./features/louve-invest.md) |
+| Saxo sync (SaxoInvestor browser sidecar, EUR accounts valued by Saxo) | 2026-11-28 | [saxo.md](./features/saxo.md) |
 | CORUM Life (assurance-vie) sync | 2026-11-05 | [corum-life.md](./features/corum-life.md) |
 | Yomoni assurance-vie | 2026-12-06 | [yomoni.md](./features/yomoni.md) |
 | Bricks.co sidecar (`bricks-auth`, Camoufox) | 2026-12-02 | [bricks.md](./features/bricks.md) |

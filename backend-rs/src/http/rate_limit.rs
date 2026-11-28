@@ -86,6 +86,7 @@ pub mod policies {
         SOFIDY_AUTH = "sofidyAuthBuckets": [5 / 15];
         GEOCODE = "geocodeBuckets": [60 / 1];
         FORTUNEO_AUTH = "fortuneoAuthBuckets": [5 / 15];
+        SAXO_AUTH = "saxoAuthBuckets": [5 / 15];
         AMEX_AUTH = "amexAuthBuckets": [5 / 15];
         AMEX_WEBVIEW = "amexWebviewBuckets": [10 / 15];
         IBKR_SYNC = "ibkrSyncBuckets": [6 / 1];

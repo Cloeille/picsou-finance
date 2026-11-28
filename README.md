@@ -136,10 +136,11 @@ Picsou publishes pre-built, multi-arch (amd64/arm64) images to the GitHub Contai
 | `ghcr.io/cloeille/picsou-finance/bnp-auth` | BNP Paribas and Hello bank! browser-login sidecar (accounts, savings, PEA/CTO, life insurance, loans) |
 | `ghcr.io/cloeille/picsou-finance/lbp-auth` | La Banque Postale browser-login sidecar (current account and livrets) |
 | `ghcr.io/cloeille/picsou-finance/fortuneo-auth` | Fortuneo login/2FA and portfolio sidecar |
+| `ghcr.io/cloeille/picsou-finance/saxo-auth` | Saxo (SaxoInvestor) login/2FA and portfolio sidecar |
 | `ghcr.io/cloeille/picsou-finance/cmes-auth` | Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar |
 | `ghcr.io/cloeille/picsou-finance/natixis-auth` | Natixis Interépargne login/2FA and plans sidecar |
 
-Bank connectors (the `*-auth` sidecars) are opt-in: with no profile, Compose pulls and runs only the app and the database. Pick the banks you sync through a comma-separated `COMPOSE_PROFILES` list, or use `all-connectors` for every one. Add `tls` to that same list when you use the bundled Caddy proxy. Connector profiles: `amex`, `amundi`, `banque-populaire`, `bourse-direct`, `bnp`, `bourso`, `caisse-epargne`, `cic`, `cmes`, `corum`, `degiro`, `fortuneo`, `lbp`, `natixis`, `revolut`, `sofidy`, and `tr` (Trade Republic). Louve Invest needs no profile: the app talks to Louve's official API itself, over HTTPS. The `tls` profile enables the bundled Caddy proxy. The app and the enabled connectors authenticate each other with one shared secret, `APP_SIDECAR_API_KEY`, required as soon as one connector is enabled; each connector refuses to start without it. Set the shared key before the first launch:
+Bank connectors (the `*-auth` sidecars) are opt-in: with no profile, Compose pulls and runs only the app and the database. Pick the banks you sync through a comma-separated `COMPOSE_PROFILES` list, or use `all-connectors` for every one. Add `tls` to that same list when you use the bundled Caddy proxy. Connector profiles: `amex`, `amundi`, `banque-populaire`, `bourse-direct`, `bnp`, `bourso`, `caisse-epargne`, `cic`, `cmes`, `corum`, `degiro`, `fortuneo`, `lbp`, `natixis`, `revolut`, `saxo`, `sofidy`, and `tr` (Trade Republic). Louve Invest needs no profile: the app talks to Louve's official API itself, over HTTPS. The `tls` profile enables the bundled Caddy proxy. The app and the enabled connectors authenticate each other with one shared secret, `APP_SIDECAR_API_KEY`, required as soon as one connector is enabled; each connector refuses to start without it. Set the shared key before the first launch:
 
 ```bash
 [ -f docker/.env ] || cp docker/.env.example docker/.env
@@ -214,10 +215,10 @@ Everything persists under `/data` (`picsou.db`, `.secrets/`, and `keys/`).
 
 `APP_NATIVE_SIDECARS=true` only covers the 6 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`, `sofidy`). Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
 
-- **Chromium profiles:** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
+- **Chromium profiles:** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `saxo`, `tr` (Trade Republic)
 - **Camoufox profiles:** `amex`, `bnp`, `revolut`
 
-To enable one or more browser connectors on SQLite (or `all-connectors` for all 11), set `COMPOSE_PROFILES` and `APP_SIDECAR_API_KEY` in `docker/.env` before pulling and starting:
+To enable one or more browser connectors on SQLite (or `all-connectors` for all 12), set `COMPOSE_PROFILES` and `APP_SIDECAR_API_KEY` in `docker/.env` before pulling and starting:
 
 ```bash
 [ -f docker/.env ] || cp docker/.env.example docker/.env
@@ -490,6 +491,7 @@ cp docker/.env.example docker/.env
 | `BANQUE_POPULAIRE_AUTH_URL` | Custom sidecar | Defaults to `http://banque-populaire-auth:8001` |
 | `BOURSE_DIRECT_AUTH_URL` | Custom sidecar | Defaults to `http://bourse-direct-auth:8001` |
 | `FORTUNEO_AUTH_URL` | Custom sidecar | Defaults to `http://fortuneo-auth:8001` |
+| `SAXO_AUTH_URL` | Custom sidecar | Defaults to `http://saxo-auth:8001` |
 | `BNP_AUTH_URL` | Custom sidecar | Defaults to `http://bnp-auth:8001`. Set it to reach a `bnp-auth` sidecar run elsewhere (BNP Paribas, Hello bank!) |
 | `LBP_AUTH_URL` | Custom sidecar | Defaults to `http://lbp-auth:8001`. Set it to reach an `lbp-auth` sidecar run elsewhere (La Banque Postale) |
 | `CMES_AUTH_URL` | Custom sidecar | Defaults to `http://cmes-auth:8001`. Set it to reach a `cmes-auth` sidecar run elsewhere (Crédit Mutuel / CIC Épargne Salariale) |

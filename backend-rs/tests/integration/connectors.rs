@@ -18,6 +18,7 @@ mod fortuneo;
 mod lbp;
 mod natixis;
 mod revolut;
+mod saxo;
 mod sidecar;
 mod sofidy;
 mod trade_republic;

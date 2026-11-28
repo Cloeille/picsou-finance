@@ -1,0 +1,174 @@
+"""Saxo OpenAPI answers (accounts, balances, positions) to the accounts payload the backend reads.
+
+The SaxoInvestor web platform reads its own figures from the OpenAPI, so this parser works on
+the same JSON: each line comes valued by Saxo in the account's currency
+(`MarketValueInBaseCurrency`). Only EUR accounts are reported, since the backend reads those
+values as EUR. A share, ETF, fund or bond position without a value fails the whole snapshot
+rather than silently lowering the balance; derivatives are left out by design.
+
+The OpenAPI gives no ISIN, so the ticker is the Saxo symbol in Yahoo form (`MC:xpar` to `MC.PA`).
+"""
+
+import re
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+
+class SaxoFormatError(Exception):
+    """A Saxo answer that cannot become a complete snapshot; `code` is the sidecar error code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+# The asset types valued and cost-based correctly. CFDs, options, futures and FX carry a margin
+# exposure rather than a market value Picsou could add to a net worth.
+REPORTABLE_ASSET_TYPES = frozenset({"Stock", "Etf", "Etc", "Etn", "Fund", "MutualFund", "Bond"})
+# Saxo's exchange codes (ISO 10383 MICs) to the Yahoo suffix of the same listing.
+YAHOO_SUFFIX = {
+    "xnas": "", "xnys": "", "arcx": "", "bats": "", "xase": "",
+    "xpar": ".PA", "xams": ".AS", "xbru": ".BR", "xlis": ".LS",
+    "xetr": ".DE", "xfra": ".F", "xmil": ".MI", "xmad": ".MC", "xlon": ".L",
+    "xswx": ".SW", "xvtx": ".SW", "xsto": ".ST", "xcse": ".CO", "xhel": ".HE",
+    "xosl": ".OL", "xwbo": ".VI", "xdub": ".IR", "xtse": ".TO", "xasx": ".AX",
+    "xhkg": ".HK", "xtks": ".T", "xses": ".SI",
+}
+MAX_SYMBOL_LENGTH = 30
+MAX_LABEL_LENGTH = 200
+MAX_ACCOUNT_NAME_LENGTH = 100
+_PEA = re.compile(r"\bPEA\b", re.IGNORECASE)
+
+
+def decimal_value(raw: Any) -> Decimal | None:
+    """A JSON number as an exact Decimal; booleans, text and non-finite values are not numbers."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, Decimal)):
+        return None
+    try:
+        value = raw if isinstance(raw, Decimal) else Decimal(str(raw))
+    except InvalidOperation:
+        return None
+    return value if value.is_finite() else None
+
+
+def _text(node: Any, field: str) -> str | None:
+    if not isinstance(node, dict):
+        return None
+    value = node.get(field)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _group(node: dict[str, Any], name: str) -> dict[str, Any]:
+    value = node.get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def yahoo_ticker(symbol: str) -> str | None:
+    """The Yahoo form of a Saxo symbol (`ROOT:mic`): Yahoo's suffix for the exchange, share-class
+    dots as dashes on US listings, Hong Kong codes on four digits. An exchange missing from the
+    table keeps the Saxo symbol; the line is then valued from Saxo's figure alone."""
+    symbol = symbol.strip()
+    if not symbol:
+        return None
+    root, separator, mic = symbol.rpartition(":")
+    if not separator or not root:
+        ticker = symbol.upper()
+    else:
+        suffix = YAHOO_SUFFIX.get(mic.lower())
+        if suffix is None:
+            ticker = symbol.upper()
+        elif suffix == "":
+            ticker = re.sub(r"[./]", "-", root.upper())
+        elif suffix == ".HK" and root.isdigit():
+            ticker = f"{root.zfill(4)}.HK"
+        else:
+            ticker = f"{root.upper()}{suffix}"
+    return ticker if len(ticker) <= MAX_SYMBOL_LENGTH else None
+
+
+def is_eur_account(account: dict[str, Any]) -> bool:
+    return (_text(account, "Currency") or "").upper() == "EUR"
+
+
+def is_active_account(account: dict[str, Any]) -> bool:
+    return account.get("Active") is not False
+
+
+def account_type(account: dict[str, Any]) -> str:
+    """PEA when Saxo names the account so, else a securities account."""
+    for field in ("AccountSubType", "AccountType", "DisplayName", "AccountId"):
+        value = _text(account, field)
+        if value and _PEA.search(value):
+            return "PEA"
+    return "COMPTE_TITRES"
+
+
+def _position(raw: Any) -> dict[str, Any] | None:
+    """One open position as the payload line, None for one Picsou leaves out (closed, derivative).
+    A reportable position Saxo gives no EUR value for raises PORTFOLIO_INCOMPLETE."""
+    if not isinstance(raw, dict):
+        raise SaxoFormatError("INVALID_DATA", "Saxo returned an unreadable position")
+    base, view, display = _group(raw, "PositionBase"), _group(raw, "PositionView"), _group(raw, "DisplayAndFormat")
+    if (_text(base, "Status") or "").lower() == "closed":
+        return None
+    asset_type = _text(base, "AssetType")
+    if asset_type not in REPORTABLE_ASSET_TYPES:
+        return None
+    quantity = decimal_value(base.get("Amount"))
+    if quantity is None:
+        raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned a position without its quantity")
+    if quantity.is_zero():
+        return None
+    symbol = _text(display, "Symbol")
+    ticker = yahoo_ticker(symbol) if symbol else None
+    if ticker is None:
+        raise SaxoFormatError("INVALID_DATA", "Saxo returned a position without a usable symbol")
+    in_eur = (_text(display, "Currency") or "").upper() == "EUR"
+    value = decimal_value(view.get("MarketValueInBaseCurrency"))
+    if value is None and in_eur:
+        value = decimal_value(view.get("MarketValue"))
+    if value is None and asset_type != "Bond":
+        # For a cash share or fund the exposure is the market value; a bond's is its nominal.
+        value = decimal_value(view.get("ExposureInBaseCurrency"))
+    if value is None:
+        raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned a position without its value")
+    open_value = decimal_value(view.get("MarketValueOpenInBaseCurrency"))
+    buying_price = open_value / quantity if open_value is not None else None
+    if buying_price is None and in_eur and asset_type != "Bond":
+        # A bond's open price is a percentage of its nominal, not a price per unit.
+        buying_price = decimal_value(base.get("OpenPrice"))
+    label = (_text(display, "Description") or ticker)[:MAX_LABEL_LENGTH]
+    return {
+        "isin": None,
+        "symbol": ticker,
+        "label": label,
+        "quantity": quantity,
+        "buyingPriceEur": buying_price,
+        "currentPrice": value / quantity,
+        "quoteCurrency": "EUR",
+        "currentValueEur": value,
+        "pnlEur": decimal_value(view.get("ProfitLossOnTradeInBaseCurrency")),
+    }
+
+
+def build_account(account: dict[str, Any], balance: dict[str, Any], positions: list[Any]) -> dict[str, Any]:
+    """One EUR account with its cash and positions; the balance is cash plus Saxo's line values."""
+    account_key = _text(account, "AccountKey")
+    if account_key is None:
+        raise SaxoFormatError("INVALID_DATA", "Saxo returned an account without its key")
+    cash = decimal_value(balance.get("CashBalance")) if isinstance(balance, dict) else None
+    if cash is None:
+        raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned an account without its cash balance")
+    lines = [line for line in (_position(raw) for raw in positions) if line is not None]
+    label = _text(account, "DisplayName") or _text(account, "AccountId") or "account"
+    return {
+        "externalId": account_key,
+        "name": f"Saxo {label}"[:MAX_ACCOUNT_NAME_LENGTH],
+        "type": account_type(account),
+        "balanceEur": cash + sum((line["currentValueEur"] for line in lines), Decimal(0)),
+        "cashBalance": cash,
+        "positions": lines,
+        "snapshotComplete": True,
+    }
