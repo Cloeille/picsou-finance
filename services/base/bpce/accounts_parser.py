@@ -26,7 +26,10 @@ Facts deliberately NOT guessed (the fixtures and findings do not settle them):
   cannot block the sync of the supported accounts. PER, loan, insurance, term deposit and
   cooperative shares contracts carry a null `contractPfmId`: they are keyed by
   `contract:<contractId.id>` instead, and the kind is decided before any id
-  is read;
+  is read. A family-1 current account with an explicit `contractPfmId: null`
+  (observed live, #859) has no PFM feed either: it is listed in `unsupported`
+  keyed by `contract:<contractId.id>` so every other account still imports,
+  while an absent `contractPfmId` key or a malformed non-null id still raises;
 * what a `3/01` contract is beyond its `productLabel`: Banque Populaire files
   both its Livret A ("Livret A-Particuliers") and its Livret Jeune ("Livret
   Jeune") under `3/01` (observed live 2026-11-05). A label containing `JEUNE` is
@@ -333,6 +336,15 @@ def _contract_account(
         identification = _object(item.get("identification"), INVALID_SYNTHESIS, f"{where}.identification")
     if kind == "PER":
         kind = _insurer_kind(identification)  # family 4/05 holds both products
+    if (
+        kind == "CURRENT_ACCOUNT"
+        and "contractPfmId" in identification
+        and identification["contractPfmId"] is None
+    ):
+        # Observed live (#859): a family-1 contract carrying an explicit null `contractPfmId`
+        # has no PFM feed; list it as unsupported instead of failing every other account.
+        # An absent key or a malformed non-null id still raises INVALID_SYNTHESIS.
+        kind = None
     rejected = None
     if kind is None:
         external_id = _external_id(None, identification, where)
@@ -363,7 +375,11 @@ def _contract_account(
         # contract that has one is rejected for another reason.
         "hasPfmId": identification.get("contractPfmId") is not None,
         "familyCode": _code(identity["productFamilyPFM"]["code"]),
-        "subFamilyCode": _code(sub["code"]) if sub is not None else None,
+        "subFamilyCode": (
+            (_code(sub.get("code")) if isinstance(sub, dict) else "?")
+            if sub is not None
+            else None
+        ),
         # The bank's catalogue name ("LIVRET A"), never `contractLabel` (the
         # account's own name). For the sidecar's diagnostic log only: the
         # fetcher never returns it.

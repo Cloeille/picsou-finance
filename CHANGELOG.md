@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Caisse d'Epargne / Banque Populaire: a current account without a `contractPfmId` no longer fails the whole sync (#859).**
+  A family-1 current account carrying an explicit `identification.contractPfmId: null` is now listed in
+  `unsupported` (keyed by `contract:<contractId.id>`, with its cards skipped) so every other account
+  imports normally; a missing `contractPfmId` key or a malformed non-null id still fails loudly.
+  Synthesis parse errors now also log the failing field path (with no account data) before returning
+  `UPSTREAM_FORMAT_CHANGED`.
 - **Fortuneo: sign-in no longer stalls behind the cookie banner.** When the consent banner appeared after
   the login form, it covered the "Connexion" button and the sign-in timed out. The banner is now dismissed
   again before the click, with Enter as a fallback.

@@ -572,7 +572,14 @@ async def fetch_import(
                 import_cards=site.cards,
                 provisional_kinds=site.provisional_kinds,
             )
-        except accounts_parser.ParseError:
+        except accounts_parser.ParseError as exc:
+            # Field path only (the parser names fields and positions, never a value):
+            # which part of the synthesis did not match the observed format.
+            log.warning(
+                "synthesis unreadable: code=%s rejected=%s",
+                exc.code,
+                accounts_parser._reason(exc),
+            )
             raise UpstreamFormatChanged("Synthesis does not match the observed format") from None
 
         since = accounts_parser._today(today) - timedelta(days=HISTORY_DAYS)
