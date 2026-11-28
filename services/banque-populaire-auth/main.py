@@ -73,10 +73,11 @@ REGION_CODES = tuple(code for code, _ in REGIONS)
 # entry) lands on `/se-connecter/erreur` here: the web front enters with `cyber`.
 SITE = Site(
     # Seen in one live run (2026-11-08): Compte sur Livret 3/02, PEL 3/04,
-    # term deposit 4/09 and cooperative shares 4/10.
+    # term deposit 4/09 and cooperative shares 4/10; LEP 3/27 (2026-11-28,
+    # with `contractPfmId`).
     # `LOAN`: 6/12 and 6/13, read from the bank's public web app configuration
     # (2026-11-14), not yet observed in a live sync.
-    provisional_kinds=frozenset({"SAVINGS", "PEL", "TERM_DEPOSIT", "COOPERATIVE_SHARES", "PER", "LOAN"}),
+    provisional_kinds=frozenset({"SAVINGS", "PEL", "LEP", "TERM_DEPOSIT", "COOPERATIVE_SHARES", "PER", "LOAN"}),
     domain="banquepopulaire.fr",
     login_url="https://www.icgauth.banquepopulaire.fr/se-connecter/sso?service=cyber",
     client_host="www.banquepopulaire.fr",
