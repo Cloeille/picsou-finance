@@ -71,6 +71,11 @@ impl PriceNeeds {
         self
     }
 
+    /// The currencies whose EUR rates a prefetch resolves.
+    pub fn currencies(&self) -> &BTreeSet<String> {
+        &self.currencies
+    }
+
     /// The quote of a ticker an account is about to hold.
     pub fn ticker(&mut self, ticker: &str) -> &mut Self {
         if !java_is_blank(ticker) {

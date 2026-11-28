@@ -52,66 +52,110 @@ pub async fn reconstruct(
     persist(conn, account, &created, now).await
 }
 
+/// A PriceRead that answers only from rates resolved up front: lookups made while the sweep's
+/// write transaction is open never reach a provider, whatever the live cache's TTL.
+struct FrozenRates {
+    rates: HashMap<String, Option<Decimal>>,
+}
+
+#[async_trait::async_trait]
+impl PriceRead for FrozenRates {
+    async fn quotes(
+        &self,
+        _tickers: &BTreeSet<String>,
+        _crypto_only: bool,
+        _today: NaiveDate,
+    ) -> HashMap<String, super::prices::Quote> {
+        HashMap::new()
+    }
+
+    async fn fx_rate_eur(&self, currency: &str) -> Option<Decimal> {
+        if currency.trim().is_empty() || currency.eq_ignore_ascii_case("EUR") {
+            return Some(Decimal::ONE);
+        }
+        self.rates.get(&currency.to_uppercase()).copied().flatten()
+    }
+}
+
 /// Rebuilds the history holes of every synced (non-manual) account of a member, anchored on each
-/// account's latest snapshot. Runs after an import, in its own transaction: on PostgreSQL that
-/// transaction is REPEATABLE READ, so the anchor and the ledger are read from one consistent
-/// snapshot and a sync committing in between cannot leave permanently understated derived
-/// balances; on SQLite the single writer already serializes. Every FX rate the sweep can need is
-/// resolved before the write transaction opens, so no provider is awaited while it is held. A
-/// failure is logged by the callers and never fails the sync. Returns how many snapshots were
+/// account's latest snapshot. Runs after an import, in its own transaction that takes the member
+/// row lock (serializing with the syncs that lock the member) and, on PostgreSQL, is REPEATABLE
+/// READ so the anchor and the ledger are read from one consistent snapshot. Each account is
+/// wrapped in a savepoint, so one account's failure (a 40001 included) rolls back only its own
+/// writes. Every FX rate the sweep can need is resolved before the write transaction opens and
+/// served from a frozen in-memory view, so no provider is awaited while the transaction is held.
+/// A failure is logged by the callers and never fails the sync. Returns how many snapshots were
 /// created.
 pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> AppResult<usize> {
     let today = state.clock.today();
     let now = state.clock.now();
-    // Resolve the rates of every account and transaction currency of the member first: the live
-    // price service remembers each answer, so the lookups inside the transaction hit memory.
+    // Resolve the rates of every account and transaction currency of the member first.
     let needs =
         super::valuation::currency_needs_of_member(&mut state.db.pool_handle(), member_id).await?;
     state.ledger.prices.prefetch(&needs, today).await;
+    let mut rates = HashMap::new();
+    for currency in needs.currencies() {
+        rates.insert(
+            currency.to_uppercase(),
+            state.ledger.prices.fx_rate_eur(currency).await,
+        );
+    }
+    let prices = FrozenRates { rates };
     let mut tx = state.db.begin().await?;
     if matches!(tx, DbTx::Postgres(_)) {
         crate::db::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut tx.as_handle())
             .await?;
     }
+    super::members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
     let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
     let mut total = 0usize;
     for account in list.iter().filter(|a| !a.is_manual) {
-        let anchor = match snapshots::find_latest_on_or_before(
-            &mut tx.as_handle(),
-            account.id,
-            today,
-            None,
-        )
-        .await
-        {
-            Ok(found) => found,
-            Err(e) => {
-                tracing::warn!(
-                    "History reconstruction could not read the snapshots of account {} (member={member_id}) -- skipping it: {e}",
-                    account.id
-                );
-                continue;
-            }
-        };
-        let Some(anchor) = anchor else { continue };
+        crate::db::query("SAVEPOINT reconstruct_account")
+            .execute(&mut tx.as_handle())
+            .await?;
         // Walk back from the anchor's own date and balance: movements after the anchor belong to
         // later snapshots, and counting them would understate every earlier hole.
-        match reconstruct(
-            &mut tx.as_handle(),
-            account,
-            &*state.ledger.prices,
-            anchor.balance,
-            anchor.date,
-            now,
-        )
-        .await
-        {
-            Ok(n) => total += n,
-            Err(e) => tracing::warn!(
-                "History reconstruction failed for account {} (member={member_id}) -- leaving its stored history as it was: {e}",
-                account.id
-            ),
+        let outcome: AppResult<Option<usize>> = async {
+            let Some(anchor) =
+                snapshots::find_latest_on_or_before(&mut tx.as_handle(), account.id, today, None)
+                    .await?
+            else {
+                return Ok(None);
+            };
+            reconstruct(
+                &mut tx.as_handle(),
+                account,
+                &prices,
+                anchor.balance,
+                anchor.date,
+                now,
+            )
+            .await
+            .map(Some)
+        }
+        .await;
+        match outcome {
+            Ok(Some(n)) => {
+                total += n;
+                crate::db::query("RELEASE SAVEPOINT reconstruct_account")
+                    .execute(&mut tx.as_handle())
+                    .await?;
+            }
+            Ok(None) => {
+                crate::db::query("RELEASE SAVEPOINT reconstruct_account")
+                    .execute(&mut tx.as_handle())
+                    .await?;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "History reconstruction failed for account {} (member={member_id}) -- leaving its stored history as it was: {e}",
+                    account.id
+                );
+                crate::db::query("ROLLBACK TO SAVEPOINT reconstruct_account")
+                    .execute(&mut tx.as_handle())
+                    .await?;
+            }
         }
     }
     tx.commit().await?;
