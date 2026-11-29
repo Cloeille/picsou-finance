@@ -75,6 +75,7 @@ picsou-db-macros = { path = "macros" }
 rusqlite = { version = "0.32", features = ["bundled", "limits", "functions"] }
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 pbkdf2 = "0.13.0"
+zeroize = "1.9"
 flate2 = "1.1.11"
 num-bigint = "0.5.1"
 k256 = { version = "0.14.0", default-features = false, features = ["arithmetic"] }
