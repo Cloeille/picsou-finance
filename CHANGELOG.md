@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- App icon, favicon and home-screen icons use the emerald coin.
+
 ## [1.3.3] — 2026-11-29
 
 ### Added
