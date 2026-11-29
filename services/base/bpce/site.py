@@ -55,8 +55,8 @@ HOME_LOAN_FAMILY = ("6", "13")
 PER_FAMILY = ("4", "05")
 # Kinds seen in few live runs: Compte sur Livret `3/02` (Banque Populaire, 2026-11-08),
 # PEL `3/04` (Caisse d'Epargne, 2026-11-06; Banque Populaire, 2026-11-08),
-# LEP `3/27` (Caisse d'Epargne, 2026-11-06), term deposit `4/09` and cooperative
-# shares `4/10` (Banque Populaire, 2026-11-08).
+# LEP `3/27` (Caisse d'Epargne, 2026-11-06; Banque Populaire, 2026-11-28),
+# term deposit `4/09` and cooperative shares `4/10` (Banque Populaire, 2026-11-08).
 SAVINGS_FAMILY = ("3", "02")
 PEL_FAMILY = ("3", "04")
 LEP_FAMILY = ("3", "27")
