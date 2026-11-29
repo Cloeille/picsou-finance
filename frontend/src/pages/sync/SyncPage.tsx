@@ -1,12 +1,7 @@
-import { useMemo, useState, type ComponentType } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useSearchParams } from 'react-router'
-import {
-  Buildings,
-  Eye,
-  MagnifyingGlass,
-  X,
-} from '@phosphor-icons/react'
+import { MagnifyingGlass, X } from '@phosphor-icons/react'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ScrollStrip } from '@/components/shared/ScrollStrip'
 import { Input } from '@/components/ui/input'
@@ -16,33 +11,11 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useDesktopUnavailable } from '@/features/desktop/hooks'
 import {
-  ActualBudgetLogo,
-  AmexLogo,
-  AmundiLogo,
-  BanquePopulaireLogo,
-  BitcoinLogo,
-  BnpParibasLogo,
-  BourseDirectLogo,
-  BoursoBankLogo,
-  CaisseEpargneLogo,
-  CicLogo,
-  CmesLogo,
-  CorumLogo,
-  DegiroLogo,
-  EnableBankingLogo,
-  EthereumLogo,
-  FinaryLogo,
-  FortuneoLogo,
-  HomeBankLogo,
-  IbkrLogo,
-  LaBanquePostaleLogo,
-  NatixisLogo,
-  RevolutLogo,
-  SimplefinLogo,
-  SofidyLogo,
-  TradeRepublicLogo,
-  WiseLogo,
-} from '@/pages/setup/components/IntegrationLogos'
+  CONNECTOR_CATALOG,
+  SYNC_CATEGORIES,
+  matchesConnectorSearch,
+  type SyncCategory,
+} from '@/features/sync/connector-catalog'
 import { BankSyncTab } from './BankSyncTab'
 import { CryptoExchangeTab } from './CryptoExchangeTab'
 import { CryptoWalletTab } from './CryptoWalletTab'
@@ -73,56 +46,7 @@ import { BnpTab } from './BnpTab'
 import { FortuneoTab } from './FortuneoTab'
 import { ActualBudgetTab } from './ActualBudgetTab'
 
-type SyncCategory = 'all' | 'banks' | 'investing' | 'cryptoAndWealth' | 'imports'
-
-interface ConnectorDef {
-  id: string
-  category: Exclude<SyncCategory, 'all'>
-  labelKey: string
-  icon: ComponentType<{ className?: string }>
-  keywords: string
-}
-
-const CONNECTORS: ConnectorDef[] = [
-  { id: 'banks', category: 'banks', labelKey: 'sync.banks.title', icon: EnableBankingLogo, keywords: 'enable banking psd2 open banking' },
-  { id: 'bnp', category: 'banks', labelKey: 'sync.bnp.title', icon: BnpParibasLogo, keywords: 'bnp paribas hello bank' },
-  { id: 'bourso', category: 'banks', labelKey: 'sync.bourso.title', icon: BoursoBankLogo, keywords: 'boursobank boursorama' },
-  { id: 'fortuneo', category: 'banks', labelKey: 'sync.fortuneo.title', icon: FortuneoLogo, keywords: 'fortuneo pea' },
-  { id: 'lbp', category: 'banks', labelKey: 'sync.lbp.title', icon: LaBanquePostaleLogo, keywords: 'la banque postale livret' },
-  { id: 'caisse-epargne', category: 'banks', labelKey: 'sync.caisseEpargne.title', icon: CaisseEpargneLogo, keywords: 'caisse epargne' },
-  { id: 'banque-populaire', category: 'banks', labelKey: 'sync.banquePopulaire.title', icon: BanquePopulaireLogo, keywords: 'banque populaire' },
-  { id: 'cic', category: 'banks', labelKey: 'sync.cic.title', icon: CicLogo, keywords: 'cic credit mutuel' },
-  { id: 'revolut', category: 'banks', labelKey: 'sync.revolut.title', icon: RevolutLogo, keywords: 'revolut neobanque' },
-  { id: 'amex', category: 'banks', labelKey: 'sync.amex.title', icon: AmexLogo, keywords: 'american express carte' },
-  { id: 'wise', category: 'banks', labelKey: 'sync.wise.title', icon: WiseLogo, keywords: 'wise jars transferwise' },
-  { id: 'simplefin', category: 'banks', labelKey: 'sync.simplefin.title', icon: SimplefinLogo, keywords: 'simplefin us' },
-
-  { id: 'tr', category: 'investing', labelKey: 'sync.tr.title', icon: TradeRepublicLogo, keywords: 'trade republic etf' },
-  { id: 'bourse-direct', category: 'investing', labelKey: 'sync.bourseDirect.title', icon: BourseDirectLogo, keywords: 'bourse direct pea cto' },
-  { id: 'degiro', category: 'investing', labelKey: 'sync.degiro.title', icon: DegiroLogo, keywords: 'degiro courtier' },
-  { id: 'ibkr', category: 'investing', labelKey: 'sync.ibkr.title', icon: IbkrLogo, keywords: 'interactive brokers flex' },
-  { id: 'amundi', category: 'investing', labelKey: 'sync.amundi.title', icon: AmundiLogo, keywords: 'amundi epargne salariale pee per' },
-  { id: 'cmes', category: 'investing', labelKey: 'sync.cmes.title', icon: CmesLogo, keywords: 'cmes credit mutuel cic epargne salariale' },
-  { id: 'natixis', category: 'investing', labelKey: 'sync.natixis.title', icon: NatixisLogo, keywords: 'natixis interepargne pee per' },
-
-  { id: 'exchanges', category: 'cryptoAndWealth', labelKey: 'sync.exchanges.title', icon: BitcoinLogo, keywords: 'binance meria okx crypto exchange' },
-  { id: 'wallets', category: 'cryptoAndWealth', labelKey: 'sync.wallets.title', icon: EthereumLogo, keywords: 'bitcoin ethereum solana evm wallet' },
-  { id: 'corum', category: 'cryptoAndWealth', labelKey: 'sync.corum.title', icon: CorumLogo, keywords: 'corum scpi assurance vie' },
-  { id: 'sofidy', category: 'cryptoAndWealth', labelKey: 'sync.sofidy.title', icon: SofidyLogo, keywords: 'sofidy scpi immobilier' },
-  { id: 'louve', category: 'cryptoAndWealth', labelKey: 'sync.louve.title', icon: Buildings, keywords: 'louve invest scpi immobilier' },
-  { id: 'finary', category: 'cryptoAndWealth', labelKey: 'sync.finary.title', icon: FinaryLogo, keywords: 'finary agregateur patrimoine' },
-
-  { id: 'actual', category: 'imports', labelKey: 'sync.actual.title', icon: ActualBudgetLogo, keywords: 'actual budget import sqlite' },
-  { id: 'homebank', category: 'imports', labelKey: 'sync.homebank.title', icon: HomeBankLogo, keywords: 'homebank import xhb' },
-  { id: 'visibility', category: 'imports', labelKey: 'sync.visibility.title', icon: Eye, keywords: 'visibilite masquer afficher comptes' },
-]
-
-const VALID_IDS = new Set(CONNECTORS.map((c) => c.id))
-const CATEGORIES: SyncCategory[] = ['all', 'banks', 'investing', 'cryptoAndWealth', 'imports']
-
-function normalize(value: string): string {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
-}
+const VALID_IDS = new Set<string>(CONNECTOR_CATALOG.map((c) => c.id))
 
 export function SyncPage() {
   const { t } = useTranslation()
@@ -153,11 +77,9 @@ export function SyncPage() {
   }
 
   const filtered = useMemo(() => {
-    const q = normalize(query)
-    return CONNECTORS.filter((c) => {
-      if (category !== 'all' && c.category !== category) return false
-      if (!q) return true
-      return normalize(`${t(c.labelKey)} ${c.keywords}`).includes(q)
+    return CONNECTOR_CATALOG.filter((c) => {
+      if (category !== 'all' && c.syncCategory !== category) return false
+      return matchesConnectorSearch(c, query, t)
     })
   }, [category, query, t])
 
@@ -240,7 +162,7 @@ export function SyncPage() {
           aria-label={t('sync.categoriesLabel')}
           className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
         >
-          {CATEGORIES.map((cat) => {
+          {SYNC_CATEGORIES.map((cat) => {
             const active = category === cat
             return (
               <button

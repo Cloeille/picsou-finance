@@ -21,6 +21,10 @@ use crate::http::rate_limit::policies;
 use crate::setup_auth::audit::{self, AuditContext};
 use crate::setup_auth::{enable_banking, settings};
 
+/// The currency every converted total is expressed in. Fixed until valuation and snapshots can
+/// target another one (#849); the SPA reads it from the status instead of hard-coding EUR.
+pub const REFERENCE_CURRENCY: &str = "EUR";
+
 pub const INTEGRATIONS: &[&str] = &[
     "enablebanking",
     "boursobank",
@@ -121,6 +125,7 @@ struct StatusResponse {
     needs_setup: bool,
     integrations: Integrations,
     sso: SsoInfo,
+    reference_currency: &'static str,
     desktop_mode: Option<bool>,
     desktop_lock_enabled: Option<bool>,
     /// The account the desktop password lock opens, for the app's own window only.
@@ -180,6 +185,7 @@ pub async fn status(
             provider_name: sso.provider_name.clone(),
             admin_bootstrap: sso.admin_group_configured(),
         },
+        reference_currency: REFERENCE_CURRENCY,
         desktop_mode,
         desktop_lock_enabled,
         desktop_username,
