@@ -7,12 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+## [1.3.3] — 2026-11-29
 
-- **Chromium connectors start in the Linux AppImage (#867).** The bundled Python no longer
-  inherits the `PYTHONHOME` the AppImage launcher exports, so the Chromium download and the
-  Chromium sidecars (Corum, Amundi, Caisse d'Epargne, …) start instead of failing with
-  "No module named 'encodings'".
 ### Added
 
 - **Restore a deleted account (#751).** Settings → Profile & Account lists your deleted accounts
@@ -94,6 +90,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Chromium connectors start in the Linux AppImage (#867).** The bundled Python no longer
+  inherits the `PYTHONHOME` the AppImage launcher exports, so the Chromium download and the
+  Chromium sidecars (Corum, Amundi, Caisse d'Epargne, …) start instead of failing with
+  "No module named 'encodings'".
 - **Natixis Interépargne: support multi-company e-mail logins with optional company number (#637).**
   When an e-mail address is linked to multiple companies at Natixis Interépargne
   (`PASSWORD_COMPANY_NUMBER`), the login form now offers an optional numeric company number field
