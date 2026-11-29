@@ -38,7 +38,9 @@ It never holds `jwt_secret`, `sidecar_api_key`, `postgres_password`, logs or bac
 - A wrong passphrase and a modified byte give the same error: the file does not say which.
 - The passphrase comes from `PICSOU_ARCHIVE_PASSPHRASE` (at least 12 characters, never printed).
 - The passphrase, the derived key, the plaintext zip and the archived keys live in `Zeroizing`
-  buffers. `Contents` has a hand-written `Debug` that prints the manifest and sizes only.
+  buffers. `pack` writes the zip into a `ZeroizingCursor`, which moves to a larger `Zeroizing`
+  buffer when it grows, so the buffers it outgrows are wiped too, not freed with the plaintext.
+  `Contents` has a hand-written `Debug` that prints the manifest and sizes only.
 
 ### Manifest
 

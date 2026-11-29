@@ -219,7 +219,7 @@ pub fn pack(contents: &Contents) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
     if let Some(key) = &contents.enablebanking_key {
         entries.push((ENABLEBANKING_ENTRY, key.as_slice()));
     }
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut zip = zip::ZipWriter::new(ZeroizingCursor::default());
     let options = zip::write::SimpleFileOptions::default();
     for (name, bytes) in entries {
         zip.start_file(name, options)
@@ -227,12 +227,63 @@ pub fn pack(contents: &Contents) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
         zip.write_all(bytes)
             .map_err(io_err("cannot add an entry"))?;
     }
-    let mut bytes = zip
+    Ok(zip
         .finish()
         .map_err(|_| corrupt("cannot finish the zip"))?
-        .into_inner();
-    bytes.shrink_to_fit();
-    Ok(Zeroizing::new(bytes))
+        .buf)
+}
+
+/// An in-memory `Write + Seek` sink for the plaintext zip. A `Cursor<Vec<u8>>` frees its old
+/// buffer unwiped each time it grows; this one copies into a larger `Zeroizing` buffer and lets
+/// the old one wipe itself on drop, so no copy of the zip outlives `pack` in freed memory.
+#[derive(Default)]
+struct ZeroizingCursor {
+    buf: Zeroizing<Vec<u8>>,
+    pos: usize,
+}
+
+impl Write for ZeroizingCursor {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let end = self
+            .pos
+            .checked_add(data.len())
+            .ok_or_else(|| std::io::Error::other("zip too large"))?;
+        if end > self.buf.capacity() {
+            let mut grown = Zeroizing::new(Vec::with_capacity(
+                end.max(self.buf.capacity().saturating_mul(2)),
+            ));
+            grown.extend_from_slice(&self.buf);
+            self.buf = grown;
+        }
+        if end > self.buf.len() {
+            self.buf.resize(end, 0);
+        }
+        self.buf[self.pos..end].copy_from_slice(data);
+        self.pos = end;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::io::Seek for ZeroizingCursor {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        use std::io::SeekFrom;
+        let (base, offset) = match to {
+            SeekFrom::Start(n) => (0, i64::try_from(n).map_err(std::io::Error::other)?),
+            SeekFrom::End(n) => (self.buf.len(), n),
+            SeekFrom::Current(n) => (self.pos, n),
+        };
+        let pos = i64::try_from(base)
+            .ok()
+            .and_then(|b| b.checked_add(offset))
+            .and_then(|p| usize::try_from(p).ok())
+            .ok_or_else(|| std::io::Error::other("seek out of range"))?;
+        self.pos = pos;
+        Ok(pos as u64)
+    }
 }
 
 fn read_entry<R: Read + std::io::Seek>(
@@ -446,6 +497,27 @@ mod tests {
             "twelve chars"
         );
     }
+
+    #[test]
+    fn the_zeroizing_cursor_writes_what_a_cursor_writes() {
+        use std::io::SeekFrom;
+        let mut plain = Cursor::new(Vec::new());
+        let mut wiped = ZeroizingCursor::default();
+        for sink in [&mut plain as &mut dyn WriteSeek, &mut wiped] {
+            sink.write_all(&[7; 1000]).expect("write");
+            sink.seek(SeekFrom::Start(10)).expect("seek");
+            sink.write_all(b"header").expect("write");
+            sink.seek(SeekFrom::End(0)).expect("seek");
+            sink.write_all(&[9; 5000]).expect("write");
+            sink.seek(SeekFrom::Current(-4)).expect("seek");
+            sink.write_all(b"tail+").expect("write");
+        }
+        assert_eq!(wiped.buf.as_slice(), plain.get_ref().as_slice());
+        assert_eq!(wiped.buf.len(), 6001);
+    }
+
+    trait WriteSeek: Write + std::io::Seek {}
+    impl<T: Write + std::io::Seek> WriteSeek for T {}
 
     #[test]
     fn pack_then_unpack_keeps_every_entry() {
