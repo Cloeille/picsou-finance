@@ -211,17 +211,28 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Zeroizing<Vec<u8>>, Archive
 pub fn pack(contents: &Contents) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
     let manifest = serde_json::to_vec_pretty(&contents.manifest)
         .map_err(|_| corrupt("manifest cannot be written"))?;
-    let mut entries: Vec<(&str, &[u8])> = vec![
-        (MANIFEST_ENTRY, &manifest),
-        (DB_ENTRY, contents.database.as_slice()),
-        (CRYPTO_KEY_ENTRY, contents.crypto_key.as_slice()),
+    let mut entries: Vec<(&str, &[u8], u64)> = vec![
+        (MANIFEST_ENTRY, &manifest, MAX_MANIFEST_BYTES),
+        (DB_ENTRY, contents.database.as_slice(), MAX_ENTRY_BYTES),
+        (
+            CRYPTO_KEY_ENTRY,
+            contents.crypto_key.as_slice(),
+            MAX_KEY_BYTES,
+        ),
     ];
     if let Some(key) = &contents.enablebanking_key {
-        entries.push((ENABLEBANKING_ENTRY, key.as_slice()));
+        entries.push((ENABLEBANKING_ENTRY, key.as_slice(), MAX_KEY_BYTES));
     }
+    // Refuse here what `unpack` would refuse, so no archive is written that cannot be restored.
+    for (name, bytes, limit) in &entries {
+        if bytes.len() as u64 > *limit {
+            return Err(corrupt(format!("{name} is too large")));
+        }
+    }
+    check_crypto_key(&contents.crypto_key)?;
     let mut zip = zip::ZipWriter::new(ZeroizingCursor::default());
     let options = zip::write::SimpleFileOptions::default();
-    for (name, bytes) in entries {
+    for (name, bytes, _) in entries {
         zip.start_file(name, options)
             .map_err(|_| corrupt(format!("cannot add {name}")))?;
         zip.write_all(bytes)
@@ -296,7 +307,9 @@ fn read_entry<R: Read + std::io::Seek>(
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(_) => return Err(corrupt(format!("cannot read {name}"))),
     };
-    let mut bytes = Zeroizing::new(Vec::new());
+    // Sized up front so `read_to_end` never reallocates and frees an unwiped copy.
+    let capacity = usize::try_from(entry.size().min(limit) + 1).unwrap_or(0);
+    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
     entry
         .take(limit + 1)
         .read_to_end(&mut bytes)
@@ -600,6 +613,26 @@ mod tests {
         let err = unpack(&zip_of(&entries)).expect_err("too large");
         assert!(
             matches!(&err, ArchiveError::Corrupt(reason) if reason.contains("too large")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn pack_refuses_what_unpack_would_refuse() {
+        let oversized = vec![b'a'; usize::try_from(MAX_KEY_BYTES).expect("fits") + 1];
+        let mut too_big = contents(manifest(FORMAT_VERSION, &latest()));
+        too_big.enablebanking_key = Some(Zeroizing::new(oversized));
+        let err = pack(&too_big).expect_err("too large");
+        assert!(
+            matches!(&err, ArchiveError::Corrupt(reason) if reason.contains("too large")),
+            "{err}"
+        );
+
+        let mut bad_key = contents(manifest(FORMAT_VERSION, &latest()));
+        bad_key.crypto_key = Zeroizing::new(b"not base64 !".to_vec());
+        let err = pack(&bad_key).expect_err("invalid key");
+        assert!(
+            matches!(&err, ArchiveError::Corrupt(reason) if reason == "secrets/crypto_key is not a valid encryption key"),
             "{err}"
         );
     }
