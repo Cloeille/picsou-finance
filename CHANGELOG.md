@@ -73,6 +73,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that both the native Rust sidecar and the Python `natixis-auth` sidecar send as a JSON integer on
   the follow-up `/auth/v1/authenticationModes/search` call, unblocking password + SMS/e-mail/voice
   authentication instead of failing with `MFA_TYPE_UNSUPPORTED`.
+- **Card lines with a masked card number no longer get a single-digit merchant label (#827).**
+  Masked card numbers (such as `123456******7` on Caisse d'Epargne statements) are now stripped
+  before unwrapping payment-processor prefixes (`PAYPAL *…`, `SUMUP *…`), so the card mask's last
+  `*` is no longer taken for a processor separator. Running "Re-categorize" recomputes the merchant
+  label and brand match for existing uncategorized lines without a migration.
 - **Caisse d'Epargne / Banque Populaire: a current account without a `contractPfmId` no longer fails the whole sync (#859).**
   A family-1 current account carrying an explicit `identification.contractPfmId: null` is now listed in
   `unsupported` (keyed by `contract:<contractId.id>`, with its cards skipped) so every other account
