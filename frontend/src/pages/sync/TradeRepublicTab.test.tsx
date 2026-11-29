@@ -354,25 +354,28 @@ describe('TradeRepublicTab session status', () => {
   })
 
   // The backend ends the session on SESSION_EXPIRED: the status comes back inactive, so the
-  // reconnection is the login form itself, under the expiry message.
+  // reconnection is the login form itself, under the expiry message (no bug report button on
+  // expected session expiry).
   it('offers the login form under the expiry message once the session expired', async () => {
     serve({ ...DISCONNECTED, isActive: false, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED' })
 
     renderTab()
 
     expect(await screen.findByText('sync.tr.errors.sessionExpired')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'sync.reportProblem.action' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'sync.reportProblem.action' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('sync.tr.phone')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'sync.tr.clearSession' })).not.toBeInTheDocument()
   })
 
-  // An unreadable stored session also ends it (NEEDS_REAUTH in the status report): same advice.
+  // An unreadable stored session also ends it (NEEDS_REAUTH in the status report): same advice,
+  // and still reportable because INVALID_SESSION_STATE indicates a connector/session bug.
   it('asks to reconnect when the stored session could not be read', async () => {
     serve({ ...DISCONNECTED, isActive: false, syncStatus: 'FAILED', lastSyncError: 'INVALID_SESSION_STATE' })
 
     renderTab()
 
     expect(await screen.findByText('sync.tr.errors.sessionExpired')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.reportProblem.action' })).toBeInTheDocument()
     expect(screen.getByLabelText('sync.tr.phone')).toBeInTheDocument()
   })
 

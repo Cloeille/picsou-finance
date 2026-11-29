@@ -202,7 +202,7 @@ export function BpceSessionPanel({
   // state only: no query, no mutation cache, no storage, no log.
   const [positions, setPositions] = useState<number[]>([])
   const [keypadSecondsLeft, setKeypadSecondsLeft] = useState(0)
-  const { error, errorCode, setError } = useConnectorError()
+  const { error, errorCode, errorStep, setError } = useConnectorError()
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   // When the completion request was lost: the waiting card stays and the session is polled.
@@ -282,7 +282,7 @@ export function BpceSessionPanel({
       onSuccess: () => {
         notifyConnectedOnSuccess.current = true
       },
-      onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+      onError: (value) => setError(formatError(value), extractTypedErrorCode(value), "sync"),
     })
   }, [formatError, refetchStatus, setError, syncMutate])
 
@@ -295,7 +295,7 @@ export function BpceSessionPanel({
         clearInterval(timer)
         // Stop sending reads, but let a recent in-flight read confirm the login.
         // Keep its effect alive until success, a new attempt or unmount.
-        setError(t(key("errors.appValidationTimeout")), "APP_VALIDATION_TIMEOUT")
+        setError(t(key("errors.appValidationTimeout")), "APP_VALIDATION_TIMEOUT", "complete")
         setAuthState("ERROR")
         return
       }
@@ -341,6 +341,13 @@ export function BpceSessionPanel({
       : statusError
         ? extractTypedErrorCode(status.error)
         : null
+  const visibleErrorStep = error
+    ? errorStep
+    : backgroundError
+      ? "sync"
+      : statusError
+        ? "status"
+        : null
 
   useEffect(() => {
     if (syncStatus !== "SUCCESS" || !notifyConnectedOnSuccess.current) return
@@ -368,7 +375,7 @@ export function BpceSessionPanel({
     setPad(null)
     setPositions([])
     setKeypadSecondsLeft(0)
-    setError(t(key("errors.keypadExpired")), "KEYPAD_EXPIRED")
+    setError(t(key("errors.keypadExpired")), "KEYPAD_EXPIRED", "keypad")
     setAuthState("ERROR")
   }
 
@@ -399,7 +406,7 @@ export function BpceSessionPanel({
             setLostCompletionAt(Date.now())
             return
           }
-          setError(formatError(value), extractTypedErrorCode(value))
+          setError(formatError(value), extractTypedErrorCode(value), "complete")
           setAuthState("ERROR")
         },
       }
@@ -418,7 +425,7 @@ export function BpceSessionPanel({
       const result = await api.initiateAuth(useRememberedIdentifier ? "" : customerId, region)
       const images = result.keypad?.images
       if (!result.processId || !Array.isArray(images) || images.length !== 10) {
-        setError(t(key("errors.formatChanged")), "UPSTREAM_FORMAT_CHANGED")
+        setError(t(key("errors.formatChanged")), "UPSTREAM_FORMAT_CHANGED", "initiate")
         setAuthState("ERROR")
         return
       }
@@ -432,7 +439,7 @@ export function BpceSessionPanel({
       setKeypadSecondsLeft(Math.max(0, Math.floor(result.expiresInSeconds ?? 0)))
       setAuthState("KEYPAD")
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "initiate")
       setAuthState("ERROR")
       // A rejected remembered identifier is forgotten server side: re-read the
       // status so the field comes back.
@@ -464,7 +471,7 @@ export function BpceSessionPanel({
       setAuthState("AWAITING_APP")
       awaitSecurPass(processId)
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "keypad")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -525,6 +532,7 @@ export function BpceSessionPanel({
             <ReportConnectorIssueButton
               connectorId={SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider]}
               errorCode={visibleErrorCode}
+              step={visibleErrorStep}
             />
             {statusError && !error && (
               <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
@@ -542,7 +550,7 @@ export function BpceSessionPanel({
               onClick={() => {
                 setError(null)
                 sync.mutate(undefined, {
-                  onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+                  onError: (value) => setError(formatError(value), extractTypedErrorCode(value), "sync"),
                 })
               }}
               disabled={requestingSync}
@@ -579,7 +587,7 @@ export function BpceSessionPanel({
                         },
                         onError: (value) => {
                           setConfirmingDisconnect(false)
-                          setError(formatError(value), extractTypedErrorCode(value))
+                          setError(formatError(value), extractTypedErrorCode(value), "disconnect")
                         },
                       })
                     }}

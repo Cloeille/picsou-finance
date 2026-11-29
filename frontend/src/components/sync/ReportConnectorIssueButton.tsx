@@ -13,7 +13,9 @@ import {
 import { APP_VERSION } from '@/lib/app-version'
 import {
   buildConnectorReport,
+  isReportableConnectorErrorCode,
   type BankConnectorId,
+  type ConnectorReportStep,
   type ConnectorRuntime,
 } from '@/lib/connector-report'
 import { isInsideDesktopShell } from '@/features/desktop/shell'
@@ -22,6 +24,7 @@ import { useAppStore } from '@/stores/app-store'
 export interface ReportConnectorIssueButtonProps {
   connectorId: BankConnectorId
   errorCode?: string | null
+  step?: ConnectorReportStep | null
   /** Compact icon-only trigger for dense connection rows (e.g. Enable Banking failed rows). */
   iconOnly?: boolean
 }
@@ -34,6 +37,7 @@ export interface ReportConnectorIssueButtonProps {
 export function ReportConnectorIssueButton({
   connectorId,
   errorCode,
+  step,
   iconOnly = false,
 }: ReportConnectorIssueButtonProps) {
   const { t } = useTranslation()
@@ -47,13 +51,14 @@ export function ReportConnectorIssueButton({
       buildConnectorReport({
         connectorId,
         errorCode,
+        step,
         appVersion: APP_VERSION,
         runtime,
       }),
-    [connectorId, errorCode, runtime],
+    [connectorId, errorCode, step, runtime],
   )
 
-  if (demoMode) return null
+  if (demoMode || !isReportableConnectorErrorCode(errorCode)) return null
 
   return (
     <>

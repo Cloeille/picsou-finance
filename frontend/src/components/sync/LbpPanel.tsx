@@ -153,7 +153,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
   const [positions, setPositions] = useState<number[]>([])
   const [keypadSecondsLeft, setKeypadSecondsLeft] = useState(0)
   const [keypadDeadlineAt, setKeypadDeadlineAt] = useState<number | null>(null)
-  const { error, errorCode, reportable, setError, setLocalError } = useConnectorError()
+  const { error, errorCode, errorStep, reportable, setError, setLocalError } = useConnectorError()
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   // When the completion request was lost: the waiting card stays and the session is polled.
@@ -254,7 +254,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
     // manual retry must still tell the caller "connected" once the import succeeds.
     notifyConnectedOnSuccess.current = true
     syncMutate(undefined, {
-      onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+      onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value), "sync"),
     })
   }, [formatSyncError, refetchStatus, setError, syncMutate])
 
@@ -267,7 +267,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
         clearInterval(timer)
         // Stop sending reads, but let a recent in-flight read confirm the login.
         // Keep its effect alive until success, a new attempt or unmount.
-        setError(t("sync.lbp.errors.appValidationTimeout"), "APP_VALIDATION_TIMEOUT")
+        setError(t("sync.lbp.errors.appValidationTimeout"), "APP_VALIDATION_TIMEOUT", "complete")
         setAuthState("ERROR")
         return
       }
@@ -334,6 +334,13 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
       : statusError
         ? extractTypedErrorCode(status.error)
         : null
+  const visibleErrorStep = error
+    ? errorStep
+    : backgroundError
+      ? "sync"
+      : statusError
+        ? "status"
+        : null
 
   useEffect(() => {
     if (syncStatus !== "SUCCESS" || !notifyConnectedOnSuccess.current) return
@@ -369,7 +376,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
     setPositions([])
     setKeypadSecondsLeft(0)
     setKeypadDeadlineAt(null)
-    setError(t("sync.lbp.errors.keypadExpired"), "KEYPAD_EXPIRED")
+    setError(t("sync.lbp.errors.keypadExpired"), "KEYPAD_EXPIRED", "keypad")
     setAuthState("ERROR")
   }
 
@@ -401,7 +408,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
             setLostCompletionAt(Date.now())
             return
           }
-          setError(formatError(value), extractTypedErrorCode(value))
+          setError(formatError(value), extractTypedErrorCode(value), "complete")
           setAuthState("ERROR")
         },
       }
@@ -434,7 +441,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
         new Set(keys).size === 10 &&
         keys.every(key => typeof key === "string" && /^[0-9]$/.test(key))
       if (!result.processId || !safeKeypad) {
-        setError(t("sync.lbp.errors.formatChanged"), "UPSTREAM_FORMAT_CHANGED")
+        setError(t("sync.lbp.errors.formatChanged"), "UPSTREAM_FORMAT_CHANGED", "initiate")
         setAuthState("ERROR")
         return
       }
@@ -450,7 +457,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
       setKeypadDeadlineAt(Date.now() + expires * 1_000)
       setAuthState("KEYPAD")
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "initiate")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -468,7 +475,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
     if (keypadDeadlineAt !== null && Date.now() > keypadDeadlineAt) {
       // The browser was suspended past the TTL: the backend would refuse it anyway.
       resetKeypad()
-      setError(t("sync.lbp.errors.keypadExpired"), "KEYPAD_EXPIRED")
+      setError(t("sync.lbp.errors.keypadExpired"), "KEYPAD_EXPIRED", "keypad")
       setAuthState("ERROR")
       return
     }
@@ -486,7 +493,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
       setAuthState("AWAITING_APP")
       awaitSecurPass(processId)
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "keypad")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -535,7 +542,13 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
           <CardContent className="flex flex-wrap items-center gap-3">
             <Warning className="size-5 shrink-0 text-destructive" />
             <p className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            {canReportError && <ReportConnectorIssueButton connectorId="lbp" errorCode={visibleErrorCode} />}
+            {canReportError && (
+              <ReportConnectorIssueButton
+                connectorId="lbp"
+                errorCode={visibleErrorCode}
+                step={visibleErrorStep}
+              />
+            )}
             {statusError && !error && (
               <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
                 {t("common.retry")}
@@ -553,7 +566,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
                 onClick={() => {
                   setError(null)
                   sync.mutate(undefined, {
-                    onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+                    onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value), "sync"),
                   })
                 }}
                 disabled={requestingSync}
@@ -591,7 +604,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
                         },
                         onError: (value) => {
                           setConfirmingDisconnect(false)
-                          setError(formatError(value), extractTypedErrorCode(value))
+                          setError(formatError(value), extractTypedErrorCode(value), "disconnect")
                         },
                       })
                     }}

@@ -165,7 +165,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
   const [positions, setPositions] = useState<number[]>([])
   const [keypadSecondsLeft, setKeypadSecondsLeft] = useState(0)
   const [keypadDeadlineAt, setKeypadDeadlineAt] = useState<number | null>(null)
-  const { error, errorCode, reportable, setError, setLocalError } = useConnectorError()
+  const { error, errorCode, errorStep, reportable, setError, setLocalError } = useConnectorError()
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   // The attempt waiting for the SMS code, and the code being typed (never kept past sending).
@@ -265,7 +265,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
     // Armed before the call: a manual retry after a failed first import must still tell the
     // caller "connected" once it succeeds.
     notifyConnectedOnSuccess.current = true
-    syncMutate(undefined, { onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)) })
+    syncMutate(undefined, { onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value), "sync") })
   }, [formatSyncError, refetchStatus, setError, syncMutate])
 
   useEffect(() => {
@@ -275,7 +275,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
     const timer = setInterval(() => {
       if (Date.now() - lostCompletionAt >= LOST_COMPLETION_WAIT_MS) {
         clearInterval(timer)
-        setError(t("sync.bnp.errors.appValidationTimeout"), "APP_VALIDATION_TIMEOUT")
+        setError(t("sync.bnp.errors.appValidationTimeout"), "APP_VALIDATION_TIMEOUT", "complete")
         setAuthState("ERROR")
         return
       }
@@ -342,7 +342,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
             cancelled = true
             clearInterval(timer)
             setWebviewProcessId(null)
-            setError(messageForCode(res.errorCode) ?? t("sync.bnp.errors.serverError"), res.errorCode ?? null)
+            setError(messageForCode(res.errorCode) ?? t("sync.bnp.errors.serverError"), res.errorCode ?? null, "webview")
             setAuthState("ERROR")
           }
         })
@@ -351,7 +351,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
           cancelled = true
           clearInterval(timer)
           setWebviewProcessId(null)
-          setError(formatError(value), extractTypedErrorCode(value))
+          setError(formatError(value), extractTypedErrorCode(value), "webview")
           setAuthState("ERROR")
         })
         .finally(() => {
@@ -395,6 +395,13 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
       : statusError
         ? extractTypedErrorCode(status.error)
         : null
+  const visibleErrorStep = error
+    ? errorStep
+    : backgroundError
+      ? "sync"
+      : statusError
+        ? "status"
+        : null
 
   useEffect(() => {
     if (syncStatus !== "SUCCESS" || !notifyConnectedOnSuccess.current) return
@@ -432,7 +439,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
   if (expired) {
     // Derived during render (React's "adjust state on change" pattern), not in an effect.
     resetKeypad()
-    setError(t("sync.bnp.errors.keypadExpired"), "KEYPAD_EXPIRED")
+    setError(t("sync.bnp.errors.keypadExpired"), "KEYPAD_EXPIRED", "keypad")
     setAuthState("ERROR")
   }
 
@@ -456,7 +463,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
             setLostCompletionAt(Date.now())
             return
           }
-          setError(formatError(value), extractTypedErrorCode(value))
+          setError(formatError(value), extractTypedErrorCode(value), "complete")
           setAuthState("ERROR")
         },
       },
@@ -485,7 +492,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
       const result = await bnpApi.initiateAuth(customerId, brand)
       const keys = result.keypad?.keys
       if (!result.processId || !safeKeys(keys)) {
-        setError(t("sync.bnp.errors.formatChanged"), "UPSTREAM_FORMAT_CHANGED")
+        setError(t("sync.bnp.errors.formatChanged"), "UPSTREAM_FORMAT_CHANGED", "initiate")
         setAuthState("ERROR")
         return
       }
@@ -501,7 +508,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
       setKeypadDeadlineAt(Date.now() + expires * 1_000)
       setAuthState("KEYPAD")
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "initiate")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -518,7 +525,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
     if (positions.length !== POSITIONS) return
     if (keypadDeadlineAt !== null && Date.now() > keypadDeadlineAt) {
       resetKeypad()
-      setError(t("sync.bnp.errors.keypadExpired"), "KEYPAD_EXPIRED")
+      setError(t("sync.bnp.errors.keypadExpired"), "KEYPAD_EXPIRED", "keypad")
       setAuthState("ERROR")
       return
     }
@@ -540,11 +547,11 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
         awaitApproval(processId)
       } else {
         // An answer this panel does not know is never guessed at.
-        setError(t("sync.bnp.errors.mfaUnsupported"), "MFA_TYPE_UNSUPPORTED")
+        setError(t("sync.bnp.errors.mfaUnsupported"), "MFA_TYPE_UNSUPPORTED", "keypad")
         setAuthState("ERROR")
       }
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "keypad")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -574,12 +581,12 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
           submitting.current = false
           if (errorCodeOf(value) === "INVALID_OTP") {
             // The attempt is still open on the bank's side: the code may be typed again.
-            setError(t("sync.bnp.errors.invalidCode"), "INVALID_OTP")
+            setError(t("sync.bnp.errors.invalidCode"), "INVALID_OTP", "complete")
             setAuthState("AWAITING_CODE")
             return
           }
           setCodeProcessId(null)
-          setError(formatError(value), extractTypedErrorCode(value))
+          setError(formatError(value), extractTypedErrorCode(value), "complete")
           setAuthState("ERROR")
         },
       },
@@ -596,14 +603,14 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
     try {
       const result = await bnpApi.startWebview(brand)
       if (!result.processId) {
-        setError(t("sync.bnp.errors.serverError"), "INTERNAL_ERROR")
+        setError(t("sync.bnp.errors.serverError"), "INTERNAL_ERROR", "webview")
         setAuthState("ERROR")
         return
       }
       setWebviewProcessId(result.processId)
       setAuthState("WEBVIEW_WAITING")
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "webview")
       setAuthState("ERROR")
     } finally {
       submitting.current = false
@@ -669,7 +676,13 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
           <CardContent className="flex flex-wrap items-center gap-3">
             <Warning className="size-5 shrink-0 text-destructive" />
             <p role="alert" className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            {canReportError && <ReportConnectorIssueButton connectorId="bnp" errorCode={visibleErrorCode} />}
+            {canReportError && (
+              <ReportConnectorIssueButton
+                connectorId="bnp"
+                errorCode={visibleErrorCode}
+                step={visibleErrorStep}
+              />
+            )}
             {statusError && !error && (
               <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
                 {t("common.retry")}
@@ -685,7 +698,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
             <Button
               onClick={() => {
                 setError(null)
-                sync.mutate(undefined, { onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)) })
+                sync.mutate(undefined, { onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value), "sync") })
               }}
               disabled={requestingSync}
             >
@@ -721,7 +734,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
                         },
                         onError: (value) => {
                           setConfirmingDisconnect(false)
-                          setError(formatError(value), extractTypedErrorCode(value))
+                          setError(formatError(value), extractTypedErrorCode(value), "disconnect")
                         },
                       })
                     }}

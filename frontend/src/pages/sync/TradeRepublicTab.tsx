@@ -25,7 +25,7 @@ import { TradeRepublicLogin } from '@/components/sync/TradeRepublicLogin'
 export function TradeRepublicTab() {
   const { t } = useTranslation()
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const { error, errorCode, reportable, setError, setLocalError } = useConnectorError()
+  const { error, errorCode, errorStep, reportable, setError, setLocalError } = useConnectorError()
 
   const { data: sessionStatus, isLoading: statusLoading } = useTrSessionStatus()
   const { data: accounts } = useAccounts()
@@ -43,6 +43,7 @@ export function TradeRepublicTab() {
   const visibleError = error ?? backgroundError
   const canReportError = error ? reportable : Boolean(backgroundError)
   const visibleErrorCode = error ? errorCode : backgroundError ? (sessionStatus?.lastSyncError ?? null) : null
+  const visibleErrorStep = error ? errorStep : backgroundError ? 'sync' : null
   // Accounts a past session imported stop updating once it is gone (an expiry, a disconnect, or
   // the upgrade that dropped the old sessions): say so, the daily sync skips them silently.
   // CSV imports (tr_csv_*) never had a session, so they say nothing.
@@ -65,12 +66,12 @@ export function TradeRepublicTab() {
 
   function handleSync() {
     setError(null)
-    syncMutation.mutate(undefined, { onError: (err: unknown) => setError(formatTrAuthError(err, t), extractTypedErrorCode(err)) })
+    syncMutation.mutate(undefined, { onError: (err: unknown) => setError(formatTrAuthError(err, t), extractTypedErrorCode(err), 'sync') })
   }
 
   function handleClear() {
     setError(null)
-    logoutMutation.mutate(undefined, { onError: (err: unknown) => setError(formatTrAuthError(err, t), extractTypedErrorCode(err)) })
+    logoutMutation.mutate(undefined, { onError: (err: unknown) => setError(formatTrAuthError(err, t), extractTypedErrorCode(err), 'disconnect') })
   }
 
   if (statusLoading) {
@@ -113,7 +114,13 @@ export function TradeRepublicTab() {
           <CardContent className="flex flex-wrap items-center gap-3">
             <Warning className="size-5 shrink-0 text-destructive" />
             <p className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            {canReportError && <ReportConnectorIssueButton connectorId="trade-republic" errorCode={visibleErrorCode} />}
+            {canReportError && (
+              <ReportConnectorIssueButton
+                connectorId="trade-republic"
+                errorCode={visibleErrorCode}
+                step={visibleErrorStep}
+              />
+            )}
             {error && (
               <Button size="sm" variant="outline" onClick={() => setError(null)}>
                 {t('common.retry')}

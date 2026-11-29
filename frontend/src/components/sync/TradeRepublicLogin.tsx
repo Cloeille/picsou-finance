@@ -43,7 +43,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
   const [authenticator, setAuthenticator] = useState(false)
   const [reconnectDisabled, setReconnectDisabled] = useState(false)
   const [countdown, setCountdown] = useState(0)
-  const { error: errorMsg, errorCode, setError: setErrorMsg } = useConnectorError()
+  const { error: errorMsg, errorCode, errorStep, setError: setErrorMsg } = useConnectorError()
 
   const initiateMutation = useInitiateTrAuth()
   const reconnectMutation = useReconnectTrAuth()
@@ -66,7 +66,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
       {
         onSuccess: finishLogin,
         onError: (err: unknown) => {
-          setErrorMsg(formatTrAuthError(err, t), extractTypedErrorCode(err))
+          setErrorMsg(formatTrAuthError(err, t), extractTypedErrorCode(err), 'complete')
           setTan('')
           // A dead attempt (refused, timed out, ...) cannot be completed any more: start over.
           // A mistyped code leaves the attempt alive, so the code field stays.
@@ -110,7 +110,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
           setPin('')
           setErrorMsg(null)
         } else {
-          setErrorMsg(formatTrAuthError(err, t), extractTypedErrorCode(err))
+          setErrorMsg(formatTrAuthError(err, t), extractTypedErrorCode(err), 'initiate')
         }
         setProcessId(null)
         setTan('')
@@ -258,7 +258,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
     <div className="flex flex-col gap-3 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
       <span className="leading-6">{errorMsg}</span>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <ReportConnectorIssueButton connectorId="trade-republic" errorCode={errorCode} />
+        <ReportConnectorIssueButton connectorId="trade-republic" errorCode={errorCode} step={errorStep} />
         <Button
           variant="ghost"
           size="sm"
@@ -275,7 +275,7 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
         <div className="flex flex-wrap items-center gap-3">
           <Warning className="size-5 text-destructive shrink-0" />
           <p className="min-w-0 text-sm text-destructive flex-1">{errorMsg}</p>
-          <ReportConnectorIssueButton connectorId="trade-republic" errorCode={errorCode} />
+          <ReportConnectorIssueButton connectorId="trade-republic" errorCode={errorCode} step={errorStep} />
           <Button size="sm" variant="outline" onClick={dismissError}>
             {t('sync.banks.retry')}
           </Button>

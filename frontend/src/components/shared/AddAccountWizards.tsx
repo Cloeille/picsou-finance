@@ -81,7 +81,7 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
   const { t } = useTranslation()
   const navigate = useNavigate()
   const desktopMode = useAppStore((s) => s.desktopMode)
-  const { error, errorCode, setError } = useConnectorError()
+  const { error, errorCode, errorStep, setError } = useConnectorError()
   const initiateMutation = useInitiateBankSync()
   const [authWindowOpen, setAuthWindowOpen] = useState(false)
 
@@ -107,6 +107,7 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
               setError(
                 getErrorDetail(err) || (err as { message?: string })?.message || t('sync.banks.initiateError'),
                 extractTypedErrorCode(err),
+                'initiate',
               )
             })
             .finally(() => {
@@ -117,6 +118,7 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
           setError(
             getErrorDetail(err) || (err as { message?: string })?.message || t('sync.banks.initiateError'),
             extractTypedErrorCode(err),
+            'initiate',
           )
         },
       },
@@ -130,7 +132,7 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
         {error && (
           <AlertBanner
             onDismiss={() => setError(null)}
-            action={<ReportConnectorIssueButton connectorId="enable-banking" errorCode={errorCode} />}
+            action={<ReportConnectorIssueButton connectorId="enable-banking" errorCode={errorCode} step={errorStep} />}
           >
             {error}
           </AlertBanner>
@@ -215,7 +217,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
   const { data: status } = useRevolutStatus()
   const confirmSync = useConfirmRevolutSync()
 
-  const { errorMsg, errorCode, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } = useRevolutDiscovery({
+  const { errorMsg, errorCode, errorStep, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } = useRevolutDiscovery({
     onStart: () => setResultReady(false),
     onFinished: () => setResultReady(true),
   })
@@ -226,7 +228,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
       setResultReady(false)
     },
     onSyncing: () => attachDiscovery(),
-    onError: (msg, code) => setErrorMsg(msg, code),
+    onError: (msg, code, step) => setErrorMsg(msg, code, step),
   })
 
   const remembered = status?.remembered ?? false
@@ -248,7 +250,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
       { selectedExternalIds, remember: credentials.remember, voluntary: true },
       {
         onSuccess: onDone,
-        onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
+        onError: (err: unknown) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err), 'complete'),
       },
     )
   }
@@ -273,7 +275,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
           <AlertBanner
             icon={<Warning className="size-4 shrink-0" />}
             onDismiss={() => setErrorMsg(null)}
-            action={<ReportConnectorIssueButton connectorId="revolut" errorCode={errorCode} />}
+            action={<ReportConnectorIssueButton connectorId="revolut" errorCode={errorCode} step={errorStep} />}
           >
             {errorMsg}
           </AlertBanner>
