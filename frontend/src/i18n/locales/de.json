@@ -312,7 +312,6 @@
     "moveDown": "Nach unten",
     "collapseAccount": "Konto einklappen",
     "pinToDashboard": "An das Dashboard anheften",
-    "unpinFromDashboard": "Vom Dashboard lösen",
     "expandAccount": "Konto ausklappen",
     "collapsedRecap": "{{count}} eingeklapptes Konto",
     "collapsedRecap_other": "{{count}} eingeklappte Konten",

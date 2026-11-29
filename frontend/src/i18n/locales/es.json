@@ -312,7 +312,6 @@
     "moveDown": "Bajar",
     "collapseAccount": "Plegar cuenta",
     "pinToDashboard": "Fijar en el panel",
-    "unpinFromDashboard": "Quitar del panel",
     "expandAccount": "Desplegar cuenta",
     "collapsedRecap": "{{count}} cuenta plegada",
     "collapsedRecap_other": "{{count}} cuentas plegadas",

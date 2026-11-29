@@ -550,6 +550,18 @@ which excludes the account from totals.
 
 **Response `200` — `AccountResponse`** with `listCollapsed` overlaid.
 
+#### `PUT /api/accounts/{id}/pinned`
+
+Pin one account to the caller's dashboard as a favourite (#805), or unpin it.
+Display-only and per viewer, like `.../display`: any readable account (owned
+or shared) can be pinned, list position and collapse are left as they are.
+
+- **Auth:** Required
+- **Body:** `{ "pinned": true }`
+
+**Response `200` — `AccountResponse`** with `dashboardPinned: true` overlaid;
+the field is omitted when the account is not pinned.
+
 **Errors:** 400, 404
 
 ---

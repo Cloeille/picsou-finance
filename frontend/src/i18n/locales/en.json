@@ -332,7 +332,6 @@
     "moveDown": "Move down",
     "collapseAccount": "Collapse account",
     "pinToDashboard": "Pin to dashboard",
-    "unpinFromDashboard": "Unpin from dashboard",
     "expandAccount": "Expand account",
     "collapsedRecap": "{{count}} collapsed account",
     "collapsedRecap_other": "{{count}} collapsed accounts",

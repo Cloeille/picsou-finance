@@ -71,6 +71,19 @@ describe('FavouriteAccounts', () => {
     expect(screen.queryByText('Checking')).not.toBeInTheDocument()
   })
 
+  it('orders the cards like the account list: manual positions first', () => {
+    hooks.useAccounts.mockReturnValue({
+      data: [
+        account(1, 'First', { dashboardPinned: true }),
+        account(2, 'Second', { dashboardPinned: true, listPosition: 1 }),
+        account(3, 'Third', { dashboardPinned: true, listPosition: 0 }),
+      ],
+    })
+    renderFavourites()
+    expect(screen.getAllByRole('link').map(l => l.getAttribute('href')))
+      .toEqual(['/accounts/3', '/accounts/2', '/accounts/1'])
+  })
+
   it('shows range performance only for an account with holdings', () => {
     hooks.useAccounts.mockReturnValue({
       data: [account(2, 'Cash', { dashboardPinned: true }), account(3, 'PEA', { dashboardPinned: true, type: 'PEA' })],

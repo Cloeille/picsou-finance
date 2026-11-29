@@ -25,7 +25,7 @@ describe('PinToDashboardButton', () => {
 
   it('unpins a pinned account', () => {
     render(<PinToDashboardButton account={{ id: 7, dashboardPinned: true }} />)
-    const button = screen.getByRole('button', { name: 'accounts.unpinFromDashboard' })
+    const button = screen.getByRole('button', { name: 'accounts.pinToDashboard' })
     expect(button).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(button)
     expect(mutation.mutate).toHaveBeenCalledWith({ id: 7, pinned: false })

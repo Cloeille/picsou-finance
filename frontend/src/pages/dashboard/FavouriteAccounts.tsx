@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { TrendDown, TrendUp } from '@phosphor-icons/react'
 import { useAccounts } from '@/features/accounts/hooks'
 import { usePnl } from '@/features/dashboard/hooks'
+import { orderAccountsForList } from '@/features/accounts/display'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { Card, CardContent } from '@/components/ui/card'
 import { signedAmountClass } from '@/lib/money'
@@ -20,7 +21,7 @@ interface Props {
 export function FavouriteAccounts({ holdingAccountIds, pnlFromDate }: Props) {
   const { t } = useTranslation()
   const { data: accounts } = useAccounts()
-  const pinned = accounts?.filter(a => a.dashboardPinned) ?? []
+  const pinned = orderAccountsForList(accounts?.filter(a => a.dashboardPinned) ?? [])
   if (pinned.length === 0) return null
 
   return (

@@ -332,7 +332,6 @@
     "moveDown": "Descendre",
     "collapseAccount": "Replier le compte",
     "pinToDashboard": "Épingler au tableau de bord",
-    "unpinFromDashboard": "Retirer du tableau de bord",
     "expandAccount": "Déplier le compte",
     "collapsedRecap": "{{count}} compte replié",
     "collapsedRecap_other": "{{count}} comptes repliés",

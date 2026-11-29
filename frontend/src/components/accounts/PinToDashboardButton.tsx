@@ -19,7 +19,7 @@ export function PinToDashboardButton({ account }: { account: Pick<Account, 'id' 
       onClick={() => setPinned.mutate({ id: account.id, pinned: !pinned })}
     >
       <Star className="size-3.5" weight={pinned ? 'fill' : 'regular'} aria-hidden="true" />
-      {t(pinned ? 'accounts.unpinFromDashboard' : 'accounts.pinToDashboard')}
+      {t('accounts.pinToDashboard')}
     </Button>
   )
 }

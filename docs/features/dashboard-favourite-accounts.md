@@ -28,8 +28,8 @@ account included.
 
 ### Frontend
 
-- Account page header: a "Pin to dashboard" / "Unpin from dashboard" outline button
-  (`PinToDashboardButton`, `aria-pressed`, filled star when pinned).
+- Account page header: a "Pin to dashboard" outline toggle button (`PinToDashboardButton`,
+  `aria-pressed`, filled star when pinned).
 - Dashboard: `FavouriteAccounts` renders one card per pinned account between the wealth hero and
   the charts, in the account list order, linked to the account page. Each card shows the balance
   in the account's currency and, for an account the dashboard marks `hasHoldings`, the PnL over
@@ -40,4 +40,7 @@ account included.
 
 - The cards read `GET /api/accounts`, which leaves hidden accounts out: hiding a pinned account
   removes its card until it is shown again.
-- No reordering of the cards apart from the account list order.
+- No reordering of the cards apart from the account list order (`orderAccountsForList`: manual
+  positions first, then creation order).
+- The balance shows in the account's own currency, the performance line in the reference
+  currency, like the account page.
