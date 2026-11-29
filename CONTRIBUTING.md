@@ -102,7 +102,7 @@ is rejected with the matching rule and expected pattern.
 
 ### 2. Palette & restraint
 - **No yellow, amber, or blue UI chrome**: never use `bg-amber-*`, `text-amber-*`, `border-amber-*`,
-  `bg-yellow-*`, `text-yellow-*`, `border-yellow-*`, or `blue-*`/`indigo-*`/`sky-*` classes for
+  `bg-yellow-*`, `text-yellow-*`, `border-yellow-*`, or `blue-*`/`indigo-*`/`sky-*`/`cyan-*` classes for
   banners, cards, badges, warnings, or buttons. Use neutral muted surfaces, Emerald (`primary`,
   `#0B6B4F` light / `#49C89B` dark) for primary interactive state, or `destructive` red for real
   errors and destructive actions. *(Enforced in CI; only the 3 tiny semantic status dots in

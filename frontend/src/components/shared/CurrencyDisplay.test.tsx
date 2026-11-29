@@ -17,11 +17,18 @@ describe('CurrencyDisplay', () => {
     useAppStore.getState().setHideAmounts(false)
   })
 
-  it('leaves unsigned amounts neutral by default', () => {
+  it('leaves unsigned amounts neutral by default with DM Sans tabular numerals', () => {
     const { container } = render(<CurrencyDisplay value={3884.37} />)
     const el = container.querySelector('span')!
     expect(el.textContent).toContain('3\u00a0884,37')
-    expect(el.className).toBe('')
+    expect(el.className).toBe('font-sans tabular-nums')
+  })
+
+  it('allows caller className to override the default font class', () => {
+    const { container } = render(<CurrencyDisplay value={3884.37} className="font-heading" />)
+    const el = container.querySelector('span')!
+    expect(el).toHaveClass('font-heading', 'tabular-nums')
+    expect(el).not.toHaveClass('font-sans')
   })
 
   it('colours positive, negative, and zero signed amounts via colorBySign', () => {
@@ -37,7 +44,7 @@ describe('CurrencyDisplay', () => {
 
     rerender(<CurrencyDisplay value={0} showSign colorBySign />)
     expect(span().textContent).not.toMatch(/^[+-]/)
-    expect(span().className).toBe('')
+    expect(span().className).toBe('font-sans tabular-nums')
   })
 
   it('supports inflow mode where positive inflows are green and outflows stay neutral', () => {
@@ -78,6 +85,6 @@ describe('CurrencyDisplay', () => {
     expect(span().textContent).toContain(AMOUNT_MASK)
     expect(span().textContent).not.toMatch(/\d/)
     expect(span().textContent).not.toMatch(/^[+-]/)
-    expect(span().className).toBe('')
+    expect(span().className).toBe('font-sans tabular-nums')
   })
 })

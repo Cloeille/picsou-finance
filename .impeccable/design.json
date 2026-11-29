@@ -119,7 +119,7 @@
       "card-title": {
         "displayName": "Card Title",
         "fontFamily": "'Libre Franklin Variable', sans-serif",
-        "purpose": "Small and bold (0.875rem / 700, -0.01em tracking) — the cn-card-title utility. Card headers label, they do not shout."
+        "purpose": "Compact and semibold (1rem / 600, -0.01em tracking) — the cn-card-title utility. Card headers label, they do not shout."
       }
     },
     "shadows": [
@@ -205,7 +205,7 @@
       "refersTo": "card-light",
       "description": "The soft container of the dashboard. Generous radius (rounded-4xl), hairline ring, no shadow at rest. Small bold title per the Small-Bold Rule.",
       "html": "<div class=\"ds-card\"><div class=\"ds-card-header\"><span class=\"ds-card-title\">Net worth</span></div><div class=\"ds-card-body\"><span class=\"ds-card-value\">€42,180.50</span></div></div>",
-      "css": ".ds-card { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 1rem 1rem 1rem; background: var(--card); color: var(--card-foreground); border-radius: 1.625rem; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent); } .ds-card-header { padding: 0 1rem; } .ds-card-title { font-size: 0.875rem; font-weight: 700; font-family: 'Libre Franklin Variable', sans-serif; letter-spacing: -0.01em; color: var(--card-foreground); } .ds-card-body { padding: 0 1rem; } .ds-card-value { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--foreground); font-family: 'DM Sans Variable', sans-serif; }"
+      "css": ".ds-card { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 1rem 1rem 1rem; background: var(--card); color: var(--card-foreground); border-radius: 1.625rem; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent); } .ds-card-header { padding: 0 1rem; } .ds-card-title { font-size: 1rem; font-weight: 600; font-family: 'Libre Franklin Variable', sans-serif; letter-spacing: -0.01em; color: var(--card-foreground); } .ds-card-body { padding: 0 1rem; } .ds-card-value { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--foreground); font-family: 'DM Sans Variable', sans-serif; }"
     },
     {
       "name": "Badge",
@@ -257,7 +257,7 @@
       },
       {
         "name": "The Small-Bold Rule",
-        "body": "Card titles are 0.875rem and 700 weight — small and bold. Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.",
+        "body": "Card titles are 1rem and 600 weight — compact and semibold. Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.",
         "section": "typography"
       },
       {
@@ -290,7 +290,7 @@
       "Don't use border-left or border-right greater than 1px as a colored stripe accent. Full borders or background tints only.",
       "Don't apply background-clip: text with a gradient. Emphasis comes from weight or size, never from gradient text.",
       "Don't introduce a third typeface or load fonts from an external CDN. Libre Franklin for headings and logo, DM Sans for everything else — weights and sizes carry the rest of the hierarchy.",
-      "Don't enlarge card titles past 0.875rem. The grid of confident small labels is what makes the dashboard scannable.",
+      "Don't enlarge card titles past 1rem. The grid of confident small labels is what makes the dashboard scannable.",
       "Don't put Quiet Slate on critical figures. It is for supporting prose only."
     ]
   }

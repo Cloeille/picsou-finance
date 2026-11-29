@@ -102,9 +102,21 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(indexCss, 'Never load remote fonts in index.css').not.toMatch(remoteFontRx)
     expect(frontendIndexHtml, 'Never load remote fonts in frontend/index.html').not.toMatch(remoteFontRx)
     expect(desktopSplashHtml, 'Never load remote fonts in desktop/ui/index.html').not.toMatch(remoteFontRx)
+    const forbiddenFontClassRx = /\bfont-(?:\[|serif\b)/
+    expect(forbiddenFontClassRx.test("font-['Inter']")).toBe(true)
+    expect(forbiddenFontClassRx.test('font-serif')).toBe(true)
+    expect(forbiddenFontClassRx.test('font-heading')).toBe(false)
+    expect(forbiddenFontClassRx.test('font-sans')).toBe(false)
+
     for (const [file, content] of sourceEntries) {
       expect(content, `Never load remote fonts in ${file}`).not.toMatch(remoteFontRx)
       expect(content, `Do not hardcode inline fontFamily in ${file}`).not.toMatch(/\bfontFamily\s*:/)
+    }
+    for (const [file, content] of tsxEntries) {
+      expect(
+        content,
+        `Do not use arbitrary font-[...] or font-serif classes in ${file} (use font-sans or font-heading)`,
+      ).not.toMatch(forbiddenFontClassRx)
     }
 
     expect(desktopSplashHtml, 'desktop/ui/index.html body must use DM Sans Variable').toContain('"DM Sans Variable"')
@@ -175,15 +187,19 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
 
   it('forbids blue/indigo/sky/cyan chrome classes and keeps brand tokens emerald in index.css and desktop splash', () => {
     const chromeBlueRx =
-      /\b(?:bg|text|border|ring|stroke|fill|from|to|via|outline|decoration|accent|caret|divide|shadow)-(?:blue|indigo|sky|cyan)-\d/
+      /\b(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|stroke|fill|from|to|via|outline|decoration|accent|caret|divide|shadow)-(?:blue|indigo|sky|cyan)-\d/
 
-    // Self-check that extended utility prefixes and cyan are caught without matching emerald.
+    // Self-check that extended utility prefixes, directional border/ring-offset variants, and cyan are caught without matching emerald.
     expect(chromeBlueRx.test('outline-blue-500')).toBe(true)
     expect(chromeBlueRx.test('decoration-indigo-600')).toBe(true)
     expect(chromeBlueRx.test('accent-sky-500')).toBe(true)
     expect(chromeBlueRx.test('caret-cyan-600')).toBe(true)
     expect(chromeBlueRx.test('divide-blue-200')).toBe(true)
     expect(chromeBlueRx.test('shadow-cyan-500/20')).toBe(true)
+    expect(chromeBlueRx.test('border-t-blue-500')).toBe(true)
+    expect(chromeBlueRx.test('border-x-indigo-400')).toBe(true)
+    expect(chromeBlueRx.test('border-s-sky-500')).toBe(true)
+    expect(chromeBlueRx.test('ring-offset-cyan-500')).toBe(true)
     expect(chromeBlueRx.test('text-emerald-700')).toBe(false)
 
     const violations: string[] = []

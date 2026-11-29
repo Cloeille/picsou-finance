@@ -383,12 +383,14 @@ export function ProjectionSection() {
                 <ChartContainer config={config} className={cn('aspect-auto h-[320px] w-full')}>
                   <AreaChart data={rows} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
                     <defs>
-                      {Object.keys(config).map((key) => (
-                        <linearGradient key={key} id={`fill-${key}`} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor={`var(--color-${key})`} stopOpacity={0.25} />
-                          <stop offset="100%" stopColor={`var(--color-${key})`} stopOpacity={0.02} />
-                        </linearGradient>
-                      ))}
+                      {Object.keys(config)
+                        .filter((key) => key !== CUSTOM_KEY)
+                        .map((key) => (
+                          <linearGradient key={key} id={`fill-${key}`} x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor={`var(--color-${key})`} stopOpacity={0.25} />
+                            <stop offset="100%" stopColor={`var(--color-${key})`} stopOpacity={0.02} />
+                          </linearGradient>
+                        ))}
                     </defs>
                     <CartesianGrid vertical={false} strokeDasharray="3 3" />
                     <XAxis

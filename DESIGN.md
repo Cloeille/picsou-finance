@@ -29,6 +29,9 @@ colors:
   focus-ring: "oklch(0.471 0.094 166.5)"
 typography:
   display:
+    fontFamily: "'DM Sans Variable', sans-serif"
+    fontWeight: 700
+  heading:
     fontFamily: "'Libre Franklin Variable', sans-serif"
     fontWeight: 700
   body:
@@ -42,8 +45,8 @@ typography:
     fontWeight: 500
   card-title:
     fontFamily: "'Libre Franklin Variable', sans-serif"
-    fontSize: "0.875rem"
-    fontWeight: 700
+    fontSize: "1rem"
+    fontWeight: 600
 rounded:
   sm: "0.375rem"
   md: "0.5rem"
@@ -94,7 +97,7 @@ One deep emerald, honest neutrals, and a reserved growth ramp for charts. The pa
 - **Growth Green family** (`chart-1` through `chart-5`, `oklch(0.845→0.432 0.143→0.095 ~165)`): a five-step green ramp reserved for charts and positive-value visualization. Lightened for area fills, deepened for primary series. Hue is held near-constant so the family reads as one gesture; lightness does the differentiation, keeping the palette accessible beyond hue alone. Dark mode shifts `chart-2`…`chart-5` one emerald step lighter (`0.845→0.508`) so the darkest series still clears 3:1 against the dark card, and the net-worth area wash drops to `--chart-area-opacity: 0.08` so lines drawn over it keep that 3:1.
 
 ### Named Rules
-**The One Voice Rule.** Emerald (`#0B6B4F` light / `#49C89B` dark) is the only saturated color permitted on interactive chrome — no blue, indigo, sky, yellow, or amber chrome. It appears on ≤10% of any given screen. Its rarity is what makes it read as confidence rather than decoration.
+**The One Voice Rule.** Emerald (`#0B6B4F` light / `#49C89B` dark) is the only saturated color permitted on interactive chrome — no blue, indigo, sky, cyan, yellow, or amber chrome. It appears on ≤10% of any given screen. Its rarity is what makes it read as confidence rather than decoration.
 
 **The Green Is For Growth Rule.** Outside `primary` interactive chrome, the Growth Green chart ramp (`--chart-1..5`) and signed-movement emerald (`text-emerald-700`, `oklch(0.508 0.118 165.612)`, 5.37:1 on light card / 4.92:1 on light muted; `dark:text-emerald-400`, `oklch(0.765 0.177 163.223)`, 9.27:1 on dark card) are reserved for charts and positive financial movement: signed variations and flows that would turn Alert Red when negative (net cashflow, upcoming net, P&L, gains/losses, period changes) and incoming transaction inflows, paired with Alert Red (`text-destructive`, 4.76:1 light / 6.19:1 dark) for negative variations and neutral Ledger Ink for zero — always through the shared `signedAmountClass` helper or `<CurrencyDisplay colorBySign />`. Never tint unsigned amounts or static surfaces green.
 
@@ -112,14 +115,14 @@ Both families are licensed under the SIL Open Font License and bundled locally w
 ### Hierarchy
 - **Display** (DM Sans 700, page scale via clamp, 1.1, `tabular-nums`): reserved for the single most prominent figure on a screen — a net-worth headline, a dashboard total. Never more than one per view.
 - **Headline** (Libre Franklin 700, ~1.5–1.875rem, 1.2, `-0.015em`): page and section titles via `PageHeader` and `h1`–`h3`. Sets the frame for what the user is looking at.
-- **Card Title** (Libre Franklin 600–700, 0.875rem–1rem, `-0.01em`): the `cn-card-title` / `CardTitle` utility — small, bold, confident. Card headers do not shout; they label.
+- **Card Title** (Libre Franklin 600, 1rem, `-0.01em`): the `cn-card-title` / `CardTitle` utility — compact, semibold, confident. Card headers do not shout; they label.
 - **Body** (DM Sans 400, 0.875rem, 1.6 / `text-sm/relaxed`): the default reading size. Tables, descriptions, transaction rows. Line height relaxed enough for scanning.
 - **Label** (DM Sans 500, 0.875rem): button text, nav labels, form labels. Medium weight to read as an affordance without bulk.
 
 ### Named Rules
 **The Two-Family Rule.** Exactly two bundled typefaces: Libre Franklin for the logo and headings (`--font-heading`), DM Sans for everything else (`--font-sans`, `--font-mono`). Hierarchy is built from weight and size, never from a third typeface, and no font is ever fetched from a remote CDN.
 
-**The Small-Bold Rule.** Card titles stay compact and bold. Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.
+**The Small-Bold Rule.** Card titles stay compact at 1rem / 600 weight (`cn-card-title`). Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.
 
 ## 4. Elevation
 
@@ -151,7 +154,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Corner:** rounded-4xl (1.625rem) — the most generous radius in the system. Cards are the soft containers of the dashboard.
 - **Background:** Card Light surface; `ring-1 ring-foreground/10` defines the edge. No shadow at rest.
 - **Padding:** 1rem (px-4, py-4) default; `size="sm"` tightens to 0.75rem. Header and footer pin to the card's rounded corners via `rounded-t-4xl` / `rounded-b-4xl`.
-- **Title:** `cn-card-title` (0.875rem, 700) — small and confident per the Small-Bold Rule.
+- **Title:** `cn-card-title` (1rem, 600) — compact and confident per the Small-Bold Rule.
 
 ### Inputs
 - **Shape:** rounded-md (0.5rem), height 2.5rem (h-10), Hairline Border, background `bg-input/20` (a faint tint of the border color).
@@ -204,5 +207,5 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Don't** introduce a third typeface or load fonts from an external CDN. Libre Franklin for headings and logo, DM Sans for everything else — weights and sizes carry the rest of the hierarchy.
 - **Don't** use yellow or amber UI chrome (banners, badges, alerts, cards, buttons) or bare `variant="link"` buttons.
 - **Don't** ship OS-native `<select>` popups, native `<details>` triangles, unframed full-height `EmptyState` voids, or permanent validation hints when a form is already valid.
-- **Don't** enlarge card titles past 0.875rem. The grid of confident small labels is what makes the dashboard scannable.
+- **Don't** enlarge card titles past 1rem. The grid of confident small labels is what makes the dashboard scannable.
 - **Don't** put Quiet Slate on critical figures. It is for supporting prose only.

@@ -55,10 +55,11 @@ function contrast(x: Rgb, y: Rgb): number {
 describe.each([':root', '.dark'])('%s primary and sidebar tokens meet WCAG AA', (selector) => {
   const t = themeTokens(selector)
 
-  it('primary text reads on the canvas, a card and its own 10% tint', () => {
+  it('primary text reads on the canvas, a card and its own 10% and 15% tints', () => {
     expect(contrast(t.primary!, t.background!)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(t.primary!, t.card!)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(t.primary!, tint(t.primary!, t.card!, 0.1))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(t.primary!, tint(t.primary!, t.card!, 0.15))).toBeGreaterThanOrEqual(4.5)
   })
 
   it('primary-foreground reads on a primary fill', () => {
