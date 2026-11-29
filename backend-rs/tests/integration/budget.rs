@@ -848,6 +848,58 @@ async fn categorization_queue_leaves_hidden_accounts_out() {
 }
 
 #[tokio::test]
+async fn recategorize_recomputes_stale_masked_card_merchant_labels() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+
+    let mut bakery = NewTransaction::new(
+        checking.id,
+        day("2026-01-05"),
+        "  CB BOULANGERIE X   FACT 300926\n123456******7",
+        d("-6.50"),
+    );
+    bakery.merchant_label = Some("7".to_owned());
+    let bakery_id = transactions::insert(&c.app.state.db, &bakery, epoch())
+        .await
+        .unwrap()
+        .id;
+
+    let mut market = NewTransaction::new(
+        checking.id,
+        day("2026-01-06"),
+        "  CB CARREFOUR MARKET   FACT 300926\n123456******7",
+        d("-42.00"),
+    );
+    market.merchant_label = Some("7".to_owned());
+    let market_id = transactions::insert(&c.app.state.db, &market, epoch())
+        .await
+        .unwrap()
+        .id;
+
+    let r = c
+        .client
+        .post("/api/categorization-rules/recategorize")
+        .send()
+        .await;
+    assert_eq!(r.status, 200);
+
+    for (id, label, has_brand) in [
+        (bakery_id, "Boulangerie X Fact", false),
+        (market_id, "Carrefour Market Fact", true),
+    ] {
+        let (stored_label, brand): (Option<String>, Option<i64>) = picsou::db::query_as(
+            "SELECT merchant_label, merchant_brand_id FROM \"transaction\" WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&c.app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(stored_label.as_deref(), Some(label));
+        assert_eq!(brand.is_some(), has_brand, "{label}");
+    }
+}
+
+#[tokio::test]
 async fn recurring_series_lifecycle_calendar_and_activity() {
     let c = ctx().await;
     let r = c.client.post("/api/recurring").json(&json!({"label": " Gym ", "expectedAmount": -29.999, "cadence": "MONTHLY", "nextDueDate": "2026-01-20"})).send().await;

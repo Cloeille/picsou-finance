@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Warning, ArrowsClockwise } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { captureException } from '@/lib/telemetry'
-import picsouLogo from '@/assets/horizontal-white-picsou.svg'
+import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 
 interface Props {
   children: ReactNode
@@ -19,7 +19,7 @@ function CrashFallback() {
   return (
     <div className="min-h-screen bg-background flex items-center justify-center">
       <div className="flex flex-col items-center gap-6 text-center max-w-sm mx-4">
-        <img src={picsouLogo} alt="Picsou" className="h-8 w-auto opacity-90 brightness-0 dark:invert" />
+        <PicsouWordmark className="h-8 opacity-90" />
         <Warning className="size-10 text-destructive" />
         <h1 className="text-lg font-semibold">{t('error.crashTitle')}</h1>
         <p className="text-sm text-muted-foreground">{t('error.crashDesc')}</p>

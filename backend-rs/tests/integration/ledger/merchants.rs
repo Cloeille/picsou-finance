@@ -15,6 +15,90 @@ fn strips_payment_processor_wrapper_keeping_the_real_merchant() {
 }
 
 #[test]
+fn ignores_masked_card_number_when_stripping_processor_prefix() {
+    assert_eq!(
+        normalize(
+            None,
+            Some(
+                "CB BOULANGERIE X   FACT 300926                                                  123456******7"
+            )
+        ),
+        "Boulangerie X Fact"
+    );
+    assert_eq!(
+        normalize(
+            None,
+            Some("  CB BOULANGERIE X   FACT 300926\n123456******7")
+        ),
+        "Boulangerie X Fact"
+    );
+    assert_eq!(
+        normalize(Some("CB BOULANGERIE X 123456******7"), None),
+        "Boulangerie X"
+    );
+    assert_eq!(
+        normalize(
+            None,
+            Some(
+                "CB SumUp *NB SRL   FACT 111026                                                  123456******7"
+            )
+        ),
+        "Nb Srl Fact"
+    );
+    assert_eq!(
+        normalize(
+            None,
+            Some("  CB SumUp *NB SRL   FACT 111026\n123456******7")
+        ),
+        "Nb Srl Fact"
+    );
+    assert_eq!(
+        normalize(Some("CB SumUp *NB SRL 123456******7"), None),
+        "Nb Srl"
+    );
+    assert_eq!(
+        normalize(None, Some("CB BOULANGERIE X 456******9")),
+        "Boulangerie X"
+    );
+    assert_eq!(
+        normalize(Some("CB BOULANGERIE X 1234********5678"), None),
+        "Boulangerie X"
+    );
+    assert_eq!(
+        normalize(Some("123456******7 PAYPAL *SPOTIFY 4357"), None),
+        "Spotify"
+    );
+    assert_eq!(
+        normalize(Some("PAYPAL *SPOTIFY 123456******7"), None),
+        "Spotify"
+    );
+    assert_eq!(
+        normalize(Some("CB BOULANGERIE X 123456****** PARIS"), None),
+        "Boulangerie X Paris"
+    );
+    assert_eq!(
+        normalize(Some("CB BOULANGERIE X 1234 56** **** 7890"), None),
+        "Boulangerie X"
+    );
+    assert_eq!(
+        normalize(Some("CB SUMUP *3M FRANCE 123456******7"), None),
+        "3m France"
+    );
+    assert_eq!(
+        normalize(Some("CB BOULANGERIE 123456****** 01/02"), None),
+        "Boulangerie"
+    );
+    assert_eq!(normalize(Some("123456******7"), None), "123456******7");
+
+    // Guards against regressions on other asterisk shapes.
+    assert_eq!(
+        normalize(Some("FACTURE CARTE DU 31/05/26 ****1234"), None),
+        "Facture Carte Du 31/05/26 ****1234"
+    );
+    assert_eq!(normalize(Some("Top-up by *6960"), None), "Top-up By *6960");
+}
+
+#[test]
 fn strips_glued_lemonway_prefix_from_first_word_only() {
     let normalized = normalize(Some("CARTE 07/11/26 LMWSNCF CONNECT CB"), None);
     assert_eq!(normalized, "Sncf Connect Cb");
@@ -245,6 +329,14 @@ async fn loads_the_seeded_knowledge_base() {
     assert_eq!(
         resolve("CARTE 07/11/26 LMWSNCF CONNECT CB"),
         Some(("sncf".into(), "transport".into()))
+    );
+    assert_eq!(
+        resolve("CB CARREFOUR MARKET   FACT 300926\n123456******7"),
+        Some(("carrefour".into(), "courses".into()))
+    );
+    assert_eq!(
+        resolve("CB PAYPAL *SPOTIFY   FACT 111026\n123456******7"),
+        Some(("spotify".into(), "abonnements".into()))
     );
     assert_eq!(resolve("BOULANGERIE DUPONT"), None);
 }

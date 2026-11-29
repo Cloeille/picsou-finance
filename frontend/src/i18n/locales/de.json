@@ -116,6 +116,7 @@
     "fixConnections": "Verbindungen reparieren",
     "invested": "Investiertes Kapital",
     "marketsClosed": "Die Märkte sind geschlossen — keine Intraday-Daten verfügbar",
+    "noHistoryForRange": "Kein Verlauf für diesen Zeitraum",
     "distribution": "Verteilung",
     "accountsLabel": "Konten",
     "ranges": {
@@ -287,6 +288,7 @@
     "snapshots": "Monatliche Stände",
     "addSnapshot": "Speichern",
     "monthlyHistory": "Saldo zum Monatsende",
+    "balanceHistory": "Saldoverlauf",
     "pnl": "Gewinn",
     "filters": {
       "ALL": "Alle",

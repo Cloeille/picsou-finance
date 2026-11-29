@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Chromium connectors start in the Linux AppImage (#867).** The bundled Python no longer
+  inherits the `PYTHONHOME` the AppImage launcher exports, so the Chromium download and the
+  Chromium sidecars (Corum, Amundi, Caisse d'Epargne, …) start instead of failing with
+  "No module named 'encodings'".
 ### Added
 
 - **Daily sync times on the admin page (#756).** The admin picks one to four times a day for the
@@ -14,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a restart. Balance snapshots still run once a day, right after the first sync. To stay
   within the PSD2 quota, the bank sync runs at most four times per local day, the startup sync
   included.
+- **Accounts page: balance history chart for checking and savings filters (#807).** On `/accounts`,
+  selecting the Checking or Savings filter now displays the summed balance history of the filtered
+  accounts over the selected period (`7D` to `ALL`, reusing `NetWorthChart`, `TimeRangeSelector`,
+  and the existing history snapshots) instead of hiding the chart, with full privacy-mode masking.
 - **Reference currency from the backend (#849, first step).** Totals, charts and Budget figures
   no longer hard-code EUR: they use the reference currency `GET /api/setup/status` reports. It is
   still EUR on every instance, so nothing changes on screen yet; choosing another one comes with
@@ -52,6 +62,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Emerald visual identity, two-family typography, coin wordmark, and aligned sidebar navigation.**
+  Replaced the previous blue palette across all interactive chrome (buttons, active tabs, focus
+  rings, sidebar primary tokens, and hardcoded blue chrome utilities) with Emerald (`#0B6B4F` with
+  white ink in light mode; `#49C89B` with `#062A1F` Forest ink in dark mode), preserving pure
+  neutral surfaces and WCAG AA/AAA contrast. Adopted two locally bundled variable fonts (SIL OFL,
+  zero external CDN requests): **Libre Franklin** for the wordmark and all headings (`h1`–`h3`,
+  `PageHeader`, card/dialog/sheet/section titles) and **DM Sans** for body copy, tabular amounts,
+  controls, tables, and charts. Replaced the text brand mark and legacy white logos with the
+  vector coin wordmark (`picsou-wordmark.svg`, redrawn in Libre Franklin) following light and dark
+  themes, and aligned the top of the first desktop sidebar tab flush with the first card below
+  `PageHeader` using shared CSS layout tokens.
 - **Single essential-expense suggestion in the allocation targets dialog.** The "My allocation
   targets" modal now shows one suggestion instead of two: the estimate derived from observed
   months (rounded to the euro) is used first for both suggestions and empty-field prefilling, with
@@ -74,6 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that both the native Rust sidecar and the Python `natixis-auth` sidecar send as a JSON integer on
   the follow-up `/auth/v1/authenticationModes/search` call, unblocking password + SMS/e-mail/voice
   authentication instead of failing with `MFA_TYPE_UNSUPPORTED`.
+- **Card lines with a masked card number no longer get a single-digit merchant label (#827).**
+  Masked card numbers (such as `123456******7` on Caisse d'Epargne statements) are now stripped
+  before unwrapping payment-processor prefixes (`PAYPAL *…`, `SUMUP *…`), so the card mask's last
+  `*` is no longer taken for a processor separator. Running "Re-categorize" recomputes the merchant
+  label and brand match for existing uncategorized lines without a migration.
 - **Caisse d'Epargne / Banque Populaire: a current account without a `contractPfmId` no longer fails the whole sync (#859).**
   A family-1 current account carrying an explicit `identification.contractPfmId: null` is now listed in
   `unsupported` (keyed by `contract:<contractId.id>`, with its cards skipped) so every other account

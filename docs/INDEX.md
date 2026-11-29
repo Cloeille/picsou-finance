@@ -129,7 +129,7 @@
 | Bank sync | 2026-11-25 | [bank-sync.md](./features/bank-sync.md) |
 | SimpleFIN sync | 2026-10-04 | [simplefin-sync.md](./features/simplefin-sync.md) |
 | Wise jars | 2026-11-03 | [wise-jars.md](./features/wise-jars.md) |
-| Budget & Cashflow | 2026-11-05 | [budget.md](./features/budget.md) |
+| Budget & Cashflow | 2026-11-29 | [budget.md](./features/budget.md) |
 | Budget categorization rules (word-picker authoring UX) | 2026-06-28 | [budget-rules.md](./features/budget-rules.md) |
 | Optional AI transaction categorization | 2026-06-26 | [ai-categorization.md](./features/ai-categorization.md) |
 | Dashboard — Liabilities separated from performance | 2026-11-26 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
@@ -169,7 +169,7 @@
 | BoursoBank sync | 2026-09-28 | [bourso-bank.md](./features/bourso-bank.md) |
 | Caisse d'Epargne sync (browser-assisted login, on-demand sync) | 2026-11-28 | [caisse-epargne.md](./features/caisse-epargne.md) |
 | Banque Populaire sync (shared BPCE code, region + keypad + Sécur'Pass login, on demand) | 2026-11-28 | [banque-populaire.md](./features/banque-populaire.md) |
-| Accounts overview (PnL chart + summary card + filters + card anatomy + sortable positions) | 2026-11-26 | [accounts-overview.md](./features/accounts-overview.md) |
+| Accounts overview (PnL & cash balance charts + summary card + filters + card anatomy + sortable positions) | 2026-11-29 | [accounts-overview.md](./features/accounts-overview.md) |
 | Savings livrets (classification + projected interest) | 2026-06-28 | [savings-livrets.md](./features/savings-livrets.md) |
 | Logos on account cards (catalog-resolved, bundled, wallet picker, property kind) | 2026-11-05 | [bank-logos.md](./features/bank-logos.md) |
 | Logos beside holding tickers (crypto: batched CoinGecko lookup; shares/ETFs: Yahoo quote page, stored in PostgreSQL) | 2026-11-05 | [holding-logos.md](./features/holding-logos.md) |

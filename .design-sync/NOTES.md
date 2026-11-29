@@ -25,9 +25,9 @@ Repo-specific gotchas for future syncs. Field-level config lives in `config.json
   or the converter fails a `[CSS_*]` tag.
 
 ## Fonts
-- Brand font Geist ships via `cfg.extraFonts: ["node_modules/@fontsource-variable/geist/index.css"]`
-  (relative @font-face urls, family "Geist Variable"). Working.
-- The compiled CSS's own Geist @font-face uses `/assets/*.woff2` (absolute, unresolvable) —
+- Brand fonts DM Sans and Libre Franklin ship via `cfg.extraFonts: ["node_modules/@fontsource-variable/dm-sans/index.css", "node_modules/@fontsource-variable/libre-franklin/index.css"]`
+  (relative @font-face urls, families "DM Sans Variable" and "Libre Franklin Variable"). Working.
+- The compiled CSS's own @font-face rules use `/assets/*.woff2` (absolute, unresolvable) —
   dropped as dead blocks. Expected.
 - **Accepted font fallbacks (non-blocking):** `[FONT_MISSING] Segoe Script, Snell Roundhand`
   and `[FONT_DANGLING] Homemade Apple` come from `.font-homemade` (`src/pages/setup/setup.css`),

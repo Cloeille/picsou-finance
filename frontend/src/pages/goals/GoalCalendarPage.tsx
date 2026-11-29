@@ -70,12 +70,13 @@ function groupByYear(months: GoalMonthEntry[]): { year: number; entries: GoalMon
 // ---------------------------------------------------------------------------
 
 const COLORS = {
-  success: 'oklch(from var(--primary) calc(l + 0.2) c h)',
+  success: 'var(--chart-4)',
+  successText: 'var(--primary)',
   warning: 'var(--muted-foreground)',
   destructive: 'oklch(from var(--destructive) calc(l + 0.15) c h)',
   muted: 'var(--muted)',
   mutedFg: 'var(--muted-foreground)',
-  overshoot: 'var(--chart-2)',
+  overshoot: 'var(--foreground)',
 } as const
 
 function ProgressRing({ pct, color, size = 80, stroke = 9 }: {
@@ -115,7 +116,7 @@ function getProgressColor(entry: GoalMonthEntry, isPast: boolean): { color: stri
   const obj = entry.objective ?? 0
   const ratio = obj > 0 ? entry.effective / obj : 1
   const label = formatPercent(ratio * 100, { fractionDigits: 0 })
-  if (ratio >= 1) return { color: COLORS.success, pct: ratio, label, textColor: COLORS.success }
+  if (ratio >= 1) return { color: COLORS.success, pct: ratio, label, textColor: COLORS.successText }
   if (ratio >= 0.6) return { color: COLORS.warning, pct: ratio, label, textColor: COLORS.warning }
   return { color: COLORS.destructive, pct: ratio, label, textColor: COLORS.destructive }
 }
@@ -201,7 +202,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                         <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-violet-600 border-2 border-background" />
                       )}
                       {hasManual && (
-                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-blue-500 border-2 border-background" />
+                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-primary border-2 border-background" />
                       )}
                       <ProgressRing pct={pct} color={color} />
                       <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none gap-1">
@@ -238,7 +239,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
             {t('goals.legendProgress')}
           </span>
           <span className="flex items-center gap-2">
-            <ProgressRing pct={1.3} color={COLORS.mutedFg} size={16} stroke={3} />
+            <ProgressRing pct={1.3} color={COLORS.success} size={16} stroke={3} />
             {t('goals.legendOvershoot')}
           </span>
         </div>

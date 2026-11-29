@@ -22,7 +22,7 @@ export function RouteFallback() {
   if (!useRevealAfterDelay()) return null
   return (
     <div role="status" aria-label={t('common.loading')}>
-      <div className="mb-6">
+      <div className="mb-[var(--page-header-gap)] md:min-h-[var(--page-header-height)]">
         <Skeleton className="mb-1 h-5 w-32" />
         <Skeleton className="h-[34px] w-56" />
       </div>

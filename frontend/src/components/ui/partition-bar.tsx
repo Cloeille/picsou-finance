@@ -45,7 +45,7 @@ const segmentVariants = cva(
     variants: {
       variant: {
         default: "bg-primary/15 text-foreground",
-        secondary: "bg-sky-500/15 text-foreground",
+        secondary: "bg-foreground/10 text-foreground",
         destructive: "bg-destructive/15 text-destructive",
         outline: "border border-border bg-input/20 text-foreground",
         muted: "bg-muted text-muted-foreground",
