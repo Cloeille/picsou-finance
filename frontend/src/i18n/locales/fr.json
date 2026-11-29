@@ -2054,6 +2054,8 @@
       "title": "Natixis Interépargne",
       "login": "E-mail",
       "password": "Mot de passe",
+      "companyNumber": "Numéro d'entreprise (facultatif)",
+      "companyNumberHint": "À renseigner uniquement si votre adresse e-mail est rattachée à plusieurs entreprises chez Natixis Interépargne.",
       "otpCode": "Code de vérification",
       "otpPrompt": "Saisissez le code que Natixis Interépargne vous a envoyé par SMS, e-mail ou appel vocal.",
       "connect": "Se connecter",
@@ -2070,7 +2072,7 @@
       "scope": "Synchronise vos plans d'épargne salariale Natixis Interépargne (PEE, PERCO, PER…) et les fonds qu'ils contiennent : parts, valeur de la part et plus-value. Après cette première connexion, les synchronisations se font seules jusqu'à ce que Natixis mette fin à la session ; il faudra alors vous reconnecter.",
       "errors": {
         "tooManyAttempts": "Natixis Interépargne a bloqué les nouvelles tentatives. Réessayez plus tard.",
-        "invalidCredentials": "Natixis Interépargne a refusé l'e-mail ou le mot de passe.",
+        "invalidCredentials": "Natixis Interépargne a refusé l'e-mail, le mot de passe ou le numéro d'entreprise. Si votre adresse e-mail est rattachée à plusieurs entreprises, renseignez votre numéro d'entreprise.",
         "mfaTypeUnsupported": "Ce compte ne propose que la connexion par clé d'accès ou un second facteur que Picsou ne sait pas gérer. Picsou a besoin de la connexion par mot de passe et des codes par SMS, e-mail ou appel vocal : activez ces options dans les paramètres de sécurité de Natixis Interépargne.",
         "authAttemptExpired": "La tentative d'authentification a expiré. Recommencez.",
         "sessionExpired": "La session Natixis Interépargne a expiré. Reconnectez-vous pour reprendre la synchronisation.",

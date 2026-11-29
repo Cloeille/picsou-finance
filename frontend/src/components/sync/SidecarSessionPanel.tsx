@@ -61,6 +61,21 @@ export interface SidecarExtraField {
 }
 
 /**
+ * A single optional or required text/numeric input appended to the login form
+ * and merged into the initiate payload under `id` when non-empty (e.g.
+ * Natixis Interépargne's optional company number for multi-company e-mails).
+ */
+export interface SidecarExtraInput {
+  id: string
+  label: string
+  hint?: string
+  inputMode?: "text" | "numeric"
+  maxLength?: number
+  digitsOnly?: boolean
+  required?: boolean
+}
+
+/**
  * Backend error code -> `<prefix>.errors.<suffix>` translation suffix. The union
  * of every sidecar provider's error enum: a panel only ever sees the codes its
  * own backend enum can produce, so a suffix it has no translation for is
@@ -135,6 +150,8 @@ export interface SidecarSessionPanelProps {
   otpRetryable?: boolean
   /** An extra login-form choice merged into the initiate payload (e.g. AMEX's SMS/e-mail pick). */
   extraField?: SidecarExtraField
+  /** An extra login-form input merged into the initiate payload when non-empty (e.g. Natixis company number). */
+  extraInput?: SidecarExtraInput
   /**
    * Offers the opt-in "remember my credentials" checkbox (CORUM), sent as `remember` with the
    * login, and says in the status card when the status reports `credentialsRemembered`.
@@ -180,6 +197,7 @@ export function SidecarSessionPanel({
   appPush = false,
   otpRetryable = false,
   extraField,
+  extraInput,
   rememberCredentials = false,
   autoReconnect = false,
   onAutoReconnectStarted,
@@ -194,6 +212,7 @@ export function SidecarSessionPanel({
   const [password, setPassword] = useState("")
   const [code, setCode] = useState("")
   const [extraValue, setExtraValue] = useState(extraField?.defaultValue ?? "")
+  const [extraInputValue, setExtraInputValue] = useState("")
   const [remember, setRemember] = useState(false)
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
@@ -249,6 +268,7 @@ export function SidecarSessionPanel({
           resetAuth()
           setLogin("")
           setPassword("")
+          setExtraInputValue("")
           if (result.syncStatus === "SUCCESS") {
             notifyConnectedOnSuccess.current = false
             onConnected?.()
@@ -297,6 +317,7 @@ export function SidecarSessionPanel({
     }
     notifyConnectedOnSuccess.current = true
     setLogin("")
+    setExtraInputValue("")
     setAuthState("IDLE")
     void status.refetch()
   }
@@ -461,6 +482,7 @@ export function SidecarSessionPanel({
         setProcessId(null)
         setLogin("")
         setPassword("")
+        setExtraInputValue("")
         if (data.syncStatus === "SUCCESS") onConnected?.()
         else notifyConnectedOnSuccess.current = true
       })
@@ -666,6 +688,9 @@ export function SidecarSessionPanel({
                 login,
                 password,
                 ...(extraField ? { [extraField.id]: extraValue } : {}),
+                ...(extraInput && extraInputValue.trim()
+                  ? { [extraInput.id]: extraInputValue.trim() }
+                  : {}),
                 ...(rememberCredentials ? { remember } : {}),
               },
               { onSuccess: handleInitResult, onError: handleInitError }
@@ -718,6 +743,28 @@ export function SidecarSessionPanel({
                       </option>
                     ))}
                   </NativeSelect>
+                </div>
+              )}
+              {extraInput && (
+                <div className="space-y-2">
+                  <Label htmlFor={`${fieldIdPrefix}-${extraInput.id}`}>
+                    {extraInput.label}
+                  </Label>
+                  <Input
+                    id={`${fieldIdPrefix}-${extraInput.id}`}
+                    inputMode={extraInput.inputMode}
+                    autoComplete="off"
+                    maxLength={extraInput.maxLength}
+                    value={extraInputValue}
+                    onChange={(event) => {
+                      const raw = event.target.value
+                      setExtraInputValue(extraInput.digitsOnly ? raw.replace(/\D/g, "") : raw)
+                    }}
+                    required={extraInput.required}
+                  />
+                  {extraInput.hint && (
+                    <p className="text-sm text-muted-foreground">{extraInput.hint}</p>
+                  )}
                 </div>
               )}
               {rememberCredentials && (

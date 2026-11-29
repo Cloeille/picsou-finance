@@ -38,9 +38,10 @@ ends the session.
 ### Flow
 
 ```
-UI ── email + password ──▶ /api/natixis/auth/initiate ──▶ sidecar /initiate
-        authorize (PKCE) → SAML SSO page (CSRF meta) → login modes → password
-        → "strong authentication required" → code sent (SMS > e-mail > voice)
+UI ── email + password (+ optional companyNumber) ──▶ /api/natixis/auth/initiate ──▶ sidecar /initiate
+        authorize (PKCE) → SAML SSO page (CSRF meta) → login modes
+        (→ if PASSWORD_COMPANY_NUMBER: second login-modes search with integer companyNumber)
+        → password → "strong authentication required" → code sent (SMS > e-mail > voice)
 UI ◀── processId, mfaType
 UI ── code ──▶ /api/natixis/auth/complete ──▶ sidecar /complete
         code check → second factor → profile check (a passkey registration it asks
@@ -179,6 +180,15 @@ spending. The rows stay visible on the account page and in exports.
   their own.
 - **At most 5 wrong codes per login attempt**: the fifth drops the attempt
   (`AUTH_ATTEMPT_EXPIRED`), well before Natixis would lock the account.
+- **Multi-company e-mail (`PASSWORD_COMPANY_NUMBER`, #637):** when an e-mail address is linked
+  to more than one employer at Natixis Interépargne, `POST /auth/v1/authenticationModes/search`
+  answers `{"items": [{"mode": "PASSWORD_COMPANY_NUMBER"}]}` instead of `"PASSWORD"`. Both
+  sidecars then repeat the same endpoint with `{"emailOrServerCode": email, "companyNumber": <int>}`
+  (strict JSON integer, never logged) to reach `"PASSWORD"` and continue the normal password +
+  SMS/e-mail/voice code flow. If no `companyNumber` was supplied (or Natixis rejects it), the
+  sidecars answer `401 INVALID_CREDENTIALS` instead of `MFA_TYPE_UNSUPPORTED`. When `companyNumber`
+  is absent, the backend omits it from the sidecar payload so older external sidecar containers keep
+  working unchanged.
 - **Accounts without a password login** (passkey only), or without an SMS, e-mail or
   voice channel, get `MFA_TYPE_UNSUPPORTED`.
 - **Natixis can ask a new device to register a passkey** after the password and the code:

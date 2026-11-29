@@ -82,6 +82,8 @@ class FakeNatixis:
         self.returned_refresh_token = REFRESH_TOKEN
         self.oauth_state = None
         self.idp_override = None
+        self.expected_company_number = None
+        self.mode_searches = []
         self.requests = []
 
     def transport(self) -> httpx.MockTransport:
@@ -133,6 +135,15 @@ class FakeNatixis:
         if request.headers.get("x-csrf-token") != CSRF:
             return httpx.Response(403, json={"errors": [{"code": "csrf"}]})
         if path == "/auth/v1/authenticationModes/search":
+            body = json.loads(request.content)
+            self.mode_searches.append(body)
+            if self.expected_company_number is not None:
+                company = body.get("companyNumber")
+                if company is None:
+                    return httpx.Response(200, json={"items": [{"mode": "PASSWORD_COMPANY_NUMBER"}]})
+                if type(company) is int and company == self.expected_company_number:
+                    return httpx.Response(200, json={"items": [{"mode": "PASSWORD"}]})
+                return httpx.Response(200, json={"items": [{"mode": "PASSWORD_COMPANY_NUMBER"}]})
             return httpx.Response(200, json=self.login_modes)
         if path == "/auth/v1/authenticate":
             return httpx.Response(self.password_status, json={"link": {"href": "/x", "rel": "MFA"}})
@@ -706,6 +717,44 @@ class LogHygieneTest(SidecarTestCase):
         for empty in (httpx.Response(403, text="not json"), httpx.Response(403, json=[]),
                       httpx.Response(403, json={"errors": "bad"}), httpx.Response(403, json={"errors": [{"code": "bad-code"}]})):
             self.assertEqual(self.main._status_message("profile check", empty), "profile check answered 403")
+
+    def test_multi_company_login_with_company_number(self):
+        self.fake.expected_company_number = 420001
+        # Missing companyNumber -> 401 INVALID_CREDENTIALS (not MFA_TYPE_UNSUPPORTED)
+        missing = self.post("/initiate", {"email": EMAIL, "password": PASSWORD})
+        self.assertEqual(missing.status_code, 401)
+        self.assertEqual(missing.json(), {"detail": "INVALID_CREDENTIALS"})
+
+        # Wrong companyNumber -> 401 INVALID_CREDENTIALS, never logged
+        wrong, logged = self._capture_logs(
+            lambda: self.post("/initiate", {"email": EMAIL, "password": PASSWORD, "companyNumber": 987654321})
+        )
+        self.assertEqual(wrong.status_code, 401)
+        self.assertEqual(wrong.json(), {"detail": "INVALID_CREDENTIALS"})
+        self.assertNotIn("987654321", logged)
+
+        # Valid integer companyNumber -> retries search with integer and proceeds to SMS code
+        self.fake.mode_searches.clear()
+        ok = self.post("/initiate", {"email": EMAIL, "password": PASSWORD, "companyNumber": 420001})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(ok.json()["mfaType"], "SMS")
+        self.assertEqual(
+            self.fake.mode_searches,
+            [
+                {"emailOrServerCode": EMAIL},
+                {"emailOrServerCode": EMAIL, "companyNumber": 420001},
+            ],
+        )
+        # Complete flow still finishes cleanly
+        completed = self.post("/complete", {"processId": ok.json()["processId"], "code": CODE})
+        self.assertEqual(completed.status_code, 200, completed.text)
+
+    def test_invalid_company_number_values_are_rejected(self):
+        for bad in ("420001", 0, -5, True, 12.5, 10**15):
+            with self.subTest(bad=bad):
+                res = self.post("/initiate", {"email": EMAIL, "password": PASSWORD, "companyNumber": bad})
+                self.assertEqual(res.status_code, 400)
+                self.assertEqual(res.json(), {"detail": "INVALID_DATA"})
 
 
 if __name__ == "__main__":
