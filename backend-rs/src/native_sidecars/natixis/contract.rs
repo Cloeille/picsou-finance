@@ -179,8 +179,8 @@ impl InitiateRequest {
         let company_number = match map.get("companyNumber") {
             None | Some(Value::Null) => None,
             Some(val) => {
-                let Some(num) = val.as_u64().filter(|n| (1..=MAX_COMPANY_NUMBER).contains(n))
-                else {
+                let valid = val.as_u64().filter(|n| (1..=MAX_COMPANY_NUMBER).contains(n));
+                let Some(num) = valid else {
                     return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
                 };
                 Some(num)

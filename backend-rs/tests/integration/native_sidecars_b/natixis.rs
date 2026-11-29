@@ -1056,22 +1056,13 @@ impl Respond for FakeResponder {
                 let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
                 st.recorded_mode_searches.push(body.clone());
                 if let Some(expected) = st.expected_company_number {
-                    match body.get("companyNumber") {
-                        None => {
-                            return ResponseTemplate::new(200).set_body_json(
-                                json!({ "items": [{ "mode": "PASSWORD_COMPANY_NUMBER" }] }),
-                            );
-                        }
-                        Some(val) if val.as_u64() == Some(expected) => {
-                            return ResponseTemplate::new(200)
-                                .set_body_json(json!({ "items": [{ "mode": "PASSWORD" }] }));
-                        }
-                        Some(_) => {
-                            return ResponseTemplate::new(200).set_body_json(
-                                json!({ "items": [{ "mode": "PASSWORD_COMPANY_NUMBER" }] }),
-                            );
-                        }
-                    }
+                    let company_mode = json!({ "items": [{ "mode": "PASSWORD_COMPANY_NUMBER" }] });
+                    let password_mode = json!({ "items": [{ "mode": "PASSWORD" }] });
+                    let payload = match body.get("companyNumber") {
+                        Some(val) if val.as_u64() == Some(expected) => password_mode,
+                        _ => company_mode,
+                    };
+                    return ResponseTemplate::new(200).set_body_json(payload);
                 }
                 return ResponseTemplate::new(200).set_body_json(st.login_modes.clone());
             }

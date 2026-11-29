@@ -538,14 +538,9 @@ impl NativeNatixis {
 
         let result = Self::run_with_deadline("login", self.inner.config.route_deadline, async {
             let mut state = self.open_login(&client).await?;
-            self.password_login(
-                &client,
-                &state,
-                &req.email,
-                &req.password,
-                req.company_number,
-            )
-            .await?;
+            let company = req.company_number;
+            self.password_login(&client, &state, &req.email, &req.password, company)
+                .await?;
             let mode = self.send_code(&client, &mut state).await?;
             Ok((state, mode))
         })
@@ -845,9 +840,8 @@ impl NativeNatixis {
         company_number: Option<u64>,
     ) -> Result<(), NatixisError> {
         let headers = self.idp_headers(&state.csrf, &state.device_id)?;
-        let mut modes = self
-            .search_login_modes(client, &headers, &json!({ "emailOrServerCode": email }))
-            .await?;
+        let email_body = json!({ "emailOrServerCode": email });
+        let mut modes = self.search_login_modes(client, &headers, &email_body).await?;
         if !modes.contains("PASSWORD") && modes.contains("PASSWORD_COMPANY_NUMBER") {
             let Some(company_number) = company_number else {
                 return Err(NatixisError::new(
@@ -856,16 +850,11 @@ impl NativeNatixis {
                     "This e-mail is linked to several companies and requires a company number",
                 ));
             };
-            modes = self
-                .search_login_modes(
-                    client,
-                    &headers,
-                    &json!({
-                        "emailOrServerCode": email,
-                        "companyNumber": company_number,
-                    }),
-                )
-                .await?;
+            let company_body = json!({
+                "emailOrServerCode": email,
+                "companyNumber": company_number,
+            });
+            modes = self.search_login_modes(client, &headers, &company_body).await?;
             if !modes.contains("PASSWORD") && modes.contains("PASSWORD_COMPANY_NUMBER") {
                 return Err(NatixisError::new(
                     StatusCode::UNAUTHORIZED,
