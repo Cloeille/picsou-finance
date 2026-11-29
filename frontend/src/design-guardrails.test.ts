@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import indexCss from './index.css?raw'
 import viteConfig from '../vite.config.ts?raw'
+import frontendIndexHtml from '../index.html?raw'
+import frontendPackageJson from '../package.json?raw'
 import desktopSplashHtml from '../../desktop/ui/index.html?raw'
 import fr from './i18n/locales/fr.json'
 import { WHATS_NEW_RELEASES } from './lib/whats-new'
@@ -40,21 +42,82 @@ function sourceOf(relPath: string): string {
  * z-index stacking, color restraint, or French copy standards.
  */
 describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () => {
-  it('keeps Plus Jakarta Sans as the single app font in index.css', () => {
-    expect(indexCss, 'Picsou uses Plus Jakarta Sans exclusively (see DESIGN.md §3)').toContain(
-      '@fontsource-variable/plus-jakarta-sans',
+  it('bundles exactly Libre Franklin for headings and DM Sans for everything else with no remote fonts', () => {
+    const fontsourceImports = [...indexCss.matchAll(/@import\s+["'](@fontsource[^"']+)["']/g)]
+      .map((m) => m[1])
+      .sort()
+    expect(
+      fontsourceImports,
+      'Picsou bundles exactly two font families: DM Sans and Libre Franklin (see DESIGN.md §3)',
+    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+
+    const pkg = JSON.parse(frontendPackageJson) as {
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }
+    const fontsourceDeps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
+      .filter((name) => name.startsWith('@fontsource'))
+      .sort()
+    expect(
+      fontsourceDeps,
+      'frontend/package.json must list only @fontsource-variable/dm-sans and @fontsource-variable/libre-franklin',
+    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+
+    expect(indexCss, '--font-sans must stay set to DM Sans Variable').toMatch(
+      /--font-sans:\s*'DM Sans Variable',\s*sans-serif;/,
     )
-    expect(indexCss, '--font-sans must stay set to Plus Jakarta Sans Variable').toContain(
-      "'Plus Jakarta Sans Variable', sans-serif",
+    expect(indexCss, '--font-heading must stay set to Libre Franklin Variable').toMatch(
+      /--font-heading:\s*'Libre Franklin Variable',\s*sans-serif;/,
     )
-    expect(indexCss, 'Do not re-introduce Geist as the app font').not.toContain('Geist Variable')
+    expect(indexCss, '--font-mono must alias --font-sans (never a third family)').toMatch(
+      /--font-mono:\s*var\(--font-sans\);/,
+    )
+
+    expect(indexCss, 'h1..h6 must use var(--font-heading)').toMatch(
+      /h1,\s*h2,\s*h3,\s*h4,\s*h5,\s*h6\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(indexCss, 'cn-card-title must use var(--font-heading)').toMatch(
+      /@utility cn-card-title\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(indexCss, 'cn-font-heading must use var(--font-heading)').toMatch(
+      /@utility cn-font-heading\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(sourceOf('components/ui/card.tsx'), 'CardTitle must carry cn-card-title and cn-font-heading').toContain(
+      'cn-card-title cn-font-heading',
+    )
+    expect(sourceOf('components/ui/dialog.tsx'), 'DialogTitle must carry font-heading').toContain('font-heading')
+    expect(sourceOf('components/ui/sheet.tsx'), 'SheetTitle must carry font-heading').toContain('font-heading')
+
+    expect(indexCss, 'Do not declare ad-hoc @font-face rules in index.css').not.toContain('@font-face')
+    const rawFontFamilies = [...indexCss.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1].trim())
+    for (const family of rawFontFamilies) {
+      expect(
+        ['var(--font-sans)', 'var(--font-heading)'].includes(family),
+        `Unexpected font-family "${family}" in index.css (only var(--font-sans) and var(--font-heading) are allowed)`,
+      ).toBe(true)
+    }
+
+    const remoteFontRx =
+      /fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|rsms\.me|@import\s+(?:url\()?["']?https?:\/\//i
+    expect(indexCss, 'Never load remote fonts in index.css').not.toMatch(remoteFontRx)
+    expect(frontendIndexHtml, 'Never load remote fonts in frontend/index.html').not.toMatch(remoteFontRx)
+    expect(desktopSplashHtml, 'Never load remote fonts in desktop/ui/index.html').not.toMatch(remoteFontRx)
+    for (const [file, content] of sourceEntries) {
+      expect(content, `Never load remote fonts in ${file}`).not.toMatch(remoteFontRx)
+      expect(content, `Do not hardcode inline fontFamily in ${file}`).not.toMatch(/\bfontFamily\s*:/)
+    }
+
+    expect(desktopSplashHtml, 'desktop/ui/index.html body must use DM Sans Variable').toContain('"DM Sans Variable"')
+    expect(desktopSplashHtml, 'desktop/ui/index.html h1 must use Libre Franklin Variable').toContain(
+      '"Libre Franklin Variable"',
+    )
   })
 
   it('lets buttons and fields inherit the word spacing of the page', () => {
-    // Plus Jakarta Sans has a narrow space, widened on html; browsers reset it on form controls.
+    // Browsers reset word-spacing on form controls; keep them aligned with the surrounding page.
     expect(
       indexCss.replace(/\s+/g, ' '),
-      'button labels and fields must keep the word spacing set on html',
+      'button labels and fields must inherit word spacing from the page',
     ).toContain('button, input, select, textarea { word-spacing: inherit; }')
   })
 

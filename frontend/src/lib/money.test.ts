@@ -63,8 +63,8 @@ describe('unmasked formatting', () => {
   })
 
   it('groups French digits with a space the bundled font can draw', () => {
-    // Geist has no U+202F glyph, so ICU's narrow no-break space fell back to a system sliver and
-    // "51 646,95 €" read as "51646,95 €" (#274).
+    // Fonts without a U+202F glyph fall back to a system sliver so "51 646,95 €" can read as
+    // "51646,95 €" (#274); swap to U+00A0.
     expect(visible.amount(51_646.95)).toBe('51\u00a0646,95\u00a0€')
     expect(visible.tick(60_000)).toBe('60\u00a0k\u00a0€')
   })
@@ -150,8 +150,8 @@ describe('tick', () => {
   })
 
   it('fits the widest label, German "-250.000 €", inside the axis gutter', () => {
-    // jsdom cannot measure text, so the label widths are the ones measured in Chromium with Geist
-    // Variable at 12px (#286 review): "-250.000 €" is 66px, "-1,25 Mio. €" is 65px. Recharts anchors
+    // jsdom cannot measure text, so the label widths are the ones measured in Chromium at 12px
+    // (#286 review): "-250.000 €" is ~66px, "-1,25 Mio. €" is ~65px. Recharts anchors
     // the label at width − tickMargin − tickSize, and keeps the 6px tick size even with
     // tickLine={false}: 76px put the minus sign at x = −4.
     const GERMAN_LABEL_PX = 66, GERMAN_MILLION_LABEL_PX = 65, TICK_MARGIN = 8, TICK_SIZE = 6

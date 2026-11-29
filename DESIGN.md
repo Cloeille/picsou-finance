@@ -29,19 +29,19 @@ colors:
   focus-ring: "oklch(0.471 0.094 166.5)"
 typography:
   display:
-    fontFamily: "'Plus Jakarta Sans Variable', sans-serif"
+    fontFamily: "'Libre Franklin Variable', sans-serif"
     fontWeight: 700
   body:
-    fontFamily: "'Plus Jakarta Sans Variable', sans-serif"
+    fontFamily: "'DM Sans Variable', sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.6
   label:
-    fontFamily: "'Plus Jakarta Sans Variable', sans-serif"
+    fontFamily: "'DM Sans Variable', sans-serif"
     fontSize: "0.875rem"
     fontWeight: 500
   card-title:
-    fontFamily: "'Plus Jakarta Sans Variable', sans-serif"
+    fontFamily: "'Libre Franklin Variable', sans-serif"
     fontSize: "0.875rem"
     fontWeight: 700
 rounded:
@@ -71,7 +71,7 @@ The system rejects the four traps named in PRODUCT.md. It is not generic fintech
 
 Density is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one deep emerald (`#0B6B4F`) carries the brand, pure white and neutral grays carry everything else, and a matching emerald chart ramp renders ordered series. Components are flat by default: depth is conveyed by tonal layering and a hairline ring, never by drop shadows. Motion is present where it carries feedback (a press, a sync, a value change) and silent everywhere else.
 
-**Key Characteristics:** restrained palette, flat surfaces with hairline rings, single-sans typographic hierarchy, calm motion, WCAG AA with AAA on every figure the user came to read.
+**Key Characteristics:** restrained palette, flat surfaces with hairline rings, two-family sans typographic hierarchy (Libre Franklin for logo and headings, DM Sans for everything else), calm motion, WCAG AA with AAA on every figure the user came to read.
 
 ## 2. Colors: The Vault Palette
 
@@ -102,23 +102,24 @@ One deep emerald, honest neutrals, and a reserved growth ramp for charts. The pa
 
 ## 3. Typography
 
-**Display Font:** Plus Jakarta Sans Variable (`'Plus Jakarta Sans Variable', sans-serif`)
-**Body Font:** Plus Jakarta Sans Variable (`'Plus Jakarta Sans Variable', sans-serif`)
-**Label/Mono Font:** Plus Jakarta Sans Variable — no second family is used for UI copy.
+**Heading & Logo Font:** Libre Franklin Variable (`'Libre Franklin Variable', sans-serif`, `--font-heading`, `@fontsource-variable/libre-franklin`)
+**Body, Figures & UI Font:** DM Sans Variable (`'DM Sans Variable', sans-serif`, `--font-sans` and `--font-mono`, `@fontsource-variable/dm-sans`)
 
-**Character:** A single geometric-humanist variable face carries the entire hierarchy. Plus Jakarta Sans keeps dense financial tables and labels crisp and approachable at `text-sm` (`0.875rem`), while its bold weights anchor page titles and figures cleanly. The system does not pair fonts; it pairs weights. The discipline of one family reinforces the "calm instrument" register — nothing competes for attention.
+Both families are licensed under the SIL Open Font License and bundled locally with the application — never loaded from Google Fonts or any external CDN.
+
+**Character:** Two complementary sans-serif variable faces split structural framing from reading and numbers. **Libre Franklin** anchors the brand wordmark and every title (`h1`–`h3`, `PageHeader`, `CardTitle` / `cn-card-title`, `DialogTitle`, `SheetTitle`, and section headings) with calm editorial authority and restrained negative tracking (`-0.015em` on headings, `-0.01em` on card titles). **DM Sans** carries everything else — prose, dense financial tables, buttons, inputs, chart axes, and tabular monetary amounts (`tabular-nums`) — staying crisp and effortless at `text-sm` (`0.875rem`). Hierarchy comes from weight and size across these two faces; a third family is never introduced.
 
 ### Hierarchy
-- **Display** (700, page scale via clamp, 1.1): reserved for the single most prominent figure on a screen — a net-worth headline, a dashboard total. Never more than one per view.
-- **Headline** (700, ~1.5–1.875rem, 1.2): page and section titles via `PageHeader`. Sets the frame for what the user is looking at.
-- **Card Title** (700, 0.875rem, tight): the `cn-card-title` utility — small, bold, confident. Card headers do not shout; they label.
-- **Body** (400, 0.875rem, 1.6 / `text-sm/relaxed`): the default reading size. Tables, descriptions, transaction rows. Line height relaxed enough for scanning.
-- **Label** (500, 0.875rem): button text, nav labels, form labels. Medium weight to read as an affordance without bulk.
+- **Display** (DM Sans 700, page scale via clamp, 1.1, `tabular-nums`): reserved for the single most prominent figure on a screen — a net-worth headline, a dashboard total. Never more than one per view.
+- **Headline** (Libre Franklin 700, ~1.5–1.875rem, 1.2, `-0.015em`): page and section titles via `PageHeader` and `h1`–`h3`. Sets the frame for what the user is looking at.
+- **Card Title** (Libre Franklin 600–700, 0.875rem–1rem, `-0.01em`): the `cn-card-title` / `CardTitle` utility — small, bold, confident. Card headers do not shout; they label.
+- **Body** (DM Sans 400, 0.875rem, 1.6 / `text-sm/relaxed`): the default reading size. Tables, descriptions, transaction rows. Line height relaxed enough for scanning.
+- **Label** (DM Sans 500, 0.875rem): button text, nav labels, form labels. Medium weight to read as an affordance without bulk.
 
 ### Named Rules
-**The One Family Rule.** No second typeface. Hierarchy is built from weight and size, never from a contrasting face. A serif or display face would break the instrument register; the calm comes from consistency.
+**The Two-Family Rule.** Exactly two bundled typefaces: Libre Franklin for the logo and headings (`--font-heading`), DM Sans for everything else (`--font-sans`, `--font-mono`). Hierarchy is built from weight and size, never from a third typeface, and no font is ever fetched from a remote CDN.
 
-**The Small-Bold Rule.** Card titles are 0.875rem and 700 weight — small *and* bold. Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.
+**The Small-Bold Rule.** Card titles stay compact and bold. Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.
 
 ## 4. Elevation
 
@@ -188,7 +189,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Do** use the Growth Green family *only* in charts and for positive financial movement.
 - **Do** keep cards flat at rest — a hairline ring (`ring-1 ring-foreground/10`) defines the edge, no shadow.
 - **Do** reserve shadows for elements that physically float (dialogs, sheets, popovers, tooltips), and keep them soft and diffuse.
-- **Do** use a single typeface (Plus Jakarta Sans Variable) and build hierarchy from weight and size alone.
+- **Do** use only the two bundled typefaces — Libre Franklin Variable for the logo and headings, DM Sans Variable for everything else — and build hierarchy from weight and size.
 - **Do** respect `prefers-reduced-motion` — it is enforced globally in the base stylesheet, and feature motion must work inside that net.
 - **Do** make charts distinguishable beyond hue: the Growth Green ramp steps lightness, never relying on hue alone.
 
@@ -200,7 +201,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Don't** use colored drop shadows or glows as decoration. A shadow that does not say "this floats" does not exist.
 - **Don't** use `border-left` or `border-right` greater than 1px as a colored stripe accent. Full borders or background tints only.
 - **Don't** apply `background-clip: text` with a gradient. Emphasis comes from weight or size, never from gradient text.
-- **Don't** pair Plus Jakarta Sans with another sans or display face to "add variety." One family, weights and sizes — that is the hierarchy.
+- **Don't** introduce a third typeface or load fonts from an external CDN. Libre Franklin for headings and logo, DM Sans for everything else — weights and sizes carry the rest of the hierarchy.
 - **Don't** use yellow or amber UI chrome (banners, badges, alerts, cards, buttons) or bare `variant="link"` buttons.
 - **Don't** ship OS-native `<select>` popups, native `<details>` triangles, unframed full-height `EmptyState` voids, or permanent validation hints when a form is already valid.
 - **Don't** enlarge card titles past 0.875rem. The grid of confident small labels is what makes the dashboard scannable.

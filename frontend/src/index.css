@@ -1,14 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/dm-sans";
+@import "@fontsource-variable/libre-franklin";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-sans);
+    --font-heading: 'Libre Franklin Variable', sans-serif;
     --font-mono: var(--font-sans);
-    --font-sans: 'Plus Jakarta Sans Variable', sans-serif;
+    --font-sans: 'DM Sans Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -166,12 +167,15 @@
 
 @utility cn-font-heading {
   font-family: var(--font-heading);
+  letter-spacing: -0.01em;
 }
 
 @utility cn-card-title {
+  font-family: var(--font-heading);
   font-size: var(--text-base);
   line-height: var(--text-base--line-height);
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 @layer base {
@@ -191,8 +195,7 @@
   button, input, select, textarea, code, pre {
     font-family: var(--font-sans);
   }
-  /* Browsers reset word-spacing on form controls, so the one set on html below never reached a
-     button label, a tab or a field, and their words sat half as far apart as the text around. */
+  /* Browsers reset word-spacing on form controls, so inherit from the page consistently. */
   button, input, select, textarea {
     word-spacing: inherit;
   }
@@ -203,11 +206,11 @@
   }
   html {
     @apply font-sans;
-    word-spacing: 0.14em;
   }
   h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.015em;
     color: inherit;
-    word-spacing: 0.1em;
   }
 }
 

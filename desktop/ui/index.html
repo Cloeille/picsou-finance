@@ -29,11 +29,14 @@
       html, body { height: 100%; margin: 0; }
       body {
         display: grid; place-items: center; background: var(--canvas); color: var(--ink);
-        font: 0.875rem/1.5 "Plus Jakarta Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+        font: 0.875rem/1.5 "DM Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
         -webkit-font-smoothing: antialiased; cursor: default; user-select: none;
       }
       main { width: min(24rem, calc(100% - 3rem)); text-align: center; }
-      h1 { margin: 0 0 0.25rem; font-size: 1rem; font-weight: 700; letter-spacing: -0.01em; }
+      h1 {
+        margin: 0 0 0.25rem; font-family: "Libre Franklin Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-size: 1rem; font-weight: 700; letter-spacing: -0.015em;
+      }
       p { margin: 0; color: var(--slate); }
       /* Shown only when the start takes long enough to notice: a fast start never flashes it. */
       .progress {

@@ -6,7 +6,7 @@ export const AXIS_PROPS = { tickLine: false, axisLine: false, tickMargin: 8 } as
 /** `AXIS_PROPS` without the tick margin, for the few axes that keep Recharts' default. */
 export const AXIS_PROPS_FLUSH = { tickLine: false, axisLine: false } as const
 
-/** Upper bound of one tick glyph's advance at the charts' `text-xs` (12px Geist). */
+/** Upper bound of one tick glyph's advance at the charts' `text-xs` (12px DM Sans). */
 const TICK_CHAR_PX = 7.5
 
 /**

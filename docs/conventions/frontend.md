@@ -222,7 +222,7 @@ const DashboardPage = lazy(() =>
 
 - Imported via `@import "tailwindcss"` in `index.css`.
 - oklch color tokens for both light and dark themes (defined in `:root` and `.dark`).
-- Font: **Plus Jakarta Sans Variable** (`@fontsource-variable/plus-jakarta-sans`).
+- Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **DM Sans Variable** (`@fontsource-variable/dm-sans`, `--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts). Never add a third family or load remote CDN fonts.
 - Radius scale from `--radius` base.
 
 ### shadcn/ui

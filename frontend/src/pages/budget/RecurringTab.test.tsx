@@ -22,7 +22,7 @@ vi.mock('./SubscriptionCard', () => ({ SubscriptionCard: () => null }))
 afterEach(() => { document.documentElement.lang = '' })
 
 it('exposes the complete AMEX reward label despite visual truncation', () => {
-  // Points follow the interface language, not the browser's, with a space Geist can draw.
+  // Points follow the interface language, not the browser's, with a drawable non-breaking space.
   document.documentElement.lang = 'fr'
   render(<RecurringTab />)
   const label = screen.getByTitle(/American Express/)

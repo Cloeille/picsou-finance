@@ -64,8 +64,8 @@ export function normalizeIntlLocale(locale: string): string {
 
 /**
  * Swaps ICU's narrow no-break space (U+202F, the French digit-group and percent separator) for a
- * plain one. Geist has no U+202F glyph, so the browser drew a fallback sliver and "51 646,95 €"
- * read as "51646,95 €". U+00A0 is in the font and does not break a line either.
+ * plain non-breaking space. Fonts without a U+202F glyph fall back to a system sliver so
+ * "51 646,95 €" can read as "51646,95 €". U+00A0 is in the bundled font and does not break lines.
  */
 export function withDrawableSpaces(formatted: string): string {
   return formatted.replace(/\u202f/g, '\u00a0')
