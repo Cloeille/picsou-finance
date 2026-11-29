@@ -373,6 +373,27 @@ fn deleted_at_utc(local: NaiveDateTime, zone: chrono_tz::Tz) -> DateTime<Utc> {
         .unwrap_or_else(|| local.and_utc())
 }
 
+/// The `wallet_address` id inside a wallet account's external id (`wallet_<chain>_<id>`).
+fn wallet_address_id(external_id: &str) -> Option<i64> {
+    let rest = external_id.strip_prefix("wallet_")?;
+    let (_, id) = rest.rsplit_once('_')?;
+    id.parse().ok()
+}
+
+async fn wallet_address_exists<'e>(
+    db: impl crate::db::DbExec<'e>,
+    id: i64,
+    member_id: i64,
+) -> AppResult<bool> {
+    Ok(crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM wallet_address WHERE id = $1 AND member_id = $2)",
+    )
+    .bind(id)
+    .bind(member_id)
+    .fetch_one(db)
+    .await?)
+}
+
 /// `GET /api/accounts/deleted`: lists the authenticated member's own soft-deleted accounts.
 pub async fn list_deleted_accounts(
     State(state): State<AppState>,
@@ -418,6 +439,21 @@ pub async fn restore_account(
             StatusCode::CONFLICT,
             "ACCOUNT_RESTORE_DUPLICATE",
             "A live account with the same external identifier already exists",
+        ));
+    }
+    // A wallet account's external id embeds its wallet_address row id. Once that row is gone,
+    // adding the address again gives another id, so the restored account could never sync and
+    // would sit beside the new one, counting the same coins twice.
+    if let Some(wallet_id) = row
+        .external_account_id
+        .as_deref()
+        .and_then(wallet_address_id)
+        && !wallet_address_exists(&mut tx, wallet_id, auth.member_id).await?
+    {
+        return Err(AppError::coded(
+            StatusCode::CONFLICT,
+            "ACCOUNT_RESTORE_WALLET_REMOVED",
+            "The wallet behind this account was removed; add the wallet again instead",
         ));
     }
     if let Some(iban) = row.iban.as_deref().filter(|s| !s.trim().is_empty())

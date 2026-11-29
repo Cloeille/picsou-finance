@@ -123,4 +123,26 @@ describe('DeletedAccountsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.deletedAccounts.restore' }))
     expect(screen.getByRole('alert')).toHaveTextContent('settings.deletedAccounts.duplicateError')
   })
+
+  it('displays the removed-wallet message when the wallet behind the account is gone', () => {
+    mockUseDeletedAccounts.mockReturnValue({
+      data: [sampleDeleted[0]],
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+    mockMutate.mockImplementation((_id: number, opts?: { onError?: (err: unknown) => void }) => {
+      opts?.onError?.({
+        response: {
+          status: 409,
+          data: { code: 'ACCOUNT_RESTORE_WALLET_REMOVED', detail: 'wallet removed' },
+        },
+      })
+    })
+
+    render(<DeletedAccountsSection />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.deletedAccounts.restore' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('settings.deletedAccounts.walletRemovedError')
+  })
 })

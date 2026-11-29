@@ -2297,6 +2297,7 @@
       "restoring": "Restaurando...",
       "restored": "Cuenta «{{name}}» restaurada.",
       "duplicateError": "No se puede restaurar esta cuenta: ya existe una cuenta activa con el mismo identificador o IBAN.",
+      "walletRemovedError": "La wallet de esta cuenta se eliminó. Vuelve a añadir la wallet desde la página Sincronización.",
       "restoreError": "No se pudo restaurar esta cuenta. Inténtelo de nuevo."
     }
   },

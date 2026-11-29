@@ -195,3 +195,26 @@ async fn restored_account_is_matched_again_by_its_external_id() {
         .expect("the restored jar matches on external_account_id");
     assert_eq!(matched.id, jar);
 }
+
+#[tokio::test]
+async fn restore_refuses_a_wallet_account_whose_wallet_was_removed() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let admin = app.login_admin().await;
+
+    let wallet = account(&app, me, "EVM wallet", "CRYPTO", "10").await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET is_manual = false, provider = 'Wallet', \
+             external_account_id = 'wallet_evm_987654' WHERE id = {wallet}"
+        ),
+    )
+    .await;
+    delete(&admin, wallet).await;
+
+    let refused = restore(&admin, wallet).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(refused.json()["code"], "ACCOUNT_RESTORE_WALLET_REMOVED");
+    assert_eq!(count(&admin, "/api/accounts/deleted").await, 1);
+}

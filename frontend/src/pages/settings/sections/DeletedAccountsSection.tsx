@@ -38,7 +38,9 @@ export function DeletedAccountsSection() {
         setRestoreError(
           getErrorCode(err) === 'ACCOUNT_RESTORE_DUPLICATE'
             ? t('settings.deletedAccounts.duplicateError')
-            : formatApiError(err, t, 'settings.deletedAccounts.restoreError'),
+            : getErrorCode(err) === 'ACCOUNT_RESTORE_WALLET_REMOVED'
+              ? t('settings.deletedAccounts.walletRemovedError')
+              : formatApiError(err, t, 'settings.deletedAccounts.restoreError'),
         )
       },
     })

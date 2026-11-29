@@ -2603,6 +2603,7 @@
       "restoring": "Restoring...",
       "restored": "Account \"{{name}}\" restored.",
       "duplicateError": "Cannot restore this account: an active account with the same identifier or IBAN already exists.",
+      "walletRemovedError": "The wallet behind this account was removed. Add the wallet again from the Sync page instead.",
       "restoreError": "Could not restore this account. Please try again."
     }
   },

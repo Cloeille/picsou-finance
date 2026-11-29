@@ -14,6 +14,7 @@ Deleting an account sets `account.deleted_at` (soft delete, V30). Balance histor
 - `POST /api/accounts/{id}/restore` clears `deleted_at` and returns the restored `AccountResponse`.
   - `404` for an unknown id, a live account, or an account the member does not own. A co-owner neither sees nor restores it: deleting and restoring are owner actions, like the delete itself (`find_owned`).
   - `409` with code `ACCOUNT_RESTORE_DUPLICATE` when another live account of the member has the same `external_account_id`, or the same `(iban, currency)`. A sync, an import or a manual creation may have made that account since the delete. Restoring would leave two live copies, so the restore is refused and the member deletes one of them first. Merging is not offered.
+  - `409` with code `ACCOUNT_RESTORE_WALLET_REMOVED` for a crypto wallet account (`wallet_<chain>_<id>`) whose `wallet_address` row is gone. Its external id embeds that row id, and adding the address again gives a new id: the restored account would never sync and would count the same coins beside the new account.
 
 ### What comes back and what does not
 
@@ -24,7 +25,7 @@ Deleting an account sets `account.deleted_at` (soft delete, V30). Balance histor
 
 ### UI
 
-Settings → Profile & Account (`SettingsPage.tsx`) shows a **Deleted accounts** card (`DeletedAccountsSection.tsx`): each account with its institution or provider (or "Manual account"), its deletion date and a **Restore** button. A 409 shows the duplicate message in an inline alert. Demo mode handles both endpoints (`frontend/src/demo/index.ts`).
+Settings → Profile & Account (`SettingsPage.tsx`) shows a **Deleted accounts** card (`DeletedAccountsSection.tsx`): each account with its institution or provider (or "Manual account"), its deletion date and a **Restore** button. A 409 shows the duplicate or removed-wallet message in an inline alert. Demo mode handles both endpoints (`frontend/src/demo/index.ts`).
 
 ### Key files
 
@@ -35,7 +36,7 @@ Settings → Profile & Account (`SettingsPage.tsx`) shows a **Deleted accounts**
 
 ## Tests
 
-- `backend-rs/tests/integration/accounts/restore.rs`: restore keeps history, transactions, holdings and co-ownership; a co-owner and another member get an empty list and 404; 404 for unknown and live ids; 409 on a live duplicate by external id and by IBAN + currency, none for the same IBAN in another currency; the sync guard lets the restored account match again.
+- `backend-rs/tests/integration/accounts/restore.rs`: restore keeps history, transactions, holdings and co-ownership; a co-owner and another member get an empty list and 404; 404 for unknown and live ids; 409 on a live duplicate by external id and by IBAN + currency, none for the same IBAN in another currency; the sync guard lets the restored account match again; 409 for a wallet account whose wallet was removed.
 - `frontend/src/pages/settings/sections/DeletedAccountsSection.test.tsx`
 
 ## Links
