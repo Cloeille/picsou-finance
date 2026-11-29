@@ -150,6 +150,7 @@ export function AccountsPage() {
   // The demo adapter has no handler for the export route, and an unhandled route resolves to
   // {} -- which here would download a corrupt workbook instead of failing visibly.
   const demoMode = useAppStore(state => state.demoMode)
+  const referenceCurrency = useAppStore(state => state.referenceCurrency)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const hasSavingsSuggestions = Array.isArray(savingsSuggestions) && savingsSuggestions.length > 0
 
@@ -382,7 +383,7 @@ export function AccountsPage() {
       name: t(meta.labelKey),
       type: 'OTHER' as AccountType,
       provider: null,
-      currency: 'EUR',
+      currency: referenceCurrency,
       currentBalance: 0,
       currentBalanceEur: 0,
       lastSyncedAt: null,
@@ -396,7 +397,7 @@ export function AccountsPage() {
       listPosition: null,
       listCollapsed: false,
     }))
-  }, [accounts, nonPocketAccounts, filter, t])
+  }, [accounts, nonPocketAccounts, filter, referenceCurrency, t])
 
   // Chart PnL data from split history (non-pocket accounts only)
   const chartPnlData = useMemo(() => {
