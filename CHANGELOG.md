@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Daily sync times on the admin page (#756).** The admin picks one to four times a day for the
+  daily bank sync, in `APP_TIMEZONE`. The default stays a single 08:00 sync, and a change applies
+  without a restart. Balance snapshots still run once a day, right after the first sync. To stay
+  within the PSD2 quota, the bank sync runs at most four times per local day, the startup sync
+  included.
 - **Reference currency from the backend (#849, first step).** Totals, charts and Budget figures
   no longer hard-code EUR: they use the reference currency `GET /api/setup/status` reports. It is
   still EUR on every instance, so nothing changes on screen yet; choosing another one comes with
