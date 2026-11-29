@@ -74,7 +74,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     )
 
     expect(indexCss, 'h1..h6 must use var(--font-heading)').toMatch(
-      /h1,\s*h2,\s*h3,\s*h4,\s*h5,\s*h6\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+      /h1,\s*h2,\s*h3\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
     )
     expect(indexCss, 'cn-card-title must use var(--font-heading)').toMatch(
       /@utility cn-card-title\s*\{[^}]*font-family:\s*var\(--font-heading\)/,

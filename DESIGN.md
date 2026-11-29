@@ -120,7 +120,7 @@ Both families are licensed under the SIL Open Font License and bundled locally w
 - **Label** (DM Sans 500, 0.875rem): button text, nav labels, form labels. Medium weight to read as an affordance without bulk.
 
 ### Named Rules
-**The Two-Family Rule.** Exactly two bundled typefaces: Libre Franklin for the logo and headings (`--font-heading`), DM Sans for everything else (`--font-sans`, `--font-mono`). Hierarchy is built from weight and size, never from a third typeface, and no font is ever fetched from a remote CDN.
+**The Two-Family Rule.** Exactly two bundled typefaces: Libre Franklin for the logo and headings (`--font-heading`), DM Sans for everything else (`--font-sans`, `--font-mono`). Hierarchy is built from weight and size, never from a third typeface, and no font is ever fetched from a remote CDN. One decorative exception exists: the setup wizard's "Hello" greeting (`HelloGreeting.tsx`, `.font-homemade` in `setup.css`) uses a handwritten face, self-hosted when `frontend/public/fonts/HomemadeApple-Regular.woff2` is present and a system cursive otherwise. It is never used for interface text.
 
 **The Small-Bold Rule.** Card titles stay compact at 1rem / 600 weight (`cn-card-title`). Resist the urge to enlarge them. The grid of confident small labels is what makes the dashboard scannable; oversized titles fragment the rhythm.
 

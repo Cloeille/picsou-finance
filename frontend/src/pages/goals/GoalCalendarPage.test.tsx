@@ -124,7 +124,8 @@ describe('GoalCalendarPage year grid', () => {
 
     const october = monthButton('Oct.')
     const pctLabel = within(october).getByText(/\+8\s%/)
-    expect(pctLabel).toHaveStyle({ color: 'var(--primary)' })
+    // jsdom 31 resolves var() in computed styles, so read the inline declaration.
+    expect(pctLabel.style.color).toBe('var(--primary)')
 
     const circles = october.querySelectorAll('svg circle')
     expect(circles).toHaveLength(3)
