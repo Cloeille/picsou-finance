@@ -33,6 +33,13 @@ static CARD_REF: LazyLock<Regex> = LazyLock::new(|| {
     ascii_regex(r"(?i-u)\b(?:carte|cb|card)[ \t\n\x0B\f\r]*n?o?\.?[ \t\n\x0B\f\r]*[0-9]{2,}\b")
 });
 
+/// Masked card numbers (`123456******7`, `1234********5678`, `456******9`, `56** ****`): two or
+/// more digits followed by two or more asterisks, optionally continuing across space-separated
+/// asterisk blocks or trailing digits. Stripped before `strip_processor_prefix` so a masked card
+/// number's last `*` is never mistaken for a payment-processor separator (`SUMUP *MERCHANT`).
+static MASKED_CARD: LazyLock<Regex> =
+    LazyLock::new(|| ascii_regex(r"(?-u)\b[0-9]{2,}\*{2,}(?:[ \t]+\*{2,})*(?:[0-9]+\b)?"));
+
 /// Date fragments: 01/02, 01.02.23, 2023-01-02, 12-04.
 static DATE_FRAGMENT: LazyLock<Regex> =
     LazyLock::new(|| ascii_regex(r"(?-u)\b[0-9]{1,4}[./-][0-9]{1,2}(?:[./-][0-9]{1,4})?\b"));
@@ -70,7 +77,8 @@ pub fn normalize(counterparty: Option<&str>, description: Option<&str>) -> Strin
         Some(base) => base,
         None => return String::new(),
     };
-    let s = strip_processor_prefix(java_trim(base));
+    let without_card = MASKED_CARD.replace_all(java_trim(base), " ");
+    let s = strip_processor_prefix(java_trim(&without_card));
     let s = APOSTROPHE.replace_all(s, "");
     let s = LEADING_NOISE.replace_all(&s, "");
     let s = CARD_REF.replace_all(&s, " ");
