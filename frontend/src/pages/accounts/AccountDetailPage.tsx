@@ -46,6 +46,7 @@ import { PropertyDetailSection } from '@/components/property/PropertyDetailSecti
 import { ScpiDetailSection } from '@/components/scpi/ScpiDetailSection'
 import { LifeContractSection } from '@/components/accounts/LifeContractSection'
 import { AccountDividendsSection } from '@/components/dividends/AccountDividendsSection'
+import { PinToDashboardButton } from '@/components/accounts/PinToDashboardButton'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
@@ -380,6 +381,7 @@ export function AccountDetailPage() {
               <ArrowLeft size={14} className=".5" />
               {t('common.back')}
             </Button>
+            {account && <PinToDashboardButton account={account} />}
             {account && account.isOwner !== false && (
               <>
                 <Button

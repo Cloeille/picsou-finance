@@ -263,6 +263,87 @@ async fn display_order_writes_positions_keeps_collapse_and_rejects_bad_lists() {
 }
 
 #[tokio::test]
+async fn pinning_an_account_is_a_per_viewer_display_pref_that_keeps_collapse() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let a = account(&app, me, "A", "REAL_ESTATE", "1").await;
+    let b = account(&app, me, "B", "CHECKING", "1").await;
+    let admin = app.login_admin().await;
+    let split = admin
+        .put(&format!("/api/accounts/{a}/ownership"))
+        .json(&json!({"shares": [{"memberId": me, "sharePercent": 50}, {"memberId": bob, "sharePercent": 50}]}))
+        .send()
+        .await;
+    assert_eq!(split.status, StatusCode::OK, "{}", split.text());
+    let bob_client = app.login("bob", PASSWORD).await;
+    admin
+        .put(&format!("/api/accounts/{a}/display"))
+        .json(&json!({"collapsed": true}))
+        .send()
+        .await;
+
+    let pinned = admin
+        .put(&format!("/api/accounts/{a}/pinned"))
+        .json(&json!({"pinned": true}))
+        .send()
+        .await
+        .json();
+    assert_eq!(pinned["dashboardPinned"], true);
+    assert_eq!(pinned["listCollapsed"], true);
+    assert!(pinned.get("listPosition").is_none());
+
+    let list = admin.get("/api/accounts").send().await.json();
+    let row = |id: i64| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row(a)["dashboardPinned"], true);
+    assert_eq!(row(a)["listCollapsed"], true);
+    assert!(row(b).get("dashboardPinned").is_none());
+
+    let bobs = bob_client.get("/api/accounts").send().await.json();
+    let bobs_a = bobs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == a)
+        .unwrap();
+    assert!(
+        bobs_a.get("dashboardPinned").is_none(),
+        "pinning is per viewer"
+    );
+
+    let ordered = admin
+        .put("/api/accounts/display-order")
+        .json(&json!({"accountIds": [b, a]}))
+        .send()
+        .await
+        .json();
+    assert_eq!(ordered[1]["dashboardPinned"], true);
+
+    let unpinned = admin
+        .put(&format!("/api/accounts/{a}/pinned"))
+        .json(&json!({"pinned": false}))
+        .send()
+        .await
+        .json();
+    assert!(unpinned.get("dashboardPinned").is_none());
+    assert_eq!(unpinned["listCollapsed"], true);
+
+    let unknown = admin
+        .put("/api/accounts/999999/pinned")
+        .json(&json!({"pinned": true}))
+        .send()
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn snapshot_on_a_peer_loan_is_refused_and_a_card_statement_is_stored_negative() {
     let app = TestApp::with_admin().await;
     let me = admin_member(&app).await;

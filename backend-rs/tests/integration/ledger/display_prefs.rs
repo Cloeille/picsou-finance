@@ -13,7 +13,7 @@ async fn upsert_writes_only_the_given_fields_and_clear_forgets_positions() {
     let account = account_of(&app, alice, AccountType::Checking, "1").await;
     let db = &app.state.db;
 
-    display_prefs::upsert(db, account.id, alice, None, Some(true))
+    display_prefs::upsert(db, account.id, alice, None, Some(true), None)
         .await
         .unwrap();
     let pref = display_prefs::find_by_member_and_account(db, alice, account.id)
@@ -21,8 +21,9 @@ async fn upsert_writes_only_the_given_fields_and_clear_forgets_positions() {
         .unwrap()
         .unwrap();
     assert_eq!((pref.list_position, pref.list_collapsed), (None, true));
+    assert!(!pref.dashboard_pinned);
 
-    display_prefs::upsert(db, account.id, alice, Some(3), None)
+    display_prefs::upsert(db, account.id, alice, Some(3), None, None)
         .await
         .unwrap();
     let pref = display_prefs::find_by_member_and_account(db, alice, account.id)
@@ -30,6 +31,22 @@ async fn upsert_writes_only_the_given_fields_and_clear_forgets_positions() {
         .unwrap()
         .unwrap();
     assert_eq!((pref.list_position, pref.list_collapsed), (Some(3), true));
+
+    display_prefs::upsert(db, account.id, alice, None, None, Some(true))
+        .await
+        .unwrap();
+    let pref = display_prefs::find_by_member_and_account(db, alice, account.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            pref.list_position,
+            pref.list_collapsed,
+            pref.dashboard_pinned
+        ),
+        (Some(3), true, true)
+    );
 
     display_prefs::clear_positions(db, alice).await.unwrap();
     let prefs = display_prefs::find_by_member(db, alice).await.unwrap();

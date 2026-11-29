@@ -149,6 +149,7 @@
       "financial": "Evolución de los activos financieros"
     },
     "portfolioPerformance": "portfolio performance",
+    "favouriteAccounts": "Cuentas favoritas",
     "liabilities": "Pasivos",
     "monthlyPayment": "Cuota mensual",
     "perMonthSuffix": "/mes",
@@ -310,6 +311,8 @@
     "moveUp": "Subir",
     "moveDown": "Bajar",
     "collapseAccount": "Plegar cuenta",
+    "pinToDashboard": "Fijar en el panel",
+    "unpinFromDashboard": "Quitar del panel",
     "expandAccount": "Desplegar cuenta",
     "collapsedRecap": "{{count}} cuenta plegada",
     "collapsedRecap_other": "{{count}} cuentas plegadas",

@@ -32,6 +32,7 @@ vi.mock('@/features/accounts/hooks', () => ({
   useUpdateHolding: () => idle,
   useImportTRTransactions: () => idle,
 }))
+vi.mock('@/components/accounts/PinToDashboardButton', () => ({ PinToDashboardButton: () => null }))
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: [] }),
   useCategorize: () => idle,

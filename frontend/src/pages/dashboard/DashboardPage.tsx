@@ -40,6 +40,7 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { TrendUp, TrendDown, Plus, ArrowsClockwise, CaretDown, Warning } from '@phosphor-icons/react'
 import { GoalDetailModal } from '@/pages/goals/GoalDetailModal'
+import { FavouriteAccounts } from './FavouriteAccounts'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
 import { cn, formatPercent } from '@/lib/utils'
 
@@ -121,6 +122,10 @@ export function DashboardPage() {
   }, [range])
 
   const { data: pnlData } = usePnl(investmentAccountIds, pnlFromDate)
+  const holdingAccountIds = useMemo(
+    () => new Set(data?.assets.filter(d => d.hasHoldings).map(d => d.accountId) ?? []),
+    [data],
+  )
 
   // Compute wealth value based on selected mode
   const wealthValue = useMemo(() => {
@@ -322,6 +327,8 @@ export function DashboardPage() {
           </div>
         </CardContent>
       </Card>
+
+      <FavouriteAccounts holdingAccountIds={holdingAccountIds} pnlFromDate={pnlFromDate} />
 
       {/* Charts row */}
       <div className="grid gap-4 md:grid-cols-2">
