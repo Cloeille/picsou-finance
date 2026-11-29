@@ -49,10 +49,13 @@ impl NatixisError {
     }
 }
 
+pub const MAX_COMPANY_NUMBER: u64 = 999_999_999_999_999;
+
 #[derive(Debug, Clone)]
 pub(crate) struct InitiateRequest {
     pub email: String,
     pub password: String,
+    pub company_number: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -164,7 +167,7 @@ fn extract_bounded_str(
 impl InitiateRequest {
     pub fn parse(body: Option<Value>) -> Result<Self, NativeError> {
         let map = require_object(body)?;
-        if !check_no_extra_fields(&map, &["email", "password"]) {
+        if !check_no_extra_fields(&map, &["email", "password", "companyNumber"]) {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
         }
         let Some(email) = extract_bounded_str(&map, "email", 1, 254) else {
@@ -173,7 +176,23 @@ impl InitiateRequest {
         let Some(password) = extract_bounded_str(&map, "password", 1, 100) else {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
         };
-        Ok(Self { email, password })
+        let company_number = match map.get("companyNumber") {
+            None | Some(Value::Null) => None,
+            Some(val) => {
+                let valid = val
+                    .as_u64()
+                    .filter(|n| (1..=MAX_COMPANY_NUMBER).contains(n));
+                let Some(num) = valid else {
+                    return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
+                };
+                Some(num)
+            }
+        };
+        Ok(Self {
+            email,
+            password,
+            company_number,
+        })
     }
 }
 
