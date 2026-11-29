@@ -95,18 +95,24 @@ the snapshot was built, so weekends and holidays are covered. A line whose ticke
 contradicts its ISIN price (the #690 factor of two) gives a candidate balance: the line's
 contribution swapped, `quantity x (isin price - ticker price)`. The day is rewritten only if its
 recorded balance is at least twice off that day's `invested_amount`, either way, and the candidate
-is back within twice of it. Only days before a cutoff are examined: the date of the first boot of
-this version, stored once in `app_setting` (`isin_history.rewrite_cutoff`, `YYYY-MM-DD`), even when
-no account holds an ISIN line yet. Days written since are never moved, even on an account that
-is never flagged done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker
-price otherwise.
+is back within twice of it. Only days before a cutoff are examined: the day this instance started
+pricing by ISIN, stored once at the first run in `app_setting` (`isin_history.rewrite_cutoff`,
+`YYYY-MM-DD`), even when no account holds an ISIN line yet, and never moved after. It is the day,
+in the application zone, the migration that shipped with #701 in 1.3.1 was applied: PostgreSQL
+V156 (`flyway_schema_history.installed_on`, read in the session zone) or SQLite V3
+(`picsou_sqlite_migrations.applied_at`, UTC). When that day is later than the first run, or the
+history has no row for it, the day of the first run is used. So an instance that ran 1.3.1 or 1.3.2
+keeps every day it valued by ISIN before it got this rewrite, and the day of that upgrade itself
+is not examined. Days written since are never moved, even on an account that is never flagged
+done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker price otherwise.
 
 - Only the balance and `invested_amount` come from that day. The lines and their quantities are
   today's, so cash paid in or withdrawn since does not sway the test, but a line added since does.
 - A day with an ordinary gain or loss is never moved, whichever way the ticker was off. A
   corrected day is no longer suspect, so a rerun changes nothing.
 - Never touched: MANUAL snapshots, today's snapshot and any day on or after the cutoff, crypto
-  accounts, never-market-priced providers (Natixis, CMES), lines whose quantity is zero, days with
+  accounts, never-market-priced providers (Natixis, CMES), lines whose quantity is zero or whose
+  ticker is blank, days with
   no positive invested amount, and days where any line lacks its ticker or ISIN close: a day is
   corrected whole or not at all, so a retry can finish it once the missing history arrives, as long
   as the day is inside the window below. A day older than that window can be skipped for good once
@@ -121,8 +127,8 @@ price otherwise.
   so an incomplete account is still checked a year later. Otherwise, for example when
   `price_backfill` failed for the ISIN (one hourly point only) or for the ticker (a Yahoo 429), it
   is retried at the next boot. An account that is never flagged (an ISIN or a ticker no source
-  quotes) only re-examines the same days before the cutoff. An account with no DERIVED day before
-  the cutoff is flagged at once. One failing account does not stop the others.
+  quotes) only re-examines the same days before the cutoff, and is logged at DEBUG at each run. An
+  account with no DERIVED day before the cutoff is flagged at once. One failing account does not stop the others.
 - Each rewritten snapshot is logged at INFO: account id, date, old and new balance.
 - **The rewrite is irreversible.** The old balances are not kept in the database, only in the
   logs. Back up the database before upgrading. To replay the rewrite for one account, delete its
@@ -133,7 +139,10 @@ price otherwise.
   before the cutoff with its prices is examined, so an older day is corrected only if its prices
   were recorded earlier. `invested_amount` is left as it was, and a day whose real value was already
   twice off its cost (a doubled position) can be read as suspect. Once an account is flagged, a line
-  added later is not looked at, and a day skipped stays as it is.
+  added later is not looked at, and a day skipped stays as it is. A database copied to the other
+  engine (`export_pg`, PostgreSQL to SQLite) records its migrations at the copy, so if it never ran
+  this rewrite before the copy, days valued by ISIN between the 1.3.1 upgrade and the copy can be
+  examined.
 
 ## Technical choices
 
@@ -198,5 +207,6 @@ the ISIN, a day already right with a ticker far below, a never-market-priced acc
 later cash payment that does not sway the rewrite, right days with an ordinary gain or loss left
 alone, a day after the cutoff left alone, a ticker history arriving after the ISIN history still
 corrected, a second ticker history missing at the first run left whole for the retry, the cutoff
-fixed before any ISIN line exists, today's snapshot left alone, and a snapshot turned MANUAL after
-the read not written (#705).
+fixed before any ISIN line exists, the cutoff taken from the ISIN-pricing migration's install day
+when it is earlier, a blank ticker left out, today's snapshot left alone, and a snapshot turned
+MANUAL after the read not written (#705).

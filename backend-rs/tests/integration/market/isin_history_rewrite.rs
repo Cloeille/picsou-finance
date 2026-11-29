@@ -574,6 +574,79 @@ async fn a_day_whose_second_ticker_history_is_missing_is_left_whole_for_the_retr
     assert_eq!(days[..2], [d("482"), d("483.6")]);
 }
 
+/// An instance that priced by ISIN since 1.3.1 (#701): the migration that shipped with it was
+/// applied on 2026-01-11, before this version first started on 2026-01-15. The cutoff is that day,
+/// so day 11, valued by ISIN since, is left alone even above twice its cost; day 10 is corrected.
+#[tokio::test]
+async fn days_since_this_instance_started_pricing_by_isin_are_left_alone() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    let history = if app.state.db.is_sqlite() {
+        "UPDATE picsou_sqlite_migrations SET applied_at = '2026-01-11T09:00:00.000000Z' \
+         WHERE version = '3'"
+    } else {
+        "UPDATE flyway_schema_history SET installed_on = \
+         TIMESTAMPTZ '2026-01-11 09:00:00+00' AT TIME ZONE current_setting('TimeZone') \
+         WHERE version = '156'"
+    };
+    let done = picsou::db::query(history)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(done.rows_affected(), 1);
+    // TestApp's own startup ran this version already: forget the cutoff it fixed, as if this were
+    // the first start after 1.3.1.
+    picsou::db::query("DELETE FROM app_setting WHERE setting_key = $1")
+        .bind(ISIN_HISTORY_CUTOFF_KEY)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let settings = SqlAppSettings(app.state.db.clone());
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        1
+    );
+    assert_eq!(cutoff(&app).await.as_deref(), Some("2026-01-11"));
+    let got: Vec<(String, Decimal)> = balances(&app, pea)
+        .await
+        .into_iter()
+        .map(|(day, b)| (day, b.normalize()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("2026-01-10".to_owned(), d("452")),
+            ("2026-01-11".to_owned(), d("30202.4")),
+            ("2026-01-12".to_owned(), d("453.08")),
+            ("2026-01-13".to_owned(), d("30202.4")),
+        ]
+    );
+}
+
+/// A line with an ISIN but a blank ticker has no ticker history to compare: it is not looked at,
+/// so it neither blocks the correction of the other lines nor keeps the account open forever.
+#[tokio::test]
+async fn a_line_with_a_blank_ticker_is_not_looked_at() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO account_holding (account_id, ticker, isin, quantity, created_at, updated_at) \
+             VALUES ({pea}, '  ', 'FR0010135103', 1, now(), now())"
+        ),
+    )
+    .await;
+    let settings = SqlAppSettings(app.state.db.clone());
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        2
+    );
+    assert_eq!(flags(&app).await, 1);
+}
+
 /// The cutoff is fixed at the first boot even when no account holds an ISIN line yet: an account
 /// that gets one later is not examined on days valued by ISIN since.
 #[tokio::test]

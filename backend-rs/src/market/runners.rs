@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::db::AsDbHandle;
 use crate::db::Db;
 use async_trait::async_trait;
-use chrono::{Days, Months, NaiveDate};
+use chrono::{DateTime, Days, Months, NaiveDate, Utc};
 
 use super::openfigi::is_isin;
 use crate::AppState;
@@ -73,8 +73,16 @@ const PROFILE_RECHECK_STAGGER_DAYS: i64 = 7;
 const PROFILE_RECHECK_INITIAL_AGE_DAYS: i64 = 31;
 const ISIN_CURSOR_KEY: &str = "isin_repair.cursor";
 const ISIN_HISTORY_REWRITE_PREFIX: &str = "isin_history.rewrite_done.";
-/// The day `rewrite_isin_history` first ran (`YYYY-MM-DD`): only days before it are examined, so
-/// days valued by ISIN since #701 are never moved, even on an account that is never flagged done.
+/// The migrations that shipped in 1.3.1 with pricing by ISIN (#701): the holding's ISIN (#699),
+/// PostgreSQL V156 and its SQLite twin V3.
+const ISIN_PRICING_MIGRATION_PG: &str = "156";
+const ISIN_PRICING_MIGRATION_SQLITE: &str = "3";
+/// The day this instance started pricing by ISIN (`YYYY-MM-DD`), stored at the first run of
+/// `rewrite_isin_history` and never moved: only days before it are examined, so days valued by ISIN
+/// since #701 are never moved, even on an account that is never flagged done. It is the day the
+/// migration that shipped with #701 was applied (`ISIN_PRICING_MIGRATION_*`), or the day of the
+/// first run when that is later or unknown: an instance that ran 1.3.1 or 1.3.2 keeps the days it
+/// valued by ISIN before it got #705.
 pub const ISIN_HISTORY_CUTOFF_KEY: &str = "isin_history.rewrite_cutoff";
 /// How far back `price_backfill` records daily prices.
 const BACKFILL_MONTHS: u32 = 12;
@@ -450,9 +458,9 @@ struct IsinLine {
 /// the candidate is back within twice of it. A day with an ordinary gain or loss is never moved,
 /// and a corrected day is no longer suspect, so a rerun changes nothing.
 ///
-/// Only days before a cutoff are examined: the date of the first run, stored once in app_setting
-/// (`ISIN_HISTORY_CUTOFF_KEY`). Days written since are never moved: they are valued by ISIN (#701)
-/// when an ISIN price exists, by the ticker price otherwise.
+/// Only days before a cutoff are examined: the day this instance started pricing by ISIN, stored
+/// once in app_setting (`ISIN_HISTORY_CUTOFF_KEY`). Days written since are never moved: they are
+/// valued by ISIN (#701) when an ISIN price exists, by the ticker price otherwise.
 ///
 /// Left alone: MANUAL snapshots, days on or after the cutoff, crypto accounts, never-market-priced
 /// providers (#809), days where any line lacks its ticker or ISIN close, and days with no positive
@@ -476,7 +484,8 @@ pub async fn rewrite_isin_history(
         "SELECT h.account_id, h.ticker, h.isin, h.quantity FROM account_holding h \
          JOIN account a ON a.id = h.account_id \
          WHERE h.isin IS NOT NULL AND a.deleted_at IS NULL AND a.type <> $1::account_type \
-         AND {positive} AND UPPER(TRIM(h.ticker)) <> h.isin ORDER BY h.account_id, h.id"
+         AND {positive} AND TRIM(h.ticker) <> '' AND UPPER(TRIM(h.ticker)) <> h.isin \
+         ORDER BY h.account_id, h.id"
     ))
     .bind(AccountType::Crypto)
     .fetch_all(&state.db)
@@ -485,8 +494,8 @@ pub async fn rewrite_isin_history(
     for line in lines {
         by_account.entry(line.account_id).or_default().push(line);
     }
-    // Fixed at the first boot of this version, even with no ISIN line yet: a line added later is
-    // valued by ISIN from the start.
+    // Fixed at the first run, even with no ISIN line yet: a line added later is valued by ISIN
+    // from the start.
     let cutoff = rewrite_cutoff(state, settings).await?;
     let ids: Vec<i64> = by_account.keys().copied().collect();
     let mut rewritten = 0;
@@ -503,6 +512,11 @@ pub async fn rewrite_isin_history(
             let (changed, complete) = rewrite_account(state, &account, lines, cutoff).await?;
             if complete {
                 settings.upsert(&flag, &changed.to_string()).await?;
+            } else {
+                tracing::debug!(
+                    "Account {} lacks a ticker or ISIN close before the cutoff; retried at the next start (#705)",
+                    account.id
+                );
             }
             Ok(changed)
         }
@@ -521,7 +535,9 @@ pub async fn rewrite_isin_history(
     Ok(rewritten)
 }
 
-/// The stored cutoff, or today's date stored now if this is the first run.
+/// The stored cutoff, or else the day this instance started pricing by ISIN, stored now: the day
+/// its ISIN-pricing migration was applied, in the application zone, or today when that is later or
+/// unknown.
 async fn rewrite_cutoff(state: &AppState, settings: &dyn AppSettings) -> AppResult<NaiveDate> {
     if let Some(stored) = settings.value(ISIN_HISTORY_CUTOFF_KEY).await? {
         return NaiveDate::parse_from_str(&stored, "%Y-%m-%d").map_err(|e| {
@@ -531,15 +547,52 @@ async fn rewrite_cutoff(state: &AppState, settings: &dyn AppSettings) -> AppResu
         });
     }
     let today = state.clock.today();
-    // ponytail: two instances first starting on either side of midnight store their own day;
-    // the later write wins and is at most one day off.
+    let cutoff = match isin_pricing_installed_at(&state.db).await? {
+        Some(at) => at
+            .with_timezone(&state.clock.zone())
+            .date_naive()
+            .min(today),
+        None => today,
+    };
+    // ponytail: two instances first starting on either side of midnight with no migration date
+    // store their own day; the later write wins and is at most one day off.
     settings
         .upsert(
             ISIN_HISTORY_CUTOFF_KEY,
-            &today.format("%Y-%m-%d").to_string(),
+            &cutoff.format("%Y-%m-%d").to_string(),
         )
         .await?;
-    Ok(today)
+    Ok(cutoff)
+}
+
+/// When this instance applied the migration that shipped with pricing by ISIN, from the migration
+/// history: Flyway's `installed_on` (a local timestamp in the session zone) on PostgreSQL,
+/// `applied_at` (UTC) on SQLite.
+async fn isin_pricing_installed_at(db: &Db) -> AppResult<Option<DateTime<Utc>>> {
+    let sql = if db.is_sqlite() {
+        format!(
+            "SELECT applied_at FROM picsou_sqlite_migrations WHERE version = '{ISIN_PRICING_MIGRATION_SQLITE}'"
+        )
+    } else {
+        format!(
+            "SELECT to_char(installed_on AT TIME ZONE current_setting('TimeZone') AT TIME ZONE 'UTC', \
+             'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM flyway_schema_history \
+             WHERE version = '{ISIN_PRICING_MIGRATION_PG}' AND success"
+        )
+    };
+    let Some(raw) = crate::db::query_scalar::<String>(&sql)
+        .fetch_optional(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    DateTime::parse_from_rfc3339(&raw)
+        .map(|at| Some(at.with_timezone(&Utc)))
+        .map_err(|e| {
+            crate::error::AppError::internal(format!(
+                "Unreadable install time {raw:?} of the ISIN-pricing migration: {e}"
+            ))
+        })
 }
 
 /// Daily closes by ticker or ISIN, then by date.
