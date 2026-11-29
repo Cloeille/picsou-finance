@@ -63,6 +63,8 @@ order:
   sync), counts against `scheduler.daily-sync-count` (`YYYY-MM-DD=N`, local date), checked before
   the run starts. Once 4 runs are counted, a due slot is recorded as the last run without running,
   so it is not caught up after midnight. Manual syncs from the UI are attended and not counted.
+  When the count cannot be read (database error), the run is refused and the slot stays pending, so
+  the next tick retries; a stored count that does not parse starts the day from zero.
 - **One instance only.** The last run is cached in memory and never re-read, so two replicas would
   both run the jobs. The Helm chart already refuses `replicaCount > 1`.
 

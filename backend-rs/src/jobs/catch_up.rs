@@ -444,10 +444,17 @@ impl CatchUpScheduler {
             name,
         };
 
-        if name == DAILY_BANK_SYNC && !self.take_daily_sync_quota().await {
-            // The skipped slot counts as handled, so it is not caught up after midnight.
-            self.record(name, self.clock.now()).await;
-            return false;
+        if name == DAILY_BANK_SYNC {
+            match self.take_daily_sync_quota().await {
+                Quota::Granted => {}
+                Quota::Exhausted => {
+                    // The skipped slot counts as handled, so it is not caught up after midnight.
+                    self.record(name, self.clock.now()).await;
+                    return false;
+                }
+                // The count could not be read: leave the slot pending so the next tick retries.
+                Quota::Unknown => return false,
+            }
         }
         if let Err(e) = self.runner.run(state, name).await {
             tracing::error!("{name} failed -- waiting for its next slot: {e}");
@@ -458,7 +465,7 @@ impl CatchUpScheduler {
 
     /// Counts one bank sync against today's `MAX_DAILY_SYNCS`, or refuses when the limit is reached
     /// or the count cannot be read. A failed save keeps the count in memory until restart.
-    async fn take_daily_sync_quota(&self) -> bool {
+    async fn take_daily_sync_quota(&self) -> Quota {
         let today = self.clock.today();
         let cached = *self.daily_syncs.lock().unwrap_or_else(|e| e.into_inner());
         let (day, used) = match cached {
@@ -473,9 +480,9 @@ impl CatchUpScheduler {
                     .unwrap_or((today, 0)),
                 Err(e) => {
                     tracing::error!(
-                        "Could not read today's {DAILY_BANK_SYNC} count -- skipping the run: {e}"
+                        "Could not read today's {DAILY_BANK_SYNC} count -- retrying at the next tick: {e}"
                     );
-                    return false;
+                    return Quota::Unknown;
                 }
             },
         };
@@ -484,7 +491,7 @@ impl CatchUpScheduler {
             tracing::info!(
                 "{DAILY_BANK_SYNC} already ran {MAX_DAILY_SYNCS} times today -- skipping (PSD2 limit)"
             );
-            return false;
+            return Quota::Exhausted;
         }
         *self.daily_syncs.lock().unwrap_or_else(|e| e.into_inner()) = Some((today, used + 1));
         let value = format!("{today}={}", used + 1);
@@ -493,7 +500,7 @@ impl CatchUpScheduler {
                 "Could not store today's {DAILY_BANK_SYNC} count -- kept until restart only: {e}"
             );
         }
-        true
+        Quota::Granted
     }
 
     async fn last_run(&self, name: &'static str, now: DateTime<Utc>) -> AppResult<DateTime<Utc>> {
@@ -546,6 +553,14 @@ impl CatchUpScheduler {
     }
 }
 
+/// Outcome of counting one automatic bank sync against today's limit.
+enum Quota {
+    Granted,
+    Exhausted,
+    /// The stored count could not be read; nothing was counted.
+    Unknown,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +572,7 @@ mod tests {
     struct MemStore {
         map: Mutex<HashMap<String, String>>,
         fail_save: AtomicBool,
+        fail_load: Mutex<Option<&'static str>>,
     }
 
     impl MemStore {
@@ -564,6 +580,7 @@ mod tests {
             Self {
                 map: Mutex::new(HashMap::new()),
                 fail_save: AtomicBool::new(false),
+                fail_load: Mutex::new(None),
             }
         }
 
@@ -582,6 +599,9 @@ mod tests {
     #[async_trait]
     impl LastRunStore for MemStore {
         async fn load(&self, key: &str) -> AppResult<Option<String>> {
+            if *self.fail_load.lock().unwrap() == Some(key) {
+                return Err(crate::error::AppError::Internal("database down".into()));
+            }
             Ok(self.map.lock().unwrap().get(key).cloned())
         }
 
@@ -1066,5 +1086,38 @@ mod tests {
         clock.set(paris("2026-11-15T08:00:00"));
         scheduler.tick(None).await;
         assert_eq!(runner.count(DAILY_BANK_SYNC), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_sync_count_retries_at_the_next_tick() {
+        let store = Arc::new(MemStore::new());
+        let runner = Arc::new(RecordingRunner::new());
+        set_last(&store, DAILY_BANK_SYNC, "2026-11-14T08:00:30");
+        *store.fail_load.lock().unwrap() = Some(DAILY_SYNC_COUNT_KEY);
+        let (clock, scheduler) = make("2026-11-15T08:00:00", store.clone(), runner.clone());
+
+        scheduler.tick(None).await;
+        assert_eq!(runner.count(DAILY_BANK_SYNC), 0);
+
+        *store.fail_load.lock().unwrap() = None;
+        clock.set(paris("2026-11-15T08:01:00"));
+        scheduler.tick(None).await;
+        assert_eq!(runner.count(DAILY_BANK_SYNC), 1);
+    }
+
+    #[tokio::test]
+    async fn a_garbled_sync_count_starts_today_from_zero() {
+        let store = Arc::new(MemStore::new());
+        let runner = Arc::new(RecordingRunner::new());
+        set_last(&store, DAILY_BANK_SYNC, "2026-11-14T08:00:30");
+        store.set(DAILY_SYNC_COUNT_KEY, "not a count");
+        let (_, scheduler) = make("2026-11-15T08:00:00", store.clone(), runner.clone());
+
+        scheduler.tick(None).await;
+        assert_eq!(runner.count(DAILY_BANK_SYNC), 1);
+        assert_eq!(
+            store.get(DAILY_SYNC_COUNT_KEY).as_deref(),
+            Some("2026-11-15=1")
+        );
     }
 }
