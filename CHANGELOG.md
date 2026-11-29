@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Natixis Interépargne: support multi-company e-mail logins with optional company number (#637).**
+  When an e-mail address is linked to multiple companies at Natixis Interépargne
+  (`PASSWORD_COMPANY_NUMBER`), the login form now offers an optional numeric company number field
+  that both the native Rust sidecar and the Python `natixis-auth` sidecar send as a JSON integer on
+  the follow-up `/auth/v1/authenticationModes/search` call, unblocking password + SMS/e-mail/voice
+  authentication instead of failing with `MFA_TYPE_UNSUPPORTED`.
 - **Caisse d'Epargne / Banque Populaire: a current account without a `contractPfmId` no longer fails the whole sync (#859).**
   A family-1 current account carrying an explicit `identification.contractPfmId: null` is now listed in
   `unsupported` (keyed by `contract:<contractId.id>`, with its cards skipped) so every other account

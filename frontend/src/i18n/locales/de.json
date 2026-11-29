@@ -1705,6 +1705,8 @@
       "title": "Natixis Interépargne",
       "login": "E-Mail",
       "password": "Passwort",
+      "companyNumber": "Unternehmensnummer (optional)",
+      "companyNumberHint": "Nur erforderlich, wenn deine E-Mail-Adresse bei Natixis Interépargne mit mehreren Unternehmen verknüpft ist.",
       "otpCode": "Bestätigungscode",
       "otpPrompt": "Gib den Code ein, den Natixis Interépargne dir per SMS, E-Mail oder Sprachanruf geschickt hat.",
       "connect": "Verbinden",
@@ -1721,7 +1723,7 @@
       "scope": "Synchronisiert deine Mitarbeitersparpläne bei Natixis Interépargne (PEE, PERCO, PER…) und die darin gehaltenen Fonds: Anteile, Anteilswert und Gewinn. Nach dieser ersten Anmeldung laufen Synchronisierungen von selbst, bis Natixis die Sitzung beendet; dann musst du dich erneut verbinden.",
       "errors": {
         "tooManyAttempts": "Natixis Interépargne hat weitere Versuche blockiert. Bitte versuche es später erneut.",
-        "invalidCredentials": "Natixis Interépargne hat die E-Mail oder das Passwort abgelehnt.",
+        "invalidCredentials": "Natixis Interépargne hat die E-Mail, das Passwort oder die Unternehmensnummer abgelehnt. Wenn deine E-Mail mit mehreren Unternehmen verknüpft ist, gib deine Unternehmensnummer ein.",
         "mfaTypeUnsupported": "Dieses Konto bietet nur die Anmeldung per Passkey oder einen zweiten Faktor, den Picsou nicht unterstützt. Picsou braucht die Anmeldung mit Passwort und Codes per SMS, E-Mail oder Sprachanruf: Aktiviere beides in den Sicherheitseinstellungen von Natixis Interépargne.",
         "authAttemptExpired": "Der Anmeldeversuch ist abgelaufen. Bitte starte neu.",
         "sessionExpired": "Die Natixis-Interépargne-Sitzung ist abgelaufen. Verbinde dich erneut, um die Synchronisierung fortzusetzen.",
