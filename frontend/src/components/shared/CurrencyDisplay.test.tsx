@@ -15,6 +15,18 @@ vi.mock('react-i18next', () => ({
 describe('CurrencyDisplay', () => {
   beforeEach(() => {
     useAppStore.getState().setHideAmounts(false)
+    useAppStore.getState().setReferenceCurrency('EUR')
+  })
+
+  it('formats an amount without a currency in the instance reference currency', () => {
+    const { container } = render(<CurrencyDisplay value={1250} />)
+    const span = () => container.querySelector('span')!
+    const eur = span().textContent
+    expect(eur).not.toContain('CHF')
+
+    act(() => useAppStore.getState().setReferenceCurrency('CHF'))
+    expect(span().textContent).toContain('CHF')
+    expect(span().textContent).not.toBe(eur)
   })
 
   it('leaves unsigned amounts neutral by default', () => {

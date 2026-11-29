@@ -14,6 +14,8 @@ export interface SetupStatus {
   integrations: Record<string, boolean>
   // Optional: the wizard's separate client has no demo adapter.
   sso?: SetupSsoInfo
+  /** ISO 4217 code of the instance's converted totals. Absent from a backend older than #849. */
+  referenceCurrency?: string
   desktopMode?: boolean
   desktopLockEnabled?: boolean
   /** The account the desktop password lock opens. Only the app's own window receives it. */

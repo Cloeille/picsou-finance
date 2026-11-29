@@ -199,7 +199,7 @@ export function ProjectionSection() {
         <span>
           {t('analysis.projection.detectedPrefix')}{' '}
           <span className="font-medium tabular-nums text-foreground">
-            {money.amount(detectedAmount, 'EUR', { maximumFractionDigits: 0 })}
+            {money.amount(detectedAmount, undefined, { maximumFractionDigits: 0 })}
           </span>
           {t('analysis.projection.detectedSuffix')}
         </span>

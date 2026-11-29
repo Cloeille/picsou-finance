@@ -29,6 +29,12 @@ admin creation.
 
 ### SSO admin step
 
+`GET /api/setup/status` also carries `referenceCurrency`, the ISO 4217 code every converted total
+is expressed in (net worth, snapshots, allocation, budget). It is `EUR` on every instance for now
+(`REFERENCE_CURRENCY` in `setup_auth/setup.rs`): valuation and FX still convert to EUR, so naming
+another currency would only relabel EUR figures. `useSetupStatus` copies it into the app store,
+and `useMoney()` formats any amount given without a currency in it (#849).
+
 `GET /api/setup/status` carries `sso: { enabled, providerName, adminBootstrap }`.
 `adminBootstrap` is `true` whenever `SSO_ADMIN_GROUP` is set. The admin step then shows no
 password form:

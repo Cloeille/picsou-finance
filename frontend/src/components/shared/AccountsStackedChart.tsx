@@ -113,8 +113,8 @@ export function AccountsStackedChart({ accounts, data }: AccountsStackedChartPro
 
   const labels = useMemo(() => ({
     locale,
-    currency: 'EUR',
-  }), [locale])
+    currency: money.currency,
+  }), [money.currency, locale])
 
   if (data.length === 0) return null
 
