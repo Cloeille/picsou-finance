@@ -401,10 +401,13 @@
       "expenses": "Compulsory monthly expenses",
       "expensesPlaceholder": "1,850",
       "expensesHint": "Rent, loans, utilities, food — what goes out every month no matter what.",
-      "recurringPrefillHint": "Prefilled from your recurring expenses (Budget, Recurring tab). Adjust it: only essential expenses count.",
+      "estimatePrefillHint_one": "Prefilled from your spending over the last month. Adjust it: only essential expenses count.",
+      "estimatePrefillHint_other": "Prefilled from your spending over the last {{count}} months. Adjust it: only essential expenses count.",
+      "recurringPrefillHint": "Prefilled from your recurring expenses. Adjust it: only essential expenses count.",
       "recurringSuggestion": "From your recurring expenses:",
       "suggestion": "Estimated at",
-      "suggestionBasis": "over {{count}} observed months",
+      "suggestionBasis_one": "over {{count}} observed month",
+      "suggestionBasis_other": "over {{count}} observed months",
       "useSuggestion": "Use",
       "months": "Months of expenses to cover",
       "allocation": "Target split of the rest",
@@ -427,13 +430,31 @@
         "donut": "Donut",
         "treemap": "Treemap"
       },
-      "pendingProfiles": "Sector and country breakdowns will appear once your holdings' profiles have been analyzed. Click Refresh profiles below or classify them manually."
+      "pendingProfiles": "Sector and country breakdowns will appear once your holdings' profiles have been analyzed. Click Refresh profiles below or classify them manually.",
+      "unclassifiedAria": "View details of the unclassified amount",
+      "unclassifiedAxisAria": "View details of the unclassified amount for {{dimension}}",
+      "unclassifiedDialogTitle": "Unclassified positions",
+      "unclassifiedDialogDescription": "Positions contributing to the unclassified amount on this breakdown. You can classify them manually.",
+      "unclassifiedDialogEmpty": "All positions are classified on this dimension.",
+      "unclassifiedShare": "{{percent}} of holding",
+      "unclassifiedReasons": {
+        "NO_PROFILE": "No profile (not looked up yet)",
+        "LOOKUP_FAILED": "Profile lookup failed",
+        "NO_DATA": "Profile has no data for this dimension",
+        "INCOMPLETE_COMPOSITION": "Incomplete composition"
+      },
+      "incompleteCompositionHint": "Partial published composition: the remainder is unknown"
     },
     "projection": {
       "title": "Wealth projection",
       "years": "{{count}} years",
       "basis": "Investable base",
       "monthly": "contributions",
+      "monthlySource": "From your monthly investment goals.",
+      "createRecurringLink": "Create one",
+      "detectedPrefix": "Detected: about",
+      "detectedSuffix": "/month, based on your recent contributions",
+      "detectedAction": "Create a monthly investment",
       "nothingToProject": "Set a monthly investment under Goals to see a projection.",
       "disclaimer": "Projected from your recurring contributions, compounded monthly. Excludes property, loans and alternative assets. This is not a forecast.",
       "scenarios": {
@@ -843,7 +864,8 @@
         "energy": "Energy",
         "financial_services": "Financial Services",
         "real_estate": "Real Estate",
-        "private_equity": "Unlisted / private"
+        "private_equity": "Unlisted / private",
+        "other": "Others"
       },
       "countryNames": {
         "US": "United States",
@@ -871,7 +893,8 @@
         "FI": "Finland",
         "NO": "Norway",
         "SG": "Singapore",
-        "XU": "Unlisted"
+        "XU": "Unlisted",
+        "other": "Others"
       }
     }
   },
@@ -1289,7 +1312,7 @@
       "property": "House, apartment, land…",
       "fortuneo": "Sync your Fortuneo accounts",
       "caisseEpargne": "Current account, Livret A, LDDS, PEL, LEP, PER, life insurance, loans and cards at Caisse d'Epargne",
-      "banquePopulaire": "Current account, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, term deposit, cooperative shares, PER, and personal and home loans at Banque Populaire",
+      "banquePopulaire": "Current account, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposit, cooperative shares, PER, and personal and home loans at Banque Populaire",
       "lbp": "Current account, Livret A and LEP at La Banque Postale",
       "bnp": "Current accounts, savings, securities and life insurance at BNP Paribas or Hello bank!"
     },
@@ -1743,6 +1766,15 @@
       "queued": "Sync queued…",
       "syncing": "Syncing…",
       "syncSuccess": "BoursoBank accounts synced.",
+      "skipped": {
+        "count_one": "{{count}} account skipped, details below.",
+        "count_other": "{{count}} accounts skipped, details below.",
+        "title": "Skipped in the last sync",
+        "per": "{{name}} could not be read in the last sync; it shows the values from {{date}}.",
+        "perNew": "A PER could not be read; it is not in Picsou yet.",
+        "thirdParty_one": "{{count}} account BoursoBank aggregates from another bank is not imported; connect that bank directly.",
+        "thirdParty_other": "{{count}} accounts BoursoBank aggregates from other banks are not imported; connect those banks directly."
+      },
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Session active",
@@ -1841,7 +1873,7 @@
       "disconnectConfirmAction": "Delete the stored session",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your Banque Populaire current accounts, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, term deposits, cooperative shares, PER, and personal and home loans on demand. Only the session and your identifier are kept, encrypted; never your password. Contracts Picsou cannot import are listed but never created.",
+      "scope": "Syncs your Banque Populaire current accounts, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposits, cooperative shares, PER, and personal and home loans on demand. Only the session and your identifier are kept, encrypted; never your password. Contracts Picsou cannot import are listed but never created.",
       "notice": {
         "neverStored": "Picsou never sees or stores your password. You click it on the bank's keypad yourself; only the positions of the keys are sent, once.",
         "noRetry": "Picsou never retries a sign-in. If it fails, nothing is sent again until you submit the form yourself.",
@@ -2022,6 +2054,8 @@
       "title": "Natixis Interépargne",
       "login": "E-mail",
       "password": "Password",
+      "companyNumber": "Company number (optional)",
+      "companyNumberHint": "Only needed if your e-mail address is linked to more than one company at Natixis Interépargne.",
       "otpCode": "Verification code",
       "otpPrompt": "Enter the code Natixis Interépargne sent you by SMS, e-mail or voice call.",
       "connect": "Connect",
@@ -2038,7 +2072,7 @@
       "scope": "Syncs your Natixis Interépargne employee savings plans (PEE, PERCO, PER…) and the funds they hold: units, unit value and gain. After this first sign-in, syncs run on their own until Natixis ends the session; you will then be asked to reconnect.",
       "errors": {
         "tooManyAttempts": "Natixis Interépargne blocked further attempts. Please try again later.",
-        "invalidCredentials": "Natixis Interépargne rejected the e-mail or password.",
+        "invalidCredentials": "Natixis Interépargne rejected the e-mail, password, or company number. If your e-mail is linked to multiple companies, enter your company number.",
         "mfaTypeUnsupported": "This account only offers passkey sign-in, or a second factor Picsou cannot handle. Picsou needs password sign-in and codes by SMS, e-mail or voice call: enable both in your Natixis Interépargne security settings.",
         "authAttemptExpired": "The authentication attempt expired. Please start over.",
         "sessionExpired": "The Natixis Interépargne session expired. Reconnect to resume syncing.",

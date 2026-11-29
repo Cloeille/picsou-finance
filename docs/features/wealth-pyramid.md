@@ -158,8 +158,10 @@ exists to prevent.
 
 1. **Window** — the last six *complete* months. Excluding the current month is not optional: a
    partial month drags the mean down by up to a sixth, exactly the direction that under-sizes.
-2. **Scope** — `CHECKING` accounts only, each month's total weighted by the member's share so a
-   couple's joint account is not counted twice.
+2. **Scope** — visible `CHECKING` accounts only, each month's total weighted by the member's share
+   so a couple's joint account is not counted twice. A hidden account's debits are left out, as in
+   the budget queries: it is often a second connector's copy of a visible one, and would count
+   every debit twice. Its credits still match a visible debit as the other leg of a transfer.
 3. **Counterparty matching**, the only reliable rule — a debit is internal when a credit of the
    same amount landed on another readable account within ±3 days. Real double-entry matching,
    so it catches a livret top-up or a PEA funding whatever the wording. A matched credit is
@@ -181,13 +183,16 @@ exists to prevent.
 
 The figure is offered, never stored: accepting it is a `PUT`.
 
-### Prefilling expenses from Budget recurring series
+### Expense suggestion and prefilling
 
-Inside `AllocationTargetsModal`, the monthly essential expenses field also reads the active confirmed recurring series already fetched by Budget → Recurring (`useRecurring` + `recurringSummary().monthlyExpenses`, rounded to the nearest euro, without adding a backend endpoint):
+Inside `AllocationTargetsModal`, the monthly essential expenses field uses a single suggestion source, rounded to the nearest euro:
 
-- **No saved value (`monthlyEssentialExpenses == null`) and active recurring expenses > 0**: the field prefills with the rounded total as soon as the query resolves (unless the user has already typed in the field), with a discreet provenance note explaining that only essential expenses count. Nothing is persisted until the user saves the dialog.
-- **Saved value present**: the saved figure is never overwritten; if the rounded recurring total differs from the current field value, a discreet inline suggestion offers to apply it without saving.
-- **No active recurring expenses**: nothing changes.
+1. **Observed-months estimate first** (`useEssentialExpenseEstimate`, over the last six complete months).
+2. **Budget recurring series as fallback** (`useRecurring` + `recurringSummary().monthlyExpenses`), used only once the estimate query has settled with no figure.
+
+- **No saved value (`monthlyEssentialExpenses == null`)**: the field prefills with that single rounded figure as soon as its query resolves (unless the user has already typed in the field), with a provenance note stating whether it comes from the observed months or from recurring expenses and reminding the member to adjust it. Nothing is persisted until the dialog is saved.
+- **Saved value present (or user-edited value)**: the saved or typed figure is never overwritten; a single inline row displays the suggestion on the left and a right-aligned minimalist `Use` link on the right, applying the value without saving. It stays hidden whenever the current field value already matches to the nearest euro.
+- **Neither source available**: the field remains empty with no suggestion.
 
 ### Key files
 

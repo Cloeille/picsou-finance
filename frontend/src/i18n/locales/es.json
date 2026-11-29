@@ -390,10 +390,13 @@
       "expenses": "Gastos mensuales obligatorios",
       "expensesPlaceholder": "1.850",
       "expensesHint": "Alquiler, préstamos, energía, alimentación — lo que sale cada mes pase lo que pase.",
-      "recurringPrefillHint": "Rellenado a partir de tus gastos recurrentes (Budget, pestaña Recurring). Ajústalo: solo cuentan los gastos obligatorios.",
+      "estimatePrefillHint_one": "Rellenado a partir de tus gastos del último mes. Ajústalo: solo cuentan los gastos obligatorios.",
+      "estimatePrefillHint_other": "Rellenado a partir de tus gastos de los últimos {{count}} meses. Ajústalo: solo cuentan los gastos obligatorios.",
+      "recurringPrefillHint": "Rellenado a partir de tus gastos recurrentes. Ajústalo: solo cuentan los gastos obligatorios.",
       "recurringSuggestion": "Según tus gastos recurrentes:",
       "suggestion": "Estimado en",
-      "suggestionBasis": "sobre {{count}} meses observados",
+      "suggestionBasis_one": "sobre {{count}} mes observado",
+      "suggestionBasis_other": "sobre {{count}} meses observados",
       "useSuggestion": "Usar",
       "months": "Meses de gastos a cubrir",
       "allocation": "Reparto objetivo del resto",
@@ -416,13 +419,31 @@
         "donut": "Anillo",
         "treemap": "Mosaico"
       },
-      "pendingProfiles": "La distribución sectorial y geográfica aparecerá cuando se analicen los perfiles de tus títulos. Pulsa Actualizar perfiles abajo o clasifícalos manualmente."
+      "pendingProfiles": "La distribución sectorial y geográfica aparecerá cuando se analicen los perfiles de tus títulos. Pulsa Actualizar perfiles abajo o clasifícalos manualmente.",
+      "unclassifiedAria": "Ver el detalle del importe sin clasificar",
+      "unclassifiedAxisAria": "Ver el detalle del importe sin clasificar para {{dimension}}",
+      "unclassifiedDialogTitle": "Posiciones sin clasificar",
+      "unclassifiedDialogDescription": "Posiciones que contribuyen al importe sin clasificar de esta distribución. Puedes clasificarlas manualmente.",
+      "unclassifiedDialogEmpty": "Todas las posiciones están clasificadas en esta dimensión.",
+      "unclassifiedShare": "{{percent}} de la posición",
+      "unclassifiedReasons": {
+        "NO_PROFILE": "Sin perfil (aún sin consultar)",
+        "LOOKUP_FAILED": "Error al consultar el perfil",
+        "NO_DATA": "Perfil sin datos para esta dimensión",
+        "INCOMPLETE_COMPOSITION": "Composición incompleta"
+      },
+      "incompleteCompositionHint": "Composición publicada parcial: no se conoce el resto"
     },
     "projection": {
       "title": "Proyección del patrimonio",
       "years": "{{count}} años",
       "basis": "Base invertible",
       "monthly": "aportaciones",
+      "monthlySource": "Según tus objetivos de «Inversión mensual».",
+      "createRecurringLink": "Crear uno",
+      "detectedPrefix": "Detectado: unos",
+      "detectedSuffix": "/mes, según tus aportaciones recientes",
+      "detectedAction": "Crear una inversión mensual",
       "nothingToProject": "Define una inversión mensual en Objetivos para ver una proyección.",
       "disclaimer": "Proyectado a partir de tus aportaciones recurrentes, capitalizado mensualmente. Excluye inmuebles, préstamos y activos alternativos. No es una previsión.",
       "scenarios": {
@@ -832,7 +853,8 @@
         "energy": "Energía",
         "financial_services": "Servicios financieros",
         "real_estate": "Inmobiliario",
-        "private_equity": "No cotizado"
+        "private_equity": "No cotizado",
+        "other": "Otros"
       },
       "countryNames": {
         "US": "Estados Unidos",
@@ -860,7 +882,8 @@
         "FI": "Finlandia",
         "NO": "Noruega",
         "SG": "Singapur",
-        "XU": "No cotizado"
+        "XU": "No cotizado",
+        "other": "Otros"
       }
     }
   },
@@ -983,7 +1006,7 @@
       "revolut": "Phone + passcode, on-demand sync",
       "fortuneo": "Sincronizar tus cuentas Fortuneo",
       "caisseEpargne": "Cuenta corriente, Livret A, LDDS, PEL, LEP, PER, seguro de vida, préstamos y tarjetas en Caisse d'Epargne",
-      "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
+      "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
       "lbp": "Cuenta corriente, Livret A y LEP en La Banque Postale",
       "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!"
     },
@@ -1394,6 +1417,15 @@
       "queued": "Sincronización en cola…",
       "syncing": "Sincronizando…",
       "syncSuccess": "Cuentas de BoursoBank sincronizadas.",
+      "skipped": {
+        "count_one": "{{count}} cuenta omitida, detalle abajo.",
+        "count_other": "{{count}} cuentas omitidas, detalle abajo.",
+        "title": "Omitidas en la última sincronización",
+        "per": "No se pudo leer {{name}} en la última sincronización; muestra los valores del {{date}}.",
+        "perNew": "No se pudo leer un PER; aún no está en Picsou.",
+        "thirdParty_one": "{{count}} cuenta de otro banco agregada por BoursoBank no se importa; conecte ese banco directamente.",
+        "thirdParty_other": "{{count}} cuentas de otros bancos agregadas por BoursoBank no se importan; conecte esos bancos directamente."
+      },
       "clearSession": "Desconectar",
       "noSession": "Ninguna sesión activa",
       "sessionActive": "Sesión activa",
@@ -1492,7 +1524,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
+      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. La pulsas tú mismo en el teclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1673,6 +1705,8 @@
       "title": "Natixis Interépargne",
       "login": "Correo electrónico",
       "password": "Contraseña",
+      "companyNumber": "Número de empresa (opcional)",
+      "companyNumberHint": "Solo es necesario si tu correo electrónico está vinculado a varias empresas en Natixis Interépargne.",
       "otpCode": "Código de verificación",
       "otpPrompt": "Introduce el código que Natixis Interépargne te envió por SMS, correo electrónico o llamada de voz.",
       "connect": "Conectar",
@@ -1689,7 +1723,7 @@
       "scope": "Sincroniza tus planes de ahorro salarial de Natixis Interépargne (PEE, PERCO, PER…) y los fondos que contienen: participaciones, valor liquidativo y ganancia. Tras este primer inicio de sesión, las sincronizaciones se ejecutan solas hasta que Natixis cierre la sesión; entonces deberás volver a conectarte.",
       "errors": {
         "tooManyAttempts": "Natixis Interépargne bloqueó nuevos intentos. Inténtalo más tarde.",
-        "invalidCredentials": "Natixis Interépargne rechazó el correo o la contraseña.",
+        "invalidCredentials": "Natixis Interépargne rechazó el correo, la contraseña o el número de empresa. Si tu correo está vinculado a varias empresas, introduce tu número de empresa.",
         "mfaTypeUnsupported": "Esta cuenta solo ofrece acceso con passkey, o un segundo factor que Picsou no admite. Picsou necesita el acceso con contraseña y los códigos por SMS, correo electrónico o llamada de voz: activa ambos en los ajustes de seguridad de Natixis Interépargne.",
         "authAttemptExpired": "El intento de autenticación caducó. Empieza de nuevo.",
         "sessionExpired": "La sesión de Natixis Interépargne caducó. Vuelve a conectarte para reanudar la sincronización.",

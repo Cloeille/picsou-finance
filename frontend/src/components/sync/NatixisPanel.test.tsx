@@ -109,4 +109,31 @@ describe('NatixisPanel', () => {
     expect(await screen.findByText('sync.natixis.errors.authAttemptExpired')).toBeInTheDocument()
     expect(screen.queryByLabelText('sync.natixis.otpCode')).not.toBeInTheDocument()
   })
+
+  it('omits companyNumber when left blank and sends it as an integer when filled', async () => {
+    apiPost.mockResolvedValue({ data: { processId: 'p1', mfaRequired: true, mfaType: 'SMS' } })
+    const { unmount } = renderPanel()
+
+    await reachSmsCode()
+    expect(apiPost).toHaveBeenCalledWith('/natixis/auth/initiate', { email: 'saver', password: 'pw' })
+    unmount()
+
+    vi.clearAllMocks()
+    apiGet.mockResolvedValue({ data: NO_SESSION })
+    apiPost.mockResolvedValue({ data: { processId: 'p2', mfaRequired: true, mfaType: 'SMS' } })
+    renderPanel()
+
+    fireEvent.change(await screen.findByLabelText('sync.natixis.login'), { target: { value: 'saver' } })
+    fireEvent.change(screen.getByLabelText('sync.natixis.password'), { target: { value: 'pw' } })
+    fireEvent.change(screen.getByLabelText('sync.natixis.companyNumber'), { target: { value: '42 0001abc' } })
+    expect(screen.getByLabelText('sync.natixis.companyNumber')).toHaveValue('420001')
+    fireEvent.click(screen.getByRole('button', { name: 'sync.natixis.connect' }))
+
+    await screen.findByLabelText('sync.natixis.otpCode')
+    expect(apiPost).toHaveBeenCalledWith('/natixis/auth/initiate', {
+      email: 'saver',
+      password: 'pw',
+      companyNumber: 420001,
+    })
+  })
 })

@@ -13,6 +13,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inherits the `PYTHONHOME` the AppImage launcher exports, so the Chromium download and the
   Chromium sidecars (Corum, Amundi, Caisse d'Epargne, …) start instead of failing with
   "No module named 'encodings'".
+### Added
+
+- **Reference currency from the backend (#849, first step).** Totals, charts and Budget figures
+  no longer hard-code EUR: they use the reference currency `GET /api/setup/status` reports. It is
+  still EUR on every instance, so nothing changes on screen yet; choosing another one comes with
+  the valuation and FX steps.
+- **Banque Populaire: Livret d'Epargne Populaire (LEP).** A Livret d'Epargne Populaire (`3/27`)
+  at Banque Populaire is now imported with its balance and transactions, like a Livret A or PEL,
+  as a provisional kind (an unreadable synthesis entry is listed in `unsupported` rather than
+  failing the sync, and a failed transactions read still imports the balance without transactions
+  except on session expiration, where a 401 after replay ends the sync with `SESSION_EXPIRED`
+  without importing the balance). If you created a LEP by hand, delete or archive it first so net
+  worth does not count it twice. See [Banque Populaire sync](docs/features/banque-populaire.md).
+- **BoursoBank: skipped accounts in the Sync tab (#632).** A PER whose page could not be read now
+  shows by name with the date of the values it keeps, and accounts BoursoBank aggregates from other
+  banks show as a count. A sync whose only BoursoBank account is an unreadable PER now succeeds instead
+  of failing.
+- **Explainable and actionable unclassified diversification amounts.** In Analysis → Diversification,
+  the overall "unclassified" badge and each dimension's (Sectors, Regions) unclassified badge are
+  now buttons that open a breakdown dialog listing every contributing position (including funds
+  below the 50 % published-composition floor) with its ticker/ISIN, account, unclassified amount
+  and share of the holding, reason (`NO_PROFILE`, `LOOKUP_FAILED`, `NO_DATA`, or
+  `INCOMPLETE_COMPOSITION`), and a direct "Classify" button wired to the holding classification
+  modal for `NO_PROFILE`, `LOOKUP_FAILED`, and `NO_DATA` rows on member-owned accounts (while
+  `INCOMPLETE_COMPOSITION` rows show a short explanation instead of overwriting the ETF's partial
+  composition). Each axis's `unclassifiedValueEur` equals the exact sum of its listed positions'
+  rounded amounts, and demo mode reflects saved classifications immediately.
+- **Projection monthly inflow source explanation and detected investment suggestion.** In Analysis →
+  Projection, the monthly contributions card now explains that the figure comes from monthly
+  investment goals and links directly to creating one when at 0 €. When no recurring plan is set
+  (or the configured total is significantly below recent activity), the backend estimates net
+  external monthly inflows into investment and dedicated broker cash accounts as the median of
+  active months across the last 6 rolling months (current month included when positive, requiring
+  activity in at least 2 of the last 3 months, excluding internal transfers, trade executions,
+  dividends, and interest, deducting card spend on broker cash accounts, and rounding to the
+  nearest 10 €) and offers a one-click suggestion that opens a prefilled monthly investment goal
+  without ever auto-injecting detected amounts into the projection.
+
+### Changed
+
+- **Single essential-expense suggestion in the allocation targets dialog.** The "My allocation
+  targets" modal now shows one suggestion instead of two: the estimate derived from observed
+  months (rounded to the euro) is used first for both suggestions and empty-field prefilling, with
+  confirmed Budget recurring expenses kept strictly as a fallback when no estimate is available.
+  The suggestion sits on a single row with a right-aligned text "Use" link and hides whenever the
+  field already matches to the nearest euro.
+- **Consistent colour coding for positive and negative signed amounts.** Positive signed flows and
+  variations (such as the "Upcoming (30 d)" card, upcoming capital income — total and individual
+  dividend rows — net cycle balance, P&L, gains, and incoming transactions) now use the same WCAG AA
+  Growth Green (`text-emerald-700 dark:text-emerald-400`) through a single shared helper
+  (`signedAmountClass` / `<CurrencyDisplay colorBySign />`), paired with Alert Red
+  (`text-destructive`) for negative variations while zero amounts, balances, totals, targets, and
+  limits stay in neutral Ledger Ink.
+
+### Fixed
+
+- **Natixis Interépargne: support multi-company e-mail logins with optional company number (#637).**
+  When an e-mail address is linked to multiple companies at Natixis Interépargne
+  (`PASSWORD_COMPANY_NUMBER`), the login form now offers an optional numeric company number field
+  that both the native Rust sidecar and the Python `natixis-auth` sidecar send as a JSON integer on
+  the follow-up `/auth/v1/authenticationModes/search` call, unblocking password + SMS/e-mail/voice
+  authentication instead of failing with `MFA_TYPE_UNSUPPORTED`.
+- **Caisse d'Epargne / Banque Populaire: a current account without a `contractPfmId` no longer fails the whole sync (#859).**
+  A family-1 current account carrying an explicit `identification.contractPfmId: null` is now listed in
+  `unsupported` (keyed by `contract:<contractId.id>`, with its cards skipped) so every other account
+  imports normally; a missing `contractPfmId` key or a malformed non-null id still fails loudly.
+  Synthesis parse errors now also log the failing field path (with no account data) before returning
+  `UPSTREAM_FORMAT_CHANGED`.
+- **Interactive Brokers is now found when searching "ibkr", and both connector pickers search the same text (#876).** The Sync page and the "Add account" modal now share one connector catalog and search across each connector's label, description, and keywords (including `ibkr`, `boursorama`, `transferwise`, `amex`, and `lbp`). The README brokerage section also lists every shipped broker (Trade Republic, Bourse Direct, DEGIRO, and Interactive Brokers / IBKR).
+- **Fortuneo: sign-in no longer stalls behind the cookie banner.** When the consent banner appeared after
+  the login form, it covered the "Connexion" button and the sign-in timed out. The banner is now dismissed
+  again before the click, with Enter as a fallback.
+- **Hidden accounts no longer count in the essential-expense estimate.** A current account synced
+  twice, with one copy hidden, counted every debit twice.
+- **Hidden accounts no longer fill the categorization queue.** Their rows count nowhere in the
+  budget, yet they still showed in the "to categorize" list and its counts, were sent to the AI
+  categorization job, and were counted by the rule preview and "Apply rules". A bank account synced
+  by two connectors, one copy hidden, no longer adds its rows to the queue twice. Hiding or showing
+  an account now refreshes the budget pages and the queue right away (#838).
+- **Crédit Mutuel Épargne Salariale and Natixis fund codes are no longer sent to Yahoo Finance.**
+  The holdings page still asked live prices for their `CMES-` and `NATIXIS-` codes, and the weekly
+  dividend pass asked their dividends, which only got a 404 each time. Neither asks for them now.
+- **An expired BoursoBank session asks for a new login with the in-process connector.** BoursoBank
+  sends an expired session to its logout page, then to another domain, and the connector answered
+  "BoursoBank changed its pages" for good. It now reads that redirect as an expired session, so
+  Picsou logs in again with saved credentials or asks you to.
+- **CIC logins confirmed on the phone go through with the in-process connector.** CIC closes an
+  idle connection just as the next confirmation check goes out on it, and that one failed check
+  withdrew the login as "CIC is temporarily unavailable". The check (and its withdrawal) is now
+  sent again once on a fresh connection, for CIC and Crédit Mutuel Épargne Salariale alike.
+- **Unclassified amounts and wrong synthetic-ETF exposure in Analysis → Diversification.**
+  - Summed distinct raw sub-sector/country labels mapping to the same canonical key while never
+    summing identical raw labels: known Boursorama 2-way French sector collisions (`Biens de
+    consommation cycliques`, `Finance`) are disambiguated against justETF's top-4 sectors by
+    closest weight or routed to `other`, unrecognized labels are logged at debug level, and
+    frontend country labels fall back to `Intl.DisplayNames` in the active language.
+  - Placed top-N ETF composition tails (`50 % ≤ sum < 99 %`, or any `≥ 50 %` distribution carrying
+    an explicit `other` slice from the source) into a classified `other` (`Autres` / `Others`)
+    slice excluded from the Herfindahl / effective-position score, normalized near-complete
+    distributions (`≥ 99 %` with no explicit `other`, or `> 100 %` overshoot) to 100 %, left `< 50 %`
+    remainders unclassified to avoid masking broken scrapes, and aligned the legend and drill-down
+    percentage for merged `Others` slices.
+  - Detected synthetic ETFs whose Boursorama page exposes the physical swap substitution/collateral
+    basket instead of the tracked index (for example BNP Easy STOXX Europe 600 showing 53 %
+    financials and no UK/Switzerland), replacing it with an exact broad-index physical proxy ETF
+    (rejecting sector, regional, exclusion, factor, and thematic sub-indices) or justETF's index
+    breakdown — and dropping the substitution basket with a warning if neither is available.
+  - Restored directly held stock country resolution from valid ISIN prefixes (skipping Boursorama
+    when an ISIN is already known, including supranational `XS…` codes) and Boursorama's quote page
+    (`fv_code_isin`), forwarded persisted `security_profile.isin` on `/api/securities/{ticker}/insight`,
+    allowed raw-ISIN funds unknown to Yahoo to resolve through ETF composition providers, excluded
+    registered crypto coins held in brokerage accounts from equity diversification, prioritized
+    never-fetched profiles ahead of expired `OK` rows while preserving `OK` profiles on 429/network
+    errors, and scheduled an atomic, staggered one-time startup recheck of incomplete profiles.
 
 ## [1.3.2] — 2026-11-26
 

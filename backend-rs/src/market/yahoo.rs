@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::clock::AppClock;
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
+use crate::ledger::providers;
 
 use super::cooldown::YahooCooldown;
 use super::num::{self, json_double, json_i64};
@@ -164,6 +165,9 @@ impl YahooFinance {
         }
         let upper = ticker.to_uppercase();
         if CRYPTO_TICKERS.contains(&upper.as_str()) {
+            return false;
+        }
+        if providers::is_fund_code(&upper) {
             return false;
         }
         if upper.chars().count() == 12 && ISIN_SHAPE.is_match(&upper) {
@@ -489,6 +493,11 @@ impl YahooFinance {
         let quotes = match self.search(ticker).await {
             Ok(quotes) => quotes,
             Err(e) => {
+                if let YahooError::Status { retry_after, .. } = &e
+                    && e.is_rate_limited()
+                {
+                    self.cooldown.arm(retry_after.as_deref());
+                }
                 tracing::debug!(
                     "Yahoo equity profile fetch failed for {}: {e}",
                     safe(ticker)
@@ -525,6 +534,11 @@ impl YahooFinance {
                 .filter(|s| !s.trim().is_empty())
                 .map(str::to_owned),
             Err(e) => {
+                if let YahooError::Status { retry_after, .. } = &e
+                    && e.is_rate_limited()
+                {
+                    self.cooldown.arm(retry_after.as_deref());
+                }
                 tracing::debug!(
                     "Yahoo instrumentType fetch failed for {}: {e}",
                     safe(ticker)

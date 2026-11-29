@@ -206,8 +206,9 @@ describe('CaisseEpargneTab', () => {
         expect(img).toHaveAttribute('src', PAD[index])
         expect(button.children).toHaveLength(1)
       })
-      expect(screen.getByTestId('caisse-epargne-keypad-grid').style.gridTemplateColumns).toBe(
-        'repeat(5, minmax(0, 1fr))',
+      // jsdom 31 serializes the unitless 0 as 0px; both are the same 5-column track list.
+      expect(screen.getByTestId('caisse-epargne-keypad-grid').style.gridTemplateColumns).toMatch(
+        /^repeat\(5, minmax\(0(px)?, 1fr\)\)$/,
       )
     })
 

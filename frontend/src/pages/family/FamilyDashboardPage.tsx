@@ -81,7 +81,7 @@ export function FamilyDashboardPage() {
                   <p className="text-lg font-bold">
                     {money.amount(account.balanceEur)}
                   </p>
-                  {account.currency !== 'EUR' && (
+                  {account.currency !== money.currency && (
                     <p className="text-xs text-muted-foreground">
                       {money.amount(account.balance, account.currency)}
                     </p>

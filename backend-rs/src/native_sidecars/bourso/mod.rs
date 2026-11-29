@@ -63,6 +63,9 @@ const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
                           (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 const LOGGED_IN_MARKER: &str = r#"href="/se-deconnecter""#;
+/// Where BoursoBank sends an expired session (`?expire=1`); its next hop leaves for another
+/// domain. A redirect there is never followed: it means SESSION_EXPIRED (`redirects_to_logout`).
+const LOGOUT_PATH: &str = "/se-deconnecter";
 const BAD_CREDENTIALS_MARKERS: [&str; 3] = [
     "Identifiant ou mot de passe invalide",
     "Erreur d&#039;authentification",
@@ -172,6 +175,22 @@ pub struct AccountPayload {
     pub transactions: Vec<MovementTransaction>,
     pub transaction_warning: Option<String>,
     pub snapshot_complete: bool,
+}
+
+/// An account the dashboard lists that this sync neither imports nor refreshes: a kind and a
+/// fixed code, never an amount or a label. Only a PER carries its id.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedAccount {
+    pub kind: &'static str,
+    pub reason: &'static str,
+    pub external_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountsResponse {
+    pub accounts: Vec<AccountPayload>,
+    pub skipped: Vec<SkippedAccount>,
 }
 
 impl AccountPayload {
@@ -364,12 +383,15 @@ impl SessionClient {
             let Some(loc_val) = resp.headers().get(http::header::LOCATION) else {
                 return Ok(resp);
             };
-            if hop == MAX_REDIRECTS {
-                return Err(NativeError::new(StatusCode::BAD_GATEWAY, FORMAT_CHANGED));
-            }
             let location = loc_val
                 .to_str()
                 .map_err(|_| NativeError::new(StatusCode::BAD_GATEWAY, FORMAT_CHANGED))?;
+            if redirects_to_logout(resp.status(), Some(location), url.as_str()) {
+                return Err(session_expired());
+            }
+            if hop == MAX_REDIRECTS {
+                return Err(NativeError::new(StatusCode::BAD_GATEWAY, FORMAT_CHANGED));
+            }
             url = common::same_origin_url(&self.base_origin, &url, location)
                 .ok_or_else(|| NativeError::new(StatusCode::BAD_GATEWAY, FORMAT_CHANGED))?;
             resp = self
@@ -604,6 +626,23 @@ pub fn redirects_to_identity_selector(
         return false;
     };
     target.path().trim_end_matches('/') == IDENTITY_SELECTOR_PATH
+}
+
+/// A redirect to the logout page, on any host: it is never followed.
+pub fn redirects_to_logout(status: StatusCode, location: Option<&str>, current_url: &str) -> bool {
+    if !status.is_redirection() {
+        return false;
+    }
+    let (Ok(current), Some(location)) = (Url::parse(current_url), location) else {
+        return false;
+    };
+    current
+        .join(location)
+        .is_ok_and(|target| target.path().trim_end_matches('/') == LOGOUT_PATH)
+}
+
+fn session_expired() -> NativeError {
+    NativeError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED")
 }
 
 pub fn redirects_to_profile_notice(
@@ -864,7 +903,7 @@ impl NativeBourso {
         })
     }
 
-    async fn accounts(&self, req: ParsedAccounts) -> Result<Vec<AccountPayload>, NativeError> {
+    async fn accounts(&self, req: ParsedAccounts) -> Result<AccountsResponse, NativeError> {
         let session = SessionClient::new(&self.config)?;
         session.cookies.restore_json(&req.session_state)?;
         self.collect_accounts(&session).await
@@ -1116,9 +1155,17 @@ impl NativeBourso {
         &self,
         session: &SessionClient,
     ) -> Result<reqwest::Response, NativeError> {
-        session
+        let response = session
             .get_with_header(ACCOUNTS_PATH, "X-Requested-With", "XMLHttpRequest")
-            .await
+            .await?;
+        let location = response
+            .headers()
+            .get(http::header::LOCATION)
+            .and_then(|v| v.to_str().ok());
+        if redirects_to_logout(response.status(), location, &self.config.base_url) {
+            return Err(session_expired());
+        }
+        Ok(response)
     }
 
     async fn dismiss_profile_notice(
@@ -1299,6 +1346,7 @@ impl NativeBourso {
         if status == StatusCode::UNAUTHORIZED
             || status == StatusCode::FORBIDDEN
             || (status.is_redirection() && location.contains(LOGIN_PATH))
+            || redirects_to_logout(status, Some(location), &positions_url)
         {
             return Err(NativeError::new(
                 StatusCode::UNAUTHORIZED,
@@ -1340,7 +1388,7 @@ impl NativeBourso {
         session: &SessionClient,
         account_id: &str,
         account_href: &str,
-    ) -> Result<Option<accounts_parser::LineValuedSummary>, NativeError> {
+    ) -> Result<Result<accounts_parser::LineValuedSummary, &'static str>, NativeError> {
         let (status, text) = self.positions_page(session, account_href, "PER").await?;
         let short = &account_id[..account_id.len().min(8)];
         if status != StatusCode::OK {
@@ -1348,20 +1396,20 @@ impl NativeBourso {
                 "BoursoBank: PER {short}… unreadable, skipped (UPSTREAM_FORMAT_CHANGED: PER page answered HTTP {})",
                 status.as_u16()
             );
-            return Ok(None);
+            return Ok(Err("UPSTREAM_FORMAT_CHANGED"));
         }
         match parse_per(&text).and_then(|plan| {
             guard_symbol_collisions(&plan.positions)?;
             Ok(plan)
         }) {
-            Ok(plan) => Ok(Some(plan)),
+            Ok(plan) => Ok(Ok(plan)),
             Err(exc) => {
                 tracing::warn!(
                     "BoursoBank: PER {short}… unreadable, skipped ({}: {})",
                     exc.code,
                     exc.message
                 );
-                Ok(None)
+                Ok(Err(exc.code))
             }
         }
     }
@@ -1528,7 +1576,7 @@ impl NativeBourso {
     async fn collect_accounts(
         &self,
         session: &SessionClient,
-    ) -> Result<Vec<AccountPayload>, NativeError> {
+    ) -> Result<AccountsResponse, NativeError> {
         let deadline = Instant::now() + self.config.accounts_history_deadline;
 
         let mut home = self.home(session).await?;
@@ -1552,6 +1600,13 @@ impl NativeBourso {
                 "BoursoBank: skipped {third_party} aggregated third-party account(s) -- out of scope"
             );
         }
+        let mut skipped: Vec<SkippedAccount> = (0..third_party)
+            .map(|_| SkippedAccount {
+                kind: "THIRD_PARTY",
+                reason: "OUT_OF_SCOPE",
+                external_id: None,
+            })
+            .collect();
 
         let mut payloads: Vec<AccountPayload> = Vec::with_capacity(accounts.len());
         let mut history_pending: Vec<(usize, String)> = Vec::new();
@@ -1582,10 +1637,17 @@ impl NativeBourso {
                     entry.valuation_line_count = Some(contract.valuation_line_count);
                 }
                 AccountKind::Per => {
-                    let Some(plan) = self.read_per(session, &account.id, &account.href).await?
-                    else {
-                        unreadable_per += 1;
-                        continue;
+                    let plan = match self.read_per(session, &account.id, &account.href).await? {
+                        Ok(plan) => plan,
+                        Err(reason) => {
+                            unreadable_per += 1;
+                            skipped.push(SkippedAccount {
+                                kind: "PER_UNREADABLE",
+                                reason,
+                                external_id: Some(entry.external_id),
+                            });
+                            continue;
+                        }
                     };
                     entry.balance_eur = plan.total_eur;
                     entry.cash_balance = Some(plan.cash_eur);
@@ -1651,7 +1713,10 @@ impl NativeBourso {
             entry.validate()?;
         }
 
-        Ok(payloads)
+        Ok(AccountsResponse {
+            accounts: payloads,
+            skipped,
+        })
     }
 }
 
