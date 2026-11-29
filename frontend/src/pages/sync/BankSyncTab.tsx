@@ -144,10 +144,10 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         const errorCode = extractTypedErrorCode(err)
         setCallbackStatus('error')
         if (errorCode === NO_ACCOUNTS_CODE) {
-          setCallbackError(t('sync.banks.noAccountsError'), errorCode)
+          setCallbackError(t('sync.banks.noAccountsError'), errorCode, 'complete')
           cleanBankCallbackUrl()
         } else {
-          setCallbackError(extractErrorMessage(err), errorCode)
+          setCallbackError(extractErrorMessage(err), errorCode, 'complete')
         }
       },
     })
@@ -170,7 +170,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
       handledError.current = oauthError
       const detail = searchParams.get('error_description') || oauthError
       setCallbackStatus('error')
-      setCallbackError(detail, null)
+      setCallbackError(detail, null, 'complete')
       cleanBankCallbackUrl()
     }
   }, [searchParams, completeCallback, setCallbackError, cleanBankCallbackUrl])
@@ -208,11 +208,19 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
       onSuccess: (data) => {
         initiateErr.setError(null)
         void openAuthLink(data.authLink, (err) => {
-          initiateErr.setError(extractErrorMessage(err, t('sync.banks.initiateError')), extractTypedErrorCode(err))
+          initiateErr.setError(
+            extractErrorMessage(err, t('sync.banks.initiateError')),
+            extractTypedErrorCode(err),
+            'initiate',
+          )
         })
       },
       onError: (err: unknown) => {
-        initiateErr.setError(extractErrorMessage(err, t('sync.banks.initiateError')), extractTypedErrorCode(err))
+        initiateErr.setError(
+          extractErrorMessage(err, t('sync.banks.initiateError')),
+          extractTypedErrorCode(err),
+          'initiate',
+        )
       },
     })
   }
@@ -227,7 +235,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
           const message = errorCode === NO_ACCOUNTS_CODE
             ? t('sync.banks.noAccountsError')
             : formatApiError(err, t, 'sync.banks.callbackError')
-          retryErr.setError(message, errorCode)
+          retryErr.setError(message, errorCode, 'sync')
         },
       })
     } catch {
@@ -253,14 +261,22 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
           void openAuthLink(
             data.authLink,
             (err) => {
-              retryErr.setError(formatApiError(err, t, 'sync.banks.initiateError'), extractTypedErrorCode(err))
+              retryErr.setError(
+                formatApiError(err, t, 'sync.banks.initiateError'),
+                extractTypedErrorCode(err),
+                'initiate',
+              )
             },
             id,
           )
         }
       },
       onError: (err: unknown) => {
-        retryErr.setError(formatApiError(err, t, 'sync.banks.initiateError'), extractTypedErrorCode(err))
+        retryErr.setError(
+          formatApiError(err, t, 'sync.banks.initiateError'),
+          extractTypedErrorCode(err),
+          'initiate',
+        )
       },
     })
   }
@@ -300,7 +316,11 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
               {callbackStatus === 'error' && `${t('sync.banks.callbackError')}${callbackErr.error ? `: ${callbackErr.error}` : ''}`}
             </span>
             {callbackStatus === 'error' && (
-              <ReportConnectorIssueButton connectorId="enable-banking" errorCode={callbackErr.errorCode} />
+              <ReportConnectorIssueButton
+                connectorId="enable-banking"
+                errorCode={callbackErr.errorCode}
+                step={callbackErr.errorStep}
+              />
             )}
           </CardContent>
         </Card>
@@ -312,7 +332,11 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
           <CardContent className="flex flex-wrap items-center gap-3">
             <Warning className="size-4 shrink-0 text-destructive" />
             <span className="min-w-0 flex-1 text-sm font-medium text-destructive">{initiateErr.error}</span>
-            <ReportConnectorIssueButton connectorId="enable-banking" errorCode={initiateErr.errorCode} />
+            <ReportConnectorIssueButton
+              connectorId="enable-banking"
+              errorCode={initiateErr.errorCode}
+              step={initiateErr.errorStep}
+            />
             <Button variant="outline" size="sm" onClick={() => initiateErr.setError(null)}>
               {t('common.close')}
             </Button>
@@ -326,7 +350,11 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
           <CardContent className="flex flex-wrap items-center gap-3">
             <Warning className="size-4 shrink-0 text-destructive" />
             <span className="min-w-0 flex-1 text-sm font-medium text-destructive">{retryErr.error}</span>
-            <ReportConnectorIssueButton connectorId="enable-banking" errorCode={retryErr.errorCode} />
+            <ReportConnectorIssueButton
+              connectorId="enable-banking"
+              errorCode={retryErr.errorCode}
+              step={retryErr.errorStep}
+            />
             <Button variant="outline" size="sm" onClick={() => retryErr.setError(null)}>
               {t('common.close')}
             </Button>
@@ -402,6 +430,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
                             <ReportConnectorIssueButton
                               connectorId="enable-banking"
                               errorCode={NO_ACCOUNTS_CODE}
+                              step="sync"
                               iconOnly
                             />
                           </>
@@ -433,6 +462,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
                             <ReportConnectorIssueButton
                               connectorId="enable-banking"
                               errorCode="SYNC_FAILED"
+                              step="sync"
                               iconOnly
                             />
                           </>

@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **More actionable broken-connector issue reports.** The "Report this problem" dialog on bank
+  connector errors now includes an allowlisted failing step (`initiate`, `keypad`, `webview`,
+  `complete`, `sync`, `status`, or `disconnect`) and a short optional context prompt reminding users
+  never to paste personal data, while hiding the button on expected user or session-lifecycle errors
+  (`SESSION_EXPIRED`, `HUMAN_VERIFICATION_REQUIRED`, `INVALID_CREDENTIALS`, `RATE_LIMITED`, and
+  timeouts) so routine re-authentication prompts no longer open bug reports.
 - **Single essential-expense suggestion in the allocation targets dialog.** The "My allocation
   targets" modal now shows one suggestion instead of two: the estimate derived from observed
   months (rounded to the euro) is used first for both suggestions and empty-field prefilling, with

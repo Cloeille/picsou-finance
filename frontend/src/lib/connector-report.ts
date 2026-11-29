@@ -95,6 +95,56 @@ export const KNOWN_CONNECTOR_ERROR_CODES: ReadonlySet<string> = new Set([
 
 export type ConnectorRuntime = 'desktop' | 'web'
 
+/**
+ * Strict allowlist of connector workflow steps allowed in a broken-connector
+ * GitHub issue report so maintainers know which phase failed without leaking
+ * any user or bank data.
+ */
+export const CONNECTOR_REPORT_STEPS = [
+  'initiate',
+  'keypad',
+  'webview',
+  'complete',
+  'sync',
+  'status',
+  'disconnect',
+] as const
+
+export type ConnectorReportStep = (typeof CONNECTOR_REPORT_STEPS)[number]
+
+const CONNECTOR_REPORT_STEP_SET: ReadonlySet<string> = new Set(CONNECTOR_REPORT_STEPS)
+
+/**
+ * Subset of `KNOWN_CONNECTOR_ERROR_CODES` that represent an actual connector,
+ * parser, upstream, or internal failure worth reporting on GitHub. Expected
+ * user/session errors (`SESSION_EXPIRED`, `INVALID_CREDENTIALS`, `RATE_LIMITED`,
+ * `HUMAN_VERIFICATION_REQUIRED`, timeouts, bank-side actions) are excluded so
+ * routine re-authentication prompts do not generate noise issues.
+ */
+export const REPORTABLE_CONNECTOR_ERROR_CODES: ReadonlySet<string> = new Set([
+  'CAPTCHA_BLOCKED',
+  'IDENTITY_SELECTION_UNSUPPORTED',
+  'MFA_TYPE_UNSUPPORTED',
+  'MULTIPLE_CONTRACTS',
+  'KEYPAD_CHANGED',
+  'INVALID_POSITIONS',
+  'INVALID_SESSION_STATE',
+  'PORTFOLIO_INCOMPLETE',
+  'UPSTREAM_FORMAT_CHANGED',
+  'UPSTREAM_UNAVAILABLE',
+  'INVALID_DATA',
+  'INTERNAL_ERROR',
+  'ENABLE_BANKING_NO_ACCOUNTS',
+  'SYNC_FAILED',
+  'UNKNOWN',
+])
+
+const REPORT_CONTEXT_PROMPT = [
+  '## Additional context (optional)',
+  '- What happened or which account type / regional bank you were connecting:',
+  '- Technical error line from Picsou logs, if available (never paste personal data, balances, IBANs, or credentials):',
+].join('\n')
+
 const SAFE_VERSION_RE = /^v?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,20})?(?:\+[0-9A-Za-z.-]{1,20})?$/
 
 /** Returns the code if it is in the typed allowlist, otherwise `'UNKNOWN'`. */
@@ -103,6 +153,22 @@ export function sanitizeConnectorErrorCode(code?: string | null): string {
     return code
   }
   return 'UNKNOWN'
+}
+
+/** Returns the step if it is in the typed allowlist, otherwise `undefined`. */
+export function sanitizeConnectorReportStep(step?: string | null): ConnectorReportStep | undefined {
+  if (typeof step === 'string' && CONNECTOR_REPORT_STEP_SET.has(step)) {
+    return step as ConnectorReportStep
+  }
+  return undefined
+}
+
+/**
+ * Returns `true` when the typed connector error code warrants a broken-connector
+ * GitHub issue report, and `false` for expected user or session-lifecycle errors.
+ */
+export function isReportableConnectorErrorCode(code?: string | null): boolean {
+  return REPORTABLE_CONNECTOR_ERROR_CODES.has(sanitizeConnectorErrorCode(code))
 }
 
 /**
@@ -126,6 +192,7 @@ function sanitizeAppVersion(version?: string | null): string {
 export interface ConnectorReportInput {
   connectorId: BankConnectorId
   errorCode?: string | null
+  step?: ConnectorReportStep | string | null
   appVersion?: string | null
   runtime: ConnectorRuntime
 }
@@ -133,6 +200,7 @@ export interface ConnectorReportInput {
 export interface ConnectorReport {
   connectorId: string
   errorCode: string
+  step?: ConnectorReportStep
   appVersion: string
   runtime: ConnectorRuntime
   title: string
@@ -142,24 +210,28 @@ export interface ConnectorReport {
 
 /**
  * Builds the exact prefilled GitHub issue title, body, and URL for a broken
- * bank connector using ONLY the four allowlisted technical fields.
+ * bank connector using ONLY allowlisted technical fields plus a static optional
+ * context prompt.
  */
 export function buildConnectorReport(input: ConnectorReportInput): ConnectorReport {
   const connectorId = BANK_CONNECTOR_ID_SET.has(input.connectorId) ? input.connectorId : 'unknown'
   const errorCode = sanitizeConnectorErrorCode(input.errorCode)
+  const step = sanitizeConnectorReportStep(input.step)
   const appVersion = sanitizeAppVersion(input.appVersion)
   const runtime: ConnectorRuntime = input.runtime === 'desktop' ? 'desktop' : 'web'
 
   const title = `Broken bank connector: ${connectorId} (${errorCode})`
-  const body = [
+  const metadataLines = [
     `- Connector: ${connectorId}`,
     `- Error code: ${errorCode}`,
+    ...(step ? [`- Step: ${step}`] : []),
     `- App version: ${appVersion}`,
     `- Runtime: ${runtime}`,
-  ].join('\n')
+  ]
+  const body = `${metadataLines.join('\n')}\n\n${REPORT_CONTEXT_PROMPT}`
 
   const params = new URLSearchParams({ title, body })
   const url = `${PICSOU_NEW_ISSUE_URL}?${params.toString()}`
 
-  return { connectorId, errorCode, appVersion, runtime, title, body, url }
+  return { connectorId, errorCode, ...(step ? { step } : {}), appVersion, runtime, title, body, url }
 }

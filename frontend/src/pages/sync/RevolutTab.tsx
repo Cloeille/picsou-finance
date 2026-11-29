@@ -36,7 +36,7 @@ export function RevolutTab() {
   // This tab is pure auto-sync — no selection step — so a successful discovery immediately
   // persists everything found: refreshes accounts already imported and auto-adds any new
   // pocket/vault.
-  const { errorMsg, errorCode, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } =
+  const { errorMsg, errorCode, errorStep, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } =
     useRevolutDiscovery({
       onStart: () => setJustSynced(false),
       onFinished: (data) => {
@@ -48,7 +48,7 @@ export function RevolutTab() {
                 setCredentials((c) => ({ ...c, phoneNumber: '', passcode: '' }))
                 setJustSynced(true)
               },
-              onError: (err) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err)),
+              onError: (err) => setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err), 'complete'),
             },
           )
         } else {
@@ -64,7 +64,7 @@ export function RevolutTab() {
         setJustSynced(false)
       },
       onSyncing: () => attachDiscovery(),
-      onError: (msg, code) => setErrorMsg(msg, code),
+      onError: (msg, code, step) => setErrorMsg(msg, code, step),
     })
 
   // Covers the brief round-trip before the 202 response flips isSyncing to true, plus
@@ -117,7 +117,7 @@ export function RevolutTab() {
             <div className="flex flex-wrap items-center gap-3">
               <Warning className="size-5 text-destructive shrink-0" />
               <p role="alert" className="min-w-0 text-sm text-destructive flex-1">{errorMsg}</p>
-              <ReportConnectorIssueButton connectorId="revolut" errorCode={errorCode} />
+              <ReportConnectorIssueButton connectorId="revolut" errorCode={errorCode} step={errorStep} />
               <Button size="sm" variant="outline" onClick={() => setErrorMsg(null)}>
                 {t('sync.banks.retry')}
               </Button>

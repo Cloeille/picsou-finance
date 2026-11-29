@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
 import type { ReactNode } from "react"
@@ -20,6 +20,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useProviderSession } from "@/features/sync/hooks"
+import { useConnectorError } from "@/features/sync/use-connector-error"
 import { sidecarProviders } from "@/features/sync/providers"
 import type { Credentials, PanelProviderId, SecondFactor } from "@/features/sync/providers"
 import { extractTypedErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from "@/lib/connector-report"
@@ -197,12 +198,7 @@ export function SidecarSessionPanel({
   const [remember, setRemember] = useState(false)
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
-  const [error, setErrorState] = useState<string | null>(null)
-  const [errorCode, setErrorCode] = useState<string | null>(null)
-  const setError = useCallback((message: string | null, code?: string | null) => {
-    setErrorState(message)
-    setErrorCode(message ? (code ?? null) : null)
-  }, [])
+  const { error, errorCode, errorStep, setError } = useConnectorError()
   const [lostConfirmationAt, setLostConfirmationAt] = useState<number | null>(null)
   const webviewSubmitting = useRef(false)
   const notifyConnectedOnSuccess = useRef(false)
@@ -262,7 +258,7 @@ export function SidecarSessionPanel({
             setLostConfirmationAt(Date.now())
             return
           }
-          setError(formatError(value), extractTypedErrorCode(value))
+          setError(formatError(value), extractTypedErrorCode(value), "complete")
           setCode("")
           if (otpRetryable && getErrorCode(value) === "INVALID_OTP") {
             setAuthState("AWAITING_OTP")
@@ -280,7 +276,7 @@ export function SidecarSessionPanel({
     setPassword("")
     if (result.mfaRequired) {
       if (!result.processId) {
-        setError(t(key("errors.formatChanged")), "UPSTREAM_FORMAT_CHANGED")
+        setError(t(key("errors.formatChanged")), "UPSTREAM_FORMAT_CHANGED", "initiate")
         setAuthState("ERROR")
         return
       }
@@ -303,7 +299,7 @@ export function SidecarSessionPanel({
 
   const handleInitError = (value: unknown) => {
     setPassword("")
-    setError(formatError(value), extractTypedErrorCode(value))
+    setError(formatError(value), extractTypedErrorCode(value), "initiate")
     setAuthState("ERROR")
   }
 
@@ -334,6 +330,13 @@ export function SidecarSessionPanel({
       ? (status.data?.lastSyncError ?? null)
       : statusError
         ? extractTypedErrorCode(status.error)
+        : null
+  const visibleErrorStep = error
+    ? errorStep
+    : backgroundError
+      ? "sync"
+      : statusError
+        ? "status"
         : null
 
   const { refetch: refetchStatus } = status
@@ -376,6 +379,7 @@ export function SidecarSessionPanel({
             setError(
               suffix ? t(`${translationPrefix}.errors.${suffix}`) : t(`${translationPrefix}.errors.serverError`),
               res.errorCode ?? null,
+              "webview",
             )
             setAuthState("ERROR")
           }
@@ -387,7 +391,7 @@ export function SidecarSessionPanel({
           setWebviewProcessId(null)
           const httpStatus = getErrorStatus(value)
           if (httpStatus === 429) {
-            setError(t(`${translationPrefix}.errors.tooManyAttempts`), "RATE_LIMITED")
+            setError(t(`${translationPrefix}.errors.tooManyAttempts`), "RATE_LIMITED", "webview")
           } else {
             const code = getErrorCode(value)
             const suffix = code ? ERROR_MESSAGE_SUFFIXES[code] : undefined
@@ -396,6 +400,7 @@ export function SidecarSessionPanel({
                 ? t(`${translationPrefix}.errors.${suffix}`)
                 : extractErrorMessage(value, t(`${translationPrefix}.errors.serverError`)),
               extractTypedErrorCode(value),
+              "webview",
             )
           }
           setAuthState("ERROR")
@@ -419,14 +424,14 @@ export function SidecarSessionPanel({
     try {
       const result = await webview.start()
       if (!result.processId) {
-        setError(t(key("errors.serverError")), "INTERNAL_ERROR")
+        setError(t(key("errors.serverError")), "INTERNAL_ERROR", "webview")
         setAuthState("ERROR")
         return
       }
       setWebviewProcessId(result.processId)
       setAuthState("WEBVIEW_WAITING")
     } catch (value) {
-      setError(formatError(value), extractTypedErrorCode(value))
+      setError(formatError(value), extractTypedErrorCode(value), "webview")
       setAuthState("ERROR")
     } finally {
       webviewSubmitting.current = false
@@ -449,7 +454,7 @@ export function SidecarSessionPanel({
     const timer = setInterval(() => {
       if (Date.now() - lostConfirmationAt >= LOST_CONFIRMATION_WAIT_MS) {
         setLostConfirmationAt(null)
-        setError(t(`${translationPrefix}.errors.appValidationTimeout`), "APP_VALIDATION_TIMEOUT")
+        setError(t(`${translationPrefix}.errors.appValidationTimeout`), "APP_VALIDATION_TIMEOUT", "complete")
         setAuthState("ERROR")
         setProcessId(null)
         return
@@ -533,6 +538,7 @@ export function SidecarSessionPanel({
             <ReportConnectorIssueButton
               connectorId={SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider]}
               errorCode={visibleErrorCode}
+              step={visibleErrorStep}
             />
             {(error || statusError) && (
               <Button
@@ -568,7 +574,7 @@ export function SidecarSessionPanel({
             onClick={() => {
               setError(null)
               sync.mutate(undefined, {
-                onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+                onError: (value) => setError(formatError(value), extractTypedErrorCode(value), "sync"),
               })
             }}
             disabled={requestingSync}
@@ -587,7 +593,7 @@ export function SidecarSessionPanel({
                   notifyConnectedOnSuccess.current = false
                   resetAuth()
                 },
-                onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+                onError: (value) => setError(formatError(value), extractTypedErrorCode(value), "disconnect"),
               })
             }}
             disabled={logout.isPending}
