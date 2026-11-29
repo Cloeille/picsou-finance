@@ -49,6 +49,7 @@ import { DesktopLockCard } from './security/DesktopLockCard'
 import { AccessKeysSection } from './sections/AccessKeysSection'
 import { ProfileSection } from './sections/ProfileSection'
 import { ConnectedAppsSection } from './sections/ConnectedAppsSection'
+import { DeletedAccountsSection } from './sections/DeletedAccountsSection'
 
 // ---------------------------------------------------------------------------
 // Toggle group button (theme / language)
@@ -516,6 +517,13 @@ export function SettingsPage() {
             description={t('settings.profile.description')}
           >
             <ProfileSection />
+          </SectionCard>
+
+          <SectionCard
+            title={t('settings.deletedAccounts.title')}
+            description={t('settings.deletedAccounts.description')}
+          >
+            <DeletedAccountsSection />
           </SectionCard>
         </div>
       )}

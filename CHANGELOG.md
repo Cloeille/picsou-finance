@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "No module named 'encodings'".
 ### Added
 
+- **Restore a deleted account (#751).** Settings → Profile & Account lists your deleted accounts
+  with a Restore button. A restored account comes back with its balance history, transactions,
+  holdings and shares, and the next sync updates it again. A restore is refused when a live account
+  with the same provider identifier or the same IBAN and currency exists. A connection removed with
+  the account, a loan link or an SCPI fund link must be set up again.
 - **Daily sync times on the admin page (#756).** The admin picks one to four times a day for the
   daily bank sync, in `APP_TIMEZONE`. The default stays a single 08:00 sync, and a change applies
   without a restart. Balance snapshots still run once a day, right after the first sync. To stay

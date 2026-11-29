@@ -513,6 +513,30 @@ a decade between the two, and the five-year tax clock runs from the former.
 
 ---
 
+#### `GET /api/accounts/deleted`
+
+Lists the authenticated member's own soft-deleted accounts (most recently deleted first). Co-owned accounts deleted by another member are never returned.
+
+- **Auth:** Required
+- **Body:** none
+
+**Response `200`:** array of `DeletedAccountResponse` (`id`, `name`, `type`, `provider`, `institutionName`, `currency`, `currentBalance`, `isManual`, `deletedAt`).
+
+---
+
+#### `POST /api/accounts/{id}/restore`
+
+Restores an owned, soft-deleted account (`deleted_at = NULL`) with its balance history, transactions, and ownership rows intact.
+
+- **Auth:** Required
+- **Body:** none
+
+**Response `200`:** `AccountResponse`
+
+**Errors:** `404` (unknown id, live account, or account owned by another member), `409` (`code: "ACCOUNT_RESTORE_DUPLICATE"` when another live account of the member already has the same `external_account_id` or `(iban, currency)`).
+
+---
+
 #### `PUT /api/accounts/{id}/display`
 
 Collapse one account in the account list (Tout tab). Display-only: the

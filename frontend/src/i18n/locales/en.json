@@ -2591,7 +2591,22 @@
     "profilePhotoInvalid": "Please select a valid image (PNG, JPG, or WebP).",
     "usernameTooShort": "Username must be at least 3 characters.",
     "usernameInvalidChars": "Use only letters, numbers, hyphens, or underscores.",
-    "usernameTaken": "This username is already taken."
+    "usernameTaken": "This username is already taken.",
+    "deletedAccounts": {
+      "title": "Deleted accounts",
+      "description": "Restore a deleted account with its balance history and transactions. Removed sync connections, loan links, and SCPI fund links must be set up again.",
+      "loading": "Loading deleted accounts...",
+      "loadError": "Deleted accounts could not be loaded.",
+      "empty": "No deleted accounts.",
+      "manual": "Manual account",
+      "deletedOn": "Deleted on {{date}}",
+      "restore": "Restore",
+      "restoring": "Restoring...",
+      "restored": "Account \"{{name}}\" restored.",
+      "duplicateError": "Cannot restore this account: an active account with the same identifier or IBAN already exists.",
+      "walletRemovedError": "The wallet behind this account was removed. Add the wallet again from the Sync page instead.",
+      "restoreError": "Could not restore this account. Please try again."
+    }
   },
   "accessKeys": {
     "sectionTitle": "Access keys & MCP",
