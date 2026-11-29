@@ -371,7 +371,7 @@ export function SettingsPage() {
                 {t('settings.amounts')}
               </CardTitle>
               <span className="rounded-md bg-muted/60 px-2.5 py-1 text-xs font-medium tabular-nums text-muted-foreground">
-                {money.amount(1234.56, 'EUR')}
+                {money.amount(1234.56)}
               </span>
             </CardHeader>
             <CardContent>

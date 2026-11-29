@@ -169,7 +169,7 @@ function TargetsForm({
                     <>
                       {t('analysis.targets.suggestion')}{' '}
                       <span className="font-medium text-foreground tabular-nums">
-                        {money.amount(suggestion.amount, 'EUR', { maximumFractionDigits: 0 })}
+                        {money.amount(suggestion.amount, undefined, { maximumFractionDigits: 0 })}
                       </span>{' '}
                       {t('analysis.targets.suggestionBasis', { count: suggestion.monthsObserved })}
                     </>
@@ -177,7 +177,7 @@ function TargetsForm({
                     <>
                       {t('analysis.targets.recurringSuggestion')}{' '}
                       <span className="font-medium text-foreground tabular-nums">
-                        {money.amount(suggestion.amount, 'EUR', { maximumFractionDigits: 0 })}
+                        {money.amount(suggestion.amount, undefined, { maximumFractionDigits: 0 })}
                       </span>
                     </>
                   )}

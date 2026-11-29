@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reference currency from the backend (#849, first step).** Totals, charts and Budget figures
+  no longer hard-code EUR: they use the reference currency `GET /api/setup/status` reports. It is
+  still EUR on every instance, so nothing changes on screen yet; choosing another one comes with
+  the valuation and FX steps.
 - **BoursoBank: skipped accounts in the Sync tab (#632).** A PER whose page could not be read now
   shows by name with the date of the values it keeps, and accounts BoursoBank aggregates from other
   banks show as a count. A sync whose only BoursoBank account is an unreadable PER now succeeds instead

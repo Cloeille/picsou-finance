@@ -335,8 +335,8 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     projection: projection?.label ?? '',
     performance: t('dashboard.portfolioPerformance'),
     locale,
-    currency: 'EUR',
-  }), [t, locale, target?.label, projection?.label])
+    currency: money.currency,
+  }), [money.currency, t, locale, target?.label, projection?.label])
 
   const xAxisFormatter = useMemo(() => {
     const spanMs = xDomain ? xDomain[1] - xDomain[0] : 0

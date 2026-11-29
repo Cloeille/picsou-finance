@@ -190,8 +190,8 @@ export function OverviewTab() {
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {t('budget.overview.incomeVsExpense', {
-              income: money.amount(cashflow ? Math.round(cashflow.income) : 0, 'EUR', { maximumFractionDigits: 0 }),
-              expense: money.amount(cashflow ? Math.round(cashflow.expense) : 0, 'EUR', { maximumFractionDigits: 0 }),
+              income: money.amount(cashflow ? Math.round(cashflow.income) : 0, undefined, { maximumFractionDigits: 0 }),
+              expense: money.amount(cashflow ? Math.round(cashflow.expense) : 0, undefined, { maximumFractionDigits: 0 }),
             })}
           </p>
         </RecapCard>
@@ -229,7 +229,7 @@ export function OverviewTab() {
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {t('budget.overview.contributedThisCycle', {
-              amount: money.amount(allocation ? Math.round(allocation.totalContributions) : 0, 'EUR', { maximumFractionDigits: 0 }),
+              amount: money.amount(allocation ? Math.round(allocation.totalContributions) : 0, undefined, { maximumFractionDigits: 0 }),
             })}
           </p>
         </RecapCard>
