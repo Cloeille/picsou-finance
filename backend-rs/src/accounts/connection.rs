@@ -5,8 +5,12 @@ use std::collections::HashSet;
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use chrono::{DateTime, NaiveDateTime, Utc};
+use rust_decimal::Decimal;
 use serde::Serialize;
 
+use super::dto::AccountResponse;
+use super::jdecimal;
 use super::meta::detach_scpi_funds;
 use super::seams::{ConnectionKind, ConnectionRef};
 use crate::AppState;
@@ -16,7 +20,24 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
 use crate::ledger::accounts;
 use crate::ledger::locks::LockedConnection;
-use crate::ledger::model::{Account, CORUM_LIFE_EXTERNAL_ID_PREFIX};
+use crate::ledger::model::{Account, AccountType, CORUM_LIFE_EXTERNAL_ID_PREFIX};
+
+#[serde_with::skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedAccountResponse {
+    pub id: i64,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub account_type: AccountType,
+    pub provider: Option<String>,
+    pub institution_name: Option<String>,
+    pub currency: String,
+    #[serde(with = "jdecimal")]
+    pub current_balance: Decimal,
+    pub is_manual: bool,
+    pub deleted_at: DateTime<Utc>,
+}
 
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -342,4 +363,93 @@ async fn soft_delete(
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+fn deleted_at_utc(local: NaiveDateTime, zone: chrono_tz::Tz) -> DateTime<Utc> {
+    local
+        .and_local_timezone(zone)
+        .earliest()
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|| local.and_utc())
+}
+
+/// `GET /api/accounts/deleted`: lists the authenticated member's own soft-deleted accounts.
+pub async fn list_deleted_accounts(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> AppResult<axum::Json<Vec<DeletedAccountResponse>>> {
+    let zone = state.clock.zone();
+    let rows = accounts::find_soft_deleted_by_member(&state.db, auth.member_id).await?;
+    Ok(axum::Json(
+        rows.into_iter()
+            .map(|row| DeletedAccountResponse {
+                id: row.id,
+                name: row.name,
+                account_type: row.account_type,
+                provider: row.provider,
+                institution_name: row.institution_name,
+                currency: row.currency,
+                current_balance: super::scale::column(row.current_balance, 8),
+                is_manual: row.is_manual,
+                deleted_at: deleted_at_utc(row.deleted_at, zone),
+            })
+            .collect(),
+    ))
+}
+
+/// `POST /api/accounts/{id}/restore`: restores an owned soft-deleted account, refusing live
+/// duplicates (same external id or same IBAN + currency) with 409 Conflict.
+pub async fn restore_account(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+) -> AppResult<axum::Json<AccountResponse>> {
+    let mut tx = state.db.begin().await?;
+    let row = accounts::find_soft_deleted_by_id_and_member(&mut tx, id, auth.member_id)
+        .await?
+        .ok_or_else(accounts::account_not_found)?;
+    if let Some(ext) = row
+        .external_account_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        && accounts::exists_live_by_external_id_other_than(&mut tx, ext, auth.member_id, id).await?
+    {
+        return Err(AppError::coded(
+            StatusCode::CONFLICT,
+            "ACCOUNT_RESTORE_DUPLICATE",
+            "A live account with the same external identifier already exists",
+        ));
+    }
+    if let Some(iban) = row.iban.as_deref().filter(|s| !s.trim().is_empty())
+        && accounts::exists_by_iban_currency_and_member_other_than(
+            &mut tx,
+            iban,
+            &row.currency,
+            auth.member_id,
+            id,
+        )
+        .await?
+    {
+        return Err(AppError::coded(
+            StatusCode::CONFLICT,
+            "ACCOUNT_RESTORE_DUPLICATE",
+            "A live account with the same IBAN and currency already exists",
+        ));
+    }
+    let restored =
+        accounts::restore_soft_deleted_by_id(&mut tx, id, auth.member_id, state.clock.now())
+            .await?;
+    if restored == 0 {
+        return Err(accounts::account_not_found());
+    }
+    let account = super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+    tx.commit().await?;
+    let response = super::service::viewer_response(
+        &state,
+        &mut state.db.pool_handle(),
+        &account,
+        auth.member_id,
+    )
+    .await?;
+    Ok(axum::Json(response))
 }

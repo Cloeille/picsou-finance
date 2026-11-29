@@ -38,6 +38,7 @@ pub fn register(routes: &mut Routes) {
     routes
         .get("/api/accounts", service::find_all)
         .post("/api/accounts", service::create)
+        .get("/api/accounts/deleted", connection::list_deleted_accounts)
         .put("/api/accounts/display-order", service::set_display_order)
         .get("/api/accounts/{id}", service::find_by_id)
         .put("/api/accounts/{id}", service::update)
@@ -68,6 +69,7 @@ pub fn register(routes: &mut Routes) {
             connection::deletion_impact,
         )
         .delete("/api/accounts/{id}", connection::delete_account)
+        .post("/api/accounts/{id}/restore", connection::restore_account)
         .get("/api/accounts/{id}/ownership", ownership::get_ownership)
         .put("/api/accounts/{id}/ownership", ownership::replace_ownership)
         .get("/api/dashboard", dashboard::get_dashboard)

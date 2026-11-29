@@ -2285,7 +2285,20 @@
     "profilePhotoInvalid": "Bitte wählen Sie ein gültiges Bild (PNG, JPG oder WebP).",
     "usernameTooShort": "Der Benutzername muss mindestens 3 Zeichen enthalten.",
     "usernameInvalidChars": "Verwende nur Buchstaben, Zahlen, Bindestriche oder Unterstriche.",
-    "usernameTaken": "Dieser Benutzername ist bereits vergeben."
+    "usernameTaken": "Dieser Benutzername ist bereits vergeben.",
+    "deletedAccounts": {
+      "title": "Gelöschte Konten",
+      "description": "Stellen Sie ein gelöschtes Konto samt Verlauf und Transaktionen wieder her. Entfernte Synchronisierungsverbindungen, Darlehens- und SCPI-Verknüpfungen müssen neu eingerichtet werden.",
+      "loading": "Gelöschte Konten werden geladen...",
+      "empty": "Keine gelöschten Konten.",
+      "manual": "Manuelles Konto",
+      "deletedOn": "Gelöscht am {{date}}",
+      "restore": "Wiederherstellen",
+      "restoring": "Wird wiederhergestellt...",
+      "restored": "Konto „{{name}}“ wiederhergestellt.",
+      "duplicateError": "Dieses Konto kann nicht wiederhergestellt werden: Ein aktives Konto mit derselben Kennung oder IBAN existiert bereits.",
+      "restoreError": "Dieses Konto konnte nicht wiederhergestellt werden. Bitte versuchen Sie es erneut."
+    }
   },
   "accessKeys": {
     "sectionTitle": "Zugriffsschlüssel & MCP",

@@ -356,6 +356,18 @@ export interface DebtInfo {
 /** How a bank card is debited; set by the Caisse d'Epargne sync on cards only. */
 export type CardNature = 'IMMEDIATE_DEBIT' | 'DEFERRED_DEBIT' | 'CREDIT'
 
+export interface DeletedAccount {
+  id: number
+  name: string
+  type: AccountType
+  provider?: string | null
+  institutionName?: string | null
+  currency: string
+  currentBalance: number
+  isManual: boolean
+  deletedAt: string
+}
+
 export interface Account {
   id: number
   name: string

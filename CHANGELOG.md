@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "No module named 'encodings'".
 ### Added
 
+- **Restore a deleted account (#751).** Settings → Profile & Account lists your deleted accounts
+  with a Restore button. A restored account comes back with its balance history, transactions,
+  holdings and shares, and the next sync updates it again. A restore is refused when a live account
+  with the same provider identifier or the same IBAN and currency exists. A connection removed with
+  the account, a loan link or an SCPI fund link must be set up again.
 - **Accounts page: balance history chart for checking and savings filters (#807).** On `/accounts`,
   selecting the Checking or Savings filter now displays the summed balance history of the filtered
   accounts over the selected period (`7D` to `ALL`, reusing `NetWorthChart`, `TimeRangeSelector`,

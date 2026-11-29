@@ -518,6 +518,31 @@ export function useAccountDeletionImpact(accountId: number | null) {
   })
 }
 
+export const deletedAccountsKey = ['accounts', 'deleted'] as const
+
+export function useDeletedAccounts() {
+  return useQuery({
+    queryKey: deletedAccountsKey,
+    queryFn: accountsApi.listDeleted,
+    staleTime: QUERY_STALE_TIMES.accounts,
+  })
+}
+
+export function useRestoreAccount() {
+  return useInvalidatingMutation({
+    mutationFn: (id: number) => accountsApi.restore(id),
+    invalidates: [
+      ['accounts'],
+      ['dashboard'],
+      ['history'],
+      ['goals'],
+      ['budget'],
+      ['peer-loans', 'open'],
+      ['peer-loans', 'overview'],
+    ],
+  })
+}
+
 export function useDeleteAccount() {
   return useInvalidatingMutation({
     mutationFn: (id: number) => accountsApi.delete(id),

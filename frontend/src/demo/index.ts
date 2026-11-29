@@ -1,6 +1,7 @@
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type {
   CicSessionStatus,
+  DeletedAccount,
   PeerLoanDetail,
   PeerLoanFromTransactionRequest,
   PeerLoanLink,
@@ -265,7 +266,50 @@ handlers.set(key('PUT', '/accounts/:id/holdings/:ticker/classification'), (confi
 })
 
 // Accounts
+let _demoDeletedAccounts: DeletedAccount[] = [
+  {
+    id: 901,
+    name: 'Épargne vacances',
+    type: 'SAVINGS',
+    provider: 'Wise',
+    institutionName: null,
+    currency: 'EUR',
+    currentBalance: 1450,
+    isManual: false,
+    deletedAt: '2026-10-12T10:30:00Z',
+  },
+]
+
 handlers.set(key('GET', '/accounts'), () => _demoAccounts)
+handlers.set(key('GET', '/accounts/deleted'), () => _demoDeletedAccounts)
+handlers.set(key('POST', '/accounts/:id/restore'), (_config, { id }) => {
+  const accountId = Number(id)
+  const deleted = _demoDeletedAccounts.find(a => a.id === accountId)
+  if (!deleted) return {}
+  _demoDeletedAccounts = _demoDeletedAccounts.filter(a => a.id !== accountId)
+  const restored = {
+    id: deleted.id,
+    name: deleted.name,
+    type: deleted.type,
+    provider: deleted.provider ?? null,
+    currency: deleted.currency,
+    currentBalance: deleted.currentBalance,
+    currentBalanceEur: deleted.currentBalance,
+    lastSyncedAt: null,
+    isManual: deleted.isManual,
+    color: '#6366f1',
+    ticker: null,
+    logoUrl: null,
+    logoKey: null,
+    createdAt: deleted.deletedAt,
+    hidden: false,
+    listPosition: null,
+    listCollapsed: false,
+    isOwner: true,
+  }
+  _demoAccounts = [..._demoAccounts, restored]
+  return restored
+})
 // Individual account lookups read the mutable copy (not the static fixtures),
 // so renames, display prefs and SCPI edits are reflected immediately after refetch.
 for (const account of mockAccounts) {

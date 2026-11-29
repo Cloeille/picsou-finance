@@ -2591,7 +2591,20 @@
     "profilePhotoInvalid": "Veuillez sélectionner une image valide (PNG, JPG ou WebP).",
     "usernameTooShort": "Le nom d'utilisateur doit contenir au moins 3 caractères.",
     "usernameInvalidChars": "Utilisez uniquement des lettres, chiffres, tirets ou underscores.",
-    "usernameTaken": "Ce nom d'utilisateur est déjà utilisé."
+    "usernameTaken": "Ce nom d'utilisateur est déjà utilisé.",
+    "deletedAccounts": {
+      "title": "Comptes supprimés",
+      "description": "Restaurez un compte supprimé avec son historique et ses transactions. Les liens de prêts ou de fonds SCPI et les connexions supprimées devront être reconfigurés.",
+      "loading": "Chargement des comptes supprimés...",
+      "empty": "Aucun compte supprimé.",
+      "manual": "Compte manuel",
+      "deletedOn": "Supprimé le {{date}}",
+      "restore": "Restaurer",
+      "restoring": "Restauration...",
+      "restored": "Le compte « {{name}} » a été restauré.",
+      "duplicateError": "Impossible de restaurer ce compte : un compte actif avec le même identifiant ou IBAN existe déjà.",
+      "restoreError": "Impossible de restaurer ce compte. Veuillez réessayer."
+    }
   },
   "accessKeys": {
     "sectionTitle": "Clés d'accès et MCP",
