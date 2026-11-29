@@ -3,14 +3,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { Account, PeerLoansOverview, RealEstateMetadata } from '@/types/api'
 import type { NetWorthPoint } from '@/features/history/api'
-import type { IntradayPoint } from '@/features/dashboard/api'
 
 const useAccounts = vi.fn()
 const useHistory = vi.fn()
-const useNetWorthIntraday = vi.fn<(accountIds: number[], enabled: boolean) => { data: IntradayPoint[] | undefined; isLoading: boolean }>(() => ({
-  data: undefined,
-  isLoading: false,
-}))
 const usePeerLoansOverview = vi.fn<() => { data: PeerLoansOverview | undefined }>(() => ({ data: undefined }))
 const useSavingsSuggestions = vi.fn<() => { data: Array<{ accountId: number; accountName: string; suggestedProduct: string; defaultAnnualRate: number }> | undefined }>(() => ({ data: undefined }))
 const navigateMock = vi.fn()
@@ -42,10 +37,6 @@ vi.mock('@/features/history/hooks', () => ({
   useHistory: (...args: unknown[]) => useHistory(...args),
 }))
 
-vi.mock('@/features/dashboard/hooks', () => ({
-  useNetWorthIntraday: (accountIds: number[], enabled: boolean) => useNetWorthIntraday(accountIds, enabled),
-}))
-
 // The closed-loan filter is a query of its own; it has nothing to say about gain/loss.
 vi.mock('@/features/peer-loans/hooks', () => ({
   usePeerLoansOverview: () => usePeerLoansOverview(),
@@ -64,15 +55,15 @@ vi.mock('@/components/shared/AccountsStackedChart', () => ({
 vi.mock('@/components/shared/NetWorthChart', () => ({
   NetWorthChart: ({
     data,
-    intraday,
     range,
+    ranges,
     onRangeChange,
     showInvested,
     totalLabel,
   }: {
     data: { date: string; total: number }[]
-    intraday?: { timestamp: string; total: number }[]
     range: string
+    ranges?: readonly string[]
     onRangeChange: (r: '24H' | '7D' | '1M' | '3M' | 'YTD' | '1Y' | 'ALL') => void
     showInvested?: boolean
     totalLabel?: string
@@ -80,13 +71,12 @@ vi.mock('@/components/shared/NetWorthChart', () => ({
     <div
       data-testid="balance-chart"
       data-chart={JSON.stringify(data)}
-      data-intraday={JSON.stringify(intraday ?? [])}
       data-range={range}
+      data-ranges={ranges?.join(',') ?? ''}
       data-show-invested={String(showInvested)}
       data-total-label={totalLabel ?? ''}
     >
       <button type="button" onClick={() => onRangeChange('ALL')}>range-all</button>
-      <button type="button" onClick={() => onRangeChange('24H')}>range-24h</button>
     </div>
   ),
 }))
@@ -509,8 +499,6 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
   beforeEach(() => {
     useAccounts.mockReset()
     useHistory.mockReset()
-    useNetWorthIntraday.mockReset()
-    useNetWorthIntraday.mockReturnValue({ data: undefined, isLoading: false })
     usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
 
@@ -565,7 +553,7 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
     expect(JSON.parse(chart.getAttribute('data-chart') ?? '[]')).toEqual(checkingPoints)
     expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
     // Pocket account 2 is excluded so only parent checking account 1 is requested.
-    expect(useHistory).toHaveBeenCalledWith([1], 12)
+    expect(useHistory).toHaveBeenCalledWith([1], 1200)
   })
 
   it('shows the summed balance history chart for SAVINGS accounts across regulated passbooks', () => {
@@ -594,40 +582,31 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
     expect(chart).toHaveAttribute('data-show-invested', 'false')
     expect(JSON.parse(chart.getAttribute('data-chart') ?? '[]')).toEqual(savingsPoints)
     expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
-    expect(useHistory).toHaveBeenCalledWith([2, 3], 12)
+    expect(useHistory).toHaveBeenCalledWith([2, 3], 1200)
   })
 
-  it('fetches full history when ALL is selected and intraday series when 24H is selected', () => {
+  it('fetches the full cash history once, offers no 24H range and keeps the chart mounted across ranges', () => {
     const accounts = [cashAccount(1, 'CHECKING', 2500)]
     const checkingPoints: NetWorthPoint[] = [
       { date: '2026-01-01', total: 2100, invested: 2100, pnl: 0 },
       { date: '2026-02-01', total: 2500, invested: 2500, pnl: 0 },
-    ]
-    const intradayPoints = [
-      { timestamp: '2026-02-01T10:00:00', total: 2500, invested: 2500 },
-      { timestamp: '2026-02-01T11:00:00', total: 2500, invested: 2500 },
     ]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockImplementation((ids: number[], _months: number, split?: boolean) => ({
       data: split ? history(accounts) : ids.length > 0 ? checkingPoints : undefined,
       isLoading: false,
     }))
-    useNetWorthIntraday.mockImplementation((_ids: number[], enabled: boolean) => ({
-      data: enabled ? intradayPoints : undefined,
-      isLoading: false,
-    }))
 
     render(<AccountsPage />)
     fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
 
-    expect(useNetWorthIntraday).toHaveBeenLastCalledWith([1], false)
+    expect(screen.getByTestId('balance-chart')).toHaveAttribute('data-ranges', '7D,1M,3M,YTD,1Y,ALL')
 
     fireEvent.click(screen.getByRole('button', { name: 'range-all' }))
-    expect(useHistory).toHaveBeenCalledWith([1], 1200)
-
-    fireEvent.click(screen.getByRole('button', { name: 'range-24h' }))
-    expect(useNetWorthIntraday).toHaveBeenLastCalledWith([1], true)
-    expect(JSON.parse(screen.getByTestId('balance-chart').getAttribute('data-intraday') ?? '[]')).toEqual(intradayPoints)
+    expect(screen.getByTestId('balance-chart')).toHaveAttribute('data-range', 'ALL')
+    const cashCalls = useHistory.mock.calls.filter(([ids, , split]) => !split && (ids as number[]).length > 0)
+    expect(cashCalls.length).toBeGreaterThan(0)
+    expect(cashCalls.every(([, months]) => months === 1200)).toBe(true)
   })
 
   it('keeps the PnL chart unchanged for ALL and investment filters and renders no balance chart there', () => {
@@ -657,27 +636,42 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
     expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
   })
 
-  it('does not render the balance chart when a cash filter has no accounts or no history points', () => {
+  it('does not render the balance chart when the cash filter matches no account', () => {
     const accounts = [investmentAccount(1, 'PEA', 15000)]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({ data: [], isLoading: false })
 
-    const { unmount } = render(<AccountsPage />)
+    render(<AccountsPage />)
     fireEvent.pointerDown(screen.getByRole('button', { name: 'accounts.filters.more' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'accounts.filters.CHECKING' }))
 
+    expect(screen.queryByText('accounts.balanceHistory')).not.toBeInTheDocument()
     expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
     expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
-    unmount()
+  })
 
-    // Even when a checking account exists, an empty history response renders no chart card.
+  it('keeps the card and its range selector when the cash history is empty, so ALL stays reachable', () => {
     useAccounts.mockReturnValue({ data: [cashAccount(1, 'CHECKING', 2500)], isLoading: false })
     useHistory.mockReturnValue({ data: [], isLoading: false })
 
     render(<AccountsPage />)
     fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
 
+    expect(screen.getByText('accounts.balanceHistory')).toBeInTheDocument()
+    expect(screen.getByTestId('balance-chart')).toHaveAttribute('data-chart', '[]')
+
+    fireEvent.click(screen.getByRole('button', { name: 'range-all' }))
+    expect(screen.getByTestId('balance-chart')).toHaveAttribute('data-range', 'ALL')
+  })
+
+  it('shows a skeleton in the card while the cash history first loads', () => {
+    useAccounts.mockReturnValue({ data: [cashAccount(1, 'CHECKING', 2500)], isLoading: false })
+    useHistory.mockReturnValue({ data: undefined, isLoading: true })
+
+    render(<AccountsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
+
+    expect(screen.getByText('accounts.balanceHistory')).toBeInTheDocument()
     expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('pnl-chart')).not.toBeInTheDocument()
   })
 })

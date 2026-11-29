@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
 import { orderAccountsForList, splitCollapsed } from '@/features/accounts/display'
 import { useHistory } from '@/features/history/hooks'
-import { useNetWorthIntraday } from '@/features/dashboard/hooks'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
 import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
@@ -107,6 +106,10 @@ const TYPE_TO_GROUP: Record<AccountType, string> = {
   LOAN: 'DEBTS',
   CREDIT_CARD: 'DEBTS',
 }
+
+// Cash balances only move when a sync records a snapshot, so a 24H view would be a flat line
+// drawn from the live balance: the cash chart offers every range but that one.
+const CASH_BALANCE_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
 
 
 // ─── Inline pocket card (smaller, with "alloué" tooltip) ─────────────────────
@@ -323,16 +326,9 @@ export function AccountsPage() {
     () => (showBalanceChart ? filteredNonPockets.map((a) => a.id) : []),
     [showBalanceChart, filteredNonPockets],
   )
-  const cashHistoryMonths = balanceRange === 'ALL' ? 1200 : 12
-  const { data: cashHistoryData, isLoading: isCashHistoryLoading } = useHistory(cashAccountIds, cashHistoryMonths)
-  const { data: cashIntradayData, isLoading: isCashIntradayLoading } = useNetWorthIntraday(
-    cashAccountIds,
-    showBalanceChart && balanceRange === '24H',
-  )
-  const isBalanceChartLoading = isCashHistoryLoading || (balanceRange === '24H' && isCashIntradayLoading)
-  const hasBalanceChartData =
-    (cashHistoryData != null && cashHistoryData.length > 0)
-    || (balanceRange === '24H' && cashIntradayData != null && cashIntradayData.length > 0)
+  // The full history is fetched once and NetWorthChart crops it to the selected range, so
+  // switching ranges never refetches nor unmounts the selector.
+  const { data: cashHistoryData, isLoading: isCashHistoryLoading } = useHistory(cashAccountIds, 1200)
 
   // Summary card values (pockets excluded — their balance is already in the wallet)
   const totalBalance = filteredNonPockets.reduce(
@@ -695,19 +691,19 @@ export function AccountsPage() {
           )}
 
           {/* Balance history chart for cash-only filters (CHECKING, SAVINGS) */}
-          {showBalanceChart && (isBalanceChartLoading || hasBalanceChartData) && (
+          {showBalanceChart && (
             <Card>
               <CardHeader>
                 <CardTitle>{t('accounts.balanceHistory')}</CardTitle>
               </CardHeader>
               <CardContent>
-                {isBalanceChartLoading ? (
+                {isCashHistoryLoading ? (
                   <Skeleton className="h-[250px] w-full rounded-xl" />
                 ) : (
                   <NetWorthChart
                     data={cashHistoryData ?? []}
-                    intraday={cashIntradayData ?? []}
                     range={balanceRange}
+                    ranges={CASH_BALANCE_RANGES}
                     onRangeChange={setBalanceRange}
                     showInvested={false}
                     totalLabel={t('accounts.balance')}

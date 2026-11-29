@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Accounts page: balance history chart for checking and savings filters (#807).** On `/accounts`,
   selecting the Checking or Savings filter now displays the summed balance history of the filtered
-  accounts over the selected period (`24H` to `ALL`, reusing `NetWorthChart`, `TimeRangeSelector`,
+  accounts over the selected period (`7D` to `ALL`, reusing `NetWorthChart`, `TimeRangeSelector`,
   and the existing history snapshots) instead of hiding the chart, with full privacy-mode masking.
 - **BoursoBank: skipped accounts in the Sync tab (#632).** A PER whose page could not be read now
   shows by name with the date of the values it keeps, and accounts BoursoBank aggregates from other
