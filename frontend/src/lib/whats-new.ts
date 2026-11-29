@@ -18,6 +18,50 @@ export const PICSOU_UPDATE_COMMAND = 'docker compose pull && docker compose up -
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
   {
+    version: '1.3.3',
+    date: '2026-11-29',
+    summary: {
+      fr: 'Nouvelle identité émeraude, restauration des comptes supprimés, jusqu’à quatre synchronisations par jour, courbe de solde des comptes courants et d’épargne, et nombreux correctifs de connecteurs.',
+      en: 'New emerald identity, restore deleted accounts, up to four syncs a day, balance history for checking and savings accounts, and many connector fixes.',
+      de: 'Neue smaragdgrüne Gestaltung, gelöschte Konten wiederherstellen, bis zu vier Synchronisierungen pro Tag, Saldoverlauf für Giro- und Sparkonten und viele Connector-Korrekturen.',
+      es: 'Nueva identidad esmeralda, restauración de cuentas eliminadas, hasta cuatro sincronizaciones al día, historial de saldo de cuentas corrientes y de ahorro, y muchas correcciones de conectores.',
+    },
+    highlights: {
+      fr: [
+        'Nouvelle identité : une palette émeraude, deux polices embarquées (Libre Franklin pour les titres, DM Sans pour le reste) et un nouveau logo avec la pièce Picsou.',
+        'Comptes supprimés : la page Paramètres, section Profil et compte, liste vos comptes supprimés et permet de les restaurer avec leur historique, leurs transactions et leurs positions.',
+        'Synchronisation quotidienne : l’administrateur choisit jusqu’à quatre horaires par jour sur la page Admin. Par défaut, rien ne change (une synchronisation à 8 h).',
+        'Comptes : les filtres Comptes courants et Épargne affichent désormais la courbe du solde sur la période choisie.',
+        'Connecteurs : LEP Banque Populaire importé, connexion Natixis Interépargne avec numéro d’entreprise, Fortuneo qui ne bloque plus derrière le bandeau cookies, session BoursoBank expirée détectée, et libellés de carte Caisse d’Epargne corrigés.',
+        'Analyse : les montants non classés de la diversification s’expliquent position par position, et la projection suggère un objectif d’investissement mensuel détecté dans vos virements.',
+      ],
+      en: [
+        'New identity: an emerald palette, two bundled fonts (Libre Franklin for headings, DM Sans for everything else) and a new wordmark with the Picsou coin.',
+        'Deleted accounts: Settings → Profile & Account lists your deleted accounts and restores them with their history, transactions and holdings.',
+        'Daily sync: the admin picks up to four sync times a day on the Admin page. Nothing changes by default (one sync at 08:00).',
+        'Accounts: the Checking and Savings filters now show the balance history over the selected period.',
+        'Connectors: Banque Populaire LEP imported, Natixis Interépargne login with a company number, Fortuneo no longer stuck behind the cookie banner, expired BoursoBank sessions detected, and Caisse d’Epargne card labels fixed.',
+        'Analysis: unclassified diversification amounts are explained position by position, and the projection suggests a monthly investment goal detected from your transfers.',
+      ],
+      de: [
+        'Neue Gestaltung: eine smaragdgrüne Farbpalette, zwei mitgelieferte Schriften (Libre Franklin für Überschriften, DM Sans für alles andere) und ein neues Logo mit der Picsou-Münze.',
+        'Gelöschte Konten: Einstellungen → Profil & Konto listet Ihre gelöschten Konten und stellt sie mit Verlauf, Umsätzen und Positionen wieder her.',
+        'Tägliche Synchronisierung: Der Admin wählt auf der Admin-Seite bis zu vier Zeiten pro Tag. Standardmäßig ändert sich nichts (eine Synchronisierung um 8 Uhr).',
+        'Konten: Die Filter Girokonten und Sparkonten zeigen jetzt den Saldoverlauf über den gewählten Zeitraum.',
+        'Connectoren: LEP der Banque Populaire wird importiert, Natixis-Interépargne-Anmeldung mit Firmennummer, Fortuneo bleibt nicht mehr am Cookie-Banner hängen, abgelaufene BoursoBank-Sitzungen werden erkannt und Kartenbezeichnungen der Caisse d’Epargne korrigiert.',
+        'Analyse: Nicht klassifizierte Beträge der Diversifikation werden pro Position erklärt, und die Projektion schlägt ein aus Ihren Überweisungen erkanntes monatliches Anlageziel vor.',
+      ],
+      es: [
+        'Nueva identidad: una paleta esmeralda, dos fuentes integradas (Libre Franklin para los títulos, DM Sans para el resto) y un nuevo logotipo con la moneda de Picsou.',
+        'Cuentas eliminadas: Ajustes → Perfil y cuenta muestra tus cuentas eliminadas y permite restaurarlas con su historial, transacciones y posiciones.',
+        'Sincronización diaria: el administrador elige hasta cuatro horas al día en la página Admin. Por defecto no cambia nada (una sincronización a las 8:00).',
+        'Cuentas: los filtros Cuentas corrientes y Ahorro muestran ahora la evolución del saldo en el periodo elegido.',
+        'Conectores: LEP de Banque Populaire importado, acceso a Natixis Interépargne con número de empresa, Fortuneo ya no se bloquea tras el aviso de cookies, sesiones de BoursoBank caducadas detectadas y etiquetas de tarjeta de Caisse d’Epargne corregidas.',
+        'Análisis: los importes sin clasificar de la diversificación se explican posición por posición, y la proyección sugiere un objetivo de inversión mensual detectado en tus transferencias.',
+      ],
+    },
+  },
+  {
     version: '1.3.2',
     date: '2026-11-26',
     summary: {
