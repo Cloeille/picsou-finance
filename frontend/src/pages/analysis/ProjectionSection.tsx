@@ -284,20 +284,18 @@ export function ProjectionSection() {
                 <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
                   <CurrencyDisplay value={projection.data.monthlyInflowEur} />
                 </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t('analysis.projection.monthlySource')}
-                  {projection.data.monthlyInflowEur <= 0 && (
-                    <>
-                      {' '}
-                      <Link
-                        to={buildRecurringGoalUrl()}
-                        className="font-medium text-primary underline-offset-4 hover:underline"
-                      >
-                        {t('analysis.projection.createRecurringLink')}
-                      </Link>
-                    </>
-                  )}
-                </p>
+                {/* Only the empty case needs words: it says where the figure comes from and how to set it. */}
+                {projection.data.monthlyInflowEur <= 0 && (
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {t('analysis.projection.monthlySource')}{' '}
+                    <Link
+                      to={buildRecurringGoalUrl()}
+                      className="font-medium text-primary underline-offset-4 hover:underline"
+                    >
+                      {t('analysis.projection.createRecurringLink')}
+                    </Link>
+                  </p>
+                )}
               </div>
               {referenceFinal && (
                 <div className="rounded-xl bg-muted/40 px-4 py-3">
