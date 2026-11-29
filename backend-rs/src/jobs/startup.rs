@@ -65,7 +65,9 @@ pub async fn run_startup_sync(state: &AppState) -> bool {
             true
         }
         Ok(false) => {
-            tracing::info!("Initial startup sync skipped: the daily sync is already running");
+            tracing::info!(
+                "Initial startup sync skipped: the daily sync is already running or reached its daily limit"
+            );
             false
         }
         Err(e) => {
