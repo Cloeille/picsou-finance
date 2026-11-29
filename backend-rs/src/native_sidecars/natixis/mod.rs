@@ -841,7 +841,9 @@ impl NativeNatixis {
     ) -> Result<(), NatixisError> {
         let headers = self.idp_headers(&state.csrf, &state.device_id)?;
         let email_body = json!({ "emailOrServerCode": email });
-        let mut modes = self.search_login_modes(client, &headers, &email_body).await?;
+        let mut modes = self
+            .search_login_modes(client, &headers, &email_body)
+            .await?;
         if !modes.contains("PASSWORD") && modes.contains("PASSWORD_COMPANY_NUMBER") {
             let Some(company_number) = company_number else {
                 return Err(NatixisError::new(
@@ -854,7 +856,9 @@ impl NativeNatixis {
                 "emailOrServerCode": email,
                 "companyNumber": company_number,
             });
-            modes = self.search_login_modes(client, &headers, &company_body).await?;
+            modes = self
+                .search_login_modes(client, &headers, &company_body)
+                .await?;
             if !modes.contains("PASSWORD") && modes.contains("PASSWORD_COMPANY_NUMBER") {
                 return Err(NatixisError::new(
                     StatusCode::UNAUTHORIZED,
