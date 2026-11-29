@@ -8,6 +8,7 @@ import { cn, formatDate, localeFromLanguage, capitalizeFirst } from '@/lib/utils
 import { useMoney } from '@/hooks/use-money'
 import { yAxisWidth, AXIS_PROPS } from '@/lib/chart-axis'
 import { EmptyChartState } from '@/components/shared/EmptyChartState'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { IntradayPoint } from '@/features/dashboard/api'
 
 interface TrajectoryOverlay {
@@ -43,6 +44,9 @@ interface NetWorthChartProps {
   totalLabel?: string
   // Ranges offered by the selector. Defaults to every range.
   ranges?: readonly TimeRange[]
+  // True while the caller is still fetching `data`: an empty series then shows a
+  // placeholder instead of the "no history" state.
+  loading?: boolean
 }
 
 function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
@@ -194,7 +198,7 @@ function getXAxisFormatter(range: TimeRange, locale: string, spanMs: number) {
     capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
 }
 
-export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel, totalLabel, ranges }: NetWorthChartProps) {
+export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel, totalLabel, ranges, loading = false }: NetWorthChartProps) {
   const money = useMoney()
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -367,7 +371,9 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
       <div className="flex justify-end mb-3">
         <TimeRangeSelector value={range} onChange={onRangeChange} ranges={ranges} />
       </div>
-      {isEmpty ? (
+      {isEmpty && loading ? (
+        <Skeleton className="h-[250px] w-full rounded-xl" data-testid="net-worth-chart-loading" />
+      ) : isEmpty ? (
         <EmptyChartState title={is24H ? undefined : t('dashboard.noHistoryForRange')} />
       ) : (
       <ChartContainer config={chartConfig} className="h-[250px] w-full [&>div>div]:!w-full [&>div>div>svg]:!w-full">

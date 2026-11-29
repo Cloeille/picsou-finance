@@ -284,4 +284,17 @@ describe('NetWorthChart empty range', () => {
     expect(screen.queryByTestId('empty-chart')).not.toBeInTheDocument()
     expect(screen.getByTestId('chart-total-0')).toHaveTextContent('3000')
   })
+
+  it('shows a placeholder instead of the empty state while the caller is still fetching', () => {
+    const { rerender } = render(<NetWorthChart data={[]} range="1Y" onRangeChange={() => {}} loading />)
+
+    expect(screen.getByTestId('range-selector')).toBeInTheDocument()
+    expect(screen.getByTestId('net-worth-chart-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('empty-chart')).not.toBeInTheDocument()
+
+    rerender(<NetWorthChart data={[]} range="1Y" onRangeChange={() => {}} />)
+
+    expect(screen.queryByTestId('net-worth-chart-loading')).not.toBeInTheDocument()
+    expect(screen.getByTestId('empty-chart')).toBeInTheDocument()
+  })
 })
