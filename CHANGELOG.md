@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Banque Populaire: Livret d'Epargne Populaire (LEP).** A Livret d'Epargne Populaire (`3/27`)
+  at Banque Populaire is now imported with its balance and transactions, like a Livret A or PEL,
+  as a provisional kind (an unreadable synthesis entry is listed in `unsupported` rather than
+  failing the sync, and a failed transactions read still imports the balance without transactions
+  except on session expiration, where a 401 after replay ends the sync with `SESSION_EXPIRED`
+  without importing the balance). If you created a LEP by hand, delete or archive it first so net
+  worth does not count it twice. See [Banque Populaire sync](docs/features/banque-populaire.md).
 - **BoursoBank: skipped accounts in the Sync tab (#632).** A PER whose page could not be read now
   shows by name with the date of the values it keeps, and accounts BoursoBank aggregates from other
   banks show as a count. A sync whose only BoursoBank account is an unreadable PER now succeeds instead
@@ -69,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   imports normally; a missing `contractPfmId` key or a malformed non-null id still fails loudly.
   Synthesis parse errors now also log the failing field path (with no account data) before returning
   `UPSTREAM_FORMAT_CHANGED`.
+- **Interactive Brokers is now found when searching "ibkr", and both connector pickers search the same text (#876).** The Sync page and the "Add account" modal now share one connector catalog and search across each connector's label, description, and keywords (including `ibkr`, `boursorama`, `transferwise`, `amex`, and `lbp`). The README brokerage section also lists every shipped broker (Trade Republic, Bourse Direct, DEGIRO, and Interactive Brokers / IBKR).
 - **Fortuneo: sign-in no longer stalls behind the cookie banner.** When the consent banner appeared after
   the login form, it covered the "Connexion" button and the sign-in timed out. The banner is now dismissed
   again before the click, with Enter as a fallback.
