@@ -538,7 +538,8 @@ impl NativeNatixis {
 
         let result = Self::run_with_deadline("login", self.inner.config.route_deadline, async {
             let mut state = self.open_login(&client).await?;
-            self.password_login(&client, &state, &req.email, &req.password)
+            let company = req.company_number;
+            self.password_login(&client, &state, &req.email, &req.password, company)
                 .await?;
             let mode = self.send_code(&client, &mut state).await?;
             Ok((state, mode))
@@ -781,14 +782,12 @@ impl NativeNatixis {
         })
     }
 
-    async fn password_login(
+    async fn search_login_modes(
         &self,
         client: &reqwest::Client,
-        state: &LoginState,
-        email: &str,
-        password: &str,
-    ) -> Result<(), NatixisError> {
-        let headers = self.idp_headers(&state.csrf, &state.device_id)?;
+        headers: &HeaderMap,
+        payload: &Value,
+    ) -> Result<HashSet<String>, NatixisError> {
         let modes_url = format!(
             "{}/auth/v1/authenticationModes/search",
             self.inner.config.idp_base
@@ -796,7 +795,7 @@ impl NativeNatixis {
         let response = client
             .post(&modes_url)
             .headers(headers.clone())
-            .json(&json!({ "emailOrServerCode": email }))
+            .json(payload)
             .send()
             .await
             .map_err(|err| classify_transport("login modes", &err))?;
@@ -815,12 +814,12 @@ impl NativeNatixis {
                 "login modes answer is not an object",
             ));
         };
-        let modes: HashSet<&str> = obj
+        let modes: HashSet<String> = obj
             .get("items")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|item| item.as_object()?.get("mode")?.as_str())
+            .filter_map(|item| item.as_object()?.get("mode")?.as_str().map(str::to_owned))
             .collect();
         if modes.is_empty() {
             return Err(NatixisError::new(
@@ -828,6 +827,45 @@ impl NativeNatixis {
                 "INVALID_CREDENTIALS",
                 "No login mode for this e-mail",
             ));
+        }
+        Ok(modes)
+    }
+
+    async fn password_login(
+        &self,
+        client: &reqwest::Client,
+        state: &LoginState,
+        email: &str,
+        password: &str,
+        company_number: Option<u64>,
+    ) -> Result<(), NatixisError> {
+        let headers = self.idp_headers(&state.csrf, &state.device_id)?;
+        let email_body = json!({ "emailOrServerCode": email });
+        let mut modes = self
+            .search_login_modes(client, &headers, &email_body)
+            .await?;
+        if !modes.contains("PASSWORD") && modes.contains("PASSWORD_COMPANY_NUMBER") {
+            let Some(company_number) = company_number else {
+                return Err(NatixisError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_CREDENTIALS",
+                    "This e-mail is linked to several companies and requires a company number",
+                ));
+            };
+            let company_body = json!({
+                "emailOrServerCode": email,
+                "companyNumber": company_number,
+            });
+            modes = self
+                .search_login_modes(client, &headers, &company_body)
+                .await?;
+            if !modes.contains("PASSWORD") && modes.contains("PASSWORD_COMPANY_NUMBER") {
+                return Err(NatixisError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_CREDENTIALS",
+                    "Natixis rejected the company number",
+                ));
+            }
         }
         if !modes.contains("PASSWORD") {
             return Err(NatixisError::new(

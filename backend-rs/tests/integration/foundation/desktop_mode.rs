@@ -12,7 +12,7 @@ async fn disabled_by_default_returns_404_and_keeps_setup_status_unchanged() {
     assert_eq!(status.status, StatusCode::OK);
     assert_eq!(
         status.text(),
-        r#"{"state":"PENDING_ADMIN","needsSetup":true,"integrations":{"enablebanking":false,"boursobank":false,"boursedirect":false,"fortuneo":false,"traderepublic":false,"lbp":false,"finary":false,"crypto":false},"sso":{"enabled":false,"providerName":"SSO","adminBootstrap":false}}"#
+        r#"{"state":"PENDING_ADMIN","needsSetup":true,"integrations":{"enablebanking":false,"boursobank":false,"boursedirect":false,"fortuneo":false,"traderepublic":false,"lbp":false,"finary":false,"crypto":false},"sso":{"enabled":false,"providerName":"SSO","adminBootstrap":false},"referenceCurrency":"EUR"}"#
     );
 
     // Quick-start returns 404 when desktop mode is disabled (even without a JSON body).

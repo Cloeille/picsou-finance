@@ -2,11 +2,28 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import en from '@/i18n/locales/en.json'
 import { useAppStore } from '@/stores/app-store'
 
+const { translate } = vi.hoisted(() => ({
+  translate: { current: (key: string) => key },
+}))
+
+function lookupEn(key: string): string {
+  let cur: unknown = en
+  for (const part of key.split('.')) {
+    if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
+      cur = (cur as Record<string, unknown>)[part]
+    } else {
+      return key
+    }
+  }
+  return typeof cur === 'string' ? cur : key
+}
+
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => translate.current(key) }),
 }))
 
 vi.mock('@/components/shared/PageHeader', () => ({
@@ -99,5 +116,41 @@ describe('SyncPage inside the desktop app', () => {
 
     expect(screen.getByText('louve-panel')).toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('SyncPage connector search', () => {
+  beforeEach(() => {
+    translate.current = lookupEn
+  })
+
+  afterEach(() => {
+    translate.current = (key: string) => key
+  })
+
+  it.each(['ibkr', 'IBKR', 'IbKr'])('finds Interactive Brokers when searching "%s"', (query) => {
+    renderAt('/sync')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } })
+
+    expect(screen.getAllByRole('tab', { name: 'Interactive Brokers' }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('tab', { name: 'DEGIRO' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['boursorama', 'BoursoBank'],
+    ['transferwise', 'Wise Jars'],
+  ])('finds a connector by alias keyword "%s"', (query, expectedName) => {
+    renderAt('/sync')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } })
+
+    expect(screen.getAllByRole('tab', { name: expectedName }).length).toBeGreaterThan(0)
+  })
+
+  it('matches text from the connector description', () => {
+    renderAt('/sync')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'setup token' } })
+
+    expect(screen.getAllByRole('tab', { name: 'SimpleFIN' }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('tab', { name: 'Interactive Brokers' })).not.toBeInTheDocument()
   })
 })

@@ -1006,7 +1006,7 @@
       "revolut": "Phone + passcode, on-demand sync",
       "fortuneo": "Sincronizar tus cuentas Fortuneo",
       "caisseEpargne": "Cuenta corriente, Livret A, LDDS, PEL, LEP, PER, seguro de vida, préstamos y tarjetas en Caisse d'Epargne",
-      "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
+      "banquePopulaire": "Cuenta corriente, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósito a plazo, participaciones sociales, PER y préstamos personales e hipotecarios en Banque Populaire",
       "lbp": "Cuenta corriente, Livret A y LEP en La Banque Postale",
       "bnp": "Cuentas corrientes, ahorro, valores y seguro de vida en BNP Paribas o Hello bank!"
     },
@@ -1524,7 +1524,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
+      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. La pulsas tú mismo en el teclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1705,6 +1705,8 @@
       "title": "Natixis Interépargne",
       "login": "Correo electrónico",
       "password": "Contraseña",
+      "companyNumber": "Número de empresa (opcional)",
+      "companyNumberHint": "Solo es necesario si tu correo electrónico está vinculado a varias empresas en Natixis Interépargne.",
       "otpCode": "Código de verificación",
       "otpPrompt": "Introduce el código que Natixis Interépargne te envió por SMS, correo electrónico o llamada de voz.",
       "connect": "Conectar",
@@ -1721,7 +1723,7 @@
       "scope": "Sincroniza tus planes de ahorro salarial de Natixis Interépargne (PEE, PERCO, PER…) y los fondos que contienen: participaciones, valor liquidativo y ganancia. Tras este primer inicio de sesión, las sincronizaciones se ejecutan solas hasta que Natixis cierre la sesión; entonces deberás volver a conectarte.",
       "errors": {
         "tooManyAttempts": "Natixis Interépargne bloqueó nuevos intentos. Inténtalo más tarde.",
-        "invalidCredentials": "Natixis Interépargne rechazó el correo o la contraseña.",
+        "invalidCredentials": "Natixis Interépargne rechazó el correo, la contraseña o el número de empresa. Si tu correo está vinculado a varias empresas, introduce tu número de empresa.",
         "mfaTypeUnsupported": "Esta cuenta solo ofrece acceso con passkey, o un segundo factor que Picsou no admite. Picsou necesita el acceso con contraseña y los códigos por SMS, correo electrónico o llamada de voz: activa ambos en los ajustes de seguridad de Natixis Interépargne.",
         "authAttemptExpired": "El intento de autenticación caducó. Empieza de nuevo.",
         "sessionExpired": "La sesión de Natixis Interépargne caducó. Vuelve a conectarte para reanudar la sincronización.",

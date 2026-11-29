@@ -194,6 +194,15 @@ export const sidecarProviders = {
     queryKey: syncKeys.natixis(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
     ...loginFlow(natixisApi),
+    initiate: ({ login, password, companyNumber }: Credentials) => {
+      const raw = typeof companyNumber === 'string' ? companyNumber.trim() : ''
+      const parsed = raw ? Number(raw) : undefined
+      return natixisApi.initiateAuth(
+        login,
+        password,
+        parsed !== undefined && Number.isSafeInteger(parsed) ? parsed : undefined,
+      )
+    },
   },
 
   cic: {

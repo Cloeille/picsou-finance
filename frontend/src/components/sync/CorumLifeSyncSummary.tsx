@@ -28,7 +28,7 @@ export function CorumLifeSyncSummary({ completedAt, ambiguous = 0 }: {
             {run.map(account => (
               <li key={account.id} className="flex justify-between gap-3">
                 <span className="text-muted-foreground">{account.name}</span>
-                <CurrencyDisplay value={account.currentBalanceEur} currency="EUR" className="font-medium text-foreground" />
+                <CurrencyDisplay value={account.currentBalanceEur} className="font-medium text-foreground" />
               </li>
             ))}
           </ul>

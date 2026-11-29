@@ -1,10 +1,10 @@
 """POST /token-check and POST /accounts for Banque Populaire, against a synthetic bank.
 
 The bank is an `httpx.MockTransport` playing the hosts observed live (2026-11-05,
-2026-11-08): the replay chain on `as-ext-bad-ib` and icgauth, the data API on
+2026-11-08, 2026-11-28): the replay chain on `as-ext-bad-ib` and icgauth, the data API on
 `rs-ext-bad-ib`. Products are those seen on real accounts (current account with an
 immediate-debit card, which this site does not import, Livret A and Livret Jeune
-both `3/01`, LDDS `3/28`, Compte sur Livret `3/02`, PEL `3/04`, term deposit `4/09`,
+both `3/01`, LDDS `3/28`, Compte sur Livret `3/02`, PEL `3/04`, LEP `3/27`, term deposit `4/09`,
 cooperative shares `4/10`, a revolving
 credit `2/11` with a null balance, which this site does not read), a personal and a home loan and a
 PER `4/05` read from the insurer app (the `PERIB` shape of issue #524, synthetic digits).
@@ -121,6 +121,8 @@ SYNTHESIS = {"items": [
     contract(1005, "3", "02", "Compte Sur Livret", balance=250.0),
     contract(1006, "3", "04", "Plan Epargne Logement", balance=15000.0,
              authorizedCeilingAmount={"value": 61200.0, "currencyCode": "EUR"}),
+    contract(1007, "3", "27", "Livret Epargne Populaire", balance=5000.0,
+             authorizedCeilingAmount={"value": 10000.0, "currencyCode": "EUR"}),
     contract(None, "4", "09", "Tip Top'P 3 Ans", balance=1234.56, contract_id="TD1"),
     contract(None, "4", "10", "Part Sociale BP", balance=250.0, contract_id="CS1"),
     contract(None, "6", "12", "Pret Personnel", balance=-1000.0, contract_id="PRET1"),
@@ -139,6 +141,7 @@ class FakeBank(PerFakeBank):
         self.authorize_action = f"https://{LOGIN_HOST}/dacsrest/api/v1u0/saml2/sso"
         self.authn_status = "AUTHENTICATION_SUCCESS"
         self.failing_transactions: set[str] = set()
+        self.empty_transactions: set[str] = set()
         self.synthesis = SYNTHESIS
         # Client ids whose authorize answer leads to a refused AuthnRequest (401).
         self.refused_clients: set[str] = set()
@@ -200,6 +203,8 @@ class FakeBank(PerFakeBank):
             account = request.url.params["accountIds"]
             if account in self.failing_transactions:
                 return httpx.Response(500)
+            if account in self.empty_transactions:
+                return httpx.Response(200, json={"data": [], "meta": {}})
             row = {
                 "id": f"tx-{account}", "accountId": int(account), "date": "2026-11-02T00:00:00",
                 "dueDate": "2099-01-01" if account == "9001" else "2026-11-02",
@@ -254,7 +259,7 @@ class AccountsTest(unittest.TestCase):
             [(a["externalId"], a["kind"]) for a in body["accounts"]],
             [("1001", "CURRENT_ACCOUNT"), ("1002", "LIVRET_A"),
              ("1003", "LIVRET_JEUNE"), ("1004", "LDDS"),
-             ("1005", "SAVINGS"), ("1006", "PEL"),
+             ("1005", "SAVINGS"), ("1006", "PEL"), ("1007", "LEP"),
              ("contract:TD1", "TERM_DEPOSIT"), ("contract:CS1", "COOPERATIVE_SHARES"),
              ("contract:PRET1", "LOAN"), ("contract:IMMO1", "LOAN"),
              ("contract:" + PER_BANK_ID, "PER")],
@@ -265,7 +270,7 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(jeune["ceiling"], "1600.0")
         self.assertEqual(jeune["iban"], "FR76SYNTHETIC1003")
         self.assertEqual([t["externalId"] for t in jeune["transactions"]], ["tx-1003"])
-        # Provisional kinds (`SAVINGS`, `PEL`) never read their IBAN from transactions so
+        # Provisional kinds (`SAVINGS`, `PEL`, `LEP`) never read their IBAN from transactions so
         # they cannot join the loan debit-account match.
         csl = body["accounts"][4]
         self.assertEqual(csl["name"], "SYNTHETIC Compte Sur Livret")
@@ -280,8 +285,15 @@ class AccountsTest(unittest.TestCase):
         self.assertIsNone(pel["iban"])
         self.assertFalse(pel["ibanAmbiguous"])
         self.assertEqual([t["externalId"] for t in pel["transactions"]], ["tx-1006"])
+        lep = body["accounts"][6]
+        self.assertEqual(lep["name"], "SYNTHETIC Livret Epargne Populaire")
+        self.assertEqual(lep["balance"], "5000.0")
+        self.assertEqual(lep["ceiling"], "10000.0")
+        self.assertIsNone(lep["iban"])
+        self.assertFalse(lep["ibanAmbiguous"])
+        self.assertEqual([t["externalId"] for t in lep["transactions"]], ["tx-1007"])
 
-        td = body["accounts"][6]
+        td = body["accounts"][7]
         self.assertEqual(td["name"], "SYNTHETIC Tip Top'P 3 Ans")
         self.assertEqual(td["kind"], "TERM_DEPOSIT")
         self.assertEqual(td["balance"], "1234.56")
@@ -289,7 +301,7 @@ class AccountsTest(unittest.TestCase):
         self.assertFalse(td["ibanAmbiguous"])
         self.assertEqual(td["transactions"], [])
 
-        cs = body["accounts"][7]
+        cs = body["accounts"][8]
         self.assertEqual(cs["name"], "SYNTHETIC Part Sociale BP")
         self.assertEqual(cs["kind"], "COOPERATIVE_SHARES")
         self.assertEqual(cs["balance"], "250.0")
@@ -303,24 +315,133 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(body["unavailable"], [])
 
     def test_a_provisional_account_whose_transactions_fail_is_imported_without_iban(self):
-        # Compte sur Livret and PEL are provisional here: a failed feed imports them from
+        # Compte sur Livret, PEL and LEP are provisional here: a failed feed imports them from
         # their synthesis entry, with no transaction and no IBAN, rather than dropping them.
-        self.bank.failing_transactions = {"1005", "1006"}
-        with self.assertLogs("bpce", "WARNING"):
+        self.bank.failing_transactions = {"1005", "1006", "1007"}
+        with self.assertLogs("bpce", "WARNING") as logs:
             response = self.post("/accounts")
 
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         imported = {a["externalId"]: a for a in body["accounts"]}
-        for external_id, kind in (("1005", "SAVINGS"), ("1006", "PEL")):
+        rendered = "\n".join(logs.output)
+        for external_id, kind in (("1005", "SAVINGS"), ("1006", "PEL"), ("1007", "LEP")):
             with self.subTest(kind=kind):
                 account = imported[external_id]
                 self.assertEqual(account["kind"], kind)
                 self.assertEqual(account["transactions"], [])
                 self.assertIsNone(account["iban"])
                 self.assertFalse(account["ibanAmbiguous"])
+                self.assertIn(f"account imported without transactions: kind={kind} code=UPSTREAM_UNAVAILABLE", rendered)
         self.assertEqual(imported["1004"]["iban"], "FR76SYNTHETIC1004")  # the others are untouched
         self.assertEqual(body["unavailable"], [])
+
+    def test_an_unreadable_lep_entry_is_demoted_to_unsupported_and_never_fails_sync(self):
+        def is_lep(item):
+            return (
+                item["identity"]["productFamilyPFM"]["code"] == "3"
+                and (item["identity"].get("subProductFamilyPFM") or {}).get("code") == "27"
+            )
+
+        def no_pfm_id(item):
+            if is_lep(item):
+                item["identification"]["contractPfmId"] = None
+
+        def negative_balance(item):
+            if is_lep(item):
+                item["identity"]["balance"]["value"] = -4242.42
+                item["identity"]["contractLabel"] = "SECRET LEP LABEL"
+
+        def missing_balance(item):
+            if is_lep(item):
+                item["identity"]["balance"] = None
+
+        def no_identification(item):
+            if is_lep(item):
+                item["identification"] = None
+
+        cases = (
+            ("null contractPfmId", no_pfm_id, "contract:0000001007", "pfmId=absent", "items[6].contractPfmId"),
+            ("negative balance", negative_balance, "contract:0000001007", "pfmId=present", "items[6].balance.value"),
+            ("missing balance", missing_balance, "contract:0000001007", "pfmId=present", "items[6].balance"),
+            ("identification is None", no_identification, "contract:?items[6]", "pfmId=absent", "items[6].contractPfmId"),
+        )
+        for name, replace, expected_id, expected_pfm, expected_field in cases:
+            with self.subTest(name):
+                self._with_synthesis(replace)
+                self.bank.requests.clear()
+                with self.assertLogs("bpce", "INFO") as logs:
+                    response = self.post("/accounts")
+
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                ids = {a["externalId"] for a in body["accounts"]}
+                self.assertNotIn("1007", ids)
+                self.assertIn("1001", ids)
+                self.assertEqual(len(body["accounts"]), 11)
+                self.assertEqual(body["unavailable"], [])
+                self.assertIn(
+                    {"externalId": expected_id, "familyCode": "3", "subFamilyCode": "27"},
+                    body["unsupported"],
+                )
+                self.assertNotIn(
+                    "1007",
+                    {r.url.params.get("accountIds") for r in self.bank.requests if r.url.path == fetcher.TRANSACTIONS_PATH},
+                )
+                rendered = "\n".join(logs.output)
+                self.assertIn(f"unsupported contract: family=3 sub=27 {expected_pfm}", rendered)
+                self.assertIn(f"rejected={expected_field}", rendered)
+                for secret in ("SECRET LEP LABEL", "4242", "0000001007", ACCESS_TOKEN, "BP-COOKIE-SECRET"):
+                    self.assertNotIn(secret, rendered)
+
+    def test_a_newly_opened_lep_with_zero_balance_no_ceiling_no_transactions_and_bad_cards_imports(self):
+        def newly_opened(item):
+            if (
+                item["identity"]["productFamilyPFM"]["code"] == "3"
+                and (item["identity"].get("subProductFamilyPFM") or {}).get("code") == "27"
+            ):
+                item["identity"]["balance"]["value"] = 0.0
+                item["identity"]["authorizedCeilingAmount"] = None
+                item["identity"]["augmentedCards"] = "not-a-list"
+
+        self._with_synthesis(newly_opened)
+        self.bank.empty_transactions = {"1007"}
+        response = self.post("/accounts")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        lep = {a["externalId"]: a for a in body["accounts"]}["1007"]
+        self.assertEqual(lep["kind"], "LEP")
+        self.assertEqual(lep["balance"], "0.0")
+        self.assertIsNone(lep["ceiling"])
+        self.assertIsNone(lep["iban"])
+        self.assertFalse(lep["ibanAmbiguous"])
+        self.assertEqual(lep["transactions"], [])
+        self.assertEqual(body["unavailable"], [])
+
+    def test_a_3_01_label_detected_lep_is_also_provisional(self):
+        unreadable = contract(1099, "3", "01", "Livret d'Epargne Populaire", balance=None, contract_id="LEP301")
+        self.bank.synthesis = {"items": [*SYNTHESIS["items"], unreadable]}
+        with self.assertLogs("bpce", "INFO") as logs:
+            response = self.post("/accounts")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertNotIn("1099", {a["externalId"] for a in body["accounts"]})
+        self.assertIn({"externalId": "contract:LEP301", "familyCode": "3", "subFamilyCode": "01"}, body["unsupported"])
+        self.assertTrue(any("family=3 sub=01" in line and "rejected=" in line for line in logs.output))
+
+        readable = contract(1099, "3", "01", "Livret d'Epargne Populaire", balance=150.0, contract_id="LEP301")
+        self.bank.synthesis = {"items": [*SYNTHESIS["items"], readable]}
+        self.bank.failing_transactions = {"1099"}
+        with self.assertLogs("bpce", "WARNING") as logs:
+            response = self.post("/accounts")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        lep = {a["externalId"]: a for a in body["accounts"]}["1099"]
+        self.assertEqual((lep["kind"], lep["balance"], lep["transactions"], lep["iban"]), ("LEP", "150.0", [], None))
+        self.assertTrue(any("account imported without transactions: kind=LEP" in line for line in logs.output))
 
     def test_only_the_revolving_credit_is_unsupported_and_never_read(self):
         body = self.post("/accounts").json()
@@ -333,7 +454,7 @@ class AccountsTest(unittest.TestCase):
         self.assertFalse(any("FACELIA1" in r.url.path for r in self.bank.requests))
         self.assertEqual(
             sorted(r.url.params["accountIds"] for r in self.bank.requests if r.url.path == fetcher.TRANSACTIONS_PATH),
-            ["1001", "1002", "1003", "1004", "1005", "1006"],  # never term deposit, shares, loans, PER or the card
+            ["1001", "1002", "1003", "1004", "1005", "1006", "1007"],  # never term deposit, shares, loans, PER or the card
         )
         # The main token, then the personal-loan, home-loan and PER chains'.
         self.assertEqual(
@@ -389,7 +510,7 @@ class AccountsTest(unittest.TestCase):
                 self.assertIsNone(by_id[refused]["loan"])
                 self.assertEqual(by_id[refused]["kind"], "LOAN")
                 self.assertIsNotNone(by_id[other]["loan"])
-                self.assertEqual(len(by_id), 11)
+                self.assertEqual(len(by_id), 12)
                 self.assertEqual(body["unavailable"], [])
                 self.assertTrue(any("loan imported without detail: product=" in line for line in logs.output))
                 # The session was not replayed again on account of the loan client: one refusal only.
@@ -405,7 +526,7 @@ class AccountsTest(unittest.TestCase):
         self.assertIsNone(by_id["contract:PRET1"]["loan"])
         self.assertEqual(by_id["contract:PRET1"]["balance"], "-1000.0")
         self.assertIsNotNone(by_id["contract:IMMO1"]["loan"])
-        self.assertEqual(len(by_id), 11)
+        self.assertEqual(len(by_id), 12)
         self.assertTrue(any("loan detail unavailable: product=PERSONAL code=UPSTREAM_UNAVAILABLE" in line for line in logs.output))
 
     def _with_synthesis(self, replace):
@@ -435,7 +556,7 @@ class AccountsTest(unittest.TestCase):
                 ids = {a["externalId"] for a in body["accounts"]}
                 self.assertNotIn("contract:PRET1", ids)
                 self.assertIn("contract:IMMO1", ids)
-                self.assertEqual(len(body["accounts"]), 10)
+                self.assertEqual(len(body["accounts"]), 11)
                 self.assertTrue(any(u.get("familyCode") == "6" and u.get("subFamilyCode") == "12" for u in body["unsupported"]))
 
     def test_a_home_loan_without_a_usable_entity_code_is_imported_without_detail(self):
@@ -463,7 +584,7 @@ class AccountsTest(unittest.TestCase):
                 self.assertIsNone(by_id["contract:IMMO1"]["loan"])
                 self.assertEqual(by_id["contract:IMMO1"]["balance"], "-90000.0")
                 self.assertEqual(body["unavailable"], [])
-                self.assertEqual(len(by_id), 11)
+                self.assertEqual(len(by_id), 12)
                 self.assertTrue(any("loan detail unavailable: product=HOME code=UPSTREAM_FORMAT_CHANGED" in line for line in logs.output))
                 self.assertFalse(any(r.url.path.startswith(HOME_LOAN_PATH) for r in self.bank.requests))
 
@@ -479,7 +600,7 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(by_id["contract:IMMO1"]["balance"], "-90000.0")
         self.assertIsNotNone(by_id["contract:PRET1"]["loan"])
         self.assertEqual(body["unavailable"], [])
-        self.assertEqual(len(by_id), 11)
+        self.assertEqual(len(by_id), 12)
         self.assertTrue(any("loan detail unavailable: product=HOME code=UPSTREAM_UNAVAILABLE" in line for line in logs.output))
 
     def test_an_unreadable_loan_detail_is_imported_without_detail_and_logs_the_field_only(self):
@@ -562,7 +683,7 @@ class AccountsTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 body = response.json()
                 self.assertNotIn("contract:" + PER_BANK_ID, {a["externalId"] for a in body["accounts"]})
-                self.assertEqual(len(body["accounts"]), 10)
+                self.assertEqual(len(body["accounts"]), 11)
                 self.assertTrue(any(u.get("familyCode") == "4" and u.get("subFamilyCode") == "05" for u in body["unsupported"]))
 
 
@@ -579,7 +700,7 @@ class AccountsTest(unittest.TestCase):
             body = self.post("/accounts").json()
         self.assertNotIn("contract:" + PER_BANK_ID, {a["externalId"] for a in body["accounts"]})
         self.assertEqual([u["kind"] for u in body["unavailable"]], ["PER"])
-        self.assertEqual(len(body["accounts"]), 10)
+        self.assertEqual(len(body["accounts"]), 11)
 
     def test_nothing_secret_is_returned(self):
         text = self.post("/accounts").text
@@ -590,6 +711,42 @@ class AccountsTest(unittest.TestCase):
         self.bank.authn_status = "AUTHENTICATION_FAILED"
         response = self.post("/accounts")
         self.assertEqual((response.status_code, response.json()), (401, {"detail": "SESSION_EXPIRED"}))
+
+    def test_a_current_account_with_null_pfm_id_is_unsupported_and_rest_imports(self):
+        skipped = contract(None, "1", None, "Compte De Cheques", balance=50.0, contract_id="CC-NOPFM")
+        self.bank.synthesis = {"items": [skipped, *SYNTHESIS["items"]]}
+
+        response = self.post("/accounts")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertIn(
+            {"externalId": "contract:CC-NOPFM", "familyCode": "1", "subFamilyCode": None},
+            body["unsupported"],
+        )
+        self.assertEqual(len(body["accounts"]), 12)
+        self.assertIn("1001", {a["externalId"] for a in body["accounts"]})
+        self.assertNotIn(
+            "contract:CC-NOPFM",
+            {r.url.params.get("accountIds") for r in self.bank.requests if r.url.path == fetcher.TRANSACTIONS_PATH},
+        )
+
+    def test_a_current_account_with_malformed_pfm_id_fails_and_logs_field_path_only(self):
+        items = copy.deepcopy(SYNTHESIS["items"])
+        items[0]["identification"]["contractPfmId"] = "SECRET-BAD-PFM"
+        self.bank.synthesis = {"items": items}
+
+        with self.assertLogs("bpce", "WARNING") as logs:
+            response = self.post("/accounts")
+
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_FORMAT_CHANGED"}))
+        rendered = "\n".join(logs.output)
+        self.assertIn(
+            "synthesis unreadable: code=INVALID_SYNTHESIS rejected=items[0].contractPfmId: expected an integer id",
+            rendered,
+        )
+        for secret in ("SECRET-BAD-PFM", ACCESS_TOKEN, "BP-COOKIE-SECRET", "SECRET-LOGIN-HINT", "1234.5"):
+            self.assertNotIn(secret, rendered)
 
     def test_a_chain_step_off_banque_populaire_is_refused_before_it_is_sent(self):
         for action in (
@@ -632,9 +789,9 @@ class SiteTest(unittest.TestCase):
         self.assertEqual(site.home_loan.token_url, f"https://{BPCE_AS_HOST}/api/oauth/v2/token")
         self.assertEqual(site.home_loan.base_url, f"https://{BPCE_RS_HOST}")
         self.assertIsNotNone(site.per)
-        self.assertEqual(site.unsupported_families, frozenset({("3", "27")}))
+        self.assertEqual(site.unsupported_families, frozenset())
         self.assertEqual(
-            site.provisional_kinds, frozenset({"SAVINGS", "PEL", "TERM_DEPOSIT", "COOPERATIVE_SHARES", "PER", "LOAN"})
+            site.provisional_kinds, frozenset({"SAVINGS", "PEL", "LEP", "TERM_DEPOSIT", "COOPERATIVE_SHARES", "PER", "LOAN"})
         )
 
     def test_the_allow_list_is_banque_populaire_plus_the_two_bpce_loan_hosts(self):

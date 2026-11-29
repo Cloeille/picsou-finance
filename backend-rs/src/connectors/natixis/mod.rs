@@ -83,10 +83,14 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/natixis/session", clear);
 }
 
+const MAX_COMPANY_NUMBER: u64 = 999_999_999_999_999;
+
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct InitiateRequest {
     email: Option<String>,
     password: Option<String>,
+    company_number: Option<u64>,
 }
 
 impl Validate for InitiateRequest {
@@ -95,6 +99,15 @@ impl Validate for InitiateRequest {
         e.not_blank("email", email).size("email", email, 0, 254);
         e.not_blank("password", password)
             .size("password", password, 0, 100);
+        if let Some(company_number) = self.company_number
+            && !(1..=MAX_COMPANY_NUMBER).contains(&company_number)
+        {
+            let message = e.default_message(
+                "must be between 1 and 999999999999999",
+                "doit être compris entre 1 et 999999999999999",
+            );
+            e.add("companyNumber", message);
+        }
     }
 }
 
@@ -136,10 +149,14 @@ async fn initiate(
     consume(&state, &policies::NATIXIS_AUTH, &ip, AUTH_RATE_LIMITED)?;
     let member_id = auth.member_id;
     let generation = logins(&state).generation(member_id);
+    let mut payload = json!({ "email": req.email, "password": req.password });
+    if let Some(company_number) = req.company_number {
+        payload["companyNumber"] = json!(company_number);
+    }
     let result: SidecarInitiate = client(&state)
         .post(
             "/initiate",
-            &json!({ "email": req.email, "password": req.password }),
+            &payload,
             AUTH_TIMEOUT,
             "Could not initiate Natixis Interépargne authentication",
             Some(SidecarErrorCode::InvalidCredentials),

@@ -80,8 +80,8 @@ export function LoanAmortizationChart({ schedule }: LoanAmortizationChartProps) 
   const labels = useMemo(() => ({
     remaining: t('debt.remainingBalance'),
     locale: localeFromLanguage(i18n.resolvedLanguage ?? i18n.language),
-    currency: 'EUR',
-  }), [t, i18n.resolvedLanguage, i18n.language])
+    currency: money.currency,
+  }), [money.currency, t, i18n.resolvedLanguage, i18n.language])
 
   const xAxisFormatter = (value: string) =>
     capitalizeFirst(new Date(value).toLocaleDateString(labels.locale, { month: 'short', year: '2-digit' }), labels.locale)
