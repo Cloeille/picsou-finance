@@ -86,9 +86,13 @@ visual consistency across Picsou and **blocks merge** (both in automated CI via
 is rejected with the matching rule and expected pattern.
 
 ### 1. Typography & readable text sizes
-- **Single font family (`Plus Jakarta Sans`)**: Picsou uses `'Plus Jakarta Sans Variable', sans-serif`
-  globally (`frontend/src/index.css`). Never swap it back to Geist, never pair a second display/serif
-  font, and never load external CDN fonts. *(Enforced in CI.)*
+- **Two bundled font families (`Libre Franklin` + `DM Sans`)**: Picsou uses
+  `'Libre Franklin Variable', sans-serif` (`--font-heading`, `@fontsource-variable/libre-franklin`)
+  for the logo and all headings (`h1`–`h3`, `PageHeader`, `CardTitle`, `DialogTitle`, `SheetTitle`,
+  and section titles), and `'DM Sans Variable', sans-serif` (`--font-sans` and `--font-mono`,
+  `@fontsource-variable/dm-sans`) for all body text, tabular amounts, buttons, inputs, tables, and
+  charts (`frontend/src/index.css`). Hierarchy comes from weight and size: never introduce a third
+  font family and never load external CDN fonts. *(Enforced in CI.)*
 - **Body & description paragraphs**: always use `text-sm` (`0.875rem`), never `text-xs`, for
   descriptions, hints, scopes, banners, and form help text. Reserve `text-xs` strictly for compact
   metadata (dates, counters, badges, table column headers).
@@ -97,20 +101,21 @@ is rejected with the matching rule and expected pattern.
   look like prefilled values; use explicit unit labels (e.g., `Montant (€)`).
 
 ### 2. Palette & restraint
-- **No yellow or amber UI chrome**: never use `bg-amber-*`, `text-amber-*`, `border-amber-*`,
-  `bg-yellow-*`, `text-yellow-*`, or `border-yellow-*` for banners, cards, badges, warnings, or
-  buttons. Use neutral muted surfaces, Coffre Blue (`primary`) for primary interactive state, or
-  `destructive` red for real errors and destructive actions. *(Enforced in CI; only the 3 tiny
-  semantic status dots in `PriceFreshnessDot`, `LoanMonthlyBreakdownCard`, and `SetupStepAdmin` are
-  exempt.)*
-- **No blue-on-blue icon boxes**: icons inside neutral containers use `bg-muted text-foreground` or
-  `text-muted-foreground`, never saturated blue boxes inside blue cards.
+- **No yellow, amber, or blue UI chrome**: never use `bg-amber-*`, `text-amber-*`, `border-amber-*`,
+  `bg-yellow-*`, `text-yellow-*`, `border-yellow-*`, or `blue-*`/`indigo-*`/`sky-*`/`cyan-*` classes for
+  banners, cards, badges, warnings, or buttons. Use neutral muted surfaces, Emerald (`primary`,
+  `#0B6B4F` light / `#49C89B` dark) for primary interactive state, or `destructive` red for real
+  errors and destructive actions. *(Enforced in CI; only the 3 tiny semantic status dots in
+  `PriceFreshnessDot`, `LoanMonthlyBreakdownCard`, and `SetupStepAdmin` are exempt from the
+  amber rule, and categorical `--slice-N` chart tokens are exempt from the blue rule.)*
+- **No saturated-on-saturated icon boxes**: icons inside neutral containers use `bg-muted text-foreground` or
+  `text-muted-foreground`, never saturated boxes inside saturated cards.
 - **No bare `variant="link"` buttons**: use `variant="outline"` or `variant="ghost"` buttons for
-  actions, never unstyled blue text link-buttons. *(Enforced in CI.)*
+  actions, never unstyled text link-buttons. *(Enforced in CI.)*
 
 ### 3. Layout widths, spacing & grids
 - **Main workspace width**: pages sit inside `AppLayout` (`mx-auto w-full max-w-7xl` with
-  `p-4 md:px-6 md:py-2 lg:px-8`), keeping wide monitors centered and airy. Do not break out of this
+  `p-4 md:px-6 md:py-[var(--main-content-pad-y)] lg:px-8`), keeping wide monitors centered and airy. Do not break out of this
   container with arbitrary full-bleed wrappers or cramped `px-1` padding.
 - **Sidebar**: Picsou uses one single full-height desktop sidebar (`w-64`, `AppSidebar.tsx`) with
   the navigation items, the compact `SidebarWhatsNewCard` ("Nouveautés" + GitHub star), and one

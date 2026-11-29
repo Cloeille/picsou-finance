@@ -231,9 +231,13 @@ describe('ProjectionSection', () => {
 
     fireEvent.change(input, { target: { value: '12' } })
 
-    expect(
-      screen.getByRole('button', { name: 'analysis.projection.scenarios.CUSTOM:12%' }),
-    ).toBeInTheDocument()
+    const customLegendButton = screen.getByRole('button', {
+      name: 'analysis.projection.scenarios.CUSTOM:12%',
+    })
+    expect(customLegendButton).toBeInTheDocument()
+    const customSwatch = customLegendButton.querySelector('span')
+    expect(customSwatch).toHaveClass('border-dashed')
+    expect(customSwatch).toHaveAttribute('style', expect.stringContaining('var(--foreground)'))
     expect(screen.getByText('analysis.projection.customRateResult:20,12%')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'analysis.projection.customRateClear' }))

@@ -286,7 +286,8 @@ GET /api/analysis/pyramid
   means one edit, not three.
 - **The mobile bottom bar lost its centre logo.** Five routes left no honest way to keep the
   2-logo-2 symmetry. Its height is unchanged (`size-10` + `py-3` + `bottom-4` = 80 px), so
-  `AppLayout`'s `pb-20` still matches. `frontend/src/assets/picsou_logo_white.svg` is now unused.
+  `AppLayout`'s `pb-20` still matches. The legacy icon-only logo asset was subsequently removed
+  when Picsou adopted the inline `PicsouWordmark` (`picsou-wordmark.svg`).
 
 ## Tests
 

@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import indexCss from './index.css?raw'
 import viteConfig from '../vite.config.ts?raw'
+import frontendIndexHtml from '../index.html?raw'
+import frontendPackageJson from '../package.json?raw'
+import desktopSplashHtml from '../../desktop/ui/index.html?raw'
 import fr from './i18n/locales/fr.json'
 import { WHATS_NEW_RELEASES } from './lib/whats-new'
 
@@ -10,8 +13,18 @@ const allTsxRaw = import.meta.glob<string>('./**/*.tsx', {
   eager: true,
 })
 
+const allTsRaw = import.meta.glob<string>('./**/*.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+})
+
 const tsxEntries = Object.entries(allTsxRaw)
   .filter(([file]) => !file.includes('.test.'))
+  .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
+
+const sourceEntries = [...Object.entries(allTsxRaw), ...Object.entries(allTsRaw)]
+  .filter(([file]) => !file.includes('.test.') && !file.startsWith('./demo/'))
   .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
 
 function sourceOf(relPath: string): string {
@@ -29,21 +42,94 @@ function sourceOf(relPath: string): string {
  * z-index stacking, color restraint, or French copy standards.
  */
 describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () => {
-  it('keeps Plus Jakarta Sans as the single app font in index.css', () => {
-    expect(indexCss, 'Picsou uses Plus Jakarta Sans exclusively (see DESIGN.md §3)').toContain(
-      '@fontsource-variable/plus-jakarta-sans',
+  it('bundles exactly Libre Franklin for headings and DM Sans for everything else with no remote fonts', () => {
+    const fontsourceImports = [...indexCss.matchAll(/@import\s+["'](@fontsource[^"']+)["']/g)]
+      .map((m) => m[1])
+      .sort()
+    expect(
+      fontsourceImports,
+      'Picsou bundles exactly two font families: DM Sans and Libre Franklin (see DESIGN.md §3)',
+    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+
+    const pkg = JSON.parse(frontendPackageJson) as {
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }
+    const fontsourceDeps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
+      .filter((name) => name.startsWith('@fontsource'))
+      .sort()
+    expect(
+      fontsourceDeps,
+      'frontend/package.json must list only @fontsource-variable/dm-sans and @fontsource-variable/libre-franklin',
+    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+
+    expect(indexCss, '--font-sans must stay set to DM Sans Variable').toMatch(
+      /--font-sans:\s*'DM Sans Variable',\s*sans-serif;/,
     )
-    expect(indexCss, '--font-sans must stay set to Plus Jakarta Sans Variable').toContain(
-      "'Plus Jakarta Sans Variable', sans-serif",
+    expect(indexCss, '--font-heading must stay set to Libre Franklin Variable').toMatch(
+      /--font-heading:\s*'Libre Franklin Variable',\s*sans-serif;/,
     )
-    expect(indexCss, 'Do not re-introduce Geist as the app font').not.toContain('Geist Variable')
+    expect(indexCss, '--font-mono must alias --font-sans (never a third family)').toMatch(
+      /--font-mono:\s*var\(--font-sans\);/,
+    )
+
+    expect(indexCss, 'h1..h6 must use var(--font-heading)').toMatch(
+      /h1,\s*h2,\s*h3\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(indexCss, 'cn-card-title must use var(--font-heading)').toMatch(
+      /@utility cn-card-title\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(indexCss, 'cn-font-heading must use var(--font-heading)').toMatch(
+      /@utility cn-font-heading\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(sourceOf('components/ui/card.tsx'), 'CardTitle must carry cn-card-title and cn-font-heading').toContain(
+      'cn-card-title cn-font-heading',
+    )
+    expect(sourceOf('components/ui/dialog.tsx'), 'DialogTitle must carry font-heading').toContain('font-heading')
+    expect(sourceOf('components/ui/sheet.tsx'), 'SheetTitle must carry font-heading').toContain('font-heading')
+
+    expect(indexCss, 'Do not declare ad-hoc @font-face rules in index.css').not.toContain('@font-face')
+    const rawFontFamilies = [...indexCss.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1].trim())
+    for (const family of rawFontFamilies) {
+      expect(
+        ['var(--font-sans)', 'var(--font-heading)'].includes(family),
+        `Unexpected font-family "${family}" in index.css (only var(--font-sans) and var(--font-heading) are allowed)`,
+      ).toBe(true)
+    }
+
+    const remoteFontRx =
+      /fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|rsms\.me|@import\s+(?:url\()?["']?https?:\/\//i
+    expect(indexCss, 'Never load remote fonts in index.css').not.toMatch(remoteFontRx)
+    expect(frontendIndexHtml, 'Never load remote fonts in frontend/index.html').not.toMatch(remoteFontRx)
+    expect(desktopSplashHtml, 'Never load remote fonts in desktop/ui/index.html').not.toMatch(remoteFontRx)
+    const forbiddenFontClassRx = /\bfont-(?:\[|serif\b)/
+    expect(forbiddenFontClassRx.test("font-['Inter']")).toBe(true)
+    expect(forbiddenFontClassRx.test('font-serif')).toBe(true)
+    expect(forbiddenFontClassRx.test('font-heading')).toBe(false)
+    expect(forbiddenFontClassRx.test('font-sans')).toBe(false)
+
+    for (const [file, content] of sourceEntries) {
+      expect(content, `Never load remote fonts in ${file}`).not.toMatch(remoteFontRx)
+      expect(content, `Do not hardcode inline fontFamily in ${file}`).not.toMatch(/\bfontFamily\s*:/)
+    }
+    for (const [file, content] of tsxEntries) {
+      expect(
+        content,
+        `Do not use arbitrary font-[...] or font-serif classes in ${file} (use font-sans or font-heading)`,
+      ).not.toMatch(forbiddenFontClassRx)
+    }
+
+    expect(desktopSplashHtml, 'desktop/ui/index.html body must use DM Sans Variable').toContain('"DM Sans Variable"')
+    expect(desktopSplashHtml, 'desktop/ui/index.html h1 must use Libre Franklin Variable').toContain(
+      '"Libre Franklin Variable"',
+    )
   })
 
   it('lets buttons and fields inherit the word spacing of the page', () => {
-    // Plus Jakarta Sans has a narrow space, widened on html; browsers reset it on form controls.
+    // Browsers reset word-spacing on form controls; keep them aligned with the surrounding page.
     expect(
       indexCss.replace(/\s+/g, ' '),
-      'button labels and fields must keep the word spacing set on html',
+      'button labels and fields must inherit word spacing from the page',
     ).toContain('button, input, select, textarea { word-spacing: inherit; }')
   })
 
@@ -95,8 +181,73 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     }
     expect(
       violations,
-      'Yellow/amber UI chrome is forbidden in Picsou. Use neutral muted surfaces, Coffre Blue primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
+      'Yellow/amber UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
     ).toEqual([])
+  })
+
+  it('forbids blue/indigo/sky/cyan chrome classes and keeps brand tokens emerald in index.css and desktop splash', () => {
+    const chromeBlueRx =
+      /\b(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|stroke|fill|from|to|via|outline|decoration|accent|caret|divide|shadow)-(?:blue|indigo|sky|cyan)-\d/
+
+    // Self-check that extended utility prefixes, directional border/ring-offset variants, and cyan are caught without matching emerald.
+    expect(chromeBlueRx.test('outline-blue-500')).toBe(true)
+    expect(chromeBlueRx.test('decoration-indigo-600')).toBe(true)
+    expect(chromeBlueRx.test('accent-sky-500')).toBe(true)
+    expect(chromeBlueRx.test('caret-cyan-600')).toBe(true)
+    expect(chromeBlueRx.test('divide-blue-200')).toBe(true)
+    expect(chromeBlueRx.test('shadow-cyan-500/20')).toBe(true)
+    expect(chromeBlueRx.test('border-t-blue-500')).toBe(true)
+    expect(chromeBlueRx.test('border-x-indigo-400')).toBe(true)
+    expect(chromeBlueRx.test('border-s-sky-500')).toBe(true)
+    expect(chromeBlueRx.test('ring-offset-cyan-500')).toBe(true)
+    expect(chromeBlueRx.test('text-emerald-700')).toBe(false)
+
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (chromeBlueRx.test(content)) violations.push(file)
+    }
+    expect(
+      violations,
+      'Blue/indigo/sky/cyan UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md & CONTRIBUTING.md).',
+    ).toEqual([])
+
+    const nonSliceCss = indexCss
+      .split('\n')
+      .filter((line) => !/^\s*--slice-\d+:/.test(line))
+      .join('\n')
+    const legacyBlueHueRx = /oklch\([\d.]+ [\d.]+ (?:254|259|262|264|265|267)\b/
+    expect(nonSliceCss, 'Do not re-introduce blue/indigo/sky/cyan utilities in index.css outside --slice-N').not.toMatch(
+      /\b(?:blue|indigo|sky|cyan)-\d/,
+    )
+    expect(nonSliceCss, 'Do not re-introduce legacy Coffre Blue hues in index.css').not.toMatch(
+      legacyBlueHueRx,
+    )
+
+    for (const token of ['primary', 'ring', 'sidebar-primary', 'sidebar-ring']) {
+      const matches = [...nonSliceCss.matchAll(new RegExp(`--${token}:\\s*oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`, 'g'))]
+      expect(matches.length, `Expected :root and .dark definitions for --${token}`).toBe(2)
+      for (const match of matches) {
+        const hue = Number(match[3])
+        expect(hue, `--${token} hue must stay in the emerald range (155..175)`).toBeGreaterThanOrEqual(155)
+        expect(hue, `--${token} hue must stay in the emerald range (155..175)`).toBeLessThanOrEqual(175)
+      }
+    }
+
+    expect(desktopSplashHtml, 'Do not keep legacy Coffre Blue hues in desktop/ui/index.html').not.toMatch(
+      legacyBlueHueRx,
+    )
+    expect(desktopSplashHtml, 'Do not refer to Coffre Blue in desktop/ui/index.html').not.toMatch(
+      /Coffre Blue/i,
+    )
+    const desktopPrimaryMatches = [
+      ...desktopSplashHtml.matchAll(/--primary:\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g),
+    ]
+    expect(desktopPrimaryMatches.length, 'Expected light and dark --primary definitions in desktop/ui/index.html').toBe(2)
+    for (const match of desktopPrimaryMatches) {
+      const hue = Number(match[3])
+      expect(hue, 'desktop/ui/index.html --primary hue must stay in the emerald range (155..175)').toBeGreaterThanOrEqual(155)
+      expect(hue, 'desktop/ui/index.html --primary hue must stay in the emerald range (155..175)').toBeLessThanOrEqual(175)
+    }
   })
 
   it('forbids bare variant="link" buttons', () => {

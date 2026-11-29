@@ -222,7 +222,7 @@ const DashboardPage = lazy(() =>
 
 - Imported via `@import "tailwindcss"` in `index.css`.
 - oklch color tokens for both light and dark themes (defined in `:root` and `.dark`).
-- Font: **Geist Variable** (`@fontsource-variable/geist`).
+- Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **DM Sans Variable** (`@fontsource-variable/dm-sans`, `--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts). Never add a third family or load remote CDN fonts.
 - Radius scale from `--radius` base.
 
 ### shadcn/ui
@@ -339,7 +339,7 @@ e2e specs (which need a browser) and fail. Keep unit tests under `src/`, e2e und
 
 ## Don'ts
 
-- **Never use raw palette classes** (`text-gray-*`, `bg-gray-*`) — always semantic tokens (`text-foreground`, `bg-muted`). The gray palette is remapped to blue.
+- **Never use raw palette classes** (`text-gray-*`, `bg-gray-*`) — always semantic tokens (`text-foreground`, `bg-muted`). Tailwind's `gray-*` palette is no longer remapped, so raw palette classes bypass the theme tokens and do not adapt to dark mode.
 - **Never create API functions in components** — all API calls go in `features/*/api.ts`.
 - **Never create hooks outside `features/`** — domain hooks live in `features/*/hooks.ts`. Only generic UI hooks (like `use-mobile`) go in `hooks/`.
 - **Never use Redux, Context, or global state for server data** — TanStack Query only.

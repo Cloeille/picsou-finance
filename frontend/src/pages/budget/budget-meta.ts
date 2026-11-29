@@ -19,7 +19,7 @@ export const FALLBACK_COLOR = '#6366f1'
 export const KIND_META: Record<CategoryKind, { labelKey: string; tone: string }> = {
   INCOME: { labelKey: 'budget.kind.income', tone: 'text-emerald-600 dark:text-emerald-400' },
   EXPENSE: { labelKey: 'budget.kind.expense', tone: 'text-foreground' },
-  TRANSFER: { labelKey: 'budget.kind.transfer', tone: 'text-sky-600 dark:text-sky-400' },
+  TRANSFER: { labelKey: 'budget.kind.transfer', tone: 'text-muted-foreground' },
 }
 
 export const CADENCE_LABEL_KEY: Record<RecurringCadence, string> = {

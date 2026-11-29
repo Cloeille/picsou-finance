@@ -1,10 +1,10 @@
 # Picsou — building with this design system
 
-Picsou is a personal-finance UI kit: React components (shadcn-derived, style `radix-mira`) styled with **Tailwind v4 utilities backed by CSS variables**, in the **Geist** typeface. Build finance UI — accounts, balances, transactions, budgets, goals — from these real components.
+Picsou is a personal-finance UI kit: React components (shadcn-derived, style `radix-mira`) styled with **Tailwind v4 utilities backed by CSS variables**, in the **Libre Franklin** (headings/logo) and **DM Sans** (body/figures/UI) typefaces. Build finance UI — accounts, balances, transactions, budgets, goals — from these real components.
 
 ## Setup & wrapping
 
-- **Load the DS stylesheet once at the app root** (`styles.css`, which `@import`s `_ds_bundle.css`). It defines every token, the Geist `@font-face`, and all utility classes. Without it, components render unstyled.
+- **Load the DS stylesheet once at the app root** (`styles.css`, which `@import`s `_ds_bundle.css`). It defines every token, the Libre Franklin & DM Sans `@font-face` rules, and all utility classes. Without it, components render unstyled.
 - **No provider needed for most components** — they style themselves from the stylesheet.
 - **Dark mode**: put `class="dark"` on an ancestor (`<html>` or a wrapper). All tokens have a `.dark` scope.
 - **Context-bound components**: wrap `Tooltip` in a `TooltipProvider`; wrap `Sidebar` (and its `Sidebar*` parts) in a `SidebarProvider`. `Dialog` / `Sheet` / `DropdownMenu` manage their own open state — drive them with the `open` prop (or a trigger).
@@ -21,7 +21,7 @@ Style with the semantic Tailwind utilities below (all token-backed); reach for r
 | Borders | `border-border` `border-input` (focus rings are applied by the components themselves from `--ring`) |
 | Charts | `var(--chart-1)` … `var(--chart-5)` (or a `ChartContainer` `config`) |
 | Radius | `rounded-md` `rounded-lg` (scaled from `--radius`) |
-| Type | Geist Variable is the default typeface (`--font-sans`) — you don't set a font. Use **`tabular-nums`** on every monetary/aligned figure. |
+| Type | DM Sans Variable is the default typeface (`--font-sans`), and Libre Franklin Variable is used for headings (`--font-heading`). Use **`tabular-nums`** on every monetary/aligned figure. |
 
 Green/red for gains/losses are the one idiomatic raw-color exception: `text-emerald-500` (income/positive), `text-red-500` (spend/negative).
 

@@ -16,7 +16,7 @@ export function PageHeader({ surtitle, title, actions }: PageHeaderProps) {
   const resolvedSurtitle = surtitle ?? defaultSurtitle
 
   return (
-    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+    <div className="mb-[var(--page-header-gap)] flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4 md:min-h-[var(--page-header-height)]">
       <div className="min-w-0">
         {resolvedSurtitle && (
           <p className="text-[13px] text-muted-foreground mb-1" style={{ fontWeight: 500 }}>

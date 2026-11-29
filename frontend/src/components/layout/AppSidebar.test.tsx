@@ -103,6 +103,11 @@ describe('AppSidebar profile switcher', () => {
     useProfileStore.getState().reset()
   })
 
+  it('renders the Picsou coin wordmark with accessible name', () => {
+    renderSidebar()
+    expect(screen.getByRole('img', { name: 'Picsou' })).toBeInTheDocument()
+  })
+
   it('does not load family members for non-admin users, and hides profile switching from their account menu', async () => {
     useAuthStore.getState().login({ username: 'robin', role: 'MEMBER', memberId: 7, displayName: 'Robin' })
 

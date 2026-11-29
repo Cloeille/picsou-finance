@@ -4,16 +4,18 @@
     <meta charset="utf-8" />
     <meta name="color-scheme" content="light dark" />
     <title>Picsou</title>
+    <!-- The splash ships no font files: DM Sans and Libre Franklin apply only where the system
+         has them installed; otherwise the system UI face is used. -->
     <style>
-      /* DESIGN.md: Vault Light canvas, Ledger Ink, Quiet Slate, Coffre Blue on the one control. */
+      /* DESIGN.md: Vault Light canvas, Ledger Ink, Quiet Slate, Emerald on the one control. */
       :root {
         --canvas: oklch(1 0 0);
         --ink: oklch(0.145 0 0);
         --slate: oklch(0.45 0 0);
         --ring: oklch(0.145 0 0 / 10%);
         --track: oklch(0.97 0 0);
-        --primary: oklch(0.488 0.243 264.376);
-        --primary-ink: oklch(0.97 0.014 254.604);
+        --primary: oklch(0.471 0.094 166.5);
+        --primary-ink: oklch(1 0 0);
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -22,18 +24,21 @@
           --slate: oklch(0.708 0 0);
           --ring: oklch(1 0 0 / 10%);
           --track: oklch(0.269 0 0);
-          --primary: oklch(0.707 0.165 254.624);
-          --primary-ink: oklch(0.19 0.06 267.935);
+          --primary: oklch(0.75 0.13 166);
+          --primary-ink: oklch(0.256 0.046 168.5);
         }
       }
       html, body { height: 100%; margin: 0; }
       body {
         display: grid; place-items: center; background: var(--canvas); color: var(--ink);
-        font: 0.875rem/1.5 "Plus Jakarta Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+        font: 0.875rem/1.5 "DM Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
         -webkit-font-smoothing: antialiased; cursor: default; user-select: none;
       }
       main { width: min(24rem, calc(100% - 3rem)); text-align: center; }
-      h1 { margin: 0 0 0.25rem; font-size: 1rem; font-weight: 700; letter-spacing: -0.01em; }
+      h1 {
+        margin: 0 0 0.25rem; font-family: "Libre Franklin Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-size: 1rem; font-weight: 700; letter-spacing: -0.015em;
+      }
       p { margin: 0; color: var(--slate); }
       /* Shown only when the start takes long enough to notice: a fast start never flashes it. */
       .progress {
@@ -63,7 +68,7 @@
       }
       button:active { transform: scale(0.98); }
       button:disabled { opacity: 0.5; cursor: default; }
-      button:focus-visible { outline: 2px solid var(--slate); outline-offset: 2px; }
+      button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
       body.restorable button { display: block; }
     </style>
   </head>
