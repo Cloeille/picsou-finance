@@ -1,6 +1,6 @@
 # Feature: Add Account Modal
 
-> Last updated: 2026-11-26
+> Last updated: 2026-11-28
 
 ## Context
 
@@ -15,7 +15,8 @@ The `AddAccountModal` is a state-machine dialog with two levels:
 
 ### Key files
 
-- `frontend/src/components/shared/AddAccountModal.tsx` — dialog shell: `SOURCES` drives the selector grid, `PANEL_STEPS` renders every Panel-only step (Back button + `<XPanel onConnected={handleDone} />`) from one table
+- `frontend/src/features/sync/connector-catalog.ts` — single source of truth for connector metadata, descriptions, search keywords, and `matchesConnectorSearch` shared by `SyncPage` and `AddAccountModal`
+- `frontend/src/components/shared/AddAccountModal.tsx` — dialog shell: `ADD_ACCOUNT_SOURCES` (derived from `connector-catalog.ts`) drives the selector grid, `PANEL_STEPS` renders every Panel-only step (Back button + `<XPanel onConnected={handleDone} />`) from one table
 - `frontend/src/components/shared/AddAccountWizards.tsx` — the modal-only wrappers (`BankWizard`, `ExchangeWizard`, `WalletWizard`, `TradeRepublicWizard`, `RevolutWizard`, `FinaryWizard`) plus `BackButton` / `SuccessState`. They hold what is specific to the modal (Back button, success screen, banner style); the flows themselves are the shared components below
 - `frontend/src/pages/accounts/AccountsPage.tsx` — wires `AddAccountModal` for create, keeps `AccountForm` for edit
 - `frontend/src/features/sync/hooks.ts` — all sync mutation hooks reused by the wizards (built on `useInvalidatingMutation`)
@@ -27,6 +28,7 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 
 | Shared piece | Used by the modal in | Used by the Sync page in |
 |---|---|---|
+| `features/sync/connector-catalog.ts` (`CONNECTOR_CATALOG`, `ADD_ACCOUNT_SOURCES`, `matchesConnectorSearch`) | selector grid + search | left/mobile connector list + search |
 | `components/sync/*Panel.tsx` (IBKR, SimpleFIN, Wise, Bourso, Caisse d'Epargne, Banque Populaire, Bourse Direct, DEGIRO, Amundi, Fortuneo, Amex, CORUM, Sofidy) | `PANEL_STEPS` | the matching `*Tab` |
 | `components/sync/InstitutionSearch.tsx` | `BankWizard` (`layout="modal"`) | `BankSyncTab` (`layout="page"`) |
 | `components/sync/CryptoExchangeForm.tsx` | `ExchangeWizard` | `CryptoExchangeTab` |
@@ -177,7 +179,8 @@ assurance-vie and carries an opening date.
 
 - `frontend/src/lib/utils.test.ts` — `formatCurrency` regression case: an invalid code does not throw
   and the raw code appears in the output (issue #9).
-- `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic wizard regression cases; exchange, bank and Finary wizard cases; Bourse Direct, Amundi, IBKR, SimpleFIN, Wise, Amex, CORUM, and Sofidy wizard flow tests (mock panel → `onOpenChange(false)`).
+- `frontend/src/features/sync/connector-catalog.test.ts` — locale parity for all catalog keys, search parity between SyncPage and AddAccountModal, case-insensitive `"ibkr"` and alias keyword matching.
+- `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic wizard regression cases; exchange, bank and Finary wizard cases; Bourse Direct, Amundi, IBKR, SimpleFIN, Wise, Amex, CORUM, and Sofidy wizard flow tests (mock panel → `onOpenChange(false)`); source search cases (`"ibkr"`, alias keywords, description text).
 - `CurrencyValidatorTest.java` — accepts valid ISO 4217
   codes, rejects unknown ones, leaves null/blank to `@NotBlank`.
 

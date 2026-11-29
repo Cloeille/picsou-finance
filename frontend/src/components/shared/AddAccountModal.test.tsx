@@ -2,9 +2,26 @@ import '@testing-library/jest-dom/vitest'
 import { getSelectOptionValues } from '@/test/radix-select'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import en from '@/i18n/locales/en.json'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
 import type { FinaryAccountMapping, FinaryPreviewResponse } from '@/types/api'
+
+const { translate } = vi.hoisted(() => ({
+  translate: { current: (key: string) => key },
+}))
+
+function lookupEn(key: string): string {
+  let cur: unknown = en
+  for (const part of key.split('.')) {
+    if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
+      cur = (cur as Record<string, unknown>)[part]
+    } else {
+      return key
+    }
+  }
+  return typeof cur === 'string' ? cur : key
+}
 
 const enMoney = makeMoneyFormatter({ hidden: false, locale: localeFromLanguage('en') })
 
@@ -72,7 +89,7 @@ vi.mock('@/features/sync/hooks', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string) => translate.current(key),
     i18n: { language: 'en', resolvedLanguage: 'en' },
   }),
 }))
@@ -550,5 +567,41 @@ describe('AddAccountModal on desktop', () => {
     expect(amex).toHaveTextContent('desktop.unavailable')
     expect(screen.getByText('sync.bourso.title').closest('button')).not.toBeDisabled()
     desktopUnavailable.mockImplementation(() => false)
+  })
+})
+
+describe('AddAccountModal source search', () => {
+  beforeEach(() => {
+    translate.current = lookupEn
+  })
+
+  afterEach(() => {
+    translate.current = (key: string) => key
+  })
+
+  it.each(['ibkr', 'IBKR', 'IbKr'])('finds Interactive Brokers when searching "%s"', (query) => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } })
+
+    expect(screen.getByText('Interactive Brokers')).toBeInTheDocument()
+    expect(screen.queryByText('DEGIRO')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['boursorama', 'BoursoBank'],
+    ['transferwise', 'Wise Jars'],
+  ])('finds a connector by alias keyword "%s"', (query, expectedName) => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } })
+
+    expect(screen.getByText(expectedName)).toBeInTheDocument()
+  })
+
+  it('matches text from the connector description', () => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'setup token' } })
+
+    expect(screen.getByText('SimpleFIN')).toBeInTheDocument()
+    expect(screen.queryByText('Interactive Brokers')).not.toBeInTheDocument()
   })
 })
