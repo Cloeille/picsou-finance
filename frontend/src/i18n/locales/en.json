@@ -117,6 +117,7 @@
     "invested": "Capital invested",
     "portfolioPerformance": "portfolio performance",
     "marketsClosed": "Markets are closed — no intraday data available",
+    "noHistoryForRange": "No history for this period",
     "distribution": "Distribution",
     "accountsLabel": "accounts",
     "ranges": {
@@ -307,6 +308,7 @@
     "importError": "Import error: {{message}}",
     "addSnapshot": "Save",
     "monthlyHistory": "Month-end balance",
+    "balanceHistory": "Balance history",
     "pnl": "Gain",
     "filters": {
       "ALL": "All",

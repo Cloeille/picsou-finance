@@ -116,6 +116,7 @@
     "fixConnections": "Corregir conexiones",
     "invested": "Capital invertido",
     "marketsClosed": "Mercados cerrados — sin datos intradía disponibles",
+    "noHistoryForRange": "Sin historial para este periodo",
     "distribution": "Distribución",
     "accountsLabel": "cuentas",
     "ranges": {
@@ -287,6 +288,7 @@
     "snapshots": "Registros mensuales",
     "addSnapshot": "Guardar",
     "monthlyHistory": "Saldo a fin de mes",
+    "balanceHistory": "Evolución del saldo",
     "pnl": "Ganancia",
     "filters": {
       "ALL": "Todo",

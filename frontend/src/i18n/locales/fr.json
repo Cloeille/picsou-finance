@@ -117,6 +117,7 @@
     "invested": "Capital investi",
     "portfolioPerformance": "performance portefeuille",
     "marketsClosed": "Marchés fermés : aucune donnée intraday disponible",
+    "noHistoryForRange": "Aucun historique sur cette période",
     "distribution": "Répartition",
     "accountsLabel": "comptes",
     "ranges": {
@@ -307,6 +308,7 @@
     "importError": "Erreur lors de l'import : {{message}}",
     "addSnapshot": "Enregistrer",
     "monthlyHistory": "Solde en fin de mois",
+    "balanceHistory": "Évolution du solde",
     "pnl": "Gain",
     "filters": {
       "ALL": "Tout",
