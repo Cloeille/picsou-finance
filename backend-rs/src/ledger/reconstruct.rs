@@ -115,20 +115,24 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
     let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
     let mut total = 0usize;
     for account in list.iter().filter(|a| !a.is_manual) {
-        crate::db::query("SAVEPOINT reconstruct_account")
-            .execute(&mut tx.as_handle())
-            .await?;
+        // A nested savepoint per account: a failed account rolls back alone (dropping the
+        // nested transaction rolls it back), the others keep their results.
+        let mut savepoint = tx.begin().await?;
         // Walk back from the anchor's own date and balance: movements after the anchor belong to
         // later snapshots, and counting them would understate every earlier hole.
         let outcome: AppResult<Option<usize>> = async {
-            let Some(anchor) =
-                snapshots::find_latest_on_or_before(&mut tx.as_handle(), account.id, today, None)
-                    .await?
+            let Some(anchor) = snapshots::find_latest_on_or_before(
+                &mut savepoint.as_handle(),
+                account.id,
+                today,
+                None,
+            )
+            .await?
             else {
                 return Ok(None);
             };
             reconstruct(
-                &mut tx.as_handle(),
+                &mut savepoint.as_handle(),
                 account,
                 &prices,
                 anchor.balance,
@@ -142,23 +146,18 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
         match outcome {
             Ok(Some(n)) => {
                 total += n;
-                crate::db::query("RELEASE SAVEPOINT reconstruct_account")
-                    .execute(&mut tx.as_handle())
-                    .await?;
+                savepoint.commit().await?;
             }
             Ok(None) => {
-                crate::db::query("RELEASE SAVEPOINT reconstruct_account")
-                    .execute(&mut tx.as_handle())
-                    .await?;
+                savepoint.commit().await?;
             }
             Err(e) => {
                 tracing::warn!(
                     "History reconstruction failed for account {} (member={member_id}) -- leaving its stored history as it was: {e}",
                     account.id
                 );
-                crate::db::query("ROLLBACK TO SAVEPOINT reconstruct_account")
-                    .execute(&mut tx.as_handle())
-                    .await?;
+                // Dropping the nested transaction rolls back to the savepoint.
+                drop(savepoint);
             }
         }
     }
@@ -188,6 +187,16 @@ async fn cash(
     } else {
         None
     };
+    if let Some(r) = rate
+        && r <= Decimal::ZERO
+    {
+        tracing::warn!(
+            "History reconstruction skipped account {}: the EUR rate of {} is not positive",
+            account.id,
+            account.currency
+        );
+        return Ok(Vec::new());
+    }
     let mut daily_movement: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
     for tx in ledger.iter().filter(|tx| tx.date <= as_of) {
         let amount = if native {
@@ -215,7 +224,7 @@ async fn cash(
             .map(|(_, m)| *m)
             .sum();
         let implied_eur = match rate {
-            Some(r) => (divide(balance_as_of_eur, r, 8, HALF_UP) - after) * r,
+            Some(r) => round8((divide(balance_as_of_eur, r, 8, HALF_UP) - after) * r),
             None => balance_as_of_eur - after,
         };
         if (implied_eur - snap.balance).abs() > tolerance {
@@ -237,7 +246,7 @@ async fn cash(
     for (day, movement) in daily_movement.iter().rev() {
         // A cash account has no cost basis distinct from its balance.
         let (balance, invested) = match rate {
-            Some(r) => (running * r, running * r),
+            Some(r) => (round8(running * r), round8(running * r)),
             None => (running, running),
         };
         add_if_absent(
@@ -420,6 +429,11 @@ async fn existing_dates(
             .map(|s| s.date)
             .collect(),
     )
+}
+
+/// Rounds a derived EUR value to 8 places, the column's scale, so PostgreSQL and SQLite agree.
+fn round8(value: Decimal) -> Decimal {
+    divide(value, Decimal::ONE, 8, HALF_UP)
 }
 
 fn add_if_absent(
