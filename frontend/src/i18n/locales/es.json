@@ -2626,6 +2626,17 @@
       "integrations": "Bancos e Integraciones",
       "ai": "IA y Categorización",
       "system": "Diagnóstico y Sistema"
+    },
+    "syncSchedule": {
+      "title": "Sincronización bancaria diaria",
+      "description": "De una a cuatro horas de sincronización al día, en la zona horaria {{timezone}}. Los cambios se aplican sin reiniciar.",
+      "timeLabel": "Hora {{index}}",
+      "addTime": "Añadir una hora",
+      "removeTime": "Quitar esta hora",
+      "snapshotsNote": "Los saldos se siguen registrando una vez al día, justo después de la primera sincronización.",
+      "quotaNote": "Los bancos suelen permitir cuatro accesos automáticos al día por cuenta. Picsou realiza como máximo cuatro sincronizaciones automáticas al día, incluida la del arranque. Cada sincronización también reintenta las conexiones fallidas, lo que usa la misma cuota.",
+      "invalid": "Rellena cada hora y usa cada una solo una vez.",
+      "saved": "Horas de sincronización guardadas"
     }
   },
   "error": {

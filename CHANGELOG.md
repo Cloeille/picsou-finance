@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "No module named 'encodings'".
 ### Added
 
+- **Daily sync times on the admin page (#756).** The admin picks one to four times a day for the
+  daily bank sync, in `APP_TIMEZONE`. The default stays a single 08:00 sync, and a change applies
+  without a restart. Balance snapshots still run once a day, right after the first sync. To stay
+  within the PSD2 quota, the bank sync runs at most four times per local day, the startup sync
+  included.
 - **Accounts page: balance history chart for checking and savings filters (#807).** On `/accounts`,
   selecting the Checking or Savings filter now displays the summed balance history of the filtered
   accounts over the selected period (`7D` to `ALL`, reusing `NetWorthChart`, `TimeRangeSelector`,

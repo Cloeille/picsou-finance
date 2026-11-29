@@ -1449,3 +1449,56 @@ async fn admin_recovery_deactivates_every_admin_with_a_one_hour_link() {
         .unwrap();
     assert_eq!(audit, 1);
 }
+
+#[tokio::test]
+async fn reads_validates_and_updates_the_daily_sync_schedule() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+
+    let initial = admin.get("/api/admin/settings").send().await.json();
+    assert_eq!(
+        initial["syncSchedule"],
+        json!({"times": ["08:00"], "timezone": app.state.clock.zone().name()})
+    );
+
+    for (case, body) in [
+        ("missing", json!({})),
+        ("empty", json!({"times": []})),
+        (
+            "five times",
+            json!({"times": ["06:00", "10:00", "14:00", "18:00", "22:00"]}),
+        ),
+        ("one-digit hour", json!({"times": ["8:00"]})),
+        ("hour 24", json!({"times": ["24:00"]})),
+        ("minute 60", json!({"times": ["12:60"]})),
+        ("seconds", json!({"times": ["08:00:00"]})),
+        ("null entry", json!({"times": [null]})),
+        ("duplicate", json!({"times": ["08:00", "08:00"]})),
+    ] {
+        let resp = admin
+            .put("/api/admin/settings/sync-schedule")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(resp.status, StatusCode::UNPROCESSABLE_ENTITY, "{case}");
+        assert!(resp.json()["errors"]["times"].is_string(), "{case}");
+    }
+
+    let ok = admin
+        .put("/api/admin/settings/sync-schedule")
+        .json(&json!({"times": ["23:59", "00:00", "12:00"]}))
+        .send()
+        .await;
+    assert_eq!(ok.status, StatusCode::NO_CONTENT, "{}", ok.text());
+    let stored: String = picsou::db::query_scalar(
+        "SELECT value FROM app_setting WHERE setting_key = 'scheduler.daily-sync-times'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(stored, "00:00,12:00,23:59");
+    assert_eq!(
+        admin.get("/api/admin/settings").send().await.json()["syncSchedule"]["times"],
+        json!(["00:00", "12:00", "23:59"])
+    );
+}

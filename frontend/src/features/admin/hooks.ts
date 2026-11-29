@@ -31,6 +31,14 @@ export function useUpdateSecurity() {
   })
 }
 
+export function useUpdateSyncSchedule() {
+  return useInvalidatingMutation({
+    mutationFn: (times: string[]) => adminApi.updateSyncSchedule(times),
+    invalidates: [adminKeys.settings()],
+    awaitRefresh: true,
+  })
+}
+
 export function useUpdateEnableBanking() {
   return useInvalidatingMutation({
     mutationFn: (body: AdminEnableBankingCredentials) => adminApi.updateEnableBanking(body),

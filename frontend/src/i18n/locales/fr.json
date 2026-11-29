@@ -2956,6 +2956,17 @@
       "integrations": "Banques et intégrations",
       "ai": "Intelligence artificielle",
       "system": "Diagnostics et système"
+    },
+    "syncSchedule": {
+      "title": "Synchronisation bancaire quotidienne",
+      "description": "De un à quatre horaires par jour, dans le fuseau {{timezone}}. Les changements s'appliquent sans redémarrage.",
+      "timeLabel": "Horaire {{index}}",
+      "addTime": "Ajouter un horaire",
+      "removeTime": "Retirer cet horaire",
+      "snapshotsNote": "Les soldes restent relevés une fois par jour, juste après la première synchronisation.",
+      "quotaNote": "Les banques autorisent souvent quatre accès automatiques par jour et par compte. Picsou lance au plus quatre synchronisations automatiques par jour, celle du démarrage comprise. Chaque synchronisation relance aussi les connexions en échec, ce qui puise dans le même quota.",
+      "invalid": "Renseignez chaque horaire, une seule fois chacun.",
+      "saved": "Horaires enregistrés"
     }
   },
   "error": {
