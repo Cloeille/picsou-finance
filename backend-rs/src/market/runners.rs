@@ -451,13 +451,15 @@ struct IsinLine {
 /// and a corrected day is no longer suspect, so a rerun changes nothing.
 ///
 /// Only days before a cutoff are examined: the date of the first run, stored once in app_setting
-/// (`ISIN_HISTORY_CUTOFF_KEY`). Days written since are valued by ISIN (#701) and never moved.
+/// (`ISIN_HISTORY_CUTOFF_KEY`). Days written since are never moved: they are valued by ISIN (#701)
+/// when an ISIN price exists, by the ticker price otherwise.
 ///
 /// Left alone: MANUAL snapshots, days on or after the cutoff, crypto accounts, never-market-priced
 /// providers (#809), days where any line lacks its ticker or ISIN close, and days with no positive
 /// invested amount. An account
 /// is flagged once done (app_setting `isin_history.rewrite_done.<id>`) only when every line has
-/// both its ticker and its ISIN close on each day of the backfill window before the cutoff;
+/// both its ticker and its ISIN close on each day of the backfill window that ends at the cutoff
+/// (12 months before it, less its first week);
 /// otherwise it is retried at the next boot. One failing account does not stop the others. Current
 /// lines and quantities are used for every past day: a snapshot keeps no per-line quantities. Each
 /// rewritten snapshot is logged; returns how many.
@@ -605,10 +607,12 @@ async fn rewrite_account(
     // Every examined day the backfill reaches, less its first week that has nothing to fall back
     // on, needs both closes of every line: one recent hourly point is not a history, and a ticker
     // history that failed to backfill (a Yahoo 429) must leave the account to a retry.
-    let covered_from = today
+    // Anchored on the cutoff, not on today: a window moving with the clock would leave every
+    // examined day out of it a year later and flag the account done without checking any close.
+    let covered_from = cutoff
         .checked_sub_months(Months::new(BACKFILL_MONTHS))
         .and_then(|d| d.checked_add_days(fallback))
-        .unwrap_or(today);
+        .unwrap_or(cutoff);
     let complete = past.iter().filter(|s| s.date >= covered_from).all(|s| {
         lines.iter().all(|l| {
             close_on(&by_key, &l.ticker.trim().to_uppercase(), s.date).is_some()

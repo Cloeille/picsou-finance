@@ -486,6 +486,44 @@ async fn a_ticker_history_arriving_after_the_isin_history_is_still_corrected() {
     assert_eq!(balances(&app, pea).await[0].1.normalize(), d("452"));
 }
 
+/// The coverage window is the one the backfill had when the cutoff was fixed. A year later the
+/// same days must still be checked, not left out of a window that moved with the clock: the
+/// account stays unflagged and is corrected once the history arrives.
+#[tokio::test]
+async fn an_account_left_incomplete_is_still_retried_a_year_after_the_cutoff() {
+    let app = TestApp::with_admin().await;
+    let pea = pea_683(&app).await;
+    sql(&app, "DELETE FROM price_snapshot WHERE ticker = 'MULYF'").await;
+    let settings = SqlAppSettings(app.state.db.clone());
+
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        0
+    );
+    assert_eq!(cutoff(&app).await.as_deref(), Some("2026-01-15"));
+
+    app.clock.set("2027-02-01T10:00:00Z".parse().unwrap());
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        0
+    );
+    assert_eq!(flags(&app).await, 0);
+
+    sql(
+        &app,
+        "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+         ('MULYF', '2026-01-10', 376.28), ('MULYF', '2026-01-11', 376.28), \
+         ('MULYF', '2026-01-12', 376.28), ('MULYF', '2026-01-13', 376.28)",
+    )
+    .await;
+    assert_eq!(
+        rewrite_isin_history(&app.state, &settings).await.unwrap(),
+        2
+    );
+    assert_eq!(flags(&app).await, 1);
+    assert_eq!(balances(&app, pea).await[0].1.normalize(), d("452"));
+}
+
 /// A second wrong line whose ticker history failed to backfill (a Yahoo 429): its days are not
 /// half-corrected through MULYF alone, which would bring them within twice the cost for good, and
 /// the retry corrects them whole once that history arrives.

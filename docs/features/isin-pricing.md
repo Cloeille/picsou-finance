@@ -97,8 +97,9 @@ contribution swapped, `quantity x (isin price - ticker price)`. The day is rewri
 recorded balance is at least twice off that day's `invested_amount`, either way, and the candidate
 is back within twice of it. Only days before a cutoff are examined: the date of the first boot of
 this version, stored once in `app_setting` (`isin_history.rewrite_cutoff`, `YYYY-MM-DD`), even when
-no account holds an ISIN line yet. Days written since are valued by ISIN (#701) and never moved,
-even on an account that is never flagged done.
+no account holds an ISIN line yet. Days written since are never moved, even on an account that
+is never flagged done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker
+price otherwise.
 
 - Only the balance and `invested_amount` come from that day. The lines and their quantities are
   today's, so cash paid in or withdrawn since does not sway the test, but a line added since does.
@@ -107,19 +108,21 @@ even on an account that is never flagged done.
 - Never touched: MANUAL snapshots, today's snapshot and any day on or after the cutoff, crypto
   accounts, never-market-priced providers (Natixis, CMES), lines whose quantity is zero, days with
   no positive invested amount, and days where any line lacks its ticker or ISIN close: a day is
-  corrected whole or not at all, so a retry can finish it once the missing history arrives. A
-  missing ticker close cannot be told apart from a backfill that failed (a Yahoo 429), so it
-  skips the day too.
+  corrected whole or not at all, so a retry can finish it once the missing history arrives, as long
+  as the day is inside the window below. A day older than that window can be skipped for good once
+  the account is flagged. A missing ticker close cannot be told apart from a backfill that failed (a
+  Yahoo 429), so it skips the day too.
 - The write applies only to a row still DERIVED, so a row marked MANUAL meanwhile (by another
   instance) is left alone.
 - Each account is flagged once done (`app_setting` `isin_history.rewrite_done.<account id>`, the
-  value is the count of snapshots rewritten). It is flagged only when every line has both its
-  ticker and its ISIN close on each examined day of the backfill window (12 months, less its first
-  week). Otherwise, for example when `price_backfill` failed for the ISIN (one hourly point only)
-  or for the ticker (a Yahoo 429), it is retried at the next boot. An account that is never
-  flagged (an ISIN or a ticker no source quotes) only re-examines the same days before the
-  cutoff. An account with no DERIVED day before the cutoff is flagged at once. One failing
-  account does not stop the others.
+  value is the count of snapshots rewritten). It is flagged only when every line has both its ticker
+  and its ISIN close on each examined day of the backfill window that ends at the cutoff (12 months
+  before it, less its first week). The window is anchored on the cutoff, not on the day of the run,
+  so an incomplete account is still checked a year later. Otherwise, for example when
+  `price_backfill` failed for the ISIN (one hourly point only) or for the ticker (a Yahoo 429), it
+  is retried at the next boot. An account that is never flagged (an ISIN or a ticker no source
+  quotes) only re-examines the same days before the cutoff. An account with no DERIVED day before
+  the cutoff is flagged at once. One failing account does not stop the others.
 - Each rewritten snapshot is logged at INFO: account id, date, old and new balance.
 - **The rewrite is irreversible.** The old balances are not kept in the database, only in the
   logs. Back up the database before upgrading. To replay the rewrite for one account, delete its
