@@ -135,7 +135,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   // Whole euros everywhere in the grid: one unit for every ring and objective, and the
   // widest realistic monthly amount ("12 345 €") still fits inside the 80px ring.
-  const wholeEuros = (value: number) => money.amount(value, 'EUR', { maximumFractionDigits: 0 })
+  const wholeEuros = (value: number) => money.amount(value, undefined, { maximumFractionDigits: 0 })
   const years = useMemo(() => groupByYear((months ?? []).filter(e => isPastOrCurrent(e.yearMonth))), [months])
   const earliestYear = years[0]?.year
   const currentYm = currentYearMonth()

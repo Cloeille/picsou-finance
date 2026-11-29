@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reference currency from the backend (#849, first step).** Totals, charts and Budget figures
+  no longer hard-code EUR: they use the reference currency `GET /api/setup/status` reports. It is
+  still EUR on every instance, so nothing changes on screen yet; choosing another one comes with
+  the valuation and FX steps.
 - **Banque Populaire: Livret d'Epargne Populaire (LEP).** A Livret d'Epargne Populaire (`3/27`)
   at Banque Populaire is now imported with its balance and transactions, like a Livret A or PEL,
   as a provisional kind (an unreadable synthesis entry is listed in `unsupported` rather than

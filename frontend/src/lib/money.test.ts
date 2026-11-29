@@ -191,3 +191,31 @@ describe('signedAmountClass', () => {
     expect(signedAmountClass(0, { negative: 'neutral' })).toBe('')
   })
 })
+
+describe('the reference currency', () => {
+  const chf = makeMoneyFormatter({ hidden: false, locale: 'fr-CH', currency: 'CHF' })
+
+  it('is EUR when the instance names none', () => {
+    expect(visible.currency).toBe('EUR')
+    expect(visible.amount(12)).toBe(visible.amount(12, 'EUR'))
+  })
+
+  it('is what an amount without a currency is formatted in', () => {
+    expect(chf.currency).toBe('CHF')
+    expect(chf.amount(1234.5)).toBe(chf.amount(1234.5, 'CHF'))
+    expect(chf.amount(1234.5)).toContain('CHF')
+    expect(chf.compact(60_000)).toContain('CHF')
+    expect(chf.tick(60_000)).toContain('CHF')
+    expect(chf.quote(12.5)).toContain('CHF')
+  })
+
+  it('leaves an explicit currency alone', () => {
+    expect(chf.amount(10, 'USD')).toBe(makeMoneyFormatter({ hidden: false, locale: 'fr-CH' }).amount(10, 'USD'))
+  })
+
+  it('keeps its code in a masked amount', () => {
+    const masked = makeMoneyFormatter({ hidden: true, locale: 'fr-CH', currency: 'CHF' }).amount(1234)
+    expect(masked).toContain('CHF')
+    expect(masked).toContain(AMOUNT_MASK)
+  })
+})

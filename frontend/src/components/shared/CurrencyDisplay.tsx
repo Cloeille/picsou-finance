@@ -35,7 +35,7 @@ export function CurrencyDisplay({
   publicQuote = false,
 }: CurrencyDisplayProps) {
   const money = useMoney()
-  const cur = currency || 'EUR'
+  const cur = currency || money.currency
 
   const formatted = publicQuote
     ? money.quote(Math.abs(value), cur)
