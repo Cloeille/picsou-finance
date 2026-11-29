@@ -2596,6 +2596,7 @@
       "title": "Deleted accounts",
       "description": "Restore a deleted account with its balance history and transactions. Removed sync connections, loan links, and SCPI fund links must be set up again.",
       "loading": "Loading deleted accounts...",
+      "loadError": "Deleted accounts could not be loaded.",
       "empty": "No deleted accounts.",
       "manual": "Manual account",
       "deletedOn": "Deleted on {{date}}",

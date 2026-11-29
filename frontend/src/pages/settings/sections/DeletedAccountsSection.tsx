@@ -51,7 +51,11 @@ export function DeletedAccountsSection() {
   }
 
   if (isError) {
-    return <ErrorState messageOnly onRetry={() => void refetch()} />
+    return <ErrorState
+        messageOnly
+        message={t('settings.deletedAccounts.loadError')}
+        onRetry={() => void refetch()}
+      />
   }
 
   if (!Array.isArray(accounts) || accounts.length === 0) {

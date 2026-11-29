@@ -2290,6 +2290,7 @@
       "title": "Gelöschte Konten",
       "description": "Stellen Sie ein gelöschtes Konto samt Verlauf und Transaktionen wieder her. Entfernte Synchronisierungsverbindungen, Darlehens- und SCPI-Verknüpfungen müssen neu eingerichtet werden.",
       "loading": "Gelöschte Konten werden geladen...",
+      "loadError": "Gelöschte Konten konnten nicht geladen werden.",
       "empty": "Keine gelöschten Konten.",
       "manual": "Manuelles Konto",
       "deletedOn": "Gelöscht am {{date}}",

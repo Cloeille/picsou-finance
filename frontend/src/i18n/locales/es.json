@@ -2290,6 +2290,7 @@
       "title": "Cuentas eliminadas",
       "description": "Restaure una cuenta eliminada junto con su historial y transacciones. Las conexiones de sincronización, vínculos de préstamos y fondos SCPI eliminados deberán configurarse de nuevo.",
       "loading": "Cargando cuentas eliminadas...",
+      "loadError": "No se pudieron cargar las cuentas eliminadas.",
       "empty": "No hay cuentas eliminadas.",
       "manual": "Cuenta manual",
       "deletedOn": "Eliminada el {{date}}",

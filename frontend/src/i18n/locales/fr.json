@@ -2596,6 +2596,7 @@
       "title": "Comptes supprimés",
       "description": "Restaurez un compte supprimé avec son historique et ses transactions. Les liens de prêts ou de fonds SCPI et les connexions supprimées devront être reconfigurés.",
       "loading": "Chargement des comptes supprimés...",
+      "loadError": "Impossible de charger les comptes supprimés.",
       "empty": "Aucun compte supprimé.",
       "manual": "Compte manuel",
       "deletedOn": "Supprimé le {{date}}",
