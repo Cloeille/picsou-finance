@@ -150,6 +150,10 @@ pub fn register(routes: &mut Routes) {
     routes
         .get("/api/admin/settings", settings::get_settings)
         .put("/api/admin/settings/security", settings::update_security)
+        .put(
+            "/api/admin/settings/sync-schedule",
+            settings::update_sync_schedule,
+        )
         .put("/api/admin/settings/telemetry", settings::update_telemetry)
         .post(
             "/api/admin/settings/cors/reload-from-env",

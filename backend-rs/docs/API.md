@@ -2762,4 +2762,12 @@ immediately (backend SDK initialised / closed in-process).
 
 **Errors:** 409 (enabling while no DSN is configured), 422
 
-`GET /api/admin/settings` additionally returns `telemetry: { "available": boolean, "consent": "ENABLED" | "DISABLED" | "UNSET" }`.
+`GET /api/admin/settings` additionally returns `telemetry: { "available": boolean, "consent": "ENABLED" | "DISABLED" | "UNSET" }` and `syncSchedule: { "times": ["08:00"], "timezone": "Europe/Paris" }`.
+
+#### `PUT /api/admin/settings/sync-schedule`
+
+- **Auth:** ADMIN
+
+**Request body:** `{ "times": ["08:00", "18:30"] }`: 1 to 4 distinct `HH:MM` times (`00:00` to `23:59`), local time in `APP_TIMEZONE`. **Response `204`.** The times are stored sorted in `app_setting` (`scheduler.daily-sync-times`) and the scheduler reads them at its next minute tick, without a restart. The daily bank sync runs at most 4 times per local day, the startup sync included; the daily snapshots run once a day, 5 minutes after the first time.
+
+**Errors:** 401, 403, 422 (`errors.times`)

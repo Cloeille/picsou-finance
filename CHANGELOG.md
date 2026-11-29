@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holdings and shares, and the next sync updates it again. A restore is refused when a live account
   with the same provider identifier or the same IBAN and currency exists. A connection removed with
   the account, a loan link or an SCPI fund link must be set up again.
+- **Daily sync times on the admin page (#756).** The admin picks one to four times a day for the
+  daily bank sync, in `APP_TIMEZONE`. The default stays a single 08:00 sync, and a change applies
+  without a restart. Balance snapshots still run once a day, right after the first sync. To stay
+  within the PSD2 quota, the bank sync runs at most four times per local day, the startup sync
+  included.
 - **Accounts page: balance history chart for checking and savings filters (#807).** On `/accounts`,
   selecting the Checking or Savings filter now displays the summed balance history of the filtered
   accounts over the selected period (`7D` to `ALL`, reusing `NetWorthChart`, `TimeRangeSelector`,
@@ -152,6 +157,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     registered crypto coins held in brokerage accounts from equity diversification, prioritized
     never-fetched profiles ahead of expired `OK` rows while preserving `OK` profiles on 429/network
     errors, and scheduled an atomic, staggered one-time startup recheck of incomplete profiles.
+- **Past values priced through a wrong ticker are corrected.** At the next start, the past daily
+  values of accounts holding a line by ISIN are recomputed from the ISIN's daily prices on the
+  days its old ticker named another listing, such as the BoursoBank PEA inflated by about
+  30 000 EUR (#683, #705). Values entered by hand are never changed.
 
 ## [1.3.2] — 2026-11-26
 

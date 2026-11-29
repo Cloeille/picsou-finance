@@ -124,6 +124,23 @@ pub async fn forward_fill_data<'e>(
     .await
 }
 
+/// Writes the balance of a row only while it is still DERIVED: a row marked MANUAL since it was
+/// read (by another instance) is left alone. Returns whether the row was written.
+pub async fn update_derived_balance<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    balance: Decimal,
+) -> sqlx::Result<bool> {
+    let done = crate::db::query(
+        "UPDATE balance_snapshot SET balance = $2 WHERE id = $1 AND source = 'DERIVED'",
+    )
+    .bind(id)
+    .bind(balance)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// Writes balance and invested amount over an existing row, leaving its source alone.
 pub async fn update_amounts<'e>(
     db: impl DbExec<'e>,
