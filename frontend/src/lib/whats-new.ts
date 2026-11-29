@@ -29,7 +29,7 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
     highlights: {
       fr: [
         'Nouvelle identité : une palette émeraude, deux polices embarquées (Libre Franklin pour les titres, DM Sans pour le reste) et un nouveau logo avec la pièce Picsou.',
-        'Comptes supprimés : Paramètres → Profil et compte liste vos comptes supprimés et permet de les restaurer avec leur historique, leurs transactions et leurs positions.',
+        'Comptes supprimés : la page Paramètres, section Profil et compte, liste vos comptes supprimés et permet de les restaurer avec leur historique, leurs transactions et leurs positions.',
         'Synchronisation quotidienne : l’administrateur choisit jusqu’à quatre horaires par jour sur la page Admin. Par défaut, rien ne change (une synchronisation à 8 h).',
         'Comptes : les filtres Comptes courants et Épargne affichent désormais la courbe du solde sur la période choisie.',
         'Connecteurs : LEP Banque Populaire importé, connexion Natixis Interépargne avec numéro d’entreprise, Fortuneo qui ne bloque plus derrière le bandeau cookies, session BoursoBank expirée détectée, et libellés de carte Caisse d’Epargne corrigés.',
