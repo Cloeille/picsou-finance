@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **DEGIRO (Python sidecar): currencies and foreign cash.** The `degiro-auth` sidecar used when
+  native sidecars are off now reports each position's currency and every non-zero cash pocket, so
+  the backend converts USD, GBp or CHF holdings to euros instead of counting them 1:1, and it
+  refuses a portfolio whose position currency it cannot identify.
 - **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
   `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
   control characters so comma-delimited storage round-trips identically without bypassing the
