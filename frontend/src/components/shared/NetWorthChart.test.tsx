@@ -48,10 +48,12 @@ const UNKNOWN_POINT_TOOLTIP: TooltipEntry[] = [
 vi.mock('recharts', async (importOriginal) => {
   const { getNiceTickValues } = await importOriginal<typeof import('recharts')>()
   const ResponsiveContainer = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const AreaChart = ({ data, children }: { data: ChartPoint[]; children?: ReactNode }) => (
+  const AreaChart = ({ data, children }: { data: (ChartPoint & { dateMs?: number })[]; children?: ReactNode }) => (
     <div data-testid="area-chart">
       {data.map((point, index) => (
         <div key={point.date}>
+          <span data-testid={`chart-date-${index}`}>{point.date}</span>
+          <span data-testid={`chart-date-ms-${index}`}>{point.dateMs ?? ''}</span>
           <span data-testid={`chart-total-${index}`}>{point.total ?? '—'}</span>
           <span data-testid={`chart-invested-${index}`}>{point.invested ?? '—'}</span>
         </div>
@@ -73,7 +75,12 @@ vi.mock('recharts', async (importOriginal) => {
     Legend,
     CartesianGrid: Empty,
     ReferenceLine: Empty,
-    XAxis: Empty,
+    XAxis: ({ tickFormatter }: { tickFormatter?: (v: string | number) => string }) => (
+      <span
+        data-testid="x-axis"
+        data-tick-str={tickFormatter ? tickFormatter('2026-07-01') : ''}
+      />
+    ),
     YAxis: ({ width }: { width?: number }) => <span data-testid="y-axis" data-width={width} />,
     Tooltip: Empty,
   }
@@ -296,5 +303,24 @@ describe('NetWorthChart empty range', () => {
 
     expect(screen.queryByTestId('net-worth-chart-loading')).not.toBeInTheDocument()
     expect(screen.getByTestId('empty-chart')).toBeInTheDocument()
+  })
+})
+
+describe('NetWorthChart dates west of UTC', () => {
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/New_York')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-15T12:00:00Z'))
+  })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
+
+  it('keeps Jan 1 inside YTD and anchors date-only points at local midnight', () => {
+    render(
+      <NetWorthChart data={[{ date: '2026-01-01', total: 1000 }, { date: '2026-06-01', total: 1200 }]} range="YTD" onRangeChange={() => {}} />,
+    )
+    expect(screen.getByTestId('chart-date-0')).toHaveTextContent('2026-01-01')
+    const janDate = new Date(Number(screen.getByTestId('chart-date-ms-0').textContent))
+    expect([janDate.getMonth(), janDate.getDate()]).toEqual([0, 1])
+    expect(screen.getByTestId('x-axis')).toHaveAttribute('data-tick-str', 'Jul')
   })
 })

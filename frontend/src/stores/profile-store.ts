@@ -15,7 +15,8 @@ export const useProfileStore = create<ProfileState>()(
       activeMemberId: null,
       viewMode: 'own',
       setActiveMember: (memberId) => set({ activeMemberId: memberId, viewMode: memberId ? 'managed' : 'own' }),
-      setViewMode: (mode) => set({ viewMode: mode, activeMemberId: mode === 'family' ? null : undefined as unknown as null }),
+      setViewMode: (mode) =>
+        set(mode === 'family' ? { viewMode: mode, activeMemberId: null } : { viewMode: mode }),
       reset: () => set({ activeMemberId: null, viewMode: 'own' }),
     }),
     { name: 'picsou-profile' }

@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { buildBackState } from '@/lib/back-navigation'
-import { formatPercent, localeFromLanguage, capitalizeFirst } from '@/lib/utils'
+import { formatPercent, localeFromLanguage, capitalizeFirst, toDate } from '@/lib/utils'
 import type { RealEstatePropertyLine } from '@/types/api'
 
 interface PropertyFinancingCardProps {
@@ -70,7 +70,7 @@ export function PropertyFinancingCard({ line }: PropertyFinancingCardProps) {
                   <CurrencyDisplay value={loan.outstandingBalance} className="text-sm tabular-nums" />
                   {loan.endDate && (
                     <span className="block text-xs text-muted-foreground">
-                      {capitalizeFirst(new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric' }).format(new Date(loan.endDate)), locale)}
+                      {capitalizeFirst(new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric' }).format(toDate(loan.endDate)), locale)}
                     </span>
                   )}
                 </span>
