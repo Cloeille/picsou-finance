@@ -60,6 +60,7 @@ jobs:
         run: python .github/scripts/contributors.py "$GITHUB_REPOSITORY" || echo "::warning::contributors snapshot not refreshed"
       - name: Build the SPA
         working-directory: frontend
+        env: {VITE_APP_VERSION: "${{ env.VERSION }}"}
         run: bun install --frozen-lockfile && bun run build
       - name: Install the webview build dependencies
         if: matrix.target == 'linux'

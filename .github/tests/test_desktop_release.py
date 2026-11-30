@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / ".github/scripts"))
 import desktop_release  # noqa: E402
 
 WORKFLOW_PATH = ROOT / ".github/workflows/desktop-release.yml"
+CI_WORKFLOW_PATH = ROOT / ".github/workflows/ci.yml"
+MAKEFILE_PATH = ROOT / "Makefile"
 README_PATH = ROOT / "README.md"
 LATEST_DOWNLOAD_RE = re.compile(r"releases/latest/download/([^\s)\"'<>]+)")
 SAMPLE_RELEASE_ASSETS = (
@@ -118,10 +120,144 @@ class DesktopReleaseTest(unittest.TestCase):
         # tauri.conf.json carries none, so the bundle, the updater and the backups read Cargo.toml.
         self.assertNotIn('"version"', (ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
-            shell = Path(tmp)
+            root = Path(tmp)
+            shell = root / "shell"
+            backend = root / "backend"
+            shell.mkdir()
+            backend.mkdir()
             for name in ("Cargo.toml", "Cargo.lock"):
                 (shell / name).write_text((ROOT / "desktop/src-tauri" / name).read_text(encoding="utf-8"), encoding="utf-8")
-            self.assertEqual(desktop_release.stamp("9.9.9", shell), "9.9.9")
+                (backend / name).write_text((ROOT / "backend-rs" / name).read_text(encoding="utf-8"), encoding="utf-8")
+            self.assertEqual(desktop_release.stamp("9.9.9", shell, backend), "9.9.9")
+            self.assertIn('version = "9.9.9"', (shell / "Cargo.toml").read_text(encoding="utf-8"))
+            self.assertIn('name = "picsou-desktop"\nversion = "9.9.9"', (shell / "Cargo.lock").read_text(encoding="utf-8"))
+            self.assertIn('name = "picsou"\nversion = "9.9.9"', (shell / "Cargo.lock").read_text(encoding="utf-8"))
+            self.assertIn('version = "9.9.9"', (backend / "Cargo.toml").read_text(encoding="utf-8"))
+            self.assertIn('name = "picsou"\nversion = "9.9.9"', (backend / "Cargo.lock").read_text(encoding="utf-8"))
+
+    def test_the_stamp_moves_both_shell_and_backend_and_is_atomic_on_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shell = root / "shell"
+            backend = root / "backend"
+            shell.mkdir()
+            backend.mkdir()
+            (shell / "Cargo.toml").write_text(
+                '[package]\nname = "picsou-desktop"\nversion = "1.3.4"\n\n[dependencies]\npicsou = { path = "../../backend-rs" }\nsemver = "1"\n',
+                encoding="utf-8",
+            )
+            (shell / "Cargo.lock").write_text(
+                '[[package]]\nname = "picsou"\nversion = "1.3.4"\n\n'
+                '[[package]]\nname = "picsou-desktop"\nversion = "1.3.4"\n\n'
+                '[[package]]\nname = "semver"\nversion = "1.0.26"\n',
+                encoding="utf-8",
+            )
+            (backend / "Cargo.toml").write_text(
+                '[package]\nname = "picsou"\nversion = "1.3.4"\n\n[dependencies]\npicsou-db-macros = { path = "macros" }\n',
+                encoding="utf-8",
+            )
+            (backend / "Cargo.lock").write_text(
+                '[[package]]\nname = "picsou-db-macros"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            # Missing picsou in backend/Cargo.lock must fail without mutating shell/Cargo.toml.
+            with self.assertRaises(SystemExit):
+                desktop_release.stamp("v1.3.5", shell, backend)
+            self.assertIn('version = "1.3.4"', (shell / "Cargo.toml").read_text(encoding="utf-8"))
+
+            (backend / "Cargo.lock").write_text(
+                '[[package]]\nname = "picsou"\nversion = "1.3.4"\n\n'
+                '[[package]]\nname = "picsou-db-macros"\nversion = "0.1.0"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(desktop_release.stamp("v1.3.5", shell, backend), "1.3.5")
+            self.assertIn('version = "1.3.5"', (shell / "Cargo.toml").read_text(encoding="utf-8"))
+            self.assertIn('version = "1.3.5"', (backend / "Cargo.toml").read_text(encoding="utf-8"))
+            self.assertIn('name = "picsou-desktop"\nversion = "1.3.5"', (shell / "Cargo.lock").read_text(encoding="utf-8"))
+            self.assertIn('name = "picsou"\nversion = "1.3.5"', (shell / "Cargo.lock").read_text(encoding="utf-8"))
+            self.assertIn('name = "picsou"\nversion = "1.3.5"', (backend / "Cargo.lock").read_text(encoding="utf-8"))
+            self.assertIn('name = "picsou-db-macros"\nversion = "0.1.0"', (backend / "Cargo.lock").read_text(encoding="utf-8"))
+
+    def test_app_and_crate_versions_are_aligned(self):
+        version = desktop_release.check_versions()
+        self.assertEqual(version, desktop_release.version(version))
+
+    def test_check_versions_rejects_drift_in_any_manifest_or_lockfile(self):
+        def make_tree(root, *, pkg="1.3.4", shell_toml="1.3.4", shell_lock_desktop="1.3.4",
+                      shell_lock_backend="1.3.4", backend_toml="1.3.4", backend_lock="1.3.4"):
+            (root / "frontend").mkdir(parents=True, exist_ok=True)
+            (root / "desktop/src-tauri").mkdir(parents=True, exist_ok=True)
+            (root / "backend-rs").mkdir(parents=True, exist_ok=True)
+            (root / "frontend/package.json").write_text(f'{{"name": "picsou", "version": "{pkg}"}}\n', encoding="utf-8")
+            (root / "desktop/src-tauri/Cargo.toml").write_text(
+                f'[package]\nname = "picsou-desktop"\nversion = "{shell_toml}"\n', encoding="utf-8"
+            )
+            (root / "desktop/src-tauri/Cargo.lock").write_text(
+                f'[[package]]\nname = "picsou"\nversion = "{shell_lock_backend}"\n\n'
+                f'[[package]]\nname = "picsou-desktop"\nversion = "{shell_lock_desktop}"\n',
+                encoding="utf-8",
+            )
+            (root / "backend-rs/Cargo.toml").write_text(
+                f'[package]\nname = "picsou"\nversion = "{backend_toml}"\n', encoding="utf-8"
+            )
+            (root / "backend-rs/Cargo.lock").write_text(
+                f'[[package]]\nname = "picsou"\nversion = "{backend_lock}"\n', encoding="utf-8"
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root)
+            self.assertEqual(desktop_release.check_versions(root=root), "1.3.4")
+            self.assertEqual(desktop_release.check_versions("1.3.4", root=root), "1.3.4")
+            with self.assertRaises(SystemExit):
+                desktop_release.check_versions("1.3.5", root=root)
+
+        for field in ("shell_toml", "shell_lock_desktop", "shell_lock_backend", "backend_toml", "backend_lock"):
+            with self.subTest(drifted=field), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                make_tree(root, **{field: "1.2.2"})
+                with self.assertRaises(SystemExit):
+                    desktop_release.check_versions(root=root)
+
+    def test_desktop_release_workflow_passes_vite_app_version_to_spa_build(self):
+        workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["build"]["steps"]
+        by_name = {step.get("name"): (idx, step) for idx, step in enumerate(steps) if step.get("name")}
+        stamp_idx, stamp_step = by_name["Stamp the release version"]
+        spa_idx, spa_step = by_name["Build the SPA"]
+
+        self.assertLess(stamp_idx, spa_idx)
+        self.assertIn('VERSION=$VERSION', stamp_step["run"])
+        self.assertIn("GITHUB_ENV", stamp_step["run"])
+        self.assertEqual(spa_step.get("env", {}).get("VITE_APP_VERSION"), "${{ env.VERSION }}")
+
+    def test_makefile_release_target_checks_version_alignment(self):
+        makefile = MAKEFILE_PATH.read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^release:\n((?:\t.*\n)+)", makefile)
+        self.assertIsNotNone(match, "Makefile has no release target")
+        recipe = match.group(1)
+        self.assertIn("desktop_release.py check-versions", recipe)
+        self.assertLess(recipe.index("desktop_release.py check-versions"), recipe.index("git tag"))
+
+    def test_ci_runs_workflow_inventory_when_version_manifests_change(self):
+        workflow = yaml.safe_load(CI_WORKFLOW_PATH.read_text(encoding="utf-8"))
+        filter_step = next(step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "filter")
+        filters = yaml.safe_load(filter_step["with"]["filters"])
+        watched = set()
+        for item in filters["workflow-inventory"]:
+            if isinstance(item, list):
+                watched.update(item)
+            else:
+                watched.add(item)
+        for path in (
+            "frontend/package.json",
+            "desktop/src-tauri/Cargo.toml",
+            "desktop/src-tauri/Cargo.lock",
+            "backend-rs/Cargo.toml",
+            "backend-rs/Cargo.lock",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(path, watched)
 
     def test_a_release_build_checks_the_latest_release(self):
         overlay = desktop_release.config(" PUBKEY\n", "o/r")

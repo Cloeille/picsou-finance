@@ -34,7 +34,7 @@ green `make test-…` locally is the CI job. `make help` lists them.
 | `make desktop` | The desktop app for this machine (Linux `.deb` and AppImage, macOS `.app`, Windows installer): the shell links the backend and carries the SPA; its data is an embedded SQLite database. See [desktop-app.md](docs/features/desktop-app.md). |
 | `make format` | Prettier on the frontend sources. |
 | `make deps` | Reinstalls the frontend dependencies (after a `bun.lock` change). |
-| `make release VERSION=x.y.z` | Maintainers. Checks that `CHANGELOG.md` has a `## [x.y.z]` section, that the tree is clean and `HEAD` is on `origin/main`, then tags and pushes the tag (`REMOTE=upstream` from a fork). CI publishes the images and the chart once green. |
+| `make release VERSION=x.y.z` | Maintainers. Checks that `CHANGELOG.md` has a `## [x.y.z]` section, that `frontend/package.json`, `desktop/src-tauri/Cargo.toml` (+ `Cargo.lock`), and `backend-rs/Cargo.toml` (+ `Cargo.lock`) all match `x.y.z`, that the tree is clean and `HEAD` is on `origin/main`, then tags and pushes the tag (`REMOTE=upstream` from a fork). CI publishes the images and the chart once green. |
 
 `bun run build` (`tsc` + Vite) runs inside the app image, so `make build` fails on
 a type error.
@@ -243,7 +243,9 @@ Documentation lives in `docs/` and is written in **English**:
   1. Merge what is ready on `main`.
   2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [x.y.z]` (leaving an empty
      `## [Unreleased]` above it), add the release entry to `frontend/src/lib/whats-new.ts` (all
-     four locales), and bump `frontend/package.json`. Merge that commit to `main`.
+     four locales), bump `frontend/package.json`, and run
+     `python3 .github/scripts/desktop_release.py stamp x.y.z` to align `desktop/src-tauri` and
+     `backend-rs` (`Cargo.toml` and `Cargo.lock`). Merge that commit to `main`.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing
      the tag runs CI to publish the Docker images and the Helm chart.
   4. Publish the GitHub Release for that tag using the `CHANGELOG.md` section as the release
