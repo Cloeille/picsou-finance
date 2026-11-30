@@ -489,6 +489,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     || revolutPolling
     || reconnectingBankWindowId !== null
     || reconnectBankMutation.isPending
+    // A sidecar or Trade Republic sync answers QUEUED at once and keeps running server-side: keep
+    // the status hooks mounted until it ends so they refresh the account views when it completes.
+    || sessionProviders.some((p) => p.running)
+    || isJobRunning(trStatus?.syncStatus)
 
   useEffect(() => {
     onActiveSyncChange?.(hasActiveInModalSync)

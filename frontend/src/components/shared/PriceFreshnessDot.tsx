@@ -31,7 +31,7 @@ let clockTimer: ReturnType<typeof setInterval> | null = null
 
 function subscribeClock(listener: () => void): () => void {
   if (clockListeners.size === 0) {
-    clockNow = Date.now()
+    if (clockNow === null) clockNow = Date.now()
     clockTimer = setInterval(() => {
       clockNow = Date.now()
       for (const notify of clockListeners) notify()

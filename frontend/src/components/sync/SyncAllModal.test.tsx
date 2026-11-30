@@ -497,6 +497,15 @@ describe('SyncAllModal session providers', () => {
     expect(within(amundiRow).getByRole('button').querySelector('.animate-spin')).toBeNull()
   })
 
+  it('stays active while a server-side sync job runs so its completion still refreshes the views', async () => {
+    corumStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'RUNNING', lastSyncCompletedAt: '2026-08-10T08:00:00Z' }
+    const onActiveSyncChange = vi.fn()
+    renderModal(vi.fn(), onActiveSyncChange)
+
+    await screen.findByText('CORUM')
+    await waitFor(() => expect(onActiveSyncChange).toHaveBeenLastCalledWith(true))
+  })
+
   it('lists a provider whose session is live', async () => {
     amundiStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-08-10T08:00:00Z' }
     renderModal()
