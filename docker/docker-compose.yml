@@ -90,7 +90,7 @@ services:
   # already runs (Traefik, Nginx Proxy Manager, …) over :80/:443.
   # Certificate strategy is chosen by Caddy from PICSOU_DOMAIN — see Caddyfile.
   proxy:
-    image: caddy:2-alpine
+    image: caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     profiles: ["tls"]
     restart: unless-stopped
     ports:
@@ -469,7 +469,8 @@ services:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   db:
-    image: postgres:16-alpine
+    # 16.16-alpine, multi-arch index.
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     restart: unless-stopped
     env_file:
       - path: .env
@@ -492,7 +493,7 @@ services:
       - db-net
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
     restart: unless-stopped
     profiles: ["ollama"]
     volumes:
