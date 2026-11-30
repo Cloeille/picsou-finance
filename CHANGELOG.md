@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Member deletion with a Revolut connection.** Deleting a family member who had connected Revolut
+  failed with a foreign-key error because `revolut_session.member_id` lacked `ON DELETE CASCADE`;
+  paired PostgreSQL (`V161`) and SQLite (`V8`) migrations now cascade the session on member deletion.
 - **First-launch setup wizard completion and reduced-motion intro.** The Done step now stays
   mounted after `POST /api/setup/complete` flips setup status to complete so auto-login, the
   summary, and the dashboard button can finish instead of bouncing prematurely to `/`; direct
