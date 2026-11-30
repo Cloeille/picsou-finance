@@ -1,11 +1,16 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import indexCss from './index.css?raw'
 import viteConfig from '../vite.config.ts?raw'
 import frontendIndexHtml from '../index.html?raw'
 import frontendPackageJson from '../package.json?raw'
 import desktopSplashHtml from '../../desktop/ui/index.html?raw'
-import desktopSplashCss from '../../desktop/ui/style.css?raw'
 import fr from './i18n/locales/fr.json'
+
+// Read from disk: Vitest does not process CSS, so a `?raw` CSS import outside the app resolves empty.
+// Vitest runs from frontend/.
+const desktopSplashCss = readFileSync(`${process.cwd()}/../desktop/ui/style.css`, 'utf8')
 import { WHATS_NEW_RELEASES } from './lib/whats-new'
 
 const allTsxRaw = import.meta.glob<string>('./**/*.tsx', {

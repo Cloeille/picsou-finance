@@ -1269,13 +1269,17 @@ mod tests {
         assert!(!script.contains("Plus Jakarta Sans"));
         assert!(!script.contains("Geist"));
 
+        // The splash styles live in style.css so the CSP can forbid inline styles.
         let shell_html = include_str!("../../ui/index.html");
-        assert!(shell_html.contains(r#""DM Sans Variable""#));
-        assert!(shell_html.contains(r#""Libre Franklin Variable""#));
-        assert!(!shell_html.contains("Plus Jakarta Sans"));
-        assert!(!shell_html.contains("Geist"));
-        assert!(!shell_html.contains("fonts.googleapis.com"));
-        assert!(!shell_html.contains("fonts.gstatic.com"));
+        let shell_css = include_str!("../../ui/style.css");
+        assert!(shell_css.contains(r#""DM Sans Variable""#));
+        assert!(shell_css.contains(r#""Libre Franklin Variable""#));
+        for shell in [shell_html, shell_css] {
+            assert!(!shell.contains("Plus Jakarta Sans"));
+            assert!(!shell.contains("Geist"));
+            assert!(!shell.contains("fonts.googleapis.com"));
+            assert!(!shell.contains("fonts.gstatic.com"));
+        }
     }
 
     #[test]
