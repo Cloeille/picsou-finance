@@ -261,7 +261,9 @@ async fn retry_failure_persists_failed_and_a_good_retry_links() {
     let result = retry_failed_reporting(&b.app.state, b.member_id).await;
     assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
     assert_eq!(status_of(&b.app, id).await.0, "LINKED");
-    let retried = b.admin.post(&format!("/api/sync/{id}/retry")).send().await;
+    // The cooldown outlived the access token: sign in again for the manual retry.
+    let admin = b.app.login_admin().await;
+    let retried = admin.post(&format!("/api/sync/{id}/retry")).send().await;
     assert_eq!(retried.status, StatusCode::OK);
     assert_eq!(retried.json().as_array().unwrap().len(), 1);
 }
