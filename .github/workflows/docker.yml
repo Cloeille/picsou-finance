@@ -219,6 +219,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A release ships the contributors of its own commit (#696). On failure the committed
+      # snapshot stays: the page is a credit, never a reason to hold a release.
+      - name: Refresh the contributors snapshot
+        if: github.ref_type == 'tag' && (matrix.name == 'app' || matrix.name == 'demo')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/contributors.py "$GITHUB_REPOSITORY" || echo "::warning::contributors snapshot not refreshed"
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 

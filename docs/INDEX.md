@@ -113,6 +113,7 @@
 
 | Feature | Last updated | Note |
 |---------|-------------|------|
+| Contributors page | 2026-11-30 | [contributors-page.md](./features/contributors-page.md) |
 | Desktop app (Linux shell) | 2026-11-15 | [desktop-app.md](./features/desktop-app.md) |
 | Encrypted archive Docker ⇄ desktop | 2026-11-28 | [docker-desktop-archive.md](./features/docker-desktop-archive.md) |
 | Scheduler catch-up after a missed slot | 2026-11-15 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |

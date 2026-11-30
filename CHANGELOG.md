@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Contributors page (#696).** Settings → System → About opens the list of everyone who
+  contributed to Picsou: the top three on a podium, then the full ranking with commits, merged pull
+  requests and lines changed. Each release refreshes it, and it loads with no request to GitHub.
+
 ### Changed
 
 - App icon, favicon and home-screen icons use the emerald coin.
