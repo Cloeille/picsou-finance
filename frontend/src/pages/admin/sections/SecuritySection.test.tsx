@@ -14,6 +14,13 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('@/features/admin/api', () => ({ adminApi: api }))
 
+// The Radix Switch measures itself; jsdom has no ResizeObserver.
+vi.stubGlobal('ResizeObserver', class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+})
+
 const { SecuritySection } = await import('./SecuritySection')
 
 const INITIAL_SETTINGS: AdminSecuritySettings = {
