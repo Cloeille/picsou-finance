@@ -47,6 +47,10 @@ pub fn initialize_library() {
     });
 }
 
+/// Statements kept compiled per connection. rusqlite's default (16) is smaller than the distinct
+/// queries of a single dashboard read, so every request recompiled most of them.
+const PREPARED_STATEMENT_CACHE_CAPACITY: usize = 256;
+
 /// Default `PRAGMA busy_timeout` in milliseconds.
 pub const DEFAULT_BUSY_TIMEOUT_MS: u32 = 5_000;
 
@@ -232,6 +236,7 @@ impl SqliteReadPool {
         let conn = Connection::open_with_flags(path, flags)?;
         conn.pragma_update(None, "busy_timeout", DEFAULT_BUSY_TIMEOUT_MS)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.set_prepared_statement_cache_capacity(PREPARED_STATEMENT_CACHE_CAPACITY);
         decimal::register_decimal_functions(&conn)?;
         register_now_function(&conn)?;
         register_pg_extrema_functions(&conn)?;
@@ -1220,6 +1225,7 @@ pub fn configure_connection(
     enable_wal: bool,
 ) -> Result<(), SqliteError> {
     conn.pragma_update(None, "busy_timeout", busy_timeout_ms)?;
+    conn.set_prepared_statement_cache_capacity(PREPARED_STATEMENT_CACHE_CAPACITY);
     if enable_wal {
         let mode: String =
             conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
