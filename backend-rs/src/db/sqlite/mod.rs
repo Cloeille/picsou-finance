@@ -77,8 +77,70 @@ pub enum SqliteError {
     Join(String),
     #[error("SQLite migration error: {0}")]
     Migration(#[from] migrate::SqliteMigrationError),
+    #[error("SQLite database is locked by an archive import or maintenance operation: {0}")]
+    Locked(PathBuf),
     #[error("SQLite filesystem I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// Companion advisory lock path for a file-backed SQLite database (`<db>.lock`).
+///
+/// [`SqliteDb::open`] holds a shared lock on this file for its lifetime; offline maintenance
+/// commands that replace the database file (such as `db::archive::import_archive`) take an
+/// exclusive lock so startup cannot open a half-replaced database and an import cannot move
+/// files out from under a running server.
+pub(crate) fn db_lock_path(db_path: &Path) -> PathBuf {
+    let mut name = db_path.as_os_str().to_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+fn open_db_lock_file(db_path: &Path) -> Result<std::fs::File, SqliteError> {
+    let lock_path = db_lock_path(db_path);
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    Ok(options.open(&lock_path)?)
+}
+
+/// Acquires a shared non-blocking advisory lock on `<db_path>.lock`, failing with
+/// [`SqliteError::Locked`] if an exclusive holder (such as `import_archive`) owns it.
+///
+/// The shared lock only guards against an offline archive import: a filesystem that cannot
+/// create or lock `<db>.lock` (some network or FUSE mounts) must not stop the server from
+/// starting or a SQLite export from running, so non-`WouldBlock` errors are logged and the
+/// caller proceeds without the lock.
+pub(crate) fn try_lock_db_shared(db_path: &Path) -> Result<Option<std::fs::File>, SqliteError> {
+    let file = match open_db_lock_file(db_path) {
+        Ok(file) => file,
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot create the SQLite lock file; opening without it");
+            return Ok(None);
+        }
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(SqliteError::Locked(db_path.to_path_buf())),
+        Err(std::fs::TryLockError::Error(e)) => {
+            tracing::warn!(error = %e, "cannot lock the SQLite lock file; opening without it");
+            Ok(None)
+        }
+    }
+}
+
+/// Acquires an exclusive non-blocking advisory lock on `<db_path>.lock`, failing with
+/// [`SqliteError::Locked`] if any [`SqliteDb`] handle or another exclusive caller holds it.
+pub(crate) fn try_lock_db_exclusive(db_path: &Path) -> Result<std::fs::File, SqliteError> {
+    let file = open_db_lock_file(db_path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(SqliteError::Locked(db_path.to_path_buf())),
+        Err(std::fs::TryLockError::Error(e)) => Err(SqliteError::Io(e)),
+    }
 }
 
 impl SqliteError {
@@ -238,6 +300,7 @@ pub struct SqliteDb {
     writer_gate: Arc<tokio::sync::Mutex<()>>,
     read_pool: Option<Arc<SqliteReadPool>>,
     file_path: Option<PathBuf>,
+    _lock_file: Option<Arc<std::fs::File>>,
 }
 
 impl std::fmt::Debug for SqliteDb {
@@ -257,6 +320,7 @@ impl SqliteDb {
         {
             std::fs::create_dir_all(parent)?;
         }
+        let lock_file = try_lock_db_shared(path)?;
         #[cfg(unix)]
         ensure_private_file(path)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -273,6 +337,7 @@ impl SqliteDb {
             writer_gate: Arc::new(tokio::sync::Mutex::new(())),
             read_pool: Some(Arc::new(SqliteReadPool::new(owned_path.clone()))),
             file_path: Some(owned_path),
+            _lock_file: lock_file.map(Arc::new),
         })
     }
 
@@ -287,6 +352,7 @@ impl SqliteDb {
             writer_gate: Arc::new(tokio::sync::Mutex::new(())),
             read_pool: None,
             file_path: None,
+            _lock_file: None,
         })
     }
 
@@ -1580,8 +1646,54 @@ mod tests {
         assert!(integrity.foreign_key_violations.is_empty());
 
         db.close().await;
+        drop(db);
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(db_lock_path(&path));
         let _ = std::fs::remove_file(format!("{}-wal", path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+    }
+
+    #[test]
+    fn exclusive_db_lock_blocks_sqlite_open_and_shared_locks_coexist() {
+        let dir = std::env::temp_dir().join(format!(
+            "picsou_sqlite_lock_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let db_path = dir.join("picsou.db");
+
+        // Exclusive lock blocks SqliteDb::open even before the database file exists.
+        let exclusive = try_lock_db_exclusive(&db_path).expect("acquire exclusive lock");
+        let err = SqliteDb::open(&db_path).expect_err("open blocked while import lock is held");
+        assert!(matches!(err, SqliteError::Locked(_)), "{err}");
+        assert!(
+            !db_path.exists(),
+            "blocked open must not create the database"
+        );
+
+        drop(exclusive);
+
+        // Multiple SqliteDb handles (e.g. server + live export-archive) share the lock.
+        let first = SqliteDb::open(&db_path).expect("first open");
+        let second = SqliteDb::open(&db_path).expect("second open coexists");
+        let err = try_lock_db_exclusive(&db_path).expect_err("exclusive lock refused while open");
+        assert!(matches!(err, SqliteError::Locked(_)), "{err}");
+
+        drop(first);
+        let err = try_lock_db_exclusive(&db_path)
+            .expect_err("exclusive lock still refused while second handle is open");
+        assert!(matches!(err, SqliteError::Locked(_)), "{err}");
+
+        drop(second);
+        let exclusive = try_lock_db_exclusive(&db_path).expect("exclusive lock after all close");
+        drop(exclusive);
     }
 }
