@@ -149,7 +149,6 @@ pub async fn get_dashboard(
     let mut total_assets = Decimal::ZERO;
     let mut total_liabilities = Decimal::ZERO;
     let mut values: HashMap<i64, Decimal> = HashMap::new();
-    let mut unweighted_liabilities: HashMap<i64, Decimal> = HashMap::new();
     // Child accounts (pockets) are already inside their parent's balance.
     let top_level_accounts: Vec<Account> = visible
         .iter()
@@ -185,9 +184,6 @@ pub async fn get_dashboard(
             }
             _ => val.live_eur,
         };
-        if a.account_type.is_liability() {
-            unweighted_liabilities.insert(a.id, value);
-        }
         let share = shares.get(&a.id).copied().unwrap_or(Decimal::ZERO);
         let value = access::weigh(value, share);
         values.insert(a.id, value);
@@ -252,10 +248,21 @@ pub async fn get_dashboard(
         }
         let (mut monthly, mut percent_paid) = (None, None);
         if let Some(debt) = debts.get(&a.id) {
-            monthly = loans::resolve_monthly_payment(debt).map(|m| access::weigh(m, share));
+            if let Some(m) = loans::resolve_monthly_payment(debt) {
+                let monthly_eur = prices
+                    .to_eur(Some(m), &a.currency, a.ticker.as_deref(), today)
+                    .await;
+                monthly = Some(access::weigh(monthly_eur, share));
+            }
             if debt.borrowed_amount > Decimal::ZERO {
-                let remaining = unweighted_liabilities[&a.id].abs();
-                let repaid = sub(debt.borrowed_amount, remaining);
+                let remaining_native =
+                    if a.account_type == AccountType::Loan && loans::has_schedule(debt) {
+                        loans::compute_remaining_balance(debt, today)
+                    } else {
+                        a.current_balance
+                    }
+                    .abs();
+                let repaid = sub(debt.borrowed_amount, remaining_native);
                 let paid = divide(
                     repaid,
                     debt.borrowed_amount,

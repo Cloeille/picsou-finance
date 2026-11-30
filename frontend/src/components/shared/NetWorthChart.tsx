@@ -4,7 +4,7 @@ import { Area, AreaChart, CartesianGrid, Legend, Line, ReferenceLine, XAxis, YAx
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
 import { TimeRangeSelector, type TimeRange } from '@/components/shared/TimeRangeSelector'
 import { signedAmountClass } from '@/lib/money'
-import { cn, formatDate, localeFromLanguage, capitalizeFirst } from '@/lib/utils'
+import { cn, formatDate, localeFromLanguage, capitalizeFirst, toDate } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
 import { yAxisWidth, AXIS_PROPS } from '@/lib/chart-axis'
 import { EmptyChartState } from '@/components/shared/EmptyChartState'
@@ -172,7 +172,11 @@ function filterByRange(data: NetWorthChartProps['data'], range: TimeRange) {
     case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
     default: return data
   }
-  return data.filter(p => new Date(p.date) >= from)
+  return data.filter(p => toDate(p.date) >= from)
+}
+
+function toAxisDate(value: string | number): Date {
+  return typeof value === 'string' ? toDate(value) : new Date(value)
 }
 
 // Span-aware formatter -- the X axis is now a time scale fed numeric
@@ -183,19 +187,19 @@ function filterByRange(data: NetWorthChartProps['data'], range: TimeRange) {
 function getXAxisFormatter(range: TimeRange, locale: string, spanMs: number) {
   if (range === '24H') {
     return (value: string | number) =>
-      new Date(value).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })
+      toAxisDate(value).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })
   }
   const day = 86_400_000
   if (spanMs <= 60 * day) {
     return (value: string | number) =>
-      new Date(value).toLocaleDateString(locale, { day: 'numeric', month: 'short' })
+      toAxisDate(value).toLocaleDateString(locale, { day: 'numeric', month: 'short' })
   }
   if (spanMs <= 2 * 365 * day) {
     return (value: string | number) =>
-      capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short' }), locale)
+      capitalizeFirst(toAxisDate(value).toLocaleDateString(locale, { month: 'short' }), locale)
   }
   return (value: string | number) =>
-    capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
+    capitalizeFirst(toAxisDate(value).toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
 }
 
 export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel, totalLabel, ranges, loading = false }: NetWorthChartProps) {
@@ -206,13 +210,13 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
 
   const targetAt = useMemo(() => {
     if (!target) return null
-    const startMs = new Date(target.startDate).getTime()
-    const endMs = new Date(target.endDate).getTime()
+    const startMs = toDate(target.startDate).getTime()
+    const endMs = toDate(target.endDate).getTime()
     const span = endMs - startMs
     if (!Number.isFinite(span) || span <= 0) return null
     const slope = (target.endValue - target.startValue) / span
     return (iso: string) => {
-      const t = new Date(iso).getTime()
+      const t = toDate(iso).getTime()
       if (!Number.isFinite(t)) return null
       const clamped = Math.min(Math.max(t, startMs), endMs)
       return target.startValue + slope * (clamped - startMs)
@@ -225,13 +229,13 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
   // so the line doesn't drift past the deadline).
   const projectionAt = useMemo(() => {
     if (!projection) return null
-    const startMs = new Date(projection.startDate).getTime()
-    const endMs = new Date(projection.endDate).getTime()
+    const startMs = toDate(projection.startDate).getTime()
+    const endMs = toDate(projection.endDate).getTime()
     const span = endMs - startMs
     if (!Number.isFinite(span) || span <= 0) return null
     const slope = (projection.endValue - projection.startValue) / span
     return (iso: string) => {
-      const t = new Date(iso).getTime()
+      const t = toDate(iso).getTime()
       if (!Number.isFinite(t) || t < startMs) return null
       const clamped = Math.min(t, endMs)
       return projection.startValue + slope * (clamped - startMs)
@@ -259,7 +263,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
         }))
       : filterByRange(data, range).map(p => ({
           ...p,
-          dateMs: new Date(p.date).getTime(),
+          dateMs: toDate(p.date).getTime(),
           total: p.total,
         }))
 
@@ -268,7 +272,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     // "savings progress" -- showing them would make the chart misleading.
     const cropped = (() => {
       if (!target) return base
-      const startMs = new Date(target.startDate).getTime()
+      const startMs = toDate(target.startDate).getTime()
       if (!Number.isFinite(startMs)) return base
       return base.filter(p => p.dateMs >= startMs)
     })()
@@ -288,7 +292,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     // category.
     if (target && range === 'ALL' && targetAt) {
       const last = decorated[decorated.length - 1]
-      const deadlineMs = new Date(target.endDate).getTime()
+      const deadlineMs = toDate(target.endDate).getTime()
       const lastMs = last?.dateMs ?? -Infinity
       if (Number.isFinite(deadlineMs) && deadlineMs > lastMs) {
         decorated.push({

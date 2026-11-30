@@ -32,7 +32,7 @@ class SanitizeProductInfoTest(unittest.TestCase):
     def test_literal_null_string_becomes_none(self):
         info = {"isin": "NULL", "symbol": "NULL", "name": "Real Name", "closePrice": 10.0}
         self.assertEqual(sanitize_product_info(info), {
-            "isin": None, "symbol": None, "name": "Real Name", "closePrice": 10.0,
+            "isin": None, "symbol": None, "name": "Real Name", "closePrice": 10.0, "currency": None,
         })
 
     def test_blank_string_becomes_none(self):
@@ -49,7 +49,7 @@ class SanitizeProductInfoTest(unittest.TestCase):
 
     def test_real_values_pass_through_unchanged(self):
         info = {"isin": "IE00B4L5Y983", "symbol": "IWDA", "name": "iShares Core MSCI World", "closePrice": 38.0}
-        self.assertEqual(sanitize_product_info(info), info)
+        self.assertEqual(sanitize_product_info(info), {**info, "currency": None})
 
     def test_missing_keys_default_to_none(self):
         result = sanitize_product_info({})
@@ -144,6 +144,7 @@ class BuildPositionsTest(unittest.TestCase):
             "quantity": 10.0,
             "buyingPrice": 38.0,
             "currentPrice": 45.0,
+            "currency": None,
         }])
 
     def test_current_price_falls_back_to_portfolio_row_price_without_close_price(self):
@@ -224,6 +225,7 @@ class BuildProductInfoMapTest(unittest.TestCase):
         product_info_response = {"15690087": {
             "isin": "IE00BGSF1X88", "symbol": "IB01",
             "name": "iShares $ Treasury Bond 0-1yr UCITS ETF USD A", "closePrice": 121.36,
+            "currency": "USD",
         }}
 
         raw_positions = parse_raw_positions(portfolio_rows)
@@ -237,8 +239,36 @@ class BuildProductInfoMapTest(unittest.TestCase):
             "quantity": 290.67,
             "buyingPrice": 69.48,
             "currentPrice": 121.36,
+            "currency": "USD",
         }])
 
+
+
+class CurrencyContractTest(unittest.TestCase):
+    def test_product_info_carries_a_sanitized_currency(self):
+        from portfolio_parser import sanitize_currency
+        self.assertEqual(sanitize_currency("GBp"), "GBp")
+        self.assertEqual(sanitize_currency(" usd "), "USD")
+        self.assertEqual(sanitize_currency("gbx"), "GBX")
+        self.assertIsNone(sanitize_currency("NULL"))
+        self.assertIsNone(sanitize_currency("FLATEX_EUR"))
+        info = sanitize_product_info({"isin": "US0000000001", "currency": "USD", "closePrice": 200})
+        self.assertEqual(info["currency"], "USD")
+
+    def test_every_non_zero_iso_cash_pocket_is_reported(self):
+        from portfolio_parser import parse_cash_balances
+        row = lambda code, val: {"value": [{"name": "currencyCode", "value": code}, {"name": "value", "value": val}]}
+        rows = [row("EUR", 100.0), row("EUR", 25.5), row("USD", 200.0), row("JPY", 0), row("FLATEX_EUR", 75.0)]
+        self.assertEqual(
+            parse_cash_balances(rows),
+            [{"currency": "EUR", "amount": 125.5}, {"currency": "USD", "amount": 200.0}],
+        )
+
+    def test_positions_carry_the_product_currency(self):
+        raw = [{"productId": "1001", "size": 4.0, "price": 195.0, "breakEvenPrice": 100.0}]
+        products = {"1001": {"isin": "US0000000001", "symbol": "ACME", "name": "Acme", "closePrice": 200.0, "currency": "USD"}}
+        self.assertEqual(build_positions(raw, products)[0]["currency"], "USD")
+        self.assertIsNone(build_positions(raw, {})[0]["currency"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -73,7 +73,7 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
-import { formatTimeAgo } from '@/lib/utils'
+import { formatTimeAgo, isHttpUrl } from '@/lib/utils'
 import type { Account } from '@/types/api'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatApiError, formatCryptoExchangeError, formatTrAuthError, isTrAttemptOverError, isTrInvalidSessionStateError, isTrSessionDeadError } from '@/lib/errors'
@@ -220,6 +220,8 @@ function isJobRunning(syncStatus: string | undefined): boolean {
 interface SyncAllModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Signals whether an in-modal sync (e.g. Revolut discover -> confirm) needs the modal kept mounted while closed. */
+  onActiveSyncChange?: (active: boolean) => void
 }
 
 /**
@@ -227,7 +229,7 @@ interface SyncAllModalProps {
  * own form (Finary, an expired session, Revolut without remembered credentials) opens its Sync
  * tab instead, and a row spins while its server-side job is queued or running.
  */
-export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
+export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAllModalProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -479,6 +481,26 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
   const [revolutPolling, setRevolutPolling] = useState(false)
   const revolutProgress = useSyncProgress('revolut', revolutPolling)
   const prevRevolutRunningRef = useRef<boolean | undefined>(undefined)
+
+  // Keep the modal mounted while an in-modal sync (including Revolut discovery -> confirm or a
+  // desktop Enable Banking auth window) is in flight so closing the dialog does not drop the handoff.
+  const hasActiveInModalSync =
+    syncingIds.size > 0
+    || revolutPolling
+    || reconnectingBankWindowId !== null
+    || reconnectBankMutation.isPending
+    // A sidecar or Trade Republic sync answers QUEUED at once and keeps running server-side: keep
+    // the status hooks mounted until it ends so they refresh the account views when it completes.
+    || sessionProviders.some((p) => p.running)
+    || isJobRunning(trStatus?.syncStatus)
+
+  useEffect(() => {
+    onActiveSyncChange?.(hasActiveInModalSync)
+  }, [hasActiveInModalSync, onActiveSyncChange])
+
+  useEffect(() => () => {
+    onActiveSyncChange?.(false)
+  }, [onActiveSyncChange])
 
   const isLoading = banksLoading || exchangesLoading || walletsLoading
 
@@ -1061,6 +1083,13 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
                                 onSuccess: (data) => {
                                   clearRowErrorById(connection.id)
                                   if (!data.authLink) return
+                                  if (!isHttpUrl(data.authLink)) {
+                                    setRowErrors(prev => ({
+                                      ...prev,
+                                      [connection.id]: t('sync.banks.initiateError'),
+                                    }))
+                                    return
+                                  }
                                   if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
                                     window.location.href = data.authLink
                                     return

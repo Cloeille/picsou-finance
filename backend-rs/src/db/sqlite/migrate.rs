@@ -27,6 +27,9 @@ const V6_BOURSO_SKIPPED_ACCOUNTS: &str = include_str!("migrations/V6__bourso_ski
 const V7_ACCOUNT_DASHBOARD_PINNED: &str =
     include_str!("migrations/V7__account_dashboard_pinned.sql");
 
+const V8_REVOLUT_SESSION_MEMBER_CASCADE: &str =
+    include_str!("migrations/V8__revolut_session_member_cascade.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -140,6 +143,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V7_ACCOUNT_DASHBOARD_PINNED,
             checksum: sha256_checksum(V7_ACCOUNT_DASHBOARD_PINNED),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "8",
+            description: "revolut session member cascade",
+            sql: V8_REVOLUT_SESSION_MEMBER_CASCADE,
+            checksum: sha256_checksum(V8_REVOLUT_SESSION_MEMBER_CASCADE),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
@@ -777,5 +787,112 @@ mod tests {
             Ok(())
         })
         .expect("malformed isin");
+    }
+
+    #[test]
+    fn v8_cascades_revolut_session_on_member_delete_and_preserves_rows() {
+        #[derive(Debug, PartialEq)]
+        struct SessionRow {
+            id: i64,
+            member_id: i64,
+            expires_at: Option<String>,
+            created_at: String,
+            updated_at: String,
+            credentials_enc: Option<String>,
+            remember_credentials: i64,
+            last_synced_at: Option<String>,
+        }
+
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all[..7])?, 7);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO family_member (id, display_name, is_managed) VALUES (2, 'Carol', 0);
+                 INSERT INTO revolut_session
+                     (id, member_id, expires_at, created_at, updated_at, credentials_enc, remember_credentials, last_synced_at)
+                 VALUES
+                     (10, 1, '2026-02-01T00:00:00.000000Z', '2026-01-15T10:00:00.000000Z',
+                      '2026-01-15T10:05:00.000000Z', NULL, 0, '2026-01-15T10:05:00.000000Z'),
+                     (11, 2, NULL, '2026-01-15T11:00:00.000000Z',
+                      '2026-01-15T11:10:00.000000Z', 'enc-synthetic-carol', 1, '2026-01-15T11:10:00.000000Z');",
+            )?;
+
+            // Before V8, deleting a member with a revolut_session fails the foreign-key check.
+            let pre_err = conn
+                .execute("DELETE FROM family_member WHERE id = 1", [])
+                .expect_err("deleting member with revolut_session must fail before V8");
+            assert!(
+                pre_err.to_string().contains("FOREIGN KEY constraint failed"),
+                "expected FOREIGN KEY constraint failed, got: {pre_err}"
+            );
+
+            assert_eq!(migrate_with(conn, &all)?, all.len() - 7);
+
+            // Existing rows survive the table rebuild with every column intact.
+            let mut stmt = conn.prepare(
+                "SELECT id, member_id, expires_at, created_at, updated_at, \
+                 credentials_enc, remember_credentials, last_synced_at \
+                 FROM revolut_session ORDER BY id",
+            )?;
+            let before_delete: Vec<SessionRow> = stmt
+                .query_map([], |r| {
+                    Ok(SessionRow {
+                        id: r.get(0)?,
+                        member_id: r.get(1)?,
+                        expires_at: r.get(2)?,
+                        created_at: r.get(3)?,
+                        updated_at: r.get(4)?,
+                        credentials_enc: r.get(5)?,
+                        remember_credentials: r.get(6)?,
+                        last_synced_at: r.get(7)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(
+                before_delete,
+                vec![
+                    SessionRow {
+                        id: 10,
+                        member_id: 1,
+                        expires_at: Some("2026-02-01T00:00:00.000000Z".to_owned()),
+                        created_at: "2026-01-15T10:00:00.000000Z".to_owned(),
+                        updated_at: "2026-01-15T10:05:00.000000Z".to_owned(),
+                        credentials_enc: None,
+                        remember_credentials: 0,
+                        last_synced_at: Some("2026-01-15T10:05:00.000000Z".to_owned()),
+                    },
+                    SessionRow {
+                        id: 11,
+                        member_id: 2,
+                        expires_at: None,
+                        created_at: "2026-01-15T11:00:00.000000Z".to_owned(),
+                        updated_at: "2026-01-15T11:10:00.000000Z".to_owned(),
+                        credentials_enc: Some("enc-synthetic-carol".to_owned()),
+                        remember_credentials: 1,
+                        last_synced_at: Some("2026-01-15T11:10:00.000000Z".to_owned()),
+                    },
+                ]
+            );
+
+            // After V8, deleting Bob cascades Bob's session without touching Carol's.
+            conn.execute("DELETE FROM family_member WHERE id = 1", [])?;
+            let remaining: Vec<(i64, i64, Option<String>)> = conn
+                .prepare("SELECT id, member_id, credentials_enc FROM revolut_session ORDER BY id")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?;
+            assert_eq!(
+                remaining,
+                vec![(11, 2, Some("enc-synthetic-carol".to_owned()))]
+            );
+            Ok(())
+        })
+        .expect("v8 revolut_session cascade");
+
+        db.verify_schema().expect("schema parity after V8");
+        let integrity = db.check_integrity().expect("integrity check after V8");
+        assert!(integrity.integrity_ok, "{:?}", integrity.integrity_messages);
+        assert!(integrity.foreign_key_violations.is_empty());
     }
 }

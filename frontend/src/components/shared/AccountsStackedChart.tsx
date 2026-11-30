@@ -4,7 +4,7 @@ import { Line, LineChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
 import { TimeRangeSelector, type TimeRange } from '@/components/shared/TimeRangeSelector'
 import { signedAmountClass } from '@/lib/money'
-import { cn, localeFromLanguage, capitalizeFirst } from '@/lib/utils'
+import { cn, localeFromLanguage, capitalizeFirst, toDate } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
 import { yAxisWidth, AXIS_PROPS } from '@/lib/chart-axis'
 import type { Account } from '@/types/api'
@@ -44,7 +44,7 @@ function PnlTooltip({ active, payload, accounts, labels }: {
   return (
     <div className="rounded-xl bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10">
       <div className="mb-1.5 font-medium">
-        {new Date(dateStr).toLocaleDateString(labels.locale, { day: 'numeric', month: 'short', year: 'numeric' })}
+        {toDate(dateStr).toLocaleDateString(labels.locale, { day: 'numeric', month: 'short', year: 'numeric' })}
       </div>
       <div className="space-y-0.5">
         {rows.map(({ item, account }) => {
@@ -85,7 +85,7 @@ function filterByRange(data: AccountsStackedChartProps['data'], range: TimeRange
     case 'YTD': from = new Date(now.getFullYear(), 0, 1); break
     case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
   }
-  return data.filter(p => new Date(p.date) >= from)
+  return data.filter(p => toDate(p.date) >= from)
 }
 
 export function AccountsStackedChart({ accounts, data }: AccountsStackedChartProps) {
@@ -129,7 +129,7 @@ export function AccountsStackedChart({ accounts, data }: AccountsStackedChartPro
           <XAxis
             dataKey="date"
             {...AXIS_PROPS}
-            tickFormatter={(value) => capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short' }), locale)}
+            tickFormatter={(value) => capitalizeFirst(toDate(value).toLocaleDateString(locale, { month: 'short' }), locale)}
           />
           <YAxis
             {...AXIS_PROPS}
