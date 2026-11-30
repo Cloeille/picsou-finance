@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Keyboard focus ring visible on buttons, inputs, switches, checkboxes, and selects.** Removed
+  Tailwind `outline-none`, resting shadows, and one-off focus-ring overrides on core interactive UI
+  primitives and custom controls so the centralized `:focus-visible` outline in `index.css` stays
+  visible without double rings in Tailwind CSS v4.
 - **Manual transaction currency default and multi-currency ledger balances.** Adding a manual
   transaction without an explicit currency now inherits the account's currency instead of defaulting
   to `EUR`, and manual ledger balance recalculation converts foreign-currency transactions into the
