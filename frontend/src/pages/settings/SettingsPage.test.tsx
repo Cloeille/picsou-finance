@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.stubGlobal('localStorage', {
   getItem: () => null,
@@ -53,6 +53,8 @@ vi.mock('./sections/DeletedAccountsSection', () => ({ DeletedAccountsSection: ()
 const { SettingsPage } = await import('./SettingsPage')
 
 describe('SettingsPage', () => {
+  afterEach(cleanup)
+
   it('links the About section to the canonical GitHub repository without a What\'s new button', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -72,5 +74,22 @@ describe('SettingsPage', () => {
       repository,
     )
     expect(screen.queryByRole('button', { name: 'whatsNew.title' })).not.toBeInTheDocument()
+  })
+
+  it('opens the Contributors page from the About section', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings?tab=system']}>
+          <Routes>
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/settings/contributors" element={<p>contributors route</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.contributors.link' }))
+
+    expect(await screen.findByText('contributors route')).toBeInTheDocument()
   })
 })

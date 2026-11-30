@@ -85,6 +85,9 @@ export const FamilyDashboardPage = lazy(() =>
 export const FamilySettingsPage = lazy(() =>
   import('@/pages/settings/FamilySettingsPage').then((m) => ({ default: m.FamilySettingsPage }))
 )
+export const ContributorsPage = lazy(() =>
+  import('@/pages/settings/ContributorsPage').then((m) => ({ default: m.ContributorsPage }))
+)
 export const AdminPage = lazy(() =>
   import('@/pages/admin/AdminPage').then((m) => ({ default: m.AdminPage }))
 )

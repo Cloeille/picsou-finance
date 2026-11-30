@@ -719,6 +719,14 @@ export function SettingsPage() {
                     {t('whatsNew.checkUpdates')}
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => navigate('/settings/contributors')}
+                >
+                  {t('settings.contributors.link')}
+                </Button>
                 <Button size="sm" variant="outline" asChild>
                   <a href={PICSOU_GITHUB_URL} target="_blank" rel="noreferrer">
                     {t('whatsNew.starGithub')}
