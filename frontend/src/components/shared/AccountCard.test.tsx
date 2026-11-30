@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { AccountCard } from './AccountCard'
 import { StubImage } from '@/test/stubImage'
 import type { Account, RealEstateMetadata } from '@/types/api'
@@ -416,6 +417,33 @@ describe('AccountCard', () => {
       fireEvent.click(getByRole('button', { name: 'Move up' }))
       expect(onActionClick).toHaveBeenCalledTimes(1)
       expect(onCardClick).not.toHaveBeenCalled()
+    })
+
+    it('renders a keyboard-focusable link when `to` is given and keeps footer actions separate', () => {
+      const onActionClick = vi.fn()
+      const { getByRole } = render(
+        <MemoryRouter>
+          <AccountCard
+            account={baseAccount}
+            to="/accounts/1"
+            footer={<button type="button" onClick={onActionClick}>Move up</button>}
+          />
+        </MemoryRouter>,
+      )
+
+      expect(getByRole('link', { name: baseAccount.name })).toHaveAttribute('href', '/accounts/1')
+      fireEvent.click(getByRole('button', { name: 'Move up' }))
+      expect(onActionClick).toHaveBeenCalledTimes(1)
+    })
+
+    it('activates an onClick-only card with Enter and Space', () => {
+      const onCardClick = vi.fn()
+      const { getByRole } = render(<AccountCard account={baseAccount} onClick={onCardClick} />)
+      const card = getByRole('button')
+      expect(card).toHaveAttribute('tabindex', '0')
+      fireEvent.keyDown(card, { key: 'Enter' })
+      fireEvent.keyDown(card, { key: ' ' })
+      expect(onCardClick).toHaveBeenCalledTimes(2)
     })
   })
 })

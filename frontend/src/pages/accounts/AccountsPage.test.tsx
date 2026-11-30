@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import type { ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { Account, PeerLoansOverview, RealEstateMetadata } from '@/types/api'
@@ -84,6 +85,9 @@ vi.mock('@/components/shared/NetWorthChart', () => ({
 vi.mock('react-router', () => ({
   useNavigate: () => navigateMock,
   useLocation: () => ({ pathname: '/accounts', search: '' }),
+  Link: ({ to, children, ...props }: { to: string; children?: ReactNode }) => (
+    <a href={to} {...props}>{children}</a>
+  ),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -676,5 +680,17 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
 
     expect(screen.getByText('accounts.balanceHistory')).toBeInTheDocument()
     expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
+  })
+
+  it('renders account cards and nested pocket cards as accessible links', () => {
+    const wallet: Account = { ...cashAccount(10, 'CHECKING', 500), name: 'Main Wallet', provider: 'Revolut' }
+    const pocket: Account = { ...cashAccount(11, 'SAVINGS', 200), name: 'Holiday Pocket', parentAccountId: 10 }
+    useAccounts.mockReturnValue({ data: [wallet, pocket], isLoading: false })
+    useHistory.mockReturnValue({ data: [], isLoading: false })
+
+    render(<AccountsPage />)
+
+    expect(screen.getByRole('link', { name: 'Main Wallet' })).toHaveAttribute('href', '/accounts/10')
+    expect(screen.getByRole('link', { name: /Holiday Pocket/ })).toHaveAttribute('href', '/accounts/11')
   })
 })

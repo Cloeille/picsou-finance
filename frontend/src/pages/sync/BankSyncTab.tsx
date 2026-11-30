@@ -411,6 +411,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
                               size="icon-sm"
                               variant="ghost"
                               title={t('sync.banks.retry')}
+                              aria-label={t('sync.banks.retry')}
                               onClick={() => void handleRetry(conn.id)}
                               disabled={isRetrying || isReconnecting}
                             >
@@ -422,6 +423,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
                               size="icon-sm"
                               variant="ghost"
                               title={t('sync.banks.reconnect')}
+                              aria-label={t('sync.banks.reconnect')}
                               onClick={() => handleReconnect(conn.id)}
                               disabled={isRetrying || isReconnecting}
                             >
@@ -439,6 +441,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
                         <Button
                           size="icon-sm"
                           variant="ghost"
+                          aria-label={t('sync.banks.delete')}
                           onClick={() => setDeleteId(conn.id)}
                         >
                           <Trash className="size-4 text-destructive" />

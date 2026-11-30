@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useSearchParams } from 'react-router'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/shared/PageHeader'
 import { ScrollStrip } from '@/components/shared/ScrollStrip'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
+import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -82,6 +83,10 @@ export function SyncPage() {
       return matchesConnectorSearch(c, query, t)
     })
   }, [category, query, t])
+  const panelId = useId()
+  const filteredIds = useMemo<string[]>(() => filtered.map((c) => c.id), [filtered])
+  const mobileTablist = useTablist({ ids: filteredIds, activeId: tab, onChange: setTab, panelId })
+  const desktopTablist = useTablist({ ids: filteredIds, activeId: tab, onChange: setTab, orientation: 'vertical', panelId })
 
   // A bank the desktop app does not ship: its panel says so instead of offering a login that cannot work.
   const unavailableOnDesktop = (
@@ -188,15 +193,14 @@ export function SyncPage() {
       <div className="lg:hidden">
         <ScrollStrip activeKey={tab}>
           <div role="tablist" aria-label={t('sync.title')} className="flex w-max gap-1.5">
-            {filtered.map(({ id, labelKey, icon: Icon }) => {
+            {filtered.map(({ id, labelKey, icon: Icon }, index) => {
               const active = tab === id
               return (
                 <button
                   key={id}
                   role="tab"
                   type="button"
-                  aria-selected={active}
-                  onClick={() => setTab(id)}
+                  {...mobileTablist.getTabProps(id, index)}
                   className={cn(
                     'inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-colors',
                     active
@@ -223,15 +227,14 @@ export function SyncPage() {
           className="hidden max-h-[calc(100vh-14rem)] space-y-1 overflow-y-auto rounded-xl border border-border/60 bg-card p-2 lg:block"
         >
           {filtered.length > 0 ? (
-            filtered.map(({ id, labelKey, icon: Icon }) => {
+            filtered.map(({ id, labelKey, icon: Icon }, index) => {
               const active = tab === id
               return (
                 <button
                   key={id}
                   role="tab"
                   type="button"
-                  aria-selected={active}
-                  onClick={() => setTab(id)}
+                  {...desktopTablist.getTabProps(id, index)}
                   className={cn(
                     'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
                     active
@@ -264,7 +267,12 @@ export function SyncPage() {
         </div>
 
         {/* Active connector panel */}
-        <div role="tabpanel" className="min-w-0">
+        <div
+          role="tabpanel"
+          id={panelId}
+          aria-labelledby={filteredIds.includes(tab) ? desktopTablist.getTabId(tab) : undefined}
+          className="min-w-0"
+        >
           {renderPanel()}
         </div>
       </div>

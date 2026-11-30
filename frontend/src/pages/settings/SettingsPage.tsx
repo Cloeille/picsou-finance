@@ -26,6 +26,7 @@ import { Switch } from '@/components/ui/switch'
 import { getErrorStatus } from '@/lib/errors'
 import { cn, formatDate, getLocale } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
+import { useTablist } from '@/hooks/use-tablist'
 import {
   SignOut,
   Users,
@@ -284,6 +285,7 @@ export function SettingsPage() {
     ...(isAdvancedMode ? [{ id: 'api' as const, label: t('settings.tabs.api') }] : []),
     { id: 'system', label: t('settings.tabs.system') },
   ]
+  const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: effectiveTab, onChange: setActiveTab })
 
   return (
     <div className="space-y-6">
@@ -294,15 +296,14 @@ export function SettingsPage() {
         aria-label={t('settings.title')}
         className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
       >
-        {tabs.map(({ id, label }) => {
+        {tabs.map(({ id, label }, index) => {
           const active = effectiveTab === id
           return (
             <button
               key={id}
               role="tab"
               type="button"
-              aria-selected={active}
-              onClick={() => setActiveTab(id)}
+              {...tablist.getTabProps(id, index)}
               className={cn(
                 'inline-flex h-8 flex-auto items-center justify-center rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
                 active
@@ -317,7 +318,7 @@ export function SettingsPage() {
       </div>
 
       {effectiveTab === 'appearance' && (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div {...tablist.getPanelProps('appearance')} className="grid gap-4 sm:grid-cols-2">
           <Card className="rounded-xl bg-card">
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-semibold">
@@ -410,7 +411,7 @@ export function SettingsPage() {
       )}
 
       {effectiveTab === 'profile' && (
-        <div className="space-y-6">
+        <div {...tablist.getPanelProps('profile')} className="space-y-6">
           <SectionCard
             title={t('settings.account')}
             description={t('settings.accountDescription')}
@@ -479,14 +480,15 @@ export function SettingsPage() {
                         value={newUsername}
                         onChange={e => setNewUsername(e.target.value)}
                         onKeyDown={e => { if (e.key === 'Enter') saveUsername(); if (e.key === 'Escape') cancelEditUsername() }}
+                        aria-label={t('settings.username')}
                         className="w-64 sm:w-72"
                         autoFocus
                         disabled={usernameSaving}
                       />
-                      <Button size="icon" variant="outline" onClick={saveUsername} disabled={usernameSaving}>
+                      <Button size="icon" variant="outline" aria-label={t('common.save')} onClick={saveUsername} disabled={usernameSaving}>
                         <Check className="size-4 text-emerald-700 dark:text-emerald-400" />
                       </Button>
-                      <Button size="icon" variant="outline" onClick={cancelEditUsername} disabled={usernameSaving}>
+                      <Button size="icon" variant="outline" aria-label={t('common.cancel')} onClick={cancelEditUsername} disabled={usernameSaving}>
                         <X className="size-4" />
                       </Button>
                     </div>
@@ -495,7 +497,7 @@ export function SettingsPage() {
                 ) : (
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-foreground">{user?.username}</span>
-                    <Button size="icon" variant="outline" onClick={startEditUsername}>
+                    <Button size="icon" variant="outline" aria-label={t('common.edit')} onClick={startEditUsername}>
                       <PencilSimple className="size-4" />
                     </Button>
                   </div>
@@ -529,7 +531,7 @@ export function SettingsPage() {
       )}
 
       {effectiveTab === 'security' && (
-        <div className="space-y-6">
+        <div {...tablist.getPanelProps('security')} className="space-y-6">
           {desktopMode && isAdmin && <DesktopLockCard />}
           {!desktopMode || desktopLockEnabled || isAdvancedMode ? (
             <SectionCard
@@ -552,7 +554,7 @@ export function SettingsPage() {
       )}
 
       {effectiveTab === 'api' && isAdvancedMode && (
-        <div className="space-y-6">
+        <div {...tablist.getPanelProps('api')} className="space-y-6">
           <SectionCard
             title={t('accessKeys.sectionTitle')}
             description={t('accessKeys.sectionDescription')}
@@ -570,7 +572,7 @@ export function SettingsPage() {
       )}
 
       {effectiveTab === 'system' && (
-        <div className="space-y-6">
+        <div {...tablist.getPanelProps('system')} className="space-y-6">
           <div className={cn('grid gap-4', showAdmin && 'sm:grid-cols-2')}>
             <button
               type="button"

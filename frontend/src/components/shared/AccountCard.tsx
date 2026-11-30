@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 import { useMoney } from '@/hooks/use-money'
 import { Warning } from '@phosphor-icons/react'
 import type { CSSProperties, ReactNode } from 'react'
@@ -31,6 +32,8 @@ interface AccountCardProps {
   closed?: boolean
   /** Optional in-flow action bar (e.g. reorder/collapse controls), never overlapping the header. */
   footer?: ReactNode
+  /** Preferred navigation target: renders the account title as a stretched Link over the card. */
+  to?: string
   onClick?: () => void
 }
 
@@ -87,7 +90,7 @@ function PropertyAvatar({ kind, color }: { kind: PropertyKind; color: string }) 
   )
 }
 
-export function AccountCard({ account, closed = false, footer, onClick }: AccountCardProps) {
+export function AccountCard({ account, closed = false, footer, to, onClick }: AccountCardProps) {
   const { t } = useTranslation()
   const money = useMoney()
   const institutionLogoUrl = useInstitutionLogoUrl()
@@ -134,10 +137,17 @@ export function AccountCard({ account, closed = false, footer, onClick }: Accoun
   // meaningless for a figure they type in themselves. Manual accounts still get the colour.
   const warn = !account.isManual && WARNING_LEVELS.has(level)
 
+  const interactiveButton = !to && Boolean(onClick)
+
   return (
     <Card
-      className={`h-full cursor-pointer transition-colors hover:bg-muted/20 ${closed ? 'opacity-70' : ''}`}
-      onClick={onClick}
+      role={interactiveButton ? 'button' : undefined}
+      tabIndex={interactiveButton ? 0 : undefined}
+      className={cn('h-full transition-colors', (to || onClick) && 'cursor-pointer hover:bg-muted/20', to && 'relative', closed && 'opacity-70')}
+      onClick={!to ? onClick : undefined}
+      onKeyDown={interactiveButton && onClick ? (e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onClick() }
+      } : undefined}
     >
       <CardContent className="flex flex-1 items-start gap-3">
         {propertyKind ? (
@@ -153,7 +163,13 @@ export function AccountCard({ account, closed = false, footer, onClick }: Accoun
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate font-medium">{account.name}</span>
+            {to ? (
+              <Link to={to} className="truncate font-medium after:absolute after:inset-0">
+                {account.name}
+              </Link>
+            ) : (
+              <span className="truncate font-medium">{account.name}</span>
+            )}
             <AccountTypeBadge type={account.type} />
             {closed && <Badge variant="secondary">{t('peerLoan.summary.closed')}</Badge>}
             {/* Present only below 100%, so the balance above is knowingly a shared figure. */}
@@ -202,7 +218,7 @@ export function AccountCard({ account, closed = false, footer, onClick }: Accoun
       </CardContent>
       {footer && (
         <CardFooter
-          className="justify-end gap-1 border-t border-border/60 pt-3"
+          className="relative z-10 justify-end gap-1 border-t border-border/60 pt-3"
           onClick={(e) => e.stopPropagation()}
         >
           {footer}

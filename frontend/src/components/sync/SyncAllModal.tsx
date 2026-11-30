@@ -1056,6 +1056,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
                               size="icon-sm"
                               variant="ghost"
                               title={t('sync.banks.reconnect')}
+                              aria-label={t('sync.banks.reconnect')}
                               disabled={isReconnecting || reconnectingBankWindowId !== null}
                               onClick={() => reconnectBankMutation.mutate(connection.syncId!, {
                                 onSuccess: (data) => {
@@ -1098,6 +1099,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
                             disabled={isSyncing}
                             onClick={() => handleSync(connection)}
                             title={actionTitle}
+                            aria-label={actionTitle}
                           >
                             {isSyncing ? (
                               <CircleNotch className="size-4 animate-spin" />

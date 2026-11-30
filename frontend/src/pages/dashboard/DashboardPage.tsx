@@ -380,8 +380,13 @@ export function DashboardPage() {
                 <Item
                   key={goal.id}
                   variant="muted"
+                  role="button"
+                  tabIndex={0}
                   className="flex-col items-stretch rounded-xl px-4 py-3 gap-4 cursor-pointer"
                   onClick={() => setDetailGoalId(goal.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetailGoalId(goal.id) }
+                  }}
                 >
                   <ItemContent className="gap-3">
                     <ItemDescription className="cn-font-heading text-sm font-semibold text-foreground">

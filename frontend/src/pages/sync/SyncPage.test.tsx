@@ -163,4 +163,17 @@ describe('SyncPage back control', () => {
     renderAt({ pathname: '/sync', state: { from: '/accounts' } })
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
   })
+
+  it('supports vertical arrow navigation and roving tabIndex on the connector tablist', () => {
+    renderAt('/sync')
+    const verticalList = screen.getAllByRole('tablist').find((el) => el.getAttribute('aria-orientation') === 'vertical')!
+    const tabs = Array.from(verticalList.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(tabs[0].tabIndex).toBe(0)
+    expect(tabs[1].tabIndex).toBe(-1)
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[0].id)
+
+    fireEvent.keyDown(tabs[0], { key: 'ArrowDown' })
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+    expect(tabs[1]).toHaveFocus()
+  })
 })

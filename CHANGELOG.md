@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled
   `shareProcessNamespace: true` on `revolut-auth` to reap orphaned Camoufox processes, and added
   `sidecars.lbp-auth.env.LBP_EXTRA_CDN_HOSTS` to eliminate values drift with Compose.
+- **Keyboard navigation, accessible names, and tab semantics.** Account cards, nested pockets,
+  dashboard goal cards, holding rows, and admin call-log rows are now operable via keyboard;
+  icon-only action buttons and mobile bottom-bar links carry localized `aria-label` attributes
+  (guarded in CI); and custom `role="tablist"` bars now implement roving `tabIndex`, arrow/Home/End
+  navigation, and `role="tabpanel"` associations.
 - **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
   (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
   old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.

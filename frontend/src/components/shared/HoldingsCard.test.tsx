@@ -168,6 +168,18 @@ describe('HoldingsCard', () => {
     expect(screen.getByTestId('holding-detail-modal')).toHaveTextContent('AI.PA')
   })
 
+  it('opens a real holding via keyboard Enter while leaving cash rows non-interactive', () => {
+    setPortfolioData([perEuroLine, normalLine])
+    render(<HoldingsCard />)
+
+    const holdingRow = screen.getByRole('button', { name: /Air Liquide/ })
+    expect(holdingRow).toHaveAttribute('tabindex', '0')
+    expect(screen.queryByRole('button', { name: /PER euro fund/ })).not.toBeInTheDocument()
+
+    fireEvent.keyDown(holdingRow, { key: 'Enter' })
+    expect(screen.getByTestId('holding-detail-modal')).toHaveTextContent('AI.PA')
+  })
+
   it('shows the stale bank NAV date in amber on the portfolio value', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-08-19T12:00:00Z'))

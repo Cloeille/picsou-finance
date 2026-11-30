@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import type { ReactNode } from 'react'
+import type { HTMLAttributes, ReactNode } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -42,7 +42,10 @@ vi.mock('@/components/shared/HoldingsCard', () => ({ HoldingsCard: () => null })
 vi.mock('@/components/shared/LiabilitiesCard', () => ({ LiabilitiesCard: () => null }))
 vi.mock('@/components/property/RealEstateSummaryCard', () => ({ RealEstateSummaryCard: () => null }))
 vi.mock('@/components/sync/SyncAllModal', () => ({ SyncAllModal: () => null }))
-vi.mock('@/pages/goals/GoalDetailModal', () => ({ GoalDetailModal: () => null }))
+vi.mock('@/pages/goals/GoalDetailModal', () => ({
+  GoalDetailModal: ({ goalId }: { goalId: number | null }) =>
+    goalId != null ? <div data-testid="goal-detail-modal">{goalId}</div> : null,
+}))
 vi.mock('@/components/ui/card', () => {
   const Part = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   return {
@@ -67,7 +70,7 @@ vi.mock('@/components/ui/dropdown-menu', () => {
   }
 })
 vi.mock('@/components/ui/item', () => {
-  const Part = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const Part = ({ children, ...props }: HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>
   return { Item: Part, ItemContent: Part, ItemDescription: Part, ItemFooter: Part, ItemGroup: Part }
 })
 vi.mock('@/components/ui/button', () => ({
@@ -321,5 +324,14 @@ describe('DashboardPage goals card', () => {
     expect(screen.getByText('Emergency fund')).toBeInTheDocument()
     expect(screen.queryByText('dashboard.goalsSummary')).not.toBeInTheDocument()
     expect(screen.queryByTestId('card-footer')).not.toBeInTheDocument()
+  })
+
+  it('opens a goal detail modal via keyboard Enter or Space', () => {
+    renderDashboard()
+
+    const goalItem = screen.getByRole('button', { name: /Emergency fund/ })
+    expect(goalItem).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(goalItem, { key: 'Enter' })
+    expect(screen.getByTestId('goal-detail-modal')).toHaveTextContent('1')
   })
 })

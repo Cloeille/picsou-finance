@@ -113,7 +113,17 @@ function AiCallsDialog() {
                       }
                     >
                       <td className="py-2 pr-3 text-xs text-muted-foreground whitespace-nowrap">
-                        {new Date(call.createdAt).toLocaleString(locale)}
+                        <button
+                          type="button"
+                          aria-expanded={expandedId === call.id}
+                          className="text-left hover:text-foreground"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setExpandedId((prev) => (prev === call.id ? null : call.id))
+                          }}
+                        >
+                          {new Date(call.createdAt).toLocaleString(locale)}
+                        </button>
                       </td>
                       <td className="py-2 pr-3 max-w-[140px] truncate">
                         {call.merchantLabel ?? <span className="text-muted-foreground">—</span>}
