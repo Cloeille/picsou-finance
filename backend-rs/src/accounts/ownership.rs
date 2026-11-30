@@ -1,5 +1,7 @@
 //! AccountOwnershipService: how a real estate, SCPI or loan account splits between members.
 
+use std::collections::HashSet;
+
 use crate::db::AsDbHandle;
 use crate::db::DbHandle;
 use axum::extract::State;
@@ -10,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::jdecimal;
 use super::validation::{Check, ValidJson, ValidateAt};
 use crate::AppState;
-use crate::auth::Auth;
+use crate::auth::{Auth, Role};
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
@@ -174,9 +176,25 @@ pub async fn replace_ownership(
             )
         })
         .collect();
+    if !shares.is_empty() && auth.role() != Some(Role::Admin) {
+        let mut allowed: HashSet<i64> = access::ownerships_of_account(&mut tx, id)
+            .await?
+            .into_iter()
+            .map(|row| row.member_id)
+            .collect();
+        allowed.insert(account.member_id);
+        if shares
+            .iter()
+            .any(|(member_id, _)| !allowed.contains(member_id))
+        {
+            return Err(AppError::Forbidden(
+                "Only an administrator can add a new member to an ownership split".to_owned(),
+            ));
+        }
+    }
     let owner = member(&mut tx.as_handle(), account.member_id).await?;
     if !shares.is_empty() {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let mut total = Decimal::ZERO;
         for (member_id, share) in &shares {
             if !seen.insert(*member_id) {
