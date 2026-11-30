@@ -230,6 +230,25 @@ class DependabotCoverageTest(unittest.TestCase):
         self.assertEqual(camoufox_ignores.get("camoufox"), [">=0.5"])
         self.assertEqual(camoufox_ignores.get("playwright"), [">=1.65"])
 
+    def test_every_github_action_uses_one_sha_pin_across_all_workflows(self):
+        # Dependabot only groups minor/patch action bumps, so a stale major pin on one
+        # job (such as docker/metadata-action v5 beside v6) can linger undetected.
+        pins = {}
+        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
+                for step in job.get("steps", []):
+                    uses = step.get("uses", "")
+                    if not uses or uses.startswith(("./", "docker://")):
+                        continue
+                    name, sep, revision = uses.partition("@")
+                    self.assertEqual(sep, "@", f"{path.name}: {uses} must pin a revision")
+                    self.assertRegex(revision, r"^[0-9a-f]{40}$", f"{path.name}: {uses} must pin a full commit SHA")
+                    pins.setdefault(name, set()).add(revision)
+        self.assertTrue(pins)
+        for name, revisions in sorted(pins.items()):
+            with self.subTest(action=name):
+                self.assertEqual(len(revisions), 1, f"{name} is pinned to multiple revisions: {sorted(revisions)}")
+
 
 if __name__ == "__main__":
     unittest.main()
