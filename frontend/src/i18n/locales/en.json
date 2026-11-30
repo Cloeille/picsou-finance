@@ -354,7 +354,8 @@
       "amountDue": "Amount to pay",
       "dueDate": "Direct debit date",
       "miles": "Miles earned this cycle"
-    }
+    },
+    "colorSwatch": "Colour {{index}}"
   },
   "analysis": {
     "title": "Analysis",

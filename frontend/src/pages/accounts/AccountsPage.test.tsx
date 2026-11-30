@@ -684,7 +684,7 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
 
   it('renders account cards and nested pocket cards as accessible links', () => {
     const wallet: Account = { ...cashAccount(10, 'CHECKING', 500), name: 'Main Wallet', provider: 'Revolut' }
-    const pocket: Account = { ...cashAccount(11, 'SAVINGS', 200), name: 'Holiday Pocket', parentAccountId: 10 }
+    const pocket: Account = { ...cashAccount(11, 'LIVRET_A', 200), name: 'Holiday Pocket', parentAccountId: 10 }
     useAccounts.mockReturnValue({ data: [wallet, pocket], isLoading: false })
     useHistory.mockReturnValue({ data: [], isLoading: false })
 

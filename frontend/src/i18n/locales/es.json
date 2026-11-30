@@ -343,7 +343,8 @@
       "amountDue": "Importe a pagar",
       "dueDate": "Fecha de domiciliación",
       "miles": "Millas ganadas este ciclo"
-    }
+    },
+    "colorSwatch": "Color {{index}}"
   },
   "analysis": {
     "title": "Análisis",

@@ -200,7 +200,7 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <p className={`mt-1 flex items-center gap-1 text-xs ${FRESHNESS_TEXT_CLASS[level]}`}>
+                    <p className={`relative z-10 mt-1 flex w-fit items-center gap-1 text-xs ${FRESHNESS_TEXT_CLASS[level]}`}>
                       <Warning className="size-3 shrink-0" />
                       {t('accounts.syncStale', { time: formatTimeAgo(freshness.date) })}
                     </p>

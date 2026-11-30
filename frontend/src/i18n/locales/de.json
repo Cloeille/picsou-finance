@@ -343,7 +343,8 @@
       "amountDue": "Zu zahlender Betrag",
       "dueDate": "Lastschriftdatum",
       "miles": "In diesem Zeitraum gesammelte Meilen"
-    }
+    },
+    "colorSwatch": "Farbe {{index}}"
   },
   "analysis": {
     "title": "Analyse",

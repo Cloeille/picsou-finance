@@ -6,7 +6,13 @@ import { useTablist } from './use-tablist'
 
 type TabId = 'one' | 'two' | 'three'
 
-function Harness({ ids = ['one', 'two', 'three'] as const, initial = 'one' as TabId, orientation = 'horizontal' as 'horizontal' | 'vertical' }) {
+interface HarnessProps {
+  ids?: readonly TabId[]
+  initial?: TabId
+  orientation?: 'horizontal' | 'vertical'
+}
+
+function Harness({ ids = ['one', 'two', 'three'], initial = 'one', orientation = 'horizontal' }: HarnessProps) {
   const [active, setActive] = useState<TabId>(initial)
   const tablist = useTablist({ ids, activeId: active, onChange: setActive, orientation })
   return (

@@ -354,7 +354,8 @@
       "amountDue": "Montant à payer",
       "dueDate": "Date de prélèvement",
       "miles": "Miles gagnés ce cycle"
-    }
+    },
+    "colorSwatch": "Couleur {{index}}"
   },
   "analysis": {
     "title": "Analyse",

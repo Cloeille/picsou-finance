@@ -7,8 +7,9 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { ColorPicker } from '@/components/shared/ColorPicker'
 import { ArrowLeft, ArrowRight, CheckCircle, UploadSimple } from '@phosphor-icons/react'
-import { ACCOUNT_COLORS, ACCOUNT_TYPES } from '@/lib/constants'
+import { ACCOUNT_TYPES } from '@/lib/constants'
 import { availableTargets } from '@/features/sync/finary-mappings'
 import type { FinaryStep, NewAccountField } from '@/features/sync/use-finary-import'
 import type {
@@ -247,21 +248,10 @@ export function FinaryMappingStep({
                   </div>
                   <div className="space-y-1 sm:col-span-2">
                     <Label>{t('accounts.color')}</Label>
-                    <div className="flex flex-wrap gap-2">
-                      {ACCOUNT_COLORS.map((color) => (
-                        <button
-                          key={color}
-                          type="button"
-                          className={`size-8 rounded-full border-2 transition-[border-color,box-shadow] ${
-                            mapping.newAccount?.color === color
-                              ? 'border-background ring-2 ring-foreground'
-                              : 'border-transparent'
-                          }`}
-                          style={{ backgroundColor: color }}
-                          onClick={() => onNewAccountField(index, 'color', color)}
-                        />
-                      ))}
-                    </div>
+                    <ColorPicker
+                      value={mapping.newAccount?.color ?? ''}
+                      onChange={(color) => onNewAccountField(index, 'color', color)}
+                    />
                   </div>
                 </div>
               )}
