@@ -702,8 +702,15 @@ async fn upsert_account(
             txn.to_sidecar_transaction(kind)
         })
         .collect();
-    let inserted =
-        sidecar_import::import(&mut *conn, &account, &rows, categorization, SOURCE, now).await?;
+    let inserted = sidecar_import::import(
+        &mut *conn,
+        &account,
+        &rows,
+        categorization,
+        sidecar_import::SidecarProvider::Revolut,
+        now,
+    )
+    .await?;
     if inserted > 0 {
         tracing::info!(
             "Ingested {inserted} new Revolut transactions for account {}",
