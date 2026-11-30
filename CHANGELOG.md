@@ -28,6 +28,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   token during a bank connector sign-in (`/*/auth/*`) or an authenticated `/auth/*` call (2FA
   settings, active sessions, username change) now silently refreshes and retries instead of failing
   with 401, and queued concurrent requests reject cleanly instead of hanging when a refresh fails.
+- **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
+  `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
+  control characters so comma-delimited storage round-trips identically without bypassing the
+  RFC 8252 `https://` / loopback restriction (percent-encoded commas such as `%2C` remain allowed),
+  and caps registrations at 10 URIs and 512 bytes per URI (keeping the 1000-unit combined cap).
+- **Keyboard focus ring visible on buttons, inputs, switches, checkboxes, and selects.** Removed
+  Tailwind `outline-none`, resting shadows, and one-off focus-ring overrides on core interactive UI
+  primitives and custom controls so the centralized `:focus-visible` outline in `index.css` stays
+  visible without double rings in Tailwind CSS v4.
+- **Manual transaction currency default and multi-currency ledger balances.** Adding a manual
+  transaction without an explicit currency now inherits the account's currency instead of defaulting
+  to `EUR`, and manual ledger balance recalculation converts foreign-currency transactions into the
+  account's currency (returning HTTP 422 if a required FX rate is unavailable) so balances and
+  reconstructed snapshots stay aligned.
+- **Admin identity and impersonation checks.** Deleting a member, managing personal MCP access
+  keys (list, revoke, and creation rate-limiting), geocoding rate-limiting, and admin settings
+  integration checks now use the authenticated user's own member ID rather than any `?memberId=`
+  override; `?memberId=` impersonation now refuses all `ADMIN` users (including unactivated peer
+  admins during `ADMIN_RECOVERY_ENABLED=true`), non-managed users, and users with a password set;
+  and `Auth::is_admin()` now requires a session authentication method.
 - **Categorization rule picker preview synchronization.** The rule word picker now fetches its
   matching-transaction preview through a keyed TanStack Query with request cancellation, clears
   stale preview rows on token or match-mode edits, and disables rule confirmation while edits are
@@ -52,6 +72,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled
   `shareProcessNamespace: true` on `revolut-auth` to reap orphaned Camoufox processes, and added
   `sidecars.lbp-auth.env.LBP_EXTRA_CDN_HOSTS` to eliminate values drift with Compose.
+- **Account edits and cache refresh after manual changes.** Adding, editing or deleting manual
+  transactions, balance snapshots, holdings, accounts, or loan/property/SCPI/ownership metadata now
+  refreshes the account list, dashboard, history, P&L, budget, analysis, goals and dividend views
+  immediately instead of showing stale figures until cache expiry. Editing an account no longer
+  resets unsaved form fields on background price refetches, non-holding accounts no longer poll
+  holdings, and invalid `/accounts/:id` routes no longer fire `NaN` position requests.
 - **Desktop and backend crate version alignment.** Aligned `desktop/src-tauri` and `backend-rs`
   crate versions with `frontend/package.json` (`1.3.4`), passed `VITE_APP_VERSION` to the desktop
   release SPA build so in-app version reporting matches the release tag, and enforced version
