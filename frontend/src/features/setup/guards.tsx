@@ -1,4 +1,5 @@
-import { Navigate } from 'react-router'
+import { useState } from 'react'
+import { Navigate, useMatch } from 'react-router'
 import { useSetupStatus } from './hooks'
 import { RouteSpinner } from '@/components/shared/RouteFallback'
 import { useAppStore } from '@/stores/app-store'
@@ -33,14 +34,31 @@ export function RequireSetup({ children }: { children: React.ReactNode }) {
  * even if they bookmarked a deep route like {@code /setup/integrations}.
  * Once complete, bounce them to the dashboard — the wizard's post-complete
  * endpoints return 410 Gone and rendering the old cards would just throw.
+ *
+ * Exception: when the user arrives on {@code /setup/done} while setup is
+ * still needed, keep the Done screen mounted after {@code POST /complete}
+ * flips {@code needsSetup} to {@code false} so auto-login, the summary, and
+ * the CTA can finish before navigating away. Direct visits to
+ * {@code /setup/done} after setup is already complete still redirect to
+ * {@code /}.
  */
 export function SetupOnly({ children }: { children: React.ReactNode }) {
   const demoMode = useAppStore(s => s.demoMode)
+  const onDone = useMatch('/setup/done') !== null
   const { data, isLoading } = useSetupStatus(!demoMode)
+  const [holdingDone, setHoldingDone] = useState(false)
+
+  if (onDone && data?.needsSetup && !holdingDone) {
+    setHoldingDone(true)
+  } else if (!onDone && holdingDone) {
+    setHoldingDone(false)
+  }
 
   if (demoMode) return <Navigate to="/" replace />
   if (isLoading) return <RouteSpinner />
-  if (data && !data.needsSetup) return <Navigate to="/" replace />
+  if (data && !data.needsSetup && !(onDone && holdingDone)) {
+    return <Navigate to="/" replace />
+  }
 
   return <>{children}</>
 }
