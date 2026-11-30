@@ -187,6 +187,7 @@ release:
 	  || { echo "usage: make release VERSION=x.y.z (no leading v)"; exit 1; }
 	@grep -q '^## \[$(VERSION)\]' CHANGELOG.md \
 	  || { echo "CHANGELOG.md has no '## [$(VERSION)]' section"; exit 1; }
+	@$(PYTHON) .github/scripts/desktop_release.py check-versions "$(VERSION)"
 	@test -z "$$(git status --porcelain)" || { echo "the working tree has uncommitted changes"; exit 1; }
 	git fetch $(REMOTE) main
 	@git merge-base --is-ancestor HEAD FETCH_HEAD || { echo "HEAD is not on $(REMOTE)/main"; exit 1; }

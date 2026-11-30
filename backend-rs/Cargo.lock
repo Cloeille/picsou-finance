@@ -2296,7 +2296,7 @@ dependencies = [
 
 [[package]]
 name = "picsou"
-version = "0.1.0"
+version = "1.3.4"
 dependencies = [
  "aes",
  "aes-gcm",
