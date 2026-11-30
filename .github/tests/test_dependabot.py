@@ -22,7 +22,9 @@ class DependabotCoverageTest(unittest.TestCase):
             self.assertEqual(update["schedule"]["interval"], "weekly")
             directories = update.get("directories", [update.get("directory")])
             for directory in directories:
-                for path in ([ROOT] if directory == "/" else ROOT.glob(directory.lstrip("/"))):
+                matches = [ROOT] if directory == "/" else [p for p in ROOT.glob(directory.lstrip("/")) if p.is_dir()]
+                self.assertTrue(matches, f"{update['package-ecosystem']}: {directory!r} matches no directory")
+                for path in matches:
                     covered.setdefault(update["package-ecosystem"], set()).add(path.resolve())
 
         expected = {
@@ -36,10 +38,11 @@ class DependabotCoverageTest(unittest.TestCase):
             "docker": {path.parent for path in ROOT.glob("**/Dockerfile*")
                        if "node_modules" not in path.parts and ".venv" not in path.parts},
         }
+        self.assertEqual(set(covered), set(expected))
         for ecosystem, directories in expected.items():
             with self.subTest(ecosystem=ecosystem):
                 self.assertTrue(directories)
-                self.assertLessEqual(directories, covered.get(ecosystem, set()))
+                self.assertEqual(covered.get(ecosystem, set()), directories)
 
     def test_postgres_major_bumps_are_ignored_until_the_planned_migration(self):
         # PostgreSQL 18 moves PGDATA and cannot open a 16 data directory (#508).
@@ -229,6 +232,25 @@ class DependabotCoverageTest(unittest.TestCase):
         }
         self.assertEqual(camoufox_ignores.get("camoufox"), [">=0.5"])
         self.assertEqual(camoufox_ignores.get("playwright"), [">=1.65"])
+
+    def test_every_github_action_uses_one_sha_pin_across_all_workflows(self):
+        # Dependabot only groups minor/patch action bumps, so a stale major pin on one
+        # job (such as docker/metadata-action v5 beside v6) can linger undetected.
+        pins = {}
+        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
+                for step in job.get("steps", []):
+                    uses = step.get("uses", "")
+                    if not uses or uses.startswith(("./", "docker://")):
+                        continue
+                    name, sep, revision = uses.partition("@")
+                    self.assertEqual(sep, "@", f"{path.name}: {uses} must pin a revision")
+                    self.assertRegex(revision, r"^[0-9a-f]{40}$", f"{path.name}: {uses} must pin a full commit SHA")
+                    pins.setdefault(name, set()).add(revision)
+        self.assertTrue(pins)
+        for name, revisions in sorted(pins.items()):
+            with self.subTest(action=name):
+                self.assertEqual(len(revisions), 1, f"{name} is pinned to multiple revisions: {sorted(revisions)}")
 
 
 if __name__ == "__main__":

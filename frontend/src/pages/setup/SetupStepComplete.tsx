@@ -57,6 +57,9 @@ export function SetupStepComplete() {
           setAutoLogin('failed')
           return
         }
+        // Another tab finished setup — refresh the cached status so RequireSetup
+        // doesn't bounce back to /setup even if auto-login falls back to /login.
+        void refetchStatus()
       }
 
       // No stashed password (SSO admin, or a reload mid-wizard): the session the SSO callback
@@ -84,12 +87,12 @@ export function SetupStepComplete() {
    */
   const goToDashboard = () => {
     resetFlow()
-    navigate('/')
+    navigate('/', { replace: true })
   }
 
   const goToLogin = () => {
     resetFlow()
-    navigate('/login')
+    navigate('/login', { replace: true })
   }
 
   const integrationList: IntegrationKey[] = completed
