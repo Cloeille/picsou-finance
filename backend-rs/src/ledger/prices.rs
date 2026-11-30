@@ -10,7 +10,7 @@ use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 
 use super::model::{Account, AccountHolding, AccountType, PriceSnapshot, normalize_isin};
-use super::sync_values::java_is_blank;
+use super::sync_values::{java_is_blank, java_trim};
 use crate::db::DbExec;
 
 /// How old a recorded price may be and still stand in for a live one.
@@ -65,8 +65,9 @@ impl PriceNeeds {
 
     /// The EUR rate of a currency an amount is about to be converted from.
     pub fn currency(&mut self, currency: &str) -> &mut Self {
-        if !java_is_blank(currency) && !currency.eq_ignore_ascii_case("EUR") {
-            self.currencies.insert(currency.to_owned());
+        let trimmed = java_trim(currency);
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("EUR") {
+            self.currencies.insert(trimmed.to_uppercase());
         }
         self
     }
@@ -424,4 +425,22 @@ pub async fn priced_tickers<'e>(
     .bind(tickers)
     .fetch_all(db)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PriceNeeds;
+
+    #[test]
+    fn currency_trims_uppercases_deduplicates_and_skips_eur_or_blank() {
+        let mut needs = PriceNeeds::default();
+        needs
+            .currency(" usd ")
+            .currency("USD")
+            .currency("gbp")
+            .currency(" eur ")
+            .currency("   ");
+        let got: Vec<&str> = needs.currencies().iter().map(String::as_str).collect();
+        assert_eq!(got, vec!["GBP", "USD"]);
+    }
 }

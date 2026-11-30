@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { useCallback } from 'react'
 import { budgetApi } from './api'
@@ -11,7 +11,7 @@ import type {
   CategorizeRequest,
   RecurringSeriesRequest,
   RecurringStatus,
-  RulePreviewRequest,
+  RuleMatchType,
 } from '@/types/api'
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 
@@ -102,9 +102,13 @@ export function useDeleteRule() {
   })
 }
 
-export function usePreviewRule() {
-  return useMutation({
-    mutationFn: (data: RulePreviewRequest) => budgetApi.previewRule(data),
+export function usePreviewRule(matchType: RuleMatchType, pattern: string) {
+  const trimmed = pattern.trim()
+  return useQuery({
+    queryKey: ['budget', 'rule-preview', matchType, trimmed],
+    queryFn: ({ signal }) => budgetApi.previewRule({ matchType, pattern: trimmed }, signal),
+    enabled: trimmed.length > 0,
+    staleTime: 0,
   })
 }
 

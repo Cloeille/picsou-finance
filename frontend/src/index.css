@@ -67,16 +67,21 @@
     --muted-foreground: oklch(0.45 0 0);
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
+    /* Deepened (was 0.577) so destructive labels stay above WCAG AA (4.5:1) over the
+       bg-destructive/10 and hover:bg-destructive/20 button, badge, and banner tints. */
+    --destructive: oklch(0.495 0.195 27.325);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.471 0.094 166.5);
-    --chart-1: oklch(0.845 0.143 164.978);
-    --chart-2: oklch(0.696 0.17 162.48);
-    --chart-3: oklch(0.596 0.145 163.225);
-    --chart-4: oklch(0.508 0.118 165.612);
-    --chart-5: oklch(0.432 0.095 166.913);
-    --chart-area-opacity: 0.32;
+    /* Ordered deepest to lightest so primary series (--chart-1) lead in contrast on white cards
+       (mirroring .dark's highest-contrast-first ramp) and every step clears WCAG 3:1 over both
+       the card and the net-worth area wash. */
+    --chart-1: oklch(0.405 0.082 167);
+    --chart-2: oklch(0.455 0.094 166.3);
+    --chart-3: oklch(0.508 0.118 165.612);
+    --chart-4: oklch(0.555 0.128 164.4);
+    --chart-5: oklch(0.596 0.145 163.225);
+    --chart-area-opacity: 0.18;
 
     /* Categorical slice colours. Distinct hues, unlike --chart-1..5 which is a single-hue ramp
        for ordered series. Declared here so Tailwind emits them and one definition serves the
@@ -288,9 +293,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.12);
+  background: color-mix(in oklab, var(--foreground) 15%, transparent);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.2);
+  background: color-mix(in oklab, var(--foreground) 25%, transparent);
 }
