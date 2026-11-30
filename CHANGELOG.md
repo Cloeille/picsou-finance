@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **CSV statement import no longer blocks the database on exchange rates.** The import of a
+  statement into a non-EUR manual account asks the rates it needs before it opens its write
+  transaction, so a slow rate provider no longer stalls every other write on SQLite.
 - **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
   `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
   control characters so comma-delimited storage round-trips identically without bypassing the

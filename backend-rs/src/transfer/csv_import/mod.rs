@@ -32,6 +32,7 @@ use crate::ledger::model::{Account, AccountType, NewTransaction, TransactionType
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::{
     accounts, categorize, holding_compute, holdings, instrument, manual_transactions, transactions,
+    valuation,
 };
 use crate::routes::Routes;
 use crate::transfer::import_rate_limit;
@@ -384,6 +385,19 @@ async fn import_cash(
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let context =
         categorize::load_context(&state.db, kb, account.member_id, state.clock.now()).await?;
+    // Rebuilding the manual ledger converts from these currencies: ask the rates before the
+    // write transaction opens, where a slow provider would hold SQLite's only writer.
+    let mut needs =
+        valuation::currency_needs_of_member(&mut state.db.pool_handle(), account.member_id).await?;
+    needs.currency(&account.currency);
+    for row in &mapped {
+        needs.currency(&row.native_currency);
+    }
+    state
+        .ledger
+        .prices
+        .prefetch(&needs, state.clock.today())
+        .await;
     let mut tx = state.db.begin().await?;
     let mut to_save = match range {
         Some((from, to)) => {
