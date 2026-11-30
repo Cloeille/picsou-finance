@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **BoursoBank (native): movement window on the app's day.** The native BoursoBank connector
+  computes "today" in `APP_TIMEZONE` instead of the container's time zone, so a sync just after
+  midnight in Paris no longer misses the day's movements on a UTC host.
 - **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
   `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
   control characters so comma-delimited storage round-trips identically without bypassing the
