@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { createEvent, fireEvent, render, screen } from '@testing-library/react'
 import type { Transaction } from '@/types/api'
 import { TransactionRow } from './TransactionRow'
 
@@ -110,5 +110,25 @@ describe('TransactionRow CORUM Life operations', () => {
     render(<TransactionRow transaction={tx(10)} />)
     expect(screen.getByText('Acme')).toBeInTheDocument()
     expect(screen.queryByText('accounts.inContract')).not.toBeInTheDocument()
+  })
+})
+
+describe('TransactionRow keyboard activation', () => {
+  it.each([' ', 'Enter'])('prevents default and activates on %j when clickable', (key) => {
+    const onClick = vi.fn()
+    const item = tx(-25)
+    render(<TransactionRow transaction={item} onClick={onClick} />)
+    const row = screen.getByRole('button')
+    const event = createEvent.keyDown(row, { key })
+    fireEvent(row, event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(onClick).toHaveBeenCalledWith(item)
+  })
+
+  it('does not prevent default scrolling on Space when not clickable', () => {
+    const { container } = render(<TransactionRow transaction={tx(-25)} />)
+    const event = createEvent.keyDown(container.firstElementChild!, { key: ' ' })
+    fireEvent(container.firstElementChild!, event)
+    expect(event.defaultPrevented).toBe(false)
   })
 })

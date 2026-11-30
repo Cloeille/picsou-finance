@@ -15,7 +15,7 @@ pub mod web;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::db::DbHandle;
 use async_trait::async_trait;
@@ -136,27 +136,46 @@ impl Logins {
             .copied()
             .unwrap_or(0)
     }
+
+    fn evict_expired(&self, now: DateTime<Utc>) -> usize {
+        let mut guard = self.lock();
+        let before = guard.pending.len();
+        guard
+            .pending
+            .retain(|_, p| p.deadline().is_some_and(|d| d > now));
+        before - guard.pending.len()
+    }
 }
 
-/// The application a login belongs to: the state's address and its database, so two test
-/// applications never see each other's logins even when one reuses a freed address.
-type AppKey = (usize, String, SidecarBank);
+#[derive(Default)]
+struct BpceLogins(Mutex<HashMap<SidecarBank, Arc<Logins>>>);
 
-static LOGINS: LazyLock<Mutex<HashMap<AppKey, Arc<Logins>>>> = LazyLock::new(Mutex::default);
+fn bpce_logins(state: &AppState) -> Arc<BpceLogins> {
+    state.connectors.jobs.local::<BpceLogins>("bpce-logins")
+}
 
 fn logins(state: &AppState, bank: &Bank) -> Arc<Logins> {
-    let inner: &crate::Inner = state;
-    let key = (
-        std::ptr::from_ref(inner) as usize,
-        state.db.identifier(),
-        bank.codes,
-    );
-    LOGINS
+    bpce_logins(state)
+        .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .entry(key)
+        .entry(bank.codes)
         .or_default()
         .clone()
+}
+
+/// The scheduled sweep of abandoned BPCE (Caisse d'Epargne and Banque Populaire) keypad and
+/// phone-approval logins.
+pub fn evict_expired_pending_logins(state: &AppState) -> usize {
+    let now = state.clock.now();
+    let banks: Vec<Arc<Logins>> = bpce_logins(state)
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .cloned()
+        .collect();
+    banks.into_iter().map(|l| l.evict_expired(now)).sum()
 }
 
 fn attempt_expired(bank: &Bank) -> SyncError {

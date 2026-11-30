@@ -127,10 +127,14 @@ Per-quinzaine formula:
 interest_k = effective_capital_k × net_annual_rate_pct / 2400
 ```
 
-`effective_capital_k = starting_capital + Σ deposits[Q0…Q(k−1)] − Σ withdrawals[Q0…Qk]`
+`effective_capital_k = max(0, starting_capital + Σ deposits[Q0…Q(k−1)] − Σ withdrawals[Q0…Qk])`
 
 (Deposits from quinzaine *k* earn starting from *k+1*; withdrawals in quinzaine *k* reduce capital
-*immediately* from the start of *k*.)
+*immediately* from the start of *k*; interest-bearing capital per quinzaine is floored at zero so a
+withdrawal preceding a deferred deposit or an overdrawn balance never accrues negative interest.
+Within the current quinzaine, only movements dated on or before `asOf` are included, and remaining
+quinzaines after `asOf` are extrapolated using the floored capital that includes every movement
+dated on or before `asOf` — including deposits made in the current quinzaine.)
 
 **Starting capital** is resolved in order of preference:
 1. Earliest `BalanceSnapshot` found within the current year, minus the net transaction flows booked
