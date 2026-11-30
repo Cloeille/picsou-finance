@@ -366,6 +366,7 @@ const ACCOUNT_VALUE_VIEWS = [
   ['pnl'],
   ['net-worth-intraday'],
   ['analysis'],
+  ['goals'],
 ] as const satisfies readonly QueryKey[]
 
 const HOLDING_VIEWS = [
@@ -380,7 +381,6 @@ const TRANSACTION_VIEWS = [
 
 const ACCOUNT_LIFECYCLE_VIEWS = [
   ...TRANSACTION_VIEWS,
-  ['goals'],
   ['real-estate'],
   scpiFundsKey,
   ['peer-loans', 'open'],
@@ -621,12 +621,7 @@ export function useUpdateRealEstateMetadata() {
   return useInvalidatingMutation({
     mutationFn: ({ id, data }: { id: number; data: RealEstateMetadataRequest }) =>
       accountsApi.updateRealEstateMetadata(id, data),
-    invalidates: (_data, variables) => [
-      ['accounts'],
-      ['accounts', variables.id],
-      ['real-estate'],
-      ['dashboard'],
-    ],
+    invalidates: [...ACCOUNT_VALUE_VIEWS, ['real-estate']],
   })
 }
 
@@ -656,6 +651,7 @@ export function useUpdateScpiPosition() {
       queryClient.invalidateQueries({ queryKey: ['real-estate'] })
       void invalidatePortfolioDependentQueries(queryClient, [variables.id])
       queryClient.invalidateQueries({ queryKey: ['analysis'] })
+      queryClient.invalidateQueries({ queryKey: ['goals'] })
       // The declared distribution and its frequency drive the SCPI dividend forecast.
       queryClient.invalidateQueries({ queryKey: ['dividends'] })
     },
@@ -667,9 +663,9 @@ export function useUpdateDebtMetadata() {
     mutationFn: ({ id, data }: { id: number; data: DebtRequest }) =>
       accountsApi.updateDebtMetadata(id, data),
     invalidates: (_data, variables) => [
-      ['accounts', variables.id],
+      ...ACCOUNT_VALUE_VIEWS,
+      ['real-estate'],
       ['loan-summary', variables.id],
-      ['dashboard'],
     ],
   })
 }
@@ -702,12 +698,7 @@ export function usePropertyValuations(accountId: number, enabled: boolean = true
 export function useRefreshValuation() {
   return useInvalidatingMutation({
     mutationFn: (id: number) => accountsApi.refreshValuation(id),
-    invalidates: (_data, id) => [
-      ['accounts'],
-      ['real-estate'],
-      ['dashboard'],
-      ['real-estate', id, 'valuations'],
-    ],
+    invalidates: [...ACCOUNT_VALUE_VIEWS, ['real-estate']],
   })
 }
 
@@ -726,12 +717,9 @@ export function useUpdateOwnership() {
     mutationFn: ({ id, data }: { id: number; data: OwnershipRequest }) =>
       accountsApi.updateOwnership(id, data),
     invalidates: (_data, variables) => [
-      ['accounts'],
-      ['accounts', variables.id, 'ownership'],
+      ...ACCOUNT_VALUE_VIEWS,
       ['loan-summary', variables.id],
       ['real-estate'],
-      ['dashboard'],
-      ['history'],
     ],
   })
 }

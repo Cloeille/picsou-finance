@@ -10,7 +10,7 @@ const {
   holdings, prices, list, updateScpiPosition, updateOwnership, get, accountHistory,
   importExecute, setVisibility, positions, addTransaction, deleteTransaction, updateTransaction,
   addSnapshot, updateHolding, deleteHolding, createAccount, updateAccount, deleteAccount,
-  restore, importTRTransactions,
+  restore, importTRTransactions, updateDebtMetadata, updateRealEstateMetadata, refreshValuation,
 } = vi.hoisted(() => ({
   holdings: vi.fn(),
   prices: vi.fn(),
@@ -33,6 +33,9 @@ const {
   deleteAccount: vi.fn(),
   restore: vi.fn(),
   importTRTransactions: vi.fn(),
+  updateDebtMetadata: vi.fn(),
+  updateRealEstateMetadata: vi.fn(),
+  refreshValuation: vi.fn(),
 }))
 
 const { getHistory } = vi.hoisted(() => ({
@@ -50,7 +53,8 @@ vi.mock('./api', () => ({
     holdings, prices, list, updateScpiPosition, updateOwnership, get, history: accountHistory,
     importExecute, setVisibility, positions, addTransaction, deleteTransaction, updateTransaction,
     addSnapshot, updateHolding, deleteHolding, create: createAccount, update: updateAccount,
-    delete: deleteAccount, restore, importTRTransactions,
+    delete: deleteAccount, restore, importTRTransactions, updateDebtMetadata,
+    updateRealEstateMetadata, refreshValuation,
   },
 }))
 
@@ -62,9 +66,10 @@ vi.mock('@/features/dashboard/api', () => ({
 const {
   useAccount, useAccountHistory, useAccountPositions, useAddSnapshot, useAddTransaction,
   useCreateAccount, useDeleteAccount, useDeleteHolding, useDeleteTransaction, useExecuteImport,
-  useHoldingsWithLivePrices, useImportTRTransactions, usePortfolio, useRestoreAccount,
-  useToggleAccountVisibility, useUpdateAccount, useUpdateHolding, useUpdateOwnership,
-  useUpdateScpiPosition, useUpdateTransaction,
+  useHoldingsWithLivePrices, useImportTRTransactions, usePortfolio, useRefreshValuation,
+  useRestoreAccount, useToggleAccountVisibility, useUpdateAccount, useUpdateDebtMetadata,
+  useUpdateHolding, useUpdateOwnership, useUpdateRealEstateMetadata, useUpdateScpiPosition,
+  useUpdateTransaction,
 } = await import('./hooks')
 const { useHistory } = await import('@/features/history/hooks')
 const { useDashboard, usePnl } = await import('@/features/dashboard/hooks')
@@ -777,7 +782,7 @@ describe('useUpdateScpiPosition', () => {
     const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
     const keys = [
       ['accounts'], ['accounts', 42], ['real-estate', 'summary'],
-      ['dashboard'], ['analysis', 'wealth-pyramid'], ['dividends', 'upcoming', 60],
+      ['dashboard'], ['analysis', 'wealth-pyramid'], ['goals'], ['dividends', 'upcoming', 60],
       ['accounts', 42, 'history'], ['history', [42], 12, true],
       ['pnl', [42]], ['pnl', [13, 42], '2026-10-01'], ['net-worth-intraday', [42]],
     ]
@@ -814,6 +819,10 @@ describe('useUpdateOwnership', () => {
       ['real-estate', 'summary'],
       ['dashboard'],
       ['history', [42], 12, true],
+      ['pnl', [42]],
+      ['net-worth-intraday', [42]],
+      ['analysis', 'pyramid'],
+      ['goals'],
     ]
     const unrelatedKeys = [['loan-summary', 99]]
     keys.forEach(key => client.setQueryData(key, { previous: true }))
@@ -839,8 +848,8 @@ describe('useUpdateOwnership', () => {
 describe('useToggleAccountVisibility', () => {
   it('refreshes the budget queries, whose categorization queue leaves hidden accounts out', async () => {
     const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
-    const keys = [['accounts'], ['dashboard'], ['history'], ['budget', 'uncategorized'], ['budget', 'summary']]
-    const unrelatedKeys = [['goals']]
+    const keys = [['accounts'], ['dashboard'], ['history'], ['goals'], ['budget', 'uncategorized'], ['budget', 'summary']]
+    const unrelatedKeys = [['connectedApps']]
     keys.forEach(key => client.setQueryData(key, { previous: true }))
     unrelatedKeys.forEach(key => client.setQueryData(key, { previous: true }))
     const wrapper = ({ children }: { children: ReactNode }) => (
@@ -877,9 +886,10 @@ describe('useExecuteImport', () => {
       ['pnl', [42]],
       ['net-worth-intraday', [42]],
       ['analysis', 'pyramid'],
+      ['goals'],
       ['dividends', 'upcoming', 60],
     ]
-    const unrelatedKeys = [['goals']]
+    const unrelatedKeys = [['connectedApps']]
     keys.forEach(key => client.setQueryData(key, { previous: true }))
     unrelatedKeys.forEach(key => client.setQueryData(key, { previous: true }))
     const wrapper = ({ children }: { children: ReactNode }) => (
@@ -936,13 +946,15 @@ describe('account write cache invalidation', () => {
   const valueKeys: readonly QueryKey[] = [
     ['accounts'], ['accounts', 'portfolio'], ['accounts', 42], ['accounts', 42, 'history'],
     ['dashboard', '1Y'], ['history', [42], 12, false], ['pnl', [42]], ['net-worth-intraday', [42]],
-    ['analysis', 'pyramid'],
+    ['analysis', 'pyramid'], ['goals'],
   ]
   const holdingKeys: readonly QueryKey[] = [...valueKeys, ['accounts', 42, 'holdings'], ['dividends', 'upcoming', 60]]
   const txKeys: readonly QueryKey[] = [...holdingKeys, ['accounts', 42, 'transactions'], ['accounts', 42, 'realized-pnl'], ['budget', 'cashflow', 'month', 'now']]
-  const lifecycleKeys: readonly QueryKey[] = [...txKeys, ['accounts', 'deleted'], ['goals'], ['real-estate', 'summary'], ['scpi-funds'], ['peer-loans', 'open'], ['peer-loans', 'overview']]
+  const lifecycleKeys: readonly QueryKey[] = [...txKeys, ['accounts', 'deleted'], ['real-estate', 'summary'], ['scpi-funds'], ['peer-loans', 'open'], ['peer-loans', 'overview']]
   const createKeys: readonly QueryKey[] = [...valueKeys, ['real-estate', 'summary'], ['peer-loans', 'open'], ['peer-loans', 'overview']]
   const updateKeys: readonly QueryKey[] = [...createKeys, ['peer-loan', 42]]
+  const realEstateKeys: readonly QueryKey[] = [...valueKeys, ['real-estate', 'summary'], ['real-estate', 42, 'valuations']]
+  const debtKeys: readonly QueryKey[] = [...valueKeys, ['real-estate', 'summary'], ['loan-summary', 42]]
   const sampleTx = { date: '2026-05-10', description: 'Coffee', amount: -4.5, txType: 'WITHDRAWAL' as const }
   const sampleAccount = { name: 'Checking', type: 'CHECKING' as const, currency: 'EUR', isManual: true, color: '#000' }
 
@@ -1004,18 +1016,30 @@ describe('account write cache invalidation', () => {
     await assertInvalidates(lifecycleKeys, [['connectedApps']], run)
   })
 
-  it.each<[string, readonly QueryKey[], () => void, (wrapper: Wrapper) => Promise<void>]>([
-    ['create account', createKeys, () => { createAccount.mockResolvedValue({ id: 42 }) }, async (wrapper) => {
+  it.each<[string, readonly QueryKey[], readonly QueryKey[], () => void, (wrapper: Wrapper) => Promise<void>]>([
+    ['create account', createKeys, [['connectedApps']], () => { createAccount.mockResolvedValue({ id: 42 }) }, async (wrapper) => {
       const { result } = renderHook(() => useCreateAccount(), { wrapper })
       await act(() => result.current.mutateAsync(sampleAccount))
     }],
-    ['update account', updateKeys, () => { updateAccount.mockResolvedValue({ id: 42 }) }, async (wrapper) => {
+    ['update account', updateKeys, [['connectedApps']], () => { updateAccount.mockResolvedValue({ id: 42 }) }, async (wrapper) => {
       const { result } = renderHook(() => useUpdateAccount(), { wrapper })
       await act(() => result.current.mutateAsync({ id: 42, data: sampleAccount }))
     }],
-  ])('invalidates dependent views on %s', async (_label, keys, setup, run) => {
+    ['update debt metadata', debtKeys, [['loan-summary', 99], ['connectedApps']], () => { updateDebtMetadata.mockResolvedValue({}) }, async (wrapper) => {
+      const { result } = renderHook(() => useUpdateDebtMetadata(), { wrapper })
+      await act(() => result.current.mutateAsync({ id: 42, data: { borrowedAmount: 200000 } }))
+    }],
+    ['update real estate metadata', realEstateKeys, [['connectedApps']], () => { updateRealEstateMetadata.mockResolvedValue({}) }, async (wrapper) => {
+      const { result } = renderHook(() => useUpdateRealEstateMetadata(), { wrapper })
+      await act(() => result.current.mutateAsync({ id: 42, data: { purchasePrice: 300000 } }))
+    }],
+    ['refresh valuation', realEstateKeys, [['connectedApps']], () => { refreshValuation.mockResolvedValue({}) }, async (wrapper) => {
+      const { result } = renderHook(() => useRefreshValuation(), { wrapper })
+      await act(() => result.current.mutateAsync(42))
+    }],
+  ])('invalidates dependent views on %s', async (_label, keys, unrelated, setup, run) => {
     setup()
-    await assertInvalidates(keys, [['connectedApps']], run)
+    await assertInvalidates(keys, unrelated, run)
   })
 })
 
