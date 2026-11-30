@@ -23,6 +23,46 @@ export const PICSOU_UPDATE_COMMAND = 'docker compose pull && docker compose up -
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
   {
+    version: '1.3.4',
+    date: '2026-11-30',
+    summary: {
+      fr: 'Comptes favoris sur le tableau de bord, nouvelle icône émeraude, lien vers les notes complètes de chaque version et archive chiffrée pour passer de Docker à l’application de bureau.',
+      en: 'Favourite accounts on the dashboard, a new emerald icon, a link to each release’s full notes, and an encrypted archive to move from Docker to the desktop app.',
+      de: 'Favoritenkonten auf dem Dashboard, ein neues smaragdgrünes Symbol, ein Link zu den vollständigen Versionshinweisen und ein verschlüsseltes Archiv für den Umzug von Docker in die Desktop-App.',
+      es: 'Cuentas favoritas en el panel, un nuevo icono esmeralda, un enlace a las notas completas de cada versión y un archivo cifrado para pasar de Docker a la aplicación de escritorio.',
+    },
+    highlights: {
+      fr: [
+        'Comptes favoris : le bouton Épingler au tableau de bord, sur la page d’un compte, ajoute une carte avec son solde et, pour un compte avec des positions, sa performance sur la période choisie. Vos épingles ne sont visibles que par vous.',
+        'Nouvelle icône : la pièce émeraude remplace l’ancienne icône de l’application, du favicon et de l’écran d’accueil.',
+        'Nouveautés : chaque version renvoie vers ses notes complètes sur GitHub, et la carte de la barre latérale affiche plus de texte.',
+        'Projection : la phrase sur l’origine des versements mensuels ne s’affiche plus qu’à 0 €, avec son lien pour créer un objectif.',
+        'Archive chiffrée : les commandes picsou export-archive et picsou import-archive déplacent une instance (base, clé de chiffrement, clé Enable Banking) de Docker vers l’application de bureau, sous une phrase secrète.',
+      ],
+      en: [
+        'Favourite accounts: the Pin to dashboard button on an account page adds a card with its balance and, for an account with holdings, its performance over the selected period. Your pins are yours alone.',
+        'New icon: the emerald coin replaces the old app, favicon and home-screen icons.',
+        'What’s new: each version links to its full notes on GitHub, and the sidebar card shows more text.',
+        'Projection: the line about where monthly contributions come from now shows only at 0 €, with its link to create a goal.',
+        'Encrypted archive: the picsou export-archive and picsou import-archive commands move an instance (database, encryption key, Enable Banking key) from Docker to the desktop app under a passphrase.',
+      ],
+      de: [
+        'Favoritenkonten: Die Schaltfläche „An das Dashboard anheften“ auf einer Kontoseite fügt eine Karte mit dem Saldo und, bei Konten mit Positionen, der Performance im gewählten Zeitraum hinzu. Nur Sie sehen Ihre Favoriten.',
+        'Neues Symbol: Die smaragdgrüne Münze ersetzt das alte App-Symbol, Favicon und Startbildschirm-Symbol.',
+        'Neuigkeiten: Jede Version verlinkt auf ihre vollständigen Hinweise auf GitHub, und die Karte in der Seitenleiste zeigt mehr Text.',
+        'Projektion: Der Hinweis zur Herkunft der monatlichen Einzahlungen erscheint nur noch bei 0 €, mit dem Link zum Anlegen eines Ziels.',
+        'Verschlüsseltes Archiv: Die Befehle picsou export-archive und picsou import-archive übertragen eine Instanz (Datenbank, Verschlüsselungsschlüssel, Enable-Banking-Schlüssel) mit einer Passphrase von Docker in die Desktop-App.',
+      ],
+      es: [
+        'Cuentas favoritas: el botón Fijar en el panel, en la página de una cuenta, añade una tarjeta con su saldo y, para una cuenta con posiciones, su rendimiento en el periodo elegido. Tus favoritos solo los ves tú.',
+        'Nuevo icono: la moneda esmeralda sustituye al antiguo icono de la aplicación, al favicon y al icono de la pantalla de inicio.',
+        'Novedades: cada versión enlaza con sus notas completas en GitHub, y la tarjeta de la barra lateral muestra más texto.',
+        'Proyección: la frase sobre el origen de las aportaciones mensuales solo aparece a 0 €, con su enlace para crear un objetivo.',
+        'Archivo cifrado: los comandos picsou export-archive y picsou import-archive trasladan una instancia (base de datos, clave de cifrado, clave de Enable Banking) de Docker a la aplicación de escritorio con una frase de contraseña.',
+      ],
+    },
+  },
+  {
     version: '1.3.3',
     date: '2026-11-29',
     summary: {
