@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Categorization rule picker preview synchronization.** The rule word picker now fetches its
+  matching-transaction preview through a keyed TanStack Query with request cancellation, clears
+  stale preview rows on token or match-mode edits, and disables rule confirmation while edits are
+  debouncing or a preview is loading so stale transaction IDs cannot be submitted.
+- **Chart contrast, dark-mode scrollbars, and reduced motion.** Light-mode chart series
+  (`--chart-1..5`), destructive button/banner tints, and muted chart/liability labels now meet
+  WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
+  tokens, and the dividends carousel switches from smooth to instant scrolling when
+  `prefers-reduced-motion` is enabled.
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
@@ -59,6 +68,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   balances, targets, and limits previously rendered in Quiet Slate, removed resting shadows on
   non-floating controls and cards, gave `/login`, `/login/mfa`, and `/activate` proper `<h1>`
   landmarks while keeping `CardTitle` at 1rem, and fixed malformed `.5` spinner/icon classes.
+
+### Security
+
+- **Container supply-chain pinning and demo HTTP security headers.** `services/base/pin_camoufox.py`
+  now pins `GeoLite2-City.mmdb` to a fixed release tag and `DefaultAddons` to versioned AMO XPI URLs,
+  verifying SHA-256 digests on Camoufox (`x86_64`/`arm64`), GeoLite, and addons before extraction or
+  installation. Base images in `docker/Dockerfile` and `docker/Dockerfile.demo` plus third-party
+  images in `docker/docker-compose.yml` are pinned by version and multi-arch SHA-256 digest.
+  `docker/Dockerfile.demo` disables nginx `server_tokens` and emits the same HTTP security headers as
+  the main app (`Content-Security-Policy`, `X-Content-Type-Options`, `X-XSS-Protection`,
+  `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) across all locations and error responses.
 
 ## [1.3.4] — 2026-11-30
 

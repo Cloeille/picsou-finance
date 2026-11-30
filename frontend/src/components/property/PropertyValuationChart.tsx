@@ -84,7 +84,12 @@ export function PropertyValuationChart({ accountId, costBasis }: PropertyValuati
                 y={costBasis}
                 strokeDasharray="4 4"
                 stroke="var(--muted-foreground)"
-                label={{ value: t('property.chart.costBasis'), position: 'insideTopLeft', fontSize: 11 }}
+                label={{
+                  value: t('property.chart.costBasis'),
+                  position: 'insideTopLeft',
+                  fill: 'var(--muted-foreground)',
+                  fontSize: 11,
+                }}
               />
             )}
           </AreaChart>

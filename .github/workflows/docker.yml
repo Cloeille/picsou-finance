@@ -135,7 +135,7 @@ jobs:
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=sidecar-python
-          cache-to: type=gha,mode=max,scope=sidecar-python
+          cache-to: ${{ github.ref_type == 'branch' && 'type=gha,mode=max,scope=sidecar-python,ignore-error=true' || '' }}
 
       - name: Tags for the chromium base
         id: meta-chromium
@@ -165,7 +165,7 @@ jobs:
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=sidecar-chromium
-          cache-to: type=gha,mode=max,scope=sidecar-chromium
+          cache-to: ${{ github.ref_type == 'branch' && 'type=gha,mode=max,scope=sidecar-chromium,ignore-error=true' || '' }}
 
       - name: Tags for the Camoufox base
         id: meta-camoufox
@@ -195,7 +195,7 @@ jobs:
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=sidecar-camoufox
-          cache-to: type=gha,mode=max,scope=sidecar-camoufox
+          cache-to: ${{ github.ref_type == 'branch' && 'type=gha,mode=max,scope=sidecar-camoufox,ignore-error=true' || '' }}
 
       - name: Pin the bases by digest
         id: refs
@@ -287,8 +287,16 @@ jobs:
           build-args: |
             ${{ matrix.versioned && format('APP_VERSION={0}', needs.base.outputs.app-version) || '' }}
             ${{ matrix.base && format('SIDECAR_BASE={0}', needs.base.outputs[matrix.base]) || '' }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          # Only app and demo use GHA cache; sidecars inherit their digest-pinned base
+          # and add only 2-3 tiny layers. App also imports release-smoke (built earlier
+          # in ci.yml) to avoid a cold amd64 build after dependency bumps. Writes happen
+          # on branch refs only (never tags, whose caches are unreachable from main/PRs).
+          cache-from: |
+            ${{ !matrix.base && format('type=gha,scope={0}', matrix.name) || '' }}
+            ${{ matrix.name == 'app' && 'type=gha,scope=release-smoke' || '' }}
+          cache-to: >-
+            ${{ !matrix.base && github.ref_type == 'branch'
+            && format('type=gha,mode=max,scope={0},ignore-error=true', matrix.name) || '' }}
 
   # Publishes the Helm chart once every image of this commit is pushed, next to them
   # on GHCR (oci://ghcr.io/<owner>/charts/picsou):
