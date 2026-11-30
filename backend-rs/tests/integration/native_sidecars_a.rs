@@ -336,6 +336,7 @@ async fn degiro_end_to_end_native_through_test_app() {
                     "isin": "IE00B4L5Y983",
                     "symbol": "IWDA",
                     "name": "iShares Core MSCI World",
+                    "currency": "EUR",
                     "closePrice": n("45.00")
                 }
             }
