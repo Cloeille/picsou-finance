@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Enable Banking: no immediate second call after a failed sync.** The automatic retry step leaves
+  a requisition alone for 30 minutes after it failed, so one sync run no longer calls the bank twice
+  for it and spends its daily PSD2 quota.
 - **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
   `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
   control characters so comma-delimited storage round-trips identically without bypassing the

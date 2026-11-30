@@ -243,6 +243,21 @@ async fn retry_failure_persists_failed_and_a_good_retry_links() {
     )
     .await;
     no_transactions(&b.server).await;
+    // Just failed: the automatic retry leaves it alone until the cooldown has passed, so a
+    // single sync run never calls the bank twice for the same requisition.
+    let too_soon = retry_failed_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(
+        too_soon.status,
+        SyncStatus::SkippedNotConnected,
+        "{too_soon:?}"
+    );
+    assert_eq!(status_of(&b.app, id).await.0, "FAILED");
+    b.app.clock.advance(
+        picsou::sync::enable_banking::service::RETRY_COOLDOWN
+            .to_std()
+            .unwrap()
+            + std::time::Duration::from_secs(60),
+    );
     let result = retry_failed_reporting(&b.app.state, b.member_id).await;
     assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
     assert_eq!(status_of(&b.app, id).await.0, "LINKED");
