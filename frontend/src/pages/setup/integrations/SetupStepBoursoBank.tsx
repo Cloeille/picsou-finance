@@ -90,7 +90,7 @@ export function SetupStepBoursoBank() {
 
       {phase === 'ok' && (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-6 text-center">
-          <CheckCircle className="h-10 w-10 text-emerald-500" />
+          <CheckCircle className="h-10 w-10 text-emerald-700 dark:text-emerald-400" />
           <p className="text-lg font-medium">{t('setup.bourso.ok')}</p>
         </div>
       )}

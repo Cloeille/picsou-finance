@@ -31,7 +31,7 @@ function ActivityRow({ entry }: { entry: RecurringActivity }) {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
       <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-foreground">
         {isPriceChange
-          ? <TrendUp className="size-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+          ? <TrendUp className="size-4 text-destructive" aria-hidden="true" />
           : <Repeat className="size-4 text-muted-foreground" aria-hidden="true" />}
       </div>
 

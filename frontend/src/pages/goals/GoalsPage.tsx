@@ -445,7 +445,7 @@ export function GoalsPage() {
                       style={{ background: a.color }}
                     />
                     <span className="text-sm flex-1">{a.name}</span>
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-xs text-foreground">
                       <CurrencyDisplay value={a.currentBalanceEur} />
                     </span>
                   </label>
@@ -555,7 +555,7 @@ function RecurringPlanCard({
                 )}
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                {t('common.labelColon', { label: t('goals.currentTotal') })} <CurrencyDisplay value={goal.currentTotal} />
+                {t('common.labelColon', { label: t('goals.currentTotal') })} <CurrencyDisplay value={goal.currentTotal} className="text-foreground" />
               </p>
             </div>
           </div>
@@ -617,7 +617,7 @@ function RecurringPlanCard({
             {unallocated > 0.005 && (
               <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
                 <span>{t('goals.allocation.unallocated')}</span>
-                <CurrencyDisplay value={unallocated} />
+                <CurrencyDisplay value={unallocated} className="text-foreground" />
               </div>
             )}
           </div>
@@ -665,7 +665,7 @@ function GoalCard({ goal, onOpenDetail }: GoalCardProps) {
         {/* Progress bar */}
         <Progress
           value={goal.percentComplete}
-          className="mt-3 [&_[data-slot=progress-indicator]]:bg-emerald-500"
+          className="mt-3"
         />
 
         {/* Footer: percent + target */}

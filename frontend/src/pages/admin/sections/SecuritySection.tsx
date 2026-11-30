@@ -102,7 +102,7 @@ export function SecuritySection({ settings }: { settings: AdminSecuritySettings 
               </p>
             )}
             {reloadCors.isSuccess && (
-              <p className="text-sm text-emerald-600">{t('admin.security.reloadFromEnvDone')}</p>
+              <p className="text-sm text-emerald-700 dark:text-emerald-400">{t('admin.security.reloadFromEnvDone')}</p>
             )}
           </div>
 
@@ -130,7 +130,7 @@ export function SecuritySection({ settings }: { settings: AdminSecuritySettings 
             {update.isPending ? t('admin.security.saving') : t('admin.security.save')}
           </Button>
           {update.isSuccess && !formState.isDirty && (
-            <span className="ml-3 text-sm text-emerald-600">{t('admin.security.saved')}</span>
+            <span className="ml-3 text-sm text-emerald-700 dark:text-emerald-400">{t('admin.security.saved')}</span>
           )}
         </form>
       </CardContent>
