@@ -114,7 +114,7 @@ api.interceptors.response.use(
     const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined
 
     // Network error detection (no response at all, or CORS-blocked)
-    if (!error.response && !isUnauthenticatedAuthPath(originalRequest?.url)) {
+    if (!axios.isCancel(error) && !error.response && !isUnauthenticatedAuthPath(originalRequest?.url)) {
       if (!useAppStore.getState().demoMode) {
         useConnectivityStore.getState().setConnected(false)
       }

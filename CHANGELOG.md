@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   token during a bank connector sign-in (`/*/auth/*`) or an authenticated `/auth/*` call (2FA
   settings, active sessions, username change) now silently refreshes and retries instead of failing
   with 401, and queued concurrent requests reject cleanly instead of hanging when a refresh fails.
+- **Categorization rule picker preview synchronization.** The rule word picker now fetches its
+  matching-transaction preview through a keyed TanStack Query with request cancellation, clears
+  stale preview rows on token or match-mode edits, and disables rule confirmation while edits are
+  debouncing or a preview is loading so stale transaction IDs cannot be submitted.
 - **Chart contrast, dark-mode scrollbars, and reduced motion.** Light-mode chart series
   (`--chart-1..5`), destructive button/banner tints, and muted chart/liability labels now meet
   WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
