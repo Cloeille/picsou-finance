@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Chart contrast, dark-mode scrollbars, and reduced motion.** Light-mode chart series
+  (`--chart-1..5`), destructive button/banner tints, and muted chart/liability labels now meet
+  WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
+  tokens, and the dividends carousel switches from smooth to instant scrolling when
+  `prefers-reduced-motion` is enabled.
 - **Helm chart hardening and Compose alignment.** Fixed a render panic in `migration-job.yaml` when
   `app.podLabels` is set to `null`, added `seccompProfile: RuntimeDefault` and
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled

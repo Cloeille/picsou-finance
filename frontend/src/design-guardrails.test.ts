@@ -466,6 +466,20 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
   })
 
+  it('never forces Recharts isAnimationActive={true} so built-in prefers-reduced-motion ("auto") stays active', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (!/from\s+['"]recharts['"]/.test(content)) continue
+      if (/\bisAnimationActive=\{\s*true\s*\}/.test(content)) {
+        violations.push(file)
+      }
+    }
+    expect(
+      violations,
+      'Leave Recharts isAnimationActive at its default ("auto") or false so prefers-reduced-motion is honoured.',
+    ).toEqual([])
+  })
+
   it('routes red/green amount colouring through signedAmountClass or CurrencyDisplay colorBySign', () => {
     const violations: string[] = []
     const rawColorRx = /\btext-(?:emerald|green|red|rose)-\d+\b/

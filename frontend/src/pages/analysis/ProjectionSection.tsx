@@ -451,8 +451,8 @@ export function ProjectionSection() {
                           aria-pressed={shown}
                           onClick={() => toggle(entry.key)}
                           className={cn(
-                            'flex items-center gap-1.5 text-xs transition-opacity hover:opacity-100',
-                            shown ? 'text-muted-foreground' : 'text-muted-foreground/50 line-through',
+                            'flex items-center gap-1.5 text-xs transition-colors',
+                            shown ? 'text-foreground' : 'text-muted-foreground line-through',
                           )}
                         >
                           {entry.key === CUSTOM_KEY ? (
