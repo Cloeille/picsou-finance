@@ -3812,7 +3812,8 @@
     "updateInstructions": "Para actualizar tu instancia de Docker, ejecuta:",
     "copied": "Copiado",
     "copy": "Copiar",
-    "cardTitle": "Descubre Picsou {{version}}"
+    "cardTitle": "Descubre Picsou {{version}}",
+    "seeMore": "Ver todo en GitHub"
   },
   "desktop": {
     "unavailable": "No en la app de escritorio",

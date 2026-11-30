@@ -3812,7 +3812,8 @@
     "updateInstructions": "To update your Docker instance, run:",
     "copied": "Copied",
     "copy": "Copy",
-    "cardTitle": "Discover Picsou {{version}}"
+    "cardTitle": "Discover Picsou {{version}}",
+    "seeMore": "See everything on GitHub"
   },
   "desktop": {
     "unavailable": "Not on desktop",
