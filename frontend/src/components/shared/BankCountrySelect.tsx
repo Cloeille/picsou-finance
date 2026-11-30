@@ -59,7 +59,7 @@ export function BankCountrySelect({ value, onChange, silentFallback = false }: B
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-label={t('sync.banks.country')}
-        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none [color-scheme:light] dark:[color-scheme:dark]"
+        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground [color-scheme:light] dark:[color-scheme:dark]"
       >
         {options.map((o) => (
           <option key={o.code} value={o.code}>{o.label}</option>
