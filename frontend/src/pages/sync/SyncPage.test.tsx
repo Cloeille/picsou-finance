@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type InitialEntry } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
 import { useAppStore } from '@/stores/app-store'
@@ -43,11 +43,12 @@ vi.stubGlobal(
 
 const { SyncPage } = await import('./SyncPage')
 
-function renderAt(entry: InitialEntry) {
+function renderAt(entry: InitialEntry, extra?: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[entry]}>
+        {extra}
         <Routes>
           <Route path="/sync" element={<SyncPage />} />
           <Route path="/sync/louve/callback" element={<SyncPage />} />
@@ -162,5 +163,36 @@ describe('SyncPage back control', () => {
 
     renderAt({ pathname: '/sync', state: { from: '/accounts' } })
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
+  })
+})
+
+describe('SyncPage URL synchronization while mounted', () => {
+  function NavHarness() {
+    const navigate = useNavigate()
+    const { pathname, search } = useLocation()
+    return (
+      <>
+        <span data-testid="location">{pathname + search}</span>
+        {(['/sync?tab=louve', '/sync', '/sync/louve/callback?code=c&state=s&iss=i', '/sync/callback?code=c&state=s'] as const).map(
+          (to) => <button key={to} type="button" onClick={() => navigate(to)}>{to}</button>,
+        )}
+      </>
+    )
+  }
+
+  it('switches panels on ?tab= / callback navigation and updates URL on tab click', () => {
+    renderAt('/sync', <NavHarness />)
+    expect(screen.getByText('banks-panel')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '/sync?tab=louve' }))
+    expect(screen.getByText('louve-panel')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '/sync' }))
+    expect(screen.getByText('banks-panel')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '/sync/louve/callback?code=c&state=s&iss=i' }))
+    expect(screen.getByText('louve-panel')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '/sync/callback?code=c&state=s' }))
+    expect(screen.getByText('banks-panel')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('tab', { name: 'sync.louve.title' })[0])
+    expect(screen.getByTestId('location')).toHaveTextContent('/sync/callback?tab=louve')
+    expect(screen.getByText('louve-panel')).toBeInTheDocument()
   })
 })
