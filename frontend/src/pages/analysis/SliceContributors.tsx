@@ -64,7 +64,7 @@ export function SliceContributors({
                 )}
               </span>
               <span className="flex items-baseline gap-2 text-muted-foreground">
-                <CurrencyDisplay value={c.valueEur} />
+                <CurrencyDisplay value={c.valueEur} className="text-foreground" />
                 <span className="tabular-nums">{formatPercent(c.sharePercent)}</span>
               </span>
             </li>

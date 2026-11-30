@@ -167,21 +167,108 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
   })
 
-  it('forbids yellow/amber Tailwind chrome classes outside the narrow semantic status dots', () => {
+  it('forbids yellow/amber/orange/violet/purple Tailwind chrome classes outside the narrow semantic status dots', () => {
     const allowlist = new Set([
       'components/loan/LoanMonthlyBreakdownCard.tsx',
       'components/shared/PriceFreshnessDot.tsx',
       'pages/setup/SetupStepAdmin.tsx',
     ])
-    const rx = /\b(?:bg|text|border|ring)-(?:amber|yellow)-\d/
+    const rx = /\b(?:bg|text|border|ring)-(?:amber|yellow|orange|violet|purple)-\d/
     const violations: string[] = []
-    for (const [file, content] of tsxEntries) {
+    for (const [file, content] of sourceEntries) {
       if (allowlist.has(file)) continue
       if (rx.test(content)) violations.push(file)
     }
     expect(
       violations,
-      'Yellow/amber UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
+      'Yellow/amber/orange/violet/purple UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
+    ).toEqual([])
+  })
+
+  it('forbids low-contrast raw status palette classes, emerald progress overrides, and missing dark variants', () => {
+    const lowContrastRx = /\b(?:bg-green-\d|text-(?:green|emerald|red|rose)-(?:500|600))\b|progress-indicator\]\]:bg-emerald-/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (lowContrastRx.test(line)) {
+          violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+        }
+        if (/\btext-emerald-700\b/.test(line) && !/\bdark:text-emerald-/.test(line)) {
+          violations.push(`${file}:${idx + 1}: text-emerald-700 missing dark: variant`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'Use AA-compliant text-emerald-700 dark:text-emerald-400 (or text-primary / text-destructive) and default bg-primary Progress fills (see DESIGN.md §2).',
+    ).toEqual([])
+  })
+
+  it('forbids malformed leading-dot class typos such as ".5 animate-spin"', () => {
+    const brokenClassRx = /\bclassName=(?:["'`]|[^>]*?["'`])[^"'`]*?(?<=["'`\s])\.5\b/
+    expect(brokenClassRx.test('<CircleNotch size={14} className=".5 animate-spin" />')).toBe(true)
+    expect(brokenClassRx.test('<UploadSimple className=".5 size-4" />')).toBe(true)
+    expect(brokenClassRx.test('<CircleNotch className="size-3.5 animate-spin" />')).toBe(false)
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (brokenClassRx.test(line)) {
+          violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+        }
+      }
+    }
+    expect(violations, 'Remove broken leading-dot Tailwind class fragments (e.g. ".5 animate-spin").').toEqual([])
+  })
+
+  it('keeps CardTitle at its 1rem Small-Bold size without oversized or undersized overrides', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      for (const match of content.matchAll(/<CardTitle\b[^>]*className="([^"]*)"/g)) {
+        const cls = match[1]
+        if (/\btext-(?:xs|sm|lg|xl|2xl|3xl|4xl)\b/.test(cls)) {
+          violations.push(`${file}: ${cls}`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'CardTitle stays at 1rem (cn-card-title) per DESIGN.md "The Small-Bold Rule"; use <h1> for standalone page headings.',
+    ).toEqual([])
+  })
+
+  it('forbids passing text-muted-foreground directly to CurrencyDisplay', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      for (const match of content.matchAll(/<CurrencyDisplay\b([\s\S]*?)\/>/g)) {
+        if (/\btext-muted-foreground\b/.test(match[1])) {
+          violations.push(`${file}: <CurrencyDisplay> rendered in Quiet Slate`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'Critical financial figures must render in Ledger Ink (text-foreground), never Quiet Slate (see DESIGN.md "The Critical Ink Rule").',
+    ).toEqual([])
+  })
+
+  it('forbids resting shadows on non-floating cards and controls', () => {
+    // Floating surfaces (tooltips, fixed skip-link, raised switch thumb, unused vendor sidebar) are exempt.
+    const allowlist = new Set([
+      'components/ui/switch.tsx',
+      'components/ui/sidebar.tsx',
+      'components/layout/AppLayout.tsx',
+      'components/shared/CashflowSankey.tsx',
+      'pages/analysis/BreakdownChart.tsx',
+    ])
+    const shadowRx = /(?<!drop-)\b(?:hover:)?shadow-(?:xs|sm|md)\b/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (allowlist.has(file)) continue
+      if (shadowRx.test(content)) violations.push(file)
+    }
+    expect(
+      violations,
+      'Surfaces and controls are flat at rest (no shadow-xs/sm/hover:shadow-md) per DESIGN.md "The Flat-By-Default Rule".',
     ).toEqual([])
   })
 

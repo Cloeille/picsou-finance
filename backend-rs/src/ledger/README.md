@@ -30,7 +30,7 @@ The model every domain track reads and writes: accounts, holdings, transactions,
 - **Transactions**: `transactions::{insert(NewTransaction), update, find_*, sum_*, latest_synced_date}`.
 - **Ingestion**:
   - Enable Banking: `bank_import::window_start`, fetch, then `bank_import::import_fetched` (EUR rows only). SimpleFIN: `bank_import::import_provided` (native currency kept). Neither edits an existing row.
-  - Bank sidecars (Bnp, BoursoBank, Revolut): `sidecar_import::import(conn, &account, &rows, &ctx, prefix, now)` with `ctx = categorize::load_context(&db, kb, member_id, now)` loaded once per sync.
+  - Bank sidecars (Bnp, BoursoBank, Revolut): `sidecar_import::import(conn, &account, &rows, &ctx, provider, now)` with `SidecarProvider::{Bnp, Bourso, Revolut}` and `ctx = categorize::load_context(&db, kb, member_id, now)` loaded once per sync. `sidecar_import::is_sidecar_key` derives every recognised prefix from `SidecarProvider::ALL` and is shared with `bank_import`.
   - After the commit: `transfers::after_import(&db, &*state.ledger.dividends, member_id, today, now)` (dividends, then internal-transfer pairing; idempotent).
   - Categorization: `categorize::{auto_categorize, enrich, apply, categories_by_slug, ensure_seeded, find_or_create_default}`; it never overrides an assigned category.
 - **Manual entry**: `manual_transactions::{add_transaction, update_transaction, delete_transaction}` (TransactionRequest / TransactionResponse, recomputes holdings of investment accounts and the balance of ledger accounts), `holding_compute::recompute_holdings` (positions from BUY/SELL rows), `manual_ledger::{compute_manual_ledger_balance, reconstruct_snapshots_from_db}` (MANUAL snapshots anchor the rebuild and survive it).

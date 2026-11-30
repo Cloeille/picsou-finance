@@ -168,7 +168,7 @@ function FlowTooltip(props: {
         <p className="font-medium">
           {flowNodeLabel(source, t)} → {flowNodeLabel(target, t)}
         </p>
-        <p className="text-muted-foreground tabular-nums">{money.amount(value)}</p>
+        <p className="text-foreground tabular-nums">{money.amount(value)}</p>
       </div>
     )
   }
@@ -176,7 +176,7 @@ function FlowTooltip(props: {
   return (
     <div className="rounded-lg border bg-background px-3 py-2 text-xs shadow-md">
       <p className="font-medium">{flowNodeLabel(datum as unknown as FlowNode, t)}</p>
-      <p className="text-muted-foreground tabular-nums">{money.amount(value)}</p>
+      <p className="text-foreground tabular-nums">{money.amount(value)}</p>
     </div>
   )
 }

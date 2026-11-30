@@ -93,9 +93,9 @@ export function SavingsRateCard({
           {/* A ratio, so it stays legible in privacy mode -- the amounts beside it do not. */}
           <p className="text-2xl font-semibold tabular-nums">{formatPercent(rate)}</p>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            <CurrencyDisplay value={contributions} />
+            <CurrencyDisplay value={contributions} className="text-foreground" />
             {' / '}
-            <CurrencyDisplay value={monthlyNetIncome} />
+            <CurrencyDisplay value={monthlyNetIncome} className="text-foreground" />
             {' '}
             {t('goals.savingsRate.perMonth')}
           </p>

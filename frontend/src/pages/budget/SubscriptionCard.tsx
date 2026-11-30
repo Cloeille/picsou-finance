@@ -90,7 +90,7 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
         )}
 
         {showPriceChange && (
-          <p className="mt-1 inline-flex items-center gap-1.5 text-sm text-rose-600 dark:text-rose-400 [word-spacing:normal]">
+          <p className="mt-1 inline-flex items-center gap-1.5 text-sm text-destructive [word-spacing:normal]">
             <TrendUp className="size-3.5 shrink-0" aria-hidden="true" />
             <span>
               {t('budget.recurring.priceFromTo', {
@@ -122,7 +122,7 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
               aria-label={t('budget.a11y.confirm', { name: series.label })}
               onClick={() => confirm.mutate(series.id)}
             >
-              <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
+              <Check className="size-4 text-emerald-700 dark:text-emerald-400" />
             </Button>
           )}
           {series.status !== 'IGNORED' && (

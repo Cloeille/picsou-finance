@@ -141,7 +141,7 @@ export function FinaryTab() {
                   {t('sync.finary.totpRequired')}
                 </Badge>
               ) : (
-                <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">
+                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                   {t('sync.finary.connected')}
                 </Badge>
               )}
