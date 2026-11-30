@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **DEGIRO: FX conversion for non-EUR holdings and foreign cash pockets.** DEGIRO sync now
+  captures each security's trading currency (handling `GBp` / `GBX` London pence as `GBP / 100`)
+  and every non-zero cash pocket, prefetches FX rates before opening the database transaction,
+  converts prices and cash balances to EUR with `quote_currency = "EUR"`, and fails the sync
+  instead of writing unconverted amounts if any required FX rate is unavailable.
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
