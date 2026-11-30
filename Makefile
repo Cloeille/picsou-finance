@@ -136,8 +136,10 @@ test-sidecars: test-sidecar-base
 	for sidecar in $(SIDECARS); do $(MAKE) --no-print-directory test-sidecar SIDECAR=$$sidecar || exit 1; done
 
 # The Camoufox base includes the Python one: discovery runs every services/base test.
+# CI builds the base first with Buildx GHA cache and passes SKIP_BASE_BUILD=1;
+# local runs build it directly without flags.
 test-sidecar-base:
-	docker build --target camoufox --tag picsou-sidecar-camoufox services/base
+	$(if $(filter 1 true yes,$(SKIP_BASE_BUILD)),,docker build --target camoufox --tag picsou-sidecar-camoufox services/base)
 	docker run --rm --entrypoint python --volume "$(CURDIR)/services:/services:ro" --workdir /services/base picsou-sidecar-camoufox -m unittest discover -v
 
 # The tests run in the built image, from the read-only checkout, with the test-only
@@ -148,7 +150,7 @@ test-sidecar: IMAGE = picsou-$(SIDECAR):test
 test-sidecar: ARCH ?= $(subst arm64,aarch64,$(shell uname -m))
 test-sidecar:
 	@test -n "$(BASE)" || { echo "SIDECAR must be one of: $(SIDECARS)"; exit 1; }
-	docker build --target $(BASE) --tag picsou-sidecar-$(BASE) services/base
+	$(if $(filter 1 true yes,$(SKIP_BASE_BUILD)),,docker build --target $(BASE) --tag picsou-sidecar-$(BASE) services/base)
 	docker build --tag $(IMAGE) services/$(SIDECAR)
 	docker run --rm --network none --entrypoint sh $(IMAGE) -c 'test "$$(id -u)" -ne 0 && test "$$PICSOU_SIDECAR_BASE" = sidecar-$(BASE) && python -c "import main"'
 	$(if $(filter camoufox,$(BASE)),docker run --rm --network none --entrypoint sh $(IMAGE) -c 'test "$$(uname -m)" = $(ARCH)')
