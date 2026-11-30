@@ -176,7 +176,7 @@ export const api = axios.create({
 
 ### 401 auto-refresh interceptor
 
-On 401, the interceptor calls `POST /api/auth/refresh` and retries the failed request. Concurrent 401s are queued and replayed after a single refresh.
+On 401, the interceptor calls `POST /api/auth/refresh` and retries the failed request. Only the unauthenticated `/auth/*` endpoints (`login`, `refresh`, `logout`, `desktop-bootstrap`, `desktop-autologin`, `mfa/verify`, `sso`, `activate/*`, matching the backend's `permit_all` routes) and `REAUTH_FAILED` responses skip auto-refresh; authenticated `/auth/*` routes (MFA settings, sessions, username, sign-in methods) and bank connector `/*/auth/*` routes refresh normally and participate in offline connectivity detection. Concurrent 401s are marked `_retry` before queuing, replayed after a single refresh, and drained and rejected if refresh fails.
 
 ```typescript
 api.interceptors.response.use(
