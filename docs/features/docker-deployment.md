@@ -1,6 +1,6 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-11-26 (SQLite Compose stack `docker/compose.sqlite.yml` now defines opt-in profiles for all 11 browser-based connectors including `tr-auth` and forwards `APP_SIDECAR_API_KEY`; the Rust backend replaces the Java one; the app generates the JWT and encryption keys, never the database password; connectors opt-in through Compose profiles; sidecar URLs only in `backend-rs/src/sidecars.tsv`; shared Camoufox base; explicit proxy trust for client addresses; shared sidecar Python runtime compatibility; La Banque Postale on the shared Chromium base)
+> Last updated: 2026-11-30 (all Camoufox sidecar downloads pinned by release/version and verified by SHA-256; base images in `docker/Dockerfile`, `docker/Dockerfile.demo`, and third-party images in `docker/docker-compose.yml` pinned by version and digest)
 
 ## Context
 
@@ -25,11 +25,14 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 All sidecars use the Docker workflow's shared `linux/amd64,linux/arm64` platforms
 and tag strategy. The shared AMEX/Revolut base pins Camoufox `152.0.4-beta.30`
 and selects the Linux archive matching the container architecture (`x86_64` or
-`arm64`). Its `services/base/pin_camoufox.py` downloads the GeoIP database once
-from the upstream release's direct `GeoLite2-City.mmdb` asset URL,
-without querying the unauthenticated GitHub releases API, whose per-IP quota
-shared CI runners exhaust. Download failures still fail the build; no token is
-baked into the image and GeoIP support is retained.
+`arm64`). Its `services/base/pin_camoufox.py` pins every downloaded artifact to
+an immutable URL and verifies its SHA-256 digest before extracting or moving it
+into place: both `x86_64` and `arm64` Camoufox archives, the `GeoLite2-City.mmdb`
+database from a fixed `P3TERX/GeoLite.mmdb` release tag (without querying the
+unauthenticated GitHub releases API, whose per-IP quota shared CI runners
+exhaust), and each default addon XPI at a fixed AMO version. Download or digest
+verification failures fail the build; no token is baked into the image and GeoIP
+support is retained.
 A version tag `1.1.0` publishes `:1.1.0`; `:latest` moves only to the highest
 stable version tag, never on a branch push. The deployment Compose file
 offers both `image:` and `build:` for AMEX and DEGIRO, like the other sidecars.
@@ -63,9 +66,9 @@ On Kubernetes, the Helm chart in `charts/picsou` deploys the same images; the `c
 
 ### Main image — `docker/Dockerfile` (3-stage build, context: project root)
 
-1. **`frontend-build`** — `oven/bun:alpine`. `bun install --frozen-lockfile`, `bun run build`. Output: `dist/`.
-2. **`backend-build`** — `rust:1.96-bookworm`. Compiles the dependencies in their own layer, from `Cargo.toml`, `Cargo.lock`, the `macros` crate and empty stand-ins for the sources, so a source change rebuilds only the `picsou` crate. Then copies `backend-rs/` and the migrations it embeds (`backend-rs/migrations`) and runs `cargo build --release --locked --bin picsou` for the target's triple; the build products leave the layer, which keeps the cache export small. Output: one binary linked against glibc, `picsou` (the backend, ADR [rust-backend](../decisions/2026-11-21-rust-backend.md)).
-3. **Runtime** — `debian:bookworm-slim` (the build stage's Debian release, so glibc matches), no extra package: TLS is rustls with built-in roots. Creates user and group `picsou` (uid/gid 1000, no login shell, home `/app`) and `/data` owned by it, copies `dist/` to `/app/spa` (served by the backend, `SPA_LOCATION=/app/spa`) and the binary to `/usr/local/bin/picsou`, sets `APP_STARTUP_SYNC_ENABLED=false`, then runs as `USER 1000:1000` with an exec-form `ENTRYPOINT ["picsou"]`. A shell and coreutils stay: Compose's `data-permissions` service runs `chown` in this image and the Helm migration job runs `picsou migrate` through `sh`. `picsou migrate` and `picsou verify` are the release migration check (below).
+1. **`frontend-build`** — `oven/bun:1.4-alpine` (digest-pinned). `bun install --frozen-lockfile`, `bun run build`. Output: `dist/`.
+2. **`backend-build`** — `rust:1.100-bookworm` (digest-pinned). Compiles the dependencies in their own layer, from `Cargo.toml`, `Cargo.lock`, the `macros` crate and empty stand-ins for the sources, so a source change rebuilds only the `picsou` crate. Then copies `backend-rs/` and the migrations it embeds (`backend-rs/migrations`) and runs `cargo build --release --locked --bin picsou` for the target's triple; the build products leave the layer, which keeps the cache export small. Output: one binary linked against glibc, `picsou` (the backend, ADR [rust-backend](../decisions/2026-11-21-rust-backend.md)).
+3. **Runtime** — `debian:bookworm-slim` (digest-pinned, matching the build stage's Debian release so glibc matches), no extra package: TLS is rustls with built-in roots. Creates user and group `picsou` (uid/gid 1000, no login shell, home `/app`) and `/data` owned by it, copies `dist/` to `/app/spa` (served by the backend, `SPA_LOCATION=/app/spa`) and the binary to `/usr/local/bin/picsou`, sets `APP_STARTUP_SYNC_ENABLED=false`, then runs as `USER 1000:1000` with an exec-form `ENTRYPOINT ["picsou"]`. A shell and coreutils stay: Compose's `data-permissions` service runs `chown` in this image and the Helm migration job runs `picsou migrate` through `sh`. `picsou migrate` and `picsou verify` are the release migration check (below).
 
 The backend serves the SPA, the API and every response header on port 8080, and resolves the client address and the public scheme/host/port itself. See [the SPA ADR](../decisions/2026-11-03-spring-serves-the-spa.md) and [the one-process ADR](../decisions/2026-11-03-one-non-root-process.md).
 

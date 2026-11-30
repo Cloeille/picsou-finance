@@ -1,50 +1,223 @@
-"""Tests for architecture-specific Camoufox release pinning."""
+"""Tests for architecture-specific Camoufox release pinning and digest verification."""
 
+import hashlib
+import io
+import os
 import platform
+import stat
+import tempfile
 import unittest
-from unittest.mock import mock_open, patch
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
 
 import pin_camoufox
 
 
+SHA256_RE = r"^[0-9a-f]{64}$"
+
+
+def make_zip_bytes(entries):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
 class PinCamoufoxTest(unittest.TestCase):
-    def test_download_mmdb_uses_direct_release_url_and_camoufox_download_helpers(self):
-        with (
-            patch.object(pin_camoufox, "geoip_allowed") as geoip_allowed,
-            patch.object(pin_camoufox, "webdl") as webdl,
-            patch("builtins.open", mock_open()) as open_file,
-        ):
-            pin_camoufox.download_mmdb()
+    def test_pins_use_fixed_urls_and_sha256_digests(self):
+        self.assertNotIn("/releases/latest/", pin_camoufox.MMDB_URL)
+        self.assertRegex(pin_camoufox.MMDB_URL, r"/releases/download/[^/]+/GeoLite2-City\.mmdb$")
+        self.assertRegex(pin_camoufox.MMDB_SHA256, SHA256_RE)
 
-        geoip_allowed.assert_called_once_with()
-        open_file.assert_called_once_with(pin_camoufox.MMDB_FILE, "wb")
-        webdl.assert_called_once_with(
-            "https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/GeoLite2-City.mmdb",
-            desc="Downloading GeoIP database",
-            buffer=open_file(),
-        )
+        self.assertEqual(set(pin_camoufox.CAMOUFOX_SHA256), {"x86_64", "arm64"})
+        for arch, digest in pin_camoufox.CAMOUFOX_SHA256.items():
+            with self.subTest(arch=arch):
+                self.assertRegex(digest, SHA256_RE)
 
-    def test_install_uses_direct_mmdb_helper_without_release_api_discovery(self):
+        self.assertEqual(set(pin_camoufox.PINNED_ADDONS), set(pin_camoufox.DefaultAddons))
+        for addon, (url, digest) in pin_camoufox.PINNED_ADDONS.items():
+            with self.subTest(addon=addon.name):
+                self.assertNotIn("/latest/", url)
+                self.assertNotIn("latest.xpi", url)
+                self.assertRegex(digest, SHA256_RE)
+
+    def test_download_mmdb_verifies_sha256_and_writes_atomically_with_readable_mode(self):
+        payload = b"synthetic-geolite-mmdb-bytes"
+        expected = hashlib.sha256(payload).hexdigest()
+
+        def fake_webdl(url, desc=None, buffer=None, bar=True):
+            self.assertEqual(url, pin_camoufox.MMDB_URL)
+            self.assertEqual(desc, "Downloading GeoIP database")
+            buffer.write(payload)
+            buffer.seek(0)
+            return buffer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "GeoLite2-City.mmdb"
+            with (
+                patch.object(pin_camoufox, "MMDB_FILE", str(target)),
+                patch.object(pin_camoufox, "MMDB_SHA256", expected),
+                patch.object(pin_camoufox, "geoip_allowed") as geoip_allowed,
+                patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+            ):
+                pin_camoufox.download_mmdb()
+
+            geoip_allowed.assert_called_once_with()
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode) & 0o444, 0o444)
+            self.assertEqual(list(Path(tmpdir).iterdir()), [target])
+
+    def test_download_mmdb_rejects_digest_mismatch_without_writing_target(self):
+        def fake_webdl(url, desc=None, buffer=None, bar=True):
+            buffer.write(b"tampered-mmdb")
+            buffer.seek(0)
+            return buffer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "GeoLite2-City.mmdb"
+            with (
+                patch.object(pin_camoufox, "MMDB_FILE", str(target)),
+                patch.object(pin_camoufox, "MMDB_SHA256", "0" * 64),
+                patch.object(pin_camoufox, "geoip_allowed"),
+                patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+            ):
+                with self.assertRaisesRegex(ValueError, "SHA-256 mismatch.*GeoLite2-City\\.mmdb"):
+                    pin_camoufox.download_mmdb()
+
+            self.assertFalse(target.exists())
+            self.assertEqual(list(Path(tmpdir).iterdir()), [])
+
+    def test_pinned_download_file_verifies_camoufox_archive_sha256(self):
+        payload = make_zip_bytes({"camoufox-bin": b"fake-elf"})
+        expected = hashlib.sha256(payload).hexdigest()
+
+        def fake_webdl(url, desc=None, buffer=None, bar=True):
+            buffer.write(payload)
+            buffer.seek(0)
+            return buffer
+
+        for machine, arch in (("x86_64", "x86_64"), ("aarch64", "arm64")):
+            with self.subTest(arch=arch):
+                with (
+                    patch.object(platform, "machine", return_value=machine),
+                    patch.dict(pin_camoufox.CAMOUFOX_SHA256, {arch: expected}),
+                    patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+                ):
+                    fetcher = pin_camoufox.Pinned()
+                    buf = io.BytesIO()
+                    result = fetcher.download_file(buf, fetcher.url)
+                    self.assertIs(result, buf)
+                    self.assertEqual(buf.tell(), 0)
+                    self.assertEqual(buf.read(), payload)
+
+    def test_pinned_download_file_rejects_tampered_camoufox_archive(self):
+        def fake_webdl(url, desc=None, buffer=None, bar=True):
+            buffer.write(b"tampered-camoufox-zip")
+            buffer.seek(0)
+            return buffer
+
+        for machine, arch in (("x86_64", "x86_64"), ("aarch64", "arm64")):
+            with self.subTest(arch=arch):
+                with (
+                    patch.object(platform, "machine", return_value=machine),
+                    patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+                ):
+                    fetcher = pin_camoufox.Pinned()
+                    with self.assertRaisesRegex(ValueError, f"SHA-256 mismatch.*{arch}"):
+                        fetcher.download_file(io.BytesIO(), fetcher.url)
+
+    def test_pinned_install_aborts_before_extraction_on_digest_mismatch(self):
+        def fake_webdl(url, desc=None, buffer=None, bar=True):
+            buffer.write(b"tampered-camoufox-zip")
+            buffer.seek(0)
+            return buffer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            install_dir = Path(tmpdir) / "camoufox"
+            with (
+                patch.object(platform, "machine", return_value="x86_64"),
+                patch("camoufox.pkgman.INSTALL_DIR", install_dir),
+                patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+                patch.object(pin_camoufox.Pinned, "extract_zip") as extract_zip,
+            ):
+                fetcher = pin_camoufox.Pinned()
+                with self.assertRaisesRegex(ValueError, "SHA-256 mismatch.*x86_64"):
+                    fetcher.install()
+
+            extract_zip.assert_not_called()
+            self.assertFalse(install_dir.exists())
+
+    def test_download_addons_verifies_sha256_and_extracts_verified_xpi(self):
+        xpi_bytes = make_zip_bytes({"manifest.json": b'{"manifest_version": 2, "version": "1.0.0"}'})
+        expected = hashlib.sha256(xpi_bytes).hexdigest()
+        pinned_url = "https://addons.mozilla.org/firefox/downloads/file/1/addon-1.0.0.xpi"
+
+        def fake_webdl(url, desc=None, buffer=None, bar=True):
+            self.assertEqual(url, pinned_url)
+            buffer.write(xpi_bytes)
+            buffer.seek(0)
+            return buffer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            addon_dir = Path(tmpdir) / "addons" / "UBO"
+            with (
+                patch.dict(pin_camoufox.PINNED_ADDONS, {pin_camoufox.DefaultAddons.UBO: (pinned_url, expected)}),
+                patch.object(pin_camoufox, "get_addon_path", return_value=str(addon_dir)),
+                patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+            ):
+                pin_camoufox.download_addons([pin_camoufox.DefaultAddons.UBO])
+
+            self.assertTrue((addon_dir / "manifest.json").is_file())
+            self.assertEqual(os.listdir(addon_dir.parent), ["UBO"])
+
+    def test_download_addons_rejects_digest_mismatch_without_extracting(self):
+        xpi_bytes = make_zip_bytes({"manifest.json": b'{"manifest_version": 2}'})
+
+        def fake_webdl(url, desc=None, buffer=None, bar=True):
+            buffer.write(xpi_bytes)
+            buffer.seek(0)
+            return buffer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            addon_dir = Path(tmpdir) / "addons" / "UBO"
+            with (
+                patch.dict(
+                    pin_camoufox.PINNED_ADDONS,
+                    {pin_camoufox.DefaultAddons.UBO: ("https://example.test/ubo.xpi", "0" * 64)},
+                ),
+                patch.object(pin_camoufox, "get_addon_path", return_value=str(addon_dir)),
+                patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+            ):
+                with self.assertRaisesRegex(ValueError, "SHA-256 mismatch.*UBO"):
+                    pin_camoufox.download_addons([pin_camoufox.DefaultAddons.UBO])
+
+            self.assertFalse(addon_dir.exists())
+            self.assertEqual(list((Path(tmpdir) / "addons").iterdir()), [])
+
+    def test_download_addons_rejects_unpinned_addon(self):
+        class FakeAddon:
+            name = "UNKNOWN"
+
+        with self.assertRaisesRegex(KeyError, "Unpinned Camoufox addon.*UNKNOWN"):
+            pin_camoufox.download_addons([FakeAddon()])
+
+    def test_install_uses_pinned_helpers_without_unverified_upstream_discovery(self):
         with (
             patch.object(pin_camoufox.Pinned, "install") as browser_install,
-            patch.object(pin_camoufox, "geoip_allowed") as geoip_allowed,
-            patch.object(pin_camoufox, "webdl") as webdl,
-            patch("builtins.open", mock_open()) as open_file,
-            patch.object(pin_camoufox, "maybe_download_addons") as addons_download,
+            patch.object(pin_camoufox, "download_mmdb") as mmdb_download,
+            patch.object(pin_camoufox, "download_addons") as addons_download,
             patch("camoufox.locale.MaxMindDownloader.get_asset") as get_asset,
+            patch("camoufox.addons.maybe_download_addons") as unverified_addons,
         ):
             pin_camoufox.install()
 
         browser_install.assert_called_once_with()
-        geoip_allowed.assert_called_once_with()
-        open_file.assert_called_once_with(pin_camoufox.MMDB_FILE, "wb")
-        webdl.assert_called_once_with(
-            "https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/GeoLite2-City.mmdb",
-            desc="Downloading GeoIP database",
-            buffer=open_file(),
-        )
-        addons_download.assert_called_once_with(list(pin_camoufox.DefaultAddons))
+        mmdb_download.assert_called_once_with()
+        addons_download.assert_called_once_with()
         get_asset.assert_not_called()
+        unverified_addons.assert_not_called()
 
     def test_fetch_latest_selects_x86_64_archive_and_pins_version(self):
         with patch.object(platform, "machine", return_value="x86_64"):
