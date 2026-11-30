@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Enable Banking: no immediate second call after a failed sync.** The automatic retry step leaves
+  a requisition alone for 30 minutes after it failed, so one sync run no longer calls the bank twice
+  for it and spends its daily PSD2 quota.
 - **BoursoBank (native): movement window on the app's day.** The native BoursoBank connector
   computes "today" in `APP_TIMEZONE` instead of the container's time zone, so a sync just after
   midnight in Paris no longer misses the day's movements on a UTC host.
