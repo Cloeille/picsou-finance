@@ -662,6 +662,7 @@ SELECTOR = "changes"
 GATE = "ci-ok"
 PUBLISH = "docker"
 NON_BLOCKING = {"helm-chart", "desktop", "desktop-windows", "desktop-macos"}
+DESKTOP_JOBS = {"desktop", "desktop-windows", "desktop-macos"}
 # Path filters that select no job of their own.
 HELPER_FILTERS = {"workflows", "release-deps"}
 
@@ -786,14 +787,16 @@ class CiJobSelectionTest(unittest.TestCase):
             "FILES": "${{ steps.filter.outputs.sidecar_count < 1000 && steps.filter.outputs.sidecar_files || '[]' }}",
         })
         self.assertEqual(sidecars["run"].strip(), "python3 .github/scripts/sidecars.py --select")
+        self.assertTrue(DESKTOP_JOBS <= NON_BLOCKING)
         for name in _selectable(jobs):
             with self.subTest(job=name):
                 self.assertEqual(jobs[name]["needs"], SELECTOR)
-                self.assertEqual(
-                    jobs[name]["if"],
+                selected = (
                     "needs.changes.outputs.all == 'true' || "
-                    f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')",
+                    f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')"
                 )
+                expected_if = f"github.ref_type != 'tag' && ({selected})" if name in DESKTOP_JOBS else selected
+                self.assertEqual(jobs[name]["if"], expected_if)
 
     def test_runs_without_a_file_list_select_every_sidecar(self):
         everything = _select_sidecars([], every=True, changes=())
@@ -852,8 +855,23 @@ class CiJobSelectionTest(unittest.TestCase):
             | {"sidecar-base", "native-sidecars"}
             | services,
             ".github/workflows/ci.yml": everything,
-            ".github/tests/test_sidecar_workflows.py": everything,
             ".github/scripts/sidecars.py": everything,
+            ".github/scripts/release_cases.py": everything,
+            ".github/scripts/backend_shards.py": everything,
+            ".github/scripts/vitest_coverage.py": everything,
+            ".github/scripts/native_sidecars.py": everything,
+            "Makefile": everything,
+            ".github/tests/test_sidecar_workflows.py": {"workflow-inventory"},
+            ".github/ISSUE_TEMPLATE/bug_report.yml": {"workflow-inventory"},
+            ".github/PULL_REQUEST_TEMPLATE.md": {"workflow-inventory"},
+            ".github/dependabot.yml": {"workflow-inventory"},
+            ".github/workflows/codeql.yml": {"workflow-inventory"},
+            ".github/workflows/desktop-release.yml": {"workflow-inventory"},
+            ".github/workflows/pr-size.yml": {"workflow-inventory"},
+            ".github/workflows/stale.yml": {"workflow-inventory"},
+            ".github/workflows/docker.yml": {"helm-chart", "workflow-inventory"},
+            ".github/scripts/contributors.py": {"workflow-inventory"},
+            ".github/scripts/stale_prs.py": {"workflow-inventory"},
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -962,17 +980,18 @@ class CiJobSelectionTest(unittest.TestCase):
     def test_ci_runs_the_make_targets_contributors_run(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
         expected = {
-            "backend-rs": "make lint-backend unit-backend",
-            "frontend": "make lint-frontend",
-            "e2e": "make test-e2e",
-            "sidecar-base": "make test-sidecar-base",
-            "sidecar": "make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }}",
-            "compose-sidecar-build": 'make build SERVICES="tr-auth bourso-auth amex-auth"',
+            "backend-rs": ("make lint-backend", "make unit-backend"),
+            "frontend": ("make lint-frontend",),
+            "e2e": ("make test-e2e",),
+            "sidecar-base": ("make test-sidecar-base",),
+            "sidecar": ("make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }}",),
+            "compose-sidecar-build": ('make build SERVICES="tr-auth bourso-auth amex-auth"',),
         }
-        for job, command in expected.items():
+        for job, commands in expected.items():
             with self.subTest(job=job):
                 lines = [line.strip() for step in jobs[job]["steps"] for line in step.get("run", "").splitlines()]
-                self.assertIn(command, lines)
+                for command in commands:
+                    self.assertIn(command, lines)
 
     def test_the_rust_backend_is_tested_on_the_postgres_major_it_ships_with_and_gates_ci(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
@@ -1022,7 +1041,7 @@ class CiJobSelectionTest(unittest.TestCase):
         legs = job["strategy"]["matrix"]["include"]
 
         self.assertIs(job["strategy"]["fail-fast"], False)
-        self.assertEqual([leg for leg in legs if "shard" not in leg], [{"task": "lint"}])
+        self.assertEqual([leg for leg in legs if "shard" not in leg], [{"task": "lint"}, {"task": "unit"}])
         counts = {}
         for engine, db in (("postgres", None), ("sqlite", "sqlite")):
             shards = [leg for leg in legs if leg["task"].startswith(engine)]
@@ -1032,13 +1051,30 @@ class CiJobSelectionTest(unittest.TestCase):
                 # Every k of k/n once, and the task name ci-ok groups the outputs by.
                 self.assertEqual([(leg["task"], leg["shard"]) for leg in shards],
                                  [(f"{engine}-{k}", f"{k}/{len(shards)}") for k in range(1, len(shards) + 1)])
-        self.assertEqual(len(legs), 1 + sum(counts.values()))
+        self.assertEqual(len(legs), 2 + sum(counts.values()))
+        lint_step = next(step for step in job["steps"] if step.get("run", "").strip() == "make lint-backend")
+        unit_step = next(step for step in job["steps"] if step.get("run", "").strip() == "make unit-backend")
+        self.assertEqual(lint_step["if"], "matrix.task == 'lint'")
+        self.assertEqual(unit_step["if"], "matrix.task == 'unit'")
         # tee would hide a failed test without pipefail, which only an explicit `shell: bash` sets.
-        shard = next(step["run"].splitlines() for step in job["steps"] if "make integration-backend" in step.get("run", ""))
-        self.assertEqual(shard, [
+        shard_step = next(step for step in job["steps"] if "make integration-backend" in step.get("run", ""))
+        upload_step = next(step for step in job["steps"] if "upload-artifact" in step.get("uses", ""))
+        self.assertEqual(shard_step["if"], "matrix.shard != ''")
+        self.assertEqual(upload_step["if"], "matrix.shard != ''")
+        self.assertEqual(shard_step["run"].splitlines(), [
             "set -o pipefail",
             'make integration-backend DB=${{ matrix.db }} SHARD=${{ matrix.shard }} 2>&1 | tee "$RUNNER_TEMP/tests.txt"',
         ])
+        # lint keeps clippy rmeta in its own cache; unit writes the shared test rlib cache for all shards.
+        cache_step = next(step for step in job["steps"] if "rust-cache" in step.get("uses", ""))
+        self.assertEqual(
+            cache_step["with"]["shared-key"],
+            "${{ matrix.task == 'lint' && 'backend-rs-lint' || 'backend-rs' }}",
+        )
+        self.assertEqual(
+            cache_step["with"]["save-if"],
+            "${{ github.event_name == 'push' && github.ref_type == 'branch' && (matrix.task == 'lint' || matrix.task == 'unit') }}",
+        )
         # ci-ok expects the outputs of exactly these legs.
         self.assertIn(
             'python3 .github/scripts/backend_shards.py check "$RUNNER_TEMP/backend-rs" '
@@ -1065,16 +1101,72 @@ class CiJobSelectionTest(unittest.TestCase):
 
     def test_frontend_jobs_restore_bun_downloads_before_installing(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
-        for name in ("frontend", "e2e"):
+        bun_jobs = {
+            name for name, job in jobs.items()
+            if any("bun install" in _expand(step.get("run", "")) for step in job.get("steps", []))
+        }
+        self.assertEqual(bun_jobs, {"frontend", "e2e", "desktop-windows", "desktop-macos"})
+        for name in sorted(bun_jobs):
             with self.subTest(job=name):
                 steps = jobs[name]["steps"]
-                cache = next(
+                install = next(
                     index for index, step in enumerate(steps)
-                    if step.get("with", {}).get("path") == "~/.bun/install/cache"
+                    if "bun install" in _expand(step.get("run", ""))
                 )
-                install = next(index for index, step in enumerate(steps) if "bun install" in _expand(step.get("run", "")))
-                self.assertLess(cache, install)
-                self.assertIn("hashFiles('frontend/bun.lock')", steps[cache]["with"]["key"])
+                caches = [
+                    (index, step) for index, step in enumerate(steps)
+                    if step.get("with", {}).get("path") == "~/.bun/install/cache"
+                ]
+                self.assertEqual(len(caches), 2, f"{name} must have branch save and non-branch restore bun cache steps")
+                save_idx, save_step = next(
+                    (i, s) for i, s in caches if s.get("uses", "").startswith("actions/cache@")
+                )
+                restore_idx, restore_step = next(
+                    (i, s) for i, s in caches if s.get("uses", "").startswith("actions/cache/restore@")
+                )
+                self.assertLess(save_idx, install)
+                self.assertLess(restore_idx, install)
+                self.assertEqual(save_step["if"], "github.event_name == 'push' && github.ref_type == 'branch'")
+                self.assertEqual(restore_step["if"], "github.event_name != 'push' || github.ref_type != 'branch'")
+                expected_key = "bun-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}"
+                self.assertEqual(save_step["with"]["key"], expected_key)
+                self.assertEqual(restore_step["with"]["key"], expected_key)
+                self.assertNotIn("restore-keys", save_step["with"])
+                self.assertEqual(restore_step["with"]["restore-keys"], "bun-${{ runner.os }}-")
+
+    def test_desktop_ci_jobs_save_cargo_registry_cache_on_branch_pushes_only(self):
+        jobs = _load(CI_WORKFLOW)["jobs"]
+        expected_path = "~/.cargo/registry/index\n~/.cargo/registry/cache\n"
+        expected_key = "cargo-registry-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}"
+        for name in sorted(DESKTOP_JOBS):
+            with self.subTest(job=name):
+                steps = jobs[name]["steps"]
+                lookup_idx, lookup_step = next(
+                    (i, s) for i, s in enumerate(steps)
+                    if s.get("id") == "cargo-registry-cache"
+                )
+                save_idx, save_step = next(
+                    (i, s) for i, s in enumerate(steps)
+                    if s.get("uses", "").startswith("actions/cache/save@")
+                )
+                build_idx = next(
+                    i for i, s in enumerate(steps)
+                    if "cargo build" in s.get("run", "") or "@tauri-apps/cli@" in s.get("run", "")
+                )
+                self.assertLess(lookup_idx, build_idx)
+                self.assertLess(build_idx, save_idx)
+                self.assertTrue(lookup_step["uses"].startswith("actions/cache/restore@"))
+                self.assertEqual(lookup_step["if"], "github.event_name == 'push' && github.ref_type == 'branch'")
+                self.assertIs(lookup_step["with"]["lookup-only"], True)
+                self.assertEqual(lookup_step["with"]["path"], expected_path)
+                self.assertEqual(lookup_step["with"]["key"], expected_key)
+                self.assertEqual(
+                    save_step["if"],
+                    "github.event_name == 'push' && github.ref_type == 'branch' "
+                    "&& steps.cargo-registry-cache.outputs.cache-hit != 'true'",
+                )
+                self.assertEqual(save_step["with"]["path"], expected_path)
+                self.assertEqual(save_step["with"]["key"], expected_key)
 
 
 def _dockerfile_stages(path):
