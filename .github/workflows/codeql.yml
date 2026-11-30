@@ -3,7 +3,7 @@ name: CodeQL
 on:
   pull_request:
   push:
-    branches: [main, '1.1.0', 'release/**']
+    branches: [main, 'release/**']
   schedule:
     - cron: '23 4 * * 1'
 
@@ -76,6 +76,9 @@ jobs:
               - '**/dist/**'
               - '**/target/**'
               - 'frontend/public/**'
+              # desktop/src-tauri requires Linux WebKitGTK/GTK/AppIndicator dev packages
+              # and desktop/runtime/ for tauri-build, so keep Rust analysis on backend-rs/.
+              - 'desktop/src-tauri/**'
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
