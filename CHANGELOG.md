@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Admin forms keep unsaved edits across background refetches.** The Enable Banking and Security
+  sections on `/admin` no longer reset dirty inputs when `['admin', 'settings']` refetches (on
+  reconnect, 60 s staleness, keypair updates, or sibling saves); they now sync incoming settings
+  only when pristine and reset explicitly after a successful save or CORS reload from environment.
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
