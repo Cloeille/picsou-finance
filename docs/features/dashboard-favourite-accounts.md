@@ -29,18 +29,20 @@ account included.
 ### Frontend
 
 - Account page header: a "Pin to dashboard" outline toggle button (`PinToDashboardButton`,
-  `aria-pressed`, filled star when pinned).
-- Dashboard: `FavouriteAccounts` renders one card per pinned account between the wealth hero and
-  the charts, in the account list order, linked to the account page. Each card shows the balance
-  in the account's currency and, for an account the dashboard marks `hasHoldings`, the PnL over
-  the selected range (`/history/pnl` for that one account, live PnL for `ALL`, a dash when
-  unknown). No pinned account, no section.
+  `aria-pressed`, filled emerald star when pinned, error toast on failure).
+- Dashboard: `FavouriteAccounts` renders one card per pinned visible account between the wealth
+  hero and the charts, in the account list order, linked to the account page. Each card shows the
+  live EUR valuation (`currentBalanceEur`, weighted by `sharePercent` for shared accounts, negative
+  for loans) in the reference currency and, for an account the dashboard marks `hasHoldings`, the
+  PnL over the selected range (`/history/pnl` for that one account, live PnL for `ALL`, a loading
+  skeleton while fetching, a dash when unknown). No pinned account, no section; on fetch failure,
+  an error state with retry is shown.
 
 ## Known limits
 
-- The cards read `GET /api/accounts`, which leaves hidden accounts out: hiding a pinned account
-  removes its card until it is shown again.
+- The cards read `GET /api/accounts`, which leaves hidden and soft-deleted accounts out: hiding or
+  soft-deleting a pinned account removes its card until it is shown or restored again.
 - No reordering of the cards apart from the account list order (`orderAccountsForList`: manual
   positions first, then creation order).
-- The balance shows in the account's own currency, the performance line in the reference
-  currency, like the account page.
+- Both the balance and the performance line display in the reference currency, matching the rest of
+  the dashboard.

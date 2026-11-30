@@ -341,6 +341,112 @@ async fn pinning_an_account_is_a_per_viewer_display_pref_that_keeps_collapse() {
         .send()
         .await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+
+    // Member isolation: Bob cannot pin an unshared account owned by admin (404, no existence leak).
+    let forbidden = bob_client
+        .put(&format!("/api/accounts/{b}/pinned"))
+        .json(&json!({"pinned": true}))
+        .send()
+        .await;
+    assert_eq!(forbidden.status, StatusCode::NOT_FOUND);
+
+    // Co-owner can pin a shared account for themself without affecting the owner.
+    let bob_pinned = bob_client
+        .put(&format!("/api/accounts/{a}/pinned"))
+        .json(&json!({"pinned": true}))
+        .send()
+        .await;
+    assert_eq!(bob_pinned.status, StatusCode::OK, "{}", bob_pinned.text());
+    assert_eq!(bob_pinned.json()["dashboardPinned"], true);
+    let admin_view_a = admin.get(&format!("/api/accounts/{a}")).send().await.json();
+    assert!(
+        admin_view_a.get("dashboardPinned").is_none(),
+        "co-owner's pin must not appear on the owner's view"
+    );
+
+    // Revoking Bob's share removes access to the pinned account and refuses further pin edits.
+    let revoke = admin
+        .put(&format!("/api/accounts/{a}/ownership"))
+        .json(&json!({"shares": [{"memberId": me, "sharePercent": 100}]}))
+        .send()
+        .await;
+    assert_eq!(revoke.status, StatusCode::OK, "{}", revoke.text());
+    let bob_after_revoke = bob_client.get("/api/accounts").send().await.json();
+    assert!(
+        bob_after_revoke
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["id"] != a),
+        "revoked co-owner must no longer see the pinned account"
+    );
+    let bob_pin_after_revoke = bob_client
+        .put(&format!("/api/accounts/{a}/pinned"))
+        .json(&json!({"pinned": false}))
+        .send()
+        .await;
+    assert_eq!(bob_pin_after_revoke.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn hidden_and_deleted_pinned_accounts_leave_the_dashboard_and_keep_their_pin_when_restored() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let a = account(&app, me, "Pinned A", "CHECKING", "100").await;
+    let admin = app.login_admin().await;
+
+    let pinned = admin
+        .put(&format!("/api/accounts/{a}/pinned"))
+        .json(&json!({"pinned": true}))
+        .send()
+        .await;
+    assert_eq!(pinned.status, StatusCode::OK);
+    assert_eq!(pinned.json()["dashboardPinned"], true);
+
+    // Hiding removes the account from the default list (and dashboard), while preserving the pin.
+    let hide = admin
+        .put(&format!("/api/accounts/{a}/visibility"))
+        .json(&json!({"hidden": true}))
+        .send()
+        .await;
+    assert_eq!(hide.status, StatusCode::OK);
+    let visible = admin.get("/api/accounts").send().await.json();
+    assert!(visible.as_array().unwrap().is_empty());
+    let all = admin
+        .get("/api/accounts?includeHidden=true")
+        .send()
+        .await
+        .json();
+    assert_eq!(all.as_array().unwrap()[0]["dashboardPinned"], true);
+
+    // Unhiding brings it back with its pin intact.
+    let unhide = admin
+        .put(&format!("/api/accounts/{a}/visibility"))
+        .json(&json!({"hidden": false}))
+        .send()
+        .await;
+    assert_eq!(unhide.status, StatusCode::OK);
+    let visible = admin.get("/api/accounts").send().await.json();
+    assert_eq!(visible.as_array().unwrap()[0]["dashboardPinned"], true);
+
+    // Soft-deleting removes it from the list and rejects pin writes with 404; restoring keeps the pin.
+    let del = admin.delete(&format!("/api/accounts/{a}")).send().await;
+    assert_eq!(del.status, StatusCode::NO_CONTENT);
+    let after_del = admin.get("/api/accounts").send().await.json();
+    assert!(after_del.as_array().unwrap().is_empty());
+    let pin_deleted = admin
+        .put(&format!("/api/accounts/{a}/pinned"))
+        .json(&json!({"pinned": false}))
+        .send()
+        .await;
+    assert_eq!(pin_deleted.status, StatusCode::NOT_FOUND);
+
+    let restored = admin
+        .post(&format!("/api/accounts/{a}/restore"))
+        .send()
+        .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.text());
+    assert_eq!(restored.json()["dashboardPinned"], true);
 }
 
 #[tokio::test]

@@ -52,6 +52,8 @@ describe('display prefs demo integration', () => {
     const first = (list.data as Account[]).find(a => a.id === 1)
     expect(first?.dashboardPinned).toBe(true)
     expect(first?.listCollapsed).toBe(true)
+    const detail = await adapter({ method: 'GET', url: '/accounts/1', headers: new AxiosHeaders() })
+    expect((detail.data as Account).dashboardPinned).toBe(true)
 
     await put(adapter, '/accounts/1/pinned', { pinned: false })
     await put(adapter, '/accounts/1/display', { collapsed: false })

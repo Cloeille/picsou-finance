@@ -52,7 +52,11 @@ async fn upsert_writes_only_the_given_fields_and_clear_forgets_positions() {
     let prefs = display_prefs::find_by_member(db, alice).await.unwrap();
     assert_eq!(prefs.len(), 1);
     assert_eq!(
-        (prefs[0].list_position, prefs[0].list_collapsed),
-        (None, true)
+        (
+            prefs[0].list_position,
+            prefs[0].list_collapsed,
+            prefs[0].dashboard_pinned
+        ),
+        (None, true, true)
     );
 }
