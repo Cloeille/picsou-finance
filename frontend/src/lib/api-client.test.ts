@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import type { AxiosAdapter } from 'axios'
+import axios, { AxiosError, CanceledError, type AxiosAdapter } from 'axios'
 
 // zustand's `persist` (profile-store) needs a working localStorage; jsdom here
 // doesn't provide one, so install a tiny in-memory shim before importing stores.
@@ -18,7 +18,9 @@ vi.stubGlobal('localStorage', memoryStorage())
 vi.stubGlobal('sessionStorage', memoryStorage())
 
 const { api, isSetupRequiredResponse } = await import('./api-client')
+const { useAppStore } = await import('@/stores/app-store')
 const { useAuthStore } = await import('@/stores/auth-store')
+const { useConnectivityStore } = await import('@/stores/connectivity-store')
 const { useProfileStore } = await import('@/stores/profile-store')
 const { consumeSsoRevalidate } = await import('./sso-revalidate')
 
@@ -235,5 +237,60 @@ describe('api-client SSO revalidation flag', () => {
     await expect(api.request({ method, url })).rejects.toMatchObject({ response: { data: { code: 'REAUTH_FAILED' } } })
 
     expect(calls).toEqual([`${method} ${url}`])
+  })
+})
+
+describe('api-client offline detection', () => {
+  beforeEach(() => {
+    useAppStore.setState({ demoMode: false })
+    useConnectivityStore.setState({ isConnected: true, isChecking: false })
+  })
+
+  afterEach(() => {
+    useConnectivityStore.setState({ isConnected: true, isChecking: false })
+  })
+
+  it('does not mark the app offline when an in-flight request is canceled via AbortSignal', async () => {
+    const controller = new AbortController()
+    let onStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      onStarted = resolve
+    })
+    api.defaults.adapter = (config) =>
+      new Promise((_, reject) => {
+        onStarted()
+        config.signal?.addEventListener?.('abort', () => {
+          reject(new CanceledError('canceled', config))
+        })
+      })
+
+    const request = api.post(
+      '/categorization-rules/preview',
+      { matchType: 'KEYWORDS_ALL', pattern: 'netflix' },
+      { signal: controller.signal },
+    )
+    await started
+    controller.abort()
+
+    let caught: unknown
+    try {
+      await request
+    } catch (err) {
+      caught = err
+    }
+
+    expect(axios.isCancel(caught)).toBe(true)
+    expect(useConnectivityStore.getState().isConnected).toBe(true)
+  })
+
+  it('marks the app offline on a network error with no response', async () => {
+    api.defaults.adapter = async (config) =>
+      Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
+
+    await expect(
+      api.post('/categorization-rules/preview', { matchType: 'KEYWORDS_ALL', pattern: 'netflix' }),
+    ).rejects.toMatchObject({ code: 'ERR_NETWORK' })
+
+    expect(useConnectivityStore.getState().isConnected).toBe(false)
   })
 })

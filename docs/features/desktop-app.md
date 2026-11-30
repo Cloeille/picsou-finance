@@ -275,8 +275,13 @@ every 6 h, and offers "Install Picsou x.y.z" in the tray **and** inside the main
   shows its reason in the main window and re-enables retrying.
 
 - The version comes from the tag (`1.3.0` or `v1.3.0`): `desktop_release.py stamp` writes it to
-  `Cargo.toml`, which the bundle, the updater and the backups (#588) all read.
-  `tauri.conf.json` carries no version on purpose.
+  `desktop/src-tauri/Cargo.toml` (+ `Cargo.lock`) and `backend-rs/Cargo.toml` (+ `Cargo.lock`),
+  which the bundle, the updater, the backups (#588), and backend HTTP `User-Agent` / archive
+  fallbacks all read, and `desktop-release.yml` passes `VITE_APP_VERSION` to the SPA build so the
+  bundled frontend reports the same release version. `tauri.conf.json` carries no version on
+  purpose. CI (`test_desktop_release.py`) and `make release` (`desktop_release.py check-versions`)
+  keep `frontend/package.json` and both Rust crates aligned on `main`, so local `make desktop`
+  builds do not fall behind installed releases and trigger the downgrade guard.
 - Before uploading, the `publish` job copies each installer to a version-less name
   (`Picsou-macOS-arm64.dmg`, `Picsou-Windows-x64.exe`, `Picsou-Linux-x64.AppImage`, with no `.sig`
   file) while leaving the versioned files and `latest.json` untouched. The direct download links in

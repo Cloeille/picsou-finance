@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::db::{AsDbHandle, DbHandle, DbTx};
 use chrono::{DateTime, Days, NaiveDate, Utc};
+use http::StatusCode;
 use rust_decimal::Decimal;
 
 use super::decimal::{HALF_UP, divide};
@@ -17,7 +18,7 @@ use super::prices::PriceRead;
 use super::snapshots::{self, NewSnapshot};
 use super::transactions;
 use crate::AppState;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 /// Rebuilds the holes of one account's history inside the caller's transaction: a failed
 /// reconstruction rolls back with the import. `balance_as_of_eur` is the balance recorded at
@@ -195,20 +196,28 @@ async fn cash(
     let native = !account_currency.is_empty() && !account_currency.eq_ignore_ascii_case("EUR");
     // On a foreign-currency account, one rate converts the anchor and every derived day alike.
     let rate = if native {
-        Some(to_eur_or_fail(prices, Decimal::ONE, account_currency).await?)
+        match prices.fx_rate_eur(&account_currency.to_uppercase()).await {
+            Some(r) if r <= Decimal::ZERO => {
+                tracing::warn!(
+                    "History reconstruction skipped account {}: the EUR rate of {} is not positive",
+                    account.id,
+                    account.currency
+                );
+                return Ok(Vec::new());
+            }
+            Some(r) => Some(r),
+            None => {
+                return Err(AppError::status(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!(
+                        "No EUR rate for {account_currency} -- cannot rebuild the balance history, try again once the rate is available"
+                    ),
+                ));
+            }
+        }
     } else {
         None
     };
-    if let Some(r) = rate
-        && r <= Decimal::ZERO
-    {
-        tracing::warn!(
-            "History reconstruction skipped account {}: the EUR rate of {} is not positive",
-            account.id,
-            account.currency
-        );
-        return Ok(Vec::new());
-    }
     let mut daily_movement: BTreeMap<NaiveDate, DayFlow> = BTreeMap::new();
     for tx in ledger.iter().filter(|tx| tx.date <= as_of) {
         let amount = match rate {
