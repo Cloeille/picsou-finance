@@ -467,10 +467,10 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
             </div>
 
             {savedNotice && (
-              <p className="text-sm text-emerald-600 dark:text-emerald-400">{t('admin.ai.saved')}</p>
+              <p className="text-sm text-emerald-700 dark:text-emerald-400">{t('admin.ai.saved')}</p>
             )}
             {testAi.data?.ok === true && (
-              <p className="text-sm text-emerald-600 dark:text-emerald-400">{testAi.data.message}</p>
+              <p className="text-sm text-emerald-700 dark:text-emerald-400">{testAi.data.message}</p>
             )}
             {(testAi.isError || testAi.data?.ok === false) && (
               <p role="alert" className="text-sm text-destructive">
@@ -648,7 +648,7 @@ export function AiCategorizationSection({ settings }: { settings: AdminAiSetting
 
             {/* Test result */}
             {testAi.data?.ok === true && (
-              <p className="text-sm text-emerald-600 dark:text-emerald-400">{testAi.data.message}</p>
+              <p className="text-sm text-emerald-700 dark:text-emerald-400">{testAi.data.message}</p>
             )}
             {(testAi.isError || testAi.data?.ok === false) && (
               <p role="alert" className="text-sm text-destructive">

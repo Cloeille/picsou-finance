@@ -352,14 +352,13 @@ export function freshnessLevel(
 }
 
 /**
- * Text colour per level. Both themes are spelled out: the 600 shades are unreadable on a dark
- * background and the 400s wash out on a light one.
+ * Text colour per level. Uses AA-compliant semantic/emerald tones with no yellow or orange chrome.
  */
 export const FRESHNESS_TEXT_CLASS: Record<FreshnessLevel, string> = {
-  fresh: 'text-emerald-600 dark:text-emerald-400',
-  recent: 'text-yellow-600 dark:text-yellow-400',
-  stale: 'text-orange-600 dark:text-orange-400',
-  old: 'text-red-600 dark:text-red-400',
+  fresh: 'text-emerald-700 dark:text-emerald-400',
+  recent: 'text-muted-foreground',
+  stale: 'text-foreground',
+  old: 'text-destructive',
   unknown: 'text-muted-foreground',
 }
 

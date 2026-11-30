@@ -104,7 +104,7 @@ export function GoalDetailModal({
                   </p>
                   <CurrencyDisplay
                     value={goal.targetAmount ?? goal.monthlyAmount ?? 0}
-                    className="text-xl font-medium tabular-nums text-muted-foreground"
+                    className="text-xl font-medium tabular-nums text-foreground"
                   />
                 </div>
               </div>
@@ -176,7 +176,7 @@ export function GoalDetailModal({
                           style={{ background: a.color }}
                         />
                         <span className="text-sm">{a.name}</span>
-                        <span className="text-xs text-muted-foreground font-medium tabular-nums">
+                        <span className="text-xs text-foreground font-medium tabular-nums">
                           <CurrencyDisplay value={a.currentBalanceEur} />
                         </span>
                       </div>

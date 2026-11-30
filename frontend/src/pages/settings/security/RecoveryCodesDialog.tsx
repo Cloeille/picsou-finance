@@ -103,7 +103,7 @@ export function RecoveryCodesDialog({
                 {t('settings.mfaCancel')}
               </Button>
               <Button type="submit" disabled={regenerate.isPending || code.length !== 6}>
-                {regenerate.isPending && <CircleNotch size={14} className=".5 animate-spin" />}
+                {regenerate.isPending && <CircleNotch size={14} className="animate-spin" />}
                 {t('settings.mfaRegenerate')}
               </Button>
             </DialogFooter>

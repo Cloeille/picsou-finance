@@ -111,7 +111,7 @@ function ExportPicker({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                 <AccountTypeBadge type={account.type} />
                 <CurrencyDisplay
                   value={account.currentBalanceEur}
-                  className="text-sm tabular-nums text-muted-foreground"
+                  className="text-sm tabular-nums text-foreground"
                 />
               </label>
             </li>
