@@ -88,8 +88,8 @@ legs cannot disagree on the split, and the shards stay balanced as tests are add
 
 - A backend pull request runs seven backend legs instead of one, against the free plan's limit of
   about 20 concurrent jobs.
-- About 30 runner minutes per backend run for the backend legs, against 23: each leg compiles
-  the crate.
+- More runner minutes per backend run (an estimated 35 for the seven legs, against 23): each
+  leg compiles the crate.
 - After the runners' Rust toolchain changes, or on a pull request that changes `Cargo.lock`,
   the legs compile what the cache lacks until the next push to the base branch saves it.
 - A failed test in CI prints its file and line, but a backtrace has no line numbers.
