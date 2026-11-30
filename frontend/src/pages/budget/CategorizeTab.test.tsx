@@ -3,12 +3,15 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { CategorizeTab } from './CategorizeTab'
+import { chooseSelectOption } from '@/test/radix-select'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import type { AiJobStatus } from '@/types/api'
 
 const mocks = vi.hoisted(() => ({
   startAiMutate: vi.fn(),
+  categorizeMutate: vi.fn(),
+  usePreviewRule: vi.fn(),
   invalidateQueries: vi.fn(),
 }))
 
@@ -46,7 +49,8 @@ vi.mock('@/features/budget/hooks', () => ({
   useRecategorize: () => ({ mutate: vi.fn(), isPending: false }),
   useCategorizeAiStatus: () => ({ data: state.aiData }),
   useStartCategorizeAi: () => ({ mutate: mocks.startAiMutate, isPending: false }),
-  useCategorize: () => ({ mutate: vi.fn(), isPending: false }),
+  useCategorize: () => ({ mutate: mocks.categorizeMutate, isPending: false }),
+  usePreviewRule: (...args: unknown[]) => mocks.usePreviewRule(...args),
   useMerchantLogoUrl: () => () => null,
 }))
 
@@ -303,5 +307,68 @@ describe('CategorizeTab — Manage rules shortcut', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'budget.categorize.manageRules' }))
 
     expect(await screen.findByTestId('location')).toHaveTextContent('/budget/settings#rules')
+  })
+})
+
+describe('CategorizeTab — RuleWordPicker integration', () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' },
+      isAuthenticated: true,
+    })
+    useAppStore.setState({ desktopMode: false, advancedMode: false })
+    state.settings = { aiCategorizationEnabled: false }
+    state.adminSettings = { ai: { provider: 'none' } }
+    state.txs = [tx({ id: 9002, merchantLabel: 'SNCF Voyageurs' })]
+    state.categories = [TRANSPORT]
+    state.aiData = null
+    mocks.categorizeMutate.mockReset()
+    mocks.usePreviewRule.mockReset()
+  })
+
+  it('mounts RuleWordPicker only when open and submits only the matching preview ids on assign', async () => {
+    mocks.usePreviewRule.mockImplementation((matchType: string, pattern: string) => {
+      if (!pattern) return { data: undefined, isPending: true, isFetching: false, isError: false }
+      const transactions =
+        matchType === 'KEYWORDS_ANY' && pattern === 'sncf voyageurs'
+          ? [
+              { id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: null },
+              { id: 9010, label: 'Voyageurs du Monde', date: '2026-06-18', amount: -120, currentCategoryName: null },
+            ]
+          : [{ id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: null }]
+      return {
+        data: { matchCount: transactions.length, transactions },
+        isPending: false,
+        isFetching: false,
+        isError: false,
+      }
+    })
+
+    renderTab()
+    expect(mocks.usePreviewRule).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.createRule' }))
+    expect(mocks.usePreviewRule).toHaveBeenCalledWith('KEYWORDS_ALL', 'sncf voyageurs')
+
+    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.matchAny' }))
+    expect(await screen.findByText('Voyageurs du Monde')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.createRule' }))
+
+    chooseSelectOption(screen.getByRole('combobox', { name: 'budget.categorize.selectCategory' }), 'Transport')
+    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.assign' }))
+
+    expect(mocks.categorizeMutate).toHaveBeenCalledWith(
+      {
+        id: 9002,
+        data: {
+          categoryId: 4,
+          createRule: true,
+          rulePattern: 'sncf voyageurs',
+          ruleMatchType: 'KEYWORDS_ANY',
+          applyToTransactionIds: [9002, 9010],
+        },
+      },
+      expect.any(Object),
+    )
   })
 })

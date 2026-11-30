@@ -1451,6 +1451,63 @@ async fn admin_recovery_deactivates_every_admin_with_a_one_hour_link() {
 }
 
 #[tokio::test]
+async fn admin_recovery_never_exposes_unactivated_peer_admins_to_impersonation() {
+    let app = TestApp::builder()
+        .env("ADMIN_RECOVERY_ENABLED", "true")
+        .with_admin()
+        .spawn()
+        .await;
+
+    // Peer admin with a password and peer password-less SSO admin.
+    let (peer_pw_id, peer_pw_member) = app.create_member("peer-admin", "peer-password-1").await;
+    picsou::db::query("UPDATE app_user SET role = 'ADMIN' WHERE id = $1")
+        .bind(peer_pw_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let (peer_sso_id, peer_sso_member) = app.create_member("sso-admin", "unused-password").await;
+    picsou::db::query("UPDATE app_user SET role = 'ADMIN', password_hash = '' WHERE id = $1")
+        .bind(peer_sso_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    picsou::admin::recovery::run(&app.state).await.unwrap();
+
+    // First admin recovers and logs in while both peer admins are still unactivated.
+    let admin_row = picsou::auth::users::find_by_username(&app.state.db, "admin")
+        .await
+        .unwrap()
+        .unwrap();
+    let recovery_token = admin_row.activation_token.unwrap();
+    let activated = app
+        .client()
+        .post(&format!("/api/auth/activate/{recovery_token}"))
+        .json(&json!({"password": "recovered-password-1", "acknowledgedWarning": true}))
+        .send()
+        .await;
+    assert_eq!(activated.status, StatusCode::OK);
+    let admin_a = app.login("admin", "recovered-password-1").await;
+
+    for peer_member in [peer_pw_member, peer_sso_member] {
+        let resp = admin_a
+            .get(&format!("/api/accounts?memberId={peer_member}"))
+            .send()
+            .await;
+        assert_eq!(
+            resp.status,
+            StatusCode::FORBIDDEN,
+            "peer admin member {peer_member} must not be impersonable during recovery: {}",
+            resp.text()
+        );
+        assert_eq!(
+            resp.json()["detail"],
+            "Cannot access an independent member's data"
+        );
+    }
+}
+
+#[tokio::test]
 async fn reads_validates_and_updates_the_daily_sync_schedule() {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;
@@ -1570,4 +1627,30 @@ async fn ai_test_does_not_follow_redirects_or_leak_api_key() {
         leaked.is_empty(),
         "AI test must never forward requests or API keys to a redirect target"
     );
+}
+
+#[tokio::test]
+async fn admin_settings_uses_authenticated_member_for_effective_integrations() {
+    let app = TestApp::with_admin().await;
+    let managed = app.create_managed_member("Kid").await;
+    let admin_member: i64 =
+        picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, is_active) VALUES ('FORTUNEO', $1, '{}', true)",
+    )
+    .bind(admin_member)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let admin = app.login_admin().await;
+    let settings = admin
+        .get(&format!("/api/admin/settings?memberId={managed}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(settings["integrations"]["fortuneo"], true);
 }

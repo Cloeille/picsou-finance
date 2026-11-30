@@ -9,7 +9,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::writer_free::{Slow, stays_writable_while};
 
-use super::support::{PASSWORD, account, admin_member, exec, ids, num};
+use super::support::{PASSWORD, account, admin_member, exec, ids, num, share};
 
 #[tokio::test]
 async fn create_stores_a_manual_cards_amount_owed_as_a_negative_debt_with_its_first_snapshot() {
@@ -550,6 +550,177 @@ async fn ownership_split_rules_and_the_co_owner_view() {
     let cleared = put(flat, json!([])).send().await.json();
     assert_eq!(cleared["shares"][0]["isOwner"], true);
     assert_eq!(num(&cleared["shares"][0]["sharePercent"]), "100");
+}
+
+#[tokio::test]
+async fn non_admin_owner_cannot_add_new_member_to_ownership_split() {
+    let app = TestApp::with_admin().await;
+    let (_, alice) = app.create_member("alice", PASSWORD).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let (_, charlie) = app.create_member("charlie", PASSWORD).await;
+    let flat = account(&app, alice, "Alice Flat", "REAL_ESTATE", "250000").await;
+    let loan = account(&app, alice, "Alice Loan", "LOAN", "-180000").await;
+    let alice_client = app.login("alice", PASSWORD).await;
+    let bob_client = app.login("bob", PASSWORD).await;
+
+    let put = |id: i64, shares: serde_json::Value| {
+        alice_client
+            .put(&format!("/api/accounts/{id}/ownership"))
+            .json(&json!({"shares": shares}))
+    };
+
+    // Adding an existing member not in the split returns 403 and reveals no member details.
+    let add_bob = put(
+        flat,
+        json!([{"memberId": alice, "sharePercent": 50}, {"memberId": bob, "sharePercent": 50}]),
+    )
+    .send()
+    .await;
+    assert_eq!(add_bob.status, StatusCode::FORBIDDEN);
+    assert!(!add_bob.text().contains("bob"));
+    assert_eq!(
+        bob_client
+            .get(&format!("/api/accounts/{flat}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Probing a non-existent member id returns the exact same 403 (no existence oracle).
+    let probe_missing = put(
+        flat,
+        json!([{"memberId": alice, "sharePercent": 50}, {"memberId": 999_999, "sharePercent": 50}]),
+    )
+    .send()
+    .await;
+    assert_eq!(probe_missing.status, StatusCode::FORBIDDEN);
+    assert_eq!(probe_missing.json()["detail"], add_bob.json()["detail"]);
+
+    // Even an invalid split omitting the owner rejects a new member with 403 first.
+    let no_owner_new_member = put(flat, json!([{"memberId": bob, "sharePercent": 50}]))
+        .send()
+        .await;
+    assert_eq!(no_owner_new_member.status, StatusCode::FORBIDDEN);
+
+    // Same rule applies to loans (cannot unilaterally attach debt to another member).
+    let add_bob_loan = put(
+        loan,
+        json!([{"memberId": alice, "sharePercent": 50}, {"memberId": bob, "sharePercent": 50}]),
+    )
+    .send()
+    .await;
+    assert_eq!(add_bob_loan.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        bob_client
+            .get(&format!("/api/accounts/{loan}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Non-admin owner may still adjust their own share (e.g. indivision with a non-member).
+    let owner_partial = put(flat, json!([{"memberId": alice, "sharePercent": 60}]))
+        .send()
+        .await;
+    assert_eq!(owner_partial.status, StatusCode::OK);
+    let partial_body = owner_partial.json();
+    assert_eq!(num(&partial_body["totalAssigned"]), "60");
+    assert_eq!(num(&partial_body["unassigned"]), "40");
+
+    // Once an existing split contains (alice, bob), alice may re-weight them.
+    exec(
+        &app,
+        &format!("DELETE FROM account_ownership WHERE account_id = {flat}"),
+    )
+    .await;
+    share(&app, flat, alice, "60").await;
+    share(&app, flat, bob, "40").await;
+
+    let reweighted = put(
+        flat,
+        json!([{"memberId": alice, "sharePercent": 70}, {"memberId": bob, "sharePercent": 30}]),
+    )
+    .send()
+    .await;
+    assert_eq!(reweighted.status, StatusCode::OK);
+    assert_eq!(num(&reweighted.json()["totalAssigned"]), "100");
+
+    // Adding a third member to an existing split is still 403 and leaves the 70/30 split intact.
+    let add_charlie = put(
+        flat,
+        json!([
+            {"memberId": alice, "sharePercent": 50},
+            {"memberId": bob, "sharePercent": 30},
+            {"memberId": charlie, "sharePercent": 20}
+        ]),
+    )
+    .send()
+    .await;
+    assert_eq!(add_charlie.status, StatusCode::FORBIDDEN);
+    let unchanged = alice_client
+        .get(&format!("/api/accounts/{flat}/ownership"))
+        .send()
+        .await
+        .json();
+    assert_eq!(unchanged["shares"].as_array().unwrap().len(), 2);
+    assert_eq!(num(&unchanged["shares"][0]["sharePercent"]), "70.000");
+    assert_eq!(num(&unchanged["shares"][1]["sharePercent"]), "30.000");
+
+    // Removing bob is allowed, and once removed bob cannot be added back by a non-admin.
+    let drop_bob = put(flat, json!([{"memberId": alice, "sharePercent": 100}]))
+        .send()
+        .await;
+    assert_eq!(drop_bob.status, StatusCode::OK);
+    let readd_bob = put(
+        flat,
+        json!([{"memberId": alice, "sharePercent": 50}, {"memberId": bob, "sharePercent": 50}]),
+    )
+    .send()
+    .await;
+    assert_eq!(readd_bob.status, StatusCode::FORBIDDEN);
+
+    // Clearing the split with an empty list is still allowed for a non-admin owner.
+    let clear = put(flat, json!([])).send().await;
+    assert_eq!(clear.status, StatusCode::OK);
+    assert_eq!(num(&clear.json()["shares"][0]["sharePercent"]), "100");
+}
+
+#[tokio::test]
+async fn admin_can_add_new_members_on_own_and_managed_accounts() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let managed = app.create_managed_member("Managed Child").await;
+    let admin_flat = account(&app, me, "Admin Flat", "REAL_ESTATE", "300000").await;
+    let managed_flat = account(&app, managed, "Managed Flat", "REAL_ESTATE", "150000").await;
+    let admin = app.login_admin().await;
+
+    // Admin adding a non-existent member keeps returning 404.
+    let missing = admin
+        .put(&format!("/api/accounts/{admin_flat}/ownership"))
+        .json(&json!({"shares": [
+            {"memberId": me, "sharePercent": 50},
+            {"memberId": 999_999, "sharePercent": 50}
+        ]}))
+        .send()
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // Admin acting on a managed member's account via ?memberId= can add a new co-owner.
+    let managed_split = admin
+        .put(&format!(
+            "/api/accounts/{managed_flat}/ownership?memberId={managed}"
+        ))
+        .json(&json!({"shares": [
+            {"memberId": managed, "sharePercent": 50},
+            {"memberId": bob, "sharePercent": 50}
+        ]}))
+        .send()
+        .await;
+    assert_eq!(managed_split.status, StatusCode::OK);
+    assert_eq!(managed_split.json()["shares"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]

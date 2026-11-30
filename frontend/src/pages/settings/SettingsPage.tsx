@@ -451,7 +451,7 @@ export function SettingsPage() {
                     onClick={() => photoInputRef.current?.click()}
                     aria-label={profilePhoto ? t('settings.profilePhotoChange') : t('settings.profilePhotoUpload')}
                     title={profilePhoto ? t('settings.profilePhotoChange') : t('settings.profilePhotoUpload')}
-                    className="group relative cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="group relative cursor-pointer rounded-lg"
                   >
                     <Avatar className="size-10 rounded-lg after:rounded-lg">
                       {profilePhoto && (

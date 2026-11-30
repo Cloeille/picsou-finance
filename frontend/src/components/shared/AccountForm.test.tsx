@@ -205,4 +205,53 @@ describe('AccountForm bank field', () => {
       vi.stubGlobal('Image', originalImage)
     }
   })
+
+  it('preserves unsaved edits when defaultValues refreshes while open, and reloads fresh values on reopen', () => {
+    institutionSearch.current = { data: undefined }
+    const onSubmit = vi.fn()
+    const { rerender } = render(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        defaultValues={{ name: 'PEA', currentBalance: 1000 }}
+      />,
+    )
+
+    const nameInput = screen.getByLabelText('accounts.accountName') as HTMLInputElement
+    expect(nameInput.value).toBe('PEA')
+
+    fireEvent.change(nameInput, { target: { value: 'PEA Renamed' } })
+    expect(nameInput.value).toBe('PEA Renamed')
+
+    // Simulate a background refetch producing a new defaultValues object while the modal is open.
+    rerender(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        defaultValues={{ name: 'PEA', currentBalance: 1050 }}
+      />,
+    )
+    expect((screen.getByLabelText('accounts.accountName') as HTMLInputElement).value).toBe('PEA Renamed')
+
+    // Closing and reopening should mount fresh with the latest server values.
+    rerender(
+      <AccountForm
+        open={false}
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        defaultValues={{ name: 'PEA Updated', currentBalance: 1050 }}
+      />,
+    )
+    rerender(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        defaultValues={{ name: 'PEA Updated', currentBalance: 1050 }}
+      />,
+    )
+    expect((screen.getByLabelText('accounts.accountName') as HTMLInputElement).value).toBe('PEA Updated')
+  })
 })

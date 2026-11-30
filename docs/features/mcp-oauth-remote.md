@@ -1,6 +1,6 @@
 # Feature: Remote-MCP OAuth for third-party clients (claude.ai)
 
-> Last updated: 2026-10-31
+> Last updated: 2026-11-30
 
 ## Context
 
@@ -74,7 +74,10 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
 - **Dynamic Client Registration** (`POST /oauth2/register`, RFC 7591) is open (unauthenticated per
   spec — harmless because issuing a token still requires login + consent). It creates public
   (`none` auth) PKCE clients with `requireAuthorizationConsent(true)` and the `picsou-mcp` client
-  flag; scopes validated ⊆ `Scopes.ALL`; `redirect_uris` stored and exact-matched.
+  flag; scopes validated ⊆ `Scopes.ALL`; `redirect_uris` must be `https://` or loopback
+  `http://127.0.0.1` / `http://localhost` with no fragment, commas, whitespace, or control
+  characters (so comma-delimited storage round-trips identically), capped at 10 entries, 512 bytes
+  per entry, and 1000 UTF-16 code units combined, then stored and exact-matched.
 - **Persistence:** the AS uses the JDBC repositories (`oauth2_registered_client`,
   `oauth2_authorization`, `oauth2_authorization_consent`, Flyway `V54`), so registered clients and
   authorizations survive redeploys. `picsou-ios` is seeded at startup if absent.
