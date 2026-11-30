@@ -29,6 +29,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to `EUR`, and manual ledger balance recalculation converts foreign-currency transactions into the
   account's currency (returning HTTP 422 if a required FX rate is unavailable) so balances and
   reconstructed snapshots stay aligned.
+- **Admin identity and impersonation checks.** Deleting a member, managing personal MCP access
+  keys (list, revoke, and creation rate-limiting), geocoding rate-limiting, and admin settings
+  integration checks now use the authenticated user's own member ID rather than any `?memberId=`
+  override; `?memberId=` impersonation now refuses all `ADMIN` users (including unactivated peer
+  admins during `ADMIN_RECOVERY_ENABLED=true`), non-managed users, and users with a password set;
+  and `Auth::is_admin()` now requires a session authentication method.
+- **Categorization rule picker preview synchronization.** The rule word picker now fetches its
+  matching-transaction preview through a keyed TanStack Query with request cancellation, clears
+  stale preview rows on token or match-mode edits, and disables rule confirmation while edits are
+  debouncing or a preview is loading so stale transaction IDs cannot be submitted.
 - **Chart contrast, dark-mode scrollbars, and reduced motion.** Light-mode chart series
   (`--chart-1..5`), destructive button/banner tints, and muted chart/liability labels now meet
   WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme

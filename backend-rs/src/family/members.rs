@@ -232,7 +232,7 @@ async fn delete(
     if !member_exists(&mut tx, id).await? {
         return Err(member_not_found());
     }
-    if id == auth.member_id {
+    if id == auth.user.member_id {
         return Err(AppError::status(
             StatusCode::FORBIDDEN,
             "Cannot delete your own account",
