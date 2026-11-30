@@ -129,6 +129,8 @@ describe('ProjectionSection', () => {
 
     fireEvent.click(optimistic)
     expect(optimistic).toHaveAttribute('aria-pressed', 'false')
+    expect(optimistic.className).toContain('line-through')
+    expect(optimistic.className).not.toMatch(/text-muted-foreground\/\d+/)
     // Toggling one leaves the others alone -- the legend is a set of independent switches.
     expect(
       screen.getByRole('button', { name: 'analysis.projection.scenarios.REFERENCE:6.4%' }),
