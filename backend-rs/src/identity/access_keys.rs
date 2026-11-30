@@ -126,10 +126,10 @@ pub async fn create(
     body.value.validate(state.clock.now(), &mut errors);
     errors.into_result()?;
     let request = body.value;
-    if !state
-        .limits
-        .try_consume(&policies::ACCESS_KEY_CREATE, &auth.user.member_id.to_string())
-    {
+    if !state.limits.try_consume(
+        &policies::ACCESS_KEY_CREATE,
+        &auth.user.member_id.to_string(),
+    ) {
         return Ok(Problem::with_detail(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many access-key creations. Try again later.",
