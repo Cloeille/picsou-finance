@@ -34,13 +34,14 @@ export function HelloGreeting({
   const [prefersReducedMotion] = useState(
     () =>
       typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
   )
 
   const [index, setIndex] = useState(0)
   const [phase, setPhase] = useState<'in' | 'out'>('in')
-  const [finished, setFinished] = useState(prefersReducedMotion)
-  const finishedRef = useRef(finished)
+  const [finished, setFinished] = useState(false)
+  const finishedRef = useRef(false)
 
   const skip = () => {
     if (finishedRef.current) return
@@ -106,7 +107,7 @@ export function HelloGreeting({
         key={`${index}-${phase}`}
         className={cn(
           'font-homemade text-5xl sm:text-7xl tracking-tight text-foreground',
-          phase === 'in' ? 'animate-hello-in' : 'animate-hello-out'
+          !prefersReducedMotion && (phase === 'in' ? 'animate-hello-in' : 'animate-hello-out')
         )}
       >
         {current}
