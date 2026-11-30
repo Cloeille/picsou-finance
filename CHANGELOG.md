@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **MCP OAuth: `localhost` redirect URIs now work at `/oauth2/authorize`.** Dynamic client
+  registration accepted `http://localhost:<port>/callback`, but authorization then answered
+  `400 Bad Request`, so MCP clients that use `localhost` (such as Claude Code) could not connect.
+  A `localhost` redirect is now matched like a loopback IP one: any port, same scheme, host, path
+  and query.
 - **Docker Compose hardening, database isolation, and container health checks.** Isolated
   PostgreSQL onto an internal `db-net` bridge shared only with `app`, added a `pg_isready`
   health check on `db` with `condition: service_healthy`, added `init: true` to `revolut-auth`

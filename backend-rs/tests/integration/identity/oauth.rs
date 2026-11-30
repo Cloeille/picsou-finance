@@ -615,7 +615,7 @@ async fn dynamic_registration_caps_redirect_uri_count_and_length() {
 }
 
 #[tokio::test]
-async fn a_loopback_redirect_may_change_port_but_not_localhost() {
+async fn a_loopback_redirect_may_change_port_including_localhost() {
     let app = TestApp::with_admin().await;
     let response = app
         .client()
@@ -635,14 +635,19 @@ async fn a_loopback_redirect_may_change_port_but_not_localhost() {
     .await;
     assert_eq!(other_port.status, StatusCode::FOUND);
     assert!(location(&other_port).contains("/consent?"));
-    let localhost = authorize(
+    for redirect in ["http://localhost:8080/cb", "http://localhost:52486/cb"] {
+        let localhost = authorize(&admin, &client_id, redirect, "accounts:read").await;
+        assert_eq!(localhost.status, StatusCode::FOUND, "{redirect}");
+        assert!(location(&localhost).contains("/consent?"), "{redirect}");
+    }
+    let other_path = authorize(
         &admin,
         &client_id,
-        "http://localhost:8080/cb",
+        "http://localhost:8080/other",
         "accounts:read",
     )
     .await;
-    assert_eq!(localhost.status, StatusCode::BAD_REQUEST);
+    assert_eq!(other_path.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
