@@ -1,7 +1,8 @@
-"""The desktop release (#591): version stamp, updater config and latest.json.
+"""The desktop release (#591): version stamp, alignment check, updater config and latest.json.
 
-    stamp TAG                      sets the shell's version to the tag's, prints it
-    config PUBKEY REPO             the `tauri build --config` overlay of a release build
+    stamp TAG                                 sets the desktop and backend crate versions to the tag's, prints it
+    check-versions [EXPECTED]                 verifies frontend/package.json and Rust manifests/lockfiles match
+    config PUBKEY REPO                        the `tauri build --config` overlay of a release build
     manifest TAG REPO PLATFORM=INSTALLER...   latest.json (each INSTALLER.sig beside it)
 """
 
@@ -14,9 +15,12 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "desktop/src-tauri"
+BACKEND = ROOT / "backend-rs"
 # The updater's `<os>-<arch>` keys: the release must serve every installer it builds.
 PLATFORMS = ("darwin-aarch64", "linux-x86_64", "windows-x86_64")
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$")
+PACKAGE_SECTION = re.compile(r"(?ms)(^\[package\]\s*\n.*?)(?=^\[|\Z)")
+PACKAGE_VERSION = re.compile(r'(?m)^version = "([^"]+)"$')
 
 
 def version(tag):
@@ -27,21 +31,106 @@ def version(tag):
     return value
 
 
-def stamp(tag, shell=SHELL):
-    """Writes the version into Cargo.toml and Cargo.lock: the app, its backups (#588) and the
-    updater all read it from there."""
+def _package_section_bounds(text, path):
+    match = PACKAGE_SECTION.search(text)
+    if not match:
+        raise SystemExit(f"[package] section was not found in {path}")
+    return match.span(1)
+
+
+def _cargo_package_version(path):
+    text = path.read_text(encoding="utf-8")
+    start, end = _package_section_bounds(text, path)
+    matches = PACKAGE_VERSION.findall(text[start:end])
+    if len(matches) != 1:
+        raise SystemExit(f"expected one [package] version in {path}, found {len(matches)}")
+    return matches[0]
+
+
+def _replace_cargo_package_version(path, value):
+    text = path.read_text(encoding="utf-8")
+    start, end = _package_section_bounds(text, path)
+    updated, count = PACKAGE_VERSION.subn(f'version = "{value}"', text[start:end])
+    if count != 1:
+        raise SystemExit(f"expected one [package] version in {path}, found {count}")
+    return text[:start] + updated + text[end:]
+
+
+def _cargo_lock_pattern(package):
+    return re.compile(rf'(?m)^(name = "{re.escape(package)}"\nversion = )"([^"]+)"$')
+
+
+def _cargo_lock_version(path, package):
+    matches = _cargo_lock_pattern(package).findall(path.read_text(encoding="utf-8"))
+    if len(matches) != 1:
+        raise SystemExit(f"expected one {package!r} entry in {path}, found {len(matches)}")
+    return matches[0][1]
+
+
+def _replace_cargo_lock_version(text, path, package, value):
+    updated, count = _cargo_lock_pattern(package).subn(rf'\g<1>"{value}"', text)
+    if count != 1:
+        raise SystemExit(f"expected one {package!r} entry in {path}, found {count}")
+    return updated
+
+
+def stamp(tag, shell=SHELL, backend=None):
+    """Writes the version into Cargo.toml and Cargo.lock for the desktop shell (and backend-rs
+    when given): the app, its backups (#588), updater, and HTTP User-Agent all read it from there."""
     value = version(tag)
-    toml = shell / "Cargo.toml"
-    text, count = re.subn(r'(?m)^version = "[^"]+"$', f'version = "{value}"', toml.read_text(encoding="utf-8"), count=1)
-    lock = shell / "Cargo.lock"
-    locked, lock_count = re.subn(
-        r'(name = "picsou-desktop"\nversion = )"[^"]+"', rf'\g<1>"{value}"', lock.read_text(encoding="utf-8")
+    shell_toml = shell / "Cargo.toml"
+    shell_lock = shell / "Cargo.lock"
+    writes = [
+        (shell_toml, _replace_cargo_package_version(shell_toml, value)),
+    ]
+    shell_lock_text = _replace_cargo_lock_version(
+        shell_lock.read_text(encoding="utf-8"), shell_lock, "picsou-desktop", value
     )
-    if count != 1 or lock_count != 1:
-        raise SystemExit("picsou-desktop's version was not found in Cargo.toml and Cargo.lock")
-    toml.write_text(text, encoding="utf-8")
-    lock.write_text(locked, encoding="utf-8")
+    if backend is not None:
+        backend_toml = backend / "Cargo.toml"
+        backend_lock = backend / "Cargo.lock"
+        shell_lock_text = _replace_cargo_lock_version(shell_lock_text, shell_lock, "picsou", value)
+        writes.extend([
+            (backend_toml, _replace_cargo_package_version(backend_toml, value)),
+            (
+                backend_lock,
+                _replace_cargo_lock_version(
+                    backend_lock.read_text(encoding="utf-8"), backend_lock, "picsou", value
+                ),
+            ),
+        ])
+    writes.append((shell_lock, shell_lock_text))
+    for path, content in writes:
+        path.write_text(content, encoding="utf-8")
     return value
+
+
+def check_versions(expected=None, root=ROOT):
+    """Verifies frontend/package.json and the desktop + backend Cargo manifests/lockfiles agree."""
+    pkg_path = root / "frontend/package.json"
+    pkg_version = json.loads(pkg_path.read_text(encoding="utf-8")).get("version", "")
+    if not isinstance(pkg_version, str) or not SEMVER.fullmatch(pkg_version):
+        raise SystemExit(f"frontend/package.json has invalid semver version: {pkg_version!r}")
+
+    target = version(expected) if expected is not None else pkg_version
+    shell = root / "desktop/src-tauri"
+    backend = root / "backend-rs"
+    actual = {
+        "frontend/package.json": pkg_version,
+        "desktop/src-tauri/Cargo.toml (picsou-desktop)": _cargo_package_version(shell / "Cargo.toml"),
+        "desktop/src-tauri/Cargo.lock (picsou-desktop)": _cargo_lock_version(shell / "Cargo.lock", "picsou-desktop"),
+        "desktop/src-tauri/Cargo.lock (picsou)": _cargo_lock_version(shell / "Cargo.lock", "picsou"),
+        "backend-rs/Cargo.toml (picsou)": _cargo_package_version(backend / "Cargo.toml"),
+        "backend-rs/Cargo.lock (picsou)": _cargo_lock_version(backend / "Cargo.lock", "picsou"),
+    }
+    mismatches = [f"  - {label}: {found!r}" for label, found in actual.items() if found != target]
+    if mismatches:
+        raise SystemExit(
+            f"version mismatch (expected {target!r}):\n"
+            + "\n".join(mismatches)
+            + f"\nRun: python3 .github/scripts/desktop_release.py stamp {target}"
+        )
+    return target
 
 
 def endpoint(repo):
@@ -90,7 +179,11 @@ def manifest(tag, repo, installers, now=None):
 def main(argv):
     match argv:
         case ["stamp", tag]:
-            print(stamp(tag))
+            print(stamp(tag, SHELL, BACKEND))
+        case ["check-versions"]:
+            print(check_versions())
+        case ["check-versions", expected]:
+            print(check_versions(expected))
         case ["config", pubkey, repo]:
             print(json.dumps(config(pubkey, repo)))
         case ["manifest", tag, repo, *installers]:
