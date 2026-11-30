@@ -22,7 +22,9 @@ class DependabotCoverageTest(unittest.TestCase):
             self.assertEqual(update["schedule"]["interval"], "weekly")
             directories = update.get("directories", [update.get("directory")])
             for directory in directories:
-                for path in ([ROOT] if directory == "/" else ROOT.glob(directory.lstrip("/"))):
+                matches = [ROOT] if directory == "/" else [p for p in ROOT.glob(directory.lstrip("/")) if p.is_dir()]
+                self.assertTrue(matches, f"{update['package-ecosystem']}: {directory!r} matches no directory")
+                for path in matches:
                     covered.setdefault(update["package-ecosystem"], set()).add(path.resolve())
 
         expected = {
@@ -36,10 +38,11 @@ class DependabotCoverageTest(unittest.TestCase):
             "docker": {path.parent for path in ROOT.glob("**/Dockerfile*")
                        if "node_modules" not in path.parts and ".venv" not in path.parts},
         }
+        self.assertEqual(set(covered), set(expected))
         for ecosystem, directories in expected.items():
             with self.subTest(ecosystem=ecosystem):
                 self.assertTrue(directories)
-                self.assertLessEqual(directories, covered.get(ecosystem, set()))
+                self.assertEqual(covered.get(ecosystem, set()), directories)
 
     def test_postgres_major_bumps_are_ignored_until_the_planned_migration(self):
         # PostgreSQL 18 moves PGDATA and cannot open a 16 data directory (#508).
