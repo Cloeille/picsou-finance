@@ -73,7 +73,7 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
-import { formatTimeAgo } from '@/lib/utils'
+import { formatTimeAgo, isHttpUrl } from '@/lib/utils'
 import type { Account } from '@/types/api'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatApiError, formatCryptoExchangeError, formatTrAuthError, isTrAttemptOverError, isTrInvalidSessionStateError, isTrSessionDeadError } from '@/lib/errors'
@@ -1061,6 +1061,13 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
                                 onSuccess: (data) => {
                                   clearRowErrorById(connection.id)
                                   if (!data.authLink) return
+                                  if (!isHttpUrl(data.authLink)) {
+                                    setRowErrors(prev => ({
+                                      ...prev,
+                                      [connection.id]: t('sync.banks.initiateError'),
+                                    }))
+                                    return
+                                  }
                                   if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
                                     window.location.href = data.authLink
                                     return

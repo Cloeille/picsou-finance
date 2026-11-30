@@ -1,7 +1,7 @@
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import { useTranslation } from 'react-i18next'
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart'
-import { localeFromLanguage } from '@/lib/utils'
+import { localeFromLanguage, toDate } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
 import { MONEY_AXIS_WIDTH } from '@/lib/money'
 import { AXIS_PROPS } from '@/lib/chart-axis'
@@ -36,7 +36,7 @@ export function BalanceHistoryChart({ data }: BalanceHistoryChartProps) {
         <XAxis
           dataKey="date"
           {...AXIS_PROPS}
-          tickFormatter={(value) => new Date(value).toLocaleDateString(locale, { month: 'short', day: 'numeric' })}
+          tickFormatter={(value) => toDate(value).toLocaleDateString(locale, { month: 'short', day: 'numeric' })}
         />
         <YAxis
           {...AXIS_PROPS}

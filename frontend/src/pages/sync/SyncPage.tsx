@@ -52,28 +52,24 @@ export function SyncPage() {
   const { t } = useTranslation()
   const [searchParams, setSearchParams] = useSearchParams()
   const { pathname } = useLocation()
-  const initialTab = searchParams.get('tab')
-  // Louve Invest's OAuth callback lands on its own path and opens its tab.
-  const [selectedTab, setTabState] = useState(() => {
-    if (pathname === LOUVE_CALLBACK_PATH) return 'louve'
-    return initialTab && VALID_IDS.has(initialTab) ? initialTab : 'banks'
-  })
-  // The desktop Enable Banking window lands here in-app; open Banks once, then let the user switch.
-  const [callbackPath, setCallbackPath] = useState<string | null>(null)
-  if (pathname === '/sync/callback' && callbackPath !== pathname) {
-    setCallbackPath(pathname)
-    setTabState('banks')
-  } else if (pathname !== '/sync/callback' && callbackPath !== null) {
-    setCallbackPath(null)
-  }
-  const tab = selectedTab
+  const rawTab = searchParams.get('tab')
+  // Derive the active tab from the URL so Back/Forward, deep links, and OAuth
+  // callbacks (/sync/callback, /sync/louve/callback) update while mounted.
+  const tab =
+    rawTab && VALID_IDS.has(rawTab)
+      ? rawTab
+      : pathname === LOUVE_CALLBACK_PATH
+        ? 'louve'
+        : 'banks'
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<SyncCategory>('all')
   const desktopUnavailable = useDesktopUnavailable()
 
   const setTab = (next: string) => {
-    setTabState(next)
-    setSearchParams(next === 'banks' ? {} : { tab: next }, { replace: true })
+    setSearchParams(
+      next === 'banks' && pathname !== LOUVE_CALLBACK_PATH ? {} : { tab: next },
+      { replace: true },
+    )
   }
 
   const filtered = useMemo(() => {

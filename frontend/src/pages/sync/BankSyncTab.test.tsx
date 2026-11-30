@@ -405,6 +405,23 @@ describe('BankSyncTab Enable Banking auth launch (desktop vs web)', () => {
       expect(assignedHref).toBe(AUTH_LINK)
     })
   })
+
+  it('refuses to navigate to a non-HTTP authLink scheme and shows an error', async () => {
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/sync/initiate') {
+        return Promise.resolve({ data: { requisitionId: 'req-1', authLink: 'javascript:alert(1)' } })
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`))
+    })
+
+    renderTab()
+    const searchInput = await screen.findByPlaceholderText('sync.banks.searchPlaceholder')
+    fireEvent.change(searchInput, { target: { value: 'BNP' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.banks.connect' }))
+
+    expect(await screen.findByText('sync.banks.initiateError')).toBeInTheDocument()
+    expect(assignedHref).toBeNull()
+  })
 })
 
 describe('BankSyncTab authorized empty session (#752)', () => {
