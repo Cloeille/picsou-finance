@@ -344,7 +344,13 @@ pub async fn discover(
     .await;
     match outcome {
         Ok((harvested, preview, credentials)) => {
-            progress.discovered(member_id, preview, harvested, credentials, state.clock.now());
+            progress.discovered(
+                member_id,
+                preview,
+                harvested,
+                credentials,
+                state.clock.now(),
+            );
         }
         Err(JobError::Sync(error)) => {
             progress.error(member_id, friendly(&error.message), error.code());
@@ -459,8 +465,27 @@ pub async fn confirm_sync(
         &categorization,
     )
     .await?;
-    let remembered = credentials.as_ref().filter(|_| remember);
-    apply_post_sync_session_state(state, &mut tx.as_handle(), member_id, remembered).await?;
+    if remember && credentials.is_none() {
+        // The discovery's credentials expired before this confirm: keep whatever the member
+        // already remembered instead of clearing it, and only mark the sync.
+        tracing::warn!(
+            "Revolut discovery credentials expired before confirmation for member {member_id} -- keeping the stored credentials"
+        );
+        let touched = crate::db::query(
+            "UPDATE revolut_session SET last_synced_at = $2, updated_at = $2 WHERE member_id = $1",
+        )
+        .bind(member_id)
+        .bind(state.clock.now())
+        .execute(&mut tx)
+        .await?
+        .rows_affected();
+        if touched == 0 {
+            apply_post_sync_session_state(state, &mut tx.as_handle(), member_id, None).await?;
+        }
+    } else {
+        let remembered = credentials.as_ref().filter(|_| remember);
+        apply_post_sync_session_state(state, &mut tx.as_handle(), member_id, remembered).await?;
+    }
     tx.commit().await?;
     crate::ledger::transfers::after_import(
         &state.db,
@@ -829,7 +854,13 @@ pub async fn discover_webview(state: &AppState, member_id: i64) {
     .await;
     match outcome {
         Ok((harvested, preview, credentials)) => {
-            progress.discovered(member_id, preview, harvested, credentials, state.clock.now());
+            progress.discovered(
+                member_id,
+                preview,
+                harvested,
+                credentials,
+                state.clock.now(),
+            );
         }
         Err(JobError::Sync(error)) => {
             progress.error(member_id, friendly(&error.message), error.code());
