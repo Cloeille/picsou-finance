@@ -1451,3 +1451,62 @@ async fn envelopes_list_batches_multiple_rollups_leaves_and_empty_budgets() {
         (Some(unused), Some(false), "0".into())
     );
 }
+
+#[tokio::test]
+async fn concurrent_first_reads_seed_the_default_categories_once() {
+    let app = TestApp::with_admin().await;
+    let (_, member) = app.create_member("alice", "password-1234").await;
+    let db = &app.state.db;
+    let (a, b) = tokio::join!(
+        picsou::ledger::categorize::ensure_seeded(db, member, epoch()),
+        picsou::ledger::categorize::ensure_seeded(db, member, epoch()),
+    );
+    a.unwrap();
+    b.unwrap();
+    let (rows, slugs): (i64, i64) = picsou::db::query_as(
+        "SELECT COUNT(*), COUNT(DISTINCT slug) FROM category WHERE member_id = $1",
+    )
+    .bind(member)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert!(rows > 0);
+    assert_eq!(rows, slugs, "each default category exists once");
+    // A seeded member is answered without opening a write transaction.
+    picsou::ledger::categorize::ensure_seeded(db, member, epoch())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn forward_fill_reads_only_the_asked_accounts() {
+    let c = ctx().await;
+    let a = c.account("A", AccountType::Checking).await;
+    let b = c.account("B", AccountType::Checking).await;
+    for (id, bal) in [(a.id, "10"), (b.id, "20")] {
+        picsou::db::query(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+             VALUES ($1, $2, $3, $3, now(), 'DERIVED')",
+        )
+        .bind(id)
+        .bind(day("2026-01-02"))
+        .bind(d(bal))
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    }
+    let from = day("2026-01-01");
+    let only_a = picsou::ledger::snapshots::forward_fill_data(&c.app.state.db, from, Some(&[a.id]))
+        .await
+        .unwrap();
+    assert_eq!(only_a.len(), 1);
+    assert_eq!(only_a[0].account_id, a.id);
+    let none = picsou::ledger::snapshots::forward_fill_data(&c.app.state.db, from, Some(&[]))
+        .await
+        .unwrap();
+    assert!(none.is_empty());
+    let all = picsou::ledger::snapshots::forward_fill_data(&c.app.state.db, from, None)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 2);
+}
