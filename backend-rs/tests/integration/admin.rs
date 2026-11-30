@@ -1502,3 +1502,72 @@ async fn reads_validates_and_updates_the_daily_sync_schedule() {
         json!(["00:00", "12:00", "23:59"])
     );
 }
+
+#[tokio::test]
+async fn ai_test_does_not_follow_redirects_or_leak_api_key() {
+    let upstream = MockServer::start().await;
+    let redirect_target = MockServer::start().await;
+
+    for (endpoint, ok_body) in [
+        (
+            "/v1/messages",
+            json!({"content": [{"type": "text", "text": "OK"}]}),
+        ),
+        (
+            "/v1/chat/completions",
+            json!({"choices": [{"message": {"content": "OK"}}]}),
+        ),
+        ("/api/chat", json!({"message": {"content": "OK"}})),
+    ] {
+        let target_url = format!("{}{endpoint}", redirect_target.uri());
+        let redirect = ResponseTemplate::new(307).insert_header("location", target_url);
+        Mock::given(method("POST"))
+            .and(path(endpoint))
+            .respond_with(redirect)
+            .mount(&upstream)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(endpoint))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body))
+            .mount(&redirect_target)
+            .await;
+    }
+
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+
+    for payload in [
+        json!({
+            "provider": "anthropic",
+            "baseUrl": upstream.uri(),
+            "apiKey": "sk-ant-redirect-secret"
+        }),
+        json!({
+            "provider": "openai",
+            "baseUrl": upstream.uri(),
+            "apiKey": "sk-openai-redirect-secret"
+        }),
+        json!({
+            "provider": "ollama",
+            "baseUrl": upstream.uri()
+        }),
+    ] {
+        let resp = admin
+            .post("/api/admin/settings/ai/test")
+            .json(&payload)
+            .send()
+            .await;
+        assert_eq!(resp.status, StatusCode::OK);
+        assert_eq!(
+            resp.json(),
+            json!({"ok": false, "message": "The provider answered HTTP 307"}),
+            "redirect must not be followed for {payload}"
+        );
+    }
+
+    let leaked = redirect_target.received_requests().await.unwrap();
+    assert!(
+        leaked.is_empty(),
+        "AI test must never forward requests or API keys to a redirect target"
+    );
+}
