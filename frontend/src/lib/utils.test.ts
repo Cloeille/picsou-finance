@@ -431,17 +431,10 @@ describe('deriveMonogram', () => {
 })
 
 describe('isHttpUrl', () => {
-  it.each(['https://bank.example/auth?x=1', 'http://localhost:8080/oauth'])(
-    'accepts absolute http(s) URL %s',
-    (url) => {
-      expect(isHttpUrl(url)).toBe(true)
-    },
-  )
-
-  it.each(['javascript:alert(1)', 'data:text/html,<p>x</p>', 'vbscript:msg', '//evil.example', '/relative', ''])(
-    'rejects non-HTTP or relative URL %s',
-    (url) => {
-      expect(isHttpUrl(url)).toBe(false)
-    },
-  )
+  it.each(['https://bank.example/auth?x=1', 'http://localhost:8080/oauth'])('accepts %s', (url) => {
+    expect(isHttpUrl(url)).toBe(true)
+  })
+  it.each(['javascript:alert(1)', 'data:text/html,<p>x</p>', 'vbscript:msg', '//evil.example', '/relative', ''])('rejects %s', (url) => {
+    expect(isHttpUrl(url)).toBe(false)
+  })
 })

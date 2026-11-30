@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type InitialEntry } from 'react-router'
@@ -43,7 +44,7 @@ vi.stubGlobal(
 
 const { SyncPage } = await import('./SyncPage')
 
-function renderAt(entry: InitialEntry, extra?: React.ReactNode) {
+function renderAt(entry: InitialEntry, extra?: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>

@@ -6,16 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { initiateMutate } = vi.hoisted(() => ({ initiateMutate: vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }))
 vi.mock('@/components/sync/InstitutionSearch', () => ({
-  InstitutionSearch: ({ onConnect }: { onConnect: (id: string, name: string) => void }) => (
-    <button type="button" onClick={() => onConnect('BANK_A::FR', 'Bank A')}>connect-bank</button>
-  ),
+  InstitutionSearch: ({ onConnect }: { onConnect: (id: string, name: string) => void }) => <button type="button" onClick={() => onConnect('BANK_A::FR', 'Bank A')}>connect-bank</button>,
 }))
-vi.mock('@/features/sync/hooks', () => ({
+vi.mock('@/features/sync/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/sync/hooks')>()),
   useInitiateBankSync: () => ({ mutate: initiateMutate, isPending: false }),
-  useAddCryptoExchange: () => ({ mutate: vi.fn(), isPending: false }),
-  useAddCryptoWallet: () => ({ mutate: vi.fn(), isPending: false }),
-  useInitiateTrAuth: () => ({ mutate: vi.fn(), isPending: false }),
-  useCompleteTrAuth: () => ({ mutate: vi.fn(), isPending: false }),
 }))
 
 const { BankWizard } = await import('./AddAccountWizards')
@@ -26,10 +21,7 @@ describe('BankWizard OAuth redirect scheme guard', () => {
 
   beforeEach(() => {
     initiateMutate.mockReset(); assignedHref = null
-    Object.defineProperty(window, 'location', {
-      configurable: true, writable: true,
-      value: { ...originalLocation, get href() { return assignedHref ?? 'http://localhost/' }, set href(v: string) { assignedHref = v } },
-    })
+    Object.defineProperty(window, 'location', { configurable: true, writable: true, value: { ...originalLocation, get href() { return assignedHref ?? 'http://localhost/' }, set href(v: string) { assignedHref = v } } })
   })
   afterEach(() => { Object.defineProperty(window, 'location', { configurable: true, writable: true, value: originalLocation }) })
 
