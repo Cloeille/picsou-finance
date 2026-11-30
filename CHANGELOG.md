@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
   re-sync and preventing duplicate rows when syncing the same account through Enable Banking.
+- **First-launch setup wizard completion and reduced-motion intro.** The Done step now stays
+  mounted after `POST /api/setup/complete` flips setup status to complete so auto-login, the
+  summary, and the dashboard button can finish instead of bouncing prematurely to `/`; direct
+  visits to `/setup/done` after setup still redirect to `/`. With `prefers-reduced-motion: reduce`,
+  the greeting now renders statically and advances automatically to the welcome step instead of
+  stalling on a blank screen.
 - **Helm chart hardening and Compose alignment.** Fixed a render panic in `migration-job.yaml` when
   `app.podLabels` is set to `null`, added `seccompProfile: RuntimeDefault` and
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled
