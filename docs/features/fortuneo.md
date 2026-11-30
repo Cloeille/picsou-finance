@@ -203,6 +203,20 @@ to recover earlier closing balances. Days without activity carry the prior
 closing balance. Existing snapshots for the ledger range are loaded once before
 the replay, so long histories do not issue one repository query per movement.
 
+Only the synced ledger is walked: manual rows on a synced account are annotations
+and never move the balance. Account types whose balance is not a ledger sum, and
+liabilities (whose rows include pending card lines that are not settled
+movements), are skipped. A foreign-currency account is walked in its native
+currency (converting any row booked in another currency through EUR at the same
+rate) and each derived day is converted to EUR once, so the anchor and the
+derived days share the same rate basis. Before any row is written, the walk is
+reconciled against the snapshots already stored (0.01 EUR tolerance, allowing a
+past day's snapshot to reflect an intraday balance before that day's movements
+settled): the account is skipped when the walk disagrees with an existing
+snapshot. This check detects only inconsistencies exposed by existing snapshots
+-- with only the anchor stored it cannot establish ledger completeness -- and
+existing rows are never overwritten, so a wrong derived day would persist.
+
 For securities accounts, quantities are replayed forward from the first trade in
 the ledger and valued day by day against `price_snapshot`. A day where any held
 instrument has no price is skipped rather than valued at a stale one, so a gap
@@ -303,7 +317,7 @@ They must be deleted after diagnosis and must not be attached to public issues.
   adapter and its typed transport records.
 - `backend-rs/src/connectors/fortuneo/sync.rs` — sync
   orchestration and persistence.
-- `backend-rs/src/connectors/fortuneo/history.rs` —
+- `backend-rs/src/ledger/reconstruct.rs` — shared
   historical balance reconstruction.
 - `frontend/src/components/sync/FortuneoPanel.tsx` — shared authentication and
   sync UI.
