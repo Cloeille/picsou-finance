@@ -14,7 +14,8 @@ The page reads a snapshot bundled with the SPA. `.github/scripts/contributors.py
 the GitHub REST API: `stats/contributors` gives commits, lines added and lines removed per author,
 closed pull requests give the merged count, `users/<login>` gives the display name, and each avatar
 is downloaded at 96 px into `frontend/public/contributors/`. Bots (`type != "User"`, `[bot]`
-logins) and agent accounts that commit on someone's behalf (`claude`, `copilot`) are left out.
+logins) and agent accounts that commit on someone's behalf (`AGENT_LOGINS`, e.g. `claude`,
+`copilot`, `cursoragent`, `sisyphus-dev-ai`) are left out.
 The ranking is commits, then merged pull requests, then login.
 
 Every release refreshes it before building the SPA: the `app` and `demo` image legs of

@@ -50,6 +50,8 @@ class BuildTest(unittest.TestCase):
         stats = [
             entry("dependabot[bot]", 99, kind="Bot"),
             entry("claude", 50),
+            entry("cursoragent", 19),
+            entry("sisyphus-dev-ai", 6),
             entry("alice", 3),
             {"author": None, "total": 4, "weeks": []},
         ]
@@ -139,6 +141,42 @@ class CollectTest(unittest.TestCase):
         )
         self.assertFalse(any("/zero" in url for url, _ in github.calls))
 
+    def test_refuses_non_https_avatar_url(self):
+        bad = entry("alice", 2)
+        bad["author"]["avatar_url"] = "file:///etc/passwd"
+        with mock.patch.object(contributors, "request", FakeGitHub([bad])):
+            with self.assertRaises(ValueError):
+                contributors.collect("o/r", "tok", "2026-11-30")
+
+
+class RequestTest(unittest.TestCase):
+    def test_sends_authorization_header_only_to_api_github_com(self):
+        seen = []
+
+        class FakeResponse:
+            status = 200
+            def read(self):
+                return b"{}"
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            seen.append((req.full_url, req.get_header("Authorization")))
+            return FakeResponse()
+
+        with mock.patch.object(contributors.urllib.request, "urlopen", fake_urlopen):
+            contributors.request("https://api.github.com/repos/o/r/stats/contributors", "secret")
+            contributors.request("https://avatars.githubusercontent.com/u/1?s=96", "secret")
+            contributors.request("https://api.github.com.evil.example/steal", "secret")
+
+        self.assertEqual(seen, [
+            ("https://api.github.com/repos/o/r/stats/contributors", "Bearer secret"),
+            ("https://avatars.githubusercontent.com/u/1?s=96", None),
+            ("https://api.github.com.evil.example/steal", None),
+        ])
+
 
 class WriteTest(unittest.TestCase):
     def test_replaces_the_avatars_and_the_snapshot_whole(self):
@@ -161,6 +199,28 @@ class WriteTest(unittest.TestCase):
             with mock.patch.object(contributors, "render", side_effect=OSError("disk full")):
                 with self.assertRaises(OSError):
                     contributors.write({"contributors": []}, {"new.png": PNG}, snapshot_path, avatars)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["contributors", "contributors.json"])
+            self.assertEqual([p.name for p in avatars.iterdir()], ["old.png"])
+            self.assertEqual(snapshot_path.read_text(), "previous")
+
+    def test_a_failed_snapshot_swap_rolls_back_avatars_and_cleans_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            avatars, snapshot_path = Path(tmp, "contributors"), Path(tmp, "contributors.json")
+            avatars.mkdir()
+            (avatars / "old.png").write_bytes(PNG)
+            snapshot_path.write_text("previous")
+            snapshot = contributors.build([entry("alice", 2)], {}, {}, {"alice": "alice.png"}, "2026-11-30")
+            real_replace = contributors.os.replace
+
+            def fail_on_snapshot(src, dst):
+                if Path(dst) == snapshot_path:
+                    raise OSError("rename failed")
+                return real_replace(src, dst)
+
+            with mock.patch.object(contributors.os, "replace", side_effect=fail_on_snapshot):
+                with self.assertRaises(OSError):
+                    contributors.write(snapshot, {"alice.png": PNG}, snapshot_path, avatars)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["contributors", "contributors.json"])
             self.assertEqual([p.name for p in avatars.iterdir()], ["old.png"])
             self.assertEqual(snapshot_path.read_text(), "previous")
 
@@ -170,6 +230,15 @@ class CommittedSnapshotTest(unittest.TestCase):
         snapshot = json.loads(contributors.SNAPSHOT.read_text(encoding="utf-8"))
         named = {c["avatar"] for c in snapshot["contributors"] if c["avatar"]}
         self.assertEqual({p.name for p in contributors.AVATARS.iterdir()}, named)
+
+    def test_the_committed_snapshot_contains_no_automated_accounts(self):
+        snapshot = json.loads(contributors.SNAPSHOT.read_text(encoding="utf-8"))
+        automated = [
+            c["login"]
+            for c in snapshot["contributors"]
+            if contributors.is_automated({"login": c["login"], "type": "User"})
+        ]
+        self.assertEqual(automated, [])
 
 
 if __name__ == "__main__":

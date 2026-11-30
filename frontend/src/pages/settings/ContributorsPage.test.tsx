@@ -59,7 +59,8 @@ describe('ContributorsPage', () => {
     expect(dave).toHaveAttribute('target', '_blank')
     expect(dave).toHaveTextContent('settings.contributors.commits {"count":10,"value":"10"}')
     expect(dave).toHaveTextContent('settings.contributors.mergedPullRequests {"count":2,"value":"2"}')
-    expect(within(dave).getByLabelText(/^settings\.contributors\.lines/)).toBeVisible()
+    expect(within(dave).getByText(/^settings\.contributors\.lines/)).toBeInTheDocument()
+    expect(within(dave).getByText(/\+1[\s\u00a0,]200 \/ −34/)).toBeVisible()
     expect(within(dave).getByText('DA')).toBeInTheDocument()
   })
 
@@ -74,7 +75,13 @@ describe('ContributorsPage', () => {
   it('ships a bundled snapshot of human contributors, most commits first', () => {
     const logins = bundled.contributors.map((c) => c.login)
     expect(logins.length).toBeGreaterThan(0)
-    expect(logins.filter((login) => login.endsWith('[bot]') || login === 'claude')).toEqual([])
+    expect(
+      logins.filter(
+        (login) =>
+          login.endsWith('[bot]') ||
+          ['claude', 'cursoragent', 'sisyphus-dev-ai'].includes(login.toLowerCase()),
+      ),
+    ).toEqual([])
     const commits = bundled.contributors.map((c) => c.commits)
     expect(commits).toEqual([...commits].sort((a, b) => b - a))
   })

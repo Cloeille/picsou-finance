@@ -87,13 +87,16 @@ function Counts({ contributor, className }: { contributor: Contributor; classNam
           value: formatNumber(contributor.mergedPullRequests),
         })}
       </span>
-      <span
-        aria-label={t('settings.contributors.lines', {
-          additions: formatNumber(contributor.additions),
-          deletions: formatNumber(contributor.deletions),
-        })}
-      >
-        +{formatNumber(contributor.additions)} / −{formatNumber(contributor.deletions)}
+      <span>
+        <span aria-hidden="true">
+          +{formatNumber(contributor.additions)} / −{formatNumber(contributor.deletions)}
+        </span>
+        <span className="sr-only">
+          {t('settings.contributors.lines', {
+            additions: formatNumber(contributor.additions),
+            deletions: formatNumber(contributor.deletions),
+          })}
+        </span>
       </span>
     </p>
   )
@@ -145,17 +148,17 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
               <li key={contributor.login}>
                 <ProfileLink
                   contributor={contributor}
-                  className="-mx-2 flex items-start gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/35 sm:items-center"
+                  className="-mx-2 flex items-start gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/35 xl:items-center"
                 >
-                  <span className="w-6 shrink-0 pt-1.5 text-right text-sm tabular-nums text-muted-foreground sm:pt-0">
+                  <span className="w-6 shrink-0 pt-1.5 text-right text-sm tabular-nums text-muted-foreground xl:pt-0">
                     {index + 1}
                   </span>
                   <ContributorAvatar contributor={contributor} />
-                  <div className="min-w-0 flex-1 sm:flex sm:items-center sm:justify-between sm:gap-4">
+                  <div className="min-w-0 flex-1 xl:flex xl:items-center xl:justify-between xl:gap-4">
                     <Identity contributor={contributor} size="sm" />
                     <Counts
                       contributor={contributor}
-                      className="mt-1 flex flex-wrap gap-x-3 text-xs sm:mt-0 sm:shrink-0 sm:justify-end sm:text-sm"
+                      className="mt-1 flex flex-wrap gap-x-3 text-xs sm:text-sm xl:mt-0 xl:shrink-0 xl:justify-end"
                     />
                   </div>
                 </ProfileLink>

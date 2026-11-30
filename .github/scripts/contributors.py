@@ -27,7 +27,14 @@ AVATARS = ROOT / "frontend/public/contributors"
 API = "https://api.github.com"
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 # Accounts that commit for a person or a tool, not a contributor of their own.
-AGENT_LOGINS = frozenset({"claude", "copilot", "copilot-swe-agent", "web-flow"})
+AGENT_LOGINS = frozenset({
+    "claude",
+    "copilot",
+    "copilot-swe-agent",
+    "cursoragent",
+    "sisyphus-dev-ai",
+    "web-flow",
+})
 IMAGE_TYPES = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"))
 AVATAR_SIZE = 96
 MAX_NAME = 80
@@ -97,7 +104,7 @@ def image_extension(data):
 
 def request(url, token):
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "picsou-contributors"}
-    if token and url.startswith(API):
+    if token and url.startswith(f"{API}/"):
         headers["Authorization"] = f"Bearer {token}"
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
         return response.status, response.read()
@@ -139,6 +146,8 @@ def collect(repo, token, today):
         login = author["login"]
         names[login] = (fetch_json(f"{API}/users/{login}", token)[1] or {}).get("name")
         url = author["avatar_url"]
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ValueError(f"unexpected avatar URL {url!r}")
         _, data = request(f"{url}{'&' if '?' in url else '?'}s={AVATAR_SIZE}", token)
         images[f"{login}.{image_extension(data)}"] = data
     avatars = {name.rsplit(".", 1)[0]: name for name in images}
@@ -149,17 +158,31 @@ def write(snapshot, images, snapshot_path=SNAPSHOT, avatars_dir=AVATARS):
     """Swap in the new avatars and snapshot whole: a failed write leaves the previous ones."""
     staged = avatars_dir.with_name(avatars_dir.name + ".new")
     old = avatars_dir.with_name(avatars_dir.name + ".old")
+    pending = snapshot_path.with_name(snapshot_path.name + ".new")
     shutil.rmtree(staged, ignore_errors=True)
     shutil.rmtree(old, ignore_errors=True)
-    staged.mkdir(parents=True)
-    for name, data in images.items():
-        (staged / name).write_bytes(data)
-    pending = snapshot_path.with_name(snapshot_path.name + ".new")
-    pending.write_text(render(snapshot), encoding="utf-8")
-    if avatars_dir.exists():
-        os.replace(avatars_dir, old)
-    os.replace(staged, avatars_dir)
-    os.replace(pending, snapshot_path)
+    pending.unlink(missing_ok=True)
+    moved_old = False
+    swapped_avatars = False
+    try:
+        staged.mkdir(parents=True)
+        for name, data in images.items():
+            (staged / name).write_bytes(data)
+        pending.write_text(render(snapshot), encoding="utf-8")
+        if avatars_dir.exists():
+            os.replace(avatars_dir, old)
+            moved_old = True
+        os.replace(staged, avatars_dir)
+        swapped_avatars = True
+        os.replace(pending, snapshot_path)
+    except BaseException:
+        if swapped_avatars:
+            shutil.rmtree(avatars_dir, ignore_errors=True)
+        if moved_old and old.exists() and not avatars_dir.exists():
+            os.replace(old, avatars_dir)
+        shutil.rmtree(staged, ignore_errors=True)
+        pending.unlink(missing_ok=True)
+        raise
     shutil.rmtree(old, ignore_errors=True)
 
 
