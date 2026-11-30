@@ -383,3 +383,136 @@ async fn another_administrator_can_be_deleted_while_one_remains() {
             .unwrap();
     assert_eq!(admins, 1);
 }
+
+#[tokio::test]
+async fn self_delete_check_uses_authenticated_admin_not_impersonated_member() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let own = admin_member(&app).await;
+    let (second, _) = app.create_member("second", PASSWORD).await;
+    picsou::db::query("UPDATE app_user SET role = 'ADMIN' WHERE id = $1")
+        .bind(second)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let kid = app.create_managed_member("Kid").await;
+
+    // Passing ?memberId=<kid> must NOT bypass the self-delete guard.
+    let self_delete = admin
+        .delete(&format!("/api/family/members/{own}?memberId={kid}"))
+        .send()
+        .await;
+    assert_eq!(self_delete.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        self_delete.json()["detail"],
+        "Cannot delete your own account"
+    );
+    assert!(
+        user_of(&app, own).await.is_some(),
+        "admin account must still exist"
+    );
+
+    // Viewing a managed profile via ?memberId=<kid> must NOT block deleting that managed profile.
+    let delete_kid = admin
+        .delete(&format!("/api/family/members/{kid}?memberId={kid}"))
+        .send()
+        .await;
+    assert_eq!(delete_kid.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn impersonation_blocks_password_set_or_admin_users_while_managed_profiles_keep_working() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+
+    // Independent member deactivated while keeping a password hash must not be impersonable.
+    let (bob_user, bob_member) = app.create_member("bob", PASSWORD).await;
+    account(&app, bob_member, "Bob Private", "CHECKING", "100").await;
+    picsou::db::query("UPDATE app_user SET is_activated = false WHERE id = $1")
+        .bind(bob_user)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let bob_resp = admin
+        .get(&format!("/api/accounts?memberId={bob_member}"))
+        .send()
+        .await;
+    assert_eq!(bob_resp.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        bob_resp.json()["detail"],
+        "Cannot access an independent member's data"
+    );
+
+    // Managed profile without login remains impersonable.
+    let kid = app.create_managed_member("Kid").await;
+    account(&app, kid, "Kid Savings", "SAVINGS", "50").await;
+    let kid_resp = admin
+        .get(&format!("/api/accounts?memberId={kid}"))
+        .send()
+        .await;
+    assert_eq!(kid_resp.status, StatusCode::OK);
+    assert_eq!(kid_resp.json().as_array().unwrap().len(), 1);
+
+    // Managed profile with an unactivated invitation (no password, MEMBER) remains impersonable.
+    let pending_kid = app.create_managed_member("Pending Kid").await;
+    account(&app, pending_kid, "Pending Savings", "SAVINGS", "25").await;
+    let invite = admin
+        .post(&format!("/api/family/members/{pending_kid}/activate"))
+        .send()
+        .await;
+    assert_eq!(invite.status, StatusCode::OK);
+    let token = invite.json()["activationLink"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/activate/")
+        .unwrap()
+        .to_owned();
+    let pending_resp = admin
+        .get(&format!("/api/accounts?memberId={pending_kid}"))
+        .send()
+        .await;
+    assert_eq!(pending_resp.status, StatusCode::OK);
+    assert_eq!(pending_resp.json().as_array().unwrap().len(), 1);
+
+    // Once a managed profile has a password set (even before activation), impersonation is refused.
+    let half_setup = app.create_managed_member("Half Setup").await;
+    let invite2 = admin
+        .post(&format!("/api/family/members/{half_setup}/activate"))
+        .send()
+        .await;
+    assert_eq!(invite2.status, StatusCode::OK);
+    picsou::db::query(
+        "UPDATE app_user SET password_hash = '$2b$12$synthetic' WHERE member_id = $1",
+    )
+    .bind(half_setup)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let half_resp = admin
+        .get(&format!("/api/accounts?memberId={half_setup}"))
+        .send()
+        .await;
+    assert_eq!(half_resp.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        half_resp.json()["detail"],
+        "Cannot access an independent member's data"
+    );
+
+    // After activation completes, the former managed profile is independent and refused.
+    let activated = app
+        .client()
+        .post(&format!("/api/auth/activate/{token}"))
+        .json(&json!({"password": "pending-kid-password", "acknowledgedWarning": true}))
+        .send()
+        .await;
+    assert_eq!(activated.status, StatusCode::OK);
+    let after_activate = admin
+        .get(&format!("/api/accounts?memberId={pending_kid}"))
+        .send()
+        .await;
+    assert_eq!(after_activate.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        after_activate.json()["detail"],
+        "Cannot access an independent member's data"
+    );
+}

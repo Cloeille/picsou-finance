@@ -80,17 +80,19 @@ export function AccountDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-  const accountId = parseInt(id!, 10)
+  const accountId = id && /^\d+$/.test(id) ? Number(id) : Number.NaN
+  const hasValidAccountId = Number.isFinite(accountId) && accountId > 0
   const activeSavingsTab = searchParams.get('tab') === 'config' ? 'config' : 'overview'
 
   const { data: account, isLoading, isError, refetch } = useAccount(accountId)
+  const showHoldings = account ? HOLDING_ACCOUNT_TYPES.includes(account.type) : false
   const { data: accounts } = useAccounts()
   const updateAccount = useUpdateAccount()
   const updateDebt = useUpdateDebtMetadata()
   const deleteAccount = useDeleteAccount()
   const { data: history } = useAccountHistory(accountId)
-  const { data: holdings } = useHoldingsWithLivePrices(accountId)
-  const { data: positions } = useAccountPositions(accountId)
+  const { data: holdings } = useHoldingsWithLivePrices(accountId, showHoldings)
+  const { data: positions } = useAccountPositions(accountId, showHoldings)
   const { data: transactions } = useAccountTransactions(accountId)
   const addTxMutation = useAddTransaction(accountId)
   const deleteTxMutation = useDeleteTransaction(accountId)
@@ -101,7 +103,7 @@ export function AccountDetailPage() {
   const createPeerLoan = useCreatePeerLoanFromTransaction()
   const assignRepayment = useAssignPeerLoanRepayment()
   const openLoans = useOpenPeerLoans()
-  const { data: pnlData } = useHistory(accountId ? [accountId] : [], 12)
+  const { data: pnlData } = useHistory(hasValidAccountId ? [accountId] : [], 12)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
@@ -259,7 +261,6 @@ export function AccountDetailPage() {
     : false
   const isRealEstate = account?.type === 'REAL_ESTATE'
   const isScpi = account?.type === 'SCPI'
-  const showHoldings = account ? HOLDING_ACCOUNT_TYPES.includes(account.type) : false
   // Mirrors the backend: trades rebuild positions, so a synced investment account keeps its
   // provider's; cash lines never touch a synced balance, so every other non-loan account takes them.
   const canImportCsv = account
@@ -702,6 +703,7 @@ export function AccountDetailPage() {
 
       {/* Edit & delete account dialogs */}
       <AccountForm
+        key={account?.id}
         open={showEditForm}
         onOpenChange={setShowEditForm}
         onSubmit={handleEditSubmit}
