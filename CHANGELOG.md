@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **BoursoBank (native): movement window on the app's day.** The native BoursoBank connector
+  computes "today" in `APP_TIMEZONE` instead of the container's time zone, so a sync just after
+  midnight in Paris no longer misses the day's movements on a UTC host.
 - **Admin forms keep unsaved edits across background refetches.** The Enable Banking and Security
   sections on `/admin` no longer reset dirty inputs when `['admin', 'settings']` refetches (on
   reconnect, 60 s staleness, keypair updates, or sibling saves); they now sync incoming settings
