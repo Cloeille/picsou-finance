@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Outlet, Route, Routes, useNavigate } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
 
@@ -40,7 +40,10 @@ const auth = vi.hoisted(() => ({ refresh: vi.fn(), login: vi.fn() }))
 vi.mock('@/features/auth/api', () => ({ authApi: auth }))
 
 const { SetupStepComplete } = await import('./SetupStepComplete')
+const { RequireSetup, SetupOnly } = await import('@/features/setup/guards')
 const { useAuthStore } = await import('@/stores/auth-store')
+const { useAppStore } = await import('@/stores/app-store')
+const { useSetupFlowStore } = await import('@/stores/setup-flow-store')
 const { consumeSetupCredentials, stashSetupCredentials } = await import('@/stores/setup-credentials')
 
 const USER = { username: 'alice', role: 'ADMIN' as const, memberId: 1, displayName: 'Alice' }
@@ -64,6 +67,44 @@ function renderDone() {
   )
 }
 
+function renderGuardedDone(initialEntry = '/setup/done') {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  let goTo: ((to: string) => void) | null = null
+
+  function NavBridge() {
+    const navigate = useNavigate()
+    goTo = navigate
+    return <Outlet />
+  }
+
+  render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Routes>
+            <Route element={<NavBridge />}>
+              <Route path="/setup" element={<SetupOnly><Outlet /></SetupOnly>}>
+                <Route path="integrations" element={<div>Integrations step</div>} />
+                <Route path="done" element={<SetupStepComplete />} />
+              </Route>
+              <Route path="/" element={<RequireSetup><div>Dashboard page</div></RequireSetup>} />
+              <Route path="/login" element={<div>Login page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </StrictMode>,
+  )
+
+  return {
+    navigate: (to: string) => {
+      act(() => {
+        goTo?.(to)
+      })
+    },
+  }
+}
+
 describe('SetupStepComplete', () => {
   beforeEach(() => {
     Object.values(setup).forEach(fn => fn.mockReset())
@@ -72,8 +113,10 @@ describe('SetupStepComplete', () => {
     consumeSetupCredentials()
     sessionStorage.clear()
     useAuthStore.setState({ user: null, isAuthenticated: false })
+    useAppStore.setState({ demoMode: false })
+    useSetupFlowStore.getState().reset()
     // The one-time sidebar prompt is a modal: open, it would hide the page from role queries.
-    })
+  })
 
   it('probes the SSO session only once /complete has resolved, then signs in', async () => {
     const completion = deferred()
@@ -128,5 +171,116 @@ describe('SetupStepComplete', () => {
     expect(auth.login).toHaveBeenCalledTimes(1)
     expect(auth.login).toHaveBeenCalledWith('alice', 'correct-horse-1')
     expect(auth.refresh).not.toHaveBeenCalled()
+  })
+
+  describe('under SetupOnly guard', () => {
+    it('stays mounted after /complete flips needsSetup to false until password auto-login and CTA click', async () => {
+      let setupComplete = false
+      setup.getStatus.mockImplementation(async () => ({
+        state: setupComplete ? 'COMPLETE' : 'IN_PROGRESS',
+        needsSetup: !setupComplete,
+        integrations: {},
+      }))
+      setup.complete.mockImplementation(async () => {
+        setupComplete = true
+      })
+      auth.login.mockResolvedValue(USER)
+      stashSetupCredentials('alice', 'correct-horse-1')
+      useSetupFlowStore.getState().setAdminDisplayName('Alice')
+      useSetupFlowStore.getState().markIntegrationDone('enablebanking')
+
+      renderGuardedDone()
+
+      const cta = await screen.findByRole('button', { name: en.setup.complete.cta })
+      expect(cta).toBeInTheDocument()
+      expect(screen.getByText(en.setup.complete.title)).toBeInTheDocument()
+      expect(screen.queryByText('Dashboard page')).not.toBeInTheDocument()
+      expect(auth.login).toHaveBeenCalledTimes(1)
+      expect(auth.login).toHaveBeenCalledWith('alice', 'correct-horse-1')
+      expect(useAuthStore.getState().user).toEqual(USER)
+
+      fireEvent.click(cta)
+
+      expect(await screen.findByText('Dashboard page')).toBeInTheDocument()
+      expect(useSetupFlowStore.getState().adminDisplayName).toBeNull()
+      expect(useSetupFlowStore.getState().completedIntegrations).toEqual([])
+    })
+
+    it('stays mounted for SSO auto-login after /complete flips needsSetup to false', async () => {
+      let setupComplete = false
+      setup.getStatus.mockImplementation(async () => ({
+        state: setupComplete ? 'COMPLETE' : 'IN_PROGRESS',
+        needsSetup: !setupComplete,
+        integrations: {},
+      }))
+      setup.complete.mockImplementation(async () => {
+        setupComplete = true
+      })
+      auth.refresh.mockResolvedValue(USER)
+
+      renderGuardedDone()
+
+      const cta = await screen.findByRole('button', { name: en.setup.complete.cta })
+      expect(cta).toBeInTheDocument()
+      expect(auth.refresh).toHaveBeenCalledTimes(1)
+      expect(useAuthStore.getState().user).toEqual(USER)
+
+      fireEvent.click(cta)
+      expect(await screen.findByText('Dashboard page')).toBeInTheDocument()
+    })
+
+    it('redirects direct visits to /setup/done after setup is already complete without calling /complete', async () => {
+      setup.getStatus.mockResolvedValue({ state: 'COMPLETE', needsSetup: false, integrations: {} })
+
+      renderGuardedDone('/setup/done')
+
+      expect(await screen.findByText('Dashboard page')).toBeInTheDocument()
+      expect(setup.complete).not.toHaveBeenCalled()
+      expect(auth.login).not.toHaveBeenCalled()
+      expect(auth.refresh).not.toHaveBeenCalled()
+    })
+
+    it('redirects to / if the user navigates back from /setup/done to another wizard step after completion', async () => {
+      let setupComplete = false
+      setup.getStatus.mockImplementation(async () => ({
+        state: setupComplete ? 'COMPLETE' : 'IN_PROGRESS',
+        needsSetup: !setupComplete,
+        integrations: {},
+      }))
+      setup.complete.mockImplementation(async () => {
+        setupComplete = true
+      })
+      auth.refresh.mockResolvedValue(USER)
+
+      const { navigate } = renderGuardedDone('/setup/done')
+
+      expect(await screen.findByRole('button', { name: en.setup.complete.cta })).toBeInTheDocument()
+
+      navigate('/setup/integrations')
+
+      expect(await screen.findByText('Dashboard page')).toBeInTheDocument()
+      expect(screen.queryByText('Integrations step')).not.toBeInTheDocument()
+    })
+
+    it('stays mounted and routes to /login cleanly when another tab finished (410) and no session exists', async () => {
+      let statusCalls = 0
+      setup.getStatus.mockImplementation(async () => {
+        statusCalls += 1
+        return statusCalls === 1
+          ? { state: 'IN_PROGRESS', needsSetup: true, integrations: {} }
+          : { state: 'COMPLETE', needsSetup: false, integrations: {} }
+      })
+      setup.complete.mockRejectedValue({ response: { status: 410 } })
+      auth.refresh.mockRejectedValue({ response: { status: 401 } })
+
+      renderGuardedDone('/setup/done')
+
+      const fallback = await screen.findByRole('button', { name: en.setup.complete.loginFallback })
+      expect(fallback).toBeInTheDocument()
+      await waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(2))
+
+      fireEvent.click(fallback)
+      expect(await screen.findByText('Login page')).toBeInTheDocument()
+    })
   })
 })
