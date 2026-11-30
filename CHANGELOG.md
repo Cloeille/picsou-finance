@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Helm chart hardening and Compose alignment.** Fixed a render panic in `migration-job.yaml` when
+  `app.podLabels` is set to `null`, added `seccompProfile: RuntimeDefault` and
+  `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled
+  `shareProcessNamespace: true` on `revolut-auth` to reap orphaned Camoufox processes, and added
+  `sidecars.lbp-auth.env.LBP_EXTRA_CDN_HOSTS` to eliminate values drift with Compose.
 - **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
   (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
   old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.

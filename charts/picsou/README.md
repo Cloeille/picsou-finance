@@ -520,10 +520,13 @@ The test pod uses `global.imagePullSecrets` and the app's `nodeSelector`,
 - **One app replica.** Flyway and the `ReadWriteOnce` `/data` volume rule out
   more; rendering fails above one replica. Zero scales the app down. The Deployment
   uses the `Recreate` strategy to prevent overlapping versions.
-- **Pod Security `baseline`, not `restricted`.** The app and the migration Job run
-  as uid 1000 with `runAsNonRoot`, but PostgreSQL starts as root before dropping
-  privileges and the sidecar images declare non-numeric users, so `runAsNonRoot`
-  cannot be verified for them. The namespace must allow `baseline`.
+- **Pod Security `baseline` with bundled PostgreSQL or sidecars.** The app, the
+  migration Job and the `test-health` pod run as numeric non-root UIDs with
+  `runAsNonRoot`, `seccompProfile: RuntimeDefault` and `capabilities.drop: [ALL]`
+  (meeting `restricted`), so a deployment with `postgresql.enabled=false`,
+  `nativeSidecars=true` and browser sidecars disabled complies with `restricted`.
+  Bundled PostgreSQL starts as root before dropping privileges and sidecar images
+  declare non-numeric users, so `baseline` is still required when they are enabled.
 - **`/data` ownership.** The app pod sets `fsGroup: 1000` with
   `fsGroupChangePolicy: OnRootMismatch`, so Kubernetes hands an existing root-owned
   volume to group 1000 on the first mount. A storage driver that ignores `fsGroup`

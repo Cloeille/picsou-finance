@@ -1,6 +1,6 @@
 # Feature: Kubernetes deployment (Helm chart)
 
-> Last updated: 2026-11-01
+> Last updated: 2026-11-30
 
 ## Context
 
@@ -138,7 +138,7 @@ helm upgrade
 | Bundled `postgres:16-alpine` StatefulSet | Same image as Compose, no dependency on a third-party chart | Bitnami PostgreSQL subchart |
 | Startup and liveness on `/actuator/health/liveness`, readiness on `/actuator/health` | Health includes the database; once the app has started, a database outage must not restart it in a loop. The liveness group ignores the database, and `SecurityConfig`/`SetupFilter` permit it. The JVM is the only process, so a hung one is now detected (the old TCP check on nginx answered while Java was dead). Startup allows five minutes before liveness starts | Liveness on `/actuator/health`; TCP liveness; no startup probe |
 | Startup probe on the bundled PostgreSQL | Crash recovery after an unclean stop can outlast the liveness window; liveness starts once it succeeds | Longer `initialDelaySeconds` on liveness, which would also delay detecting a hung database |
-| `shareProcessNamespace` for `amex-auth` and `bnp-auth` | Equivalent of Compose `init: true`: the pause container reaps orphaned browser processes | Patching the image with an init |
+| `shareProcessNamespace` for `amex-auth`, `bnp-auth` and `revolut-auth` | Equivalent of Compose `init: true`: the pause container reaps orphaned browser processes | Patching the image with an init |
 
 ## Gotchas / Pitfalls
 
@@ -258,9 +258,12 @@ helm upgrade
   `X-Forwarded-Proto` is honoured regardless, so HTTPS same-origin detection works without it.
 - **NetworkPolicies need an enforcing CNI.** On Flannel (Talos default) they are created and
   ignored: a pod in the namespace still reaches the sidecars and PostgreSQL.
-- **Pod Security `baseline` is required**, `restricted` rejects PostgreSQL and the sidecars
-  (non-numeric users). The app and migration Job run as uid 1000 with `runAsNonRoot`; the app pod sets
-  `fsGroup: 1000` with `OnRootMismatch` for `/data`.
+- **Pod Security `baseline` is required when bundled PostgreSQL or sidecars are enabled**
+  (PostgreSQL starts as root and sidecar images declare non-numeric users). The app, migration
+  Job and `test-health` pod run as numeric non-root UIDs with `runAsNonRoot`,
+  `seccompProfile: RuntimeDefault` and `capabilities.drop: [ALL]`, meeting `restricted` when
+  `postgresql.enabled=false`, `nativeSidecars=true` and browser sidecars are disabled; the app
+  pod sets `fsGroup: 1000` with `OnRootMismatch` for `/data`.
 - **Annotation values are quoted** in pod templates: `--set app.podAnnotations.x=1` would
   otherwise send a number, which the API server rejects.
 - **A missing sidecar that is not standard** (volumes, networks, `init`, extra variables) is left out of
@@ -306,8 +309,11 @@ helm upgrade
   disabled-sidecar loopback URLs, explicit Secret rotation without password fingerprints, all generated
   app environment overrides, duplicate-name rejection, and health-test images and scheduling.
   Review regressions also verify stored-password mismatch rejection, the zero/one replica
-  boundary, reserved pod labels, app readiness without a startup deadline, PostgreSQL recovery
-  probes, the documented database transition and distinct long release names.
+  boundary, reserved and null pod labels/annotations, restricted pod security settings on the
+  app, migration Job and `test-health` pod, `shareProcessNamespace` on Camoufox sidecars,
+  `lbp-auth`'s `LBP_EXTRA_CDN_HOSTS` environment variable, app readiness without a startup
+  deadline, PostgreSQL recovery probes, the documented database transition and distinct long
+  release names.
 - Manual cluster check: `helm test` runs the `test-health` pod, which calls `/actuator/health`
   through the app Service. This requires a running release and is not run by the render tests.
 - Validated on 2026-10-31 on a Talos cluster (Kubernetes 1.37, Trident NFS, Traefik, cert-manager
