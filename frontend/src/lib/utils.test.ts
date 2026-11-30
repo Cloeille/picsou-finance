@@ -10,6 +10,7 @@ import {
   formatPercent,
   formatQuantity,
   freshnessLevel,
+  isHttpUrl,
   isOAuthAuthorizeRedirect,
   localeFromLanguage,
   parseAmount,
@@ -426,5 +427,14 @@ describe('deriveMonogram', () => {
       Object.defineProperty(Intl, 'Segmenter', { value: savedSegmenter, configurable: true })
       vi.resetModules()
     }
+  })
+})
+
+describe('isHttpUrl', () => {
+  it.each(['https://bank.example/auth?x=1', 'http://localhost:8080/oauth'])('accepts %s', (url) => {
+    expect(isHttpUrl(url)).toBe(true)
+  })
+  it.each(['javascript:alert(1)', 'data:text/html,<p>x</p>', 'vbscript:msg', '//evil.example', '/relative', ''])('rejects %s', (url) => {
+    expect(isHttpUrl(url)).toBe(false)
   })
 })
