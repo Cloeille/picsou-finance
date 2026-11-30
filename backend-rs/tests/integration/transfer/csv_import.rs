@@ -771,6 +771,6 @@ async fn the_database_stays_writable_while_a_statement_import_converts_its_curre
     )
     .await;
 
-    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.status, 201, "{}", r.text());
     assert_eq!(lines(&app, checking.id).await.len(), 3);
 }
