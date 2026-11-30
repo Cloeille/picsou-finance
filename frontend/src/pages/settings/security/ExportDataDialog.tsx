@@ -197,7 +197,7 @@ export function ExportDataDialog({
                 {exportMutation.isPending ? (
                   <CircleNotch size={14} className=".5 animate-spin" />
                 ) : (
-                  <DownloadSimple size={14} className=".5" />
+                  <DownloadSimple size={14} />
                 )}
                 {t('settings.exportDownload')}
               </Button>

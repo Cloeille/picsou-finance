@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { type Theme, applyTheme, getStoredTheme } from '@/lib/theme'
 import { useTranslation } from 'react-i18next'
 import { SUPPORTED_LOCALES, resolveLocale } from '@/i18n/locales'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore, type DateFormat } from '@/stores/app-store'
 import { useDesktopUpdateBridge, useDesktopUpdateStore } from '@/stores/desktop-update-store'
@@ -719,13 +719,8 @@ export function SettingsPage() {
                     {t('whatsNew.checkUpdates')}
                   </Button>
                 )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => navigate('/settings/contributors')}
-                >
-                  {t('settings.contributors.link')}
+                <Button size="sm" variant="outline" asChild>
+                  <Link to="/settings/contributors">{t('settings.contributors.link')}</Link>
                 </Button>
                 <Button size="sm" variant="outline" asChild>
                   <a href={PICSOU_GITHUB_URL} target="_blank" rel="noreferrer">
