@@ -791,3 +791,154 @@ async fn a_stale_rollback_journal_is_moved_aside_on_replace() {
     );
     assert_eq!(target.usernames(), ["alice"]);
 }
+
+#[tokio::test]
+async fn sqlite_export_succeeds_while_picsou_holds_shared_lock() {
+    let source = Instance::new("src20");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    let running = SqliteDb::open(&source.db()).expect("running server holds shared lock");
+    let out = source.root.join("out.picsou-archive");
+
+    let exported = export_sqlite(&source, &out).await;
+    assert_eq!(exported.source_engine, SourceEngine::Sqlite);
+    assert!(out.exists());
+
+    running.close().await;
+}
+
+#[tokio::test]
+async fn empty_enablebanking_key_path_uses_inline_key_and_refuses_import_when_empty() {
+    let source = Instance::new("src21");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    let mut env = source.env();
+    env.set("ENABLEBANKING_PRIVATE_KEY_PATH", "");
+    env.set(
+        "ENABLEBANKING_PRIVATE_KEY",
+        "-----BEGIN PRIVATE KEY-----\\nINLINE\\n-----END PRIVATE KEY-----",
+    );
+    let out = source.root.join("out.picsou-archive");
+    let exported = archive::export_archive(ExportSource::Sqlite(&source.db()), &out, &env)
+        .await
+        .expect("export with empty key path and inline key");
+    assert!(exported.enablebanking_key);
+
+    let target = Instance::new("dst21");
+    target.write_secrets(TARGET_KEY);
+    target.seed_sqlite(&["carol"]);
+    let mut target_env = target.env();
+    target_env.set("ENABLEBANKING_PRIVATE_KEY_PATH", "");
+    let err = import_archive(&out, &target.db(), true, &target_env)
+        .await
+        .expect_err("empty key destination refused when archive has Enable Banking key");
+    assert!(
+        matches!(err, ArchiveError::NoEnableBankingKeyDestination),
+        "{err}"
+    );
+    assert_eq!(target.usernames(), ["carol"]);
+    assert_eq!(std::fs::read(target.crypto_key()).expect("key"), TARGET_KEY);
+    assert!(backups(&target).is_empty());
+
+    // An archive without an Enable Banking key leaves an existing target key file untouched.
+    let no_eb_source = Instance::new("src21b");
+    no_eb_source.write_secrets(CRYPTO_KEY);
+    no_eb_source.seed_sqlite(&["bob"]);
+    let no_eb_out = no_eb_source.root.join("no-eb.picsou-archive");
+    let exported = export_sqlite(&no_eb_source, &no_eb_out).await;
+    assert!(!exported.enablebanking_key);
+
+    std::fs::create_dir_all(target.banking_key().parent().expect("parent")).expect("keys dir");
+    std::fs::write(target.banking_key(), b"-----BEGIN EXISTING KEY-----").expect("existing pem");
+    let imported = import_archive(&no_eb_out, &target.db(), true, &target.env())
+        .await
+        .expect("import archive without Enable Banking key");
+    assert!(!imported.enablebanking_key);
+    assert_eq!(
+        std::fs::read(target.banking_key()).expect("existing pem kept"),
+        b"-----BEGIN EXISTING KEY-----"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn import_refuses_symlinked_key_destinations_before_moving_anything() {
+    let source = Instance::new("src22");
+    source.write_secrets(CRYPTO_KEY);
+    std::fs::create_dir_all(source.banking_key().parent().expect("parent")).expect("keys dir");
+    std::fs::write(source.banking_key(), b"-----BEGIN ARCHIVED KEY-----").expect("pem");
+    source.seed_sqlite(&["alice"]);
+    let out = source.root.join("out.picsou-archive");
+    export_sqlite(&source, &out).await;
+
+    // 1. Symlinked Enable Banking key destination.
+    let target_eb = Instance::new("dst22-eb");
+    target_eb.write_secrets(TARGET_KEY);
+    target_eb.seed_sqlite(&["carol"]);
+    let keys_dir = target_eb
+        .banking_key()
+        .parent()
+        .expect("parent")
+        .to_path_buf();
+    std::fs::create_dir_all(&keys_dir).expect("keys dir");
+    let real_pem = keys_dir.join("real-eb.pem");
+    std::fs::write(&real_pem, b"-----BEGIN REAL TARGET KEY-----").expect("write real pem");
+    std::os::unix::fs::symlink("real-eb.pem", target_eb.banking_key()).expect("symlink eb key");
+
+    let err = import_archive(&out, &target_eb.db(), true, &target_eb.env())
+        .await
+        .expect_err("symlinked Enable Banking key destination must be refused");
+    assert!(
+        matches!(&err, ArchiveError::SymlinkDestination(p) if p == &target_eb.banking_key()),
+        "{err}"
+    );
+    assert_eq!(target_eb.usernames(), ["carol"]);
+    assert_eq!(
+        std::fs::read(target_eb.crypto_key()).expect("crypto_key untouched"),
+        TARGET_KEY
+    );
+    assert!(backups(&target_eb).is_empty(), "nothing moved to backups");
+    assert!(
+        target_eb
+            .banking_key()
+            .symlink_metadata()
+            .expect("symlink kept")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read(&real_pem).expect("symlink target untouched"),
+        b"-----BEGIN REAL TARGET KEY-----"
+    );
+
+    // 2. Symlinked crypto_key destination.
+    let target_ck = Instance::new("dst22-ck");
+    std::fs::create_dir_all(target_ck.secrets()).expect("secrets");
+    let real_ck = target_ck.secrets().join("real-crypto-key");
+    std::fs::write(&real_ck, TARGET_KEY).expect("write real crypto key");
+    std::os::unix::fs::symlink("real-crypto-key", target_ck.crypto_key())
+        .expect("symlink crypto_key");
+    target_ck.seed_sqlite(&["carol"]);
+
+    let err = import_archive(&out, &target_ck.db(), true, &target_ck.env())
+        .await
+        .expect_err("symlinked crypto_key destination must be refused");
+    assert!(
+        matches!(&err, ArchiveError::SymlinkDestination(p) if p == &target_ck.crypto_key()),
+        "{err}"
+    );
+    assert_eq!(target_ck.usernames(), ["carol"]);
+    assert!(backups(&target_ck).is_empty(), "nothing moved to backups");
+    assert!(
+        target_ck
+            .crypto_key()
+            .symlink_metadata()
+            .expect("symlink kept")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read(&real_ck).expect("symlink target untouched"),
+        TARGET_KEY
+    );
+}

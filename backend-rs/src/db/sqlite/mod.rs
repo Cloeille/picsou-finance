@@ -107,10 +107,14 @@ fn open_db_lock_file(db_path: &Path) -> Result<std::fs::File, SqliteError> {
     Ok(options.open(&lock_path)?)
 }
 
+/// Acquires a shared non-blocking advisory lock on `<db_path>.lock`, failing with
+/// [`SqliteError::Locked`] if an exclusive holder (such as `import_archive`) owns it.
+///
 /// The shared lock only guards against an offline archive import: a filesystem that cannot
 /// create or lock `<db>.lock` (some network or FUSE mounts) must not stop the server from
-/// starting, so such errors are logged and the database opens without the lock.
-fn try_lock_db_shared(db_path: &Path) -> Result<Option<std::fs::File>, SqliteError> {
+/// starting or a SQLite export from running, so non-`WouldBlock` errors are logged and the
+/// caller proceeds without the lock.
+pub(crate) fn try_lock_db_shared(db_path: &Path) -> Result<Option<std::fs::File>, SqliteError> {
     let file = match open_db_lock_file(db_path) {
         Ok(file) => file,
         Err(e) => {

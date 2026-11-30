@@ -97,6 +97,12 @@ pub enum ArchiveError {
     #[error("no place for the encryption key: set PICSOU_SECRETS_DIR on the target")]
     NoKeyDestination,
     #[error(
+        "no place for the Enable Banking key: ENABLEBANKING_PRIVATE_KEY_PATH is empty on the target"
+    )]
+    NoEnableBankingKeyDestination,
+    #[error("refusing to replace a symbolic link: {0}")]
+    SymlinkDestination(PathBuf),
+    #[error(
         "CRYPTO_ENCRYPTION_KEY is set on the target and differs from the archived key: the server would ignore the imported key, unset it first"
     )]
     KeyOverridden,
@@ -660,21 +666,26 @@ fn crypto_key_for_export(env: &Env) -> Result<Zeroizing<Vec<u8>>, ArchiveError> 
     Ok(Zeroizing::new(key.to_vec()))
 }
 
-fn enablebanking_key_path(env: &Env) -> PathBuf {
-    PathBuf::from(Config::enablebanking_private_key_path_of(env))
+fn enablebanking_key_path(env: &Env) -> Option<PathBuf> {
+    let path = Config::enablebanking_private_key_path_of(env);
+    (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
-/// The Enable Banking key the instance uses: its file, else the inline `ENABLEBANKING_PRIVATE_KEY`
-/// (literal `\n` standing for newlines, as the server reads it). A file that exists but cannot be
-/// read is an error, never "no key".
+/// The Enable Banking key the instance uses: its file (unless `ENABLEBANKING_PRIVATE_KEY_PATH` is
+/// explicitly empty), else the inline `ENABLEBANKING_PRIVATE_KEY` (literal `\n` standing for
+/// newlines, as the server reads it). A file that exists but cannot be read is an error, never
+/// "no key".
 fn enablebanking_key_for_export(env: &Env) -> Result<Option<Zeroizing<Vec<u8>>>, ArchiveError> {
-    let path = enablebanking_key_path(env);
-    let key = match read_bounded(
-        &path,
-        "the Enable Banking key",
-        MAX_KEY_BYTES,
-        "cannot read the Enable Banking key",
-    )? {
+    let file_key = match enablebanking_key_path(env) {
+        Some(path) => read_bounded(
+            &path,
+            "the Enable Banking key",
+            MAX_KEY_BYTES,
+            "cannot read the Enable Banking key",
+        )?,
+        None => None,
+    };
+    let key = match file_key {
         Some(bytes) => Some(bytes),
         None => env
             .raw("ENABLEBANKING_PRIVATE_KEY")
@@ -736,6 +747,22 @@ pub async fn export_archive(
     if output.exists() {
         return Err(ArchiveError::OutputExists(output.to_path_buf()));
     }
+    // For SQLite exports, hold the shared database lock across key reads and the snapshot so a
+    // concurrent import cannot swap the database and keys between reads. Filesystems that cannot
+    // create or lock `<db>.lock` continue without it.
+    let sqlite_lock = match source {
+        ExportSource::Postgres(_) => None,
+        ExportSource::Sqlite(path) => {
+            if !path.exists() && !super::sqlite::db_lock_path(path).exists() {
+                return Err(ArchiveError::SourceMissing(path.to_path_buf()));
+            }
+            let lock = super::sqlite::try_lock_db_shared(path)?;
+            if !path.exists() {
+                return Err(ArchiveError::SourceMissing(path.to_path_buf()));
+            }
+            lock
+        }
+    };
     let crypto_key = crypto_key_for_export(env)?;
     let enablebanking_key = enablebanking_key_for_export(env)?;
     let parent = parent_of(output);
@@ -757,6 +784,7 @@ pub async fn export_archive(
             SourceEngine::Sqlite
         }
     };
+    drop(sqlite_lock);
     let snapshot_bytes = std::fs::metadata(&snapshot)
         .map_err(io_err("cannot read the snapshot"))?
         .len();
@@ -918,8 +946,13 @@ impl Placement {
     }
 
     fn move_aside(&mut self, original: &Path) -> Result<(), ArchiveError> {
-        if original.symlink_metadata().is_err() {
-            return Ok(());
+        let meta = match original.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(io_err("cannot inspect an existing file")(e)),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(ArchiveError::SymlinkDestination(original.to_path_buf()));
         }
         let dir = self.backup_dir()?;
         let name = original.file_name().unwrap_or_default();
@@ -1126,6 +1159,18 @@ fn read_sealed(path: &Path) -> Result<Vec<u8>, ArchiveError> {
     Ok(bytes)
 }
 
+/// Refuses a key destination that is a symbolic link before replacement moves any file.
+fn reject_symlink(path: &Path) -> Result<(), ArchiveError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err(ArchiveError::SymlinkDestination(path.to_path_buf()))
+        }
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_err("cannot inspect a key destination")(e)),
+    }
+}
+
 /// Restores an archive into the SQLite database file `db_path`.
 ///
 /// Nothing of the target is touched before the passphrase, the format, the migration, the row
@@ -1152,12 +1197,22 @@ pub async fn import_archive(
     drop(zip);
 
     let key_dest = crypto_key_file(env).ok_or(ArchiveError::NoKeyDestination)?;
+    let enablebanking_dest = match &contents.enablebanking_key {
+        Some(_) => {
+            Some(enablebanking_key_path(env).ok_or(ArchiveError::NoEnableBankingKeyDestination)?)
+        }
+        None => None,
+    };
     if env
         .raw("CRYPTO_ENCRYPTION_KEY")
         .filter(|v| !v.is_empty())
         .is_some_and(|key| key.as_bytes() != trim_newline(&contents.crypto_key))
     {
         return Err(ArchiveError::KeyOverridden);
+    }
+    reject_symlink(&key_dest)?;
+    if let Some(dest) = &enablebanking_dest {
+        reject_symlink(dest)?;
     }
     if !replace && holds_data(db_path) {
         return Err(ArchiveError::TargetNotEmpty(db_path.to_path_buf()));
@@ -1180,13 +1235,13 @@ pub async fn import_archive(
     if !replace && holds_data(db_path) {
         return Err(ArchiveError::TargetNotEmpty(db_path.to_path_buf()));
     }
+    reject_symlink(&key_dest)?;
+    if let Some(dest) = &enablebanking_dest {
+        reject_symlink(dest)?;
+    }
     ensure_not_in_use(db_path)?;
 
     let mut placement = Placement::new(parent.join("backups"), SystemClock.now().timestamp());
-    let enablebanking_dest = contents
-        .enablebanking_key
-        .is_some()
-        .then(|| enablebanking_key_path(env));
     let outcome = (|| -> Result<(), ArchiveError> {
         for path in sidecars(db_path) {
             placement.move_aside(&path)?;
@@ -1591,12 +1646,12 @@ mod tests {
         let default_env = Env::default();
         assert_eq!(
             enablebanking_key_path(&default_env),
-            PathBuf::from("/data/keys/enablebanking-private.pem")
+            Some(PathBuf::from("/data/keys/enablebanking-private.pem"))
         );
         let dev_env = Env::from_map([("SPRING_PROFILES_ACTIVE", "foo, dev")]);
         assert_eq!(
             enablebanking_key_path(&dev_env),
-            PathBuf::from(".local/keys/enablebanking-private.pem")
+            Some(PathBuf::from(".local/keys/enablebanking-private.pem"))
         );
         let override_env = Env::from_map([
             ("SPRING_PROFILES_ACTIVE", "dev"),
@@ -1604,8 +1659,120 @@ mod tests {
         ]);
         assert_eq!(
             enablebanking_key_path(&override_env),
-            PathBuf::from("/custom/key.pem")
+            Some(PathBuf::from("/custom/key.pem"))
         );
+
+        // An explicitly empty path disables the file lookup rather than selecting the default PEM.
+        let empty_env = Env::from_map([("ENABLEBANKING_PRIVATE_KEY_PATH", "")]);
+        assert_eq!(enablebanking_key_path(&empty_env), None);
+        let empty_dev_env = Env::from_map([
+            ("SPRING_PROFILES_ACTIVE", "dev"),
+            ("ENABLEBANKING_PRIVATE_KEY_PATH", ""),
+        ]);
+        assert_eq!(enablebanking_key_path(&empty_dev_env), None);
+        assert_eq!(
+            enablebanking_key_for_export(&empty_dev_env).expect("no inline key"),
+            None
+        );
+
+        let empty_with_inline = Env::from_map([
+            ("SPRING_PROFILES_ACTIVE", "dev"),
+            ("ENABLEBANKING_PRIVATE_KEY_PATH", ""),
+            (
+                "ENABLEBANKING_PRIVATE_KEY",
+                "-----BEGIN PRIVATE KEY-----\\nINLINE\\n-----END PRIVATE KEY-----",
+            ),
+        ]);
+        assert_eq!(
+            enablebanking_key_for_export(&empty_with_inline)
+                .expect("inline key")
+                .as_deref()
+                .map(Vec::as_slice),
+            Some(&b"-----BEGIN PRIVATE KEY-----\nINLINE\n-----END PRIVATE KEY-----"[..])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn move_aside_refuses_a_symlink_without_creating_a_backup() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-sym").expect("dir");
+        let real_key = dir.0.join("real.pem");
+        std::fs::write(&real_key, b"-----BEGIN PRIVATE KEY-----").expect("write real");
+        let link = dir.0.join("enablebanking-private.pem");
+        std::os::unix::fs::symlink("real.pem", &link).expect("symlink");
+
+        let mut placement = Placement::new(dir.0.join("backups"), 1_790_000_000);
+        let err = placement.move_aside(&link).expect_err("symlink refused");
+        assert!(
+            matches!(err, ArchiveError::SymlinkDestination(ref p) if p == &link),
+            "{err}"
+        );
+        assert!(placement.backup_dir.is_none());
+        assert!(!dir.0.join("backups").exists());
+        assert!(
+            link.symlink_metadata()
+                .expect("link still there")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read(&real_key).expect("real key untouched"),
+            b"-----BEGIN PRIVATE KEY-----"
+        );
+
+        // A dangling symlink is also rejected cleanly.
+        let dangling = dir.0.join("dangling.pem");
+        std::os::unix::fs::symlink("missing.pem", &dangling).expect("dangling symlink");
+        let err = reject_symlink(&dangling).expect_err("dangling symlink refused");
+        assert!(
+            matches!(err, ArchiveError::SymlinkDestination(ref p) if p == &dangling),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn sqlite_export_acquires_shared_lock_before_reading_keys() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-exp-lock").expect("dir");
+        let db_path = dir.0.join("picsou.db");
+        let db = SqliteDb::open(&db_path).expect("open");
+        db.migrate().expect("migrate");
+        db.close().await;
+        drop(db);
+
+        let exclusive =
+            super::super::sqlite::try_lock_db_exclusive(&db_path).expect("exclusive lock");
+        // Omit CRYPTO_ENCRYPTION_KEY and PICSOU_SECRETS_DIR on purpose: if export read keys before
+        // taking the shared lock, it would fail with NoCryptoKey instead of Sqlite(Locked).
+        let env = Env::from_map([(PASSPHRASE_VARIABLE, PASSPHRASE)]);
+        let out = dir.0.join("out.picsou-archive");
+        let err = export_archive(ExportSource::Sqlite(&db_path), &out, &env)
+            .await
+            .expect_err("exclusive import lock must block export before key reads");
+        assert!(
+            matches!(err, ArchiveError::Sqlite(SqliteError::Locked(_))),
+            "{err}"
+        );
+        assert!(!out.exists());
+        drop(exclusive);
+
+        // When the lock file cannot be opened for a non-WouldBlock reason (here: a directory at
+        // `<db>.lock`), export continues without the lock instead of failing.
+        let lock_path = super::super::sqlite::db_lock_path(&db_path);
+        std::fs::remove_file(&lock_path).expect("remove lock file");
+        std::fs::create_dir(&lock_path).expect("dir at lock path");
+        let secrets_dir = dir.0.join("secrets");
+        std::fs::create_dir_all(&secrets_dir).expect("secrets");
+        std::fs::write(secrets_dir.join("crypto_key"), KEY).expect("crypto_key");
+        let env_with_key = Env::from_map([
+            (PASSPHRASE_VARIABLE, PASSPHRASE.to_owned()),
+            ("PICSOU_SECRETS_DIR", secrets_dir.display().to_string()),
+            ("ENABLEBANKING_PRIVATE_KEY_PATH", String::new()),
+        ]);
+        let report = export_archive(ExportSource::Sqlite(&db_path), &out, &env_with_key)
+            .await
+            .expect("export proceeds when lock file cannot be opened");
+        assert_eq!(report.source_engine, SourceEngine::Sqlite);
+        assert!(out.exists());
     }
 
     #[test]

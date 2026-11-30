@@ -18,14 +18,18 @@ install that runs PostgreSQL is deferred, as is any in-app button. A Docker inst
 ### Usage
 
 The passphrase comes from `PICSOU_ARCHIVE_PASSPHRASE` only (at least 12 characters, never
-printed). The commands read the database from `DATABASE_URL` or `SPRING_DATASOURCE_URL`, like
-`picsou migrate`.
+printed). Prompt for it without echoing and pass the variable by name so the value stays out of
+shell history and command-line arguments. The commands read the database from `DATABASE_URL` or
+`SPRING_DATASOURCE_URL`, like `picsou migrate`.
 
 Docker, export (PostgreSQL or SQLite source):
 
 ```bash
-docker compose exec -e PICSOU_ARCHIVE_PASSPHRASE='a long passphrase' app \
+read -rs -p "Archive passphrase: " PICSOU_ARCHIVE_PASSPHRASE; echo
+export PICSOU_ARCHIVE_PASSPHRASE
+docker compose exec -e PICSOU_ARCHIVE_PASSPHRASE app \
   picsou export-archive /data/picsou.picsou-archive
+unset PICSOU_ARCHIVE_PASSPHRASE
 docker compose cp app:/data/picsou.picsou-archive .
 ```
 
@@ -35,27 +39,31 @@ one (its key file, else the inline `ENABLEBANKING_PRIVATE_KEY`). It never holds 
 output file.
 
 Desktop, import. **Stop the app first**: the import refuses to run while a Picsou has the
-database open, and holds an exclusive lock on `<db>.lock` (shared with `SqliteDb::open`) through
-placement and rollback so startup cannot open a half-replaced database. Set the variables the
-desktop shell sets, with `<data>` the app's data directory (quoted so paths containing spaces,
-such as macOS `Application Support/Picsou`, stay one argument):
+database open, and holds an exclusive lock on `<db>.lock` (shared with `SqliteDb::open` and
+SQLite exports) through placement and rollback so startup cannot open a half-replaced database.
+Set the variables the desktop shell sets, with `<data>` the app's data directory (quoted so paths
+containing spaces, such as macOS `Application Support/Picsou`, stay one argument):
 
 ```bash
-PICSOU_ARCHIVE_PASSPHRASE='a long passphrase' \
+read -rs -p "Archive passphrase: " PICSOU_ARCHIVE_PASSPHRASE; echo
+export PICSOU_ARCHIVE_PASSPHRASE
 DATABASE_URL="sqlite:///<data>/picsou.db" \
 PICSOU_SECRETS_DIR="<data>/secrets" \
 ENABLEBANKING_PRIVATE_KEY_PATH="<data>/secrets/enablebanking-private.pem" \
 picsou import-archive picsou.picsou-archive
+unset PICSOU_ARCHIVE_PASSPHRASE
 ```
 
 To replace a target database that already holds users, pass `--replace`:
 
 ```bash
-PICSOU_ARCHIVE_PASSPHRASE='a long passphrase' \
+read -rs -p "Archive passphrase: " PICSOU_ARCHIVE_PASSPHRASE; echo
+export PICSOU_ARCHIVE_PASSPHRASE
 DATABASE_URL="sqlite:///<data>/picsou.db" \
 PICSOU_SECRETS_DIR="<data>/secrets" \
 ENABLEBANKING_PRIVATE_KEY_PATH="<data>/secrets/enablebanking-private.pem" \
 picsou import-archive picsou.picsou-archive --replace
+unset PICSOU_ARCHIVE_PASSPHRASE
 ```
 
 Pass `--help` (or `-h`) to `picsou export-archive` or `picsou import-archive` to print usage without
@@ -65,9 +73,11 @@ The key is written to `PICSOU_SECRETS_DIR/crypto_key`, the only place the server
 besides `CRYPTO_ENCRYPTION_KEY` (an import is refused when that variable holds a different key).
 
 An import into a database that has any user is refused unless `--replace` is given. With
-`--replace` (or on an empty target) the old `picsou.db` (with `-wal`/`-shm`/`-journal`) and keys
-move to `<data>/backups/<unix-seconds>-before-import/` first (seconds zero-padded to 12 digits,
-like the desktop upgrade backups). The target's `jwt_secret` is kept: users sign in again.
+`--replace` (or on an empty target) the old `picsou.db` (with `-wal`/`-shm`/`-journal`) and
+replaced keys move to `<data>/backups/<unix-seconds>-before-import/` first (seconds zero-padded to
+12 digits, like the desktop upgrade backups). If the archive does not contain an Enable Banking
+key, any existing Enable Banking key file on the target is left in place and is not moved to
+backups. The target's `jwt_secret` is kept: users sign in again.
 
 ### Key files
 
@@ -82,15 +92,15 @@ like the desktop upgrade backups). The target's `jwt_secret` is kept: users sign
 
 ```
 export: PostgreSQL --shared migration lock + verify + snapshot--> temp picsou.db ┐
-        SQLite     --VACUUM INTO--------------------------------> temp picsou.db ┤
+        SQLite     --shared <db>.lock across keys + VACUUM INTO-> temp picsou.db ┤
         + crypto_key (+ pem) + manifest.json --zip--> seal --> temp file
         --hard link (fallback: create_new)--> out (0600)
 
-import: open (passphrase) -> format and manifest checks -> fast read-only target-empty check
+import: open (passphrase) -> format and manifest checks -> fast read-only target-empty & symlink checks
         -> write picsou.db to a staging directory beside the target
         -> exact row counts and table set == manifest (before any migration)
         -> migrate, verify schema, integrity, foreign keys (all on the staged copy)
-        -> acquire exclusive <db>.lock -> re-check target empty & exclusive SQLite probe
+        -> acquire exclusive <db>.lock -> re-check target empty, symlink destinations & exclusive SQLite probe
         -> move the old files (including -wal/-shm/-journal) to backups/
         -> rename the staged db into place, write the keys
         -> on any failure: remove only what was placed, move back only what was moved
@@ -114,9 +124,15 @@ row counts and `created_at`.
   rather than write an archive that cannot be imported. An import reads the 8-byte magic first and
   refuses a file over the maximum archive size before reading past the cap.
 - An Enable Banking key file that exists but cannot be read stops the export; only a missing file
-  counts as "no key". Its path matches the runtime (`ENABLEBANKING_PRIVATE_KEY_PATH`, else
-  `.local/keys/enablebanking-private.pem` under `SPRING_PROFILES_ACTIVE=dev`, else
+  counts as "no key". Its path matches the runtime (`ENABLEBANKING_PRIVATE_KEY_PATH` when set,
+  including an explicit empty value to skip the file and use inline `ENABLEBANKING_PRIVATE_KEY`;
+  otherwise `.local/keys/enablebanking-private.pem` under `SPRING_PROFILES_ACTIVE=dev`, else
   `/data/keys/enablebanking-private.pem`).
+- A SQLite export acquires the shared `<db>.lock` before reading keys and holds it until the
+  snapshot finishes, so a concurrent import cannot mix keys from one generation with a database from
+  another (filesystems that cannot create or lock `<db>.lock` continue without it).
+- Import refuses symlinked key destinations (`crypto_key` or `ENABLEBANKING_PRIVATE_KEY_PATH` when
+  the archive carries one) before moving any target file.
 
 ## Technical choices
 
@@ -149,13 +165,17 @@ row counts and `created_at`.
 
 ## Tests
 
-- Unit (`db/archive.rs`, `db/sqlite/mod.rs`, `db/release_cli.rs`): the format tests of slice 1, plus
+- Unit (`config.rs`, `db/archive.rs`, `db/sqlite/mod.rs`, `db/release_cli.rs`): the format tests of
+  slice 1, plus
+  `empty_enablebanking_private_key_path_disables_default_file_lookup`,
   `the_backup_directory_name_is_zero_padded_like_the_desktop_upgrade`,
   `a_size_over_the_limit_is_refused`,
   `a_big_file_or_a_foreign_file_is_refused_before_it_is_read`,
   `write_private_never_replaces_a_file`,
   `oversized_key_files_are_rejected_without_reading_past_the_cap`,
   `enablebanking_key_path_matches_runtime_dev_and_default_rules`,
+  `move_aside_refuses_a_symlink_without_creating_a_backup` (Unix),
+  `sqlite_export_acquires_shared_lock_before_reading_keys`,
   `move_aside_allocates_distinct_backup_names_for_three_same_basenames`,
   `rollback_reports_retained_backup_paths_when_restoration_fails` (Unix, skipped as root),
   `exclusive_db_lock_blocks_sqlite_open_and_shared_locks_coexist`,
@@ -176,7 +196,10 @@ row counts and `created_at`.
   `export_from_postgres_refuses_a_history_ahead_of_this_binary` (always on PostgreSQL),
   `an_external_sqlite_connection_without_lockfile_is_still_refused`,
   `a_failed_verification_leaves_an_uncheckpointed_target_wal_untouched`,
-  `a_stale_rollback_journal_is_moved_aside_on_replace`.
+  `a_stale_rollback_journal_is_moved_aside_on_replace`,
+  `sqlite_export_succeeds_while_picsou_holds_shared_lock`,
+  `empty_enablebanking_key_path_uses_inline_key_and_refuses_import_when_empty`,
+  `import_refuses_symlinked_key_destinations_before_moving_anything` (Unix).
 
 ## Links
 
