@@ -162,7 +162,7 @@ export function LouvePanel({ onConnected }: LouvePanelProps = {}) {
         <CardContent className="flex flex-wrap items-center gap-3">
           <Buildings className="size-5 text-muted-foreground" />
           {isActive ? (
-            <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">{t('sync.louve.connected')}</Badge>
+            <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">{t('sync.louve.connected')}</Badge>
           ) : needsReconnect ? (
             <Badge className="bg-destructive/10 text-destructive">{t('sync.louve.needsReconnect')}</Badge>
           ) : (

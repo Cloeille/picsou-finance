@@ -169,7 +169,7 @@ function MonthEndForm({ accountId, history, amountOwed, onClose }: MonthEndFormP
           disabled={saving || modified.size === 0}
         >
           {saving && (
-            <CircleNotch size={12} className=".5 animate-spin" />
+            <CircleNotch size={12} className="animate-spin" />
           )}
           {t('accounts.addSnapshot')}
           {modified.size > 0 && ` (${modified.size})`}

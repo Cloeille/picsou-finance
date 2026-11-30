@@ -138,8 +138,8 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 ## 5. Components
 
 ### Buttons
-- **Shape:** rounded-md (0.5rem), `bg-clip-padding` to keep backgrounds crisp on the radius.
-- **Primary:** Emerald (`bg-primary`) with `primary-foreground` text (white in light mode, Forest `#062A1F` in dark mode); hover drops to 80% opacity (`hover:bg-primary/80`) for a settled, not flashy, response. Default height 2.5rem (h-10), padding px-8.
+- **Shape:** rounded-lg (0.625rem), `bg-clip-padding` to keep backgrounds crisp on the radius.
+- **Primary:** Emerald (`bg-primary`) with `primary-foreground` text (white in light mode, Forest `#062A1F` in dark mode); hover drops to 80% opacity (`hover:bg-primary/80`) for a settled, not flashy, response. Default height 2.5rem (h-10), padding px-4.
 - **Active feedback:** `active:not-aria-[haspopup]:scale-[0.96]` — a subtle 4% press scale, the "posé et vivant" gesture. Buttons with popovers (dropdowns) do not scale, since the click opens rather than commits.
 - **Secondary / Outline / Ghost:** secondary uses Soft Secondary surface; outline uses Hairline Border with input-tinted background; ghost is transparent until hover, where it picks up Muted Surface. All share the same height, radius, and motion as Primary.
 - **Destructive:** a tinted red (`bg-destructive/10`), not a solid red — the danger is legible without shouting, and darkens on hover.
@@ -147,17 +147,17 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Icon buttons:** square (`size-10`), same radius, icon scaled to 1rem.
 
 ### Badges
-- **Shape:** rounded-full, height 1.25rem (h-5), 0.625rem text — the smallest typographic element in the system.
+- **Shape:** rounded-md (0.5rem), height 1.5rem (h-6), 0.75rem (`text-xs`) text — compact status chips and tags.
 - **Variants:** default (Emerald), secondary (Soft Secondary), destructive (Alert Red at 10% tint), outline (bordered, input-tinted). Same tonal logic as buttons, miniaturized.
 
 ### Cards
-- **Corner:** rounded-4xl (1.625rem) — the most generous radius in the system. Cards are the soft containers of the dashboard.
-- **Background:** Card Light surface; `ring-1 ring-foreground/10` defines the edge. No shadow at rest.
-- **Padding:** 1rem (px-4, py-4) default; `size="sm"` tightens to 0.75rem. Header and footer pin to the card's rounded corners via `rounded-t-4xl` / `rounded-b-4xl`.
+- **Corner:** rounded-xl (0.875rem) — soft containers that sit one step rounder than controls (`rounded-lg`).
+- **Background:** Card Light surface; hairline `border border-border/60` defines the edge. No shadow at rest.
+- **Padding:** 1rem (px-4, py-4) default; `size="sm"` tightens to 0.75rem. Header and footer pin to the card's rounded corners via `rounded-t-xl` / `rounded-b-xl`.
 - **Title:** `cn-card-title` (1rem, 600) — compact and confident per the Small-Bold Rule.
 
 ### Inputs
-- **Shape:** rounded-md (0.5rem), height 2.5rem (h-10), Hairline Border, background `bg-input/20` (a faint tint of the border color).
+- **Shape:** rounded-lg (0.625rem), height 2.5rem (h-10), Hairline Border, background `bg-input/20` (a faint tint of the border color), padding `px-3.5 py-2`.
 - **Focus:** border and box-shadow transition together; invalid state rings Alert Red at 20% (40% in dark).
 - **Placeholder:** `placeholder:text-muted-foreground/45` — softly faded so placeholders never masquerade as prefilled values.
 
@@ -166,7 +166,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Selects & Disclosures:** always Radix `Select` / `NativeSelect` and custom Phosphor `CaretDown` disclosure buttons — never OS-native `<select>` or `<details>` elements.
 - **Empty states:** framed inside a `Card` with compact `py-8` padding and no duplicate primary CTA when the page header already provides one.
 - **Progress bars:** unified `h-2 w-full rounded-full bg-muted` pill track (`Progress` default) across goals, envelopes, loans, liabilities, budget breakdown, and analysis panels. Only fixed viewport top-edge setup bars use `h-1 rounded-none`.
-- **Z-index tiers:** `MobileBottomNav` (`z-40`) < `Dialog`/`Sheet` (`z-50`) < `DropdownMenu`/`Select` (`z-[60]`, `collisionPadding={16}`) < `Tooltip` (`z-[70]`).
+- **Z-index tiers & popover containers:** `MobileBottomNav` (`z-40`) < `Dialog`/`Sheet` (`z-50`) < `DropdownMenu`/`Select` (`z-[60]`, `rounded-xl`, `collisionPadding={16}`) < `Tooltip` (`z-[70]`).
 
 ### Navigation
 - **Sidebar (desktop):** single full-height sidebar (`w-64`), Picsou coin wordmark (`picsou-wordmark.svg`, 27px tall) pinned at top, navigation items aligned via shared `--page-header-height` / `--page-header-gap` CSS tokens so the top outline of the first tab lines up with the first card below `PageHeader`, "What's new" + GitHub star card above one unified bottom account menu (Settings, Sync, Hide/show amounts, Admin, Logout).
