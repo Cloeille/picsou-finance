@@ -52,9 +52,10 @@ def _sections(text):
     parts = re.split(r"(?m)^### (.+)$", text)
     sections = {}
     for name, body in zip(parts[1::2], parts[2::2]):
-        body = body.strip("\n")
+        body, name = body.strip("\n"), name.strip()
         if body:
-            sections[name.strip()] = body
+            # A heading can repeat (two merges each added its own `### Fixed`): keep both.
+            sections[name] = sections[name] + "\n" + body if name in sections else body
     return sections
 
 

@@ -44,6 +44,11 @@ class ChangelogFragmentsTest(unittest.TestCase):
         ) + OLD)
         self.assertEqual(sorted(p.name for p in used), ["900-sso.added.md", "950-chart.fixed.md", "961-local-dates.fixed.md"])
 
+    def test_a_repeated_heading_under_unreleased_keeps_every_entry(self):
+        text = HEAD + "## [Unreleased]\n\n### Fixed\n\n- First.\n\n### Added\n\n- New.\n\n### Fixed\n\n- Second.\n\n" + OLD
+        new, _ = changelog.release(text, self.folder, "1.3.5", "2026-12-01")
+        self.assertIn("### Added\n\n- New.\n\n### Fixed\n\n- First.\n- Second.\n\n## [1.3.4]", new)
+
     def test_an_unreleased_section_alone_still_releases(self):
         text = HEAD + "## [Unreleased]\n\n### Changed\n\n- A change.\n\n" + OLD
         new, used = changelog.release(text, self.folder, "1.3.5", "2026-12-01")
