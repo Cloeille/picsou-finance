@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Categorization rule picker preview synchronization.** The rule word picker now fetches its
+  matching-transaction preview through a keyed TanStack Query with request cancellation, clears
+  stale preview rows on token or match-mode edits, and disables rule confirmation while edits are
+  debouncing or a preview is loading so stale transaction IDs cannot be submitted.
 - **Chart contrast, dark-mode scrollbars, and reduced motion.** Light-mode chart series
   (`--chart-1..5`), destructive button/banner tints, and muted chart/liability labels now meet
   WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
