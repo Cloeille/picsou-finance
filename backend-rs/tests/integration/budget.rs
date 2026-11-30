@@ -1063,9 +1063,10 @@ async fn recurring_label_matching_is_unicode_case_insensitive() {
     let series_id = created.json()["id"].as_i64().unwrap();
 
     // Direct lookup with lowercase accented equivalent must find the exact same row on both PG and SQLite.
-    let found = picsou::budget::recurring::find_by_label(&c.app.state.db, c.member, "élodie")
+    let by_label = picsou::budget::recurring::by_label(&c.app.state.db, c.member)
         .await
         .unwrap();
+    let found = by_label.get(&picsou::budget::recurring::label_key("élodie"));
     assert_eq!(found.map(|s| s.id), Some(series_id));
 
     // Detection on transactions with lowercase accented label updates the existing series instead of duplicating it.
