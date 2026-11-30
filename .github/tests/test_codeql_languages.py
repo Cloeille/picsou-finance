@@ -138,6 +138,7 @@ class CodeqlWorkflowTest(unittest.TestCase):
         )
         config = yaml.safe_load(init_step["with"]["config"])
         self.assertIn("desktop/src-tauri/**", config["paths-ignore"])
+        self.assertIn("backend-rs/tests/**", config["paths-ignore"])
 
 
 if __name__ == "__main__":
