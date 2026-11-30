@@ -27,9 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Hardened MFA verification and credential-change throttling.** `mfa_challenge_token` now carries
   the user's `token_version` and `POST /api/auth/mfa/verify` rejects challenges when the account is
   deactivated or `token_version` has changed (e.g. after a password change or admin recovery).
-  `mfa/verify` and `mfa/enroll/init` now throttle per user (with an additional per-IP cap on
-  `mfa/verify`), and `mfa/enroll/verify`, `mfa/disable`, `mfa/recovery-codes/regenerate`, and
-  `POST /api/auth/change-password` are rate-limited per user.
+  `mfa/verify`, `mfa/enroll/init`, and `PUT /api/desktop/lock` now throttle per user (with an
+  additional per-IP cap on `mfa/verify`), and `mfa/enroll/verify`, `mfa/disable`,
+  `mfa/recovery-codes/regenerate`, and `POST /api/auth/change-password` are rate-limited per user.
 - **First-launch setup wizard completion and reduced-motion intro.** The Done step now stays
   mounted after `POST /api/setup/complete` flips setup status to complete so auto-login, the
   summary, and the dashboard button can finish instead of bouncing prematurely to `/`; direct

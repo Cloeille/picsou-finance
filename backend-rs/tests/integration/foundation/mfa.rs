@@ -564,11 +564,12 @@ async fn start_mfa_login(app: &TestApp, username: &str, password: &str, ip: &str
 }
 
 fn wrong_code(app: &TestApp, secret: &str) -> &'static str {
-    if code(app, secret) == "000000" {
-        "111111"
-    } else {
-        "000000"
-    }
+    let valid =
+        [-1, 0, 1].map(|d| picsou::setup_auth::mfa::code_at_offset(&app.state, secret, d).unwrap());
+    ["000000", "111111", "222222", "333333"]
+        .into_iter()
+        .find(|c| valid.iter().all(|v| v.as_str() != *c))
+        .unwrap()
 }
 
 #[tokio::test]
@@ -598,6 +599,18 @@ async fn mfa_challenge_is_rejected_after_password_change_or_deactivation() {
     assert_eq!(rejected.json()["detail"], "Invalid MFA challenge");
     assert!(stale_after_pw.cookie("mfa_challenge_token").is_none());
     assert!(stale_after_pw.cookie("access_token").is_none());
+
+    // A fresh challenge issued after the password change carries the bumped token_version and works.
+    let fresh_after_pw = start_mfa_login(&app, ADMIN_USERNAME, "a-new-password", "127.0.0.1").await;
+    let accepted = fresh_after_pw
+        .post("/api/auth/mfa/verify")
+        .json(&json!({"code": code(&app, &secret)}))
+        .send()
+        .await;
+    assert_eq!(accepted.status, StatusCode::OK);
+    assert!(fresh_after_pw.cookie("mfa_challenge_token").is_none());
+    assert!(fresh_after_pw.cookie("access_token").is_some());
+    app.clock.advance(Duration::from_secs(30));
 
     // Deactivation without bumping token_version -> outstanding challenge fails.
     let stale_after_disable =

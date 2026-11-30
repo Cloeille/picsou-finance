@@ -99,7 +99,7 @@ AppUser (id, username, password_hash, role, member_id, ...)
 |---|---|---|---|---|
 | `access_token` | 15 min | API auth (existing) | login, refresh, mfa/verify, persistent-filter | logout; login (severs a pending/foreign session) |
 | `refresh_token` | 7 days | Rotate access token (existing) | login, refresh, mfa/verify, persistent-filter | logout, password change, mfa change; login (sever) |
-| `mfa_challenge` | 5 min | Single-purpose token to call `/api/auth/mfa/verify` | login (when 2FA on) | mfa/verify success, mfa/verify rate-limit lockout |
+| `mfa_challenge` | 5 min | Single-purpose token to call `/api/auth/mfa/verify` | login (when 2FA on) | mfa/verify success, mfa/verify rate-limit lockout, stale/invalid challenge rejection |
 | `persistent_token` | 90 days | Remember Me / trusted-device | login, mfa/verify (if rememberMe), SSO callback (if rememberMe), persistent-filter rotation | logout, password change, mfa change, session revoke; login (foreign "Remember Me") |
 | `reauth_proof` | 5 min | Proof of a fresh re-authentication for credential changes and the export | `POST /api/auth/reauth`, SSO `reauth` callback | logout; expiry |
 

@@ -531,9 +531,17 @@ pub async fn regenerate(
     .into_response())
 }
 
+/// The TOTP code of a base32 secret at `step + delta` from the clock's time; tests use it.
+pub fn code_at_offset(state: &AppState, secret: &str, delta: i64) -> Option<String> {
+    code_at(
+        secret,
+        state.clock.now().timestamp() / PERIOD as i64 + delta,
+    )
+}
+
 /// The current TOTP code of a base32 secret at the clock's time; tests use it to answer challenges.
 pub fn current_code(state: &AppState, secret: &str) -> Option<String> {
-    code_at(secret, state.clock.now().timestamp() / PERIOD as i64)
+    code_at_offset(state, secret, 0)
 }
 
 #[cfg(test)]
