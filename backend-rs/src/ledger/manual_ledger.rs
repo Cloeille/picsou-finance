@@ -13,7 +13,7 @@ use super::decimal::{HALF_UP, divide};
 use super::model::{Account, BalanceSnapshot, SnapshotSource};
 use super::prices::PriceRead;
 use super::snapshots::{self, NewSnapshot};
-use super::sync_values::java_is_blank;
+use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
 use crate::error::{AppError, AppResult};
 
@@ -23,7 +23,15 @@ fn sync_error(message: String) -> AppError {
 }
 
 fn is_eur(currency: &str) -> bool {
-    java_is_blank(currency) || currency.eq_ignore_ascii_case("EUR")
+    java_is_blank(currency) || java_trim(currency).eq_ignore_ascii_case("EUR")
+}
+
+fn canonical_currency(currency: &str) -> String {
+    if is_eur(currency) {
+        "EUR".to_owned()
+    } else {
+        java_trim(currency).to_uppercase()
+    }
 }
 
 /// toEurOrFail: a native amount in EUR; a missing rate aborts rather than writing an
@@ -36,10 +44,29 @@ pub async fn to_eur_or_fail(
     if is_eur(currency) {
         return Ok(amount);
     }
-    match prices.fx_rate_eur(&currency.to_uppercase()).await {
-        Some(rate) => Ok(amount * rate),
-        None => Err(sync_error(format!(
+    let code = java_trim(currency).to_uppercase();
+    match prices.fx_rate_eur(&code).await {
+        Some(rate) if rate > Decimal::ZERO => Ok(amount * rate),
+        _ => Err(sync_error(format!(
             "No EUR rate for {currency} -- cannot rebuild the balance history, try again once the rate is available"
+        ))),
+    }
+}
+
+async fn eur_to_currency_or_fail(
+    prices: &dyn PriceRead,
+    eur_amount: Decimal,
+    currency: &str,
+    reason: &str,
+) -> AppResult<Decimal> {
+    if is_eur(currency) {
+        return Ok(eur_amount);
+    }
+    let code = java_trim(currency).to_uppercase();
+    match prices.fx_rate_eur(&code).await {
+        Some(rate) if rate > Decimal::ZERO => Ok(divide(eur_amount, rate, 8, HALF_UP)),
+        _ => Err(sync_error(format!(
+            "No EUR rate for {currency} -- {reason}, try again once the rate is available"
         ))),
     }
 }
@@ -50,21 +77,60 @@ pub async fn to_native_or_fail(
     eur_amount: Decimal,
     currency: &str,
 ) -> AppResult<Decimal> {
-    if is_eur(currency) {
-        return Ok(eur_amount);
+    eur_to_currency_or_fail(
+        prices,
+        eur_amount,
+        currency,
+        "cannot anchor the balance on the hand-entered statement",
+    )
+    .await
+}
+
+/// Sums currency-grouped transaction amounts into the account's native currency.
+/// Rows already in the account's currency are summed directly without touching FX rates;
+/// foreign-currency rows convert through EUR, failing with 422 if a required rate is missing.
+async fn sum_in_account_currency(
+    totals: &[(String, Decimal)],
+    account_currency: &str,
+    prices: &dyn PriceRead,
+) -> AppResult<Decimal> {
+    let target = canonical_currency(account_currency);
+    let mut native_total = Decimal::ZERO;
+    let mut foreign_eur_total = Decimal::ZERO;
+    let mut has_foreign = false;
+
+    for (raw_currency, amount) in totals {
+        let tx_currency = canonical_currency(raw_currency);
+        if tx_currency == target {
+            native_total += *amount;
+        } else {
+            has_foreign = true;
+            foreign_eur_total += to_eur_or_fail(prices, *amount, &tx_currency).await?;
+        }
     }
-    match prices.fx_rate_eur(&currency.to_uppercase()).await {
-        Some(rate) if !rate.is_zero() => Ok(divide(eur_amount, rate, 8, HALF_UP)),
-        _ => Err(sync_error(format!(
-            "No EUR rate for {currency} -- cannot anchor the balance on the hand-entered statement, try again once the rate is available"
-        ))),
+
+    if has_foreign {
+        let converted = if is_eur(&target) {
+            foreign_eur_total.round_dp_with_strategy(8, HALF_UP)
+        } else {
+            eur_to_currency_or_fail(
+                prices,
+                foreign_eur_total,
+                &target,
+                "cannot compute the account balance",
+            )
+            .await?
+        };
+        native_total += converted;
     }
+    Ok(native_total)
 }
 
 /// computeManualLedgerBalance: the latest statement dated on or before today (its stored
 /// native figure, or its EUR value converted back for legacy rows) plus the transactions booked
 /// after it; same-day rows count when created after the statement was typed. Without any
-/// reached statement, the sum of every transaction.
+/// reached statement, the sum of every transaction. Transactions booked in another currency are
+/// converted into the account's currency via EUR (failing with 422 if a required rate is missing).
 pub async fn compute_manual_ledger_balance(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -79,7 +145,8 @@ pub async fn compute_manual_ledger_balance(
     )
     .await?;
     let Some(statement) = anchor else {
-        return Ok(transactions::sum_amount(&mut *conn, account.id).await?);
+        let totals = transactions::sum_amount_by_currency(&mut *conn, account.id).await?;
+        return sum_in_account_currency(&totals, &account.currency, prices).await;
     };
     let anchor_native = match statement.native_balance {
         Some(native) => native,
@@ -89,13 +156,14 @@ pub async fn compute_manual_ledger_balance(
     let entered_at = statement
         .statement_entered_at
         .unwrap_or(statement.created_at);
-    let after = transactions::sum_amount_after_statement(
+    let totals = transactions::sum_amount_by_currency_after_statement(
         &mut *conn,
         account.id,
         statement.date,
         entered_at,
     )
     .await?;
+    let after = sum_in_account_currency(&totals, &account.currency, prices).await?;
     Ok(anchor_native + after)
 }
 

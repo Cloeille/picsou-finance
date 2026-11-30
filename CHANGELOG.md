@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Manual transaction currency default and multi-currency ledger balances.** Adding a manual
+  transaction without an explicit currency now inherits the account's currency instead of defaulting
+  to `EUR`, and manual ledger balance recalculation converts foreign-currency transactions into the
+  account's currency (returning HTTP 422 if a required FX rate is unavailable) so balances and
+  reconstructed snapshots stay aligned.
 - **Admin identity and impersonation checks.** Deleting a member, managing personal MCP access
   keys (list, revoke, and creation rate-limiting), geocoding rate-limiting, and admin settings
   integration checks now use the authenticated user's own member ID rather than any `?memberId=`
