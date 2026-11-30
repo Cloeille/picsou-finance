@@ -566,6 +566,7 @@ pub struct AccountDisplayPref {
     pub member_id: i64,
     pub list_position: Option<i32>,
     pub list_collapsed: bool,
+    pub dashboard_pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]

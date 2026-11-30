@@ -12,6 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Contributors page (#696).** Settings → System → About opens the list of everyone who
   contributed to Picsou: the top three on a podium, then the full ranking with commits, merged pull
   requests and lines changed. Each release refreshes it, and it loads with no request to GitHub.
+## [1.3.4] — 2026-11-30
+
+### Added
+
+- **Encrypted archive to move an instance between Docker and the desktop app.**
+  `picsou export-archive <out>` packs a PostgreSQL or SQLite instance (database, encryption key,
+  Enable Banking key) into one file sealed with AES-256-GCM under a passphrase from
+  `PICSOU_ARCHIVE_PASSPHRASE`, and `picsou import-archive <in> [--replace]` restores it into a
+  SQLite database with the app stopped. The import checks the archived database in a staging
+  directory first, then moves any previous data to `backups/`, and puts it back if a step fails.
+  First step of #865: importing into PostgreSQL is not supported yet.
+- **Favourite accounts on the dashboard (#805).** A Pin to dashboard button on an account page
+  adds a compact card for that account to your dashboard: its balance and, for an account with
+  holdings, its performance over the selected period. Pins are yours alone, shared accounts
+  included, and change no total.
 
 ### Changed
 

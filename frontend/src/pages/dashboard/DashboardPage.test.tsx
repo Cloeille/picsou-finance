@@ -13,6 +13,7 @@ const hooks = vi.hoisted(() => ({
   usePnl: vi.fn(),
   useHistory: vi.fn(),
   useBankSyncStatus: vi.fn(),
+  useAccounts: vi.fn(),
 }))
 
 vi.mock('@/features/dashboard/hooks', () => ({
@@ -21,6 +22,7 @@ vi.mock('@/features/dashboard/hooks', () => ({
   usePnl: hooks.usePnl,
 }))
 vi.mock('@/features/history/hooks', () => ({ useHistory: hooks.useHistory }))
+vi.mock('@/features/accounts/hooks', () => ({ useAccounts: hooks.useAccounts }))
 vi.mock('@/features/sync/hooks', () => ({ useBankSyncStatus: hooks.useBankSyncStatus }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -110,6 +112,7 @@ describe('DashboardPage portfolio performance', () => {
     })
     hooks.useHistory.mockReturnValue({ data: [] })
     hooks.useBankSyncStatus.mockReturnValue({ data: [] })
+    hooks.useAccounts.mockReturnValue({ data: [] })
   })
 
   it('names the performance row for screen readers', () => {
@@ -211,6 +214,7 @@ describe('DashboardPage financial wealth mode', () => {
     })
     hooks.useHistory.mockReturnValue({ data: [] })
     hooks.useBankSyncStatus.mockReturnValue({ data: [] })
+    hooks.useAccounts.mockReturnValue({ data: [] })
     distributionPieSpy.mockClear()
   })
 
@@ -308,6 +312,7 @@ describe('DashboardPage goals card', () => {
     hooks.usePnl.mockReturnValue({ data: undefined })
     hooks.useHistory.mockReturnValue({ data: [] })
     hooks.useBankSyncStatus.mockReturnValue({ data: [] })
+    hooks.useAccounts.mockReturnValue({ data: [] })
   })
 
   it('renders the goal list without a tagline footer beneath it', () => {

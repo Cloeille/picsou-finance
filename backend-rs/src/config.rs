@@ -691,6 +691,25 @@ impl Config {
             })
     }
 
+    /// Enable Banking private key path: `ENABLEBANKING_PRIVATE_KEY_PATH` when set (including an
+    /// explicit empty value, which disables the file lookup so inline `ENABLEBANKING_PRIVATE_KEY`
+    /// is used), otherwise `.local/keys/enablebanking-private.pem` under the `dev` profile or
+    /// `/data/keys/enablebanking-private.pem`. Shared by startup, export, and import.
+    pub fn enablebanking_private_key_path_of(env: &Env) -> String {
+        let dev = env
+            .get("SPRING_PROFILES_ACTIVE")
+            .is_some_and(|p| p.split(',').any(|p| p.trim() == "dev"));
+        env.or(
+            "ENABLEBANKING_PRIVATE_KEY_PATH",
+            if dev {
+                ".local/keys/enablebanking-private.pem"
+            } else {
+                "/data/keys/enablebanking-private.pem"
+            },
+        )
+        .to_owned()
+    }
+
     pub fn load(env: &Env) -> Result<Self, ConfigError> {
         let secrets = secrets::bootstrap(env).map_err(|e| invalid(e.to_string()))?;
         Self::from_resolved(env, &secrets)
@@ -908,16 +927,7 @@ impl Config {
                     )
                     .to_owned(),
                 private_key: env.or("ENABLEBANKING_PRIVATE_KEY", "").to_owned(),
-                private_key_path: env
-                    .or(
-                        "ENABLEBANKING_PRIVATE_KEY_PATH",
-                        if dev {
-                            ".local/keys/enablebanking-private.pem"
-                        } else {
-                            "/data/keys/enablebanking-private.pem"
-                        },
-                    )
-                    .to_owned(),
+                private_key_path: Self::enablebanking_private_key_path_of(env),
                 base_url: env
                     .or("ENABLEBANKING_BASE_URL", "https://api.enablebanking.com")
                     .to_owned(),
@@ -1287,5 +1297,49 @@ mod tests {
         let cfg = Config::load(&env).unwrap();
         assert_eq!(cfg.desktop_token.as_deref(), Some("deadbeef0123"));
         assert!(cfg.desktop_legacy_postgres);
+    }
+
+    #[test]
+    fn empty_enablebanking_private_key_path_disables_default_file_lookup() {
+        let default_cfg = Config::load(&base_env()).unwrap();
+        assert_eq!(
+            default_cfg.enablebanking.private_key_path,
+            "/data/keys/enablebanking-private.pem"
+        );
+
+        let mut dev_env = base_env();
+        dev_env.set("SPRING_PROFILES_ACTIVE", "dev");
+        let dev_cfg = Config::load(&dev_env).unwrap();
+        assert_eq!(
+            dev_cfg.enablebanking.private_key_path,
+            ".local/keys/enablebanking-private.pem"
+        );
+
+        // An explicitly empty variable must stay empty (not fall back to the profile default)
+        // so the loader ignores any default PEM file and uses inline ENABLEBANKING_PRIVATE_KEY.
+        let mut empty_env = base_env();
+        empty_env.set("ENABLEBANKING_PRIVATE_KEY_PATH", "");
+        assert_eq!(Config::enablebanking_private_key_path_of(&empty_env), "");
+        assert_eq!(
+            Config::load(&empty_env)
+                .unwrap()
+                .enablebanking
+                .private_key_path,
+            ""
+        );
+
+        let mut empty_dev_env = dev_env;
+        empty_dev_env.set("ENABLEBANKING_PRIVATE_KEY_PATH", "");
+        assert_eq!(
+            Config::enablebanking_private_key_path_of(&empty_dev_env),
+            ""
+        );
+        assert_eq!(
+            Config::load(&empty_dev_env)
+                .unwrap()
+                .enablebanking
+                .private_key_path,
+            ""
+        );
     }
 }

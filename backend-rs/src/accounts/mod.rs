@@ -44,6 +44,7 @@ pub fn register(routes: &mut Routes) {
         .put("/api/accounts/{id}", service::update)
         .put("/api/accounts/{id}/visibility", service::set_hidden)
         .put("/api/accounts/{id}/display", service::set_collapsed)
+        .put("/api/accounts/{id}/pinned", service::set_pinned)
         .get("/api/accounts/{id}/history", service::get_history)
         .post("/api/accounts/{id}/history", service::add_snapshot)
         .get("/api/accounts/{id}/transactions", service::get_transactions)

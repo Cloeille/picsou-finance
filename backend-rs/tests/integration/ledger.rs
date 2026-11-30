@@ -14,6 +14,7 @@ mod manual_transactions;
 mod merchants;
 mod peer_loans;
 mod prices;
+mod reconstruct;
 mod sidecar;
 mod sidecar_import;
 mod support;

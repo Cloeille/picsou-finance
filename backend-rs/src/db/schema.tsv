@@ -46,6 +46,7 @@ column	account	type	account_type
 column	account	updated_at	timestamptz
 column	account_display_pref	account_id	int8
 column	account_display_pref	created_at	timestamptz
+column	account_display_pref	dashboard_pinned	bool
 column	account_display_pref	id	int8
 column	account_display_pref	list_collapsed	bool
 column	account_display_pref	list_position	int4

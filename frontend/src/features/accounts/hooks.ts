@@ -565,6 +565,15 @@ export function useSetListCollapsed() {
   })
 }
 
+export function useSetDashboardPinned() {
+  return useInvalidatingMutation({
+    mutationFn: ({ id, pinned }: { id: number; pinned: boolean }) =>
+      accountsApi.setDashboardPinned(id, pinned),
+    invalidates: (_data, variables) => [['accounts'], ['accounts', variables.id]],
+    awaitRefresh: true,
+  })
+}
+
 // awaitRefresh keeps isPending true until the list has refetched: the arrows stay
 // disabled until the next move can start from the order the server saved.
 export function useSetDisplayOrder() {

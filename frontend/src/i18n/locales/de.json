@@ -149,6 +149,7 @@
       "financial": "Entwicklung des Finanzvermögens"
     },
     "portfolioPerformance": "portfolio performance",
+    "favouriteAccounts": "Favorisierte Konten",
     "liabilities": "Verbindlichkeiten",
     "monthlyPayment": "Monatliche Rate",
     "perMonthSuffix": "/Monat",
@@ -310,6 +311,7 @@
     "moveUp": "Nach oben",
     "moveDown": "Nach unten",
     "collapseAccount": "Konto einklappen",
+    "pinToDashboard": "An das Dashboard anheften",
     "expandAccount": "Konto ausklappen",
     "collapsedRecap": "{{count}} eingeklapptes Konto",
     "collapsedRecap_other": "{{count}} eingeklappte Konten",
