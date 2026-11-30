@@ -307,6 +307,7 @@ pub async fn set_password(
     headers: HeaderMap,
     Json(request): Json<SetPasswordRequest>,
 ) -> AppResult<Response> {
+    let sso_at = current_sso_at(&state, &headers, Some(auth.user.id)).await?;
     let mut tx = state.db.begin().await?;
     let user = lock_user(&mut tx.as_handle(), auth.user.id).await?;
     require_proof(&state, &user, &headers)?;
@@ -333,7 +334,6 @@ pub async fn set_password(
     .execute(&mut tx)
     .await?;
     tx.commit().await?;
-    let sso_at = current_sso_at(&state, &headers).await?;
     let jar = reissue(&state, user.id, sso_at, &ip, &headers).await?;
     audit(
         &state,
