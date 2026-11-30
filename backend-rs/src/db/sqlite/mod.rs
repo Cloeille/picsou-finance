@@ -107,12 +107,24 @@ fn open_db_lock_file(db_path: &Path) -> Result<std::fs::File, SqliteError> {
     Ok(options.open(&lock_path)?)
 }
 
-fn try_lock_db_shared(db_path: &Path) -> Result<std::fs::File, SqliteError> {
-    let file = open_db_lock_file(db_path)?;
+/// The shared lock only guards against an offline archive import: a filesystem that cannot
+/// create or lock `<db>.lock` (some network or FUSE mounts) must not stop the server from
+/// starting, so such errors are logged and the database opens without the lock.
+fn try_lock_db_shared(db_path: &Path) -> Result<Option<std::fs::File>, SqliteError> {
+    let file = match open_db_lock_file(db_path) {
+        Ok(file) => file,
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot create the SQLite lock file; opening without it");
+            return Ok(None);
+        }
+    };
     match file.try_lock_shared() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Some(file)),
         Err(std::fs::TryLockError::WouldBlock) => Err(SqliteError::Locked(db_path.to_path_buf())),
-        Err(std::fs::TryLockError::Error(e)) => Err(SqliteError::Io(e)),
+        Err(std::fs::TryLockError::Error(e)) => {
+            tracing::warn!(error = %e, "cannot lock the SQLite lock file; opening without it");
+            Ok(None)
+        }
     }
 }
 
@@ -321,7 +333,7 @@ impl SqliteDb {
             writer_gate: Arc::new(tokio::sync::Mutex::new(())),
             read_pool: Some(Arc::new(SqliteReadPool::new(owned_path.clone()))),
             file_path: Some(owned_path),
-            _lock_file: Some(Arc::new(lock_file)),
+            _lock_file: lock_file.map(Arc::new),
         })
     }
 
