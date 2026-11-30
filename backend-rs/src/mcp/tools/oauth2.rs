@@ -107,7 +107,7 @@ pub async fn call(
                          FROM access_key WHERE id = $1 AND member_id = $2",
                     )
                     .bind(key_id)
-                    .bind(auth.member_id)
+                    .bind(auth.user.member_id)
                     .fetch_optional(&state.db)
                     .await?
                     .ok_or_else(|| {
