@@ -1397,6 +1397,104 @@ async fn tax_wrapper_fr_closed_sub_account_error_does_not_block_active_positions
 }
 
 #[tokio::test]
+async fn partial_sub_account_error_keeps_previous_pea_and_crypto_holdings() {
+    let sidecar = MockServer::start().await;
+    mount_session(
+        &sidecar,
+        json!({
+            "default": { "sec": ["SEC1", "SEC2"], "cash": ["CASH1"] },
+            "tax_wrapper_fr": { "sec": ["PEA1", "PEA2"], "cash": ["PCASH1"] }
+        }),
+    )
+    .await;
+    fail(&sidecar, "/transactions", 503, json!({})).await;
+    let pos = r#"A {"categories":[{"categoryType":"stocksAndETFs","positions":[{"isin":"LU0000000001","netSize":"4","averageBuyIn":"100"}]}]}"#;
+    let err = r#"E {"errors":[{"errorCode":"INTERNAL"}]}"#;
+    let socket = TrSocket {
+        portfolios: HashMap::from([
+            ("SEC1".to_owned(), pos.to_owned()),
+            ("SEC2".to_owned(), err.to_owned()),
+            ("PEA1".to_owned(), pos.to_owned()),
+            ("PEA2".to_owned(), err.to_owned()),
+        ]),
+        prices: HashMap::from([("LU0000000001.LSX".to_owned(), "125".to_owned())]),
+        cash: HashMap::from([
+            (String::new(), r#"[{"amount":10}]"#.to_owned()),
+            (
+                "PCASH1".to_owned(),
+                r#"[{"accountNumber":"PCASH1","currencyId":"EUR","amount":50}]"#.to_owned(),
+            ),
+        ]),
+        ..TrSocket::default()
+    };
+    let (app, _) = app(&sidecar, socket).await;
+    let (client, member_id) = admin(&app).await;
+    let pea_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, external_account_id, \
+         is_manual, color, created_at, updated_at) VALUES ($1, 'TR PEA', 'PEA', 'Trade Republic', \
+         'EUR', 1500, 'tr_pea', false, '#10b981', now(), now()) RETURNING id",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let crypto_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, external_account_id, \
+         is_manual, color, created_at, updated_at) VALUES ($1, 'TR Crypto', 'CRYPTO', 'Trade Republic', \
+         'EUR', 30000, 'tr_crypto', false, '#f59e0b', now(), now()) RETURNING id",
+    )
+    .bind(member_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    for (acc_id, ticker, qty) in [
+        (pea_id, "KEEP1", "3"),
+        (pea_id, "KEEP2", "2"),
+        (crypto_id, "BTC", "0.5"),
+    ] {
+        picsou::db::query(
+            "INSERT INTO account_holding (account_id, ticker, quantity, created_at, updated_at) \
+             VALUES ($1, $2, $3, now(), now())",
+        )
+        .bind(acc_id)
+        .bind(ticker)
+        .bind(d(qty))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    store_state(&app, member_id, "plain-state", true, "IDLE").await;
+
+    let status = sync(&app, &client).await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    assert_eq!(
+        account(&app, member_id, "tr_pea").await.unwrap().3,
+        d("1500")
+    );
+    assert_eq!(
+        holdings(&app, pea_id)
+            .await
+            .into_iter()
+            .map(|h| h.0)
+            .collect::<Vec<_>>(),
+        vec!["KEEP1", "KEEP2"]
+    );
+    assert_eq!(
+        account(&app, member_id, "tr_crypto").await.unwrap().3,
+        d("30000")
+    );
+    assert_eq!(
+        holdings(&app, crypto_id)
+            .await
+            .into_iter()
+            .map(|h| h.0)
+            .collect::<Vec<_>>(),
+        vec!["BTC"]
+    );
+}
+
+#[tokio::test]
 async fn tax_wrapper_fr_all_empty_sub_accounts_clear_stale_holdings() {
     let sidecar = MockServer::start().await;
     mount_session(
