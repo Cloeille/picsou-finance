@@ -61,7 +61,16 @@ class CodeqlLanguagesTest(unittest.TestCase):
         )
 
     def test_github_only_is_python_and_actions(self):
-        self.assertEqual(codeql_languages.languages([".github/workflows/ci.yml"]), ["python", "actions"])
+        self.assertEqual(
+            codeql_languages.languages([".github/workflows/ci.yml", ".github/tests/test_codeql_languages.py"]),
+            ["python", "actions"],
+        )
+
+    def test_codeql_self_changes_select_every_language(self):
+        self.assertEqual(codeql_languages.languages([".github/workflows/codeql.yml"]), ALL)
+        self.assertEqual(codeql_languages.languages([".github/scripts/codeql_languages.py"]), ALL)
+        self.assertEqual(codeql_languages.languages(["docs/x.md", ".github/workflows/codeql.yml"]), ALL)
+        self.assertEqual(codeql_languages.languages(["frontend/a.ts", ".github/scripts/codeql_languages.py"]), ALL)
 
     def test_docs_only_selects_nothing(self):
         self.assertEqual(codeql_languages.languages(["docs/a/b.png", "README.md", "CHANGELOG.md"]), [])
@@ -109,6 +118,9 @@ class CodeqlLanguagesTest(unittest.TestCase):
         )
         self.assertEqual(self.run_script(FILES='["desktop/src-tauri/src/main.rs"]'), [])
         self.assertEqual(self.run_script(FILES='["docs/a.md"]'), [])
+        every = [{"language": language, "build-mode": "none"} for language in ALL]
+        self.assertEqual(self.run_script(FILES='[".github/workflows/codeql.yml"]'), every)
+        self.assertEqual(self.run_script(FILES='[".github/scripts/codeql_languages.py"]'), every)
 
 
 class CodeqlWorkflowTest(unittest.TestCase):

@@ -6,7 +6,8 @@
                         JSON list of the pull request's changed paths.
 
 A pull request analyses only the languages its changed files can affect. Docs and
-Markdown files affect none; a file no rule names selects every language.
+Markdown files affect none; changes to CodeQL itself or a file no rule names select
+every language.
 """
 
 import json
@@ -14,6 +15,10 @@ import os
 import sys
 
 LANGUAGES = ["rust", "javascript-typescript", "python", "actions"]
+ALL_LANGUAGES_FILES = frozenset({
+    ".github/workflows/codeql.yml",
+    ".github/scripts/codeql_languages.py",
+})
 PREFIXES = {
     "backend-rs/scripts/": ["python"],
     "backend-rs/contract/": ["javascript-typescript"],
@@ -41,6 +46,8 @@ def languages(files):
     for path in files:
         if path.startswith("docs/") or path.endswith(".md"):
             continue
+        if path in ALL_LANGUAGES_FILES:
+            return list(LANGUAGES)
         for prefix, mapped in _PREFIX_RULES:
             if path.startswith(prefix):
                 selected.update(mapped)
