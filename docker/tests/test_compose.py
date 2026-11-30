@@ -6,6 +6,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = Path(__file__).resolve().parents[1] / "docker-compose.yml"
 SQLITE_COMPOSE_FILE = Path(__file__).resolve().parents[1] / "compose.sqlite.yml"
+PEER_LOANS_COMPOSE_FILE = Path(__file__).resolve().parents[1] / "docker-compose.peer-loans-test.yml"
 SIDECAR_BASE_DOCKERFILE = REPO_ROOT / "services" / "base" / "Dockerfile"
 DEMO_DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile.demo"
 
@@ -112,11 +113,23 @@ class ComposeDatabaseHealthcheckTest(unittest.TestCase):
         db = service_block("db")
         self.assertRegex(
             db,
-            r'(?ms)^    healthcheck:\n.*?pg_isready -U "\$\$\{POSTGRES_USER:-picsou\}" -d "\$\$\{POSTGRES_DB:-picsou\}"',
+            r'(?ms)^    healthcheck:\n.*?pg_isready -h 127\.0\.0\.1 -U "\$\$\{POSTGRES_USER:-picsou\}" -d "\$\$\{POSTGRES_DB:-picsou\}"',
         )
         app = service_block("app")
         self.assertRegex(app, r"(?m)^      db:\n        condition: service_healthy$")
         self.assertNotIn("condition: service_started", app)
+
+    def test_every_compose_pg_isready_healthcheck_probes_tcp_loopback(self):
+        checked = []
+        for compose_file in sorted(COMPOSE_FILE.parent.glob("*.yml")):
+            text = compose_file.read_text(encoding="utf-8")
+            if "pg_isready" not in text:
+                continue
+            checked.append(compose_file.name)
+            with self.subTest(compose_file=compose_file.name):
+                db = service_block("db", compose_file)
+                self.assertRegex(db, r"(?ms)^    healthcheck:\n.*?pg_isready\b[^\n]*-h 127\.0\.0\.1\b")
+        self.assertEqual(checked, [PEER_LOANS_COMPOSE_FILE.name, COMPOSE_FILE.name])
 
 
 class ComposeHardeningTest(unittest.TestCase):
@@ -152,7 +165,9 @@ class ComposeHardeningTest(unittest.TestCase):
                         self.assertRegex(block, r'(?m)^    cap_drop: \["ALL"\]$')
                         self.assertRegex(block, r'(?m)^    security_opt: \["no-new-privileges:true"\]$')
 
-        for excluded in ("data-permissions", "db"):
+        # data-permissions (chown), db (gosu), and proxy (Caddy binds 80/443)
+        # must keep their default Linux capabilities.
+        for excluded in ("data-permissions", "db", "proxy"):
             with self.subTest(excluded=excluded):
                 self.assertNotIn("cap_drop", service_block(excluded))
 
