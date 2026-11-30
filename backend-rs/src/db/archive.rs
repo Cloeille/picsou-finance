@@ -595,8 +595,7 @@ fn ensure_dir(dir: &Path) -> Result<(), ArchiveError> {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(io_err("cannot create a directory"))?;
-    set_mode(dir, 0o700);
-    Ok(())
+    set_mode(dir, 0o700)
 }
 
 /// A private scratch directory beside the output or the target, removed on every path.
@@ -874,8 +873,7 @@ async fn snapshot_sqlite(source: &Path, snapshot: &Path) -> Result<(), ArchiveEr
     });
     db.close().await;
     copied?;
-    set_mode(snapshot, 0o600);
-    Ok(())
+    set_mode(snapshot, 0o600)
 }
 
 fn sidecars(db: &Path) -> impl Iterator<Item = PathBuf> + '_ {
@@ -987,8 +985,9 @@ impl Placement {
             backup = dir.join(renamed);
         }
         move_file(original, &backup).map_err(io_err("cannot move a file to backups"))?;
-        set_mode(&backup, 0o600);
-        self.moved.push((original.to_path_buf(), backup));
+        // Recorded before the chmod so a failed chmod still lets the rollback move it back.
+        self.moved.push((original.to_path_buf(), backup.clone()));
+        set_mode(&backup, 0o600)?;
         Ok(())
     }
 
