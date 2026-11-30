@@ -1,6 +1,6 @@
 # Feature: Theme persistence + theme-adaptive rendering (dark / light / system)
 
-> Last updated: 2026-11-28
+> Last updated: 2026-11-30
 
 ## Context
 
@@ -48,6 +48,7 @@ Some UI needs explicit handling beyond the `.dark` token swap:
 - **The Picsou wordmark.** `PicsouWordmark` (`frontend/src/components/shared/PicsouWordmark.tsx`) inlines `frontend/src/assets/picsou-wordmark.svg?raw` inside a `text-foreground` wrapper. Its letter paths use `fill="currentColor"` so they follow Ledger Ink in light mode and near-white ink in dark mode automatically, while the emerald coin keeps its fixed brand colours (`#0B6B4F` face, `#06452F` edge, `#5FBF98` inner ring). Used across all three logo placements (`AppSidebar`, `ConnectionGuard`, `ErrorBoundary`).
 - **Dropdown popover panel.** `DropdownMenuContent`/`DropdownMenuSubContent` must *not* hardcode a `dark` class — Radix portals the panel under `<html>`, which already carries `.dark` in dark mode, so the panel inherits the correct palette automatically.
 - **Toast notifications.** The Toaster uses `useDarkTheme()` to pass an explicit `dark` or `light` theme to Sonner. The hook observes the root class with `useSyncExternalStore` and a `MutationObserver`, so existing toasts follow Settings changes and system-mode updates without remounting. Reading the applied class keeps toasts consistent when the selected theme differs from the OS. No separate theme provider is needed.
+- **Scrollbars, chart strokes, and destructive tints.** `::-webkit-scrollbar-thumb` in `frontend/src/index.css` mixes `--foreground` with transparent so scrollbars stay visible in dark mode. Both `:root` and `.dark` order `--chart-1..5` from highest to lowest contrast against `--card`, clearing WCAG 3:1 over both the card and the `--chart-area-opacity` net-worth wash; Recharts `<ReferenceLine>` labels explicitly pass `fill: 'var(--muted-foreground)'`; `--destructive` clears WCAG AA (4.5:1) over `bg-destructive/10` and `hover:bg-destructive/20` in both themes. Enforced by `frontend/src/theme-contrast.test.ts`.
 
 ## Technical choices
 
