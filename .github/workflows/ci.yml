@@ -65,7 +65,9 @@ jobs:
             workflow-inventory: [*workflows, '.github/**', 'services/**', 'backend-rs/src/sidecars.tsv',
                                  'backend-rs/src/config.rs', 'backend-rs/scripts/**',
                                  'backend-rs/src/db/sqlite/migrate.rs', '.env.example', 'docker/.env.example',
-                                 'docker/docker-compose.yml', 'docker/compose.sqlite.yml', 'docker/Dockerfile']
+                                 'docker/docker-compose.yml', 'docker/compose.sqlite.yml', 'docker/Dockerfile',
+                                 'frontend/package.json', 'desktop/src-tauri/Cargo.toml', 'desktop/src-tauri/Cargo.lock',
+                                 'backend-rs/Cargo.toml', 'backend-rs/Cargo.lock']
             helm-chart: [*workflows, '.github/workflows/docker.yml', 'charts/**', 'backend-rs/src/sidecars.tsv',
                          'docker/docker-compose.yml']
             e2e: [*workflows, 'frontend/**']
@@ -125,8 +127,8 @@ jobs:
       # frontend/bun.lock changed, or the cached layers are missing (evicted or cache unavailable).
       # mode=max is required: the dependency layers live in the build stages, not the
       # final image. ignore-error keeps a cache export failure from failing the job.
-      # Only the http leg exports, and on a pull request only when those files changed:
-      # the export costs 20-60 s and a pull request's cache is invisible to main.
+      # Only the http leg exports, on branch pushes (never tags) and on a pull request only
+      # when those files changed: the export costs 20-60 s and a pull request's cache is invisible to main.
       - name: Build the real release image for migration smoke tests
         if: matrix.task != 'unit'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -139,8 +141,8 @@ jobs:
             type=gha,scope=release-smoke
             type=gha,scope=app
           cache-to: >-
-            ${{ matrix.task == 'http' && (github.event_name == 'push'
-            || contains(fromJSON(needs.changes.outputs.jobs), 'release-deps'))
+            ${{ matrix.task == 'http' && ((github.event_name == 'push' && github.ref_type == 'branch')
+            || (github.event_name == 'pull_request' && contains(fromJSON(needs.changes.outputs.jobs), 'release-deps')))
             && 'type=gha,mode=max,scope=release-smoke,ignore-error=true' || '' }}
       # A skipped case reports green: require the one selected case to pass.
       - name: Exercise packaged CLI, repeat deployment, and incompatible-schema isolation
@@ -281,8 +283,23 @@ jobs:
     timeout-minutes: 15
     steps:
       - *checkout
+      # use: false keeps the runner's default daemon builder for subsequent `docker build` steps.
+      - &buildx-isolated
+        name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with: {use: false}
+      - name: Build the Camoufox base
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: services/base
+          target: camoufox
+          tags: picsou-sidecar-camoufox
+          load: true
+          cache-from: type=gha,scope=sidecar-camoufox
       - name: Run the shared package, installer and entrypoint tests in the Camoufox base
-        run: make test-sidecar-base
+        run: make test-sidecar-base SKIP_BASE_BUILD=1
 
   # One job per services/*-auth folder (.github/scripts/sidecars.py), plus a native
   # ARM64 one for Camoufox sidecars. Each sidecar keeps its tests as test_*.py stdlib
@@ -299,10 +316,20 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.sidecar-matrix) }}
     steps:
       - *checkout
-      # Builds the shared base, then the image; checks it runs main.py non-root on its
+      - *buildx-isolated
+      - name: Build the shared ${{ matrix.base }} base
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: services/base
+          target: ${{ matrix.base }}
+          tags: picsou-sidecar-${{ matrix.base }}
+          load: true
+          cache-from: type=gha,scope=sidecar-${{ matrix.base }}
+      # Builds the image on the prebuilt base; checks it runs main.py non-root on its
       # base (Camoufox ones also start the browser offline), then runs the tests in it.
       - name: Build and test the ${{ matrix.service }} image
-        run: make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }}
+        run: make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }} SKIP_BASE_BUILD=1
 
   # The browserless sidecars outside a container, on the systems the desktop app targets
   # (#235): their tests, then a start on 127.0.0.1 and one /health call.
@@ -615,9 +642,38 @@ jobs:
     # as users run it, not only as YAML assertions.
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env: {APP_SIDECAR_API_KEY: ci-test-only}
+    env:
+      APP_SIDECAR_API_KEY: ci-test-only
+      COMPOSE_BAKE: 'true'
     steps:
       - *checkout
+      # Active docker-container builder: Compose Bake reuses the base layers warmed below.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Warm the shared python base cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/base
+          target: python
+          tags: picsou-sidecar-python
+          load: true
+          cache-from: type=gha,scope=sidecar-python
+      - name: Warm the shared chromium base cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/base
+          target: chromium
+          tags: picsou-sidecar-chromium
+          load: true
+          cache-from: type=gha,scope=sidecar-chromium
+      - name: Warm the shared camoufox base cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: services/base
+          target: camoufox
+          tags: picsou-sidecar-camoufox
+          load: true
+          cache-from: type=gha,scope=sidecar-camoufox
       - name: Resolve the published Compose files and build one sidecar per base through it
         run: |
           docker compose version
