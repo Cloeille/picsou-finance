@@ -5,11 +5,12 @@
 # `http://host:port`), the single place where sidecar URLs are set.
 #
 # A sidecar is "standard" when its Compose service has nothing but an image, a
-# build, a restart policy, Compose profiles and APP_SIDECAR_API_KEY (the chart
-# enables sidecars with `sidecars.<name>.enabled` instead): the chart's generic sidecar
-# template covers it. A missing sidecar with anything else (volumes, networks,
-# init, extra variables, …) needs a chart change by hand, so its settings are
-# reported and never guessed.
+# build, a restart policy, Compose profiles, container hardening/memory keys
+# (`cap_drop`, `security_opt`, `mem_limit`, covered by `sidecarDefaults`), and
+# APP_SIDECAR_API_KEY (the chart enables sidecars with `sidecars.<name>.enabled`
+# instead): the chart's generic sidecar template covers it. A missing sidecar
+# with anything else (volumes, networks, init, extra variables, …) needs a
+# chart change by hand, so its settings are reported and never guessed.
 #
 # A sidecar the chart already lists is compared with its own chart entry, not
 # with the generic template: Compose volumes need persistence.enabled, `init:
@@ -47,7 +48,7 @@ while [ $# -gt 0 ]; do
     --compose) compose=$2; shift ;;
     --values) values=$2; shift ;;
     --sidecars) sidecar_urls=$2; shift ;;
-    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
   shift
@@ -117,7 +118,7 @@ for name in $compose_sidecars; do
 
   # Keys the generic template does not reproduce.
   extra_keys=$(yq -r ".services[\"$name\"] | keys | .[]
-    | select(. != \"image\" and . != \"build\" and . != \"restart\" and . != \"environment\" and . != \"profiles\")" "$compose" | tr '\n' ' ')
+    | select(. != \"image\" and . != \"build\" and . != \"restart\" and . != \"environment\" and . != \"profiles\" and . != \"cap_drop\" and . != \"security_opt\" and . != \"mem_limit\")" "$compose" | tr '\n' ' ')
   extra_env=$(yq -r ".services[\"$name\"].environment // {} | keys | .[]
     | select(. != \"APP_SIDECAR_API_KEY\")" "$compose" | tr '\n' ' ')
 
