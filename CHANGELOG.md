@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Savings interest projection: current-quinzaine deposits and non-negative accrual.** Yearly
+  interest projections on French savings books (*livrets*) now include deposits dated on or before
+  the projection date in future quinzaines, exclude movements dated after the projection date, and
+  floor per-quinzaine interest-bearing capital at zero so same-quinzaine withdrawals never accrue
+  negative interest.
 - **Backend security hardening (AI test redirects, multi-header `X-Forwarded-For`, secret key file
   permissions).** `POST /api/admin/settings/ai/test` now uses the non-redirecting AI HTTP client so
   `x-api-key` and `Authorization` headers cannot be forwarded on `3xx` redirects; trusted-proxy
