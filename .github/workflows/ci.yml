@@ -713,5 +713,4 @@ jobs:
     needs: [ci-ok, release-deployment, docker-compose, backend-rs, frontend, e2e, sidecar-base, sidecar, native-sidecars, compose-sidecar-build, workflow-inventory]
     if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/release/')
     uses: ./.github/workflows/docker.yml
-    secrets: inherit
     permissions: {contents: read, packages: write}

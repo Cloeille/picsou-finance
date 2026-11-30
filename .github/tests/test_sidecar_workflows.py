@@ -409,11 +409,13 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         cases = {
             ("tag", "v1.2.3"): {
                 "app-version": "1.2.3", "image-tag": "1.2.3",
-                "chart-release-version": "1.2.3", "latest": "true", "latest-major": "true",
+                "chart-release-version": "1.2.3", "latest": "true",
+                "latest-major": "true", "latest-minor": "true",
             },
             ("branch", "main"): {
                 "app-version": "nightly-0123456", "image-tag": "sha-0123456",
-                "chart-release-version": "", "latest": "false", "latest-major": "false",
+                "chart-release-version": "", "latest": "false",
+                "latest-major": "false", "latest-minor": "false",
             },
         }
         tags = ("1.0.9", "v1.2.3", "1.10.0-rc.1", "not-a-version")
@@ -427,7 +429,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         chart = workflow["jobs"]["chart"]
         self.assertEqual(set(base["outputs"]), {
             "python", "chromium", "camoufox", "app-version", "image-tag", "chart-release-version",
-            "latest", "latest-major", "matrix",
+            "latest", "latest-major", "latest-minor", "matrix",
         })
         self.assertEqual(chart["needs"], ["base", "build"])
         version = next(step for step in chart["steps"] if step.get("id") == "version")
@@ -449,28 +451,36 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
     def test_latest_follows_only_the_highest_stable_release_tag(self):
         # #553: latest moved on every main push, so a revert on main walked installs back
-        # to an older schema. An older line's patch release must not move it either.
+        # to an older schema. An older line's patch release must not move latest, major,
+        # or major.minor backwards either.
         tags = ("1.0.18", "1.0.19", "1.1.0", "1.1.1", "1.2.0-rc.1")
         cases = {
-            ("branch", "main"): ("false", "false"),
-            ("tag", "1.1.1"): ("true", "true"),
-            ("tag", "v1.1.1"): ("true", "true"),
-            ("tag", "1.0.19"): ("false", "false"),
-            ("tag", "1.1.0"): ("false", "false"),
-            ("tag", "1.2.0-rc.1"): ("false", "false"),
+            ("branch", "main"): ("false", "false", "false"),
+            ("tag", "1.1.1"): ("true", "true", "true"),
+            ("tag", "v1.1.1"): ("true", "true", "true"),
+            ("tag", "1.0.19"): ("false", "false", "true"),
+            ("tag", "1.0.18"): ("false", "false", "false"),
+            ("tag", "1.1.0"): ("false", "false", "false"),
+            ("tag", "1.2.0-rc.1"): ("false", "false", "false"),
         }
         for ref, expected in cases.items():
             with self.subTest(ref=ref):
                 values = self.run_publish_versions(*ref, "0123456789abcdef", tags)
-                self.assertEqual((values["latest"], values["latest-major"]), expected)
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
         # Numeric order, not lexical: 1.0.10 is above 1.0.9.
-        for version, expected in (("1.0.10", ("true", "true")), ("1.0.9", ("false", "false"))):
+        for version, expected in (("1.0.10", ("true", "true", "true")), ("1.0.9", ("false", "false", "false"))):
             with self.subTest(version=version):
                 values = self.run_publish_versions("tag", version, "0123456789abcdef", ("1.0.9", "1.0.10"))
-                self.assertEqual((values["latest"], values["latest-major"]), expected)
-        # An older major's patch still moves its own major tag, not latest.
-        values = self.run_publish_versions("tag", "0.9.4", "0123456789abcdef", ("0.9.3", "0.9.4", "1.1.1"))
-        self.assertEqual((values["latest"], values["latest-major"]), ("false", "true"))
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
+        # An older major's highest patch moves its own major and major.minor tags, not latest;
+        # an older patch in that same line moves none of them.
+        for version, expected in (("0.9.4", ("false", "true", "true")), ("0.9.3", ("false", "false", "false"))):
+            with self.subTest(version=version):
+                values = self.run_publish_versions("tag", version, "0123456789abcdef", ("0.9.3", "0.9.4", "1.1.1"))
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
+        # The dot between major and minor must be matched literally (1.3 must not match 103.0.0).
+        values = self.run_publish_versions("tag", "1.3.2", "0123456789abcdef", ("1.3.2", "103.0.0"))
+        self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), ("false", "true", "true"))
 
         workflow = _load(DOCKER_WORKFLOW)
         checkout = next(step for step in workflow["jobs"]["base"]["steps"] if step.get("name") == "Checkout")
@@ -485,6 +495,11 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 tag_lines = step["with"]["tags"].splitlines()
                 self.assertEqual(step["with"]["flavor"], "latest=false")
                 self.assertIn(f"type=raw,value=latest,enable=${{{{ {outputs}.latest == 'true' }}}}", tag_lines)
+                self.assertIn(
+                    f"type=semver,pattern={{{{major}}}}.{{{{minor}}}},enable=${{{{ {outputs}.latest-minor == 'true' }}}}",
+                    tag_lines,
+                )
+                self.assertNotIn("type=semver,pattern={{major}}.{{minor}}", tag_lines)
                 self.assertIn(
                     f"type=semver,pattern={{{{major}}}},enable=${{{{ {outputs}.latest-major == 'true' }}}}", tag_lines)
                 self.assertNotIn("type=semver,pattern={{major}}", tag_lines)
@@ -530,6 +545,117 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
             with self.subTest(version=version):
                 values = self.run_chart_version(version)
                 self.assertEqual(values, {"publish": "false"})
+
+    def test_reusable_workflow_calls_do_not_inherit_all_secrets(self):
+        # docker.yml only uses GITHUB_TOKEN (passed implicitly with declared permissions),
+        # so forwarding repository secrets with `secrets: inherit` unnecessarily exposes
+        # unrelated secrets (such as desktop signing keys) to all publish jobs.
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for name, job in _load(path)["jobs"].items():
+                if "uses" not in job:
+                    continue
+                with self.subTest(workflow=path.name, job=name):
+                    self.assertNotEqual(job.get("secrets"), "inherit")
+        expressions = re.findall(r"\$\{\{(.*?)\}\}", DOCKER_WORKFLOW.read_text(encoding="utf-8"), re.DOTALL)
+        docker_secrets = {
+            secret
+            for expr in expressions
+            for secret in re.findall(r"\bsecrets\.([A-Za-z0-9_]+)\b", expr)
+        }
+        self.assertEqual(docker_secrets, {"GITHUB_TOKEN"})
+
+    def test_every_workflow_checkout_disables_persisted_credentials(self):
+        # Persisting GITHUB_TOKEN into .git/config leaves write-scoped tokens readable
+        # by later build scripts, postinstall hooks, and third-party actions.
+        checkouts = 0
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for job_name, job in _load(path)["jobs"].items():
+                for index, step in enumerate(job.get("steps", [])):
+                    if not step.get("uses", "").startswith("actions/checkout@"):
+                        continue
+                    checkouts += 1
+                    with self.subTest(workflow=path.name, job=job_name, step=step.get("name", index)):
+                        self.assertIs(step.get("with", {}).get("persist-credentials"), False)
+        self.assertGreater(checkouts, 0)
+
+    def run_chart_push(self, *, fail_push_times=0, login_exit=0, push_exit=1):
+        workflow = _load(DOCKER_WORKFLOW)
+        step = next(s for s in workflow["jobs"]["chart"]["steps"] if s.get("name") == "Push to GHCR")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "events.log"
+            counter = root / "push_count"
+            counter.write_text("0", encoding="utf-8")
+            helm = root / "helm"
+            helm.write_text(
+                "#!/bin/sh\n"
+                f"log={shlex.quote(str(log))}\n"
+                f"counter={shlex.quote(str(counter))}\n"
+                'if [ "$1" = "registry" ] && [ "$2" = "login" ]; then\n'
+                '  token=$(cat)\n'
+                '  printf "login %s %s %s %s\\n" "$3" "$4" "$5" "$token" >> "$log"\n'
+                f"  exit {login_exit}\n"
+                'fi\n'
+                'if [ "$1" = "push" ]; then\n'
+                '  n=$(($(cat "$counter") + 1))\n'
+                '  printf "%s" "$n" > "$counter"\n'
+                '  printf "push %s %s\\n" "$2" "$3" >> "$log"\n'
+                f'  if [ "$n" -le {fail_push_times} ]; then\n'
+                f"    exit {push_exit}\n"
+                '  fi\n'
+                '  exit 0\n'
+                'fi\n'
+                'exit 93\n',
+                encoding="utf-8",
+            )
+            helm.chmod(0o755)
+            sleep = root / "sleep"
+            sleep.write_text(
+                "#!/bin/sh\n"
+                f"printf 'sleep %s\\n' \"$1\" >> {shlex.quote(str(log))}\n",
+                encoding="utf-8",
+            )
+            sleep.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+                env={
+                    **os.environ,
+                    "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
+                    "REGISTRY": "ghcr.io",
+                    "VERSION": "1.2.3",
+                    "TOKEN": "fake-token",
+                    "GITHUB_ACTOR": "octocat",
+                    "GITHUB_REPOSITORY_OWNER": "MyOrg",
+                },
+                capture_output=True,
+                text=True,
+            )
+            events = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return result, events
+
+    def test_chart_push_retries_transient_ghcr_failures_with_backoff(self):
+        login = "login ghcr.io --username octocat fake-token"
+        push = "push dist/picsou-1.2.3.tgz oci://ghcr.io/myorg/charts"
+
+        with self.subTest("succeeds on first attempt"):
+            result, events = self.run_chart_push(fail_push_times=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events, [login, push])
+
+        with self.subTest("recovers after two transient failures"):
+            result, events = self.run_chart_push(fail_push_times=2)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events, [login, push, "sleep 5", push, "sleep 10", push])
+
+        with self.subTest("fails with exit code after exhausting three attempts"):
+            result, events = self.run_chart_push(fail_push_times=3, push_exit=2)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(events, [login, push, "sleep 5", push, "sleep 10", push])
+
+        with self.subTest("stops immediately when registry login fails"):
+            result, events = self.run_chart_push(login_exit=1)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(events, [login])
 
 
 SELECTOR = "changes"
