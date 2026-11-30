@@ -22,11 +22,14 @@ sequential job and no cache. The repository's Actions cache (10 GB) was already 
 ## Decision
 
 - **Cache the compiled dependencies** with `Swatinem/rust-cache`. Every run restores them; only a
-  push to `main` or a release branch saves them. The six backend legs share one cache, which the
-  lint leg writes; each desktop job has its own.
-- **Split `backend-rs` into legs under its job key**: a lint leg (`cargo fmt`, clippy, the unit
-  and doc tests), three shards of the integration tests on PostgreSQL and two on SQLite. Each
-  leg compiles the crate itself.
+  push to `main` or a release branch saves them. The backend lint leg keeps its own clippy cache
+  (`backend-rs-lint`), while `unit` writes the shared `backend-rs` test-artifact cache restored by
+  all five integration shards; each desktop job has its own `rust-cache` and also seeds a
+  standalone Cargo registry cache on branch pushes for `desktop-release.yml` to restore without
+  re-downloading crates.
+- **Split `backend-rs` into legs under its job key**: a lint leg (`cargo fmt`, clippy), a parallel
+  unit leg (unit and doc tests), three shards of the integration tests on PostgreSQL and two on
+  SQLite. Each leg compiles the crate itself.
 - **A shard is every nth test of the binary's sorted list** (`make integration-backend
   SHARD=k/n`, `.github/scripts/backend_shards.py`). `ci-ok` reads two lines of each shard's
   output, the tests it selected and its result counts, and fails unless every leg reported, none
@@ -83,7 +86,7 @@ legs cannot disagree on the split, and the shards stay balanced as tests are add
 
 ## Trade-offs accepted
 
-- A backend pull request runs six backend legs instead of one, against the free plan's limit of
+- A backend pull request runs seven backend legs instead of one, against the free plan's limit of
   about 20 concurrent jobs.
 - About 30 runner minutes per backend run for the backend legs, against 23: each leg compiles
   the crate.
