@@ -74,22 +74,24 @@ impl PriceRead for FrozenRates {
     }
 
     async fn fx_rate_eur(&self, currency: &str) -> Option<Decimal> {
-        if currency.trim().is_empty() || currency.eq_ignore_ascii_case("EUR") {
+        let trimmed = currency.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("EUR") {
             return Some(Decimal::ONE);
         }
-        self.rates.get(&currency.to_uppercase()).copied().flatten()
+        self.rates.get(&trimmed.to_uppercase()).copied().flatten()
     }
 }
 
 /// Rebuilds the history holes of every synced (non-manual) account of a member, anchored on each
 /// account's latest snapshot. Runs after an import, in its own transaction that takes the member
-/// row lock (serializing with the syncs that lock the member) and, on PostgreSQL, is REPEATABLE
-/// READ so the anchor and the ledger are read from one consistent snapshot. Each account is
-/// wrapped in a savepoint, so one account's failure (a 40001 included) rolls back only its own
-/// writes. Every FX rate the sweep can need is resolved before the write transaction opens and
-/// served from a frozen in-memory view, so no provider is awaited while the transaction is held.
-/// A failure is logged by the callers and never fails the sync. Returns how many snapshots were
-/// created.
+/// row lock and, on PostgreSQL, runs at REPEATABLE READ so the anchor, existing snapshots and
+/// ledger are read from one consistent MVCC snapshot (no torn reads). Because PostgreSQL
+/// establishes a REPEATABLE READ snapshot before waiting on `FOR UPDATE`, callers should invoke
+/// the sweep after the sync transaction has committed. Each account is wrapped in a savepoint, so
+/// one account's failure rolls back only its own writes. Every FX rate the sweep can need is
+/// resolved before the write transaction opens and served from a frozen in-memory view, so no
+/// provider is awaited while the transaction is held. A failure is logged by the callers and
+/// never fails the sync. Returns how many snapshots were created.
 pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> AppResult<usize> {
     let today = state.clock.today();
     let now = state.clock.now();
@@ -99,9 +101,10 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
     state.ledger.prices.prefetch(&needs, today).await;
     let mut rates = HashMap::new();
     for currency in needs.currencies() {
+        let trimmed = currency.trim();
         rates.insert(
-            currency.to_uppercase(),
-            state.ledger.prices.fx_rate_eur(currency).await,
+            trimmed.to_uppercase(),
+            state.ledger.prices.fx_rate_eur(trimmed).await,
         );
     }
     let prices = FrozenRates { rates };
@@ -115,8 +118,8 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
     let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
     let mut total = 0usize;
     for account in list.iter().filter(|a| !a.is_manual) {
-        // A nested savepoint per account: a failed account rolls back alone (dropping the
-        // nested transaction rolls it back), the others keep their results.
+        // A nested savepoint per account: a failed account rolls back alone, the others keep
+        // their results.
         let mut savepoint = tx.begin().await?;
         // Walk back from the anchor's own date and balance: movements after the anchor belong to
         // later snapshots, and counting them would understate every earlier hole.
@@ -156,13 +159,22 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
                     "History reconstruction failed for account {} (member={member_id}) -- leaving its stored history as it was: {e}",
                     account.id
                 );
-                // Dropping the nested transaction rolls back to the savepoint.
-                drop(savepoint);
+                savepoint.rollback().await?;
             }
         }
     }
     tx.commit().await?;
     Ok(total)
+}
+
+/// Net movement and positive/negative legs booked on one calendar day, in the walk's currency.
+#[derive(Debug, Default, Clone, Copy)]
+struct DayFlow {
+    net: Decimal,
+    /// Sum of positive movements (>= 0).
+    credits: Decimal,
+    /// Sum of negative movements (<= 0).
+    debits: Decimal,
 }
 
 /// Walks a cash ledger backwards from the balance at `as_of`: the balance at the end of a day is
@@ -179,11 +191,11 @@ async fn cash(
     balance_as_of_eur: Decimal,
     as_of: NaiveDate,
 ) -> AppResult<Vec<NewSnapshot>> {
-    let native =
-        !account.currency.trim().is_empty() && !account.currency.eq_ignore_ascii_case("EUR");
+    let account_currency = account.currency.trim();
+    let native = !account_currency.is_empty() && !account_currency.eq_ignore_ascii_case("EUR");
     // On a foreign-currency account, one rate converts the anchor and every derived day alike.
     let rate = if native {
-        Some(to_eur_or_fail(prices, Decimal::ONE, &account.currency).await?)
+        Some(to_eur_or_fail(prices, Decimal::ONE, account_currency).await?)
     } else {
         None
     };
@@ -197,14 +209,32 @@ async fn cash(
         );
         return Ok(Vec::new());
     }
-    let mut daily_movement: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
+    let mut daily_movement: BTreeMap<NaiveDate, DayFlow> = BTreeMap::new();
     for tx in ledger.iter().filter(|tx| tx.date <= as_of) {
-        let amount = if native {
-            tx.amount
-        } else {
-            to_eur_or_fail(prices, tx.amount, &tx.native_currency).await?
+        let amount = match rate {
+            Some(r)
+                if !tx
+                    .native_currency
+                    .trim()
+                    .eq_ignore_ascii_case(account_currency) =>
+            {
+                divide(
+                    to_eur_or_fail(prices, tx.amount, &tx.native_currency).await?,
+                    r,
+                    8,
+                    HALF_UP,
+                )
+            }
+            Some(_) => tx.amount,
+            None => to_eur_or_fail(prices, tx.amount, &tx.native_currency).await?,
         };
-        *daily_movement.entry(tx.date).or_default() += amount;
+        let flow = daily_movement.entry(tx.date).or_default();
+        flow.net += amount;
+        if amount > Decimal::ZERO {
+            flow.credits += amount;
+        } else {
+            flow.debits += amount;
+        }
     }
     let Some(oldest) = daily_movement.keys().next().copied() else {
         return Ok(Vec::new());
@@ -212,52 +242,57 @@ async fn cash(
     let existing_snaps =
         snapshots::find_by_account_between(conn, account.id, oldest, as_of).await?;
     let mut existing: HashSet<NaiveDate> = existing_snaps.iter().map(|s| s.date).collect();
-    // Reconcile the walk against the snapshots already known: the implied balance at each of
-    // their dates must match what is stored, within a small tolerance.
+    let anchor_walk = match rate {
+        Some(r) => divide(balance_as_of_eur, r, 8, HALF_UP),
+        None => balance_as_of_eur,
+    };
+    // Reconcile the walk against the snapshots already known. A past snapshot may have been
+    // captured intraday (e.g. a morning sync before afternoon movements booked on that same day),
+    // so any stored value between (eod - day_credits) and (eod - day_debits) is consistent with
+    // the ledger. On quiet days and on as_of itself, the interval collapses to eod alone.
     let tolerance = Decimal::new(1, 2); // 0.01 EUR
+    let to_eur = |v: Decimal| match rate {
+        Some(r) => round8(v * r),
+        None => round8(v),
+    };
     for snap in &existing_snaps {
         let after: Decimal = daily_movement
             .range((
                 std::ops::Bound::Excluded(snap.date),
                 std::ops::Bound::Unbounded,
             ))
-            .map(|(_, m)| *m)
+            .map(|(_, flow)| flow.net)
             .sum();
-        let implied_eur = match rate {
-            Some(r) => round8((divide(balance_as_of_eur, r, 8, HALF_UP) - after) * r),
-            None => balance_as_of_eur - after,
+        let eod_walk = anchor_walk - after;
+        let (min_walk, max_walk) = if snap.date < as_of {
+            match daily_movement.get(&snap.date) {
+                Some(flow) => (eod_walk - flow.credits, eod_walk - flow.debits),
+                None => (eod_walk, eod_walk),
+            }
+        } else {
+            (eod_walk, eod_walk)
         };
-        if (implied_eur - snap.balance).abs() > tolerance {
+        let min_eur = to_eur(min_walk);
+        let max_eur = to_eur(max_walk);
+        if snap.balance < min_eur - tolerance || snap.balance > max_eur + tolerance {
             tracing::warn!(
-                "History reconstruction skipped account {}: its ledger does not reconcile with the snapshot of {} (implied {}, stored {})",
+                "History reconstruction skipped account {}: its ledger does not reconcile with the snapshot of {} (expected {}..={}, stored {})",
                 account.id,
                 snap.date,
-                implied_eur,
+                min_eur,
+                max_eur,
                 snap.balance
             );
             return Ok(Vec::new());
         }
     }
     let mut created = Vec::new();
-    let mut running = match rate {
-        Some(r) => divide(balance_as_of_eur, r, 8, HALF_UP),
-        None => balance_as_of_eur,
-    };
-    for (day, movement) in daily_movement.iter().rev() {
+    let mut running = anchor_walk;
+    for (day, flow) in daily_movement.iter().rev() {
         // A cash account has no cost basis distinct from its balance.
-        let (balance, invested) = match rate {
-            Some(r) => (round8(running * r), round8(running * r)),
-            None => (running, running),
-        };
-        add_if_absent(
-            &mut created,
-            account,
-            *day,
-            balance,
-            invested,
-            &mut existing,
-        );
-        running -= *movement;
+        let balance = to_eur(running);
+        add_if_absent(&mut created, account, *day, balance, balance, &mut existing);
+        running -= flow.net;
     }
     Ok(created)
 }
@@ -404,15 +439,10 @@ fn value_on(
         value += position.quantity * price;
         basis = basis.zip(position.cost_basis).map(|(a, b)| a + b);
     }
+    let value = round8(value);
     if value > Decimal::ZERO {
-        add_if_absent(
-            created,
-            account,
-            date,
-            value,
-            basis.unwrap_or(value),
-            existing,
-        );
+        let invested = round8(basis.unwrap_or(value));
+        add_if_absent(created, account, date, value, invested, existing);
     }
 }
 
@@ -458,9 +488,8 @@ async fn persist(
     if created.is_empty() {
         return Ok(0);
     }
-    // ON CONFLICT DO NOTHING: a concurrent sync may have written the same date first. Under
-    // REPEATABLE READ a conflicting insert can still raise 40001; the caller's per-account
-    // savepoint rolls that back without aborting the whole sweep.
+    // ON CONFLICT DO NOTHING: a concurrent sync may have written the same date first, and a plain
+    // INSERT conflict would abort the enclosing PostgreSQL transaction.
     let mut written = 0u64;
     for snapshot in created {
         written += snapshots::insert_if_absent(&mut *conn, snapshot, now).await?;
