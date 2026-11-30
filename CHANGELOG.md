@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Member deletion with a Revolut connection.** Deleting a family member who had connected Revolut
+  failed with a foreign-key error because `revolut_session.member_id` lacked `ON DELETE CASCADE`;
+  paired PostgreSQL (`V161`) and SQLite (`V8`) migrations now cascade the session on member deletion.
 - **Silent token refresh on bank connector logins and account security routes.** An expired access
   token during a bank connector sign-in (`/*/auth/*`) or an authenticated `/auth/*` call (2FA
   settings, active sessions, username change) now silently refreshes and retries instead of failing
