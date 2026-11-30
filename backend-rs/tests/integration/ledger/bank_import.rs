@@ -890,7 +890,7 @@ async fn import_for_deduplicates_against_stored_sidecar_rows_for_every_provider(
             0,
             "overlapping Enable Banking row should not duplicate stored {prefix}: row"
         );
-        assert_eq!(f.rows(&account).await, [sidecar.clone()]);
+        assert_eq!(f.rows(&account).await, std::slice::from_ref(&sidecar));
 
         let with_additional = [
             data(Some("eb-transaction-1"), DESCRIPTION),
