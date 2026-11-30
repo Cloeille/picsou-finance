@@ -318,7 +318,8 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let from = today
         .checked_sub_days(Days::new(LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
-    let transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    let mut transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
     let mut upserted = 0;
     let mut conn = state.db.begin().await?;
     for group in group_by_identity(transactions) {
