@@ -191,7 +191,9 @@ admin role only).
   a sync provider off temporarily must not nuke the user's stored secrets.
 - **Changes to `cors.allowed-origins` and `app.secure-cookies` take effect without
   restart** because `DynamicCorsConfigurationSource` reads them from `app_setting`
-  on each request and the cookie helper reads `secure-cookies` per response. If
+  on each request and the cookie helper reads `secure-cookies` per response. (The Rust
+  backend caches both and invalidates the copy in `settings::upsert_security`, which every
+  writer uses; see [security-cors-cookies.md](./security-cors-cookies.md).) If
   someone reverts to `@Value`-based static config, the admin page will appear to
   succeed but nothing will actually change until the container restarts.
 - **`PATCH` must remain in CORS allowed methods.** The integrations toggle uses
