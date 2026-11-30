@@ -753,6 +753,84 @@ struct CryptoKeyResponse {
     path: String,
 }
 
+fn set_path_mode(path: &std::path::Path, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+        Ok(())
+    }
+}
+
+fn set_file_mode(file: &std::fs::File, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, mode);
+        Ok(())
+    }
+}
+
+fn write_and_sync<F>(mut file: std::fs::File, bytes: &[u8], enforce_mode: F) -> std::io::Result<()>
+where
+    F: FnOnce(&std::fs::File) -> std::io::Result<()>,
+{
+    use std::io::Write;
+    enforce_mode(&file)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Creates a new crypto key file with mode 0600 on Unix; returns `Ok(true)` when created and
+/// `Ok(false)` when a file already existed at `path`.
+fn create_crypto_key_file_with<F>(
+    path: &std::path::Path,
+    encoded: &str,
+    enforce_mode: F,
+) -> std::io::Result<bool>
+where
+    F: FnOnce(&std::fs::File) -> std::io::Result<()>,
+{
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent)?;
+        set_path_mode(parent, 0o700)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => {
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = write_and_sync(file, encoded.as_bytes(), enforce_mode) {
+        let _ = std::fs::remove_file(path);
+        return Err(e);
+    }
+    Ok(true)
+}
+
+fn create_crypto_key_file(path: &std::path::Path, encoded: &str) -> std::io::Result<bool> {
+    create_crypto_key_file_with(path, encoded, |file| set_file_mode(file, 0o600))
+}
+
 /// CryptoKeyGeneratorService: a runtime CRYPTO_ENCRYPTION_KEY is the key; otherwise the key file
 /// at APP_CRYPTO_KEY_PATH is written once and never replaced.
 fn ensure_crypto_key(state: &AppState) -> AppResult<(bool, String)> {
@@ -764,19 +842,20 @@ fn ensure_crypto_key(state: &AppState) -> AppResult<(bool, String)> {
     if path.exists() {
         return Ok((true, location));
     }
-    let failed = |_| AppError::Internal(format!("Failed to generate crypto key at {location}"));
-    if let Some(parent) = path.parent()
-        && !parent.exists()
-    {
-        std::fs::create_dir_all(parent).map_err(failed)?;
-    }
     let key: [u8; 32] = rand::random();
     use base64::Engine;
-    std::fs::write(path, base64::engine::general_purpose::STANDARD.encode(key)).map_err(failed)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key);
+    let created = match create_crypto_key_file(path, &encoded) {
+        Ok(created) => created,
+        Err(e) => {
+            tracing::error!("Failed to generate crypto key at {location}: {e}");
+            return Err(AppError::Internal(format!(
+                "Failed to generate crypto key at {location}"
+            )));
+        }
+    };
+    if !created {
+        return Ok((true, location));
     }
     tracing::info!("setup.crypto.key.generated path={location}");
     Ok((false, location))
@@ -855,4 +934,61 @@ pub async fn complete(
     )
     .await;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(prefix: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn create_crypto_key_file_sets_0600_mode_and_preserves_existing() {
+        let root = temp_dir("picsou-crypto-create");
+        let nested = root.join("secrets");
+        let path = nested.join("crypto_key");
+        assert!(create_crypto_key_file(&path, "key-v1").unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "key-v1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(&nested).unwrap().permissions().mode() & 0o777;
+            let file_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+        assert!(!create_crypto_key_file(&path, "key-v2").unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "key-v1");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn create_crypto_key_file_surfaces_permission_error_and_removes_file() {
+        let root = temp_dir("picsou-crypto-perm-err");
+        let path = root.join("crypto_key");
+        let denied = std::io::ErrorKind::PermissionDenied;
+        let err = create_crypto_key_file_with(&path, "secret-key", |_| {
+            Err(std::io::Error::new(denied, "chmod refused"))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), denied);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_crypto_key_file_refuses_dangling_symlink() {
+        let root = temp_dir("picsou-crypto-symlink");
+        let target = root.join("outside-target");
+        let link = root.join("crypto_key");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(create_crypto_key_file(&link, "secret-key").is_err());
+        assert!(!target.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

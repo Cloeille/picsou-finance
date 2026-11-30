@@ -9,7 +9,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::writer_free::{Slow, stays_writable_while};
 
-use super::support::{PASSWORD, account, admin_member, exec, ids, num, share};
+use super::support::{PASSWORD, account, admin_member, d, exec, ids, num, share};
 
 #[tokio::test]
 async fn create_stores_a_manual_cards_amount_owed_as_a_negative_debt_with_its_first_snapshot() {
@@ -764,6 +764,62 @@ async fn the_database_stays_writable_while_a_typed_balance_is_converted() {
         .await
         .json();
     assert_eq!(num(&history[0]["balance"]), "90.00000000");
+}
+
+#[tokio::test]
+async fn create_foreign_currency_loan_persists_converted_initial_snapshot_without_blocking_writes()
+{
+    let yahoo = MockServer::start().await;
+    let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+        "chart": {"result": [{
+            "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
+            "timestamp": [1768471200],
+            "indicators": {"quote": [{"close": [0.9]}]}
+        }], "error": null}
+    })));
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(slow)
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+
+    let created = stays_writable_while(
+        &app.state.db,
+        &asked,
+        admin
+            .post("/api/accounts")
+            .json(&json!({
+                "name": "US Mortgage",
+                "type": "LOAN",
+                "currency": "USD",
+                "isManual": true,
+                "currentBalance": 300000
+            }))
+            .send(),
+    )
+    .await;
+
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    let body = created.json();
+    assert_eq!(body["currency"], "USD");
+    assert_eq!(d(&num(&body["currentBalance"])), d("300000"));
+    assert_eq!(d(&num(&body["currentBalanceEur"])), d("270000"));
+
+    let id = body["id"].as_i64().unwrap();
+    let history = admin
+        .get(&format!("/api/accounts/{id}/history"))
+        .send()
+        .await
+        .json();
+    assert_eq!(history.as_array().unwrap().len(), 1);
+    assert_eq!(d(&num(&history[0]["balance"])), d("270000"));
+    assert_eq!(d(&num(&history[0]["investedAmount"])), d("270000"));
 }
 
 #[tokio::test]
