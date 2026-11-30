@@ -150,7 +150,7 @@ export function TransactionDetailSheet({
           <NativeSelect
             value={pendingCategoryId}
             onChange={(e) => setPendingCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm outline-none focus:border-ring"
+            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
           >
             <option value="">{t('budget.categorize.selectCategory')}</option>
             {(categories ?? [])

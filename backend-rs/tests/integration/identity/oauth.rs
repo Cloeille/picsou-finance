@@ -506,6 +506,115 @@ async fn dynamic_registration_validates_and_is_rate_limited() {
 }
 
 #[tokio::test]
+async fn dynamic_registration_rejects_comma_whitespace_and_control_char_redirect_uris() {
+    let app = TestApp::with_admin().await;
+    let rejected = [
+        "https://valid.example/cb,http://attacker.example/steal",
+        "https://valid.example/cb,evil-scheme://steal",
+        " https://valid.example/cb",
+        "https://valid.example/cb ",
+        "https://valid.example/a b",
+        "https://valid.example/cb\r\n",
+        "https://valid.example/cb\t",
+        "https://valid.example/cb\x00",
+    ];
+    for uri in rejected {
+        let response = app
+            .client()
+            .post("/oauth2/register")
+            .json(&json!({"redirect_uris": [uri]}))
+            .send()
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "for {uri:?}");
+        assert_eq!(
+            response.json()["detail"],
+            "redirect_uris must not contain commas, whitespace, or control characters",
+            "for {uri:?}"
+        );
+    }
+    let encoded_comma = "https://valid.example/cb?a=1%2C2";
+    let registered = app
+        .client()
+        .post("/oauth2/register")
+        .json(&json!({"redirect_uris": [encoded_comma], "scope": "accounts:read"}))
+        .send()
+        .await;
+    assert_eq!(registered.status, StatusCode::CREATED);
+    let client_id = registered.json()["client_id"].as_str().unwrap().to_owned();
+    let admin = app.login_admin().await;
+    let authz = authorize(&admin, &client_id, encoded_comma, "accounts:read").await;
+    assert_eq!(authz.status, StatusCode::FOUND);
+    assert!(location(&authz).contains("/consent?"));
+}
+
+#[tokio::test]
+async fn dynamic_registration_caps_redirect_uri_count_and_length() {
+    let app = TestApp::with_admin().await;
+    let eleven: Vec<String> = (0..11)
+        .map(|i| format!("https://client-{i}.example/cb"))
+        .collect();
+    let too_many = app
+        .client()
+        .post("/oauth2/register")
+        .json(&json!({"redirect_uris": eleven}))
+        .send()
+        .await;
+    assert_eq!(too_many.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        too_many.json()["detail"],
+        "redirect_uris exceeds the maximum count of 10"
+    );
+
+    let ten: Vec<String> = (0..10)
+        .map(|i| format!("https://client-{i}.example/cb"))
+        .collect();
+    let ok_ten = app
+        .client()
+        .post("/oauth2/register")
+        .json(&json!({"redirect_uris": ten}))
+        .send()
+        .await;
+    assert_eq!(ok_ten.status, StatusCode::CREATED);
+
+    let prefix = "https://ok.example/";
+    let too_long_uri = format!("{prefix}{}", "a".repeat(513 - prefix.len()));
+    let too_long = app
+        .client()
+        .post("/oauth2/register")
+        .json(&json!({"redirect_uris": [too_long_uri]}))
+        .send()
+        .await;
+    assert_eq!(too_long.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        too_long.json()["detail"],
+        "redirect_uris entry exceeds the maximum length of 512"
+    );
+
+    let max_uri = format!("{prefix}{}", "a".repeat(512 - prefix.len()));
+    let ok_max = app
+        .client()
+        .post("/oauth2/register")
+        .json(&json!({"redirect_uris": [max_uri]}))
+        .send()
+        .await;
+    assert_eq!(ok_max.status, StatusCode::CREATED);
+
+    let first = format!("{prefix}{}", "a".repeat(500 - prefix.len()));
+    let second = format!("{prefix}{}", "b".repeat(500 - prefix.len()));
+    let combined_over = app
+        .client()
+        .post("/oauth2/register")
+        .json(&json!({"redirect_uris": [first, second]}))
+        .send()
+        .await;
+    assert_eq!(combined_over.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        combined_over.json()["detail"],
+        "redirect_uris exceeds the maximum combined length of 1000"
+    );
+}
+
+#[tokio::test]
 async fn a_loopback_redirect_may_change_port_but_not_localhost() {
     let app = TestApp::with_admin().await;
     let response = app
