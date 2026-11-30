@@ -161,7 +161,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
           <Badge
             className={
               connected
-                ? "bg-green-500/10 text-green-600 dark:text-green-400"
+                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                 : undefined
             }
             variant={connected ? "default" : "outline"}
@@ -181,7 +181,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
             </p>
           )}
           {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
               {t("sync.bourso.syncSuccess")}
               {skipped.length > 0 && (
                 <span className="text-muted-foreground">

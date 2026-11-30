@@ -56,12 +56,11 @@ function statusVariant(status: string): 'default' | 'secondary' | 'destructive' 
   }
 }
 
-// FAILED and NO_ACCOUNTS keep a custom tint: the destructive variant measures about 3:1 in dark mode.
 function statusClasses(status: string): string {
   switch (status) {
     case 'EXPIRED': return 'bg-muted text-muted-foreground'
     case 'FAILED':
-    case 'NO_ACCOUNTS': return 'bg-red-500/10 text-red-600 dark:text-red-400'
+    case 'NO_ACCOUNTS': return 'bg-destructive/10 text-destructive'
     default: return ''
   }
 }
@@ -289,7 +288,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
               <CircleNotch className="size-4 animate-spin text-primary" />
             )}
             {callbackStatus === 'done' && (
-              <CheckCircle className="size-4 text-emerald-600 dark:text-emerald-400" />
+              <CheckCircle className="size-4 text-emerald-700 dark:text-emerald-400" />
             )}
             {callbackStatus === 'error' && (
               <Warning className="size-4 text-destructive" />

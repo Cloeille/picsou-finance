@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
   (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
   old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.
+- **Design token conformance, contrast, and auth headings.** Standardized status badges and labels
+  on WCAG AA emerald/destructive tokens with dark-mode variants (removing low-contrast greens,
+  emerald progress overrides, and yellow/orange/violet/purple chrome), restored Ledger Ink on
+  balances, targets, and limits previously rendered in Quiet Slate, removed resting shadows on
+  non-floating controls and cards, gave `/login`, `/login/mfa`, and `/activate` proper `<h1>`
+  landmarks while keeping `CardTitle` at 1rem, and fixed malformed `.5` spinner/icon classes.
 
 ## [1.3.4] — 2026-11-30
 

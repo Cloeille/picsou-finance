@@ -103,7 +103,7 @@ export function SetupStepComplete() {
       <div className="relative mx-auto w-full max-w-lg space-y-6">
         <div className="space-y-2 text-center">
           <div className="flex justify-center">
-            <span className="inline-flex size-12 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <span className="inline-flex size-12 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
               <CheckCircle className="size-6" />
             </span>
           </div>
@@ -137,7 +137,7 @@ export function SetupStepComplete() {
                     <span className="min-w-0 flex-1 truncate">
                       {t(`setup.integrations.cards.${key}.title`)}
                     </span>
-                    <CheckCircle className="size-4 shrink-0 text-emerald-500" aria-hidden="true" />
+                    <CheckCircle className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                   </li>
                 )
               })}

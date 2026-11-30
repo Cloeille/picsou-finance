@@ -85,7 +85,7 @@ export function TradeRepublicTab() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               {isConnected ? (
-                <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">
+                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                   {t('sync.tr.sessionActive')}
                 </Badge>
               ) : (
@@ -101,7 +101,7 @@ export function TradeRepublicTab() {
             </p>
           )}
           {syncStatus === 'SUCCESS' && sessionStatus?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
               {t('sync.tr.syncSuccess')}
             </p>
           )}

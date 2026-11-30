@@ -106,7 +106,7 @@ export function EBStep5Test({ onBack }: Props) {
 
         {phase === 'ok' && (
           <div role="status" className="space-y-4 rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-6 text-center">
-            <CheckCircle className="mx-auto h-10 w-10 text-emerald-500" />
+            <CheckCircle className="mx-auto h-10 w-10 text-emerald-700 dark:text-emerald-400" />
             <p className="text-lg font-medium">{t('setup.enablebanking.test.success')}</p>
             <p className="text-sm text-muted-foreground">{t('setup.enablebanking.test.successBody')}</p>
             <Button

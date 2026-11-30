@@ -175,7 +175,8 @@ export function AccountCard({ account, closed = false, footer, onClick }: Accoun
           </div>
           {isLoan && account.debt && (
             <p className="mt-1 text-xs text-muted-foreground">
-              {t('common.labelColon', { label: t('debt.borrowedAmount') })} {money.amount(account.debt.borrowedAmount)}
+              {t('common.labelColon', { label: t('debt.borrowedAmount') })}{' '}
+              <span className="text-foreground tabular-nums">{money.amount(account.debt.borrowedAmount)}</span>
             </p>
           )}
           {freshness && (
