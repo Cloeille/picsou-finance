@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useSearchParams } from 'react-router'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
@@ -6,7 +6,9 @@ import { PageHeader } from '@/components/shared/PageHeader'
 import { ScrollStrip } from '@/components/shared/ScrollStrip'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
+import { lazyWithRetry } from '@/lib/chunk-reload'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useDesktopUnavailable } from '@/features/desktop/hooks'
@@ -16,37 +18,54 @@ import {
   matchesConnectorSearch,
   type SyncCategory,
 } from '@/features/sync/connector-catalog'
-import { BankSyncTab } from './BankSyncTab'
-import { CryptoExchangeTab } from './CryptoExchangeTab'
-import { CryptoWalletTab } from './CryptoWalletTab'
-import { TradeRepublicTab } from './TradeRepublicTab'
-import { RevolutTab } from './RevolutTab'
-import { IbkrTab } from './IbkrTab'
-import { SimplefinTab } from './SimplefinTab'
-import { WiseTab } from './WiseTab'
-import { FinaryTab } from './FinaryTab'
-import { HomeBankTab } from './HomeBankTab'
-import { BourseDirectTab } from './BourseDirectTab'
-import { AccountsVisibilityTab } from './AccountsVisibilityTab'
-import { DegiroTab } from './DegiroTab'
-import { AmundiTab } from './AmundiTab'
-import { CmesTab } from './CmesTab'
-import { NatixisTab } from './NatixisTab'
-import { CicTab } from './CicTab'
-import { AmexTab } from './AmexTab'
-import { CorumTab } from './CorumTab'
-import { SofidyTab } from './SofidyTab'
-import { LouveTab } from './LouveTab'
-import { LOUVE_CALLBACK_PATH } from '@/components/sync/LouvePanel'
-import { BoursoTab } from './BoursoTab'
-import { CaisseEpargneTab } from './CaisseEpargneTab'
-import { BanquePopulaireTab } from './BanquePopulaireTab'
-import { LbpTab } from './LbpTab'
-import { BnpTab } from './BnpTab'
-import { FortuneoTab } from './FortuneoTab'
-import { ActualBudgetTab } from './ActualBudgetTab'
+
+const LOUVE_CALLBACK_PATH = '/sync/louve/callback'
+
+const BankSyncTab = lazyWithRetry(() => import('./BankSyncTab').then((m) => ({ default: m.BankSyncTab })))
+const CryptoExchangeTab = lazyWithRetry(() => import('./CryptoExchangeTab').then((m) => ({ default: m.CryptoExchangeTab })))
+const CryptoWalletTab = lazyWithRetry(() => import('./CryptoWalletTab').then((m) => ({ default: m.CryptoWalletTab })))
+const TradeRepublicTab = lazyWithRetry(() => import('./TradeRepublicTab').then((m) => ({ default: m.TradeRepublicTab })))
+const RevolutTab = lazyWithRetry(() => import('./RevolutTab').then((m) => ({ default: m.RevolutTab })))
+const IbkrTab = lazyWithRetry(() => import('./IbkrTab').then((m) => ({ default: m.IbkrTab })))
+const SimplefinTab = lazyWithRetry(() => import('./SimplefinTab').then((m) => ({ default: m.SimplefinTab })))
+const WiseTab = lazyWithRetry(() => import('./WiseTab').then((m) => ({ default: m.WiseTab })))
+const FinaryTab = lazyWithRetry(() => import('./FinaryTab').then((m) => ({ default: m.FinaryTab })))
+const HomeBankTab = lazyWithRetry(() => import('./HomeBankTab').then((m) => ({ default: m.HomeBankTab })))
+const BourseDirectTab = lazyWithRetry(() => import('./BourseDirectTab').then((m) => ({ default: m.BourseDirectTab })))
+const AccountsVisibilityTab = lazyWithRetry(() => import('./AccountsVisibilityTab').then((m) => ({ default: m.AccountsVisibilityTab })))
+const DegiroTab = lazyWithRetry(() => import('./DegiroTab').then((m) => ({ default: m.DegiroTab })))
+const AmundiTab = lazyWithRetry(() => import('./AmundiTab').then((m) => ({ default: m.AmundiTab })))
+const CmesTab = lazyWithRetry(() => import('./CmesTab').then((m) => ({ default: m.CmesTab })))
+const NatixisTab = lazyWithRetry(() => import('./NatixisTab').then((m) => ({ default: m.NatixisTab })))
+const CicTab = lazyWithRetry(() => import('./CicTab').then((m) => ({ default: m.CicTab })))
+const AmexTab = lazyWithRetry(() => import('./AmexTab').then((m) => ({ default: m.AmexTab })))
+const CorumTab = lazyWithRetry(() => import('./CorumTab').then((m) => ({ default: m.CorumTab })))
+const SofidyTab = lazyWithRetry(() => import('./SofidyTab').then((m) => ({ default: m.SofidyTab })))
+const LouveTab = lazyWithRetry(() => import('./LouveTab').then((m) => ({ default: m.LouveTab })))
+const BoursoTab = lazyWithRetry(() => import('./BoursoTab').then((m) => ({ default: m.BoursoTab })))
+const CaisseEpargneTab = lazyWithRetry(() => import('./CaisseEpargneTab').then((m) => ({ default: m.CaisseEpargneTab })))
+const BanquePopulaireTab = lazyWithRetry(() => import('./BanquePopulaireTab').then((m) => ({ default: m.BanquePopulaireTab })))
+const LbpTab = lazyWithRetry(() => import('./LbpTab').then((m) => ({ default: m.LbpTab })))
+const BnpTab = lazyWithRetry(() => import('./BnpTab').then((m) => ({ default: m.BnpTab })))
+const FortuneoTab = lazyWithRetry(() => import('./FortuneoTab').then((m) => ({ default: m.FortuneoTab })))
+const ActualBudgetTab = lazyWithRetry(() => import('./ActualBudgetTab').then((m) => ({ default: m.ActualBudgetTab })))
 
 const VALID_IDS = new Set<string>(CONNECTOR_CATALOG.map((c) => c.id))
+
+function TabFallback() {
+  const { t } = useTranslation()
+  const [revealed, setRevealed] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setRevealed(true), 200)
+    return () => clearTimeout(id)
+  }, [])
+  if (!revealed) return null
+  return (
+    <div role="status" aria-label={t('common.loading')}>
+      <Skeleton className="h-64 w-full rounded-xl" />
+    </div>
+  )
+}
 
 export function SyncPage() {
   const { t } = useTranslation()
@@ -265,7 +284,9 @@ export function SyncPage() {
 
         {/* Active connector panel */}
         <div role="tabpanel" className="min-w-0">
-          {renderPanel()}
+          <Suspense fallback={<TabFallback />}>
+            {renderPanel()}
+          </Suspense>
         </div>
       </div>
     </div>

@@ -253,16 +253,23 @@ function makeClient() {
 
 const REVOLUT_ACCOUNT = { ...TR_ACCOUNT, id: 3, name: 'Revolut Main', type: 'CHECKING', provider: 'Revolut' }
 
-function renderModal(onOpenChange: (open: boolean) => void = () => {}) {
+function renderModal(
+  onOpenChange: (open: boolean) => void = () => {},
+  onActiveSyncChange?: (active: boolean) => void,
+) {
+  const client = makeClient()
   function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <QueryClientProvider client={makeClient()}>
+      <QueryClientProvider client={client}>
         <TooltipProvider>{children}</TooltipProvider>
       </QueryClientProvider>
     )
   }
 
-  render(<SyncAllModal open onOpenChange={onOpenChange} />, { wrapper: Wrapper })
+  return render(
+    <SyncAllModal open onOpenChange={onOpenChange} onActiveSyncChange={onActiveSyncChange} />,
+    { wrapper: Wrapper },
+  )
 }
 
 /** Opens the TR inline auth form and fills phone + PIN. */
@@ -1111,6 +1118,32 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
       remember: true,
       voluntary: false,
     }))
+  })
+
+  it('notifies onActiveSyncChange while Revolut discovery runs and still confirms after the dialog closes', async () => {
+    revolutStatus = REVOLUT_REMEMBERED
+    const onActiveSyncChange = vi.fn()
+    let finishDiscovery!: () => void
+    const defaultGet = apiGet.getMockImplementation()!
+    apiGet.mockImplementation((url: string) =>
+      url === '/revolut/sync/progress'
+        ? new Promise((resolve) => { finishDiscovery = () => resolve({ data: REVOLUT_DONE }) })
+        : defaultGet(url),
+    )
+
+    const { rerender } = renderModal(vi.fn(), onActiveSyncChange)
+    const row = (await screen.findByText('Revolut')).closest('[data-slot="card"]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button'))
+    await waitFor(() => expect(onActiveSyncChange).toHaveBeenCalledWith(true))
+
+    rerender(<SyncAllModal open={false} onOpenChange={vi.fn()} onActiveSyncChange={onActiveSyncChange} />)
+    await waitFor(() => expect(finishDiscovery).toBeDefined())
+    finishDiscovery()
+
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
+      selectedExternalIds: ['acc-1', 'acc-2'], remember: true, voluntary: false,
+    }))
+    await waitFor(() => expect(onActiveSyncChange).toHaveBeenLastCalledWith(false))
   })
 
   it('shows an immediate discovery error without confirming accounts', async () => {
