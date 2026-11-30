@@ -381,3 +381,17 @@ export function safeRedirect(redirect: string | null, fallback = '/'): string {
 export function isOAuthAuthorizeRedirect(redirect: string): boolean {
   return redirect.startsWith('/oauth2/')
 }
+
+/**
+ * True when `value` parses as an absolute `http:` or `https:` URL. Guards external navigations
+ * (IdP end-session, bank/OAuth consent links) so a non-HTTP scheme such as `javascript:` or
+ * `data:` can never run in the page.
+ */
+export function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value)
+    return protocol === 'https:' || protocol === 'http:'
+  } catch {
+    return false
+  }
+}
