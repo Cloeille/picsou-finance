@@ -65,7 +65,9 @@ jobs:
             workflow-inventory: [*workflows, '.github/**', 'services/**', 'backend-rs/src/sidecars.tsv',
                                  'backend-rs/src/config.rs', 'backend-rs/scripts/**',
                                  'backend-rs/src/db/sqlite/migrate.rs', '.env.example', 'docker/.env.example',
-                                 'docker/docker-compose.yml', 'docker/compose.sqlite.yml', 'docker/Dockerfile']
+                                 'docker/docker-compose.yml', 'docker/compose.sqlite.yml', 'docker/Dockerfile',
+                                 'frontend/package.json', 'desktop/src-tauri/Cargo.toml', 'desktop/src-tauri/Cargo.lock',
+                                 'backend-rs/Cargo.toml', 'backend-rs/Cargo.lock']
             helm-chart: [*workflows, '.github/workflows/docker.yml', 'charts/**', 'backend-rs/src/sidecars.tsv',
                          'docker/docker-compose.yml']
             e2e: [*workflows, 'frontend/**']
