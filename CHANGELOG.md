@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `location.state.from`) instead of blind browser history. `ErrorScreen` now hides its history Back
   button when there is no prior in-app entry.
 
+### Fixed
+
+- **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
+  (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
+  old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.
+
 ## [1.3.4] — 2026-11-30
 
 ### Added
