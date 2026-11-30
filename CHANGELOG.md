@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **DEGIRO (Python sidecar): currencies and foreign cash.** The `degiro-auth` sidecar used when
+  native sidecars are off now reports each position's currency and every non-zero cash pocket, so
+  the backend converts USD, GBp or CHF holdings to euros instead of counting them 1:1, and it
+  refuses a portfolio whose position currency it cannot identify.
 - **Member deletion with a Revolut connection.** Deleting a family member who had connected Revolut
   failed with a foreign-key error because `revolut_session.member_id` lacked `ON DELETE CASCADE`;
   paired PostgreSQL (`V161`) and SQLite (`V8`) migrations now cascade the session on member deletion.
