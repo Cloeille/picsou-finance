@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled
   `shareProcessNamespace: true` on `revolut-auth` to reap orphaned Camoufox processes, and added
   `sidecars.lbp-auth.env.LBP_EXTRA_CDN_HOSTS` to eliminate values drift with Compose.
+- **Dashboard polling, cache invalidations, and lazy-loaded modals and sync tabs.** Visiting the dashboard no longer mounts `SyncAllModal` while closed (avoiding ~25 eager provider status requests and background polls per minute) while still keeping it mounted until any in-modal sync finishes; `useProviderStatus` and `useTrSessionStatus` no longer invalidate cached views on mount for already-completed syncs; `SyncAllModal`, `AddAccountModal`, and the 28 `/sync` tabs now load lazily; and `PriceFreshnessDot` shares one 30-second clock across live rows and uses the root tooltip provider.
 - **Account edits and cache refresh after manual changes.** Adding, editing or deleting manual
   transactions, balance snapshots, holdings, accounts, or loan/property/SCPI/ownership metadata now
   refreshes the account list, dashboard, history, P&L, budget, analysis, goals and dividend views

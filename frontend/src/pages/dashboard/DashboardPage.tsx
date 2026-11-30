@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { Suspense, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { useDashboard, useNetWorthIntraday, usePnl } from '@/features/dashboard/hooks'
@@ -13,9 +13,8 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { HoldingsCard } from '@/components/shared/HoldingsCard'
 import { LiabilitiesCard } from '@/components/shared/LiabilitiesCard'
 import { RealEstateSummaryCard } from '@/components/property/RealEstateSummaryCard'
-import { AddAccountModal } from '@/components/shared/AddAccountModal'
-import { SyncAllModal } from '@/components/sync/SyncAllModal'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
+import { lazyWithRetry } from '@/lib/chunk-reload'
 import {
   Card,
   CardContent,
@@ -54,13 +53,23 @@ type WealthMode = 'net' | 'gross' | 'financial'
 // of a real-estate fund is an intangible, exchangeable security.
 const EXCLUDED_FINANCIAL = new Set(['CHECKING', 'LOAN', 'REAL_ESTATE', 'PRECIOUS_METALS', 'PEER_LOAN', 'OTHER'])
 
+const AddAccountModal = lazyWithRetry(() =>
+  import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
+)
+const SyncAllModal = lazyWithRetry(() =>
+  import('@/components/sync/SyncAllModal').then((m) => ({ default: m.SyncAllModal })),
+)
+
 export function DashboardPage() {
   const { t } = useTranslation()
   const [showSyncModal, setShowSyncModal] = useState(false)
+  const [hasActiveSync, setHasActiveSync] = useState(false)
   const [showAddAccountModal, setShowAddAccountModal] = useState(false)
+  const [addAccountMounted, setAddAccountMounted] = useState(false)
   const [range, setRange] = useState<TimeRange>('1Y')
   const [wealthMode, setWealthMode] = useState<WealthMode>('net')
   const [detailGoalId, setDetailGoalId] = useState<number | null>(null)
+  const mountSyncModal = showSyncModal || hasActiveSync
 
   const { data, isLoading, isError, refetch } = useDashboard(range)
   const { data: bankConnections } = useBankSyncStatus()
@@ -220,7 +229,10 @@ export function DashboardPage() {
             </div>
             <Button
               type="button"
-              onClick={() => setShowAddAccountModal(true)}
+              onClick={() => {
+                setAddAccountMounted(true)
+                setShowAddAccountModal(true)
+              }}
               className="shrink-0"
             >
               <Plus className="size-4" aria-hidden="true" />
@@ -427,12 +439,22 @@ export function DashboardPage() {
       {/* Holdings overview */}
       <HoldingsCard />
 
-      {/* Sync all modal */}
-      <SyncAllModal open={showSyncModal} onOpenChange={setShowSyncModal} />
+      {/* Sync all modal (mounted only while open or finishing an in-modal sync) */}
+      {mountSyncModal && (
+        <Suspense fallback={null}>
+          <SyncAllModal
+            open={showSyncModal}
+            onOpenChange={setShowSyncModal}
+            onActiveSyncChange={setHasActiveSync}
+          />
+        </Suspense>
+      )}
 
-      {/* Add first account modal (mounted on demand) */}
-      {showAddAccountModal && (
-        <AddAccountModal open={showAddAccountModal} onOpenChange={setShowAddAccountModal} />
+      {/* Add first account modal (mounted on first open so Manual/Property sub-dialogs survive picker close) */}
+      {addAccountMounted && (
+        <Suspense fallback={null}>
+          <AddAccountModal open={showAddAccountModal} onOpenChange={setShowAddAccountModal} />
+        </Suspense>
       )}
 
       {/* Goal detail modal */}
