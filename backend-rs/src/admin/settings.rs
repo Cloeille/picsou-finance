@@ -404,7 +404,7 @@ pub async fn get_settings(
     for name in INTEGRATIONS {
         integrations.insert(
             (*name).to_owned(),
-            integration_effectively_enabled(&state, name, auth.member_id)
+            integration_effectively_enabled(&state, name, auth.user.member_id)
                 .await?
                 .into(),
         );

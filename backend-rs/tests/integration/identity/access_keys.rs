@@ -130,3 +130,67 @@ async fn creation_is_rate_limited_per_member() {
         "Too many access-key creations. Try again later."
     );
 }
+
+#[tokio::test]
+async fn member_id_override_keeps_access_keys_scoped_to_authenticated_user() {
+    let app = TestApp::with_admin().await;
+    let managed = app.create_managed_member("Kid").await;
+    let admin = app.login_admin().await;
+
+    let created = admin
+        .post(&format!("/api/access-keys?memberId={managed}"))
+        .json(&json!({"name": "ImpersonatedView", "scopes": ["accounts:read"]}))
+        .send()
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let id = created.json()["key"]["id"].as_i64().unwrap();
+
+    let own_list = admin.get("/api/access-keys").send().await.json();
+    let override_list = admin
+        .get(&format!("/api/access-keys?memberId={managed}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(own_list.as_array().unwrap().len(), 1);
+    assert_eq!(own_list[0]["id"], id);
+    assert_eq!(override_list.as_array().unwrap().len(), 1);
+    assert_eq!(override_list[0]["id"], id);
+
+    let revoked = admin
+        .delete(&format!("/api/access-keys/{id}?memberId={managed}"))
+        .send()
+        .await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+    let after = admin.get("/api/access-keys").send().await.json();
+    assert_eq!(after[0]["revokedAt"], "2026-01-15T10:00:00Z");
+}
+
+#[tokio::test]
+async fn member_id_override_cannot_bypass_creation_rate_limit() {
+    let app = TestApp::with_admin().await;
+    let managed = app.create_managed_member("Kid").await;
+    let admin = app.login_admin().await;
+
+    for i in 0..10 {
+        let path = match i % 3 {
+            0 => "/api/access-keys".to_owned(),
+            1 => format!("/api/access-keys?memberId={managed}"),
+            _ => format!("/api/access-keys?memberId={}", 10_000 + i),
+        };
+        let ok = admin
+            .post(&path)
+            .json(&json!({"name": format!("k{i}"), "scopes": ["accounts:read"]}))
+            .send()
+            .await;
+        assert_eq!(ok.status, StatusCode::CREATED);
+    }
+
+    for target in [managed, 99_999] {
+        let limited = admin
+            .post(&format!("/api/access-keys?memberId={target}"))
+            .json(&json!({"name": "over", "scopes": ["accounts:read"]}))
+            .send()
+            .await;
+        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+}
