@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Silent token refresh on bank connector logins and account security routes.** An expired access
+  token during a bank connector sign-in (`/*/auth/*`) or an authenticated `/auth/*` call (2FA
+  settings, active sessions, username change) now silently refreshes and retries instead of failing
+  with 401, and queued concurrent requests reject cleanly instead of hanging when a refresh fails.
 - **Docker Compose hardening, database isolation, and container health checks.** Isolated
   PostgreSQL onto an internal `db-net` bridge shared only with `app`, added a `pg_isready`
   health check on `db` with `condition: service_healthy`, added `init: true` to `revolut-auth`
