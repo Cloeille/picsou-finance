@@ -106,6 +106,8 @@ vi.mock('@/components/shared/ImportTransactionsModal', () => ({
   ),
 }))
 vi.mock('@/components/peer-loan/PeerLoanDetailSection', () => ({ PeerLoanDetailSection: () => null }))
+vi.mock('@/components/property/PropertyDetailSection', () => ({ PropertyDetailSection: () => null }))
+vi.mock('@/components/dividends/AccountDividendsSection', () => ({ AccountDividendsSection: () => null }))
 vi.mock('@/components/shared/EditHoldingModal', () => ({ EditHoldingModal: () => null }))
 vi.mock('@/components/shared/MonthEndBalanceModal', () => ({ MonthEndBalanceModal: () => null }))
 
@@ -534,5 +536,83 @@ describe('AccountDetailPage back control', () => {
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
     expect(screen.getByText('common.error')).toBeInTheDocument()
+  })
+})
+
+describe('AccountDetailPage holdings and route-id query gating', () => {
+  beforeEach(() => {
+    hooks.useAccount.mockReset()
+    hooks.useAccountHistory.mockReset().mockReturnValue({ data: [] })
+    hooks.useHoldingsWithLivePrices.mockReset().mockReturnValue({ data: [] })
+    hooks.useAccountPositions.mockReset().mockReturnValue({ data: [] })
+    hooks.useAccountTransactions.mockReset().mockReturnValue({ data: [] })
+    hooks.useAddTransaction.mockReturnValue(mutation())
+    hooks.useDeleteTransaction.mockReturnValue(mutation())
+    hooks.useUpdateTransaction.mockReturnValue(mutation())
+    hooks.useUpdateHolding.mockReturnValue(mutation())
+    hooks.useDeleteHolding.mockReturnValue(mutation())
+    hooks.useImportTRTransactions.mockReturnValue(mutation())
+    hooks.useHistory.mockReset().mockReturnValue({ data: [] })
+    hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
+    hooks.useCategories.mockReturnValue({ data: [] })
+    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
+    hooks.useLoanSummary.mockReturnValue({ data: undefined, isLoading: false, isError: false })
+    hooks.useOwnership.mockReturnValue({ data: undefined, isLoading: false })
+    hooks.useUpdateOwnership.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false })
+  })
+
+  function renderPath(path: string) {
+    const client = new QueryClient()
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it.each(['CHECKING', 'SAVINGS', 'LOAN', 'REAL_ESTATE'] as const)(
+    'disables holdings polling and positions queries on non-holding %s accounts',
+    (type) => {
+      hooks.useAccount.mockReturnValue({
+        data: { ...PER_ACCOUNT, id: 15, type },
+        isLoading: false,
+      })
+
+      renderPath('/accounts/15')
+
+      expect(hooks.useHoldingsWithLivePrices).toHaveBeenCalledWith(15, false)
+      expect(hooks.useAccountPositions).toHaveBeenCalledWith(15, false)
+    },
+  )
+
+  it.each(['PER', 'PEA', 'CRYPTO'] as const)(
+    'enables holdings and positions queries on holding %s accounts',
+    (type) => {
+      hooks.useAccount.mockReturnValue({
+        data: { ...PER_ACCOUNT, id: 42, type },
+        isLoading: false,
+      })
+
+      renderPath('/accounts/42')
+
+      expect(hooks.useHoldingsWithLivePrices).toHaveBeenCalledWith(42, true)
+      expect(hooks.useAccountPositions).toHaveBeenCalledWith(42, true)
+    },
+  )
+
+  it('disables holdings, positions and history queries on an invalid route id', () => {
+    hooks.useAccount.mockReturnValue({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() })
+
+    renderPath('/accounts/invalid')
+
+    expect(hooks.useHoldingsWithLivePrices).toHaveBeenCalledWith(Number.NaN, false)
+    expect(hooks.useAccountPositions).toHaveBeenCalledWith(Number.NaN, false)
+    expect(hooks.useHistory).toHaveBeenCalledWith([], 12)
+    expect(screen.getByText('common.notFound')).toBeInTheDocument()
   })
 })

@@ -68,45 +68,54 @@ fn request_access_claims(state: &AppState, headers: &HeaderMap) -> Option<Claims
         .filter(|c| c.is(TokenType::Access))
 }
 
+fn persistent_cookie(headers: &HeaderMap) -> Option<String> {
+    cookies::read(headers, cookies::PERSISTENT).filter(|c| !c.trim().is_empty())
+}
+
 fn current_series(headers: &HeaderMap) -> Option<Uuid> {
-    cookies::read(headers, cookies::PERSISTENT)
-        .filter(|c| !c.trim().is_empty())
-        .and_then(|c| persistent::series_from_cookie(&c))
+    persistent_cookie(headers).and_then(|c| persistent::series_from_cookie(&c))
 }
 
 /// SessionIssuer.currentSsoAt: the SSO sign-in time this browser's session carries, if any.
 pub async fn current_sso_at(
     state: &AppState,
     headers: &HeaderMap,
+    expected_user: Option<i64>,
 ) -> AppResult<Option<DateTime<Utc>>> {
     if let Some(refresh) = cookies::read(headers, cookies::REFRESH).filter(|r| !r.trim().is_empty())
         && let Ok(claims) = state.jwt.parse(&refresh)
         && claims.is(TokenType::Refresh)
+        && expected_user.is_none_or(|uid| claims.uid == Some(uid))
         && let Some(at) = claims.sso_authenticated_at()
     {
         return Ok(Some(at));
     }
-    if let Some(claims) =
-        request_access_claims(state, headers).filter(|c| !c.is_authorization_server_token())
+    if let Some(claims) = request_access_claims(state, headers)
+        .filter(|c| !c.is_authorization_server_token())
+        .filter(|c| expected_user.is_none_or(|uid| c.uid == Some(uid)))
     {
         return Ok(claims.sso_authenticated_at());
     }
-    match current_series(headers) {
-        Some(series) => Ok(persistent::find_by_series(&state.db, series)
+    match persistent_cookie(headers) {
+        Some(cookie) => Ok(persistent::find_verified_active(state, &cookie)
             .await?
+            .filter(|s| expected_user.is_none_or(|uid| s.user_id == uid))
             .and_then(|s| s.sso_authenticated_at)),
         None => Ok(None),
     }
 }
 
-async fn is_persistent_device(
+async fn verified_series_for(
     state: &AppState,
     headers: &HeaderMap,
     user: &AppUser,
-) -> AppResult<bool> {
-    match cookies::read(headers, cookies::PERSISTENT).filter(|c| !c.trim().is_empty()) {
-        Some(cookie) => Ok(persistent::owner_user_id(state, &cookie).await? == Some(user.id)),
-        None => Ok(false),
+) -> AppResult<Option<Uuid>> {
+    match persistent_cookie(headers) {
+        Some(cookie) => Ok(persistent::find_verified_active(state, &cookie)
+            .await?
+            .filter(|s| s.user_id == user.id)
+            .map(|s| s.series_id)),
+        None => Ok(None),
     }
 }
 
@@ -430,8 +439,7 @@ pub async fn refresh(
     if revalidate.is_some() {
         return Ok(sso_revalidation_required(jar));
     }
-    let presented_series = current_series(&headers);
-    if let Some(series) = presented_series
+    if let Some(series) = current_series(&headers)
         && !persistent::is_series_active(&state, series).await?
     {
         return Ok(session_revoked(jar));
@@ -456,8 +464,9 @@ pub async fn refresh(
             {
                 return Ok(session_revoked(jar));
             }
-            let persistent_device = is_persistent_device(&state, &headers, &user).await?;
-            let series = bound.or(presented_series);
+            let verified_series = verified_series_for(&state, &headers, &user).await?;
+            let persistent_device = verified_series.is_some();
+            let series = bound.or(verified_series);
             let mut jar = jar;
             jar.access_and_refresh(
                 &state.jwt,
@@ -473,16 +482,17 @@ pub async fn refresh(
             .is_some_and(|c| c.is_authorization_server_token());
     if let Some(auth) = principal.filter(|_| !native_token) {
         let user = auth.user;
-        let sso_at = current_sso_at(&state, &headers).await?;
+        let sso_at = current_sso_at(&state, &headers, Some(user.id)).await?;
         if requires_sso_revalidation(&state, sso_at) {
             return Ok(sso_revalidation_required(jar));
         }
-        let persistent_device = is_persistent_device(&state, &headers, &user).await?;
+        let verified_series = verified_series_for(&state, &headers, &user).await?;
+        let persistent_device = verified_series.is_some();
         let mut jar = jar;
         jar.access_and_refresh(
             &state.jwt,
             &state.jwt.access_token(&user, sso_at),
-            &rotated_refresh(&state, &user, persistent_device, presented_series, sso_at),
+            &rotated_refresh(&state, &user, persistent_device, verified_series, sso_at),
             persistent_device,
         );
         return Ok((jar, user_payload(&user)).into_response());
@@ -504,14 +514,16 @@ struct LogoutResponse {
 
 pub async fn logout(
     State(state): State<AppState>,
+    principal: Option<Auth>,
     origin: RequestOrigin,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let sso_session = current_sso_at(&state, &headers).await?.is_some();
-    if let Some(series) = cookies::read(&headers, cookies::PERSISTENT)
-        .and_then(|c| persistent::series_from_cookie(&c))
-    {
-        persistent::revoke_by_series(&state, series).await?;
+    let expected_user = principal.as_ref().map(|a| a.user.id);
+    let sso_session = current_sso_at(&state, &headers, expected_user)
+        .await?
+        .is_some();
+    if let Some(cookie) = persistent_cookie(&headers) {
+        persistent::revoke_by_cookie(&state, &cookie).await?;
     }
     let mut jar = cookie_jar(&state).await;
     jar.clear_all();
@@ -579,7 +591,8 @@ pub async fn change_username(
             Problem::with_detail(StatusCode::CONFLICT, "Username already taken").into_response(),
         );
     }
-    let persistent_device = is_persistent_device(&state, &headers, &user).await?;
+    let verified_series = verified_series_for(&state, &headers, &user).await?;
+    let persistent_device = verified_series.is_some();
     crate::db::query("UPDATE app_user SET username = $1, updated_at = now() WHERE id = $2")
         .bind(&new_username)
         .bind(user.id)
@@ -595,18 +608,12 @@ pub async fn change_username(
         })
         .into_response());
     }
-    let sso_at = current_sso_at(&state, &headers).await?;
+    let sso_at = current_sso_at(&state, &headers, Some(user.id)).await?;
     let mut jar = cookie_jar(&state).await;
     jar.access_and_refresh(
         &state.jwt,
         &state.jwt.access_token(&user, sso_at),
-        &rotated_refresh(
-            &state,
-            &user,
-            persistent_device,
-            current_series(&headers),
-            sso_at,
-        ),
+        &rotated_refresh(&state, &user, persistent_device, verified_series, sso_at),
         persistent_device,
     );
     Ok((

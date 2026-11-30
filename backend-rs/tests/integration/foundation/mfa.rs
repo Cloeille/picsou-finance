@@ -280,6 +280,130 @@ async fn a_trusted_device_skips_the_challenge() {
     );
 }
 
+async fn trusted_device(app: &TestApp) -> Client {
+    let (secret, _) = enroll(app, &app.login_admin().await).await;
+    app.clock.advance(Duration::from_secs(30));
+    let device = app.client();
+    let creds = json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD});
+    device.post("/api/auth/login").json(&creds).send().await;
+    let verify = json!({"code": code(app, &secret), "trustDevice": true});
+    let trusted = device
+        .post("/api/auth/mfa/verify")
+        .json(&verify)
+        .send()
+        .await;
+    assert_eq!(trusted.status, StatusCode::OK);
+    device
+}
+
+#[tokio::test]
+async fn a_forged_persistent_token_with_a_valid_series_does_not_bypass_mfa() {
+    let app = TestApp::with_admin().await;
+    let victim = trusted_device(&app).await;
+    let persistent = victim.cookie("persistent_token").unwrap();
+    let series = persistent.split(':').next().unwrap();
+
+    // Another member's valid access_token bypasses restore_from_persistent in the auth layer.
+    app.create_member("other", "other-password").await;
+    let other = app.login("other", "other-password").await;
+    let creds = json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD});
+
+    let attacker = app.client();
+    attacker.set_cookie("access_token", &other.cookie("access_token").unwrap());
+    attacker.set_cookie("persistent_token", &format!("{series}:forged-secret"));
+    let login = attacker.post("/api/auth/login").json(&creds).send().await;
+    assert_eq!(login.status, StatusCode::OK);
+    assert_eq!(
+        login.json(),
+        json!({"mfaRequired": true, "username": ADMIN_USERNAME})
+    );
+    assert!(attacker.cookie("mfa_challenge_token").is_some());
+    assert_eq!(
+        attacker.get("/api/auth/mfa/status").send().await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // The forged attempt must not revoke the victim's real trusted-device session.
+    victim.remove_cookie("access_token");
+    victim.remove_cookie("refresh_token");
+    let victim_login = victim.post("/api/auth/login").json(&creds).send().await;
+    assert_eq!(victim_login.status, StatusCode::OK);
+    assert_eq!(victim_login.json()["role"], "ADMIN");
+}
+
+#[tokio::test]
+async fn a_trusted_device_with_valid_access_and_current_persistent_token_skips_mfa() {
+    let app = TestApp::with_admin().await;
+    let device = trusted_device(&app).await;
+    assert!(device.cookie("access_token").is_some());
+
+    // Keeps access_token so restore_from_persistent is skipped and current token_hash is checked.
+    let creds = json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD});
+    let again = device.post("/api/auth/login").json(&creds).send().await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json()["role"], "ADMIN");
+}
+
+#[tokio::test]
+async fn a_rotated_trusted_device_token_skips_mfa_only_within_the_grace_window() {
+    let app = TestApp::with_admin().await;
+    let device = trusted_device(&app).await;
+    let original = device.cookie("persistent_token").unwrap();
+    let creds = json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD});
+
+    // Rotate the persistent token once via restore_from_persistent.
+    device.remove_cookie("access_token");
+    device.remove_cookie("refresh_token");
+    assert_eq!(
+        device.get("/api/auth/sessions").send().await.status,
+        StatusCode::OK
+    );
+    let rotated = device.cookie("persistent_token").unwrap();
+    let valid_access = device.cookie("access_token").unwrap();
+    assert_ne!(rotated, original);
+
+    // At the end of the 30s rotation grace window, the previous token is still accepted.
+    app.clock.advance(Duration::from_secs(30));
+    let in_grace = app.client();
+    in_grace.set_cookie("access_token", &valid_access);
+    in_grace.set_cookie("persistent_token", &original);
+    let within = in_grace.post("/api/auth/login").json(&creds).send().await;
+    assert_eq!(within.status, StatusCode::OK);
+    assert_eq!(within.json()["role"], "ADMIN");
+
+    // One second past the grace window, the previous token must no longer skip MFA.
+    app.clock.advance(Duration::from_secs(1));
+    let expired_grace = app.client();
+    expired_grace.set_cookie("access_token", &valid_access);
+    expired_grace.set_cookie("persistent_token", &original);
+    let outside = expired_grace
+        .post("/api/auth/login")
+        .json(&creds)
+        .send()
+        .await;
+    assert_eq!(outside.status, StatusCode::OK);
+    assert_eq!(
+        outside.json(),
+        json!({"mfaRequired": true, "username": ADMIN_USERNAME})
+    );
+    assert_eq!(
+        expired_grace
+            .get("/api/auth/mfa/status")
+            .send()
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // The rotated current token remains trusted past the grace window.
+    let current = app.client();
+    current.set_cookie("access_token", &valid_access);
+    current.set_cookie("persistent_token", &rotated);
+    let still_trusted = current.post("/api/auth/login").json(&creds).send().await;
+    assert_eq!(still_trusted.status, StatusCode::OK);
+    assert_eq!(still_trusted.json()["role"], "ADMIN");
+}
+
 #[tokio::test]
 async fn an_untrusted_remember_me_cookie_does_not_bypass_mfa() {
     let app = TestApp::with_admin().await;
