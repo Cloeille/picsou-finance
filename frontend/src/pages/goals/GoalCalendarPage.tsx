@@ -150,7 +150,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
       {years.map(({ year, entries }) => (
         <Card key={year}>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-bold tracking-wider uppercase text-muted-foreground">{year}</CardTitle>
+            <CardTitle>{year}</CardTitle>
           </CardHeader>
           <CardContent className="px-4">
             <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-3">
@@ -199,7 +199,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                     </span>
                     <div className="relative">
                       {hasOverride && !hasManual && (
-                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-violet-600 border-2 border-background" />
+                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-foreground border-2 border-background" />
                       )}
                       {hasManual && (
                         <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-primary border-2 border-background" />
@@ -223,7 +223,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                       </div>
                     </div>
                     <span className="text-xs text-muted-foreground leading-none tabular-nums">
-                      obj.&nbsp;{wholeEuros(entry.objective)}
+                      obj.&nbsp;<span className="text-foreground">{wholeEuros(entry.objective)}</span>
                     </span>
                   </button>
                 )
@@ -285,7 +285,7 @@ function TimelineView({ months, selectedYm, onSelect }: {
               <span className="w-12 shrink-0 text-sm font-bold text-right">
                 {entry.effective != null ? formatPercent(pct, { fractionDigits: 0 }, locale) : '—'}
               </span>
-              <span className="w-20 shrink-0 text-right text-sm text-muted-foreground">
+              <span className="w-20 shrink-0 text-right text-sm text-foreground">
                 {entry.effective != null ? <CurrencyDisplay value={entry.effective} /> : ''}
               </span>
               {entry.manualActual != null && (
@@ -318,7 +318,7 @@ function CalendarGridView({ months, selectedYm, onSelect }: {
       {years.map(({ year, entries }) => (
         <Card key={year}>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-bold tracking-wider uppercase text-muted-foreground">{year}</CardTitle>
+            <CardTitle>{year}</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-4 gap-2">
@@ -343,8 +343,8 @@ function CalendarGridView({ months, selectedYm, onSelect }: {
                           <div className="h-full rounded-full bg-primary/70 transition-[width]" style={{ width: `${Math.min(100, pct * 100)}%` }} />
                         </div>
                         <div className="flex justify-between text-xs text-muted-foreground">
-                          <span>{t('goals.objectiveShort')} <CurrencyDisplay value={entry.objective} className="text-xs" /></span>
-                          <span><CurrencyDisplay value={entry.effective} className="text-xs" /></span>
+                          <span>{t('goals.objectiveShort')} <CurrencyDisplay value={entry.objective} className="text-xs text-foreground" /></span>
+                          <span><CurrencyDisplay value={entry.effective} className="text-xs text-foreground" /></span>
                         </div>
                       </div>
                     ) : (
@@ -353,7 +353,7 @@ function CalendarGridView({ months, selectedYm, onSelect }: {
                     {(entry.manualActual != null || entry.override != null) && (
                       <div className="flex gap-1 mt-1.5">
                         {entry.manualActual != null && <Badge variant="secondary">{t('goals.declared')}</Badge>}
-                        {entry.override != null && <Badge variant="outline" className="text-violet-600 border-violet-300 dark:text-violet-400">{t('goals.modified')}</Badge>}
+                        {entry.override != null && <Badge variant="outline">{t('goals.modified')}</Badge>}
                       </div>
                     )}
                   </button>
@@ -412,7 +412,7 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
           <div className="space-y-3">
             <Label>{t('goals.monthlyObjective')}</Label>
             <p className="text-sm text-muted-foreground">
-              {t('common.labelColon', { label: t('goals.calculatedObjective') })} <CurrencyDisplay value={entry.objective} />
+              {t('common.labelColon', { label: t('goals.calculatedObjective') })} <CurrencyDisplay value={entry.objective} className="text-foreground" />
             </p>
             <div className="relative">
               <NumericInput
@@ -462,7 +462,7 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
           <div className="space-y-3">
             <Label>{t('goals.actual')}</Label>
             <p className="text-sm text-muted-foreground">
-              {t('common.labelColon', { label: t('goals.fromAccounts') })} {entry.actual != null ? <CurrencyDisplay value={entry.actual} /> : t('goals.noData')}
+              {t('common.labelColon', { label: t('goals.fromAccounts') })} {entry.actual != null ? <CurrencyDisplay value={entry.actual} className="text-foreground" /> : t('goals.noData')}
             </p>
             <div className="relative">
               <NumericInput
@@ -599,7 +599,7 @@ export function GoalCalendarPage() {
       {/* Summary bar */}
       <div className="flex items-center gap-3 text-sm">
         <span className="text-muted-foreground">
-          {t('common.labelColon', { label: t('goals.monthlyObjective') })} <CurrencyDisplay value={goal.monthlyNeeded ?? 0} />
+          {t('common.labelColon', { label: t('goals.monthlyObjective') })} <CurrencyDisplay value={goal.monthlyNeeded ?? 0} className="text-foreground" />
         </span>
         {pastMonths.length > 0 && (
           <Badge variant="secondary">

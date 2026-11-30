@@ -195,7 +195,7 @@ export function ExportDataDialog({
               </Button>
               <Button type="submit" disabled={exportMutation.isPending}>
                 {exportMutation.isPending ? (
-                  <CircleNotch size={14} className=".5 animate-spin" />
+                  <CircleNotch size={14} className="animate-spin" />
                 ) : (
                   <DownloadSimple size={14} />
                 )}

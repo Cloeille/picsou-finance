@@ -205,7 +205,7 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
                       <CurrencyDisplay value={line.costBasisEur} className="text-sm font-semibold tabular-nums" />
                       {line.averageBuyIn != null && (
                         <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
-                          {money.amount(line.averageBuyIn, line.quoteCurrency ?? undefined)} {t('holdings.perShare')}
+                          <span className="text-foreground">{money.amount(line.averageBuyIn, line.quoteCurrency ?? undefined)}</span> {t('holdings.perShare')}
                         </p>
                       )}
                     </>
