@@ -79,6 +79,15 @@ pub struct TrAccountData {
     pub cash_eur: Option<Decimal>,
 }
 
+/// Accounts built from a WebSocket sync plus whether the `default` wrapper answered completely.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrPortfolio {
+    pub accounts: Vec<TrAccountData>,
+    /// True only when at least one `default` securities sub-account exists and every one of them
+    /// answered cleanly without error (so an absent `TR Crypto` is authoritative).
+    pub default_complete: bool,
+}
+
 fn client(state: &AppState) -> SidecarClient {
     SidecarClient::new(state, BANK, SidecarErrorCode::AuthAttemptExpired)
 }
@@ -327,11 +336,11 @@ fn ticker_exchange(instrument_payload: &str) -> String {
     first.unwrap_or_else(|| DEFAULT_EXCHANGE.to_owned())
 }
 
-/// Whether a securities account's answer this sync is a portfolio to persist: an error frame
-/// with no positions says nothing and leaves the previous holdings; a genuinely emptied
-/// portfolio that parsed still persists.
+/// Whether a securities account's answer this sync is a portfolio to persist: any error or
+/// missing sub-account answer leaves the previous holdings and balance untouched; a genuinely
+/// emptied portfolio where every sub-account answered cleanly still persists.
 pub fn should_persist(total: Decimal, no_positions: bool, answered: bool, errored: bool) -> bool {
-    if errored && no_positions {
+    if errored {
         return false;
     }
     total > Decimal::ZERO || !no_positions || answered
@@ -1143,7 +1152,7 @@ pub async fn fetch_accounts(
     state: &AppState,
     session_token: &str,
     claims: Option<&Value>,
-) -> JobResult<Vec<TrAccountData>> {
+) -> JobResult<TrPortfolio> {
     tracing::info!("Fetching TR portfolio via WebSocket (protocol v{WS_VERSION})");
     let sec_accounts = extract_sec_accounts(session_token, claims);
     tracing::info!(
@@ -1180,7 +1189,7 @@ pub async fn fetch_accounts(
     build_accounts(&exchange)
 }
 
-fn build_accounts(exchange: &Exchange<'_>) -> JobResult<Vec<TrAccountData>> {
+fn build_accounts(exchange: &Exchange<'_>) -> JobResult<TrPortfolio> {
     if exchange.auth_expired {
         // A token the sidecar just minted was refused: not proof the stored session is dead.
         return Err(SyncError::new(
@@ -1191,6 +1200,8 @@ fn build_accounts(exchange: &Exchange<'_>) -> JobResult<Vec<TrAccountData>> {
     }
     let invalid = |e: String| JobError::App(AppError::Internal(format!("TR portfolio: {e}")));
     let mut accounts = Vec::new();
+    let mut has_default = false;
+    let mut default_errored = false;
     for (index, account) in exchange.sec_accounts.iter().enumerate() {
         let mut positions = Vec::new();
         for sec_no in &account.account_numbers {
@@ -1226,6 +1237,12 @@ fn build_accounts(exchange: &Exchange<'_>) -> JobResult<Vec<TrAccountData>> {
             .iter()
             .any(|ws_id| exchange.errored_portfolio_subs.contains(ws_id));
         let errored = any_errored || !answered;
+        if account.wrapper == "default" {
+            has_default = true;
+            if errored {
+                default_errored = true;
+            }
+        }
         if !should_persist(
             valued.total_eur,
             valued.positions.is_empty(),
@@ -1234,7 +1251,7 @@ fn build_accounts(exchange: &Exchange<'_>) -> JobResult<Vec<TrAccountData>> {
         ) {
             if errored {
                 tracing::warn!(
-                    "TR portfolio [{}]: no usable portfolio answer this sync -- the account keeps its previous holdings and balance",
+                    "TR portfolio [{}]: incomplete or errored portfolio answer this sync -- the account keeps its previous holdings and balance",
                     account.name
                 );
             }
@@ -1249,7 +1266,12 @@ fn build_accounts(exchange: &Exchange<'_>) -> JobResult<Vec<TrAccountData>> {
             cash_eur: pea_cash,
         });
     }
-    if !exchange.crypto_positions.is_empty() {
+    let default_complete = has_default && !default_errored;
+    if default_errored && !exchange.crypto_positions.is_empty() {
+        tracing::warn!(
+            "TR portfolio [TR Crypto]: incomplete or errored default portfolio answer this sync -- the account keeps its previous holdings and balance"
+        );
+    } else if !exchange.crypto_positions.is_empty() {
         let valued = value_portfolio(&exchange.crypto_positions, &exchange.ticker_prices, None)
             .map_err(invalid)?;
         tracing::info!(
@@ -1290,7 +1312,10 @@ fn build_accounts(exchange: &Exchange<'_>) -> JobResult<Vec<TrAccountData>> {
         .into());
     }
     tracing::info!("TR portfolio fetched: {} account(s)", accounts.len());
-    Ok(accounts)
+    Ok(TrPortfolio {
+        accounts,
+        default_complete,
+    })
 }
 
 #[cfg(test)]
@@ -1302,10 +1327,13 @@ mod tests {
     }
 
     #[test]
-    fn should_persist_skips_an_errored_portfolio_without_positions() {
+    fn should_persist_rejects_any_errored_portfolio() {
         assert!(!should_persist(d("500"), true, true, true));
+        assert!(!should_persist(d("500"), false, true, true));
+        assert!(!should_persist(Decimal::ZERO, false, true, true));
+        assert!(!should_persist(d("500"), false, false, true));
         assert!(should_persist(Decimal::ZERO, true, true, false));
-        assert!(should_persist(Decimal::ZERO, false, true, true));
+        assert!(should_persist(d("500"), false, true, false));
         assert!(!should_persist(Decimal::ZERO, true, false, false));
     }
 
@@ -1495,7 +1523,9 @@ mod tests {
             r#"{pcash1} A [{{"accountNumber":"PCASH1","amount":250}}]"#
         ));
         // PEA1 never answers (simulated timeout).
-        let built = build_accounts(&single).expect("global cash still builds");
+        let built = build_accounts(&single)
+            .expect("global cash still builds")
+            .accounts;
         assert!(built.iter().all(|a| a.external_id != EXTERNAL_ID_PEA));
         assert!(built.iter().any(|a| a.external_id == EXTERNAL_ID_CASH));
 
@@ -1521,7 +1551,9 @@ mod tests {
         multi.on_frame(&format!(r#"{pea1} A {{"categories":[]}}"#));
         multi.on_frame(&format!(r#"{pea2} A {{"categories":[]}}"#));
         // PEA3 never answers (simulated timeout).
-        let built = build_accounts(&multi).expect("global cash still builds");
+        let built = build_accounts(&multi)
+            .expect("global cash still builds")
+            .accounts;
         assert!(built.iter().all(|a| a.external_id != EXTERNAL_ID_PEA));
         assert!(built.iter().any(|a| a.external_id == EXTERNAL_ID_CASH));
     }
@@ -1562,7 +1594,7 @@ mod tests {
             ],
         );
 
-        let built = build_accounts(&exchange).unwrap();
+        let built = build_accounts(&exchange).unwrap().accounts;
         let pea = built
             .iter()
             .find(|a| a.external_id == EXTERNAL_ID_PEA)
@@ -1602,7 +1634,7 @@ mod tests {
             &[("LU0000000001", "120"), ("FR0000000002", "60")],
         );
         assert!(distinct.all_answered());
-        let built = build_accounts(&distinct).unwrap();
+        let built = build_accounts(&distinct).unwrap().accounts;
         let pea = built
             .iter()
             .find(|a| a.external_id == EXTERNAL_ID_PEA)
@@ -1635,7 +1667,7 @@ mod tests {
         );
         answer_pending_instruments_and_tickers(&mut shared, &[("LU0000000001", "150")]);
         assert!(shared.all_answered());
-        let built = build_accounts(&shared).unwrap();
+        let built = build_accounts(&shared).unwrap().accounts;
         let pea = built
             .iter()
             .find(|a| a.external_id == EXTERNAL_ID_PEA)
@@ -1650,5 +1682,151 @@ mod tests {
         );
         // 2 * 150 + 3 * 150 + 25 = 775.
         assert_eq!(pea.balance_eur, d("775"));
+    }
+
+    #[test]
+    fn partial_sub_account_failure_or_timeout_does_not_emit_partial_holdings() {
+        let claims = json!({"act": {"acc": {"owner": {
+            "tax_wrapper_fr": {"sec": ["PEA1", "PEA2"], "cash": ["PCASH1"]}
+        }}}});
+        let sec_accounts = extract_sec_accounts("opaque", Some(&claims));
+        let pos = r#"{"categories":[{"categoryType":"stocksAndETFs","positions":[{"isin":"LU0000000001","netSize":"2","averageBuyIn":"100"}]}]}"#;
+        // PEA2 returns an error frame, times out (None), or returns malformed JSON.
+        for pea2_reply in [
+            Some(r#"E {"errors":[{"errorCode":"INTERNAL"}]}"#),
+            None,
+            Some("A not-json"),
+        ] {
+            let mut ex = Exchange::new("opaque", &sec_accounts);
+            ex.on_frame("connected");
+            ex.on_frame(r#"1 A [{"amount":10}]"#);
+            let (pea1, pea2) = (sub_id_for(&ex, "PEA1"), sub_id_for(&ex, "PEA2"));
+            ex.on_frame(&format!("{pea1} A {pos}"));
+            if let Some(reply) = pea2_reply {
+                ex.on_frame(&format!("{pea2} {reply}"));
+            }
+            answer_pending_instruments_and_tickers(&mut ex, &[("LU0000000001", "120")]);
+            let built = build_accounts(&ex).unwrap();
+            assert!(
+                built
+                    .accounts
+                    .iter()
+                    .all(|a| a.external_id != EXTERNAL_ID_PEA)
+            );
+            assert!(
+                built
+                    .accounts
+                    .iter()
+                    .any(|a| a.external_id == EXTERNAL_ID_CASH)
+            );
+        }
+    }
+
+    #[test]
+    fn default_partial_sub_account_failure_blocks_crypto_overwrite_and_clear() {
+        let claims = json!({"act": {"acc": {"owner": {
+            "default": {"sec": ["SEC1", "SEC2"], "cash": ["CASH1"]}
+        }}}});
+        let sec_accounts = extract_sec_accounts("opaque", Some(&claims));
+
+        let mut partial = Exchange::new("opaque", &sec_accounts);
+        partial.on_frame("connected");
+        partial.on_frame(r#"1 A [{"amount":10}]"#);
+        let (sec1, sec2) = (sub_id_for(&partial, "SEC1"), sub_id_for(&partial, "SEC2"));
+        partial.on_frame(&format!(
+            r#"{sec1} A {{"categories":[{{"categoryType":"cryptos","positions":[{{"isin":"XF000BTC0017","instrumentType":"crypto","netSize":"0.5","averageBuyIn":"50000"}}]}}]}}"#
+        ));
+        partial.on_frame(&format!(
+            r#"{sec2} E {{"errors":[{{"errorCode":"INTERNAL"}}]}}"#
+        ));
+        answer_pending_instruments_and_tickers(&mut partial, &[("XF000BTC0017", "60000")]);
+        let built = build_accounts(&partial).unwrap();
+        assert!(
+            built
+                .accounts
+                .iter()
+                .all(|a| a.external_id != EXTERNAL_ID_CRYPTO)
+        );
+        assert!(!built.default_complete);
+
+        let mut complete = Exchange::new("opaque", &sec_accounts);
+        complete.on_frame("connected");
+        complete.on_frame(r#"1 A [{"amount":10}]"#);
+        let (sec1, sec2) = (sub_id_for(&complete, "SEC1"), sub_id_for(&complete, "SEC2"));
+        complete.on_frame(&format!(r#"{sec1} A {{"categories":[]}}"#));
+        complete.on_frame(&format!(r#"{sec2} A {{"categories":[]}}"#));
+        assert!(build_accounts(&complete).unwrap().default_complete);
+    }
+
+    #[tokio::test]
+    async fn read_portfolio_reassembles_fragmented_portfolio_frame_across_ping_and_pong() {
+        let claims = json!({"act": {"acc": {"owner": {
+            "default": {"sec": ["SEC1"], "cash": ["CASH1"]}
+        }}}});
+        let sec_accounts = extract_sec_accounts("opaque", Some(&claims));
+        let mut exchange = Exchange::new("opaque", &sec_accounts);
+        let (mut server, client_io) = tokio::io::duplex(8192);
+        let mut client = ws::Client::new(client_io);
+
+        let server_task = tokio::spawn(async move {
+            ws::write_raw_frame(&mut server, true, ws::OP_TEXT, b"connected").await?;
+            let mut saw_pong = false;
+            while let Ok(message) = ws::read_message(&mut server).await {
+                match message {
+                    ws::Message::Pong => saw_pong = true,
+                    ws::Message::Text(text) => {
+                        let mut parts = text.splitn(3, ' ');
+                        let (_, id, payload) = (
+                            parts.next().unwrap(),
+                            parts.next().unwrap(),
+                            parts.next().unwrap(),
+                        );
+                        let sub: Value = serde_json::from_str(payload).unwrap();
+                        let reply = match sub["type"].as_str().unwrap() {
+                            "availableCash" => format!(r#"{id} A [{{"amount":10}}]"#),
+                            "compactPortfolioByType" => {
+                                let p1 = format!(
+                                    r#"{id} A {{"categories":[{{"categoryType":"stocksAndETFs","#
+                                );
+                                let p2 = r#""positions":[{"isin":"LU0000000001","netSize":"2","averageBuyIn":"100"}]}]}"#;
+                                ws::write_raw_frame(&mut server, false, ws::OP_TEXT, p1.as_bytes())
+                                    .await?;
+                                ws::write_raw_frame(&mut server, true, ws::OP_PING, b"tr-hb")
+                                    .await?;
+                                ws::write_raw_frame(&mut server, true, ws::OP_PONG, b"").await?;
+                                ws::write_raw_frame(
+                                    &mut server,
+                                    true,
+                                    ws::OP_CONTINUATION,
+                                    p2.as_bytes(),
+                                )
+                                .await?;
+                                continue;
+                            }
+                            "instrument" => format!(r#"{id} A {{"exchangeIds":["LSX"]}}"#),
+                            "ticker" => format!(r#"{id} A {{"last":{{"price":"125"}}}}"#),
+                            _ => continue,
+                        };
+                        ws::write_raw_frame(&mut server, true, ws::OP_TEXT, reply.as_bytes())
+                            .await?;
+                    }
+                    _ => break,
+                }
+            }
+            Ok::<bool, std::io::Error>(saw_pong)
+        });
+
+        read_portfolio(&mut client, &mut exchange).await;
+        drop(client);
+        assert!(server_task.await.unwrap().unwrap());
+        assert!(exchange.all_answered());
+        let built = build_accounts(&exchange).unwrap();
+        let securities = built
+            .accounts
+            .iter()
+            .find(|a| a.external_id == EXTERNAL_ID_SECURITIES)
+            .expect("tr_securities");
+        assert_eq!(securities.balance_eur, d("250"));
+        assert_eq!(securities.positions[0].current_price, Some(d("125")));
     }
 }
