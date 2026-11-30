@@ -356,8 +356,9 @@ SmartScreen still warns on the first install (see Windows above).
   navigation guard. `on_new_window` hands `https://` links to the system browser (`external.rs`)
   and never opens a second window; `on_navigation` restricts in-frame navigations to the bundled
   loading/error origin (`tauri://localhost` / `http://tauri.localhost`) and the exact
-  `http://127.0.0.1:<port>` bound by `supervisor::start`, routing external `https://` navigations
-  to the system browser and denying everything else.
+  `http://127.0.0.1:<port>` bound by `supervisor::start`, plus `https://` pages (OAuth, SSO and
+  bank consent flows that redirect back to the app; remote IPC is scoped to the bound port, so they
+  get no Tauri access), and denies every other loopback port and scheme.
 - `backend.log` rotates; sidecar logs grow without rotation.
 - Logout and shutdown send SIGTERM to the app, which skips `RunEvent::Exit`: the backend ends
   with the process, and any spawned sidecars stop through `PR_SET_PDEATHSIG` (Linux), the job

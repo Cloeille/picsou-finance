@@ -119,8 +119,10 @@ impl BackendPort {
 enum MainNavigation {
     /// Bundled Tauri loading/error origin or the embedded backend on its exact bound port.
     Allow,
-    /// External plain HTTPS link: cancel in-frame navigation and hand off to the system browser.
-    OpenExternal,
+    /// An HTTPS page (OAuth, SSO or bank consent flows that return to the app): allowed in-frame.
+    /// Remote IPC capabilities are scoped to the bound loopback port, so such a page gets no
+    /// access to Tauri commands.
+    AllowExternal,
     /// Everything else outside the app origins: cancel in-frame navigation and open nothing.
     Deny,
 }
@@ -148,7 +150,7 @@ fn classify_main_navigation(url: &Url, backend_port: Option<u16>) -> MainNavigat
         return MainNavigation::Allow;
     }
     if external::is_openable(url) {
-        return MainNavigation::OpenExternal;
+        return MainNavigation::AllowExternal;
     }
     MainNavigation::Deny
 }
@@ -161,8 +163,8 @@ fn register_backend_capabilities(app: &tauri::AppHandle, port: u16) -> tauri::Re
 
 /// The main window, built here rather than by Tauri (`"create": false` in tauri.conf.json): only
 /// a builder can attach the new-window and navigation handlers. In-frame navigations are kept to
-/// the bundled loading/error origin and the bound loopback backend; external HTTPS links go to the
-/// system browser, and everything else is denied.
+/// the bundled loading/error origin, the bound loopback backend, and HTTPS pages (sign-in and
+/// consent flows that redirect back to the app); any other loopback port or scheme is denied.
 fn main_window(app: &tauri::App, backend_port: BackendPort) -> tauri::Result<()> {
     if app.get_webview_window("main").is_some() {
         return Ok(());
@@ -183,10 +185,7 @@ fn main_window(app: &tauri::App, backend_port: BackendPort) -> tauri::Result<()>
         .on_navigation(
             move |url| match classify_main_navigation(url, backend_port.get()) {
                 MainNavigation::Allow => true,
-                MainNavigation::OpenExternal => {
-                    external::open_in_browser(url);
-                    false
-                }
+                MainNavigation::AllowExternal => true,
                 MainNavigation::Deny => {
                     tracing::warn!(
                         scheme = url.scheme(),
@@ -476,8 +475,16 @@ mod tests {
             "http://tauri.localhost/index.html",
         ] {
             let url = Url::parse(bundled).unwrap();
-            assert_eq!(classify_main_navigation(&url, None), MainNavigation::Allow, "{bundled}");
-            assert_eq!(classify_main_navigation(&url, Some(47823)), MainNavigation::Allow, "{bundled}");
+            assert_eq!(
+                classify_main_navigation(&url, None),
+                MainNavigation::Allow,
+                "{bundled}"
+            );
+            assert_eq!(
+                classify_main_navigation(&url, Some(47823)),
+                MainNavigation::Allow,
+                "{bundled}"
+            );
         }
 
         // Before supervisor::start binds a port, loopback HTTP must stay blocked.
@@ -492,7 +499,11 @@ mod tests {
             "http://127.0.0.1:47823/accounts?tab=all#top",
         ] {
             let url = Url::parse(app_url).unwrap();
-            assert_eq!(classify_main_navigation(&url, Some(47823)), MainNavigation::Allow, "{app_url}");
+            assert_eq!(
+                classify_main_navigation(&url, Some(47823)),
+                MainNavigation::Allow,
+                "{app_url}"
+            );
         }
 
         // Default HTTP port 80 is normalized to port() == None by `url::Url`.
@@ -503,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn main_navigation_opens_external_https_and_denies_other_origins() {
+    fn main_navigation_allows_https_flows_and_denies_other_origins() {
         for external_https in [
             "https://github.com/Cloeille/picsou-finance/releases",
             "https://wise.com/your-account/integrations-and-tools/api-tokens",
@@ -512,7 +523,7 @@ mod tests {
             let url = Url::parse(external_https).unwrap();
             assert_eq!(
                 classify_main_navigation(&url, Some(47823)),
-                MainNavigation::OpenExternal,
+                MainNavigation::AllowExternal,
                 "{external_https}"
             );
         }
@@ -538,7 +549,11 @@ mod tests {
             "ms-settings:privacy",
         ] {
             let url = Url::parse(denied).unwrap();
-            assert_eq!(classify_main_navigation(&url, Some(47823)), MainNavigation::Deny, "{denied}");
+            assert_eq!(
+                classify_main_navigation(&url, Some(47823)),
+                MainNavigation::Deny,
+                "{denied}"
+            );
         }
     }
 
@@ -574,25 +589,67 @@ mod tests {
             "plugin:event|unlisten",
         ];
 
-        assert!(authority.resolve_access("restore_backup", "main", "main", &tauri::ipc::Origin::Local).is_some());
+        assert!(
+            authority
+                .resolve_access("restore_backup", "main", "main", &tauri::ipc::Origin::Local)
+                .is_some()
+        );
         for cmd in cmds {
-            assert!(authority.resolve_access(cmd, "main", "main", &bound).is_none(), "{cmd}");
+            assert!(
+                authority
+                    .resolve_access(cmd, "main", "main", &bound)
+                    .is_none(),
+                "{cmd}"
+            );
         }
 
         authority.add_capability(update::capability(47823)).unwrap();
-        authority.add_capability(enable_banking::capability(47823)).unwrap();
+        authority
+            .add_capability(enable_banking::capability(47823))
+            .unwrap();
 
         for cmd in cmds {
-            assert!(authority.resolve_access(cmd, "main", "main", &bound).is_some(), "{cmd}");
+            assert!(
+                authority
+                    .resolve_access(cmd, "main", "main", &bound)
+                    .is_some(),
+                "{cmd}"
+            );
             for origin in &rejected {
-                assert!(authority.resolve_access(cmd, "main", "main", origin).is_none(), "{cmd} on {origin}");
+                assert!(
+                    authority
+                        .resolve_access(cmd, "main", "main", origin)
+                        .is_none(),
+                    "{cmd} on {origin}"
+                );
             }
-            assert!(authority.resolve_access(cmd, "enable-banking-auth-1", "enable-banking-auth-1", &bound).is_none());
+            assert!(
+                authority
+                    .resolve_access(
+                        cmd,
+                        "enable-banking-auth-1",
+                        "enable-banking-auth-1",
+                        &bound
+                    )
+                    .is_none()
+            );
         }
 
-        assert!(authority.resolve_access("restore_backup", "main", "main", &tauri::ipc::Origin::Local).is_some());
-        assert!(authority.resolve_access("restore_backup", "main", "main", &bound).is_none());
-        assert!(authority.resolve_access("restore_backup", "main", "main", &rejected[0]).is_none());
+        assert!(
+            authority
+                .resolve_access("restore_backup", "main", "main", &tauri::ipc::Origin::Local)
+                .is_some()
+        );
+        assert!(
+            authority
+                .resolve_access("restore_backup", "main", "main", &bound)
+                .is_none()
+        );
+        assert!(
+            authority
+                .resolve_access("restore_backup", "main", "main", &rejected[0])
+                .is_none()
+        );
     }
 
     #[test]
