@@ -1,6 +1,6 @@
 # Feature: Budget categorization rules — authoring UX
 
-> Last updated: 2026-11-27
+> Last updated: 2026-11-30
 > Status: **Phase 1 implemented.** Phases 2 & 3 are roadmap (vision only, not detailed design).
 
 ## Context
@@ -41,7 +41,7 @@ Picsou already has a categorization rules engine, but the only way to "teach" it
   - Tokenizes the displayed label (`merchantLabel || counterparty || description`) on whitespace + punctuation, preserving original casing. UUID-heavy tokens (e.g. `To EUR MB:<uuid>` in Revolut pocket labels) are kept as independent, skippable tokens.
   - Tracks a `Set<tokenIndex>` of selected words; selected tokens render highlighted, reusing the `ColorPicker` interaction pattern (`border-2`, accent bg, `hover:scale-110`).
   - **AND/OR toggle** switches between `KEYWORDS_ALL` and `KEYWORDS_ANY` match semantics live.
-  - Assembles selected words into the chosen pattern and shows a **live preview list** (debounced from the dry-run endpoint) with **per-row checkboxes** for cherry-picking which transactions receive the rule on confirm. Live counter: *"Concerns N transactions."*
+  - Assembles selected words into the chosen pattern and shows a **live preview list** (queried via TanStack Query keyed by `['budget', 'rule-preview', matchType, debouncedPattern]` with `AbortSignal` cancellation, debounced on token edits) with **per-row checkboxes** for cherry-picking which transactions receive the rule on confirm. Live counter: *"Concerns N transactions."* Confirmation stays disabled while the pattern is empty, debouncing, or fetching so stale transaction IDs from an earlier preview can never be submitted.
 - **Surface:** a polished `Dialog` on desktop, **bottom-sheet** on mobile (responsive is mandatory). The roomy surface hosts the word picker, category select, the live preview/count, and a confirm button.
 - API/hooks: extend `budgetApi`/`features/budget/hooks.ts` with `previewRule()` and `updateRule()`/`useUpdateRule()`, and reuse `createRule()`/`categorize()`.
 - **Managing existing rules:** existing rules are listed, created, edited, and deleted in **Budget → Manage** (`/budget/settings#rules`, `RulesCard` in `ManageTab.tsx`). Clicking a rule's edit button opens `RuleForm` pre-filled with its match type, pattern, and target category and saves via `PUT /api/categorization-rules/{id}`. From the **To categorize** tab (`CategorizeTab.tsx`), the **Automate** menu includes a **Manage rules** shortcut (available to every member) that navigates to `/budget/settings#rules` and scrolls `RulesCard` into view.
@@ -73,6 +73,7 @@ RuleWordPicker (Dialog / bottom-sheet)
 - **Idempotent learning for the new type.** Dedupe learned rules on `(matchType, pattern)`, not just `COUNTERPARTY`.
 - **Tokenization vs matching parity.** Tokenize and match against the *same* normalized text (case-insensitive); punctuation stripped for display tokens must not change the stored pattern's match behavior.
 - **Priority.** Learned `KEYWORDS_ALL` rules default to `priority 0` like today's learned rules; multi-word rules are naturally more specific but priority ordering still decides ties — surfacing/reordering priority is a Phase 2 concern.
+- **Preview/confirm synchronization.** `usePreviewRule` is a `useQuery` keyed by `(matchType, pattern)` rather than a `useMutation` driven from an effect, and `applyToIds` is derived directly from the active preview response minus user-unchecked rows. Editing tokens or switching `KEYWORDS_ALL`/`KEYWORDS_ANY` cancels superseded requests, clears stale rows/unchecked state, and keeps "Create rule" disabled until the matching preview settles.
 - **UUID-heavy labels.** For pocket rows like `To EUR MB:<uuid>`, the picker should let the user select `MB` without forcing selection of the noisy UUID token — selection is per-word, so this works, but the tokenizer should treat the UUID as its own (skippable) token.
 
 ## Roadmap (not specified in detail here)

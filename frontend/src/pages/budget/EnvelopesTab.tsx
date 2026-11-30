@@ -85,7 +85,7 @@ function EnvelopeForm({
               value={categoryId}
               disabled={editing != null}
               onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm outline-none focus:border-ring disabled:opacity-60"
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm disabled:opacity-60"
             >
               <option value="">{t('budget.envelope.selectCategory')}</option>
               {options.map((c) => (
@@ -161,7 +161,7 @@ function EnvelopeRow({
           onEdit()
         }
       }}
-      className="cursor-pointer py-3.5 transition-colors hover:border-foreground/20 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="cursor-pointer py-3.5 transition-colors hover:border-foreground/20 hover:bg-muted/20"
     >
       <CardContent className="space-y-2.5">
         <div className="flex items-center justify-between gap-3">
