@@ -130,7 +130,7 @@ export function AccountDividendsSection({ accountId, holdings }: AccountDividend
             aria-label={t('accounts.dividends.carousel')}
             tabIndex={0}
             onKeyDown={onKeyDown}
-            className="flex w-full min-w-0 gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-1 pb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex w-full min-w-0 gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-1 pb-1"
           >
             {rows.map((row) => (
               <DividendCard

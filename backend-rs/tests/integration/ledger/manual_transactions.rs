@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use chrono::NaiveDate;
+use http::StatusCode;
 use picsou::db::AsDbHandle;
 use picsou::error::AppError;
 use picsou::http::json::{Errors, Lang, Validate};
@@ -21,6 +22,8 @@ use picsou::ledger::transactions;
 use picsou::testing::TestApp;
 use rust_decimal::Decimal;
 use serde_json::json;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::manual_ledger::{FakePrices, d, days_ago, now, statement, today};
 
@@ -36,12 +39,16 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_prices(FakePrices::default()).await
+    }
+
+    async fn with_prices(prices: FakePrices) -> Self {
         let app = TestApp::with_admin().await;
         let (_, member) = app.create_member("alice", "pw-alice-123").await;
         Self {
             app,
             member,
-            prices: FakePrices::default(),
+            prices,
         }
     }
 
@@ -65,7 +72,18 @@ impl Fixture {
     }
 
     async fn account(&self, account_type: AccountType, balance: &str, manual: bool) -> Account {
+        self.account_in(account_type, "EUR", balance, manual).await
+    }
+
+    async fn account_in(
+        &self,
+        account_type: AccountType,
+        currency: &str,
+        balance: &str,
+        manual: bool,
+    ) -> Account {
         let mut account = NewAccount::new(self.member, "Account", account_type);
+        account.currency = currency.to_owned();
         account.current_balance = d(balance);
         account.is_manual = manual;
         accounts::insert(&self.app.state.db, &account, now())
@@ -1022,4 +1040,274 @@ async fn transaction_response_omits_nulls_and_uses_the_java_field_names() {
     assert_eq!(body["budgetNeutral"], json!(false));
     assert_eq!(body["accountName"], json!("Account"));
     assert_eq!(body["createdAt"], json!("2026-03-15T12:00:00Z"));
+}
+
+async fn history_points(app: &TestApp, account_id: i64) -> Vec<(NaiveDate, Decimal)> {
+    snapshots::find_by_account(&app.state.db, account_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.date, s.balance))
+        .collect()
+}
+
+#[tokio::test]
+async fn add_transaction_defaults_omitted_or_blank_currency_to_account_currency() {
+    let f = Fixture::with_prices(FakePrices::with(&[("USD", "0.9")])).await;
+    let usd_cash = f.account_in(AccountType::Checking, "USD", "0", true).await;
+
+    let omitted = f
+        .add(
+            usd_cash.id,
+            &TransactionRequest {
+                currency: None,
+                ..request(days_ago(5), "Deposit", "1000", TransactionType::Deposit)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(omitted.native_currency, "USD");
+    assert_eq!(f.reload(&usd_cash).await.current_balance, d("1000"));
+
+    let blank = f
+        .add(
+            usd_cash.id,
+            &TransactionRequest {
+                currency: Some("   ".to_owned()),
+                ..request(days_ago(2), "Top-up", "200", TransactionType::Deposit)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(blank.native_currency, "USD");
+    assert_eq!(f.reload(&usd_cash).await.current_balance, d("1200"));
+    assert_eq!(
+        history_points(&f.app, usd_cash.id).await,
+        [
+            (days_ago(5), d("900")),
+            (days_ago(2), d("1080")),
+            (today(), d("1080")),
+        ]
+    );
+
+    let synced_usd = f
+        .account_in(AccountType::Checking, "USD", "500", false)
+        .await;
+    let synced_tx = f
+        .add(
+            synced_usd.id,
+            &TransactionRequest {
+                currency: None,
+                ..request(days_ago(1), "Note", "-20", TransactionType::Withdrawal)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(synced_tx.native_currency, "USD");
+
+    let invest_usd = f
+        .account_in(AccountType::CompteTitres, "USD", "0", true)
+        .await;
+    let invest_tx = f
+        .add(
+            invest_usd.id,
+            &TransactionRequest {
+                currency: None,
+                ..trade("AAPL", None)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(invest_tx.native_currency, "USD");
+}
+
+#[tokio::test]
+async fn add_transaction_explicit_foreign_currency_converts_balance_without_snapshot_drift() {
+    let f = Fixture::with_prices(FakePrices::with(&[("USD", "0.9")])).await;
+    let eur_cash = f.account_in(AccountType::Checking, "EUR", "0", true).await;
+
+    f.add(
+        eur_cash.id,
+        &request(days_ago(5), "Opening", "500", TransactionType::Deposit),
+    )
+    .await
+    .unwrap();
+    let foreign = f
+        .add(
+            eur_cash.id,
+            &TransactionRequest {
+                currency: Some(" usd ".to_owned()),
+                ..request(days_ago(2), "USD rebate", "100", TransactionType::Deposit)
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(foreign.native_currency, "USD");
+    assert_eq!(f.reload(&eur_cash).await.current_balance, d("590"));
+    assert_eq!(
+        history_points(&f.app, eur_cash.id).await,
+        [
+            (days_ago(5), d("500")),
+            (days_ago(2), d("590")),
+            (today(), d("590")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn update_transaction_currency_recomputes_balance_and_blank_currency_preserves_stored() {
+    let f = Fixture::with_prices(FakePrices::with(&[("USD", "0.9")])).await;
+    let eur_cash = f.account_in(AccountType::Checking, "EUR", "0", true).await;
+
+    let added = f
+        .add(
+            eur_cash.id,
+            &request(days_ago(5), "Deposit", "100", TransactionType::Deposit),
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.reload(&eur_cash).await.current_balance, d("100"));
+
+    let updated = f
+        .update(
+            eur_cash.id,
+            added.id,
+            &TransactionRequest {
+                currency: Some(" usd ".to_owned()),
+                ..request(days_ago(5), "Deposit", "100", TransactionType::Deposit)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.native_currency, "USD");
+    assert_eq!(f.reload(&eur_cash).await.current_balance, d("90"));
+
+    let blank_edit = f
+        .update(
+            eur_cash.id,
+            added.id,
+            &TransactionRequest {
+                currency: Some("   ".to_owned()),
+                ..request(
+                    days_ago(5),
+                    "Deposit edited",
+                    "100",
+                    TransactionType::Deposit,
+                )
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(blank_edit.native_currency, "USD");
+    assert_eq!(f.reload(&eur_cash).await.current_balance, d("90"));
+}
+
+#[tokio::test]
+async fn manual_transaction_http_endpoint_defaults_currency_converts_fx_and_rolls_back_on_missing_rate()
+ {
+    let yahoo = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.9]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let app_today = app.state.clock.today();
+    let tx_date = app_today.checked_sub_days(chrono::Days::new(2)).unwrap();
+
+    let usd_acc = admin
+        .post("/api/accounts")
+        .json(&json!({"name": "USD Checking", "type": "CHECKING", "currency": "USD", "isManual": true, "currentBalance": 0}))
+        .send()
+        .await;
+    assert_eq!(usd_acc.status, StatusCode::CREATED, "{}", usd_acc.text());
+    let usd_id = usd_acc.json()["id"].as_i64().unwrap();
+
+    let added_usd = admin
+        .post(&format!("/api/accounts/{usd_id}/transactions"))
+        .json(&json!({"date": tx_date.to_string(), "description": "Salary", "amount": 1000, "txType": "DEPOSIT"}))
+        .send()
+        .await;
+    assert_eq!(
+        added_usd.status,
+        StatusCode::CREATED,
+        "{}",
+        added_usd.text()
+    );
+    assert_eq!(added_usd.json()["nativeCurrency"], "USD");
+    assert_eq!(
+        accounts::find_by_id(&app.state.db, usd_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .current_balance,
+        d("1000")
+    );
+    assert_eq!(
+        history_points(&app, usd_id).await,
+        [(tx_date, d("900")), (app_today, d("900"))]
+    );
+
+    let eur_acc = admin
+        .post("/api/accounts")
+        .json(&json!({"name": "EUR Checking", "type": "CHECKING", "currency": "EUR", "isManual": true, "currentBalance": 0}))
+        .send()
+        .await;
+    assert_eq!(eur_acc.status, StatusCode::CREATED, "{}", eur_acc.text());
+    let eur_id = eur_acc.json()["id"].as_i64().unwrap();
+
+    let added_fx = admin
+        .post(&format!("/api/accounts/{eur_id}/transactions"))
+        .json(&json!({"date": tx_date.to_string(), "description": "USD payout", "amount": 100, "txType": "DEPOSIT", "currency": "USD"}))
+        .send()
+        .await;
+    assert_eq!(added_fx.status, StatusCode::CREATED, "{}", added_fx.text());
+    assert_eq!(added_fx.json()["nativeCurrency"], "USD");
+    assert_eq!(
+        accounts::find_by_id(&app.state.db, eur_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .current_balance,
+        d("90")
+    );
+
+    let missing_rate = admin
+        .post(&format!("/api/accounts/{eur_id}/transactions"))
+        .json(&json!({"date": tx_date.to_string(), "description": "CHF payout", "amount": 50, "txType": "DEPOSIT", "currency": "CHF"}))
+        .send()
+        .await;
+    assert_eq!(
+        missing_rate.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        missing_rate.text()
+    );
+    assert_eq!(
+        accounts::find_by_id(&app.state.db, eur_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .current_balance,
+        d("90")
+    );
+    assert_eq!(
+        transactions::find_by_account_newest_first(&app.state.db, eur_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }

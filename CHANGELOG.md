@@ -24,6 +24,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Docker Compose hardening, database isolation, and container health checks.** Isolated
+  PostgreSQL onto an internal `db-net` bridge shared only with `app`, added a `pg_isready`
+  health check on `db` with `condition: service_healthy`, added `init: true` to `revolut-auth`
+  to reap orphaned browser children, applied `cap_drop: ["ALL"]`, `no-new-privileges:true`, and
+  memory limits (`512m` for `app`, `1g` for browser sidecars, `256m` for Python sidecars) across
+  both Compose files, and added `HEALTHCHECK` instructions to `services/base/Dockerfile` and
+  `docker/Dockerfile.demo`.
+- **Ownership splits: non-admin owners can no longer add new members.** `PUT /api/accounts/{id}/ownership`
+  now enforces on the server that a non-admin owner may only keep, remove, or re-weight members
+  already in the split (plus themselves); submitting any new member ID returns `403 Forbidden`
+  before looking up the member.
+- **Persistent-token secret verification.** The 2FA trusted-device check, logout revocation,
+  SSO timestamp lookup, persistent-cookie detection, and current-session matching now verify the
+  secret token hash of `persistent_token` in constant time (accepting the previous hash only
+  within the rotation grace window) instead of trusting the public `series_id` alone.
+- **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
+  `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
+  control characters so comma-delimited storage round-trips identically without bypassing the
+  RFC 8252 `https://` / loopback restriction (percent-encoded commas such as `%2C` remain allowed),
+  and caps registrations at 10 URIs and 512 bytes per URI (keeping the 1000-unit combined cap).
+- **Keyboard focus ring visible on buttons, inputs, switches, checkboxes, and selects.** Removed
+  Tailwind `outline-none`, resting shadows, and one-off focus-ring overrides on core interactive UI
+  primitives and custom controls so the centralized `:focus-visible` outline in `index.css` stays
+  visible without double rings in Tailwind CSS v4.
+- **Manual transaction currency default and multi-currency ledger balances.** Adding a manual
+  transaction without an explicit currency now inherits the account's currency instead of defaulting
+  to `EUR`, and manual ledger balance recalculation converts foreign-currency transactions into the
+  account's currency (returning HTTP 422 if a required FX rate is unavailable) so balances and
+  reconstructed snapshots stay aligned.
+- **Admin identity and impersonation checks.** Deleting a member, managing personal MCP access
+  keys (list, revoke, and creation rate-limiting), geocoding rate-limiting, and admin settings
+  integration checks now use the authenticated user's own member ID rather than any `?memberId=`
+  override; `?memberId=` impersonation now refuses all `ADMIN` users (including unactivated peer
+  admins during `ADMIN_RECOVERY_ENABLED=true`), non-managed users, and users with a password set;
+  and `Auth::is_admin()` now requires a session authentication method.
 - **Categorization rule picker preview synchronization.** The rule word picker now fetches its
   matching-transaction preview through a keyed TanStack Query with request cancellation, clears
   stale preview rows on token or match-mode edits, and disables rule confirmation while edits are
@@ -53,6 +88,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   icon-only action buttons and mobile bottom-bar links carry localized `aria-label` attributes
   (guarded in CI); and custom `role="tablist"` bars now implement roving `tabIndex`, arrow/Home/End
   navigation, and `role="tabpanel"` associations.
+- **Account edits and cache refresh after manual changes.** Adding, editing or deleting manual
+  transactions, balance snapshots, holdings, accounts, or loan/property/SCPI/ownership metadata now
+  refreshes the account list, dashboard, history, P&L, budget, analysis, goals and dividend views
+  immediately instead of showing stale figures until cache expiry. Editing an account no longer
+  resets unsaved form fields on background price refetches, non-holding accounts no longer poll
+  holdings, and invalid `/accounts/:id` routes no longer fire `NaN` position requests.
 - **Desktop and backend crate version alignment.** Aligned `desktop/src-tauri` and `backend-rs`
   crate versions with `frontend/package.json` (`1.3.4`), passed `VITE_APP_VERSION` to the desktop
   release SPA build so in-app version reporting matches the release tag, and enforced version

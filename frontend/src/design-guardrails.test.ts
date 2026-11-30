@@ -638,4 +638,83 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       'Every icon-only <Button size="icon*"> must carry aria-label, aria-labelledby, or sr-only text (Phosphor icons default to aria-hidden="true"; title alone is not reliable for touch screen readers).',
     ).toEqual([])
   })
+
+  it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {
+    expect(indexCss, 'index.css must keep the centralized :focus-visible outline').toMatch(
+      /:where\([^)]+(?:\([^)]*\))*[^)]*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,
+    )
+
+    // Core interactive primitives must inherit the global :focus-visible style from index.css
+    // without suppressing outline or adding per-component focus rings.
+    const corePrimitives = [
+      'components/ui/button.tsx',
+      'components/ui/input.tsx',
+      'components/ui/switch.tsx',
+      'components/ui/checkbox.tsx',
+    ]
+    const primitiveViolations: string[] = []
+    for (const file of corePrimitives) {
+      const content = sourceOf(file)
+      if (/\boutline-(?:none|hidden)\b/.test(content)) {
+        primitiveViolations.push(`${file}: outline-none/outline-hidden overrides index.css :focus-visible`)
+      }
+      if (/\b(?:focus|focus-visible):ring-/.test(content)) {
+        primitiveViolations.push(`${file}: per-component focus ring doubles or weakens index.css`)
+      }
+    }
+
+    // SelectTrigger is an interactive combobox button; SelectItem (role="option") intentionally
+    // uses focus:bg-accent inside the popup listbox, so scope the strict check to SelectTrigger.
+    const selectSource = sourceOf('components/ui/select.tsx')
+    const selectTriggerMatch = selectSource.match(/function SelectTrigger[\s\S]*?^}/m)
+    expect(selectTriggerMatch, 'Expected SelectTrigger definition in components/ui/select.tsx').not.toBeNull()
+    if (selectTriggerMatch) {
+      if (/\boutline-(?:none|hidden)\b/.test(selectTriggerMatch[0])) {
+        primitiveViolations.push('components/ui/select.tsx (SelectTrigger): outline-none overrides index.css :focus-visible')
+      }
+      if (/\b(?:focus|focus-visible):ring-/.test(selectTriggerMatch[0])) {
+        primitiveViolations.push('components/ui/select.tsx (SelectTrigger): per-component focus ring doubles or weakens index.css')
+      }
+    }
+    expect(
+      primitiveViolations,
+      'Core interactive UI primitives must rely on the centralized :focus-visible rule in index.css (no outline-none or per-component focus-visible:ring-*).',
+    ).toEqual([])
+
+    // Across all source files, forbid bare `outline-none` on interactive controls (only non-control
+    // containers, OTP active-slot indicators, and listbox options are exempt) as well as one-off
+    // focus/focus-visible ring or outline-none overrides that either double or replace index.css.
+    const bareOutlineNoneRx = /(?<![:-])\boutline-none\b/
+    const hasScopedIndicatorRx = /\b(?:data-\[active=true\]:ring-2|focus:bg-accent)\b/
+    const oneOffFocusRingRx = /\b(?:focus|focus-visible):(?:outline-none|ring-)/
+    expect(bareOutlineNoneRx.test('rounded-lg outline-none')).toBe(true)
+    expect(bareOutlineNoneRx.test('focus-visible:outline-none')).toBe(false)
+    expect(oneOffFocusRingRx.test('focus-visible:ring-2 focus-visible:ring-ring')).toBe(true)
+
+    const containerAllowlist = new Set([
+      'components/ui/dialog.tsx',
+      'components/ui/tabs.tsx',
+      'components/ui/scroll-area.tsx',
+      'components/layout/AppLayout.tsx',
+    ])
+
+    const controlViolations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (containerAllowlist.has(file)) continue
+      const lines = content.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        if (bareOutlineNoneRx.test(line) && !hasScopedIndicatorRx.test(line)) {
+          controlViolations.push(`${file}:${i + 1}: bare outline-none suppresses global :focus-visible outline`)
+        }
+        if (oneOffFocusRingRx.test(line)) {
+          controlViolations.push(`${file}:${i + 1}: one-off focus ring/outline-none overrides or doubles index.css`)
+        }
+      }
+    }
+    expect(
+      controlViolations,
+      'Rely on the centralized :focus-visible rule in index.css instead of outline-none or per-component focus/focus-visible ring classes.',
+    ).toEqual([])
+  })
 })
