@@ -47,7 +47,7 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         'Encrypted archive: the picsou export-archive and picsou import-archive commands move an instance (database, encryption key, Enable Banking key) from Docker to the desktop app under a passphrase.',
       ],
       de: [
-        'Favoritenkonten: Die Schaltfläche „An das Dashboard anheften“ auf einer Kontoseite fügt eine Karte mit dem Saldo und, bei Konten mit Positionen, der Performance im gewählten Zeitraum hinzu. Ihre Favoriten sieht nur Sie.',
+        'Favoritenkonten: Die Schaltfläche „An das Dashboard anheften“ auf einer Kontoseite fügt eine Karte mit dem Saldo und, bei Konten mit Positionen, der Performance im gewählten Zeitraum hinzu. Nur Sie sehen Ihre Favoriten.',
         'Neues Symbol: Die smaragdgrüne Münze ersetzt das alte App-Symbol, Favicon und Startbildschirm-Symbol.',
         'Neuigkeiten: Jede Version verlinkt auf ihre vollständigen Hinweise auf GitHub, und die Karte in der Seitenleiste zeigt mehr Text.',
         'Projektion: Der Hinweis zur Herkunft der monatlichen Einzahlungen erscheint nur noch bei 0 €, mit dem Link zum Anlegen eines Ziels.',
