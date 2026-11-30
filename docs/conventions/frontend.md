@@ -268,7 +268,7 @@ component needs to become visible only when focused, such as a skip link.
 
 #### Page layout
 
-Top-level app pages should start flush with the main content column, not centered inside `mx-auto` wrappers. Use `PageHeader` so every page title carries the same date surtitle and action alignment as the dashboard. Empty pages that are the primary page state should center their `EmptyState` in the remaining viewport height; nested empty states inside cards or modals should stay compact.
+Top-level app pages should start flush with the main content column, not centered inside `mx-auto` wrappers. Use `PageHeader` so every page title carries the same date surtitle and action alignment as the dashboard. Sub-pages pass `back={{ to: '<logical-parent>' }}` to `PageHeader` (or render `<BackLink to="..." />` directly when mounted inside a parent section layout or standalone auth card) in every state (loading, error, not found) so the Back link stays top-left above the title and separate from right-hand actions. Cross-section callers can pass `{ state: buildBackState(location) }` from `@/lib/back-navigation`; `BackLink` validates `location.state.from` as an internal relative path before overriding the logical parent. Empty pages that are the primary page state should center their `EmptyState` in the remaining viewport height; nested empty states inside cards or modals should stay compact.
 
 #### Color tokens — always semantic, never raw palette
 

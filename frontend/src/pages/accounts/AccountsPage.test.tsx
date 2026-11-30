@@ -81,7 +81,10 @@ vi.mock('@/components/shared/NetWorthChart', () => ({
   ),
 }))
 
-vi.mock('react-router', () => ({ useNavigate: () => navigateMock }))
+vi.mock('react-router', () => ({
+  useNavigate: () => navigateMock,
+  useLocation: () => ({ pathname: '/accounts', search: '' }),
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({

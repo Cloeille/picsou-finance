@@ -172,7 +172,7 @@ export function SecuritySection({ exportOnly = false }: { exportOnly?: boolean }
               onClick={() => setRegenerateOpen(true)}
               className="w-full @xl:w-auto"
             >
-              <Key size={14} className=".5" />
+              <Key size={14} />
               {t('settings.mfaRegenerate')}
             </Button>
           )}

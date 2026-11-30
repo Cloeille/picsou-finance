@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton'
+import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { useAdminSettings } from '@/features/admin/hooks'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
@@ -42,17 +42,23 @@ export function AdminPage() {
     { id: 'system', label: t('admin.tabs.system') },
   ]
 
-  if (isLoading) return <LoadingSkeleton />
-
   return (
     <div className="space-y-6">
-      <PageHeader title={t('admin.title')} />
+      <PageHeader title={t('admin.title')} back={{ to: '/settings?tab=system' }} />
+
+      {isLoading && (
+        <div className="space-y-4">
+          <Skeleton className="h-10 w-full rounded-lg" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+        </div>
+      )}
 
       {isError && (
         <ErrorState title={t('common.error')} onRetry={() => void refetch()} />
       )}
 
-      {data && (
+      {!isLoading && data && (
         <>
           <div
             role="tablist"

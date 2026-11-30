@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { ColorPicker } from '@/components/shared/ColorPicker'
+import { buildBackState } from '@/lib/back-navigation'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -58,6 +59,7 @@ const CYCLE_DAYS = Array.from({ length: 28 }, (_, i) => i + 1)
 function BudgetPreferencesCard() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
   const { data, isLoading, isError, refetch } = useBudgetSettings()
@@ -155,7 +157,7 @@ function BudgetPreferencesCard() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => navigate('/admin?tab=ai')}
+                      onClick={() => navigate('/admin?tab=ai', { state: buildBackState(location) })}
                     >
                       <GearSix className="size-3.5" aria-hidden="true" />
                       {t('budget.categorize.aiSettings')}

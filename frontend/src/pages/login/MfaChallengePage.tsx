@@ -7,6 +7,7 @@ import { safeRedirect, isOAuthAuthorizeRedirect } from '@/lib/utils'
 import { formatApiError, getErrorStatus } from '@/lib/errors'
 import { Button } from '@/components/ui/button'
 import { AlertBanner } from '@/components/shared/AlertBanner'
+import { BackLink } from '@/components/shared/BackLink'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -72,6 +73,9 @@ export function MfaChallengePage() {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-10">
       <div className="mx-auto flex w-full max-w-md flex-col gap-4">
+        <div>
+          <BackLink to="/login" ignoreState />
+        </div>
         <Card className="rounded-xl border border-border/60 py-7 ring-0 sm:py-8">
           <CardHeader className="items-center gap-1.5 px-6 text-center sm:px-8">
             <CardTitle className="text-2xl font-semibold tracking-tight sm:text-3xl">

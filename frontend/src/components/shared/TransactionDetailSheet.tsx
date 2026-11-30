@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NativeSelect } from '@/components/shared/NativeSelect'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { ArrowDownLeft, Coins, PencilSimple, Trash } from '@phosphor-icons/react'
 import type { Category, Transaction } from '@/types/api'
@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/sheet'
 import { Separator } from '@/components/ui/separator'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { buildBackState } from '@/lib/back-navigation'
 import { transactionDescription } from '@/lib/transactions'
 import { formatLocalDate, localeFromLanguage } from '@/lib/utils'
 
@@ -65,6 +66,7 @@ export function TransactionDetailSheet({
 }: TransactionDetailSheetProps) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const isMobile = useIsMobile()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const [pendingCategoryId, setPendingCategoryId] = useState<number | ''>('')
@@ -184,7 +186,7 @@ export function TransactionDetailSheet({
             className="w-full"
             onClick={() => { onCreatePeerLoan(tx); onClose() }}
           >
-            <Coins size={14} className=".5" />
+            <Coins className="size-3.5" aria-hidden="true" />
             {t('peerLoan.fromTransaction.action')}
           </Button>
         </>
@@ -199,7 +201,7 @@ export function TransactionDetailSheet({
             className="w-full"
             onClick={() => { onAssignRepayment!(tx); onClose() }}
           >
-            <ArrowDownLeft size={14} className=".5" />
+            <ArrowDownLeft className="size-3.5" aria-hidden="true" />
             {t('peerLoan.fromTransaction.assignAction')}
           </Button>
         </>
@@ -214,9 +216,12 @@ export function TransactionDetailSheet({
             variant="outline"
             size="sm"
             className="w-full"
-            onClick={() => { onClose(); navigate(`/accounts/${tx.peerLoanLink!.accountId}`) }}
+            onClick={() => {
+              onClose()
+              navigate(`/accounts/${tx.peerLoanLink!.accountId}`, { state: buildBackState(location) })
+            }}
           >
-            <Coins size={14} className=".5" />
+            <Coins className="size-3.5" aria-hidden="true" />
             {t('peerLoan.linkedTransaction', { name: tx.peerLoanLink.accountName })}
           </Button>
         </>
@@ -229,13 +234,13 @@ export function TransactionDetailSheet({
           <div className="flex gap-2">
             {onEdit && (
               <Button variant="outline" size="sm" className="flex-1" onClick={() => { onEdit(tx); onClose() }}>
-                <PencilSimple size={14} className=".5" />
+                <PencilSimple className="size-3.5" aria-hidden="true" />
                 {t('common.edit')}
               </Button>
             )}
             {onDelete && (
               <Button variant="outline" size="sm" className="flex-1 text-destructive hover:text-destructive" onClick={() => { onDelete(tx.id); onClose() }}>
-                <Trash size={14} className=".5" />
+                <Trash className="size-3.5" aria-hidden="true" />
                 {t('common.delete')}
               </Button>
             )}

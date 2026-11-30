@@ -28,6 +28,7 @@ export function FamilySettingsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('family.settings.title')}
+        back={{ to: '/settings?tab=system' }}
       />
 
       {isAdmin && <MemberManagement />}

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/table'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { MoneyChartTooltip } from '@/components/shared/MoneyChartTooltip'
+import { buildBackState } from '@/lib/back-navigation'
 import { AXIS_PROPS, yAxisWidth } from '@/lib/chart-axis'
 import { useMoney } from '@/hooks/use-money'
 import { formatLocalDate, formatPercent, localeFromLanguage, toDate, capitalizeFirst } from '@/lib/utils'
@@ -32,6 +33,7 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
 export function PeerLoansOverviewCard({ data }: { data: PeerLoansOverview }) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const money = useMoney()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
 
@@ -57,7 +59,7 @@ export function PeerLoansOverviewCard({ data }: { data: PeerLoansOverview }) {
   }
 
   function open(accountId: number) {
-    void navigate(`/accounts/${accountId}`)
+    void navigate(`/accounts/${accountId}`, { state: buildBackState(location) })
   }
 
   const yWidth = yAxisWidth(data.history.map((point) => point.outstanding), money.tick)

@@ -13,7 +13,10 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }))
-vi.mock('react-router', () => ({ useNavigate: () => navigate }))
+vi.mock('react-router', () => ({
+  useNavigate: () => navigate,
+  useLocation: () => ({ pathname: '/budget/transactions', search: '' }),
+}))
 
 const navigate = vi.fn()
 
@@ -130,7 +133,9 @@ describe('TransactionDetailSheet peer-loan link', () => {
 
     fireEvent.click(link)
     expect(onClose).toHaveBeenCalled()
-    expect(navigate).toHaveBeenCalledWith('/accounts/16')
+    expect(navigate).toHaveBeenCalledWith('/accounts/16', {
+      state: { from: '/budget/transactions' },
+    })
   })
 
   it('keeps the link actions for an unlinked transaction', () => {

@@ -88,7 +88,9 @@ describe('SettingsPage', () => {
       </QueryClientProvider>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'settings.contributors.link' }))
+    const link = screen.getByRole('link', { name: 'settings.contributors.link' })
+    expect(link).toHaveAttribute('href', '/settings/contributors')
+    fireEvent.click(link)
 
     expect(await screen.findByText('contributors route')).toBeInTheDocument()
   })

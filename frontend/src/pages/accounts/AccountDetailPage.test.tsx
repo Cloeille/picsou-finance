@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Account } from '@/types/api'
 
@@ -72,11 +72,7 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-vi.mock('@/components/shared/PageHeader', () => ({
-  PageHeader: ({ surtitle, title }: { surtitle?: string; title: string }) => (
-    <header><p>{surtitle}</p><h1>{title}</h1></header>
-  ),
-}))
+vi.mock('@/components/accounts/PinToDashboardButton', () => ({ PinToDashboardButton: () => null }))
 vi.mock('@/components/shared/AccountTypeBadge', () => ({ AccountTypeBadge: () => null }))
 vi.mock('@/components/shared/CurrencyDisplay', () => ({
   CurrencyDisplay: ({ value }: { value: number }) => <span>{value}</span>,
@@ -471,5 +467,72 @@ describe('AccountDetailPage CSV import eligibility', () => {
   ])('mounts ImportTransactionsModal for %s', (_label, account) => {
     renderAccount(account)
     expect(screen.getByTestId(`import-transactions-modal-${account.id}`)).toBeInTheDocument()
+  })
+})
+
+describe('AccountDetailPage back control', () => {
+  beforeEach(() => {
+    hooks.useAccount.mockReturnValue({ data: PER_ACCOUNT, isLoading: false, isError: false, refetch: vi.fn() })
+    hooks.useAccountHistory.mockReturnValue({ data: [] })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({ data: [] })
+    hooks.useAccountPositions.mockReturnValue({ data: [] })
+    hooks.useAccountTransactions.mockReturnValue({ data: [] })
+    hooks.useAddTransaction.mockReturnValue(mutation())
+    hooks.useDeleteTransaction.mockReturnValue(mutation())
+    hooks.useUpdateTransaction.mockReturnValue(mutation())
+    hooks.useUpdateHolding.mockReturnValue(mutation())
+    hooks.useDeleteHolding.mockReturnValue(mutation())
+    hooks.useImportTRTransactions.mockReturnValue(mutation())
+    hooks.useHistory.mockReturnValue({ data: [] })
+    hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
+    hooks.useCategories.mockReturnValue({ data: [] })
+    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
+  })
+
+  function renderDetail(entry: InitialEntry = '/accounts/42') {
+    const client = new QueryClient()
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('links back to /accounts by default and does not duplicate Back as a button', () => {
+    renderDetail()
+
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
+    expect(screen.queryByRole('button', { name: 'common.back' })).not.toBeInTheDocument()
+  })
+
+  it('returns to a validated caller path from location.state.from', () => {
+    renderDetail({ pathname: '/accounts/42', state: { from: '/budget/transactions' } })
+
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
+      'href',
+      '/budget/transactions',
+    )
+  })
+
+  it('keeps the back link visible while loading', () => {
+    hooks.useAccount.mockReturnValue({ data: undefined, isLoading: true, isError: false, refetch: vi.fn() })
+
+    renderDetail()
+
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
+  })
+
+  it('keeps the back link visible when the account is missing or fails to load', () => {
+    hooks.useAccount.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: vi.fn() })
+
+    renderDetail()
+
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
+    expect(screen.getByText('common.error')).toBeInTheDocument()
   })
 })

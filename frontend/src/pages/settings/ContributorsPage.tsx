@@ -143,6 +143,7 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
   return (
     <div className="space-y-6">
       <PageHeader
+        back={{ to: '/settings?tab=system' }}
         surtitle={t('settings.contributors.updatedAt', { date: formatDate(data.generatedAt) })}
         title={t('settings.contributors.title')}
       />

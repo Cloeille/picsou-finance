@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18next from 'i18next'
+import { MemoryRouter } from 'react-router'
 import de from '@/i18n/locales/de.json'
 import en from '@/i18n/locales/en.json'
 import es from '@/i18n/locales/es.json'
@@ -40,7 +41,7 @@ describe('ContributorsPage', () => {
   afterEach(cleanup)
 
   it('puts the three first contributors on the podium in rank order', () => {
-    render(<ContributorsPage data={DATA} />)
+    render(<MemoryRouter><ContributorsPage data={DATA} /></MemoryRouter>)
 
     const places = within(list('settings.contributors.podium')).getAllByRole('listitem')
     expect(places.map((place) => within(place).getByText(/^@/).textContent)).toEqual(['@alice', '@bob', '@carol'])
@@ -50,7 +51,7 @@ describe('ContributorsPage', () => {
   })
 
   it('lists the contributors after the podium with commits, merged pull requests, lines and a named profile link', () => {
-    render(<ContributorsPage data={DATA} />)
+    render(<MemoryRouter><ContributorsPage data={DATA} /></MemoryRouter>)
 
     const rows = within(list('settings.contributors.ranking')).getAllByRole('listitem')
     expect(rows).toHaveLength(1)
@@ -69,8 +70,14 @@ describe('ContributorsPage', () => {
     expect(within(dave).getByText('DA')).toBeInTheDocument()
   })
 
+  it('links back to the System tab of Settings', () => {
+    render(<MemoryRouter><ContributorsPage data={DATA} /></MemoryRouter>)
+
+    expect(screen.getByRole('link', { name: /common\.back/ })).toHaveAttribute('href', '/settings?tab=system')
+  })
+
   it('shows the snapshot date in the header and no podium when the snapshot is empty', () => {
-    render(<ContributorsPage data={{ generatedAt: '2026-11-30', contributors: [] }} />)
+    render(<MemoryRouter><ContributorsPage data={{ generatedAt: '2026-11-30', contributors: [] }} /></MemoryRouter>)
 
     expect(screen.getByText(/^settings\.contributors\.updatedAt/)).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'settings.contributors.podium' })).not.toBeInTheDocument()

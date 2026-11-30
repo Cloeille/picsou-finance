@@ -114,7 +114,7 @@ function SessionRow({
           {disabled ? (
             <CircleNotch size={14} className=".5 animate-spin" />
           ) : (
-            <Trash size={14} className=".5" />
+            <Trash size={14} />
           )}
           {t('settings.sessionsRevoke')}
         </Button>
