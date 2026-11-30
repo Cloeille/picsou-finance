@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled
   `shareProcessNamespace: true` on `revolut-auth` to reap orphaned Camoufox processes, and added
   `sidecars.lbp-auth.env.LBP_EXTRA_CDN_HOSTS` to eliminate values drift with Compose.
+- **Account edits and cache refresh after manual changes.** Adding, editing or deleting manual
+  transactions, balance snapshots, holdings or accounts now refreshes the account list, dashboard,
+  history, P&L, budget, analysis and dividend views immediately instead of showing stale figures
+  until cache expiry. Editing an account no longer resets unsaved form fields on background price
+  refetches, non-holding accounts no longer poll holdings, and invalid `/accounts/:id` routes no
+  longer fire `NaN` position requests.
 - **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
   (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
   old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.
