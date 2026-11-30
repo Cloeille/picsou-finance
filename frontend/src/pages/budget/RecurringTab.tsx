@@ -91,7 +91,7 @@ function RecurringForm({ open, onOpenChange }: {
               <Label htmlFor="rec-cadence">{t('budget.recurring.cadence')}</Label>
               <NativeSelect id="rec-cadence" value={cadence}
                 onChange={(e) => setCadence(e.target.value as RecurringCadence)}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus:border-ring">
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm">
                 {CADENCES.map((c) => (
                   <option key={c} value={c}>{t(CADENCE_LABEL_KEY[c])}</option>
                 ))}
@@ -107,7 +107,7 @@ function RecurringForm({ open, onOpenChange }: {
               <Label htmlFor="rec-cat">{t('budget.recurring.category')}</Label>
               <NativeSelect id="rec-cat" value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus:border-ring">
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm">
                 <option value="">{t('budget.recurring.noCategory')}</option>
                 {(categories ?? []).filter((c) => !c.archived).map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>

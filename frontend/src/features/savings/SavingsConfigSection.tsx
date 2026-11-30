@@ -103,7 +103,7 @@ export function SavingsConfigSection({
             <NativeSelect
               value={product}
               onChange={(e) => handleProductChange(e.target.value as SavingsProduct)}
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-64"
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm transition-colors sm:w-64"
             >
               {(['LIVRET_A', 'LDDS', 'LEP', 'COMMERCIAL'] as SavingsProduct[]).map(p => (
                 <option key={p} value={p}>

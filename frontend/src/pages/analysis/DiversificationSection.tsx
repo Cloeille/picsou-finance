@@ -78,7 +78,7 @@ function UnclassifiedBadgeButton({
       aria-label={ariaLabel}
       className={cn(
         badgeVariants({ variant: 'outline' }),
-        'cursor-pointer gap-1 tabular-nums hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'cursor-pointer gap-1 tabular-nums hover:bg-muted',
       )}
     >
       <CurrencyDisplay value={amountEur} className="text-foreground" />{' '}

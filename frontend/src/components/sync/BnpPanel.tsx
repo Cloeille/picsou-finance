@@ -947,7 +947,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
                     key={index}
                     type="button"
                     aria-label={t("sync.bnp.keypad.key", { position: index + 1 })}
-                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-lg font-semibold hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-lg font-semibold hover:bg-muted"
                     onClick={() => pressTile(index)}
                   >
                     <span aria-hidden="true">{key}</span>

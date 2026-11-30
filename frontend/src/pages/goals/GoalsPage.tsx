@@ -639,7 +639,7 @@ function GoalCard({ goal, onOpenDetail }: GoalCardProps) {
     <Card
       role="button"
       tabIndex={0}
-      className="cursor-pointer py-4 transition-colors hover:border-foreground/20 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="cursor-pointer py-4 transition-colors hover:border-foreground/20 hover:bg-muted/20"
       onClick={onOpenDetail}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {

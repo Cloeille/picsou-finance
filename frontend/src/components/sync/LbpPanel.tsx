@@ -731,7 +731,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
                     key={index}
                     type="button"
                     aria-label={key}
-                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-2xl font-semibold hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-2xl font-semibold hover:bg-muted"
                     onClick={() => pressKey(index)}
                   >
                     {key}
