@@ -168,7 +168,7 @@ frontend i18n. Provider descriptions on synced transactions remain unchanged. Ta
 a detail sheet/dialog; for synced transactions the **category chip there is tappable** and opens
 the category picker, while all other fields remain display-only.
 
-After submit, `useAddTransaction` / `useDeleteTransaction` hooks invalidate the `transactions`, `history`, `account`, and `dashboard` queries.
+After submit, `useAddTransaction` / `useUpdateTransaction` / `useDeleteTransaction` hooks invalidate `accounts` (covering the account list, portfolio, account detail, transactions, holdings, account history, and realized P&L), `dashboard`, `history`, `pnl`, `net-worth-intraday`, `analysis`, `goals`, `dividends`, and `budget` queries.
 
 ### Key files
 
