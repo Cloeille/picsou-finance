@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
   (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
   old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.
+- **Frontend chart dates, Sync tab navigation, and keyboard/storage edge cases.** Charts, loan
+  cards, property cards, and realized P&L dates now parse date-only values at local midnight so
+  months no longer shift backward west of UTC; `/sync` now follows URL `?tab=` and callback
+  changes while mounted; external OAuth redirects validate the `http(s):` scheme; corrupted
+  `sessionStorage` auth state recovers cleanly; Space on a transaction row no longer scrolls the
+  page; and the Vite `/mcp` dev proxy is registered under `server.proxy`.
 
 ## [1.3.4] — 2026-11-30
 
