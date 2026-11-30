@@ -55,19 +55,43 @@ class PinCamoufoxTest(unittest.TestCase):
             return buffer
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            target = Path(tmpdir) / "GeoLite2-City.mmdb"
+            ref = Path(tmpdir) / "ref"
+            ref.write_bytes(b"")
+            expected_mode = stat.S_IMODE(ref.stat().st_mode)
+
+            out_dir = Path(tmpdir) / "out"
+            target = out_dir / "GeoLite2-City.mmdb"
             with (
                 patch.object(pin_camoufox, "MMDB_FILE", str(target)),
                 patch.object(pin_camoufox, "MMDB_SHA256", expected),
                 patch.object(pin_camoufox, "geoip_allowed") as geoip_allowed,
                 patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+                patch.object(pin_camoufox.os, "chmod") as chmod_mock,
             ):
                 pin_camoufox.download_mmdb()
 
             geoip_allowed.assert_called_once_with()
+            chmod_mock.assert_not_called()
             self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), expected_mode)
             self.assertEqual(stat.S_IMODE(target.stat().st_mode) & 0o444, 0o444)
-            self.assertEqual(list(Path(tmpdir).iterdir()), [target])
+            self.assertEqual(list(out_dir.iterdir()), [target])
+
+    def test_download_mmdb_refuses_existing_staging_path_without_deleting_it(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "GeoLite2-City.mmdb"
+            existing = Path(tmpdir) / ".GeoLite2-City.deadbeef.tmp"
+            existing.write_bytes(b"preexisting")
+            with (
+                patch.object(pin_camoufox, "MMDB_FILE", str(target)),
+                patch.object(pin_camoufox, "geoip_allowed"),
+                patch.object(pin_camoufox.secrets, "token_hex", return_value="deadbeef"),
+            ):
+                with self.assertRaises(FileExistsError):
+                    pin_camoufox.download_mmdb()
+
+            self.assertEqual(existing.read_bytes(), b"preexisting")
+            self.assertFalse(target.exists())
 
     def test_download_mmdb_rejects_digest_mismatch_without_writing_target(self):
         def fake_webdl(url, desc=None, buffer=None, bar=True):
@@ -161,16 +185,43 @@ class PinCamoufoxTest(unittest.TestCase):
             return buffer
 
         with tempfile.TemporaryDirectory() as tmpdir:
+            ref_dir = Path(tmpdir) / "ref_dir"
+            ref_dir.mkdir()
+            expected_mode = stat.S_IMODE(ref_dir.stat().st_mode)
+
             addon_dir = Path(tmpdir) / "addons" / "UBO"
             with (
                 patch.dict(pin_camoufox.PINNED_ADDONS, {pin_camoufox.DefaultAddons.UBO: (pinned_url, expected)}),
                 patch.object(pin_camoufox, "get_addon_path", return_value=str(addon_dir)),
                 patch.object(pin_camoufox, "webdl", side_effect=fake_webdl),
+                patch.object(pin_camoufox.os, "chmod") as chmod_mock,
             ):
                 pin_camoufox.download_addons([pin_camoufox.DefaultAddons.UBO])
 
+            chmod_mock.assert_not_called()
             self.assertTrue((addon_dir / "manifest.json").is_file())
+            self.assertEqual(stat.S_IMODE(addon_dir.stat().st_mode), expected_mode)
+            self.assertEqual(stat.S_IMODE(addon_dir.stat().st_mode) & 0o555, 0o555)
             self.assertEqual(os.listdir(addon_dir.parent), ["UBO"])
+
+    def test_download_addons_refuses_existing_staging_dir_without_deleting_it(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            addons_root = Path(tmpdir) / "addons"
+            addons_root.mkdir()
+            addon_dir = addons_root / "UBO"
+            existing = addons_root / ".UBO.deadbeef.tmp"
+            existing.mkdir()
+            marker = existing / "keep"
+            marker.write_bytes(b"preexisting")
+            with (
+                patch.object(pin_camoufox, "get_addon_path", return_value=str(addon_dir)),
+                patch.object(pin_camoufox.secrets, "token_hex", return_value="deadbeef"),
+            ):
+                with self.assertRaises(FileExistsError):
+                    pin_camoufox.download_addons([pin_camoufox.DefaultAddons.UBO])
+
+            self.assertEqual(marker.read_bytes(), b"preexisting")
+            self.assertFalse(addon_dir.exists())
 
     def test_download_addons_rejects_digest_mismatch_without_extracting(self):
         xpi_bytes = make_zip_bytes({"manifest.json": b'{"manifest_version": 2}'})

@@ -1,6 +1,7 @@
 import hashlib
 import os
 import platform
+import secrets
 import shutil
 import tempfile
 from pathlib import Path
@@ -84,21 +85,16 @@ def download_mmdb():
 
     target = Path(MMDB_FILE)
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=target.parent,
-        prefix='.GeoLite2-City.',
-        suffix='.tmp',
-    )
-    tmp_path = Path(tmp_name)
+    tmp_path = target.parent / f'.GeoLite2-City.{secrets.token_hex(12)}.tmp'
+    database = open(tmp_path, 'x+b')
     try:
-        with os.fdopen(fd, 'w+b') as database:
+        with database:
             webdl(
                 MMDB_URL,
                 desc='Downloading GeoIP database',
                 buffer=database,
             )
             verify_sha256(database, MMDB_SHA256, 'GeoLite2-City.mmdb')
-        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, target)
     except Exception:
         tmp_path.unlink(missing_ok=True)
@@ -117,14 +113,14 @@ def download_addons(addons=None):
             continue
 
         addon_path.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(dir=addon_path.parent, prefix=f'.{addon.name}.'))
+        staging = addon_path.parent / f'.{addon.name}.{secrets.token_hex(12)}.tmp'
+        staging.mkdir()
         try:
             with tempfile.NamedTemporaryFile() as xpi:
                 webdl(url, desc=f'Downloading addon ({addon.name})', buffer=xpi, bar=False)
                 verify_sha256(xpi, expected_sha256, f'addon {addon.name}')
                 unzip(xpi, str(staging), f'Extracting addon ({addon.name})', bar=False)
             confirm_paths([str(staging)])
-            os.chmod(staging, 0o755)
             os.replace(staging, addon_path)
         except Exception:
             shutil.rmtree(staging, ignore_errors=True)

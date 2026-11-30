@@ -321,7 +321,7 @@ variable does not change the password of an already initialized database volume.
 ### TLS — the optional `tls` compose profile
 
 The app container serves **plain HTTP on 8080 only**; it never terminates TLS itself. HTTPS comes
-from a terminator in front, and the stack ships an optional one: a `caddy:2-alpine` service named
+from a terminator in front, and the stack ships an optional one: a `caddy:2.11-alpine` (digest-pinned) service named
 `proxy`, gated behind `profiles: ["tls"]` so it is inert unless explicitly requested
 (`COMPOSE_PROFILES=tls` in `docker/.env`). It stays opt-in because publishing `:80`/`:443`
 unconditionally would collide with an ingress proxy the operator already runs.
