@@ -26,6 +26,7 @@ jobs:
       chart-release-version: ${{ steps.versions.outputs.chart-release-version }}
       latest: ${{ steps.versions.outputs.latest }}
       latest-major: ${{ steps.versions.outputs.latest-major }}
+      latest-minor: ${{ steps.versions.outputs.latest-minor }}
       matrix: ${{ steps.matrix.outputs.matrix }}
 
     steps:
@@ -46,20 +47,25 @@ jobs:
           chart_release_version=""
           latest=false
           latest_major=false
+          latest_minor=false
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             app_version="${GITHUB_REF_NAME#v}"
             image_tag="$app_version"
             chart_release_version="$app_version"
             # A floating tag moves only forward: latest to the highest stable
-            # release, the major tag (1) to the highest of that major. Never main,
-            # a prerelease, or a patch of an older line pushed after a newer one.
+            # release, the major tag (1) to the highest of that major, and the
+            # minor tag (1.0) to the highest of that minor. Never main, a
+            # prerelease, or a patch of an older line pushed after a newer one.
             stable='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
             if [[ "$app_version" =~ $stable ]]; then
+              IFS=. read -r major minor _ <<< "$app_version"
               releases=$(git tag --list | sed 's/^v//' | { grep -E "$stable" || true; } | sort -V)
               highest=$(tail -1 <<< "$releases")
-              highest_major=$({ grep "^${app_version%%.*}\." || true; } <<< "$releases" | tail -1)
+              highest_major=$({ grep "^${major}\." || true; } <<< "$releases" | tail -1)
+              highest_minor=$({ grep "^${major}\.${minor}\." || true; } <<< "$releases" | tail -1)
               if [[ "$app_version" == "$highest" ]]; then latest=true; fi
               if [[ "$app_version" == "$highest_major" ]]; then latest_major=true; fi
+              if [[ "$app_version" == "$highest_minor" ]]; then latest_minor=true; fi
             fi
           else
             app_version="nightly-${short_sha}"
@@ -71,6 +77,7 @@ jobs:
             echo "chart-release-version=$chart_release_version"
             echo "latest=$latest"
             echo "latest-major=$latest_major"
+            echo "latest-minor=$latest_minor"
           } >> "$GITHUB_OUTPUT"
 
       # The app image, then one entry per services/*-auth folder with its base.
@@ -111,7 +118,7 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
             type=sha,format=short
 
@@ -141,7 +148,7 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
             type=sha,format=short
 
@@ -171,7 +178,7 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ steps.versions.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.versions.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ steps.versions.outputs.latest-major == 'true' }}
             type=sha,format=short
 
@@ -243,8 +250,9 @@ jobs:
       # Tag strategy (applied to every matrix image):
       #   - push on main             -> nightly
       #   - push on any other branch -> branch name (e.g. 1.0.0, feature-foo)
-      #   - push of a version tag    -> the semver (e.g. 1.0.0, 1.0), plus 1 when it is
-      #                                 the highest of its major and latest when it is
+      #   - push of a version tag    -> the semver (e.g. 1.0.0), plus 1.0 when it is
+      #                                 the highest of its minor, 1 when it is the
+      #                                 highest of its major, and latest when it is
       #                                 the highest stable tag
       # flavor latest=false: metadata-action would otherwise tag latest on every
       # semver tag, an older patch release included.
@@ -260,7 +268,7 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
             type=raw,value=latest,enable=${{ needs.base.outputs.latest == 'true' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.base.outputs.latest-minor == 'true' }}
             type=semver,pattern={{major}},enable=${{ needs.base.outputs.latest-major == 'true' }}
             type=sha,format=short
 

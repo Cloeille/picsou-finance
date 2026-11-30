@@ -409,11 +409,13 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         cases = {
             ("tag", "v1.2.3"): {
                 "app-version": "1.2.3", "image-tag": "1.2.3",
-                "chart-release-version": "1.2.3", "latest": "true", "latest-major": "true",
+                "chart-release-version": "1.2.3", "latest": "true",
+                "latest-major": "true", "latest-minor": "true",
             },
             ("branch", "main"): {
                 "app-version": "nightly-0123456", "image-tag": "sha-0123456",
-                "chart-release-version": "", "latest": "false", "latest-major": "false",
+                "chart-release-version": "", "latest": "false",
+                "latest-major": "false", "latest-minor": "false",
             },
         }
         tags = ("1.0.9", "v1.2.3", "1.10.0-rc.1", "not-a-version")
@@ -427,7 +429,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         chart = workflow["jobs"]["chart"]
         self.assertEqual(set(base["outputs"]), {
             "python", "chromium", "camoufox", "app-version", "image-tag", "chart-release-version",
-            "latest", "latest-major", "matrix",
+            "latest", "latest-major", "latest-minor", "matrix",
         })
         self.assertEqual(chart["needs"], ["base", "build"])
         version = next(step for step in chart["steps"] if step.get("id") == "version")
@@ -449,28 +451,36 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
     def test_latest_follows_only_the_highest_stable_release_tag(self):
         # #553: latest moved on every main push, so a revert on main walked installs back
-        # to an older schema. An older line's patch release must not move it either.
+        # to an older schema. An older line's patch release must not move latest, major,
+        # or major.minor backwards either.
         tags = ("1.0.18", "1.0.19", "1.1.0", "1.1.1", "1.2.0-rc.1")
         cases = {
-            ("branch", "main"): ("false", "false"),
-            ("tag", "1.1.1"): ("true", "true"),
-            ("tag", "v1.1.1"): ("true", "true"),
-            ("tag", "1.0.19"): ("false", "false"),
-            ("tag", "1.1.0"): ("false", "false"),
-            ("tag", "1.2.0-rc.1"): ("false", "false"),
+            ("branch", "main"): ("false", "false", "false"),
+            ("tag", "1.1.1"): ("true", "true", "true"),
+            ("tag", "v1.1.1"): ("true", "true", "true"),
+            ("tag", "1.0.19"): ("false", "false", "true"),
+            ("tag", "1.0.18"): ("false", "false", "false"),
+            ("tag", "1.1.0"): ("false", "false", "false"),
+            ("tag", "1.2.0-rc.1"): ("false", "false", "false"),
         }
         for ref, expected in cases.items():
             with self.subTest(ref=ref):
                 values = self.run_publish_versions(*ref, "0123456789abcdef", tags)
-                self.assertEqual((values["latest"], values["latest-major"]), expected)
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
         # Numeric order, not lexical: 1.0.10 is above 1.0.9.
-        for version, expected in (("1.0.10", ("true", "true")), ("1.0.9", ("false", "false"))):
+        for version, expected in (("1.0.10", ("true", "true", "true")), ("1.0.9", ("false", "false", "false"))):
             with self.subTest(version=version):
                 values = self.run_publish_versions("tag", version, "0123456789abcdef", ("1.0.9", "1.0.10"))
-                self.assertEqual((values["latest"], values["latest-major"]), expected)
-        # An older major's patch still moves its own major tag, not latest.
-        values = self.run_publish_versions("tag", "0.9.4", "0123456789abcdef", ("0.9.3", "0.9.4", "1.1.1"))
-        self.assertEqual((values["latest"], values["latest-major"]), ("false", "true"))
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
+        # An older major's highest patch moves its own major and major.minor tags, not latest;
+        # an older patch in that same line moves none of them.
+        for version, expected in (("0.9.4", ("false", "true", "true")), ("0.9.3", ("false", "false", "false"))):
+            with self.subTest(version=version):
+                values = self.run_publish_versions("tag", version, "0123456789abcdef", ("0.9.3", "0.9.4", "1.1.1"))
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
+        # The dot between major and minor must be matched literally (1.3 must not match 103.0.0).
+        values = self.run_publish_versions("tag", "1.3.2", "0123456789abcdef", ("1.3.2", "103.0.0"))
+        self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), ("false", "true", "true"))
 
         workflow = _load(DOCKER_WORKFLOW)
         checkout = next(step for step in workflow["jobs"]["base"]["steps"] if step.get("name") == "Checkout")
@@ -485,6 +495,11 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 tag_lines = step["with"]["tags"].splitlines()
                 self.assertEqual(step["with"]["flavor"], "latest=false")
                 self.assertIn(f"type=raw,value=latest,enable=${{{{ {outputs}.latest == 'true' }}}}", tag_lines)
+                self.assertIn(
+                    f"type=semver,pattern={{{{major}}}}.{{{{minor}}}},enable=${{{{ {outputs}.latest-minor == 'true' }}}}",
+                    tag_lines,
+                )
+                self.assertNotIn("type=semver,pattern={{major}}.{{minor}}", tag_lines)
                 self.assertIn(
                     f"type=semver,pattern={{{{major}}}},enable=${{{{ {outputs}.latest-major == 'true' }}}}", tag_lines)
                 self.assertNotIn("type=semver,pattern={{major}}", tag_lines)
