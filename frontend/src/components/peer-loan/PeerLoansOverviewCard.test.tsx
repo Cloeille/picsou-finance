@@ -5,7 +5,10 @@ import { PeerLoansOverviewCard } from './PeerLoansOverviewCard'
 import type { PeerLoansOverview } from '@/types/api'
 
 const navigate = vi.fn()
-vi.mock('react-router', () => ({ useNavigate: () => navigate }))
+vi.mock('react-router', () => ({
+  useNavigate: () => navigate,
+  useLocation: () => ({ pathname: '/', search: '' }),
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -105,11 +108,11 @@ describe('PeerLoansOverviewCard', () => {
     expect(jean.tagName).toBe('BUTTON')
 
     fireEvent.click(sophie)
-    expect(navigate).toHaveBeenCalledWith('/accounts/17')
+    expect(navigate).toHaveBeenCalledWith('/accounts/17', { state: { from: '/' } })
 
     jean.focus()
     expect(jean).toHaveFocus()
     fireEvent.click(jean)
-    expect(navigate).toHaveBeenCalledWith('/accounts/16')
+    expect(navigate).toHaveBeenCalledWith('/accounts/16', { state: { from: '/' } })
   })
 })

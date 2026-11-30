@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Consistent Back control on every sub-page (#918).** Sub-pages (`/accounts/:id`,
+  `/goals/:id/calendar`, `/budget/spending/:categoryId`, `/settings/family`, `/admin`, `/sync`,
+  `/login/mfa`) now share a top-left Back link above the page title — kept visible across loading,
+  error, and not-found states — targeting the logical parent (or a validated caller path via
+  `location.state.from`) instead of blind browser history. `ErrorScreen` now hides its history Back
+  button when there is no prior in-app entry.
+
 ## [1.3.4] — 2026-11-30
 
 ### Added

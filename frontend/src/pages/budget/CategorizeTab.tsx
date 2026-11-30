@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import {
   Check,
   CaretDown,
@@ -64,6 +64,7 @@ import {
 import { useAdminSettings } from '@/features/admin/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { buildBackState } from '@/lib/back-navigation'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, getLocale } from '@/lib/utils'
 import type { Category, RuleMatchType, UncategorizedTransaction } from '@/types/api'
@@ -360,6 +361,7 @@ function InboxRow({ tx, categories }: {
 export function CategorizeTab() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
   const setAdvancedMode = useAppStore((s) => s.setAdvancedMode)
@@ -477,7 +479,7 @@ export function CategorizeTab() {
                 {isAdmin && isAdvancedMode && (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => navigate('/admin?tab=ai')}>
+                    <DropdownMenuItem onSelect={() => navigate('/admin?tab=ai', { state: buildBackState(location) })}>
                       <GearSix className="size-4" aria-hidden="true" />
                       <span>{canRunAi ? t('budget.categorize.aiSettings') : t('budget.categorize.configureAi')}</span>
                     </DropdownMenuItem>
@@ -491,7 +493,7 @@ export function CategorizeTab() {
                       className="items-start"
                       onSelect={() => {
                         setAdvancedMode(true)
-                        navigate('/admin?tab=ai')
+                        navigate('/admin?tab=ai', { state: buildBackState(location) })
                       }}
                     >
                       <GearSix className="mt-0.5 size-4" aria-hidden="true" />

@@ -29,11 +29,16 @@ const months: GoalMonthEntry[] = [
   month('2026-11', null),
 ]
 
+const hooks = vi.hoisted(() => ({
+  useGoal: vi.fn(),
+  useGoalMonths: vi.fn(),
+}))
+
 const mutation = () => ({ mutate: vi.fn(), isPending: false })
 
 vi.mock('@/features/goals/hooks', () => ({
-  useGoal: () => ({ data: goal, isLoading: false, error: null }),
-  useGoalMonths: () => ({ data: months, isLoading: false }),
+  useGoal: hooks.useGoal,
+  useGoalMonths: hooks.useGoalMonths,
   useSetMonthOverride: mutation,
   useDeleteMonthOverride: mutation,
   useSetManualContribution: mutation,
@@ -47,6 +52,8 @@ const { GoalCalendarPage } = await import('./GoalCalendarPage')
 const scrolledIntoView: Element[] = []
 
 beforeEach(() => {
+  hooks.useGoal.mockReturnValue({ data: goal, isLoading: false, error: null })
+  hooks.useGoalMonths.mockReturnValue({ data: months, isLoading: false })
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 9, 31, 12))
   window.matchMedia = vi.fn().mockReturnValue({
@@ -131,5 +138,23 @@ describe('GoalCalendarPage year grid', () => {
     expect(circles).toHaveLength(3)
     expect(circles[1]).toHaveAttribute('stroke', 'var(--chart-4)')
     expect(circles[2]).toHaveAttribute('stroke', 'var(--foreground)')
+  })
+
+  it('links back to /goals with common.back in loaded, loading, and error states', () => {
+    const view = renderPage()
+
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/goals')
+    expect(screen.queryByRole('button', { name: 'goals.title' })).not.toBeInTheDocument()
+    view.unmount()
+
+    hooks.useGoal.mockReturnValue({ data: undefined, isLoading: true, error: null })
+    const loadingView = renderPage()
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/goals')
+    loadingView.unmount()
+
+    hooks.useGoal.mockReturnValue({ data: undefined, isLoading: false, error: new Error('Not found') })
+    renderPage()
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/goals')
+    expect(screen.getByText('Not found')).toBeInTheDocument()
   })
 })

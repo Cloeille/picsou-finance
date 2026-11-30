@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router'
+import { useParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGoal, useGoalMonths, useSetMonthOverride, useDeleteMonthOverride, useSetManualContribution, useDeleteManualContribution, useExtendGoalHistory, useExtendGoalHistoryByMonth } from '@/features/goals/hooks'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
@@ -14,7 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Separator } from '@/components/ui/separator'
-import { ArrowCounterClockwise, ArrowLeft, CircleNotch, Plus, X } from '@phosphor-icons/react'
+import { ArrowCounterClockwise, CircleNotch, Plus, X } from '@phosphor-icons/react'
 import { cn, formatPercent, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
 import type { GoalMonthEntry } from '@/types/api'
@@ -522,7 +522,6 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
 export function GoalCalendarPage() {
   const { id } = useParams<{ id: string }>()
   const goalId = Number(id)
-  const navigate = useNavigate()
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
 
@@ -556,7 +555,7 @@ export function GoalCalendarPage() {
   if (goalLoading || monthsLoading) {
     return (
       <div className="space-y-6">
-        <PageHeader title={t('goals.calendar')} />
+        <PageHeader title={t('goals.calendar')} back={{ to: '/goals' }} />
         <Skeleton className="h-9 w-72" />
         <Card>
           <CardContent className="px-4">
@@ -578,7 +577,7 @@ export function GoalCalendarPage() {
   if (goalError || !goal) {
     return (
       <div className="space-y-6">
-        <PageHeader title={t('goals.calendar')} />
+        <PageHeader title={t('goals.calendar')} back={{ to: '/goals' }} />
         <ErrorState message={goalError?.message ?? t('common.notFound')} onRetry={() => window.location.reload()} />
       </div>
     )
@@ -594,12 +593,7 @@ export function GoalCalendarPage() {
       <PageHeader
         surtitle={t('goals.calendar')}
         title={goal.name}
-        actions={
-          <Button variant="outline" size="sm" onClick={() => navigate('/goals')}>
-            <ArrowLeft className="size-4" />
-            {t('goals.title')}
-          </Button>
-        }
+        back={{ to: '/goals' }}
       />
 
       {/* Summary bar */}

@@ -1,6 +1,6 @@
 import { useState, useRef, useMemo } from 'react'
 import { toast } from 'sonner'
-import { useParams, useNavigate, useSearchParams } from 'react-router'
+import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -29,6 +29,8 @@ import { useAppStore } from '@/stores/app-store'
 import { AccountTypeBadge } from '@/components/shared/AccountTypeBadge'
 import { CardNatureField } from '@/components/shared/CardNatureField'
 import { PageHeader } from '@/components/shared/PageHeader'
+import { ErrorState } from '@/components/shared/ErrorState'
+import { buildBackState } from '@/lib/back-navigation'
 import { LoanDetailSection } from '@/components/loan/LoanDetailSection'
 import { PeerLoanDetailSection } from '@/components/peer-loan/PeerLoanDetailSection'
 import { CreatePeerLoanDialog } from '@/components/peer-loan/CreatePeerLoanDialog'
@@ -52,7 +54,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-  ArrowLeft,
   CalendarBlank,
   PencilSimple,
   Trash,
@@ -75,13 +76,14 @@ export function AccountDetailPage() {
   const referenceCurrency = useAppStore(state => state.referenceCurrency)
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const accountId = parseInt(id!, 10)
   const activeSavingsTab = searchParams.get('tab') === 'config' ? 'config' : 'overview'
 
-  const { data: account, isLoading } = useAccount(accountId)
+  const { data: account, isLoading, isError, refetch } = useAccount(accountId)
   const { data: accounts } = useAccounts()
   const updateAccount = useUpdateAccount()
   const updateDebt = useUpdateDebtMetadata()
@@ -228,7 +230,17 @@ export function AccountDetailPage() {
     )
   }
 
-  if (!account && !isLoading) return null
+  if (!account && !isLoading) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title={t('accounts.title')} back={{ to: '/accounts' }} />
+        <ErrorState
+          message={isError ? t('common.error') : t('common.notFound')}
+          onRetry={isError ? () => void refetch() : undefined}
+        />
+      </div>
+    )
+  }
 
   const chartData = (history ?? []).map(s => ({ date: s.date, balance: s.balance }))
   const isLoan = account?.type === 'LOAN'
@@ -371,16 +383,9 @@ export function AccountDetailPage() {
             : undefined
         }
         title={account?.name ?? ''}
+        back={{ to: '/accounts' }}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => navigate('/accounts')}
-            >
-              <ArrowLeft size={14} className=".5" />
-              {t('common.back')}
-            </Button>
             {account && <PinToDashboardButton account={account} />}
             {account && account.isOwner !== false && (
               <>
@@ -407,7 +412,7 @@ export function AccountDetailPage() {
               size="sm"
               onClick={() => setShowHistory(true)}
             >
-              <CalendarBlank size={14} className=".5" />
+              <CalendarBlank className="size-3.5" aria-hidden="true" />
               {t('accounts.snapshots')}
             </Button>
           </div>
@@ -659,7 +664,7 @@ export function AccountDetailPage() {
             const created = await createPeerLoan.mutateAsync(data)
             toast.success(t('peerLoan.fromTransaction.created'))
             setPeerLoanTx(null)
-            navigate(`/accounts/${created.accountId}`)
+            navigate(`/accounts/${created.accountId}`, { state: buildBackState(location) })
           } catch (err) {
             toast.error(extractErrorMessage(err, t('common.error')))
             throw err
@@ -678,7 +683,7 @@ export function AccountDetailPage() {
             await assignRepayment.mutateAsync({ accountId: loanAccountId, data })
             toast.success(t('peerLoan.assignRepayment.created'))
             setRepaymentTx(null)
-            navigate(`/accounts/${loanAccountId}`)
+            navigate(`/accounts/${loanAccountId}`, { state: buildBackState(location) })
           } catch (err) {
             toast.error(extractErrorMessage(err, t('common.error')))
             throw err

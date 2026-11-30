@@ -7,7 +7,10 @@ import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewC
 import { useAppStore } from '@/stores/app-store'
 import type { HoldingResponse, PeerLoansOverview, WealthPyramid } from '@/types/api'
 
-vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }))
+vi.mock('react-router', () => ({
+  useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/', search: '' }),
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({

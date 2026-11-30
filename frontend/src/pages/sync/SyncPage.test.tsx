@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
 import { useAppStore } from '@/stores/app-store'
@@ -23,11 +23,10 @@ function lookupEn(key: string): string {
 }
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => translate.current(key) }),
-}))
-
-vi.mock('@/components/shared/PageHeader', () => ({
-  PageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
+  useTranslation: () => ({
+    t: (key: string) => translate.current(key),
+    i18n: { resolvedLanguage: 'fr', language: 'fr' },
+  }),
 }))
 
 vi.mock('./LouveTab', () => ({ LouveTab: () => <div>louve-panel</div> }))
@@ -44,7 +43,7 @@ vi.stubGlobal(
 
 const { SyncPage } = await import('./SyncPage')
 
-function renderAt(entry: string) {
+function renderAt(entry: InitialEntry) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
@@ -152,5 +151,16 @@ describe('SyncPage connector search', () => {
 
     expect(screen.getAllByRole('tab', { name: 'SimpleFIN' }).length).toBeGreaterThan(0)
     expect(screen.queryByRole('tab', { name: 'Interactive Brokers' })).not.toBeInTheDocument()
+  })
+})
+
+describe('SyncPage back control', () => {
+  it('links back to / by default and honors validated location.state.from', () => {
+    const view = renderAt('/sync')
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/')
+    view.unmount()
+
+    renderAt({ pathname: '/sync', state: { from: '/accounts' } })
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
   })
 })
