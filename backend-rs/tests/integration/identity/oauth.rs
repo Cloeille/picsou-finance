@@ -910,3 +910,53 @@ async fn deleting_a_member_removes_their_oauth2_authorizations_and_consents() {
         location(&reused_auth)
     );
 }
+
+#[tokio::test]
+async fn a_new_login_never_inherits_oauth2_rows_orphaned_under_its_username() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let client_id = register_named(&app, "Claude", "accounts:read").await;
+    let registered_id: String =
+        picsou::db::query_scalar("SELECT id FROM oauth2_registered_client WHERE client_id = $1")
+            .bind(&client_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    // Rows left behind by a login deleted or renamed before the cleanup existed.
+    picsou::db::query(
+        "INSERT INTO oauth2_authorization \
+         (id, registered_client_id, principal_name, authorization_grant_type, authorized_scopes, access_token_value) \
+         VALUES ('orphan-auth', $1, 'jean.dupont', 'authorization_code', 'accounts:read', 'orphan-token')",
+    )
+    .bind(&registered_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO oauth2_authorization_consent (registered_client_id, principal_name, authorities) \
+         VALUES ($1, 'jean.dupont', 'SCOPE_accounts:read')",
+    )
+    .bind(&registered_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let id = app.create_managed_member("Jean Dupont").await;
+    let activated = admin
+        .post(&format!("/api/family/members/{id}/activate"))
+        .send()
+        .await;
+    assert_eq!(activated.status, StatusCode::OK, "{}", activated.text());
+
+    let leftovers: i64 = picsou::db::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM oauth2_authorization WHERE principal_name = 'jean.dupont') \
+              + (SELECT COUNT(*) FROM oauth2_authorization_consent WHERE principal_name = 'jean.dupont')",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        leftovers, 0,
+        "the new login must not inherit another login's grants"
+    );
+}

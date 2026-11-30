@@ -341,6 +341,7 @@ pub(crate) async fn seed_admin_on(
     .bind(member_id)
     .fetch_one(&mut *tx)
     .await?;
+    crate::identity::oauth::apps::forget_principal(tx, username).await?;
     users::find_by_id(&mut *tx, user_id)
         .await?
         .ok_or_else(|| AppError::Internal("admin vanished".into()))

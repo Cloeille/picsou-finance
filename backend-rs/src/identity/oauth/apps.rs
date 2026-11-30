@@ -72,6 +72,27 @@ pub async fn list(
     ))
 }
 
+/// Deletes every OAuth2 authorization and consent recorded under `principal_name`.
+///
+/// `principal_name` holds a username, which is not a foreign key: a login deleted or renamed
+/// before this cleanup existed left its rows behind, and a new login created under the same
+/// username would inherit them (an old client could then skip the consent screen). Called when a
+/// login is deleted, renamed, or created, inside the same transaction.
+pub async fn forget_principal(
+    conn: &mut crate::db::DbHandle<'_>,
+    principal_name: &str,
+) -> Result<(), sqlx::Error> {
+    crate::db::query("DELETE FROM oauth2_authorization WHERE principal_name = $1")
+        .bind(principal_name)
+        .execute(&mut *conn)
+        .await?;
+    crate::db::query("DELETE FROM oauth2_authorization_consent WHERE principal_name = $1")
+        .bind(principal_name)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 pub async fn revoke(
     State(state): State<AppState>,
     auth: Auth,

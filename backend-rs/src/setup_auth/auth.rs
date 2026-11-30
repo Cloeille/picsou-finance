@@ -587,14 +587,7 @@ pub async fn change_username(
         .execute(&mut tx)
         .await?;
     // Clear any stale rows orphaned under the freed username before reassigning this user's rows.
-    crate::db::query("DELETE FROM oauth2_authorization WHERE principal_name = $1")
-        .bind(&new_username)
-        .execute(&mut tx)
-        .await?;
-    crate::db::query("DELETE FROM oauth2_authorization_consent WHERE principal_name = $1")
-        .bind(&new_username)
-        .execute(&mut tx)
-        .await?;
+    crate::identity::oauth::apps::forget_principal(&mut tx.as_handle(), &new_username).await?;
     crate::db::query(
         "UPDATE oauth2_authorization SET principal_name = $1 WHERE principal_name = $2",
     )

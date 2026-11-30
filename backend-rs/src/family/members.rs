@@ -257,14 +257,7 @@ async fn delete(
                 .fetch_optional(&mut tx)
                 .await?;
         if let Some(username) = deleted_username {
-            db::query("DELETE FROM oauth2_authorization WHERE principal_name = $1")
-                .bind(&username)
-                .execute(&mut tx)
-                .await?;
-            db::query("DELETE FROM oauth2_authorization_consent WHERE principal_name = $1")
-                .bind(&username)
-                .execute(&mut tx)
-                .await?;
+            crate::identity::oauth::apps::forget_principal(&mut tx.as_handle(), &username).await?;
         }
     }
     db::query("DELETE FROM family_member WHERE id = $1")
@@ -320,12 +313,13 @@ async fn activate(
                  activation_token, activation_token_expires, acknowledged_warning) \
                  VALUES ($1, '', $2, 'MEMBER', false, $3, $4, false)",
             )
-            .bind(username)
+            .bind(&username)
             .bind(id)
             .bind(&token)
             .bind(expires)
             .execute(&mut tx)
             .await?;
+            crate::identity::oauth::apps::forget_principal(&mut tx.as_handle(), &username).await?;
         }
     }
     tx.commit().await?;
