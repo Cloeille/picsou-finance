@@ -440,6 +440,66 @@ async fn logout_revokes_the_series() {
 }
 
 #[tokio::test]
+async fn logout_and_refresh_require_matching_persistent_secret() {
+    let app = TestApp::with_admin().await;
+    let victim = app.client();
+    let login = login_body(ADMIN_USERNAME, ADMIN_PASSWORD, true);
+    victim.post("/api/auth/login").json(&login).send().await;
+    let series = victim.cookie("persistent_token").unwrap();
+    let series = series.split(':').next().unwrap().to_owned();
+    let forged = format!("{series}:forged-secret");
+
+    // Forged persistent cookie must not upgrade a session-only refresh to persistent cookies.
+    let session = app.login_admin().await;
+    session.set_cookie("persistent_token", &forged);
+    let refreshed = session.post("/api/auth/refresh").send().await;
+    assert_eq!(refreshed.status, StatusCode::OK);
+    assert!(
+        refreshed
+            .set_cookies()
+            .iter()
+            .all(|c| !c.contains("Max-Age"))
+    );
+    assert_eq!(
+        decode_claims(&session.cookie("refresh_token").unwrap()).get("sid"),
+        None
+    );
+
+    // Another member's valid access_token bypasses restore_from_persistent; forged logout must not
+    // revoke the victim's series.
+    app.create_member("other", "other-password").await;
+    let other = app.login("other", "other-password").await;
+    let attacker = app.client();
+    attacker.set_cookie("access_token", &other.cookie("access_token").unwrap());
+    attacker.set_cookie("persistent_token", &forged);
+    assert_eq!(
+        attacker.post("/api/auth/logout").send().await.status,
+        StatusCode::NO_CONTENT
+    );
+
+    // Victim's real token still restores, and legitimate logout after rotation revokes the series.
+    victim.remove_cookie("access_token");
+    victim.remove_cookie("refresh_token");
+    assert_eq!(
+        victim.get("/api/auth/sessions").send().await.status,
+        StatusCode::OK
+    );
+    let rotated = victim.cookie("persistent_token").unwrap();
+    victim.remove_cookie("access_token");
+    victim.remove_cookie("refresh_token");
+    assert_eq!(
+        victim.post("/api/auth/logout").send().await.status,
+        StatusCode::NO_CONTENT
+    );
+    let replay = app.client();
+    replay.set_cookie("persistent_token", &rotated);
+    assert_eq!(
+        replay.post("/api/auth/refresh").send().await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
 async fn login_is_rate_limited_per_ip() {
     let app = TestApp::with_admin().await;
     let client = app.client();
