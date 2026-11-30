@@ -373,11 +373,23 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
     def test_every_shared_base_test_module_runs_in_the_camoufox_base(self):
         # The camoufox target inherits the python one: discovery there runs the
         # package tests and the Camoufox installer and entrypoint tests alike.
-        commands = _run_commands(_load(CI_WORKFLOW)["jobs"]["sidecar-base"])
+        job = _load(CI_WORKFLOW)["jobs"]["sidecar-base"]
+        steps = job["steps"]
+        base_idx = next(i for i, s in enumerate(steps) if "build-push-action" in s.get("uses", ""))
+        run_idx = next(i for i, s in enumerate(steps) if "test-sidecar-base" in s.get("run", ""))
+        self.assertLess(base_idx, run_idx)
+        self.assertEqual(steps[base_idx]["with"]["context"], "services/base")
+        self.assertEqual(steps[base_idx]["with"]["target"], "camoufox")
+        self.assertEqual(steps[base_idx]["with"]["tags"], "picsou-sidecar-camoufox")
+        self.assertIs(steps[base_idx]["with"]["load"], True)
 
-        self.assertIn("docker build --target camoufox --tag picsou-sidecar-camoufox services/base", commands)
+        commands = _run_commands(job)
         self.assertIn('services:/services:ro"', commands)
         self.assertIn("--workdir /services/base picsou-sidecar-camoufox -m unittest discover -v", commands)
+        self.assertIn(
+            "docker build --target camoufox --tag picsou-sidecar-camoufox services/base",
+            _expand("make test-sidecar-base"),
+        )
         self.assertTrue(list((ROOT / "services/base").glob("test_*.py")))
 
     def test_every_sidecar_image_test_mounts_the_test_only_helpers_read_only(self):
@@ -839,8 +851,8 @@ class CiJobSelectionTest(unittest.TestCase):
             "backend-rs": "make lint-backend unit-backend",
             "frontend": "make lint-frontend",
             "e2e": "make test-e2e",
-            "sidecar-base": "make test-sidecar-base",
-            "sidecar": "make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }}",
+            "sidecar-base": "make test-sidecar-base SKIP_BASE_BUILD=1",
+            "sidecar": "make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }} SKIP_BASE_BUILD=1",
             "compose-sidecar-build": 'make build SERVICES="tr-auth bourso-auth amex-auth"',
         }
         for job, command in expected.items():
@@ -1102,13 +1114,23 @@ class SharedSidecarBaseTest(unittest.TestCase):
                 self.assertEqual(matrix[service].get("base"), _sidecar_base(service))
 
     def test_ci_builds_the_base_before_each_sidecar_image(self):
+        steps = _load(CI_WORKFLOW)["jobs"]["sidecar"]["steps"]
+        base_idx = next(i for i, s in enumerate(steps) if "build-push-action" in s.get("uses", ""))
+        run_idx = next(i for i, s in enumerate(steps) if "test-sidecar" in s.get("run", ""))
+        self.assertLess(base_idx, run_idx)
+        self.assertEqual(steps[base_idx]["with"]["context"], "services/base")
+        self.assertEqual(steps[base_idx]["with"]["target"], "${{ matrix.base }}")
+        self.assertEqual(steps[base_idx]["with"]["tags"], "picsou-sidecar-${{ matrix.base }}")
+        self.assertIs(steps[base_idx]["with"]["load"], True)
+
         for service in _shared_base_services():
             target = _sidecar_base(service)
             with self.subTest(service=service):
-                commands = _sidecar_steps(service)
+                self.assertIn(f"--tag picsou-{service}:test", _sidecar_steps(service))
+                local = _expand(f"make test-sidecar SIDECAR={service}")
                 base = f"docker build --target {target} --tag picsou-sidecar-{target} services/base"
-                self.assertIn(base, commands)
-                self.assertLess(commands.index(base), commands.index(f"--tag picsou-{service}:test"))
+                self.assertIn(base, local)
+                self.assertLess(local.index(base), local.index(f"--tag picsou-{service}:test"))
 
     def test_compose_builds_the_base_for_each_sidecar(self):
         for path in [DOCKER_COMPOSE]:
@@ -1184,6 +1206,267 @@ class DesktopManifestTest(unittest.TestCase):
 
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"{path} no longer matches", result.stderr)
+
+
+def _eval_gha_expr(expr, ctx):
+    """Evaluates the subset of GitHub Actions expressions used in workflow cache fields."""
+    tokens = re.findall(
+        r"'[^']*'|&&|\|\||==|!=|[!(),]|[A-Za-z_][A-Za-z0-9_.-]*",
+        expr,
+    )
+    pos = 0
+
+    def peek():
+        return tokens[pos] if pos < len(tokens) else None
+
+    def take(expected=None):
+        nonlocal pos
+        tok = tokens[pos]
+        if expected is not None and tok != expected:
+            raise AssertionError(f"expected {expected!r}, got {tok!r} in {expr!r}")
+        pos += 1
+        return tok
+
+    def truthy(val):
+        return bool(val)
+
+    def lookup(path):
+        cur = ctx
+        for part in path.split("."):
+            cur = cur.get(part, "") if isinstance(cur, dict) else ""
+        return cur
+
+    def parse_or():
+        val = parse_and()
+        while peek() == "||":
+            take("||")
+            rhs = parse_and()
+            val = val if truthy(val) else rhs
+        return val
+
+    def parse_and():
+        val = parse_cmp()
+        while peek() == "&&":
+            take("&&")
+            rhs = parse_cmp()
+            val = rhs if truthy(val) else val
+        return val
+
+    def parse_cmp():
+        val = parse_unary()
+        while peek() in ("==", "!="):
+            op = take()
+            rhs = parse_unary()
+            eq = (val or "") == (rhs or "") if isinstance(val, str) or isinstance(rhs, str) else val == rhs
+            val = eq if op == "==" else not eq
+        return val
+
+    def parse_unary():
+        if peek() == "!":
+            take("!")
+            return not truthy(parse_unary())
+        return parse_primary()
+
+    def parse_primary():
+        tok = peek()
+        if tok == "(":
+            take("(")
+            val = parse_or()
+            take(")")
+            return val
+        if tok is not None and tok.startswith("'"):
+            take()
+            return tok[1:-1]
+        ident = take()
+        if peek() == "(":
+            take("(")
+            args = []
+            if peek() != ")":
+                args.append(parse_or())
+                while peek() == ",":
+                    take(",")
+                    args.append(parse_or())
+            take(")")
+            if ident == "format":
+                template, *rest = args
+                return template.format(*rest)
+            if ident == "fromJSON":
+                return json.loads(args[0])
+            if ident == "contains":
+                return args[1] in args[0]
+            raise AssertionError(f"unsupported function {ident!r} in {expr!r}")
+        return lookup(ident)
+
+    result = parse_or()
+    if pos != len(tokens):
+        raise AssertionError(f"unparsed tokens {tokens[pos:]!r} in {expr!r}")
+    return result
+
+
+def _eval_gha_lines(value, ctx):
+    """Evaluates a workflow input (possibly multiline with ${{ ... }}) to non-empty lines."""
+    if not value:
+        return []
+
+    def sub(match):
+        val = _eval_gha_expr(match.group(1).strip(), ctx)
+        return "" if val in (None, False, "") else str(val)
+
+    rendered = re.sub(r"\$\{\{(.*?)\}\}", sub, str(value), flags=re.DOTALL)
+    return [line.strip() for line in rendered.splitlines() if line.strip()]
+
+
+class ActionsCacheBudgetTest(unittest.TestCase):
+    def test_buildkit_caches_never_write_on_tags_and_ignore_export_errors(self):
+        branch = {"github": {"event_name": "push", "ref_type": "branch", "ref": "refs/heads/main"}}
+        tag = {"github": {"event_name": "push", "ref_type": "tag", "ref": "refs/tags/1.3.4"}}
+        docker = _load(DOCKER_WORKFLOW)["jobs"]
+        ci = _load(CI_WORKFLOW)["jobs"]
+
+        base_steps = {step["id"]: step for step in docker["base"]["steps"] if "build-push-action" in step.get("uses", "")}
+        self.assertEqual(set(base_steps), {"python", "chromium", "camoufox"})
+        for target, step in base_steps.items():
+            with self.subTest(job="docker.base", target=target):
+                self.assertEqual(_eval_gha_lines(step["with"].get("cache-from"), tag), [f"type=gha,scope=sidecar-{target}"])
+                self.assertEqual(_eval_gha_lines(step["with"].get("cache-to"), tag), [])
+                self.assertEqual(
+                    _eval_gha_lines(step["with"].get("cache-to"), branch),
+                    [f"type=gha,mode=max,scope=sidecar-{target},ignore-error=true"],
+                )
+
+        build_step = next(s for s in docker["build"]["steps"] if "build-push-action" in s.get("uses", ""))
+        for entry in json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "o/r"})):
+            with self.subTest(job="docker.build", name=entry["name"]):
+                self.assertEqual(_eval_gha_lines(build_step["with"].get("cache-to"), {**tag, "matrix": entry}), [])
+                branch_to = _eval_gha_lines(build_step["with"].get("cache-to"), {**branch, "matrix": entry})
+                if entry.get("base"):
+                    self.assertEqual(branch_to, [])
+                else:
+                    self.assertEqual(branch_to, [f"type=gha,mode=max,scope={entry['name']},ignore-error=true"])
+
+        smoke_step = next(s for s in ci["release-deployment"]["steps"] if "build-push-action" in s.get("uses", ""))
+        smoke_cases = {
+            "branch push http": ({**branch, "matrix": {"task": "http"}, "needs": {"changes": {"outputs": {"jobs": "[]"}}}}, True),
+            "tag push http": ({**tag, "matrix": {"task": "http"}, "needs": {"changes": {"outputs": {"jobs": "[]"}}}}, False),
+            "pr with release-deps": ({
+                "github": {"event_name": "pull_request", "ref_type": "branch", "ref": "refs/pull/1/merge"},
+                "matrix": {"task": "http"},
+                "needs": {"changes": {"outputs": {"jobs": '["release-deps","release-deployment"]'}}},
+            }, True),
+            "pr without release-deps": ({
+                "github": {"event_name": "pull_request", "ref_type": "branch", "ref": "refs/pull/1/merge"},
+                "matrix": {"task": "http"},
+                "needs": {"changes": {"outputs": {"jobs": '["release-deployment"]'}}},
+            }, False),
+            "branch push non-http": ({**branch, "matrix": {"task": "https"}, "needs": {"changes": {"outputs": {"jobs": "[]"}}}}, False),
+        }
+        for label, (ctx, should_export) in smoke_cases.items():
+            with self.subTest(job="ci.release-deployment", case=label):
+                expected = ["type=gha,mode=max,scope=release-smoke,ignore-error=true"] if should_export else []
+                self.assertEqual(_eval_gha_lines(smoke_step["with"].get("cache-to"), ctx), expected)
+
+        # Whole bug class guard: no build-push-action step anywhere in ci.yml or docker.yml writes cache on a tag.
+        for path, workflow_jobs in ((CI_WORKFLOW, ci), (DOCKER_WORKFLOW, docker)):
+            for job_name, job in workflow_jobs.items():
+                for step in job.get("steps", []):
+                    if "build-push-action" not in step.get("uses", ""):
+                        continue
+                    cache_to = step.get("with", {}).get("cache-to")
+                    if not cache_to:
+                        continue
+                    with self.subTest(workflow=path.name, job=job_name, step=step.get("name")):
+                        self.assertIn("ignore-error=true", str(cache_to))
+                        ctx = {
+                            **tag,
+                            "matrix": {"name": "app", "task": "http"},
+                            "needs": {"changes": {"outputs": {"jobs": "[]"}}},
+                        }
+                        self.assertEqual(_eval_gha_lines(cache_to, ctx), [])
+
+    def test_thin_sidecars_skip_gha_cache_and_app_imports_release_smoke(self):
+        docker = _load(DOCKER_WORKFLOW)["jobs"]
+        build_step = next(s for s in docker["build"]["steps"] if "build-push-action" in s.get("uses", ""))
+        branch = {"github": {"event_name": "push", "ref_type": "branch", "ref": "refs/heads/main"}}
+        matrix = json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "o/r"}))
+
+        for entry in matrix:
+            ctx = {**branch, "matrix": entry}
+            cache_from = _eval_gha_lines(build_step["with"].get("cache-from"), ctx)
+            cache_to = _eval_gha_lines(build_step["with"].get("cache-to"), ctx)
+            with self.subTest(name=entry["name"]):
+                if entry["name"] == "app":
+                    self.assertEqual(cache_from, ["type=gha,scope=app", "type=gha,scope=release-smoke"])
+                elif entry["name"] == "demo":
+                    self.assertEqual(cache_from, ["type=gha,scope=demo"])
+                else:
+                    self.assertTrue(entry.get("base"))
+                    self.assertEqual(cache_from, [])
+                    self.assertEqual(cache_to, [])
+
+    def test_sidecar_ci_jobs_reuse_published_base_caches_read_only(self):
+        jobs = _load(CI_WORKFLOW)["jobs"]
+
+        # sidecar-base: builds camoufox via isolated Buildx from GHA cache (read-only), then runs tests without rebuilding base.
+        sb_steps = jobs["sidecar-base"]["steps"]
+        sb_buildx = next(i for i, s in enumerate(sb_steps) if "setup-buildx-action" in s.get("uses", ""))
+        sb_base = next(i for i, s in enumerate(sb_steps) if "build-push-action" in s.get("uses", ""))
+        sb_run = next(i for i, s in enumerate(sb_steps) if "test-sidecar-base" in s.get("run", ""))
+        self.assertLess(sb_buildx, sb_base)
+        self.assertLess(sb_base, sb_run)
+        self.assertIs(sb_steps[sb_buildx]["with"].get("use"), False)
+        self.assertEqual(sb_steps[sb_base]["with"]["context"], "services/base")
+        self.assertEqual(sb_steps[sb_base]["with"]["target"], "camoufox")
+        self.assertEqual(sb_steps[sb_base]["with"]["tags"], "picsou-sidecar-camoufox")
+        self.assertIs(sb_steps[sb_base]["with"]["load"], True)
+        self.assertEqual(sb_steps[sb_base]["with"]["cache-from"], "type=gha,scope=sidecar-camoufox")
+        self.assertNotIn("cache-to", sb_steps[sb_base]["with"])
+        self.assertNotIn("docker build", _expand(sb_steps[sb_run]["run"]))
+        self.assertIn("docker build --target camoufox --tag picsou-sidecar-camoufox services/base", _expand("make test-sidecar-base"))
+
+        # sidecar: builds matrix.base via isolated Buildx from GHA cache (read-only), then builds/tests the thin sidecar.
+        sc_steps = jobs["sidecar"]["steps"]
+        sc_buildx = next(i for i, s in enumerate(sc_steps) if "setup-buildx-action" in s.get("uses", ""))
+        sc_base = next(i for i, s in enumerate(sc_steps) if "build-push-action" in s.get("uses", ""))
+        sc_run = next(i for i, s in enumerate(sc_steps) if "test-sidecar" in s.get("run", ""))
+        self.assertLess(sc_buildx, sc_base)
+        self.assertLess(sc_base, sc_run)
+        self.assertIs(sc_steps[sc_buildx]["with"].get("use"), False)
+        self.assertEqual(sc_steps[sc_base]["with"]["context"], "services/base")
+        self.assertEqual(sc_steps[sc_base]["with"]["target"], "${{ matrix.base }}")
+        self.assertEqual(sc_steps[sc_base]["with"]["tags"], "picsou-sidecar-${{ matrix.base }}")
+        self.assertIs(sc_steps[sc_base]["with"]["load"], True)
+        self.assertEqual(sc_steps[sc_base]["with"]["cache-from"], "type=gha,scope=sidecar-${{ matrix.base }}")
+        self.assertNotIn("cache-to", sc_steps[sc_base]["with"])
+        for service in _shared_base_services():
+            target = _sidecar_base(service)
+            with self.subTest(service=service):
+                ci_cmds = _sidecar_steps(service)
+                self.assertNotIn(f"docker build --target {target}", ci_cmds)
+                self.assertNotIn(f"--tag picsou-sidecar-{target}", ci_cmds)
+                local = _expand(f"make test-sidecar SIDECAR={service}")
+                base_cmd = f"docker build --target {target} --tag picsou-sidecar-{target} services/base"
+                self.assertIn(base_cmd, local)
+                self.assertLess(local.index(base_cmd), local.index(f"--tag picsou-{service}:test"))
+
+        # compose-sidecar-build: active Buildx + COMPOSE_BAKE=true + warms all 3 bases read-only before `make build`.
+        cb = jobs["compose-sidecar-build"]
+        self.assertEqual(cb["env"].get("COMPOSE_BAKE"), "true")
+        cb_steps = cb["steps"]
+        cb_buildx = next(i for i, s in enumerate(cb_steps) if "setup-buildx-action" in s.get("uses", ""))
+        self.assertIsNot(cb_steps[cb_buildx].get("with", {}).get("use"), False)
+        cb_make = next(i for i, s in enumerate(cb_steps) if "make build" in s.get("run", ""))
+        warmed = {}
+        for i, step in enumerate(cb_steps):
+            if "build-push-action" in step.get("uses", ""):
+                self.assertLess(cb_buildx, i)
+                self.assertLess(i, cb_make)
+                self.assertEqual(step["with"]["context"], "services/base")
+                self.assertIs(step["with"]["load"], True)
+                self.assertNotIn("cache-to", step["with"])
+                target = step["with"]["target"]
+                self.assertEqual(step["with"]["cache-from"], f"type=gha,scope=sidecar-{target}")
+                warmed[target] = step
+        self.assertEqual(set(warmed), {"python", "chromium", "camoufox"})
 
 
 if __name__ == "__main__":
