@@ -362,6 +362,16 @@ SmartScreen still warns on the first install (see Windows above).
 - A startup error shows the window, even after a hidden start.
 - The tray needs an AppIndicator host. GNOME shows none without the AppIndicator extension:
   the app still runs, and launching it again opens the window.
+- **macOS 26 and later put a plain `.icns` inside a grey frame.** The Dock shows the icon
+  full-bleed only from an Icon Composer asset catalog. `icons/Icon.icon` is the source (solid
+  emerald fill, the coin as one SVG layer drawn at 1024 pt); `icons/Assets.car` is compiled from
+  it and listed only in `tauri.macos.conf.json`, so Linux and Windows never see it. The bundler
+  copies it into `Contents/Resources` and sets `CFBundleIconName`; `icon.icns` stays for older
+  macOS. After editing the source, rebuild the catalog with Xcode 26 or later, from
+  `desktop/src-tauri`:
+  `xcrun actool icons/Icon.icon --compile /tmp/car --app-icon Icon --platform macosx
+  --target-device mac --minimum-deployment-target 11.0 --output-partial-info-plist /tmp/car/p.plist`
+  and copy `/tmp/car/Assets.car` over `icons/Assets.car`.
 
 ## Tests
 
