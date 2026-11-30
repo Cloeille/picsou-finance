@@ -305,6 +305,54 @@ class DesktopReleaseTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 desktop_release.manifest("v1.3.0", "o/r", installers, now)
 
+    def test_release_build_restores_bun_and_cargo_registry_caches_without_saving(self):
+        release_workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+        ci_workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        steps = release_workflow["jobs"]["build"]["steps"]
+
+        cache_steps = [
+            (index, step) for index, step in enumerate(steps)
+            if "actions/cache" in step.get("uses", "") or "rust-cache" in step.get("uses", "")
+        ]
+        self.assertTrue(cache_steps, "desktop-release.yml must restore dependency caches")
+        for _, step in cache_steps:
+            # Tag builds must only restore caches saved on main, never write unreachable tag-scoped caches.
+            self.assertTrue(
+                step["uses"].startswith("actions/cache/restore@"),
+                f"unexpected cache action in desktop-release.yml: {step['uses']}",
+            )
+
+        stamp_idx = next(i for i, s in enumerate(steps) if "desktop_release.py stamp" in s.get("run", ""))
+        spa_idx = next(i for i, s in enumerate(steps) if "bun install" in s.get("run", ""))
+        build_idx = next(i for i, s in enumerate(steps) if "@tauri-apps/cli@" in s.get("run", ""))
+
+        bun_idx, bun_step = next(
+            (i, s) for i, s in cache_steps if s.get("with", {}).get("path") == "~/.bun/install/cache"
+        )
+        ci_bun_step = next(
+            s for s in ci_workflow["jobs"]["desktop-macos"]["steps"]
+            if s.get("uses", "").startswith("actions/cache@")
+            and s.get("with", {}).get("path") == "~/.bun/install/cache"
+        )
+        self.assertLess(bun_idx, spa_idx)
+        self.assertEqual(bun_step["with"]["path"], ci_bun_step["with"]["path"])
+        self.assertEqual(bun_step["with"]["key"], ci_bun_step["with"]["key"])
+        self.assertEqual(bun_step["with"]["restore-keys"], "bun-${{ runner.os }}-")
+
+        cargo_idx, cargo_step = next(
+            (i, s) for i, s in cache_steps if "~/.cargo/registry/" in s.get("with", {}).get("path", "")
+        )
+        ci_cargo_step = next(
+            s for s in ci_workflow["jobs"]["desktop"]["steps"]
+            if s.get("uses", "").startswith("actions/cache/save@")
+        )
+        # Must hash desktop/src-tauri/Cargo.lock before `desktop_release.py stamp` edits its version.
+        self.assertLess(cargo_idx, stamp_idx)
+        self.assertLess(cargo_idx, build_idx)
+        self.assertEqual(cargo_step["with"]["path"], ci_cargo_step["with"]["path"])
+        self.assertEqual(cargo_step["with"]["key"], ci_cargo_step["with"]["key"])
+        self.assertEqual(cargo_step["with"]["restore-keys"], "cargo-registry-${{ runner.os }}-")
+
 
 class DesktopDownloadLinksTest(unittest.TestCase):
     def test_readme_download_links_match_workflow_outputs(self):
