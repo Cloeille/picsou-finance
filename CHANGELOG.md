@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.4] — 2026-11-30
+
 ### Added
 
 - **Encrypted archive to move an instance between Docker and the desktop app.**
