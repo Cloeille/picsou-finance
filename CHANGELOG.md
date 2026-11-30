@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
+  Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
+  alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
+  re-sync and preventing duplicate rows when syncing the same account through Enable Banking.
 - **Helm chart hardening and Compose alignment.** Fixed a render panic in `migration-job.yaml` when
   `app.podLabels` is set to `null`, added `seccompProfile: RuntimeDefault` and
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled

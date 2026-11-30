@@ -1087,7 +1087,15 @@ async fn upsert_account(
             accounts::insert(&mut *conn, &draft, now).await?
         }
     };
-    sidecar_import::import(&mut *conn, &account, &data.transactions, ctx, "bourso", now).await?;
+    sidecar_import::import(
+        &mut *conn,
+        &account,
+        &data.transactions,
+        ctx,
+        sidecar_import::SidecarProvider::Bourso,
+        now,
+    )
+    .await?;
     let drafts: Vec<HoldingDraft> = data
         .positions
         .iter()

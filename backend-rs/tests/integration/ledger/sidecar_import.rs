@@ -10,7 +10,7 @@ use picsou::ledger::categorize::{self, CategorizationContext};
 use picsou::ledger::merchants::KnowledgeBase;
 use picsou::ledger::model::{Account, AccountType, CategoryKind, NewTransaction, Transaction};
 use picsou::ledger::sidecar::SidecarTransaction;
-use picsou::ledger::sidecar_import;
+use picsou::ledger::sidecar_import::{self, SidecarProvider};
 use picsou::ledger::transactions;
 use picsou::testing::{ADMIN_USERNAME, TestApp};
 use regex::Regex;
@@ -103,10 +103,10 @@ impl Fixture {
         account: &Account,
         rows: &[SidecarTransaction],
         ctx: &CategorizationContext,
-        prefix: &str,
+        provider: SidecarProvider,
     ) -> usize {
         let mut conn = self.app.state.db.acquire().await.unwrap();
-        sidecar_import::import(&mut conn.as_handle(), account, rows, ctx, prefix, now())
+        sidecar_import::import(&mut conn.as_handle(), account, rows, ctx, provider, now())
             .await
             .unwrap()
     }
@@ -177,8 +177,16 @@ async fn resync_with_stable_provider_id_imports_only_once() {
         CategoryKind::Expense,
     )];
 
-    assert_eq!(f.import(&account, &coffee, &ctx, "bourso").await, 1);
-    assert_eq!(f.import(&account, &coffee, &ctx, "bourso").await, 0);
+    assert_eq!(
+        f.import(&account, &coffee, &ctx, SidecarProvider::Bourso)
+            .await,
+        1
+    );
+    assert_eq!(
+        f.import(&account, &coffee, &ctx, SidecarProvider::Bourso)
+            .await,
+        0
+    );
 
     let rows = f.rows(&account).await;
     assert_eq!(rows.len(), 1);
@@ -201,10 +209,18 @@ async fn legacy_revolut_row_matching_snapshot_id_does_not_consume_replacement_re
         f.store(&legacy(&account, "Coffee", "-3.50", "rev-1", None))
             .await;
 
-        assert_eq!(f.import(&account, &snapshot, &ctx, "revolut").await, 1);
+        assert_eq!(
+            f.import(&account, &snapshot, &ctx, SidecarProvider::Revolut)
+                .await,
+            1
+        );
         let rows = f.rows(&account).await;
         assert_eq!(external_ids(&rows), ["rev-1", "rev-2"]);
-        assert_eq!(f.import(&account, &snapshot, &ctx, "revolut").await, 0);
+        assert_eq!(
+            f.import(&account, &snapshot, &ctx, SidecarProvider::Revolut)
+                .await,
+            0
+        );
         assert_eq!(f.rows(&account).await.len(), 2);
     }
 }
@@ -221,12 +237,20 @@ async fn normalizes_amounts_to_postgres_scale_for_persistence_and_stable_replay(
         CategoryKind::Expense,
     )];
 
-    assert_eq!(f.import(&account, &fetched, &ctx, "bourso").await, 1);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bourso)
+            .await,
+        1
+    );
 
     let rows = f.rows(&account).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].amount.to_string(), "1.12345679");
-    assert_eq!(f.import(&account, &fetched, &ctx, "bourso").await, 0);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bourso)
+            .await,
+        0
+    );
     assert_eq!(f.rows(&account).await.len(), 1);
 }
 
@@ -255,7 +279,11 @@ async fn matches_legacy_rows_after_amount_and_description_persistence_normalizat
         currency: None,
     }];
 
-    assert_eq!(f.import(&account, &fetched, &ctx, "bourso").await, 0);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bourso)
+            .await,
+        0
+    );
 
     assert_eq!(f.rows(&account).await, [stored]);
 }
@@ -274,7 +302,11 @@ async fn truncates_provider_text_and_hashes_oversized_external_id() {
         None,
     );
 
-    assert_eq!(f.import(&account, &[row], &ctx, "revolut").await, 1);
+    assert_eq!(
+        f.import(&account, &[row], &ctx, SidecarProvider::Revolut)
+            .await,
+        1
+    );
 
     let imported = &f.rows(&account).await[0];
     assert_eq!(imported.description.chars().count(), 255);
@@ -310,7 +342,11 @@ async fn skips_unconverted_foreign_currency_transactions_without_changing_accoun
         CategoryKind::Expense,
     )];
 
-    assert_eq!(f.import(&account, &row, &ctx, "revolut").await, 0);
+    assert_eq!(
+        f.import(&account, &row, &ctx, SidecarProvider::Revolut)
+            .await,
+        0
+    );
 
     assert!(f.rows(&account).await.is_empty());
     let reloaded = accounts::find_by_id(&f.app.state.db, account.id)
@@ -343,7 +379,11 @@ async fn matches_legacy_enable_banking_row_by_strict_fingerprint_without_changin
         "-10",
         CategoryKind::Transfer,
     )];
-    assert_eq!(f.import(&account, &fetched, &ctx, "bourso").await, 0);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bourso)
+            .await,
+        0
+    );
 
     assert_eq!(f.rows(&account).await, [stored]);
 }
@@ -358,7 +398,11 @@ async fn retains_two_legitimate_identical_operations_with_different_provider_ids
         transaction("id-two", "Market", "-12", CategoryKind::Expense),
     ];
 
-    assert_eq!(f.import(&account, &fetched, &ctx, "bourso").await, 2);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bourso)
+            .await,
+        2
+    );
 
     assert_eq!(external_ids(&f.rows(&account).await), ["id-one", "id-two"]);
 }
@@ -381,9 +425,17 @@ async fn legacy_overlap_is_consumed_once_and_does_not_collapse_an_additional_ide
         transaction("new-id-two", " Rent ", "-100.00", CategoryKind::Expense),
     ];
 
-    assert_eq!(f.import(&account, &fetched, &ctx, "bourso").await, 1);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bourso)
+            .await,
+        1
+    );
     assert_eq!(f.rows(&account).await.len(), 2);
-    assert_eq!(f.import(&account, &fetched, &ctx, "bourso").await, 0);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bourso)
+            .await,
+        0
+    );
     assert_eq!(f.rows(&account).await.len(), 2);
 }
 
@@ -402,7 +454,11 @@ async fn transfer_kind_wins_over_an_expense_rule() {
         "-30",
         CategoryKind::Transfer,
     )];
-    assert_eq!(f.import(&account, &fetched, &ctx, "revolut").await, 1);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Revolut)
+            .await,
+        1
+    );
 
     assert_eq!(f.rows(&account).await[0].category_id, Some(transfer));
 }
@@ -422,7 +478,11 @@ async fn ordinary_current_expense_is_persisted_with_expense_category_for_budget_
         None,
         Some(CategoryKind::Transfer),
     )];
-    assert_eq!(f.import(&account, &fetched, &ctx, "bourso").await, 1);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bourso)
+            .await,
+        1
+    );
 
     let stored = &f.rows(&account).await[0];
     assert!(!stored.is_manual);
@@ -454,7 +514,7 @@ async fn stores_the_legs_own_currency_and_skips_a_foreign_leg_on_an_eur_account(
             &account,
             &[exchanged_in, foreign_leg, untagged],
             &ctx,
-            "revolut"
+            SidecarProvider::Revolut
         )
         .await,
         2
@@ -479,8 +539,15 @@ async fn identical_fingerprint_on_another_account_is_not_a_overlap_match() {
         CategoryKind::Expense,
     )];
 
-    assert_eq!(f.import(&first, &same, &ctx, "bourso").await, 1);
-    assert_eq!(f.import(&second, &same, &ctx, "bourso").await, 1);
+    assert_eq!(
+        f.import(&first, &same, &ctx, SidecarProvider::Bourso).await,
+        1
+    );
+    assert_eq!(
+        f.import(&second, &same, &ctx, SidecarProvider::Bourso)
+            .await,
+        1
+    );
     assert_eq!(f.rows(&first).await.len() + f.rows(&second).await.len(), 2);
 }
 
@@ -497,7 +564,11 @@ async fn re_sync_of_the_same_transactions_inserts_nothing() {
         sidecar(None, "Bakery", "-2.10", None, None),
     ];
 
-    assert_eq!(f.import(&account, &fetched, &ctx, "revolut").await, 3);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Revolut)
+            .await,
+        3
+    );
     let first = f.rows(&account).await;
     assert!(
         first[1]
@@ -513,7 +584,11 @@ async fn re_sync_of_the_same_transactions_inserts_nothing() {
             .unwrap()
             .ends_with(":1")
     );
-    assert_eq!(f.import(&account, &fetched, &ctx, "revolut").await, 0);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Revolut)
+            .await,
+        0
+    );
     assert_eq!(f.rows(&account).await, first);
 }
 
@@ -527,7 +602,11 @@ async fn a_manual_category_survives_a_re_sync_unchanged() {
         transaction("rev-1", "Coffee", "-3.50", CategoryKind::Expense),
         sidecar(None, "Bakery", "-2.10", None, None),
     ];
-    assert_eq!(f.import(&account, &fetched, &ctx, "revolut").await, 2);
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Revolut)
+            .await,
+        2
+    );
     picsou::db::query(
         "UPDATE \"transaction\" SET category_id = $1, category_manual = true WHERE account_id = $2",
     )
@@ -544,7 +623,7 @@ async fn a_manual_category_survives_a_re_sync_unchanged() {
         &account,
         &fetched,
         &ctx,
-        "revolut",
+        SidecarProvider::Revolut,
         now(),
     )
     .await
@@ -559,4 +638,80 @@ async fn a_manual_category_survives_a_re_sync_unchanged() {
             .iter()
             .all(|r| r.category_id == Some(category) && r.category_manual)
     );
+}
+
+#[tokio::test]
+async fn resync_keeps_a_distinct_transaction_with_the_same_content_for_every_sidecar_provider() {
+    let f = Fixture::new().await;
+    let ctx = f.context().await;
+    for &provider in SidecarProvider::ALL {
+        let prefix = provider.key_prefix();
+        let account = f.account().await;
+        let first_id = format!("{prefix}-op-1");
+        let second_id = format!("{prefix}-op-2");
+        let first = [transaction(
+            &first_id,
+            "Coffee",
+            "-3.50",
+            CategoryKind::Expense,
+        )];
+        let second = [transaction(
+            &second_id,
+            "Coffee",
+            "-3.50",
+            CategoryKind::Expense,
+        )];
+
+        assert_eq!(f.import(&account, &first, &ctx, provider).await, 1);
+        assert_eq!(
+            f.import(&account, &second, &ctx, provider).await,
+            1,
+            "distinct {prefix} transaction must not be dropped as a legacy overlap"
+        );
+
+        let rows = f.rows(&account).await;
+        let expected_first = format!("{prefix}:{first_id}");
+        let expected_second = format!("{prefix}:{second_id}");
+        assert_eq!(external_ids(&rows), [first_id.as_str(), second_id.as_str()]);
+        assert_eq!(
+            rows[0].external_transaction_id.as_deref(),
+            Some(expected_first.as_str())
+        );
+        assert_eq!(
+            rows[1].external_transaction_id.as_deref(),
+            Some(expected_second.as_str())
+        );
+        assert_eq!(f.import(&account, &second, &ctx, provider).await, 0);
+        assert_eq!(f.rows(&account).await.len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn bnp_import_still_deduplicates_against_a_legacy_enable_banking_row() {
+    let f = Fixture::new().await;
+    let account = f.account().await;
+    let ctx = f.context().await;
+    let mut row = legacy(
+        &account,
+        "  Coffee  ",
+        "-3.50",
+        "eb-ref-1",
+        Some("eb-ref-1"),
+    );
+    row.category_id = Some(f.category("courses").await);
+    row.category_manual = true;
+    let stored = f.store(&row).await;
+
+    let fetched = [transaction(
+        "bnp-op-1",
+        "Coffee",
+        "-3.50",
+        CategoryKind::Expense,
+    )];
+    assert_eq!(
+        f.import(&account, &fetched, &ctx, SidecarProvider::Bnp)
+            .await,
+        0
+    );
+    assert_eq!(f.rows(&account).await, [stored]);
 }
