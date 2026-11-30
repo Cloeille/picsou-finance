@@ -23,6 +23,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     restart: unless-stopped
+    mem_limit: 512m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     ports:
       - "8080:8080"
     env_file:
@@ -80,6 +83,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -94,6 +100,10 @@ services:
       additional_contexts:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
+    init: true
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
     volumes:
@@ -110,6 +120,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
       # Diagnostics only, off unless set to 1: adds the bank's catalogue product name to the
@@ -128,6 +141,9 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -142,6 +158,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
       # Emergency pins when the bank rotates its CloudFront distributions
@@ -160,6 +179,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
       CE_LOG_PRODUCT_DETAILS: ${CE_LOG_PRODUCT_DETAILS:-}
@@ -175,6 +197,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -189,6 +214,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -203,6 +231,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -217,6 +248,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -232,6 +266,9 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
