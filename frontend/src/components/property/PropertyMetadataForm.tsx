@@ -170,7 +170,7 @@ export function PropertyMetadataForm({ accountId, metadata, onSaved }: PropertyM
           <textarea
             id="description"
             rows={2}
-            className="flex w-full rounded-lg border border-input bg-input/20 px-4 py-2 text-sm outline-none dark:bg-input/30"
+            className="flex w-full rounded-lg border border-input bg-input/20 px-4 py-2 text-sm dark:bg-input/30"
             {...register('description')}
           />
         </Field>

@@ -20,6 +20,8 @@ use crate::identity::scopes;
 
 const CLIENT_NAME_MAX_LENGTH: usize = 200;
 const DELIMITED_COLUMN_MAX_LENGTH: usize = 1000;
+const REDIRECT_URI_MAX_COUNT: usize = 10;
+const REDIRECT_URI_MAX_LENGTH: usize = 512;
 
 #[derive(Debug, Clone)]
 pub struct RegisteredClient {
@@ -195,7 +197,14 @@ struct RegistrationResponse {
     scope: String,
 }
 
+fn has_forbidden_redirect_uri_char(uri: &str) -> bool {
+    uri.chars()
+        .any(|c| c == ',' || c.is_whitespace() || c.is_control())
+}
+
 /// RFC 8252: https, or loopback http on 127.0.0.1 or localhost; never a custom scheme.
+/// Rejects entries that would split or trim differently once stored as comma-delimited text,
+/// and caps both entry count and per-entry / combined length.
 fn validate_redirect_uris(uris: Option<Vec<String>>) -> AppResult<Vec<String>> {
     let uris = uris.unwrap_or_default();
     if uris.is_empty() {
@@ -203,10 +212,23 @@ fn validate_redirect_uris(uris: Option<Vec<String>>) -> AppResult<Vec<String>> {
             "redirect_uris must contain at least one URI".into(),
         ));
     }
+    if uris.len() > REDIRECT_URI_MAX_COUNT {
+        return Err(AppError::BadRequest(format!(
+            "redirect_uris exceeds the maximum count of {REDIRECT_URI_MAX_COUNT}"
+        )));
+    }
     for uri in &uris {
-        let parsed = url::Url::parse(uri)
-            .ok()
-            .filter(|u| u.fragment().is_none() && !uri.trim().is_empty());
+        if uri.len() > REDIRECT_URI_MAX_LENGTH {
+            return Err(AppError::BadRequest(format!(
+                "redirect_uris entry exceeds the maximum length of {REDIRECT_URI_MAX_LENGTH}"
+            )));
+        }
+        if has_forbidden_redirect_uri_char(uri) {
+            return Err(AppError::BadRequest(
+                "redirect_uris must not contain commas, whitespace, or control characters".into(),
+            ));
+        }
+        let parsed = url::Url::parse(uri).ok().filter(|u| u.fragment().is_none());
         let Some(parsed) = parsed else {
             return Err(AppError::BadRequest(format!(
                 "Malformed redirect_uris entry: {uri}"
@@ -224,6 +246,11 @@ fn validate_redirect_uris(uris: Option<Vec<String>>) -> AppResult<Vec<String>> {
                 "redirect_uris entry must be https:// or a loopback http://127.0.0.1 / http://localhost URI: {uri}"
             )));
         }
+    }
+    if uris.join(",").encode_utf16().count() > DELIMITED_COLUMN_MAX_LENGTH {
+        return Err(AppError::BadRequest(format!(
+            "redirect_uris exceeds the maximum combined length of {DELIMITED_COLUMN_MAX_LENGTH}"
+        )));
     }
     Ok(uris)
 }
@@ -272,11 +299,6 @@ pub async fn register(
     if client_name.encode_utf16().count() > CLIENT_NAME_MAX_LENGTH {
         return Err(AppError::BadRequest(format!(
             "client_name exceeds the maximum length of {CLIENT_NAME_MAX_LENGTH}"
-        )));
-    }
-    if redirect_uris.join(",").encode_utf16().count() > DELIMITED_COLUMN_MAX_LENGTH {
-        return Err(AppError::BadRequest(format!(
-            "redirect_uris exceeds the maximum combined length of {DELIMITED_COLUMN_MAX_LENGTH}"
         )));
     }
     if scopes.join(",").encode_utf16().count() > DELIMITED_COLUMN_MAX_LENGTH {
@@ -358,4 +380,110 @@ pub async fn consent_info(
         requested_scopes: requested,
         state: query.state,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bad_request_detail(uris: &[&str]) -> String {
+        let input = uris.iter().copied().map(str::to_owned).collect();
+        match validate_redirect_uris(Some(input)) {
+            Err(AppError::BadRequest(detail)) => detail,
+            other => panic!("expected BadRequest, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn redirect_uris_rejects_commas_whitespace_and_control_characters() {
+        let bad = [
+            "https://valid.example/cb,http://attacker.example/steal",
+            "https://valid.example/cb,evil-scheme://steal",
+            "https://valid.example/cb,javascript:alert(1)",
+            "https://valid.example/cb?a=1,2",
+            "https://valid.example/cb,",
+            " https://valid.example/cb",
+            "https://valid.example/cb ",
+            "https://valid.example/a b",
+            "https://valid.example/cb\t",
+            "https://valid.example/cb\r\nX-Injected: 1",
+            "https://valid.example/cb\x00",
+            "https://valid.example/cb\x7f",
+            "https://valid.example/cb\u{0085}",
+            "https://valid.example/cb\u{00A0}",
+        ];
+        for uri in bad {
+            let detail = bad_request_detail(&[uri]);
+            assert_eq!(
+                detail, "redirect_uris must not contain commas, whitespace, or control characters",
+                "for {uri:?}"
+            );
+        }
+        let empty_detail = bad_request_detail(&[""]);
+        assert_eq!(empty_detail, "Malformed redirect_uris entry: ");
+    }
+
+    #[test]
+    fn redirect_uris_allows_percent_encoded_comma_and_round_trips_through_csv() {
+        let input = vec![
+            "https://valid.example/cb?a=1%2C2".to_owned(),
+            "http://127.0.0.1:8080/cb".to_owned(),
+        ];
+        let validated = validate_redirect_uris(Some(input.clone())).unwrap();
+        assert_eq!(validated, input);
+        assert_eq!(split(&validated.join(",")), validated);
+    }
+
+    #[test]
+    fn redirect_uris_caps_count_per_entry_length_and_combined_length() {
+        let max_uris: Vec<String> = (0..REDIRECT_URI_MAX_COUNT)
+            .map(|i| format!("https://client-{i}.example/cb"))
+            .collect();
+        let validated = validate_redirect_uris(Some(max_uris.clone())).unwrap();
+        assert_eq!(validated, max_uris);
+
+        let mut too_many = max_uris;
+        too_many.push("https://client-extra.example/cb".to_owned());
+        let Err(AppError::BadRequest(detail)) = validate_redirect_uris(Some(too_many)) else {
+            panic!("expected BadRequest for too many redirect_uris");
+        };
+        assert_eq!(
+            detail,
+            format!("redirect_uris exceeds the maximum count of {REDIRECT_URI_MAX_COUNT}")
+        );
+
+        let prefix = "https://ok.example/";
+        let exact_pad = "a".repeat(REDIRECT_URI_MAX_LENGTH - prefix.len());
+        let exact = format!("{prefix}{exact_pad}");
+        assert_eq!(exact.len(), REDIRECT_URI_MAX_LENGTH);
+        let ok = validate_redirect_uris(Some(vec![exact]));
+        assert!(ok.is_ok());
+
+        let over_pad = "a".repeat(REDIRECT_URI_MAX_LENGTH + 1 - prefix.len());
+        let too_long = format!("{prefix}{over_pad}");
+        let detail = bad_request_detail(&[&too_long]);
+        assert_eq!(
+            detail,
+            format!("redirect_uris entry exceeds the maximum length of {REDIRECT_URI_MAX_LENGTH}")
+        );
+
+        let half = DELIMITED_COLUMN_MAX_LENGTH / 2;
+        let first = format!("{prefix}{}", "a".repeat(half - prefix.len()));
+        let second_fit = format!("{prefix}{}", "b".repeat(half - 1 - prefix.len()));
+        let fit_len = first.len() + 1 + second_fit.len();
+        assert_eq!(fit_len, DELIMITED_COLUMN_MAX_LENGTH);
+        let ok = validate_redirect_uris(Some(vec![first.clone(), second_fit]));
+        assert!(ok.is_ok());
+
+        let second_over = format!("{prefix}{}", "b".repeat(half - prefix.len()));
+        let over_len = first.len() + 1 + second_over.len();
+        assert_eq!(over_len, DELIMITED_COLUMN_MAX_LENGTH + 1);
+        let detail = bad_request_detail(&[&first, &second_over]);
+        assert_eq!(
+            detail,
+            format!(
+                "redirect_uris exceeds the maximum combined length of {DELIMITED_COLUMN_MAX_LENGTH}"
+            )
+        );
+    }
 }

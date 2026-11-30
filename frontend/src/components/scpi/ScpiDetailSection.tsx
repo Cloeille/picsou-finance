@@ -16,7 +16,7 @@ import { cn, parseAmount } from '@/lib/utils'
 import type { Account, DistributionFrequency, DividendPolicy, ScpiPositionRequest, ScpiProvider } from '@/types/api'
 
 const selectControlClassName =
-  'flex h-10 w-full rounded-md border border-input bg-background text-foreground px-4 text-sm outline-none [color-scheme:light] dark:[color-scheme:dark]'
+  'flex h-10 w-full rounded-md border border-input bg-background text-foreground px-4 text-sm [color-scheme:light] dark:[color-scheme:dark]'
 
 const num = (v: string): number | undefined => (v.trim() === '' ? undefined : parseAmount(v))
 

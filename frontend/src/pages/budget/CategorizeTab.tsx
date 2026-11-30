@@ -341,7 +341,7 @@ function InboxRow({ tx, categories }: {
             <SheetHeader className="mb-4 p-0">
               <SheetTitle>{t('budget.categorize.createRule')}</SheetTitle>
             </SheetHeader>
-            {pickerContent}
+            {rulePickerOpen && pickerContent}
           </SheetContent>
         </Sheet>
       ) : (
@@ -350,7 +350,7 @@ function InboxRow({ tx, categories }: {
             <DialogHeader>
               <DialogTitle>{t('budget.categorize.createRule')}</DialogTitle>
             </DialogHeader>
-            {pickerContent}
+            {rulePickerOpen && pickerContent}
           </DialogContent>
         </Dialog>
       )}
