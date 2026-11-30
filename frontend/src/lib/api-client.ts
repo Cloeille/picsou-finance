@@ -73,19 +73,23 @@ function rejectRefreshSubscribers(error: unknown) {
 
 // Unauthenticated /auth/* endpoints (matching backend permit_all rules): a 401 here means
 // refused credentials, an invalid challenge/activation token, or a failed refresh itself, so
-// silently calling /auth/refresh would replay bad credentials or loop. Every other route —
-// including authenticated /auth/* endpoints (MFA settings, sessions, username, sign-in methods,
-// reauth) and bank connector /*/auth/* routes — refreshes on 401 like any other API call
-// (REAUTH_FAILED is checked separately below).
-const NON_REFRESHABLE_AUTH_PATH =
+// silently calling /auth/refresh would replay bad credentials or loop. Network errors on these
+// paths also skip global offline detection.
+const UNAUTHENTICATED_AUTH_PATH =
   /^\/?auth\/(?:(?:login|refresh|logout|desktop-bootstrap|desktop-autologin|mfa\/verify|sso)(?:$|[/?#])|activate\/)/
 
+// Authenticated /auth/* endpoints whose 401 can mean a rejected current credential without a
+// REAUTH_FAILED code (POST /auth/change-password returns 401 BadCredentials on wrong password).
+// They still participate in offline detection, but must not trigger a silent refresh and replay.
+const CREDENTIAL_CHECK_AUTH_PATH = /^\/?auth\/change-password(?:$|[/?#])/
+
 function isUnauthenticatedAuthPath(url: string | undefined): boolean {
-  return Boolean(url && NON_REFRESHABLE_AUTH_PATH.test(url))
+  return Boolean(url && UNAUTHENTICATED_AUTH_PATH.test(url))
 }
 
 function refreshesOn401(url: string | undefined): boolean {
-  return !isUnauthenticatedAuthPath(url)
+  if (!url) return true
+  return !UNAUTHENTICATED_AUTH_PATH.test(url) && !CREDENTIAL_CHECK_AUTH_PATH.test(url)
 }
 
 export function isSetupRequiredResponse(status: number | undefined, data: unknown): boolean {
@@ -204,15 +208,18 @@ api.interceptors.response.use(
           // (sessionStorage) before redirecting, otherwise PublicOnly on /login
           // sees `isAuthenticated=true` and bounces back to "/", which fires
           // /family/members → 401 → refresh → 401 → redirect → … infinite loop.
-          if (getErrorCode(refreshError) === 'SSO_REVALIDATE') markSsoRevalidate()
-          useAuthStore.getState().logout()
-          if (window.location.pathname !== '/login') {
-            window.location.href =
-              '/login?redirect=' +
-              encodeURIComponent(window.location.pathname + window.location.search)
+          try {
+            if (getErrorCode(refreshError) === 'SSO_REVALIDATE') markSsoRevalidate()
+            useAuthStore.getState().logout()
+            if (window.location.pathname !== '/login') {
+              window.location.href =
+                '/login?redirect=' +
+                encodeURIComponent(window.location.pathname + window.location.search)
+            }
+          } finally {
+            isRefreshing = false
+            rejectRefreshSubscribers(refreshError)
           }
-          isRefreshing = false
-          rejectRefreshSubscribers(refreshError)
           return Promise.reject(error)
         }
       } finally {
