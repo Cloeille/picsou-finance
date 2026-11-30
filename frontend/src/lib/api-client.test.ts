@@ -240,6 +240,350 @@ describe('api-client SSO revalidation flag', () => {
   })
 })
 
+describe('api-client 401 refresh path matching and connectivity detection', () => {
+  let original: Location
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    useAppStore.setState({ demoMode: false, desktopMode: false, desktopLockEnabled: false })
+    useConnectivityStore.setState({ isConnected: true, isChecking: false })
+    original = window.location
+    Object.defineProperty(window, 'location', {
+      value: { assign: vi.fn(), href: 'http://localhost/', pathname: '/', search: '' },
+      configurable: true,
+      writable: true,
+    })
+  })
+
+  afterEach(() => {
+    useAuthStore.getState().logout()
+    useAppStore.setState({ demoMode: false, desktopMode: false, desktopLockEnabled: false })
+    useConnectivityStore.setState({ isConnected: true, isChecking: false })
+    Object.defineProperty(window, 'location', { value: original, configurable: true })
+  })
+
+  function installRefreshOnceAdapter(calls: string[]) {
+    let refreshed = false
+    api.defaults.adapter = async (config) => {
+      calls.push(`${config.method} ${config.url}`)
+      if (config.url === '/auth/refresh') refreshed = true
+      else if (!refreshed) return Promise.reject({ config, response: { status: 401, data: {} } })
+      return { data: { ok: true }, status: 200, statusText: 'OK', headers: {}, config }
+    }
+  }
+
+  it.each([
+    ['post', '/tr/auth/initiate'],
+    ['post', '/tr/auth/reconnect'],
+    ['post', '/tr/auth/complete'],
+    ['post', '/caisse-epargne/auth/keypad'],
+    ['post', '/lbp/auth/complete'],
+    ['post', '/bnp/auth/initiate'],
+    ['post', '/louve/auth/start'],
+    ['post', '/louve/auth/complete'],
+  ])('silently refreshes on 401 for bank connector auth route %s %s', async (method, url) => {
+    const calls: string[] = []
+    installRefreshOnceAdapter(calls)
+
+    await expect(api.request({ method, url })).resolves.toMatchObject({ data: { ok: true } })
+    expect(calls).toEqual([`${method} ${url}`, 'post /auth/refresh', `${method} ${url}`])
+  })
+
+  it.each([
+    ['get', '/auth/mfa/status'],
+    ['post', '/auth/mfa/enroll/init'],
+    ['post', '/auth/mfa/enroll/verify'],
+    ['post', '/auth/mfa/disable'],
+    ['post', '/auth/mfa/recovery-codes/regenerate'],
+    ['get', '/auth/sessions'],
+    ['delete', '/auth/sessions'],
+    ['delete', '/auth/sessions/42'],
+    ['patch', '/auth/username'],
+  ])('silently refreshes on 401 for authenticated account route %s %s', async (method, url) => {
+    const calls: string[] = []
+    installRefreshOnceAdapter(calls)
+
+    await expect(api.request({ method, url })).resolves.toMatchObject({ data: { ok: true } })
+    expect(calls).toEqual([`${method} ${url}`, 'post /auth/refresh', `${method} ${url}`])
+  })
+
+  it.each([
+    ['post', '/auth/login'],
+    ['post', '/auth/refresh'],
+    ['post', '/auth/logout'],
+    ['get', '/auth/desktop-bootstrap'],
+    ['post', '/auth/desktop-autologin'],
+    ['post', '/auth/mfa/verify'],
+    ['get', '/auth/sso'],
+    ['get', '/auth/sso?check=1'],
+    ['post', '/auth/activate/invite-token'],
+    ['post', '/auth/change-password'],
+  ])('never refreshes on 401 for excluded auth route %s %s', async (method, url) => {
+    const calls: string[] = []
+    api.defaults.adapter = async (config) => {
+      calls.push(`${config.method} ${config.url}`)
+      return Promise.reject({ config, response: { status: 401, data: {} } })
+    }
+
+    await expect(api.request({ method, url })).rejects.toMatchObject({ response: { status: 401 } })
+    expect(calls).toEqual([`${method} ${url}`])
+  })
+
+  it.each([
+    ['post', '/tr/auth/complete'],
+    ['post', '/louve/auth/start'],
+    ['get', '/auth/mfa/status'],
+    ['get', '/auth/sessions'],
+    ['post', '/auth/change-password'],
+  ])('marks offline on network error for authenticated route %s %s', async (method, url) => {
+    api.defaults.adapter = async (config) => Promise.reject({ config, code: 'ERR_NETWORK' })
+
+    await expect(api.request({ method, url })).rejects.toMatchObject({ code: 'ERR_NETWORK' })
+    expect(useConnectivityStore.getState().isConnected).toBe(false)
+  })
+
+  it.each([
+    ['post', '/auth/login'],
+    ['post', '/auth/refresh'],
+    ['get', '/auth/sso'],
+    ['post', '/auth/mfa/verify'],
+  ])('keeps connectivity state unchanged on network error for unauthenticated route %s %s', async (method, url) => {
+    api.defaults.adapter = async (config) => Promise.reject({ config, code: 'ERR_NETWORK' })
+
+    await expect(api.request({ method, url })).rejects.toMatchObject({ code: 'ERR_NETWORK' })
+    expect(useConnectivityStore.getState().isConnected).toBe(true)
+  })
+})
+
+function deferred() {
+  let release!: () => void
+  const promise = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { promise, release }
+}
+
+describe('api-client 401 refresh queue', () => {
+  let original: Location
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    useAppStore.setState({ demoMode: false, desktopMode: false, desktopLockEnabled: false })
+    original = window.location
+    Object.defineProperty(window, 'location', {
+      value: { assign: vi.fn(), href: 'http://localhost/login', pathname: '/login', search: '' },
+      configurable: true,
+      writable: true,
+    })
+  })
+
+  afterEach(() => {
+    useAuthStore.getState().logout()
+    useAppStore.setState({ demoMode: false, desktopMode: false, desktopLockEnabled: false })
+    Object.defineProperty(window, 'location', { value: original, configurable: true })
+  })
+
+  it('rejects and drains queued requests when refresh fails instead of hanging', async () => {
+    const calls: string[] = []
+    const refreshGate = deferred()
+    let refreshAttempts = 0
+
+    api.defaults.adapter = async (config) => {
+      calls.push(`${config.method} ${config.url}`)
+      if (config.url === '/auth/refresh') {
+        refreshAttempts += 1
+        if (refreshAttempts === 1) {
+          await refreshGate.promise
+          return Promise.reject({ config, response: { status: 401, data: { code: 'SESSION_EXPIRED' } } })
+        }
+        return { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      if (config.url === '/goals' && refreshAttempts >= 2) {
+        return { data: { items: [] }, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      return Promise.reject({ config, response: { status: 401, data: {} } })
+    }
+
+    const first = api.get('/accounts')
+    const second = api.get('/dashboard')
+    await Promise.resolve()
+    await Promise.resolve()
+    refreshGate.release()
+
+    const [firstResult, secondResult] = await Promise.allSettled([first, second])
+    expect(firstResult.status).toBe('rejected')
+    expect(secondResult.status).toBe('rejected')
+
+    // A later successful refresh must not replay stale subscribers from the failed wave.
+    calls.length = 0
+    await expect(api.get('/goals')).resolves.toMatchObject({ data: { items: [] } })
+    expect(calls).toEqual(['get /goals', 'post /auth/refresh', 'get /goals'])
+  })
+
+  it('marks queued requests as retried so a second 401 after refresh does not trigger another refresh', async () => {
+    const calls: string[] = []
+    const refreshGate = deferred()
+    let refreshed = false
+
+    api.defaults.adapter = async (config) => {
+      calls.push(`${config.method} ${config.url}`)
+      if (config.url === '/auth/refresh') {
+        await refreshGate.promise
+        refreshed = true
+        return { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      if (config.url === '/accounts' && refreshed) {
+        return { data: { accounts: [] }, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      return Promise.reject({ config, response: { status: 401, data: {} } })
+    }
+
+    const first = api.get('/accounts')
+    const second = api.get('/dashboard')
+    await Promise.resolve()
+    await Promise.resolve()
+    refreshGate.release()
+
+    const [firstResult, secondResult] = await Promise.allSettled([first, second])
+    expect(firstResult.status).toBe('fulfilled')
+    expect(secondResult.status).toBe('rejected')
+    expect(calls.filter((c) => c === 'post /auth/refresh')).toHaveLength(1)
+    expect(calls.filter((c) => c === 'get /dashboard')).toHaveLength(2)
+  })
+
+  it('replays queued requests after desktop-autologin fallback succeeds and rejects them if it fails', async () => {
+    useAppStore.setState({ demoMode: false, desktopMode: true, desktopLockEnabled: false })
+    const refreshGate = deferred()
+    let autologgedIn = false
+
+    api.defaults.adapter = async (config) => {
+      if (config.url === '/auth/refresh') {
+        await refreshGate.promise
+        return Promise.reject({ config, response: { status: 401, data: {} } })
+      }
+      if (config.url === '/auth/desktop-autologin') {
+        autologgedIn = true
+        return {
+          data: { username: 'jane', role: 'ADMIN', memberId: 1, displayName: 'Jane Doe' },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+      }
+      if (!autologgedIn) return Promise.reject({ config, response: { status: 401, data: {} } })
+      return { data: { url: config.url }, status: 200, statusText: 'OK', headers: {}, config }
+    }
+
+    const first = api.get('/accounts')
+    const second = api.get('/dashboard')
+    await Promise.resolve()
+    await Promise.resolve()
+    refreshGate.release()
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      expect.objectContaining({ data: { url: '/accounts' } }),
+      expect.objectContaining({ data: { url: '/dashboard' } }),
+    ])
+
+    const secondGate = deferred()
+    api.defaults.adapter = async (config) => {
+      if (config.url === '/auth/refresh') await secondGate.promise
+      return Promise.reject({ config, response: { status: 401, data: {} } })
+    }
+
+    const third = api.get('/accounts')
+    const fourth = api.get('/dashboard')
+    await Promise.resolve()
+    await Promise.resolve()
+    secondGate.release()
+
+    const [thirdResult, fourthResult] = await Promise.allSettled([third, fourth])
+    expect(thirdResult.status).toBe('rejected')
+    expect(fourthResult.status).toBe('rejected')
+  })
+
+  it('clears isRefreshing before replaying the first request so a concurrent new 401 does not hang', async () => {
+    const replayGate = deferred()
+    let refreshCount = 0
+    let accountsAttempt = 0
+    let goalsAttempt = 0
+
+    api.defaults.adapter = async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshCount += 1
+        return { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      if (config.url === '/accounts') {
+        accountsAttempt += 1
+        if (accountsAttempt === 1) return Promise.reject({ config, response: { status: 401, data: {} } })
+        await replayGate.promise
+        return { data: { accounts: [] }, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      if (config.url === '/goals') {
+        goalsAttempt += 1
+        if (goalsAttempt === 1) return Promise.reject({ config, response: { status: 401, data: {} } })
+        return { data: { goals: [] }, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      return { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+    }
+
+    const first = api.get('/accounts')
+    await vi.waitFor(() => expect(accountsAttempt).toBe(2))
+
+    const second = api.get('/goals')
+    await expect(second).resolves.toMatchObject({ data: { goals: [] } })
+
+    replayGate.release()
+    await expect(first).resolves.toMatchObject({ data: { accounts: [] } })
+    expect(refreshCount).toBe(2)
+  })
+
+  it('still drains queued subscribers and resets isRefreshing when logout throws on refresh failure', async () => {
+    const refreshGate = deferred()
+    const calls: string[] = []
+    let refreshAttempts = 0
+
+    api.defaults.adapter = async (config) => {
+      calls.push(`${config.method} ${config.url}`)
+      if (config.url === '/auth/refresh') {
+        refreshAttempts += 1
+        if (refreshAttempts === 1) {
+          await refreshGate.promise
+          return Promise.reject({ config, response: { status: 401, data: { code: 'SESSION_EXPIRED' } } })
+        }
+        return { data: {}, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      if (config.url === '/goals' && refreshAttempts >= 2) {
+        return { data: { items: [] }, status: 200, statusText: 'OK', headers: {}, config }
+      }
+      return Promise.reject({ config, response: { status: 401, data: {} } })
+    }
+
+    const removeItemSpy = vi.spyOn(sessionStorage, 'removeItem').mockImplementationOnce(() => {
+      throw new Error('storage blocked')
+    })
+
+    try {
+      const first = api.get('/accounts')
+      const second = api.get('/dashboard')
+      await Promise.resolve()
+      await Promise.resolve()
+      refreshGate.release()
+
+      const [firstResult, secondResult] = await Promise.allSettled([first, second])
+      expect(firstResult.status).toBe('rejected')
+      expect(secondResult.status).toBe('rejected')
+    } finally {
+      removeItemSpy.mockRestore()
+    }
+
+    calls.length = 0
+    await expect(api.get('/goals')).resolves.toMatchObject({ data: { items: [] } })
+    expect(calls).toEqual(['get /goals', 'post /auth/refresh', 'get /goals'])
+  })
+})
+
 describe('api-client offline detection', () => {
   beforeEach(() => {
     useAppStore.setState({ demoMode: false })
