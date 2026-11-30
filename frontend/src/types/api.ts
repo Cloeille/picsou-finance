@@ -416,6 +416,8 @@ export interface Account {
   listPosition: number | null
   /** Collapsed in the account list only; still counted in every total, budget and chart. */
   listCollapsed: boolean
+  /** Pinned to the viewer's dashboard as a favourite. Display-only; absent when not pinned. */
+  dashboardPinned?: boolean
   /** Set only when the member owns less than all of it — the co-ownership badge signal. */
   sharePercent?: number | null
   /** Whether the viewer administers the account. Holding a share does not grant write access. */

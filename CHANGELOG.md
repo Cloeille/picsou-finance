@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Favourite accounts on the dashboard (#805).** A Pin to dashboard button on an account page
+  adds a compact card for that account to your dashboard: its balance and, for an account with
+  holdings, its performance over the selected period. Pins are yours alone, shared accounts
+  included, and change no total.
+
 ### Changed
 
 - App icon, favicon and home-screen icons use the emerald coin.

@@ -24,6 +24,9 @@ const V5_REQUISITION_ERROR_CODE: &str = include_str!("migrations/V5__requisition
 
 const V6_BOURSO_SKIPPED_ACCOUNTS: &str = include_str!("migrations/V6__bourso_skipped_accounts.sql");
 
+const V7_ACCOUNT_DASHBOARD_PINNED: &str =
+    include_str!("migrations/V7__account_dashboard_pinned.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -129,6 +132,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "bourso skipped accounts",
             sql: V6_BOURSO_SKIPPED_ACCOUNTS,
             checksum: sha256_checksum(V6_BOURSO_SKIPPED_ACCOUNTS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "7",
+            description: "account dashboard pinned",
+            sql: V7_ACCOUNT_DASHBOARD_PINNED,
+            checksum: sha256_checksum(V7_ACCOUNT_DASHBOARD_PINNED),
             mode: MigrationMode::Transactional,
         },
     ]
