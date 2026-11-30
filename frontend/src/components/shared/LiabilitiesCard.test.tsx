@@ -69,7 +69,13 @@ describe('LiabilitiesCard', () => {
         totalMonthlyPayment={null}
       />
     )
-    expect(screen.getByLabelText('Parameters not configured')).toBeInTheDocument()
+    const icon = screen.getByLabelText('Parameters not configured')
+    const copy = screen.getByText('dashboard.loanParamsUnconfigured')
+    expect(icon).toBeInTheDocument()
+    expect(icon.className).toContain('text-muted-foreground')
+    expect(icon.className).not.toMatch(/text-muted-foreground\/\d+/)
+    expect(copy.className).toContain('text-muted-foreground')
+    expect(copy.className).not.toMatch(/text-muted-foreground\/\d+/)
   })
 
   it('never renders NaN when the JSON omits the loan fields', () => {
