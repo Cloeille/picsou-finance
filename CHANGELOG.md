@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
+  `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
+  control characters so comma-delimited storage round-trips identically without bypassing the
+  RFC 8252 `https://` / loopback restriction (percent-encoded commas such as `%2C` remain allowed),
+  and caps registrations at 10 URIs and 512 bytes per URI (keeping the 1000-unit combined cap).
 - **Keyboard focus ring visible on buttons, inputs, switches, checkboxes, and selects.** Removed
   Tailwind `outline-none`, resting shadows, and one-off focus-ring overrides on core interactive UI
   primitives and custom controls so the centralized `:focus-visible` outline in `index.css` stays
