@@ -766,6 +766,48 @@ async fn a_bearer_access_token_works_like_the_cookie() {
     );
 }
 
+#[tokio::test]
+async fn change_password_is_throttled_per_user() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("PICSOU_PROXY_IP", "127.0.0.1")
+        .spawn()
+        .await;
+    let client = app.login_admin().await;
+
+    for i in 1..=5 {
+        let ip = format!("203.0.113.{i}");
+        let resp = client
+            .post("/api/auth/change-password")
+            .header("x-forwarded-for", &ip)
+            .json(&json!({"currentPassword": "wrong-password", "newPassword": "a-new-password"}))
+            .send()
+            .await;
+        assert_eq!(resp.status, StatusCode::UNAUTHORIZED, "attempt {i}");
+    }
+
+    let limited = client
+        .post("/api/auth/change-password")
+        .header("x-forwarded-for", "203.0.113.6")
+        .json(&json!({"currentPassword": ADMIN_PASSWORD, "newPassword": "a-new-password"}))
+        .send()
+        .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+
+    app.clock.advance(Duration::from_secs(15 * 60));
+    assert_eq!(
+        client.post("/api/auth/refresh").send().await.status,
+        StatusCode::OK
+    );
+    let ok = client
+        .post("/api/auth/change-password")
+        .header("x-forwarded-for", "203.0.113.7")
+        .json(&json!({"currentPassword": ADMIN_PASSWORD, "newPassword": "a-new-password"}))
+        .send()
+        .await;
+    assert_eq!(ok.status, StatusCode::OK);
+}
+
 fn decode_segment(segment: &str) -> serde_json::Value {
     use base64::Engine;
     serde_json::from_slice(

@@ -172,7 +172,8 @@ async fn contributions(
     from: NaiveDate,
     to: NaiveDate,
 ) -> AppResult<Vec<AllocationContribution>> {
-    let rows = repo::member_transfers_between(&state.db, member_id, from, to).await?;
+    let mut rows = repo::member_transfers_between(&state.db, member_id, from, to).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     let mut by_account: Vec<AllocationContribution> = Vec::new();
     for tx in &rows {
