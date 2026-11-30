@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Dates no longer shift by one day east of UTC.** The dashboard P&L ranges and the default date
+  of a new transaction, peer loan, peer-loan repayment and the goals page "today" were serialised
+  in UTC, so after local midnight in France they landed on the previous day. They now use the
+  local calendar date.
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { chooseSelectOption, getSelectOptions } from '@/test/radix-select'
 import { AddTransactionModal } from './AddTransactionModal'
@@ -255,4 +255,29 @@ describe('AddTransactionModal account type forms', () => {
       expect(screen.queryByRole('button', { name: 'accounts.buy' })).not.toBeInTheDocument()
     },
   )
+})
+
+describe('AddTransactionModal default local date', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    ['Europe/Paris', '2026-06-14T22:30:00Z', '2026-06-15'],
+    ['America/New_York', '2026-06-15T02:30:00Z', '2026-06-14'],
+  ])('defaults a new transaction to the local calendar date in %s', async (tz, instant, expectedDate) => {
+    vi.stubEnv('TZ', tz)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(instant))
+
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={2} accountType="PEA" onSubmit={onSubmit} />)
+
+    fillInvestment({ qty: '1', price: '100', fees: '0' })
+    fireEvent.click(screen.getByRole('button', { name: 'common.create' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ date: expectedDate }))
+  })
 })
