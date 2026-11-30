@@ -334,24 +334,26 @@ async fn store_session_and_sync(
         Ok(data) => {
             let resolved = match resolve_portfolio(state, &data, member_id).await {
                 Ok(resolved) => resolved,
-                Err(AppError::Status { detail, .. }) => {
-                    tracing::warn!(
-                        "DEGIRO initial sync after auth failed for member {member_id}: {detail}"
-                    );
-                    // Keep the session, but report why no account appeared (a missing FX rate,
-                    // an unidentified position currency) instead of a silent "connected".
-                    set_status(
-                        &state.db,
-                        member_id,
-                        "ACTIVE",
-                        Some(&detail),
-                        None,
-                        state.clock.now(),
-                    )
-                    .await?;
-                    return get_status(state, member_id).await;
+                Err(error) => {
+                    // Keep the session (the login worked), record why no account appeared (a
+                    // missing FX rate, an unidentified position currency) and answer with that
+                    // error, so the panel shows it instead of a silent "connected".
+                    if let AppError::Status { detail, .. } = &error {
+                        tracing::warn!(
+                            "DEGIRO initial sync after auth failed for member {member_id}: {detail}"
+                        );
+                        set_status(
+                            &state.db,
+                            member_id,
+                            "ACTIVE",
+                            Some(detail.as_str()),
+                            None,
+                            state.clock.now(),
+                        )
+                        .await?;
+                    }
+                    return Err(error);
                 }
-                Err(e) => return Err(e),
             };
             let mut tx = state.db.begin().await?;
             if find_session(&mut tx, member_id).await?.is_some() {

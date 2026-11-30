@@ -290,3 +290,47 @@ async fn sync_fails_without_writing_when_fx_rate_is_missing() {
             .unwrap();
     assert_eq!(tickers, vec!["EURO"]);
 }
+
+#[tokio::test]
+async fn a_first_import_without_an_fx_rate_answers_the_error_and_keeps_the_session() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({"processId": "p", "totpRequired": false, "sessionBlob": "blob"}),
+    )
+    .await;
+    answer(&sidecar, "/portfolio", json!({
+        "cashEur": n("100"),
+        "cashBalances": [{"currency": "EUR", "amount": n("100")}],
+        "positions": [{"isin": "", "symbol": "ACME", "name": "Acme", "currency": "USD", "quantity": n("5"), "buyingPrice": n("100"), "currentPrice": n("120")}]
+    })).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    let response = client
+        .post("/api/degiro/auth/initiate")
+        .json(&json!({"username": "u", "password": "p"}))
+        .send()
+        .await;
+
+    assert_eq!(response.status, 422, "{}", response.text());
+    assert!(
+        response.json()["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("USD")
+    );
+    let (status, last_error): (String, Option<String>) =
+        picsou::db::query_as("SELECT status, last_error FROM degiro_session")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(status, "ACTIVE", "the login worked, so the session is kept");
+    assert!(last_error.unwrap_or_default().contains("USD"));
+    let accounts: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(accounts, 0, "nothing is written without the rate");
+}
