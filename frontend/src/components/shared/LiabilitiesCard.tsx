@@ -98,7 +98,7 @@ function LoanProgress({ liability }: { liability: DashboardLiability }) {
       <span className="shrink-0 text-xs text-muted-foreground">
         {formatPercent(percentPaid, { fractionDigits: 0 })}
         {monthlyPayment != null && (
-          <> · <CurrencyDisplay value={monthlyPayment} />{t('dashboard.perMonthSuffix')}</>
+          <> · <CurrencyDisplay value={monthlyPayment} className="text-foreground" />{t('dashboard.perMonthSuffix')}</>
         )}
       </span>
     </div>

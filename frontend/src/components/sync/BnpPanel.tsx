@@ -645,7 +645,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
       <Card size="sm">
         <CardContent>
           <Badge
-            className={connected ? "bg-green-500/10 text-green-600 dark:text-green-400" : undefined}
+            className={connected ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : undefined}
             variant={connected ? "default" : "outline"}
           >
             {connected ? t("sync.bnp.sessionActive") : t("sync.bnp.noSession")}
@@ -657,7 +657,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
             </p>
           )}
           {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
               {t("sync.bnp.syncSuccess")}
             </p>
           )}

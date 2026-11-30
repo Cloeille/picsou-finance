@@ -327,7 +327,7 @@ export function AccountDetailPage() {
               )}
               {canImportCsv && (
                 <Button size="sm" variant="outline" onClick={() => setShowImport(true)}>
-                  <UploadSimple className=".5 size-4" />
+                  <UploadSimple className="size-4" />
                   {t('import.importCsv')}
                 </Button>
               )}
@@ -464,12 +464,12 @@ export function AccountDetailPage() {
             <CurrencyDisplay value={displayBalance} className={cn('text-3xl font-bold', isLoan ? NEGATIVE_AMOUNT_CLASS : 'text-foreground')} />
             {showHoldings && account.cashBalance != null && (
               <p className="mt-1 text-xs text-muted-foreground">
-                {t('common.labelColon', { label: t(hasSyncedEuroFund(account) ? euroFundLabelKey(account) : 'accounts.cashBalance') })} <CurrencyDisplay value={account.cashBalance} />
+                {t('common.labelColon', { label: t(hasSyncedEuroFund(account) ? euroFundLabelKey(account) : 'accounts.cashBalance') })} <CurrencyDisplay value={account.cashBalance} className="text-foreground" />
               </p>
             )}
             {account.currency !== referenceCurrency && (
               <p className="text-xs text-muted-foreground mt-0.5">
-                <CurrencyDisplay value={account.currentBalance} currency={account.currency} />
+                <CurrencyDisplay value={account.currentBalance} currency={account.currency} className="text-foreground" />
                 {account.ticker ? ` (${account.ticker})` : ''}
               </p>
             )}

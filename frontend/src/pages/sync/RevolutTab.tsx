@@ -95,7 +95,7 @@ export function RevolutTab() {
         <CardContent>
           <div className="flex flex-wrap items-center gap-3">
             {revolutReady ? (
-              <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">
+              <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                 {t('sync.revolut.connected')}
               </Badge>
             ) : (
@@ -173,9 +173,9 @@ export function RevolutTab() {
       )}
 
       {justSynced && !busy && !errorMsg && (
-        <Card size="sm" className="border-green-500/30">
+        <Card size="sm" className="border-emerald-500/30">
           <CardContent className="flex items-center gap-3">
-            <CheckCircle className="size-5 text-green-500 shrink-0" />
+            <CheckCircle className="size-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <p className="text-sm text-muted-foreground">{t('sync.revolut.syncSuccess')}</p>
           </CardContent>
         </Card>
