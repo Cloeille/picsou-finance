@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Admin forms keep unsaved edits across background refetches.** The Enable Banking and Security
+  sections on `/admin` no longer reset dirty inputs when `['admin', 'settings']` refetches (on
+  reconnect, 60 s staleness, keypair updates, or sibling saves); they now sync incoming settings
+  only when pristine and reset explicitly after a successful save or CORS reload from environment.
 - **Savings interest projection: current-quinzaine deposits and non-negative accrual.** Yearly
   interest projections on French savings books (*livrets*) now include deposits dated on or before
   the projection date in future quinzaines, exclude movements dated after the projection date, and
