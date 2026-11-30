@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Hardened MFA verification and credential-change throttling.** `mfa_challenge_token` now carries
+  the user's `token_version` and `POST /api/auth/mfa/verify` rejects challenges when the account is
+  deactivated or `token_version` has changed (e.g. after a password change or admin recovery).
+  `mfa/verify`, `mfa/enroll/init`, and `PUT /api/desktop/lock` now throttle per user (with an
+  additional per-IP cap on `mfa/verify`), and `mfa/enroll/verify`, `mfa/disable`,
+  `mfa/recovery-codes/regenerate`, and `POST /api/auth/change-password` are rate-limited per user.
 - **DEGIRO (Python sidecar): currencies and foreign cash.** The `degiro-auth` sidecar used when
   native sidecars are off now reports each position's currency and every non-zero cash pocket, so
   the backend converts USD, GBp or CHF holdings to euros instead of counting them 1:1, and it
