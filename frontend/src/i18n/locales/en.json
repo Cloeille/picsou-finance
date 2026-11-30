@@ -2454,6 +2454,26 @@
     "logoutError": "Logout failed. Please try again.",
     "about": "About",
     "aboutDescription": "Application information",
+    "contributors": {
+      "profile": "{{name}}'s GitHub profile, opens in a new tab",
+      "link": "Contributors",
+      "title": "Contributors",
+      "updatedAt": "Updated on {{date}}",
+      "podium": "Top three contributors",
+      "rank": "#{{rank}}",
+      "ranking": "All contributors",
+      "lines": "{{additions}} lines added, {{deletions}} lines removed",
+      "commits_one": "{{value}} commit",
+      "commits_other": "{{value}} commits",
+      "mergedPullRequests_one": "{{value}} merged pull request",
+      "mergedPullRequests_other": "{{value}} merged pull requests",
+      "columns": {
+        "commits": "Commits",
+        "pullRequests": "Merged PRs",
+        "added": "Added",
+        "removed": "Removed"
+      }
+    },
     "application": "Application",
     "version": "Version",
     "adminSection": "Administration",

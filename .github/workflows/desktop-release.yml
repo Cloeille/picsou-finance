@@ -55,6 +55,9 @@ jobs:
           # Assigned first: inside echo, a failed stamp would leave VERSION empty and the step green.
           VERSION=$(python .github/scripts/desktop_release.py stamp "$TAG")
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Refresh the contributors snapshot
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: python .github/scripts/contributors.py "$GITHUB_REPOSITORY" || echo "::warning::contributors snapshot not refreshed"
       - name: Build the SPA
         working-directory: frontend
         run: bun install --frozen-lockfile && bun run build
