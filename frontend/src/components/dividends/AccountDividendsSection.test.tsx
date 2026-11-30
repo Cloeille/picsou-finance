@@ -192,6 +192,42 @@ describe('AccountDividendsSection', () => {
     scrollBy.mockRestore()
   })
 
+  it('uses instant scroll instead of smooth scroll when prefers-reduced-motion is enabled', () => {
+    loaded([row({ name: 'TotalEnergies' }), row({ id: 'b', name: 'Sanofi', ticker: 'SAN.PA' })])
+    Object.defineProperty(HTMLElement.prototype, 'scrollBy', {
+      configurable: true,
+      writable: true,
+      value: () => {},
+    })
+    const scrollBy = vi.spyOn(HTMLElement.prototype, 'scrollBy').mockImplementation(() => {})
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    )
+
+    try {
+      render(<AccountDividendsSection accountId={3} />)
+      fireEvent.click(screen.getByRole('button', { name: 'accounts.dividends.next' }))
+      const carousel = screen.getByRole('region', { name: 'accounts.dividends.carousel' })
+      fireEvent.keyDown(carousel, { key: 'ArrowLeft' })
+
+      expect(scrollBy).toHaveBeenNthCalledWith(1, { left: 268, behavior: 'auto' })
+      expect(scrollBy).toHaveBeenNthCalledWith(2, { left: -268, behavior: 'auto' })
+    } finally {
+      vi.unstubAllGlobals()
+      scrollBy.mockRestore()
+    }
+  })
+
   it('says nothing is expected, and that histories refresh weekly', () => {
     loaded([])
     render(<AccountDividendsSection accountId={3} />)
