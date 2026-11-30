@@ -36,6 +36,9 @@ COPY bpce/__init__.py bpce/site.py bpce/keypad_table.py bpce/replay.py bpce/logi
 RUN echo /opt/sidecar-base/lib > "$(python -c 'import site; print(site.getsitepackages()[0])')/picsou-sidecar.pth" \
     && python -c "import picsou_sidecar"
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import os, sys, urllib.request; r = urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:' + (os.environ.get('SIDECAR_PORT') or '8001') + '/health', timeout=3); sys.exit(0 if r.status == 200 else 1)"]
+
 FROM python AS chromium
 
 ENV PICSOU_SIDECAR_BASE=sidecar-chromium
