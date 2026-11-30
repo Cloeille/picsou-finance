@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Categorization rule picker preview synchronization.** The rule word picker now fetches its
+  matching-transaction preview through a keyed TanStack Query with request cancellation, clears
+  stale preview rows on token or match-mode edits, and disables rule confirmation while edits are
+  debouncing or a preview is loading so stale transaction IDs cannot be submitted.
 - **First-launch setup wizard completion and reduced-motion intro.** The Done step now stays
   mounted after `POST /api/setup/complete` flips setup status to complete so auto-login, the
   summary, and the dashboard button can finish instead of bouncing prematurely to `/`; direct
