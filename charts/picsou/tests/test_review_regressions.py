@@ -171,6 +171,25 @@ class ReviewRegressionsTest(unittest.TestCase):
                 for key, value in workload["spec"]["selector"]["matchLabels"].items():
                     self.assertEqual(pod_labels[key], value)
 
+    def test_null_pod_labels_and_annotations_render_app_and_migration_job(self):
+        for source, resources in (
+            ("cli", self.resources("--set", "app.podLabels=null", "--set", "app.podAnnotations=null")),
+            ("values", self.configured_resources({"app": {"podLabels": None, "podAnnotations": None}})),
+        ):
+            with self.subTest(source=source):
+                for component, kind in (("app", "Deployment"), ("migrate", "Job")):
+                    workload = next(
+                        r for r in resources if r["kind"] == kind
+                        and r["metadata"]["name"] == ("picsou" if component == "app" else "picsou-migrate")
+                    )
+                    pod_meta = workload["spec"]["template"]["metadata"]
+                    self.assertEqual(pod_meta["labels"], {
+                        "app.kubernetes.io/name": "picsou",
+                        "app.kubernetes.io/instance": "picsou",
+                        "app.kubernetes.io/component": component,
+                    })
+                    self.assertNotIn("annotations", pod_meta)
+
     def test_app_probes_use_the_liveness_group_and_a_five_minute_startup_budget(self):
         resources = self.resources()
         app = next(r for r in resources if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou")
@@ -190,14 +209,90 @@ class ReviewRegressionsTest(unittest.TestCase):
         resources = self.resources()
         app = next(r for r in resources if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou")
         pod = app["spec"]["template"]["spec"]["securityContext"]
-        self.assertEqual(pod, {"runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
-                               "fsGroup": 1000, "fsGroupChangePolicy": "OnRootMismatch"})
+        self.assertEqual(pod, {
+            "runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000,
+            "fsGroup": 1000, "fsGroupChangePolicy": "OnRootMismatch",
+            "seccompProfile": {"type": "RuntimeDefault"},
+        })
+        app_container = app["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(app_container["securityContext"], {
+            "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
+        })
         job = next(r for r in self.resources("--is-upgrade") if r["kind"] == "Job")
         container = job["spec"]["template"]["spec"]["containers"][0]
         self.assertEqual(container["securityContext"], {
-            "allowPrivilegeEscalation": False, "runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000})
+            "allowPrivilegeEscalation": False, "runAsNonRoot": True, "runAsUser": 1000,
+            "runAsGroup": 1000, "capabilities": {"drop": ["ALL"]},
+        })
         # The pod-level context carries fsGroup, which is what makes app.extraVolumes writable here.
         self.assertEqual(job["spec"]["template"]["spec"]["securityContext"], pod)
+
+    def test_app_migration_and_health_test_pods_meet_restricted_pod_security(self):
+        resources = self.resources(
+            "--is-upgrade",
+            "--set", "postgresql.enabled=false",
+            "--set", "externalDatabase.host=pg-rw",
+            "--set", "secrets.existingSecret=picsou",
+            "--set", "nativeSidecars=true",
+        )
+        pod_specs = {
+            "app": next(
+                r["spec"]["template"]["spec"] for r in resources
+                if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou"
+            ),
+            "migrate": next(
+                r["spec"]["template"]["spec"] for r in resources
+                if r["kind"] == "Job" and r["metadata"]["name"] == "picsou-migrate"
+            ),
+            "test-health": next(
+                r["spec"] for r in resources
+                if r["kind"] == "Pod" and r["metadata"]["name"] == "picsou-test-health"
+            ),
+        }
+        for name, spec in pod_specs.items():
+            with self.subTest(workload=name):
+                pod_sec = spec.get("securityContext", {})
+                container_sec = spec["containers"][0].get("securityContext", {})
+                self.assertEqual(pod_sec.get("seccompProfile"), {"type": "RuntimeDefault"})
+                self.assertIs(container_sec.get("allowPrivilegeEscalation"), False)
+                self.assertEqual(container_sec.get("capabilities"), {"drop": ["ALL"]})
+                self.assertTrue(
+                    pod_sec.get("runAsNonRoot") is True or container_sec.get("runAsNonRoot") is True,
+                    f"{name} must enforce runAsNonRoot",
+                )
+
+    def test_camoufox_sidecars_enable_share_process_namespace(self):
+        resources = self.resources()
+        for sidecar in ("revolut-auth", "amex-auth", "bnp-auth"):
+            with self.subTest(sidecar=sidecar):
+                deployment = next(
+                    r for r in resources
+                    if r["kind"] == "Deployment" and r["metadata"]["name"] == f"picsou-{sidecar}"
+                )
+                self.assertIs(deployment["spec"]["template"]["spec"].get("shareProcessNamespace"), True)
+        overridden = self.resources("--set", "sidecars.revolut-auth.shareProcessNamespace=false")
+        revolut = next(
+            r for r in overridden
+            if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou-revolut-auth"
+        )
+        self.assertNotIn("shareProcessNamespace", revolut["spec"]["template"]["spec"])
+
+    def test_lbp_auth_exposes_extra_cdn_hosts_env_and_accepts_override(self):
+        for resources, expected in (
+            (self.resources(), ""),
+            (self.configured_resources({"sidecars": {"lbp-auth": {
+                "env": {"LBP_EXTRA_CDN_HOSTS": "cdn-a.example,cdn-b.example"},
+            }}}), "cdn-a.example,cdn-b.example"),
+        ):
+            with self.subTest(expected=expected):
+                lbp = next(
+                    r for r in resources
+                    if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou-lbp-auth"
+                )
+                env = {e["name"]: e for e in lbp["spec"]["template"]["spec"]["containers"][0]["env"]}
+                self.assertEqual(env["LBP_EXTRA_CDN_HOSTS"], {
+                    "name": "LBP_EXTRA_CDN_HOSTS", "value": expected,
+                })
 
     def test_migration_job_pod_follows_the_app_pod_security_context(self):
         resources = self.configured_resources({"app": {
