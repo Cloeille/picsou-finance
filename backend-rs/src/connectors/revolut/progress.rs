@@ -6,11 +6,15 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use rust_decimal::Decimal;
 use serde::Serialize;
+use zeroize::Zeroize;
 
 use super::adapter::RevolutAccountData;
+
+/// How long discovered Revolut credentials stay in memory waiting for `/api/revolut/sync/confirm`.
+pub const PENDING_CREDENTIALS_TTL: TimeDelta = TimeDelta::minutes(15);
 
 /// DiscoveredRevolutAccount: one harvested wallet, pocket or vault offered for selection.
 #[serde_with::skip_serializing_none]
@@ -56,6 +60,18 @@ impl fmt::Debug for Credentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Credentials(..)")
     }
+}
+
+impl Drop for Credentials {
+    fn drop(&mut self) {
+        self.phone.zeroize();
+        self.passcode.zeroize();
+    }
+}
+
+struct PendingCredentials {
+    credentials: Credentials,
+    expires_at: DateTime<Utc>,
 }
 
 struct Job {
@@ -120,7 +136,7 @@ pub struct PhaseUpdate {
 #[derive(Default)]
 struct Inner {
     jobs: HashMap<i64, Job>,
-    credentials: HashMap<i64, Credentials>,
+    credentials: HashMap<i64, PendingCredentials>,
 }
 
 #[derive(Default)]
@@ -139,6 +155,7 @@ impl RevolutProgress {
         if inner.jobs.get(&member_id).is_some_and(|job| job.running) {
             return false;
         }
+        inner.credentials.remove(&member_id);
         inner.jobs.insert(member_id, Job::new(now));
         true
     }
@@ -177,16 +194,23 @@ impl RevolutProgress {
     }
 
     /// A finished discovery: the preview the DTO shows, the raw accounts the confirm persists,
-    /// and the credentials it may remember.
+    /// and the credentials it may remember until `now + PENDING_CREDENTIALS_TTL`.
     pub fn discovered(
         &self,
         member_id: i64,
         preview: Vec<DiscoveredRevolutAccount>,
         raw: Vec<RevolutAccountData>,
         credentials: Credentials,
+        now: DateTime<Utc>,
     ) {
         let mut inner = self.inner();
-        inner.credentials.insert(member_id, credentials);
+        inner.credentials.insert(
+            member_id,
+            PendingCredentials {
+                credentials,
+                expires_at: now + PENDING_CREDENTIALS_TTL,
+            },
+        );
         if let Some(job) = inner.jobs.get_mut(&member_id) {
             job.accounts_found = i32::try_from(raw.len()).ok();
             job.preview = Some(preview);
@@ -196,20 +220,38 @@ impl RevolutProgress {
         }
     }
 
-    /// Takes the pending discovery (empty when none) and the credentials captured with it.
-    pub fn take_pending(&self, member_id: i64) -> (Vec<RevolutAccountData>, Option<Credentials>) {
+    /// Takes the pending discovery (empty when none) and any unexpired credentials captured with it.
+    pub fn take_pending(
+        &self,
+        member_id: i64,
+        now: DateTime<Utc>,
+    ) -> (Vec<RevolutAccountData>, Option<Credentials>) {
         let mut inner = self.inner();
         let raw = inner
             .jobs
             .get_mut(&member_id)
             .and_then(|job| job.pending_discovery.take())
             .unwrap_or_default();
+        let entry = inner.credentials.remove(&member_id);
         let credentials = if raw.is_empty() {
             None
         } else {
-            inner.credentials.remove(&member_id)
+            entry.filter(|p| p.expires_at > now).map(|p| p.credentials)
         };
         (raw, credentials)
+    }
+
+    /// Drops plaintext discovery credentials whose confirmation window has expired.
+    pub fn evict_expired(&self, now: DateTime<Utc>) -> usize {
+        let mut inner = self.inner();
+        let before = inner.credentials.len();
+        inner.credentials.retain(|_, p| p.expires_at > now);
+        before - inner.credentials.len()
+    }
+
+    /// Drops any unconfirmed credentials held for a member (e.g. on disconnect).
+    pub fn clear_credentials(&self, member_id: i64) {
+        self.inner().credentials.remove(&member_id);
     }
 
     /// `code` is the stable code the UI translates, None when the failure has none.
@@ -220,5 +262,42 @@ impl RevolutProgress {
             job.done = true;
             job.running = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+
+    use super::*;
+
+    fn sample_credentials() -> Credentials {
+        Credentials {
+            phone: "+33600000000".to_owned(),
+            passcode: "123456".to_owned(),
+        }
+    }
+
+    #[test]
+    fn evict_expired_drops_stale_discovery_credentials_and_keeps_fresh_ones() {
+        let progress = RevolutProgress::default();
+        let t0 = Utc.with_ymd_and_hms(2026, 6, 1, 10, 0, 0).unwrap();
+        assert!(progress.start_if_idle(1, t0));
+        progress.discovered(1, Vec::new(), Vec::new(), sample_credentials(), t0);
+
+        let t1 = t0 + TimeDelta::minutes(10);
+        assert!(progress.start_if_idle(2, t1));
+        progress.discovered(2, Vec::new(), Vec::new(), sample_credentials(), t1);
+
+        // At exact expiry of member 1 (t0 + 15m), member 1 is evicted while member 2 survives.
+        let at_expiry = t0 + PENDING_CREDENTIALS_TTL;
+        assert_eq!(progress.evict_expired(at_expiry), 1);
+        assert_eq!(progress.evict_expired(at_expiry), 0);
+
+        // After member 2's expiry, it is evicted too.
+        assert_eq!(
+            progress.evict_expired(t1 + PENDING_CREDENTIALS_TTL + TimeDelta::seconds(1)),
+            1
+        );
     }
 }

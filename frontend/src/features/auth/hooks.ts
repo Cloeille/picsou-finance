@@ -8,20 +8,10 @@ import { resetClientState } from '@/lib/reset-client-state'
 import { SESSION_PROBE_GC_TIME } from '@/lib/constants'
 import { getErrorCode } from '@/lib/errors'
 import { markSsoRevalidate } from '@/lib/sso-revalidate'
+import { isHttpUrl } from '@/lib/utils'
 
 export const authKeys = {
   sessionProbe: ['session-probe'] as const,
-}
-
-// The server reads the end-session URL from the IdP's discovery document; following only an
-// absolute http(s) URL keeps any other scheme from running in the page.
-function isHttpUrl(value: string): boolean {
-  try {
-    const { protocol } = new URL(value)
-    return protocol === 'https:' || protocol === 'http:'
-  } catch {
-    return false
-  }
 }
 
 // The interactive login path lives in features/mfa/hooks.ts

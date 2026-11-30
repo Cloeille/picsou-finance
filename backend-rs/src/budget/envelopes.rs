@@ -126,7 +126,15 @@ async fn response(
     let rollup = !children.is_empty();
     let mut ids = vec![category.id];
     ids.extend(children.iter().map(|c| c.id));
-    let signed = repo::sum_by_categories_between(&state.db, &ids, cycle.start, cycle.end).await?;
+    let signed = repo::sum_by_categories_between(
+        &state.db,
+        &*state.ledger.prices,
+        state.clock.today(),
+        &ids,
+        cycle.start,
+        cycle.end,
+    )
+    .await?;
     Ok(build_response(id, category, limit, rollup, signed, cycle))
 }
 
@@ -164,8 +172,15 @@ pub async fn find_all(
     for children in children_by_parent.values() {
         all_ids.extend(children.iter().copied());
     }
-    let sums =
-        repo::sums_by_categories_between(&state.db, &all_ids, cycle.start, cycle.end).await?;
+    let sums = repo::sums_by_categories_between(
+        &state.db,
+        &*state.ledger.prices,
+        state.clock.today(),
+        &all_ids,
+        cycle.start,
+        cycle.end,
+    )
+    .await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let category = categories

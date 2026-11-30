@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -49,15 +49,39 @@ export function EnableBankingSection({ settings }: { settings: AdminEnableBankin
   const update = useUpdateEnableBanking()
   const desktopMode = isDesktopEnableBankingMode(useAppStore((s) => s.desktopMode))
 
-  const { register, handleSubmit, reset, formState } = useForm<FormValues>({
+  const { register, handleSubmit, getValues, reset, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: settings,
+    defaultValues: {
+      applicationId: settings.applicationId,
+      redirectUri: settings.redirectUri,
+    },
   })
 
-  useEffect(() => { reset(settings) }, [settings, reset])
+  // Sync server refreshes into a pristine form without wiping unsaved edits on
+  // background refetches (60s staleness, keypair updates, or sibling saves).
+  const syncIfClean = useEffectEvent((next: FormValues) => {
+    if (formState.isDirty) return
+    const current = getValues()
+    if (current.applicationId === next.applicationId && current.redirectUri === next.redirectUri) {
+      return
+    }
+    reset(next)
+  })
+
+  useEffect(() => {
+    syncIfClean({
+      applicationId: settings.applicationId,
+      redirectUri: settings.redirectUri,
+    })
+  }, [settings.applicationId, settings.redirectUri])
 
   const onSubmit = handleSubmit(async (values) => {
-    await update.mutateAsync(values)
+    try {
+      await update.mutateAsync(values)
+    } catch {
+      return
+    }
+    reset(values)
   })
 
   const FIELDS: { name: keyof FormValues; labelKey: string; placeholder?: string; hintKey?: string }[] = [
