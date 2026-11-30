@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { CalendarBlank, PencilSimple, Trash, CircleNotch } from '@phosphor-icons/react'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
-import { formatPercent } from '@/lib/utils'
+import { formatPercent, toDate } from '@/lib/utils'
 
 interface GoalDetailModalProps {
   goalId: number | null
@@ -48,11 +48,11 @@ export function GoalDetailModal({
   // even when the goal is behind its required monthly pace.
   const baseline = useMemo(() => {
     if (!goal || !history?.length) return 0
-    const createdMs = new Date(goal.createdAt).getTime()
+    const createdMs = toDate(goal.createdAt).getTime()
     if (!Number.isFinite(createdMs)) return 0
     // First snapshot at or after createdAt is the closest proxy for "balance
     // at creation". History is sorted ascending by the backend.
-    const firstKept = history.find(p => new Date(p.date).getTime() >= createdMs)
+    const firstKept = history.find(p => toDate(p.date).getTime() >= createdMs)
     return firstKept?.total ?? history[0]?.total ?? 0
   }, [goal, history])
 
