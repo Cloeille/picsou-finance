@@ -13,6 +13,7 @@ import { MembersSection } from './sections/MembersSection'
 import { AiActivitySection } from './sections/AiActivitySection'
 import { TelemetrySection } from './sections/TelemetrySection'
 import { EnableBankingDebugSection } from './sections/EnableBankingDebugSection'
+import { SyncScheduleSection } from './sections/SyncScheduleSection'
 
 type AdminTab = 'members' | 'integrations' | 'ai' | 'system'
 
@@ -90,6 +91,7 @@ export function AdminPage() {
           {activeTab === 'integrations' && (
             <div className="space-y-6">
               <EnableBankingSection settings={data.enableBanking} />
+              <SyncScheduleSection settings={data.syncSchedule} />
             </div>
           )}
 

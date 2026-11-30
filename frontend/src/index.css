@@ -1,14 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/dm-sans";
+@import "@fontsource-variable/libre-franklin";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-sans);
+    --font-heading: 'Libre Franklin Variable', sans-serif;
     --font-mono: var(--font-sans);
-    --font-sans: 'Plus Jakarta Sans Variable', sans-serif;
+    --font-sans: 'DM Sans Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -56,8 +57,8 @@
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.488 0.243 264.376);
-    --primary-foreground: oklch(0.97 0.014 254.604);
+    --primary: oklch(0.471 0.094 166.5);
+    --primary-foreground: oklch(1 0 0);
     --secondary: oklch(0.967 0.001 286.375);
     --secondary-foreground: oklch(0.21 0.006 285.885);
     --muted: oklch(0.97 0 0);
@@ -69,7 +70,7 @@
     --destructive: oklch(0.577 0.245 27.325);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --ring: oklch(0.471 0.094 166.5);
     --chart-1: oklch(0.845 0.143 164.978);
     --chart-2: oklch(0.696 0.17 162.48);
     --chart-3: oklch(0.596 0.145 163.225);
@@ -91,14 +92,19 @@
     --slice-9: var(--color-lime-500);
     --slice-10: var(--color-orange-500);
     --radius: 0.625rem;
+    /* Shared desktop header geometry: keeps the first sidebar tab aligned with the first
+       card below PageHeader without JS or per-page offsets. */
+    --main-content-pad-y: 0.5rem;
+    --page-header-height: 4rem;
+    --page-header-gap: 1.5rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.546 0.245 262.881);
-    --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
+    --sidebar-primary: oklch(0.471 0.094 166.5);
+    --sidebar-primary-foreground: oklch(1 0 0);
     --sidebar-accent: oklch(0.93 0 0);
     --sidebar-accent-foreground: oklch(0.145 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --sidebar-ring: oklch(0.471 0.094 166.5);
 }
 
 .dark {
@@ -110,11 +116,11 @@
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
-    /* Lifted to blue-400 so primary text, tinted badges and progress fills clear WCAG AA on the
-       dark card; no single blue does that and also carries near-white text, so fills take navy.
-       The navy is deep enough to survive the translucent bg-primary/80 hover over the canvas. */
-    --primary: oklch(0.707 0.165 254.624);
-    --primary-foreground: oklch(0.19 0.06 267.935);
+    /* Lifted emerald (#49C89B) so primary text, tinted badges and progress fills clear WCAG AA
+       on the dark card (8.5:1) and muted track (7.2:1). Fills carry deep Forest ink (#062A1F),
+       which stays above AA even on the translucent bg-primary/80 hover over the canvas (4.9:1). */
+    --primary: oklch(0.75 0.13 166);
+    --primary-foreground: oklch(0.256 0.046 168.5);
     --secondary: oklch(0.274 0.006 286.033);
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
@@ -124,7 +130,7 @@
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
+    --ring: oklch(0.75 0.13 166);
     /* The light ramp shifted one emerald step lighter, so its darkest series still clears 3:1
        against the dark card. */
     --chart-1: oklch(0.845 0.143 164.978);
@@ -151,22 +157,25 @@
     --slice-10: var(--color-orange-500);
     --sidebar: oklch(0.16 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.623 0.214 259.815);
-    --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
+    --sidebar-primary: oklch(0.75 0.13 166);
+    --sidebar-primary-foreground: oklch(0.256 0.046 168.5);
     --sidebar-accent: oklch(0.32 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 8%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --sidebar-ring: oklch(0.75 0.13 166);
 }
 
 @utility cn-font-heading {
   font-family: var(--font-heading);
+  letter-spacing: -0.01em;
 }
 
 @utility cn-card-title {
+  font-family: var(--font-heading);
   font-size: var(--text-base);
   line-height: var(--text-base--line-height);
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 @layer base {
@@ -186,8 +195,7 @@
   button, input, select, textarea, code, pre {
     font-family: var(--font-sans);
   }
-  /* Browsers reset word-spacing on form controls, so the one set on html below never reached a
-     button label, a tab or a field, and their words sat half as far apart as the text around. */
+  /* Browsers reset word-spacing on form controls, so inherit from the page consistently. */
   button, input, select, textarea {
     word-spacing: inherit;
   }
@@ -198,11 +206,11 @@
   }
   html {
     @apply font-sans;
-    word-spacing: 0.14em;
   }
-  h1, h2, h3, h4, h5, h6 {
+  h1, h2, h3 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.015em;
     color: inherit;
-    word-spacing: 0.1em;
   }
 }
 

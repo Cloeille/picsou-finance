@@ -8,6 +8,7 @@ import { cn, formatDate, localeFromLanguage, capitalizeFirst } from '@/lib/utils
 import { useMoney } from '@/hooks/use-money'
 import { yAxisWidth, AXIS_PROPS } from '@/lib/chart-axis'
 import { EmptyChartState } from '@/components/shared/EmptyChartState'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { IntradayPoint } from '@/features/dashboard/api'
 
 interface TrajectoryOverlay {
@@ -39,6 +40,13 @@ interface NetWorthChartProps {
   todayMs?: number
   // Optional label for the today reference line.
   todayLabel?: string
+  // Optional label for the primary total series (tooltip + legend). Defaults to `dashboard.netWorth`.
+  totalLabel?: string
+  // Ranges offered by the selector. Defaults to every range.
+  ranges?: readonly TimeRange[]
+  // True while the caller is still fetching `data`: an empty series then shows a
+  // placeholder instead of the "no history" state.
+  loading?: boolean
 }
 
 function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
@@ -190,7 +198,7 @@ function getXAxisFormatter(range: TimeRange, locale: string, spanMs: number) {
     capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
 }
 
-export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel }: NetWorthChartProps) {
+export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel, totalLabel, ranges, loading = false }: NetWorthChartProps) {
   const money = useMoney()
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -306,9 +314,11 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     money.tick,
   ), [filteredData, showInvested, money])
 
+  const resolvedTotalLabel = totalLabel ?? t('dashboard.netWorth')
+
   const chartConfig = useMemo(() => ({
     total: {
-      label: t('dashboard.netWorth'),
+      label: resolvedTotalLabel,
       color: 'var(--chart-1)',
     },
     invested: {
@@ -326,24 +336,24 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
       label: projection?.label ?? '',
       color: 'var(--muted-foreground)',
     },
-  }) satisfies ChartConfig, [t, target?.label, projection?.label])
+  }) satisfies ChartConfig, [t, resolvedTotalLabel, target?.label, projection?.label])
 
   const labels = useMemo(() => ({
-    total: t('dashboard.netWorth'),
+    total: resolvedTotalLabel,
     invested: t('dashboard.invested'),
     target: target?.label ?? '',
     projection: projection?.label ?? '',
     performance: t('dashboard.portfolioPerformance'),
     locale,
-    currency: 'EUR',
-  }), [t, locale, target?.label, projection?.label])
+    currency: money.currency,
+  }), [money.currency, t, resolvedTotalLabel, locale, target?.label, projection?.label])
 
   const xAxisFormatter = useMemo(() => {
     const spanMs = xDomain ? xDomain[1] - xDomain[0] : 0
     return getXAxisFormatter(range, locale, spanMs)
   }, [range, locale, xDomain])
 
-  const isEmpty24H = is24H && filteredData.length === 0
+  const isEmpty = filteredData.length === 0
 
   // The dashed "Capital invested" line is only drawn when the caller opts in
   // AND the data actually carries an `invested` value -- prevents legend lies.
@@ -359,10 +369,12 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
   return (
     <div>
       <div className="flex justify-end mb-3">
-        <TimeRangeSelector value={range} onChange={onRangeChange} />
+        <TimeRangeSelector value={range} onChange={onRangeChange} ranges={ranges} />
       </div>
-      {isEmpty24H ? (
-        <EmptyChartState />
+      {isEmpty && loading ? (
+        <Skeleton className="h-[250px] w-full rounded-xl" data-testid="net-worth-chart-loading" />
+      ) : isEmpty ? (
+        <EmptyChartState title={is24H ? undefined : t('dashboard.noHistoryForRange')} />
       ) : (
       <ChartContainer config={chartConfig} className="h-[250px] w-full [&>div>div]:!w-full [&>div>div>svg]:!w-full">
         <AreaChart data={filteredData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>

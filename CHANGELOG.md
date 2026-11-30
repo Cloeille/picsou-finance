@@ -7,8 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- App icon, favicon and home-screen icons use the emerald coin.
+- **Projection: no source note under a set monthly contribution.** The line saying the monthly
+  contributions come from "Monthly investment" goals now shows only at 0 €, with its link to create
+  one.
+- **What's new: a link to each release on GitHub.** Each version in the What's new dialog links to
+  its full release notes on GitHub, the sidebar card shows up to three lines of the summary, and the
+  1.3.3 highlights list more of its changes.
+
+## [1.3.3] — 2026-11-29
+
 ### Added
 
+- **Restore a deleted account (#751).** Settings → Profile & Account lists your deleted accounts
+  with a Restore button. A restored account comes back with its balance history, transactions,
+  holdings and shares, and the next sync updates it again. A restore is refused when a live account
+  with the same provider identifier or the same IBAN and currency exists. A connection removed with
+  the account, a loan link or an SCPI fund link must be set up again.
+- **Daily sync times on the admin page (#756).** The admin picks one to four times a day for the
+  daily bank sync, in `APP_TIMEZONE`. The default stays a single 08:00 sync, and a change applies
+  without a restart. Balance snapshots still run once a day, right after the first sync. To stay
+  within the PSD2 quota, the bank sync runs at most four times per local day, the startup sync
+  included.
+- **Accounts page: balance history chart for checking and savings filters (#807).** On `/accounts`,
+  selecting the Checking or Savings filter now displays the summed balance history of the filtered
+  accounts over the selected period (`7D` to `ALL`, reusing `NetWorthChart`, `TimeRangeSelector`,
+  and the existing history snapshots) instead of hiding the chart, with full privacy-mode masking.
+- **Reference currency from the backend (#849, first step).** Totals, charts and Budget figures
+  no longer hard-code EUR: they use the reference currency `GET /api/setup/status` reports. It is
+  still EUR on every instance, so nothing changes on screen yet; choosing another one comes with
+  the valuation and FX steps.
+- **Banque Populaire: Livret d'Epargne Populaire (LEP).** A Livret d'Epargne Populaire (`3/27`)
+  at Banque Populaire is now imported with its balance and transactions, like a Livret A or PEL,
+  as a provisional kind (an unreadable synthesis entry is listed in `unsupported` rather than
+  failing the sync, and a failed transactions read still imports the balance without transactions
+  except on session expiration, where a 401 after replay ends the sync with `SESSION_EXPIRED`
+  without importing the balance). If you created a LEP by hand, delete or archive it first so net
+  worth does not count it twice. See [Banque Populaire sync](docs/features/banque-populaire.md).
+- **BoursoBank: skipped accounts in the Sync tab (#632).** A PER whose page could not be read now
+  shows by name with the date of the values it keeps, and accounts BoursoBank aggregates from other
+  banks show as a count. A sync whose only BoursoBank account is an unreadable PER now succeeds instead
+  of failing.
 - **Explainable and actionable unclassified diversification amounts.** In Analysis → Diversification,
   the overall "unclassified" badge and each dimension's (Sectors, Regions) unclassified badge are
   now buttons that open a breakdown dialog listing every contributing position (including funds
@@ -32,6 +73,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Emerald visual identity, two-family typography, coin wordmark, and aligned sidebar navigation.**
+  Replaced the previous blue palette across all interactive chrome (buttons, active tabs, focus
+  rings, sidebar primary tokens, and hardcoded blue chrome utilities) with Emerald (`#0B6B4F` with
+  white ink in light mode; `#49C89B` with `#062A1F` Forest ink in dark mode), preserving pure
+  neutral surfaces and WCAG AA/AAA contrast. Adopted two locally bundled variable fonts (SIL OFL,
+  zero external CDN requests): **Libre Franklin** for the wordmark and all headings (`h1`–`h3`,
+  `PageHeader`, card/dialog/sheet/section titles) and **DM Sans** for body copy, tabular amounts,
+  controls, tables, and charts. Replaced the text brand mark and legacy white logos with the
+  vector coin wordmark (`picsou-wordmark.svg`, redrawn in Libre Franklin) following light and dark
+  themes, and aligned the top of the first desktop sidebar tab flush with the first card below
+  `PageHeader` using shared CSS layout tokens.
 - **Single essential-expense suggestion in the allocation targets dialog.** The "My allocation
   targets" modal now shows one suggestion instead of two: the estimate derived from observed
   months (rounded to the euro) is used first for both suggestions and empty-field prefilling, with
@@ -48,6 +100,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Chromium connectors start in the Linux AppImage (#867).** The bundled Python no longer
+  inherits the `PYTHONHOME` the AppImage launcher exports, so the Chromium download and the
+  Chromium sidecars (Corum, Amundi, Caisse d'Epargne, …) start instead of failing with
+  "No module named 'encodings'".
+- **Natixis Interépargne: support multi-company e-mail logins with optional company number (#637).**
+  When an e-mail address is linked to multiple companies at Natixis Interépargne
+  (`PASSWORD_COMPANY_NUMBER`), the login form now offers an optional numeric company number field
+  that both the native Rust sidecar and the Python `natixis-auth` sidecar send as a JSON integer on
+  the follow-up `/auth/v1/authenticationModes/search` call, unblocking password + SMS/e-mail/voice
+  authentication instead of failing with `MFA_TYPE_UNSUPPORTED`.
+- **Card lines with a masked card number no longer get a single-digit merchant label (#827).**
+  Masked card numbers (such as `123456******7` on Caisse d'Epargne statements) are now stripped
+  before unwrapping payment-processor prefixes (`PAYPAL *…`, `SUMUP *…`), so the card mask's last
+  `*` is no longer taken for a processor separator. Running "Re-categorize" recomputes the merchant
+  label and brand match for existing uncategorized lines without a migration.
+- **Caisse d'Epargne / Banque Populaire: a current account without a `contractPfmId` no longer fails the whole sync (#859).**
+  A family-1 current account carrying an explicit `identification.contractPfmId: null` is now listed in
+  `unsupported` (keyed by `contract:<contractId.id>`, with its cards skipped) so every other account
+  imports normally; a missing `contractPfmId` key or a malformed non-null id still fails loudly.
+  Synthesis parse errors now also log the failing field path (with no account data) before returning
+  `UPSTREAM_FORMAT_CHANGED`.
+- **Interactive Brokers is now found when searching "ibkr", and both connector pickers search the same text (#876).** The Sync page and the "Add account" modal now share one connector catalog and search across each connector's label, description, and keywords (including `ibkr`, `boursorama`, `transferwise`, `amex`, and `lbp`). The README brokerage section also lists every shipped broker (Trade Republic, Bourse Direct, DEGIRO, and Interactive Brokers / IBKR).
+- **Fortuneo: sign-in no longer stalls behind the cookie banner.** When the consent banner appeared after
+  the login form, it covered the "Connexion" button and the sign-in timed out. The banner is now dismissed
+  again before the click, with Enter as a fallback.
+- **Hidden accounts no longer count in the essential-expense estimate.** A current account synced
+  twice, with one copy hidden, counted every debit twice.
+- **Hidden accounts no longer fill the categorization queue.** Their rows count nowhere in the
+  budget, yet they still showed in the "to categorize" list and its counts, were sent to the AI
+  categorization job, and were counted by the rule preview and "Apply rules". A bank account synced
+  by two connectors, one copy hidden, no longer adds its rows to the queue twice. Hiding or showing
+  an account now refreshes the budget pages and the queue right away (#838).
+- **Crédit Mutuel Épargne Salariale and Natixis fund codes are no longer sent to Yahoo Finance.**
+  The holdings page still asked live prices for their `CMES-` and `NATIXIS-` codes, and the weekly
+  dividend pass asked their dividends, which only got a 404 each time. Neither asks for them now.
 - **An expired BoursoBank session asks for a new login with the in-process connector.** BoursoBank
   sends an expired session to its logout page, then to another domain, and the connector answered
   "BoursoBank changed its pages" for good. It now reads that redirect as an expired session, so
@@ -80,6 +167,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     registered crypto coins held in brokerage accounts from equity diversification, prioritized
     never-fetched profiles ahead of expired `OK` rows while preserving `OK` profiles on 429/network
     errors, and scheduled an atomic, staggered one-time startup recheck of incomplete profiles.
+- **Past values priced through a wrong ticker are corrected.** At the next start, the past daily
+  values of accounts holding a line by ISIN are recomputed from the ISIN's daily prices on the
+  days its old ticker named another listing, such as the BoursoBank PEA inflated by about
+  30 000 EUR (#683, #705). Values entered by hand are never changed.
 
 ## [1.3.2] — 2026-11-26
 

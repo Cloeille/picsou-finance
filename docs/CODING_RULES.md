@@ -43,7 +43,7 @@ inflate a control's radius (e.g. `rounded-md` → `rounded-full` on `Button`). S
 
 Radius, color, and control sizing come from `--radius` and the semantic color tokens. Never hardcode
 `rounded-full`/`rounded-xl` on interactive text controls, and never use raw palette classes
-(`text-gray-*` — they render blue here). Detail: [`docs/conventions/frontend.md`](./conventions/frontend.md).
+(`text-gray-*` — they bypass the semantic theme tokens and do not adapt to dark mode). Detail: [`docs/conventions/frontend.md`](./conventions/frontend.md).
 
 ## 3. Layers stay separated
 

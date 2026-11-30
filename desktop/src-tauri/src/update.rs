@@ -667,7 +667,7 @@ fn update_failed_script(message: &str) -> String {
   var box = document.createElement("div");
   box.id = id;
   box.setAttribute("role", "alert");
-  box.style.cssText = "position:fixed;right:1rem;bottom:1rem;z-index:2147483647;max-width:24rem;padding:0.875rem 1rem;border-radius:0.5rem;display:flex;gap:0.75rem;align-items:flex-start;font:0.875rem/1.45 \"Plus Jakarta Sans Variable\",system-ui,-apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.14);border:1px solid " + (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)") + ";background:" + (dark ? "#171717" : "#ffffff") + ";color:" + (dark ? "#fafafa" : "#0a0a0a") + ";";
+  box.style.cssText = "position:fixed;right:1rem;bottom:1rem;z-index:2147483647;max-width:24rem;padding:0.875rem 1rem;border-radius:0.5rem;display:flex;gap:0.75rem;align-items:flex-start;font:0.875rem/1.45 \"DM Sans Variable\",system-ui,-apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.14);border:1px solid " + (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)") + ";background:" + (dark ? "#171717" : "#ffffff") + ";color:" + (dark ? "#fafafa" : "#0a0a0a") + ";";
   var msg = document.createElement("span");
   msg.textContent = {text};
   msg.style.flex = "1";
@@ -1248,14 +1248,19 @@ mod tests {
     }
 
     #[test]
-    fn desktop_ui_and_toast_use_plus_jakarta_sans_font() {
+    fn desktop_ui_and_toast_use_design_system_fonts() {
         let script = update_failed_script("install error");
-        assert!(script.contains(r#"\"Plus Jakarta Sans Variable\""#));
+        assert!(script.contains(r#"\"DM Sans Variable\""#));
+        assert!(!script.contains("Plus Jakarta Sans"));
         assert!(!script.contains("Geist"));
 
         let shell_html = include_str!("../../ui/index.html");
-        assert!(shell_html.contains(r#""Plus Jakarta Sans Variable""#));
+        assert!(shell_html.contains(r#""DM Sans Variable""#));
+        assert!(shell_html.contains(r#""Libre Franklin Variable""#));
+        assert!(!shell_html.contains("Plus Jakarta Sans"));
         assert!(!shell_html.contains("Geist"));
+        assert!(!shell_html.contains("fonts.googleapis.com"));
+        assert!(!shell_html.contains("fonts.gstatic.com"));
     }
 
     #[test]

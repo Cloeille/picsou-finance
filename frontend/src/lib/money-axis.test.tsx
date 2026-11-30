@@ -32,6 +32,7 @@ vi.mock('recharts', async (importOriginal) => {
 })
 
 const { BalanceHistoryChart } = await import('@/components/shared/BalanceHistoryChart')
+const { NetWorthChart } = await import('@/components/shared/NetWorthChart')
 
 describe('a chart scale', () => {
   beforeEach(() => {
@@ -47,6 +48,29 @@ describe('a chart scale', () => {
     // 350 000 renders as a compact amount ("350 k €") — the order of magnitude is exactly what a
     // curve plus its axis discloses. ICU builds disagree on the spaces (U+202F, U+00A0) and some
     // keep a ",0" despite minimumFractionDigits: 0, so neither is part of the assertion.
+    const tick = screen.getByTestId('y-ticks').textContent?.replace(/[\u202f\u00a0]/g, ' ')
+    expect(tick).toMatch(/^350(,0)? ?k ?€$/)
+
+    act(() => { useAppStore.getState().setHideAmounts(true) })
+
+    expect(screen.getByTestId('y-ticks')).toHaveTextContent(AXIS_MASK)
+    expect(screen.getByTestId('y-ticks').textContent).not.toMatch(/\d/)
+  })
+
+  it('masks the NetWorthChart scale when used in balance-only mode for cash accounts', () => {
+    render(
+      <NetWorthChart
+        data={[
+          { date: '2026-01-31', total: 350_000 },
+          { date: '2026-02-28', total: 360_000 },
+        ]}
+        range="ALL"
+        onRangeChange={() => {}}
+        showInvested={false}
+        totalLabel="accounts.balance"
+      />,
+    )
+
     const tick = screen.getByTestId('y-ticks').textContent?.replace(/[\u202f\u00a0]/g, ' ')
     expect(tick).toMatch(/^350(,0)? ?k ?€$/)
 

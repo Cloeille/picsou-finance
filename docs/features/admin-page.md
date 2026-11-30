@@ -43,7 +43,9 @@ sub-sections so the page renders from a single query — no fan-out, single
 
 Backend:
 - `backend-rs/src/admin/settings.rs` — endpoints:
-  `GET /settings`, `PUT /settings/security`, `PUT /settings/enablebanking`,
+  `GET /settings`, `PUT /settings/security`, `PUT /settings/sync-schedule` (1 to 4 distinct
+  `HH:MM` daily bank sync times in `APP_TIMEZONE`, stored in `app_setting` under
+  `scheduler.daily-sync-times` and applied without restart), `PUT /settings/enablebanking`,
   `PATCH /settings/integrations/{key}?enabled=...`, plus EB keypair management
   `POST /settings/enablebanking/keypair` (idempotent generate) and
   `/keypair/import` (422 on a bad PEM). `GET /settings` reads EB credentials from

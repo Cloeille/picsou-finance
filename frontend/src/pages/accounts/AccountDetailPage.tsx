@@ -25,6 +25,7 @@ import { ImportTransactionsModal } from '@/components/shared/ImportTransactionsM
 import { EditHoldingModal } from '@/components/shared/EditHoldingModal'
 import { MonthEndBalanceModal } from '@/components/shared/MonthEndBalanceModal'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { useAppStore } from '@/stores/app-store'
 import { AccountTypeBadge } from '@/components/shared/AccountTypeBadge'
 import { CardNatureField } from '@/components/shared/CardNatureField'
 import { PageHeader } from '@/components/shared/PageHeader'
@@ -70,6 +71,7 @@ import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
  * only apply to its type (property, SCPI, a synced CORUM Life contract, dividends).
  */
 export function AccountDetailPage() {
+  const referenceCurrency = useAppStore(state => state.referenceCurrency)
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -458,7 +460,7 @@ export function AccountDetailPage() {
                 {t('common.labelColon', { label: t(hasSyncedEuroFund(account) ? euroFundLabelKey(account) : 'accounts.cashBalance') })} <CurrencyDisplay value={account.cashBalance} />
               </p>
             )}
-            {account.currency !== 'EUR' && (
+            {account.currency !== referenceCurrency && (
               <p className="text-xs text-muted-foreground mt-0.5">
                 <CurrencyDisplay value={account.currentBalance} currency={account.currency} />
                 {account.ticker ? ` (${account.ticker})` : ''}

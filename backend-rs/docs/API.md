@@ -513,6 +513,30 @@ a decade between the two, and the five-year tax clock runs from the former.
 
 ---
 
+#### `GET /api/accounts/deleted`
+
+Lists the authenticated member's own soft-deleted accounts (most recently deleted first). Co-owned accounts deleted by another member are never returned.
+
+- **Auth:** Required
+- **Body:** none
+
+**Response `200`:** array of `DeletedAccountResponse` (`id`, `name`, `type`, `provider`, `institutionName`, `currency`, `currentBalance`, `isManual`, `deletedAt`).
+
+---
+
+#### `POST /api/accounts/{id}/restore`
+
+Restores an owned, soft-deleted account (`deleted_at = NULL`) with its balance history, transactions, and ownership rows intact.
+
+- **Auth:** Required
+- **Body:** none
+
+**Response `200`:** `AccountResponse`
+
+**Errors:** `404` (unknown id, live account, or account owned by another member), `409` (`code: "ACCOUNT_RESTORE_DUPLICATE"` when another live account of the member already has the same `external_account_id` or `(iban, currency)`).
+
+---
+
 #### `PUT /api/accounts/{id}/display`
 
 Collapse one account in the account list (Tout tab). Display-only: the
@@ -2738,4 +2762,12 @@ immediately (backend SDK initialised / closed in-process).
 
 **Errors:** 409 (enabling while no DSN is configured), 422
 
-`GET /api/admin/settings` additionally returns `telemetry: { "available": boolean, "consent": "ENABLED" | "DISABLED" | "UNSET" }`.
+`GET /api/admin/settings` additionally returns `telemetry: { "available": boolean, "consent": "ENABLED" | "DISABLED" | "UNSET" }` and `syncSchedule: { "times": ["08:00"], "timezone": "Europe/Paris" }`.
+
+#### `PUT /api/admin/settings/sync-schedule`
+
+- **Auth:** ADMIN
+
+**Request body:** `{ "times": ["08:00", "18:30"] }`: 1 to 4 distinct `HH:MM` times (`00:00` to `23:59`), local time in `APP_TIMEZONE`. **Response `204`.** The times are stored sorted in `app_setting` (`scheduler.daily-sync-times`) and the scheduler reads them at its next minute tick, without a restart. The daily bank sync runs at most 4 times per local day, the startup sync included; the daily snapshots run once a day, 5 minutes after the first time.
+
+**Errors:** 401, 403, 422 (`errors.times`)

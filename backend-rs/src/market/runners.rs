@@ -8,14 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::db::AsDbHandle;
 use crate::db::Db;
 use async_trait::async_trait;
-use chrono::Months;
+use chrono::{DateTime, Days, Months, NaiveDate, Utc};
 
 use super::openfigi::is_isin;
 use crate::AppState;
 use crate::error::AppResult;
 use crate::ledger::instrument::TickerResult;
 use crate::ledger::model::AccountType;
-use crate::ledger::{accounts, holding_compute, holdings};
+use crate::ledger::{accounts, holding_compute, holdings, prices, snapshots, valuation};
 
 /// The app_setting reads and writes the runners need (AppSettingRepository, track T1's).
 #[async_trait]
@@ -72,6 +72,20 @@ const PROFILE_RECHECK_BATCH_SIZE: usize = 10;
 const PROFILE_RECHECK_STAGGER_DAYS: i64 = 7;
 const PROFILE_RECHECK_INITIAL_AGE_DAYS: i64 = 31;
 const ISIN_CURSOR_KEY: &str = "isin_repair.cursor";
+const ISIN_HISTORY_REWRITE_PREFIX: &str = "isin_history.rewrite_done.";
+/// The migrations that shipped in 1.3.1 with pricing by ISIN (#701): the holding's ISIN (#699),
+/// PostgreSQL V156 and its SQLite twin V3.
+const ISIN_PRICING_MIGRATION_PG: &str = "156";
+const ISIN_PRICING_MIGRATION_SQLITE: &str = "3";
+/// The day this instance started pricing by ISIN (`YYYY-MM-DD`), stored at the first run of
+/// `rewrite_isin_history` and never moved: only days before it are examined, so days valued by ISIN
+/// since #701 are never moved, even on an account that is never flagged done. It is the day the
+/// migration that shipped with #701 was applied (`ISIN_PRICING_MIGRATION_*`), or the day of the
+/// first run when that is later or unknown: an instance that ran 1.3.1 or 1.3.2 keeps the days it
+/// valued by ISIN before it got #705.
+pub const ISIN_HISTORY_CUTOFF_KEY: &str = "isin_history.rewrite_cutoff";
+/// How far back `price_backfill` records daily prices.
+const BACKFILL_MONTHS: u32 = 12;
 const MAX_ISINS_PER_BOOT: usize = 25;
 const MAX_REPAIR_DURATION: chrono::Duration = chrono::Duration::seconds(60);
 
@@ -103,7 +117,9 @@ pub async fn price_backfill(state: &AppState) -> AppResult<usize> {
         return Ok(0);
     }
     let today = state.clock.today();
-    let from = today.checked_sub_months(Months::new(12)).unwrap_or(today);
+    let from = today
+        .checked_sub_months(Months::new(BACKFILL_MONTHS))
+        .unwrap_or(today);
     let prices = state.market.prices();
     let mut saved = 0;
     if !crypto.is_empty() {
@@ -420,4 +436,312 @@ async fn apply_repair(
 
     tx.commit().await?;
     Ok(usize::try_from(updated).unwrap_or(0))
+}
+
+/// One line whose past values may have gone through a wrong ticker (#705).
+#[derive(Debug, crate::db::DbFromRow)]
+struct IsinLine {
+    account_id: i64,
+    ticker: String,
+    isin: String,
+    quantity: rust_decimal::Decimal,
+}
+
+/// Rewrites the past DERIVED balance snapshots of accounts with ISIN lines that were valued
+/// through a wrong ticker (#683, #705).
+///
+/// Each line is priced on a past day by its last close on or before that day, within
+/// `MAX_FALLBACK_AGE_DAYS`, as the snapshot was built, so weekends and holidays are covered. Where
+/// the ticker price contradicts the ISIN price (the #690 factor of two), swapping the line's
+/// contribution, `quantity x (isin - ticker)`, gives a candidate balance. The day is rewritten
+/// only if its recorded balance is at least twice off its own invested amount, either way, and
+/// the candidate is back within twice of it. A day with an ordinary gain or loss is never moved,
+/// and a corrected day is no longer suspect, so a rerun changes nothing.
+///
+/// Only days before a cutoff are examined: the day this instance started pricing by ISIN, stored
+/// once in app_setting (`ISIN_HISTORY_CUTOFF_KEY`). Days written since are never moved: they are
+/// valued by ISIN (#701) when an ISIN price exists, by the ticker price otherwise.
+///
+/// Left alone: MANUAL snapshots, days on or after the cutoff, crypto accounts, never-market-priced
+/// providers (#809), days where any line lacks its ticker or ISIN close, and days with no positive
+/// invested amount. An account
+/// is flagged once done (app_setting `isin_history.rewrite_done.<id>`) only when every line has
+/// both its ticker and its ISIN close on each day of the backfill window that ends at the cutoff
+/// (12 months before it, less its first week);
+/// otherwise it is retried at the next boot. One failing account does not stop the others. Current
+/// lines and quantities are used for every past day: a snapshot keeps no per-line quantities. Each
+/// rewritten snapshot is logged; returns how many.
+pub async fn rewrite_isin_history(
+    state: &AppState,
+    settings: &dyn AppSettings,
+) -> AppResult<usize> {
+    let positive = if state.db.is_sqlite() {
+        "dec_cmp(h.quantity, '0') > 0"
+    } else {
+        "h.quantity > 0"
+    };
+    let lines: Vec<IsinLine> = crate::db::query_as(&format!(
+        "SELECT h.account_id, h.ticker, h.isin, h.quantity FROM account_holding h \
+         JOIN account a ON a.id = h.account_id \
+         WHERE h.isin IS NOT NULL AND a.deleted_at IS NULL AND a.type <> $1::account_type \
+         AND {positive} AND TRIM(h.ticker) <> '' AND UPPER(TRIM(h.ticker)) <> h.isin \
+         ORDER BY h.account_id, h.id"
+    ))
+    .bind(AccountType::Crypto)
+    .fetch_all(&state.db)
+    .await?;
+    let mut by_account: BTreeMap<i64, Vec<IsinLine>> = BTreeMap::new();
+    for line in lines {
+        by_account.entry(line.account_id).or_default().push(line);
+    }
+    // Fixed at the first run, even with no ISIN line yet: a line added later is valued by ISIN
+    // from the start.
+    let cutoff = rewrite_cutoff(state, settings).await?;
+    let ids: Vec<i64> = by_account.keys().copied().collect();
+    let mut rewritten = 0;
+    for account in accounts::find_by_ids(&state.db, &ids).await? {
+        if crate::ledger::providers::is_never_market_priced(&account) {
+            continue;
+        }
+        let flag = format!("{ISIN_HISTORY_REWRITE_PREFIX}{}", account.id);
+        let lines = &by_account[&account.id];
+        let done = async {
+            if settings.value(&flag).await?.is_some() {
+                return AppResult::Ok(0);
+            }
+            let (changed, complete) = rewrite_account(state, &account, lines, cutoff).await?;
+            if complete {
+                settings.upsert(&flag, &changed.to_string()).await?;
+            } else {
+                tracing::debug!(
+                    "Account {} lacks a ticker or ISIN close before the cutoff; retried at the next start (#705)",
+                    account.id
+                );
+            }
+            Ok(changed)
+        }
+        .await;
+        match done {
+            Ok(changed) => rewritten += changed,
+            Err(e) => tracing::error!(
+                "Rewriting the history of account {} failed: {e}",
+                account.id
+            ),
+        }
+    }
+    if rewritten > 0 {
+        tracing::info!("Rewrote {rewritten} balance snapshot(s) valued through a wrong ticker");
+    }
+    Ok(rewritten)
+}
+
+/// The stored cutoff, or else the day this instance started pricing by ISIN, stored now: the day
+/// its ISIN-pricing migration was applied, in the application zone, or today when that is later or
+/// unknown.
+async fn rewrite_cutoff(state: &AppState, settings: &dyn AppSettings) -> AppResult<NaiveDate> {
+    if let Some(stored) = settings.value(ISIN_HISTORY_CUTOFF_KEY).await? {
+        return NaiveDate::parse_from_str(&stored, "%Y-%m-%d").map_err(|e| {
+            crate::error::AppError::internal(format!(
+                "Unreadable {ISIN_HISTORY_CUTOFF_KEY} {stored:?}: {e}"
+            ))
+        });
+    }
+    let today = state.clock.today();
+    let cutoff = match isin_pricing_installed_at(&state.db).await? {
+        Some(at) => at
+            .with_timezone(&state.clock.zone())
+            .date_naive()
+            .min(today),
+        None => today,
+    };
+    // ponytail: two instances first starting on either side of midnight with no migration date
+    // store their own day; the later write wins and is at most one day off.
+    settings
+        .upsert(
+            ISIN_HISTORY_CUTOFF_KEY,
+            &cutoff.format("%Y-%m-%d").to_string(),
+        )
+        .await?;
+    Ok(cutoff)
+}
+
+/// When this instance applied the migration that shipped with pricing by ISIN, from the migration
+/// history: Flyway's `installed_on` (a local timestamp in the session zone) on PostgreSQL,
+/// `applied_at` (UTC) on SQLite.
+async fn isin_pricing_installed_at(db: &Db) -> AppResult<Option<DateTime<Utc>>> {
+    let sql = if db.is_sqlite() {
+        format!(
+            "SELECT applied_at FROM picsou_sqlite_migrations WHERE version = '{ISIN_PRICING_MIGRATION_SQLITE}'"
+        )
+    } else {
+        format!(
+            "SELECT to_char(installed_on AT TIME ZONE current_setting('TimeZone') AT TIME ZONE 'UTC', \
+             'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM flyway_schema_history \
+             WHERE version = '{ISIN_PRICING_MIGRATION_PG}' AND success"
+        )
+    };
+    let Some(raw) = crate::db::query_scalar::<String>(&sql)
+        .fetch_optional(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    DateTime::parse_from_rfc3339(&raw)
+        .map(|at| Some(at.with_timezone(&Utc)))
+        .map_err(|e| {
+            crate::error::AppError::internal(format!(
+                "Unreadable install time {raw:?} of the ISIN-pricing migration: {e}"
+            ))
+        })
+}
+
+/// Daily closes by ticker or ISIN, then by date.
+type Prices = BTreeMap<String, BTreeMap<NaiveDate, rust_decimal::Decimal>>;
+
+/// The last close of `key` on or before `day`, within `MAX_FALLBACK_AGE_DAYS`: the price the
+/// snapshot of a weekend or holiday was built with.
+fn close_on(by_key: &Prices, key: &str, day: NaiveDate) -> Option<rust_decimal::Decimal> {
+    let from = day.checked_sub_days(Days::new(prices::MAX_FALLBACK_AGE_DAYS))?;
+    by_key
+        .get(key)?
+        .range(from..=day)
+        .next_back()
+        .map(|(_, price)| *price)
+}
+
+/// How far `value` is from `invested`, as a ratio of at least one; `None` if either is not
+/// positive.
+fn spread(
+    value: rust_decimal::Decimal,
+    invested: rust_decimal::Decimal,
+) -> Option<rust_decimal::Decimal> {
+    if value <= rust_decimal::Decimal::ZERO || invested <= rust_decimal::Decimal::ZERO {
+        return None;
+    }
+    let ratio = value.checked_div(invested)?;
+    if ratio >= rust_decimal::Decimal::ONE {
+        Some(ratio)
+    } else {
+        rust_decimal::Decimal::ONE.checked_div(ratio)
+    }
+}
+
+async fn rewrite_account(
+    state: &AppState,
+    account: &crate::ledger::model::Account,
+    lines: &[IsinLine],
+    cutoff: NaiveDate,
+) -> AppResult<(usize, bool)> {
+    use crate::ledger::model::SnapshotSource;
+    use rust_decimal::Decimal;
+    let today = state.clock.today();
+    let fallback = Days::new(prices::MAX_FALLBACK_AGE_DAYS);
+    let past: Vec<_> = snapshots::find_by_account(&state.db, account.id)
+        .await?
+        .into_iter()
+        .filter(|s| s.source == SnapshotSource::Derived && s.date < cutoff && s.date < today)
+        .collect();
+    // The cutoff never moves, so an account with no day before it has nothing left to examine.
+    let Some(first) = past.first() else {
+        return Ok((0, true));
+    };
+    let keys: Vec<String> = lines
+        .iter()
+        .flat_map(|l| [l.ticker.trim().to_uppercase(), l.isin.clone()])
+        .collect();
+    let from = first.date.checked_sub_days(fallback).unwrap_or(first.date);
+    let mut by_key: Prices = BTreeMap::new();
+    for p in prices::price_history(&state.db, &keys, from, today).await? {
+        by_key
+            .entry(p.ticker)
+            .or_default()
+            .insert(p.date, p.price_eur);
+    }
+    // Every examined day the backfill reaches, less its first week that has nothing to fall back
+    // on, needs both closes of every line: one recent hourly point is not a history, and a ticker
+    // history that failed to backfill (a Yahoo 429) must leave the account to a retry.
+    // Anchored on the cutoff, not on today: a window moving with the clock would leave every
+    // examined day out of it a year later and flag the account done without checking any close.
+    let covered_from = cutoff
+        .checked_sub_months(Months::new(BACKFILL_MONTHS))
+        .and_then(|d| d.checked_add_days(fallback))
+        .unwrap_or(cutoff);
+    let complete = past.iter().filter(|s| s.date >= covered_from).all(|s| {
+        lines.iter().all(|l| {
+            close_on(&by_key, &l.ticker.trim().to_uppercase(), s.date).is_some()
+                && close_on(&by_key, &l.isin, s.date).is_some()
+        })
+    });
+
+    let mut updates = Vec::new();
+    'days: for snap in &past {
+        let mut candidate = snap.balance;
+        for line in lines {
+            // A day is corrected whole or not at all: a half-corrected day can fall back within
+            // twice its cost and so would never be finished by a retry. A missing ticker close
+            // cannot tell a ticker never quoted from a backfill that failed (a Yahoo 429), so it
+            // skips the day too, and `complete` keeps the account open to a retry.
+            let (Some(wrong), Some(right)) = (
+                close_on(&by_key, &line.ticker.trim().to_uppercase(), snap.date),
+                close_on(&by_key, &line.isin, snap.date),
+            ) else {
+                continue 'days;
+            };
+            let (Some(wrong_value), Some(right_value)) = (
+                line.quantity.checked_mul(wrong),
+                line.quantity.checked_mul(right),
+            ) else {
+                continue 'days;
+            };
+            if valuation::quote_contradicts_provider_value(line.quantity, wrong, Some(right_value))
+            {
+                let Some(next) = candidate
+                    .checked_sub(wrong_value)
+                    .and_then(|c| c.checked_add(right_value))
+                else {
+                    continue 'days;
+                };
+                candidate = next;
+            }
+        }
+        if candidate == snap.balance {
+            continue;
+        }
+        let (Some(before), Some(after)) = (
+            spread(snap.balance, snap.invested_amount),
+            spread(candidate, snap.invested_amount),
+        ) else {
+            continue;
+        };
+        // Only a day off its cost by the #690 factor is suspect, and only a candidate back within
+        // it is taken: a day with an ordinary gain or loss is never moved, and a corrected day is
+        // no longer suspect, so a rerun leaves it alone.
+        if before < Decimal::TWO || after >= Decimal::TWO {
+            continue;
+        }
+        updates.push((snap, candidate));
+    }
+    if updates.is_empty() {
+        return Ok((0, complete));
+    }
+    let mut tx = state.db.begin().await?;
+    let mut written = Vec::with_capacity(updates.len());
+    for (snap, candidate) in updates {
+        // Only while the row is still DERIVED: another instance may have marked it MANUAL since
+        // it was read.
+        if snapshots::update_derived_balance(&mut tx, snap.id, candidate).await? {
+            written.push((snap, candidate));
+        }
+    }
+    tx.commit().await?;
+    for (snap, candidate) in &written {
+        tracing::info!(
+            "Rewrote the snapshot of account {} on {}: balance {} -> {} (#705)",
+            account.id,
+            snap.date,
+            snap.balance,
+            candidate
+        );
+    }
+    Ok((written.len(), complete))
 }

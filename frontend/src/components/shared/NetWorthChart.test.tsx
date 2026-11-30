@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { Children, cloneElement, isValidElement, type ReactNode } from 'react'
 import { render, screen, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
 
 interface ChartPoint {
@@ -95,8 +95,14 @@ vi.mock('@/components/ui/chart', async (importOriginal) => {
     },
   }
 })
-vi.mock('@/components/shared/TimeRangeSelector', () => ({ TimeRangeSelector: () => null }))
-vi.mock('@/components/shared/EmptyChartState', () => ({ EmptyChartState: () => null }))
+vi.mock('@/components/shared/TimeRangeSelector', () => ({
+  TimeRangeSelector: ({ ranges }: { ranges?: readonly string[] }) => (
+    <div data-testid="range-selector" data-ranges={ranges?.join(',') ?? 'default'} />
+  ),
+}))
+vi.mock('@/components/shared/EmptyChartState', () => ({
+  EmptyChartState: ({ title }: { title?: string }) => <div data-testid="empty-chart" data-title={title ?? ''} />,
+}))
 vi.mock('@/hooks/use-money', () => ({
   useMoney: () => ({
     // Preserve -0 as '-0' (matching Intl.NumberFormat) so tests catch unnormalized negative zero.
@@ -209,5 +215,86 @@ describe('NetWorthChart Y axis width', () => {
 
     expect(axisWidth({ invested: 100_000, showInvested: false })).toBe(withoutInvestedData)
     expect(axisWidth({ invested: 100_000, showInvested: true })).toBeGreaterThan(withoutInvestedData)
+  })
+})
+
+describe('NetWorthChart balance-only mode (totalLabel + showInvested=false)', () => {
+  it('uses totalLabel in legend and tooltip, hides invested/PnL rows, and keeps balance in neutral ink', () => {
+    activeTooltipPayload = [
+      {
+        dataKey: 'total',
+        value: 4200,
+        payload: { date: '2026-03-01', total: 4200, invested: 4200, pnl: 0 },
+      },
+    ]
+
+    render(
+      <NetWorthChart
+        data={[{ date: '2026-03-01', total: 4200, invested: 4200, pnl: 0 }]}
+        range="ALL"
+        onRangeChange={() => {}}
+        showInvested={false}
+        totalLabel="accounts.balance"
+      />,
+    )
+
+    expect(screen.getByTestId('series-total')).toBeInTheDocument()
+    expect(screen.queryByTestId('series-invested')).not.toBeInTheDocument()
+
+    const tooltip = screen.getByTestId('active-tooltip')
+    expect(tooltip).toHaveTextContent('accounts.balance')
+    expect(screen.getAllByText('accounts.balance')).toHaveLength(2)
+    expect(screen.queryByText('dashboard.netWorth')).not.toBeInTheDocument()
+    expect(tooltip).not.toHaveTextContent('dashboard.invested')
+    expect(tooltip).not.toHaveTextContent('dashboard.portfolioPerformance')
+
+    const amountEl = within(tooltip).getByText('4200')
+    expect(amountEl).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(amountEl).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+})
+
+describe('NetWorthChart empty range', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-29T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps the selector and shows an empty state when the range holds no point, then draws ALL', () => {
+    const data = [
+      { date: '2024-06-01', total: 3000, invested: 3000, pnl: 0 },
+      { date: '2025-01-01', total: 3200, invested: 3200, pnl: 0 },
+    ]
+    const ranges = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL'] as const
+
+    const { rerender } = render(
+      <NetWorthChart data={data} range="1Y" ranges={ranges} onRangeChange={() => {}} showInvested={false} />,
+    )
+
+    expect(screen.getByTestId('range-selector')).toHaveAttribute('data-ranges', '7D,1M,3M,YTD,1Y,ALL')
+    expect(screen.getByTestId('empty-chart')).toHaveAttribute('data-title', 'dashboard.noHistoryForRange')
+    expect(screen.queryByTestId('area-chart')).not.toBeInTheDocument()
+
+    rerender(<NetWorthChart data={data} range="ALL" ranges={ranges} onRangeChange={() => {}} showInvested={false} />)
+
+    expect(screen.getByTestId('range-selector')).toBeInTheDocument()
+    expect(screen.queryByTestId('empty-chart')).not.toBeInTheDocument()
+    expect(screen.getByTestId('chart-total-0')).toHaveTextContent('3000')
+  })
+
+  it('shows a placeholder instead of the empty state while the caller is still fetching', () => {
+    const { rerender } = render(<NetWorthChart data={[]} range="1Y" onRangeChange={() => {}} loading />)
+
+    expect(screen.getByTestId('range-selector')).toBeInTheDocument()
+    expect(screen.getByTestId('net-worth-chart-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('empty-chart')).not.toBeInTheDocument()
+
+    rerender(<NetWorthChart data={[]} range="1Y" onRangeChange={() => {}} />)
+
+    expect(screen.queryByTestId('net-worth-chart-loading')).not.toBeInTheDocument()
+    expect(screen.getByTestId('empty-chart')).toBeInTheDocument()
   })
 })

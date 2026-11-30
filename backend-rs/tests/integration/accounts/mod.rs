@@ -10,6 +10,7 @@ mod isin_history;
 mod positions;
 mod reads;
 mod realized_pnl;
+mod restore;
 mod security;
 mod support;
 mod tracked_fund;

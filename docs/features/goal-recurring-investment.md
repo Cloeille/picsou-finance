@@ -157,10 +157,10 @@ who invests every month without having created one saw `0,00 €` with no clue w
 from. Two additions address this **without ever auto-injecting a detected amount into the
 projection**:
 
-1. **Source line**: underneath *Versements mensuels*, a discreet `text-sm` note states that the
-   figure comes from *Monthly investment* (*Investissement mensuel*) goals; at `0 €`, it offers an
-   inline link (`/goals?create=recurring`) that opens the goal creation modal pre-selected to
-   `RECURRING_INVESTMENT`.
+1. **Source line**: only at `0 €`, a discreet `text-sm` note under *Versements mensuels* says the
+   figure comes from *Monthly investment* (*Investissement mensuel*) goals and offers an inline link
+   (`/goals?create=recurring`) that opens the goal creation modal pre-selected to
+   `RECURRING_INVESTMENT`. Once a goal feeds the figure, the note is hidden.
 2. **Detected monthly inflow** (`backend-rs/src/accounts/analysis/inflow.rs`): computed server-side
    with the injected `Clock` (never `Utc::now()`) and exposed as optional, `skip_serializing_none`
    fields on `ProjectionResponse` (`detectedMonthlyInflowEur`, `detectedInflowPrefillAmountEur`,

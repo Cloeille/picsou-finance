@@ -231,16 +231,20 @@ describe('ProjectionSection', () => {
 
     fireEvent.change(input, { target: { value: '12' } })
 
-    expect(
-      screen.getByRole('button', { name: 'analysis.projection.scenarios.CUSTOM:12%' }),
-    ).toBeInTheDocument()
+    const customLegendButton = screen.getByRole('button', {
+      name: 'analysis.projection.scenarios.CUSTOM:12%',
+    })
+    expect(customLegendButton).toBeInTheDocument()
+    const customSwatch = customLegendButton.querySelector('span')
+    expect(customSwatch).toHaveClass('border-dashed')
+    expect(customSwatch).toHaveAttribute('style', expect.stringContaining('var(--foreground)'))
     expect(screen.getByText('analysis.projection.customRateResult:20,12%')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'analysis.projection.customRateClear' }))
     expect(screen.queryByRole('button', { name: /analysis\.projection\.scenarios\.CUSTOM/ })).not.toBeInTheDocument()
   })
 
-  it('explains the source of monthly inflows when recurring goals exist and hides redundant suggestions', () => {
+  it('shows no source note once recurring goals feed the monthly inflows and hides redundant suggestions', () => {
     useProjection.mockReturnValue({
       data: projection({
         monthlyInflowEur: 300,
@@ -251,9 +255,7 @@ describe('ProjectionSection', () => {
     })
     renderProjection()
 
-    const sourceNote = screen.getByText('analysis.projection.monthlySource')
-    expect(sourceNote).toBeInTheDocument()
-    expect(sourceNote).toHaveClass('text-sm')
+    expect(screen.queryByText('analysis.projection.monthlySource')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('link', { name: 'analysis.projection.createRecurringLink' }),
     ).not.toBeInTheDocument()
@@ -297,7 +299,7 @@ describe('ProjectionSection', () => {
     })
     renderProjection()
 
-    expect(screen.getByText('analysis.projection.monthlySource')).toBeInTheDocument()
+    expect(screen.queryByText('analysis.projection.monthlySource')).not.toBeInTheDocument()
     const suggestionLink = screen.getByRole('link', { name: 'analysis.projection.detectedAction' })
     expect(suggestionLink).toHaveAttribute('href', '/goals?create=recurring&amount=300&accountId=5')
     expect(screen.getByText(/analysis\.projection\.detectedSuffix/)).toBeInTheDocument()

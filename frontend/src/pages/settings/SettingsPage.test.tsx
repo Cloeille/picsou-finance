@@ -48,6 +48,7 @@ vi.mock('./security/SecuritySection', () => ({ SecuritySection: () => null }))
 vi.mock('./sections/AccessKeysSection', () => ({ AccessKeysSection: () => null }))
 vi.mock('./sections/ProfileSection', () => ({ ProfileSection: () => null }))
 vi.mock('./sections/ConnectedAppsSection', () => ({ ConnectedAppsSection: () => null }))
+vi.mock('./sections/DeletedAccountsSection', () => ({ DeletedAccountsSection: () => null }))
 
 const { SettingsPage } = await import('./SettingsPage')
 

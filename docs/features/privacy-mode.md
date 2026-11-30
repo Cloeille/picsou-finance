@@ -36,6 +36,7 @@ placement and the entire total responds immediately to the privacy toggle.
 
 - `frontend/src/lib/money.ts` — the masks, `makeMoneyFormatter`, and the private currency format
 - `frontend/src/hooks/use-money.ts` — `useMoney()`, the only public way to format an amount
+  (an amount given without a currency is formatted in the store's `referenceCurrency`)
 - `frontend/src/components/shared/CurrencyDisplay.tsx` — the default path, plus the `publicQuote` opt-out
 - `frontend/src/components/shared/MoneyChartTooltip.tsx` — for charts that relied on the shadcn default
 - `frontend/src/stores/app-store.ts` — `hideAmounts`, `toggleHideAmounts`, `setHideAmounts`

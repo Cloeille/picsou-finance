@@ -13,6 +13,8 @@ import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
 import { AccountCard } from '@/components/shared/AccountCard'
 import { AccountsStackedChart } from '@/components/shared/AccountsStackedChart'
+import { NetWorthChart } from '@/components/shared/NetWorthChart'
+import { type TimeRange } from '@/components/shared/TimeRangeSelector'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
@@ -105,6 +107,10 @@ const TYPE_TO_GROUP: Record<AccountType, string> = {
   CREDIT_CARD: 'DEBTS',
 }
 
+// Cash balances only move when a sync records a snapshot, so a 24H view would be a flat line
+// drawn from the live balance: the cash chart offers every range but that one.
+const CASH_BALANCE_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
+
 
 // ─── Inline pocket card (smaller, with "alloué" tooltip) ─────────────────────
 
@@ -144,6 +150,7 @@ export function AccountsPage() {
   // The demo adapter has no handler for the export route, and an unhandled route resolves to
   // {} -- which here would download a corrupt workbook instead of failing visibly.
   const demoMode = useAppStore(state => state.demoMode)
+  const referenceCurrency = useAppStore(state => state.referenceCurrency)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const hasSavingsSuggestions = Array.isArray(savingsSuggestions) && savingsSuggestions.length > 0
 
@@ -311,6 +318,19 @@ export function AccountsPage() {
     a => HOLDING_ACCOUNT_TYPES.includes(a.type) || hasMeasurableGain(a)
   )
 
+  // Cash-only filters (CHECKING, SAVINGS) have PnL = 0 by construction, so show the summed
+  // balance history of their accounts over the selected period instead of hiding the chart.
+  const isCashFilter = filter === 'CHECKING' || filter === 'SAVINGS'
+  const showBalanceChart = !hasPnl && isCashFilter && filteredNonPockets.length > 0
+  const [balanceRange, setBalanceRange] = useState<TimeRange>('1Y')
+  const cashAccountIds = useMemo(
+    () => (showBalanceChart ? filteredNonPockets.map((a) => a.id) : []),
+    [showBalanceChart, filteredNonPockets],
+  )
+  // The full history is fetched once and NetWorthChart crops it to the selected range, so
+  // switching ranges never refetches nor unmounts the selector.
+  const { data: cashHistoryData, isLoading: isCashHistoryLoading } = useHistory(cashAccountIds, 1200)
+
   // Summary card values (pockets excluded — their balance is already in the wallet)
   const totalBalance = filteredNonPockets.reduce(
     (sum, a) => (a.type === 'LOAN' ? sum - a.currentBalanceEur : sum + a.currentBalanceEur),
@@ -363,7 +383,7 @@ export function AccountsPage() {
       name: t(meta.labelKey),
       type: 'OTHER' as AccountType,
       provider: null,
-      currency: 'EUR',
+      currency: referenceCurrency,
       currentBalance: 0,
       currentBalanceEur: 0,
       lastSyncedAt: null,
@@ -377,7 +397,7 @@ export function AccountsPage() {
       listPosition: null,
       listCollapsed: false,
     }))
-  }, [accounts, nonPocketAccounts, filter, t])
+  }, [accounts, nonPocketAccounts, filter, referenceCurrency, t])
 
   // Chart PnL data from split history (non-pocket accounts only)
   const chartPnlData = useMemo(() => {
@@ -666,6 +686,29 @@ export function AccountsPage() {
                   <Skeleton className="h-[250px] w-full rounded-xl" />
                 ) : (
                   <AccountsStackedChart accounts={chartAccounts} data={chartPnlData} />
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Balance history chart for cash-only filters (CHECKING, SAVINGS) */}
+          {showBalanceChart && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('accounts.balanceHistory')}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {isCashHistoryLoading ? (
+                  <Skeleton className="h-[250px] w-full rounded-xl" />
+                ) : (
+                  <NetWorthChart
+                    data={cashHistoryData ?? []}
+                    range={balanceRange}
+                    ranges={CASH_BALANCE_RANGES}
+                    onRangeChange={setBalanceRange}
+                    showInvested={false}
+                    totalLabel={t('accounts.balance')}
+                  />
                 )}
               </CardContent>
             </Card>

@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-11-20
+> Last updated: 2026-11-29
 
 ## Context
 
@@ -82,20 +82,28 @@ The pipeline for one transaction is `CategorizationService.autoCategorize`:
    KB is consulted directly in memory, so a member who never wrote a rule is still fully
    categorized.
 
-`recategorizeUncategorized(member)` re-runs the whole pipeline over everything still uncategorized
-— useful after a new rule, a fresh sync, or a **KB version bump** (`budget_settings.kb_version`).
-It deliberately has no empty-rules early-out: the brand KB alone categorizes a rule-less member.
+`recategorizeUncategorized(member)` (`POST /api/categorization-rules/recategorize`) re-runs the
+whole pipeline over everything still uncategorized — useful after a new rule, a fresh sync, or a
+**KB version bump** (`budget_settings.kb_version`). It deliberately has no empty-rules early-out:
+the brand KB alone categorizes a rule-less member. Because `enrich` runs on every uncategorized
+row and dirty rows are persisted even when no category is assigned, running recategorization also
+recomputes stale `merchant_label` and `merchant_brand_id` values after a normalizer fix (such as
+masked card numbers in #827) without needing a database migration; already-categorized rows are
+left untouched.
 
 ### Merchant normalization & the knowledge base
 
 - **`MerchantNormalizer`** (`backend-rs/src/ledger/merchants.rs`) — a **pure, static,
   Spring-free** class, the single piece of intelligence behind clean names *and* brand matching.
-  `normalize(counterparty, description)` strips the payment-processor wrapper (`PAYPAL *…`,
-  `SUMUP *…` — keep what follows the last `*`), leading transaction-type noise (`CB`, `ACHAT`,
-  `PRLV SEPA`, `VIREMENT`…), card/reference digit runs, date fragments and stray punctuation, then
-  drops known glued processor prefixes (such as Lemonway's `LMW` in `LMWSNCF CONNECT`) when they
-  start the first word and are immediately followed by at least three letters, and finally
-  title-cases the result. `matchKey(label)` produces a lower-cased, **accent-stripped**,
+  `normalize(counterparty, description)` removes masked card numbers (e.g. `123456******7`)
+  before stripping the payment-processor wrapper (`PAYPAL *…`, `SUMUP *…` — keep what follows the
+  last `*`) so a masked PAN's final `*` is not mistaken for a processor separator, then removes
+  leading transaction-type noise (`CB`, `ACHAT`, `PRLV SEPA`, `VIREMENT`…), card/reference digit
+  runs, date fragments and stray punctuation, drops known glued processor prefixes (such as
+  Lemonway's `LMW` in `LMWSNCF CONNECT`) when they start the first word and are immediately
+  followed by at least three letters, and finally title-cases the result. Only two or more digits
+  followed by two or more `*` count as a masked card number, so `****1234` and `Top-up by *6960`
+  keep their shape. `matchKey(label)` produces a lower-cased, **accent-stripped**,
   whitespace-collapsed key so matching never depends on casing or accents
   (`MCDONALD'S → mcdonalds`). 100% unit-tested in isolation.
 - **`MerchantKnowledgeBase`** (`backend-rs/src/ledger/merchants.rs`, `@Component`) — loads

@@ -338,3 +338,56 @@ async fn a_fund_line_without_an_isin_stores_none() {
         .unwrap();
     assert_eq!(isin, None);
 }
+
+#[tokio::test]
+async fn company_number_is_forwarded_as_integer_when_provided_and_omitted_otherwise() {
+    let sidecar = MockServer::start().await;
+    let single_req = json!({ "email": "a@b.c", "password": "secret" });
+    let single_ok = json!({ "processId": "p-single", "mfaRequired": true, "mfaType": "SMS" });
+    let multi_req = json!({ "email": "a@b.c", "password": "secret", "companyNumber": 420_001 });
+    let multi_ok = json!({ "processId": "p-multi", "mfaRequired": true, "mfaType": "SMS" });
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(body_json(single_req.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(single_ok))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(body_json(multi_req.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(multi_ok))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    let single = client
+        .post("/api/natixis/auth/initiate")
+        .json(&single_req)
+        .send()
+        .await;
+    assert_eq!(single.status, 200);
+    assert_eq!(single.json()["processId"], "p-single");
+
+    let multi = client
+        .post("/api/natixis/auth/initiate")
+        .json(&multi_req)
+        .send()
+        .await;
+    assert_eq!(multi.status, 200);
+    assert_eq!(multi.json()["processId"], "p-multi");
+
+    let zero_req = json!({ "email": "a@b.c", "password": "secret", "companyNumber": 0 });
+    let zero = client
+        .post("/api/natixis/auth/initiate")
+        .json(&zero_req)
+        .send()
+        .await;
+    assert_eq!(zero.status, 422);
+    assert_eq!(
+        zero.json()["errors"]["companyNumber"],
+        "must be between 1 and 999999999999999"
+    );
+}

@@ -118,7 +118,7 @@ GoalService.setMonthOverride(goalId, yearMonth, amount)
 | `null` for no history | Distinguishes "no data yet" from "zero contribution"; `isOnTrack` treats null as "benefit of the doubt" | Return zero (would mark new goals as "not on track") |
 | `liveBalanceEur()` for currentTotal | Holding accounts show real portfolio value with PnL, not stale sync-time balance | `AccountResponse.currentBalanceEur` (does not reflect live prices) |
 | `<Badge variant="secondary">` for account chips | Uses theme semantic tokens (luma preset); consistent with rest of the UI | Per-account pastel `<span>` with `style={{ background: a.color }}` |
-| No on-track / behind tag on goal cards or the goal detail (removed 2026-11-21) | The goal detail dialog already shows the required monthly pace next to the average contribution; the tag duplicated that comparison and read as alarming or reassuring on short histories | A coloured pill (`default` / `destructive` / `secondary`), which also put Coffre Blue on a static element |
+| No on-track / behind tag on goal cards or the goal detail (removed 2026-11-21) | The goal detail dialog already shows the required monthly pace next to the average contribution; the tag duplicated that comparison and read as alarming or reassuring on short histories | A coloured pill (`default` / `destructive` / `secondary`), which also put the primary accent on a static element |
 
 ## Gotchas / Pitfalls
 

@@ -15,8 +15,8 @@ export const AXIS_MASK = '***'
 
 /**
  * The YAxis gutter for {@link MoneyFormatter.tick}. German does not compact thousands, so its
- * "-250.000 €" is the widest label: 66px in Geist at 12px. Recharts anchors the label at
- * `width − tickMargin (8) − tickSize (6)`, the tick size being reserved even with
+ * "-250.000 €" is the widest label (~66px at 12px in the bundled sans font). Recharts anchors
+ * the label at `width − tickMargin (8) − tickSize (6)`, the tick size being reserved even with
  * `tickLine={false}`, so 80px leaves no slack and 76px cut the minus sign off. 84 keeps 4px.
  * Fixed rather than Recharts' `width="auto"`, which dropped the net-worth axis entirely in 3.8.
  */
@@ -68,11 +68,14 @@ export function signedAmountClass(
 export interface MoneyFormatter {
   /** True when amounts are hidden — for the few places that need to branch on more than a string. */
   readonly hidden: boolean
+  /** The instance's reference currency: what every converted total is in, and every default below. */
+  readonly currency: string
   /**
    * A monetary amount: masked, or formatted for the current locale.
    *
    * @param maximumFractionDigits fixed precision, e.g. 0 for whole units where cents would not fit;
    *                              omitted, the currency's own precision
+   * @param currency                omitted, the reference currency
    */
   amount(value: number, currency?: string, opts?: { maximumFractionDigits?: number }): string
   /**
@@ -95,7 +98,7 @@ export interface MoneyFormatter {
    */
   quote(value: number, currency?: string): string
   /**
-   * An amount axis tick, in EUR: a compact amount, or {@link AXIS_MASK} when amounts are hidden.
+   * An amount axis tick, in the reference currency: a compact amount, or {@link AXIS_MASK} when amounts are hidden.
    * Takes the value alone so it can be handed to Recharts as `tickFormatter` directly, which
    * passes the tick index as a second argument.
    */
@@ -179,9 +182,13 @@ function maskAmount(value: number, currency: string, locale: string): string {
   return masked
 }
 
-export function makeMoneyFormatter({ hidden, locale }: { hidden: boolean; locale: string }): MoneyFormatter {
+export function makeMoneyFormatter({ hidden, locale, currency: reference = 'EUR' }: {
+  hidden: boolean
+  locale: string
+  currency?: string
+}): MoneyFormatter {
   const compact = (value: number, opts: { currency?: string; maximumFractionDigits?: number } = {}) => {
-    const currency = opts.currency ?? 'EUR'
+    const currency = opts.currency ?? reference
     if (hidden) return maskAmount(value, currency, locale)
     const abs = Math.abs(value)
     const digits = opts.maximumFractionDigits
@@ -199,13 +206,14 @@ export function makeMoneyFormatter({ hidden, locale }: { hidden: boolean; locale
 
   return {
     hidden,
-    amount(value: number, currency = 'EUR', opts: { maximumFractionDigits?: number } = {}) {
+    currency: reference,
+    amount(value: number, currency = reference, opts: { maximumFractionDigits?: number } = {}) {
       return hidden
         ? maskAmount(value, currency, locale)
         : formatCurrencyIntl(value, currency, locale, opts.maximumFractionDigits)
     },
     compact,
-    quote(value: number, currency = 'EUR') {
+    quote(value: number, currency = reference) {
       return formatCurrencyIntl(value, currency, locale)
     },
     quantity(value: number | string) {

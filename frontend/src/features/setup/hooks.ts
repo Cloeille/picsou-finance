@@ -23,8 +23,9 @@ export function useSetupStatus(enabled = true) {
     queryKey: SETUP_STATUS_KEY,
     queryFn: async () => {
       const status = await setupApi.getStatus()
-      useAppStore
-        .getState()
+      const app = useAppStore.getState()
+      if (status.referenceCurrency) app.setReferenceCurrency(status.referenceCurrency)
+      app
         .setDesktopStatus(
           Boolean(status.desktopMode),
           Boolean(status.desktopLockEnabled),

@@ -49,6 +49,7 @@ import { DesktopLockCard } from './security/DesktopLockCard'
 import { AccessKeysSection } from './sections/AccessKeysSection'
 import { ProfileSection } from './sections/ProfileSection'
 import { ConnectedAppsSection } from './sections/ConnectedAppsSection'
+import { DeletedAccountsSection } from './sections/DeletedAccountsSection'
 
 // ---------------------------------------------------------------------------
 // Toggle group button (theme / language)
@@ -371,7 +372,7 @@ export function SettingsPage() {
                 {t('settings.amounts')}
               </CardTitle>
               <span className="rounded-md bg-muted/60 px-2.5 py-1 text-xs font-medium tabular-nums text-muted-foreground">
-                {money.amount(1234.56, 'EUR')}
+                {money.amount(1234.56)}
               </span>
             </CardHeader>
             <CardContent>
@@ -516,6 +517,13 @@ export function SettingsPage() {
             description={t('settings.profile.description')}
           >
             <ProfileSection />
+          </SectionCard>
+
+          <SectionCard
+            title={t('settings.deletedAccounts.title')}
+            description={t('settings.deletedAccounts.description')}
+          >
+            <DeletedAccountsSection />
           </SectionCard>
         </div>
       )}

@@ -35,7 +35,7 @@ export function CurrencyDisplay({
   publicQuote = false,
 }: CurrencyDisplayProps) {
   const money = useMoney()
-  const cur = currency || 'EUR'
+  const cur = currency || money.currency
 
   const formatted = publicQuote
     ? money.quote(Math.abs(value), cur)
@@ -46,7 +46,7 @@ export function CurrencyDisplay({
     : ''
 
   return (
-    <span className={cn(className, signColor)}>
+    <span className={cn('font-sans tabular-nums', className, signColor)}>
       {sign}{formatted}
     </span>
   )

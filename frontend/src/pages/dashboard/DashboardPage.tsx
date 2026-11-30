@@ -101,7 +101,7 @@ export function DashboardPage() {
     if (range === 'YTD') return new Date().getMonth() + 1
     return 12
   }, [range])
-  const { data: history } = useHistory(chartAccountIds, historyMonths)
+  const { data: history, isFetching: isHistoryFetching } = useHistory(chartAccountIds, historyMonths)
   const { data: intraday } = useNetWorthIntraday(chartAccountIds, range === '24H')
 
   // Compute fromDate for PnL range
@@ -332,7 +332,7 @@ export function DashboardPage() {
             <CardTitle>{t(`dashboard.evolution.${wealthMode}`)}</CardTitle>
           </CardHeader>
           <CardContent className="min-h-0 flex-1">
-            <NetWorthChart data={history ?? []} intraday={intraday ?? []} range={range} onRangeChange={setRange} />
+            <NetWorthChart data={history ?? []} intraday={intraday ?? []} range={range} onRangeChange={setRange} loading={history === undefined && isHistoryFetching} />
           </CardContent>
         </Card>
 

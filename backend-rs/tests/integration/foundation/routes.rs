@@ -44,6 +44,9 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/revolut/webview/cancel/{}"),
     // Additive Rust endpoints (not in Java).
     ("POST", "/api/admin/settings/ai/models"),
+    ("GET", "/api/accounts/deleted"),
+    ("POST", "/api/accounts/{}/restore"),
+    ("PUT", "/api/admin/settings/sync-schedule"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

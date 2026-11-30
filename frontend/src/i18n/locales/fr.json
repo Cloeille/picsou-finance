@@ -117,6 +117,7 @@
     "invested": "Capital investi",
     "portfolioPerformance": "performance portefeuille",
     "marketsClosed": "Marchés fermés : aucune donnée intraday disponible",
+    "noHistoryForRange": "Aucun historique sur cette période",
     "distribution": "Répartition",
     "accountsLabel": "comptes",
     "ranges": {
@@ -307,6 +308,7 @@
     "importError": "Erreur lors de l'import : {{message}}",
     "addSnapshot": "Enregistrer",
     "monthlyHistory": "Solde en fin de mois",
+    "balanceHistory": "Évolution du solde",
     "pnl": "Gain",
     "filters": {
       "ALL": "Tout",
@@ -1312,7 +1314,7 @@
       "property": "Estimez et suivez vos biens immobiliers (maison, appartement ou terrain).",
       "fortuneo": "Synchronisez vos comptes courants, PEA et comptes-titres Fortuneo.",
       "caisseEpargne": "Compte courant, Livret A, LDDS, PEL, LEP, PER, assurance vie, prêts et cartes à la Caisse d'Epargne",
-      "banquePopulaire": "Compte courant, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, compte à terme, parts sociales, PER et prêts personnels et immobiliers à la Banque Populaire",
+      "banquePopulaire": "Compte courant, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, compte à terme, parts sociales, PER et prêts personnels et immobiliers à la Banque Populaire",
       "lbp": "Compte courant, Livret A et LEP à La Banque Postale",
       "bnp": "Synchronisez vos comptes courants, votre épargne et vos placements BNP Paribas ou Hello bank!."
     },
@@ -1766,6 +1768,15 @@
       "queued": "Synchronisation en attente…",
       "syncing": "Synchronisation en cours…",
       "syncSuccess": "Comptes BoursoBank synchronisés.",
+      "skipped": {
+        "count_one": "{{count}} compte ignoré, détail ci-dessous.",
+        "count_other": "{{count}} comptes ignorés, détail ci-dessous.",
+        "title": "Ignorés lors de la dernière synchronisation",
+        "per": "{{name}} n'a pas pu être lu lors de la dernière synchronisation ; il affiche les valeurs du {{date}}.",
+        "perNew": "Un PER n'a pas pu être lu ; il n'est pas encore dans Picsou.",
+        "thirdParty_one": "{{count}} compte agrégé par BoursoBank depuis une autre banque n'est pas importé ; connectez cette banque directement.",
+        "thirdParty_other": "{{count}} comptes agrégés par BoursoBank depuis d'autres banques ne sont pas importés ; connectez ces banques directement."
+      },
       "clearSession": "Déconnecter",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
@@ -1864,7 +1875,7 @@
       "disconnectConfirmAction": "Supprimer la session conservée",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise à la demande vos comptes courants, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, comptes à terme, parts sociales, PER et prêts personnels et immobiliers Banque Populaire. Seuls la session et votre identifiant sont conservés, chiffrés ; jamais votre mot de passe. Les contrats que Picsou ne sait pas importer sont listés mais jamais créés.",
+      "scope": "Synchronise à la demande vos comptes courants, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, comptes à terme, parts sociales, PER et prêts personnels et immobiliers Banque Populaire. Seuls la session et votre identifiant sont conservés, chiffrés ; jamais votre mot de passe. Les contrats que Picsou ne sait pas importer sont listés mais jamais créés.",
       "notice": {
         "neverStored": "Picsou ne voit et ne conserve jamais votre mot de passe. Vous le saisissez vous-même sur le clavier de la banque ; seules les positions des touches sont envoyées, une seule fois.",
         "noRetry": "Picsou ne réessaie jamais une connexion. En cas d'échec, rien n'est renvoyé tant que vous ne validez pas le formulaire vous-même.",
@@ -2045,6 +2056,8 @@
       "title": "Natixis Interépargne",
       "login": "E-mail",
       "password": "Mot de passe",
+      "companyNumber": "Numéro d'entreprise (facultatif)",
+      "companyNumberHint": "À renseigner uniquement si votre adresse e-mail est rattachée à plusieurs entreprises chez Natixis Interépargne.",
       "otpCode": "Code de vérification",
       "otpPrompt": "Saisissez le code que Natixis Interépargne vous a envoyé par SMS, e-mail ou appel vocal.",
       "connect": "Se connecter",
@@ -2061,7 +2074,7 @@
       "scope": "Synchronise vos plans d'épargne salariale Natixis Interépargne (PEE, PERCO, PER…) et les fonds qu'ils contiennent : parts, valeur de la part et plus-value. Après cette première connexion, les synchronisations se font seules jusqu'à ce que Natixis mette fin à la session ; il faudra alors vous reconnecter.",
       "errors": {
         "tooManyAttempts": "Natixis Interépargne a bloqué les nouvelles tentatives. Réessayez plus tard.",
-        "invalidCredentials": "Natixis Interépargne a refusé l'e-mail ou le mot de passe.",
+        "invalidCredentials": "Natixis Interépargne a refusé l'e-mail, le mot de passe ou le numéro d'entreprise. Si votre adresse e-mail est rattachée à plusieurs entreprises, renseignez votre numéro d'entreprise.",
         "mfaTypeUnsupported": "Ce compte ne propose que la connexion par clé d'accès ou un second facteur que Picsou ne sait pas gérer. Picsou a besoin de la connexion par mot de passe et des codes par SMS, e-mail ou appel vocal : activez ces options dans les paramètres de sécurité de Natixis Interépargne.",
         "authAttemptExpired": "La tentative d'authentification a expiré. Recommencez.",
         "sessionExpired": "La session Natixis Interépargne a expiré. Reconnectez-vous pour reprendre la synchronisation.",
@@ -2578,7 +2591,22 @@
     "profilePhotoInvalid": "Veuillez sélectionner une image valide (PNG, JPG ou WebP).",
     "usernameTooShort": "Le nom d'utilisateur doit contenir au moins 3 caractères.",
     "usernameInvalidChars": "Utilisez uniquement des lettres, chiffres, tirets ou underscores.",
-    "usernameTaken": "Ce nom d'utilisateur est déjà utilisé."
+    "usernameTaken": "Ce nom d'utilisateur est déjà utilisé.",
+    "deletedAccounts": {
+      "title": "Comptes supprimés",
+      "description": "Restaurez un compte supprimé avec son historique et ses transactions. Les liens de prêts ou de fonds SCPI et les connexions supprimées devront être reconfigurés.",
+      "loading": "Chargement des comptes supprimés...",
+      "loadError": "Impossible de charger les comptes supprimés.",
+      "empty": "Aucun compte supprimé.",
+      "manual": "Compte manuel",
+      "deletedOn": "Supprimé le {{date}}",
+      "restore": "Restaurer",
+      "restoring": "Restauration...",
+      "restored": "Le compte « {{name}} » a été restauré.",
+      "duplicateError": "Impossible de restaurer ce compte : un compte actif avec le même identifiant ou IBAN existe déjà.",
+      "walletRemovedError": "Le wallet de ce compte a été retiré. Ajoutez de nouveau le wallet depuis la page Synchronisation.",
+      "restoreError": "Impossible de restaurer ce compte. Veuillez réessayer."
+    }
   },
   "accessKeys": {
     "sectionTitle": "Clés d'accès et MCP",
@@ -2943,6 +2971,17 @@
       "integrations": "Banques et intégrations",
       "ai": "Intelligence artificielle",
       "system": "Diagnostics et système"
+    },
+    "syncSchedule": {
+      "title": "Synchronisation bancaire quotidienne",
+      "description": "De un à quatre horaires par jour, dans le fuseau {{timezone}}. Les changements s'appliquent sans redémarrage.",
+      "timeLabel": "Horaire {{index}}",
+      "addTime": "Ajouter un horaire",
+      "removeTime": "Retirer cet horaire",
+      "snapshotsNote": "Les soldes restent relevés une fois par jour, juste après la première synchronisation.",
+      "quotaNote": "Les banques autorisent souvent quatre accès automatiques par jour et par compte. Picsou lance au plus quatre synchronisations automatiques par jour, celle du démarrage comprise. Chaque synchronisation relance aussi les connexions en échec, ce qui puise dans le même quota.",
+      "invalid": "Renseignez chaque horaire, une seule fois chacun.",
+      "saved": "Horaires enregistrés"
     }
   },
   "error": {
@@ -3771,7 +3810,8 @@
     "updateInstructions": "Pour mettre à jour votre instance Docker, exécutez :",
     "copied": "Copié",
     "copy": "Copier",
-    "cardTitle": "Découvrez Picsou {{version}}"
+    "cardTitle": "Découvrez Picsou {{version}}",
+    "seeMore": "Tout voir sur GitHub"
   },
   "desktop": {
     "unavailable": "Pas sur l’app desktop",

@@ -13,6 +13,7 @@ use crate::auth::Auth;
 use crate::crypto::CryptoEncryption;
 use crate::error::{AppError, AppResult, Problem};
 use crate::http::json::{Errors, Json, Path, Validate, null_as_false};
+use crate::jobs::catch_up;
 use crate::setup_auth::enable_banking::{self, EnableBankingSettings};
 use crate::setup_auth::settings;
 use crate::setup_auth::setup::INTEGRATIONS;
@@ -371,12 +372,20 @@ struct TelemetrySettings {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct SyncScheduleSettings {
+    times: Vec<String>,
+    timezone: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SettingsResponse {
     security: SecuritySettings,
     enable_banking: EnableBankingView,
     integrations: serde_json::Map<String, serde_json::Value>,
     ai: AiSettings,
     telemetry: TelemetrySettings,
+    sync_schedule: SyncScheduleSettings,
 }
 
 pub async fn get_settings(
@@ -404,6 +413,14 @@ pub async fn get_settings(
         .await?
         .filter(|p| !p.trim().is_empty())
         .unwrap_or_else(|| "none".to_owned());
+    let sync_times = catch_up::sync_times_or_default(
+        settings::read(&state, catch_up::DAILY_SYNC_TIMES_KEY)
+            .await?
+            .as_deref(),
+    )
+    .iter()
+    .map(|t| t.format("%H:%M").to_string())
+    .collect();
     Ok(axum::Json(SettingsResponse {
         security: SecuritySettings {
             allowed_origins: origins,
@@ -427,6 +444,10 @@ pub async fn get_settings(
         telemetry: TelemetrySettings {
             available: super::telemetry::is_available(&state),
             consent: super::telemetry::consent(&state).await?.as_str(),
+        },
+        sync_schedule: SyncScheduleSettings {
+            times: sync_times,
+            timezone: state.clock.zone().name().to_owned(),
         },
     }))
 }
@@ -495,6 +516,46 @@ pub async fn update_security(
         origins.len(),
         req.secure_cookies
     );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyncScheduleRequest {
+    times: Option<Vec<Option<String>>>,
+}
+
+impl SyncScheduleRequest {
+    fn parsed(&self) -> Option<Vec<chrono::NaiveTime>> {
+        let list: Vec<&str> = self
+            .times
+            .as_ref()?
+            .iter()
+            .map(Option::as_deref)
+            .collect::<Option<_>>()?;
+        catch_up::parse_sync_times(&list)
+    }
+}
+
+impl Validate for SyncScheduleRequest {
+    fn validate(&self, e: &mut Errors) {
+        if self.parsed().is_none() {
+            let message = e.default_message(
+                "must hold 1 to 4 distinct times in the HH:MM format (00:00 to 23:59)",
+                "doit contenir 1 à 4 horaires distincts au format HH:MM (de 00:00 à 23:59)",
+            );
+            e.add("times", message);
+        }
+    }
+}
+
+pub async fn update_sync_schedule(
+    State(state): State<AppState>,
+    Json(req): Json<SyncScheduleRequest>,
+) -> AppResult<StatusCode> {
+    let times = req.parsed().unwrap_or_default();
+    let value = catch_up::format_sync_times(&times);
+    settings::upsert(&state.db, catch_up::DAILY_SYNC_TIMES_KEY, &value).await?;
+    tracing::info!("admin.sync_schedule.updated times={value}");
     Ok(StatusCode::NO_CONTENT)
 }
 
