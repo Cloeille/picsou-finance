@@ -546,6 +546,24 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 values = self.run_chart_version(version)
                 self.assertEqual(values, {"publish": "false"})
 
+    def test_reusable_workflow_calls_do_not_inherit_all_secrets(self):
+        # docker.yml only uses GITHUB_TOKEN (passed implicitly with declared permissions),
+        # so forwarding repository secrets with `secrets: inherit` unnecessarily exposes
+        # unrelated secrets (such as desktop signing keys) to all publish jobs.
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for name, job in _load(path)["jobs"].items():
+                if "uses" not in job:
+                    continue
+                with self.subTest(workflow=path.name, job=name):
+                    self.assertNotEqual(job.get("secrets"), "inherit")
+        expressions = re.findall(r"\$\{\{(.*?)\}\}", DOCKER_WORKFLOW.read_text(encoding="utf-8"), re.DOTALL)
+        docker_secrets = {
+            secret
+            for expr in expressions
+            for secret in re.findall(r"\bsecrets\.([A-Za-z0-9_]+)\b", expr)
+        }
+        self.assertEqual(docker_secrets, {"GITHUB_TOKEN"})
+
 
 SELECTOR = "changes"
 GATE = "ci-ok"
