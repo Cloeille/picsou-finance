@@ -210,6 +210,7 @@ pub fn let_the_installer_outlive_the_app() {
 
 /// The backend, started and ready to serve: the window can load `url` now.
 pub struct Ready {
+    pub port: u16,
     pub url: String,
     runtime: tokio::runtime::Runtime,
     state: picsou::AppState,
@@ -370,6 +371,7 @@ pub fn start(
     // After readiness, so the download never slows the start; before any sync can need it.
     sidecars::prefetch_browser(layout, stack);
     Ok(Ready {
+        port,
         url: format!("http://{LOOPBACK}:{port}/api/auth/desktop-bootstrap?token={desktop_token}"),
         runtime,
         state,

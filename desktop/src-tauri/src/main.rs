@@ -11,7 +11,7 @@ mod upgrade;
 mod webview_bank;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use supervisor::{Failed, Layout, Shared};
@@ -97,10 +97,73 @@ fn paint_canvas(app: &tauri::AppHandle) {
     }
 }
 
+/// Bound TCP port of the embedded loopback backend, shared between the startup thread and the
+/// main window's `on_navigation` guard. `0` means no backend port has been bound yet.
+#[derive(Clone, Default)]
+struct BackendPort(Arc<AtomicU16>);
+
+impl BackendPort {
+    fn set(&self, port: u16) {
+        self.0.store(port, Ordering::Release);
+    }
+
+    fn get(&self) -> Option<u16> {
+        match self.0.load(Ordering::Acquire) {
+            0 => None,
+            port => Some(port),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainNavigation {
+    /// Bundled Tauri loading/error origin or the embedded backend on its exact bound port.
+    Allow,
+    /// External plain HTTPS link: cancel in-frame navigation and hand off to the system browser.
+    OpenExternal,
+    /// Everything else outside the app origins: cancel in-frame navigation and open nothing.
+    Deny,
+}
+
+fn is_app_origin(url: &Url, backend_port: Option<u16>) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let is_bundled_origin = url.port().is_none()
+        && ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+            || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost")));
+    if is_bundled_origin {
+        return true;
+    }
+    let Some(port) = backend_port else {
+        return false;
+    };
+    url.scheme() == "http"
+        && url.host_str() == Some(supervisor::LOOPBACK)
+        && url.port_or_known_default() == Some(port)
+}
+
+fn classify_main_navigation(url: &Url, backend_port: Option<u16>) -> MainNavigation {
+    if is_app_origin(url, backend_port) {
+        return MainNavigation::Allow;
+    }
+    if external::is_openable(url) {
+        return MainNavigation::OpenExternal;
+    }
+    MainNavigation::Deny
+}
+
+fn register_backend_capabilities(app: &tauri::AppHandle, port: u16) -> tauri::Result<()> {
+    app.add_capability(update::capability(port))?;
+    app.add_capability(enable_banking::capability(port))?;
+    Ok(())
+}
+
 /// The main window, built here rather than by Tauri (`"create": false` in tauri.conf.json): only
-/// a builder can attach the new-window handler. A link the page opens in a new window goes to
-/// the system browser, and the app never gets a second window of its own.
-fn main_window(app: &tauri::App) -> tauri::Result<()> {
+/// a builder can attach the new-window and navigation handlers. In-frame navigations are kept to
+/// the bundled loading/error origin and the bound loopback backend; external HTTPS links go to the
+/// system browser, and everything else is denied.
+fn main_window(app: &tauri::App, backend_port: BackendPort) -> tauri::Result<()> {
     if app.get_webview_window("main").is_some() {
         return Ok(());
     }
@@ -117,6 +180,22 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
             external::open_in_browser(&url);
             tauri::webview::NewWindowResponse::Deny
         })
+        .on_navigation(
+            move |url| match classify_main_navigation(url, backend_port.get()) {
+                MainNavigation::Allow => true,
+                MainNavigation::OpenExternal => {
+                    external::open_in_browser(url);
+                    false
+                }
+                MainNavigation::Deny => {
+                    tracing::warn!(
+                        scheme = url.scheme(),
+                        "main window blocked navigation outside app origins"
+                    );
+                    false
+                }
+            },
+        )
         .build()?;
     Ok(())
 }
@@ -268,7 +347,8 @@ fn main() {
             let layout = layout(&handle)?;
             // The shell and the linked backend log to the same rolling file.
             picsou::logging::init(Some(&layout.data.join("logs").join("backend.log")));
-            main_window(app)?;
+            let backend_port = BackendPort::default();
+            main_window(app, backend_port.clone())?;
             paint_canvas(&handle);
             // libappindicator panics when its library is missing: the app then runs without a tray.
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray(app))) {
@@ -292,6 +372,12 @@ fn main() {
                     Ok(ready) => {
                         match (handle.get_webview_window("main"), Url::parse(&ready.url)) {
                             (Some(window), Ok(url)) => {
+                                if let Err(e) = register_backend_capabilities(&handle, ready.port) {
+                                    tracing::error!(
+                                        "failed to register desktop IPC capabilities: {e}"
+                                    );
+                                }
+                                backend_port.set(ready.port);
                                 let _ = window.navigate(url);
                                 if update::enabled(handle.config()) {
                                     update::watch(&handle);
@@ -371,5 +457,157 @@ mod tests {
             "picsou".to_owned(),
             "--hidden-not".to_owned()
         ]));
+    }
+
+    #[test]
+    fn backend_port_starts_unbound_and_publishes_bound_port() {
+        let port = BackendPort::default();
+        assert_eq!(port.get(), None);
+        port.set(47823);
+        assert_eq!(port.get(), Some(47823));
+    }
+
+    #[test]
+    fn main_navigation_allows_only_bundled_and_bound_backend_origins() {
+        for bundled in [
+            "tauri://localhost/",
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/",
+            "http://tauri.localhost/index.html",
+        ] {
+            let url = Url::parse(bundled).unwrap();
+            assert_eq!(classify_main_navigation(&url, None), MainNavigation::Allow, "{bundled}");
+            assert_eq!(classify_main_navigation(&url, Some(47823)), MainNavigation::Allow, "{bundled}");
+        }
+
+        // Before supervisor::start binds a port, loopback HTTP must stay blocked.
+        assert_eq!(
+            classify_main_navigation(&Url::parse("http://127.0.0.1:47823/").unwrap(), None),
+            MainNavigation::Deny
+        );
+
+        for app_url in [
+            "http://127.0.0.1:47823/api/auth/desktop-bootstrap?token=ephemeral",
+            "http://127.0.0.1:47823/",
+            "http://127.0.0.1:47823/accounts?tab=all#top",
+        ] {
+            let url = Url::parse(app_url).unwrap();
+            assert_eq!(classify_main_navigation(&url, Some(47823)), MainNavigation::Allow, "{app_url}");
+        }
+
+        // Default HTTP port 80 is normalized to port() == None by `url::Url`.
+        assert_eq!(
+            classify_main_navigation(&Url::parse("http://127.0.0.1:80/").unwrap(), Some(80)),
+            MainNavigation::Allow
+        );
+    }
+
+    #[test]
+    fn main_navigation_opens_external_https_and_denies_other_origins() {
+        for external_https in [
+            "https://github.com/Cloeille/picsou-finance/releases",
+            "https://wise.com/your-account/integrations-and-tools/api-tokens",
+            "https://enablebanking.com:8443/sign-in/",
+        ] {
+            let url = Url::parse(external_https).unwrap();
+            assert_eq!(
+                classify_main_navigation(&url, Some(47823)),
+                MainNavigation::OpenExternal,
+                "{external_https}"
+            );
+        }
+
+        for denied in [
+            "http://127.0.0.1:47824/",
+            "http://127.0.0.1/",
+            "http://localhost:47823/",
+            "http://[::1]:47823/",
+            "http://127.0.0.2:47823/",
+            "http://user:pass@127.0.0.1:47823/",
+            "http://user@tauri.localhost/",
+            "http://tauri.localhost:8080/",
+            "tauri://localhost:1234/",
+            "tauri://other/",
+            "http://example.com/",
+            "https://user:pass@example.com/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "about:blank",
+            "blob:http://127.0.0.1:47823/abc",
+            "ms-settings:privacy",
+        ] {
+            let url = Url::parse(denied).unwrap();
+            assert_eq!(classify_main_navigation(&url, Some(47823)), MainNavigation::Deny, "{denied}");
+        }
+    }
+
+    #[test]
+    fn runtime_capabilities_narrow_remote_ipc_to_bound_port_and_isolate_restore_backup() {
+        let cap_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+        let mut static_files: Vec<String> = std::fs::read_dir(&cap_dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect();
+        static_files.sort();
+        assert_eq!(static_files, vec!["error-page.json"]);
+
+        let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let authority = context.runtime_authority_mut();
+        let remote = |s: &str| tauri::ipc::Origin::Remote {
+            url: Url::parse(s).unwrap(),
+        };
+        let bound = remote("http://127.0.0.1:47823/sync");
+        let rejected = [
+            remote("http://127.0.0.1:47824/sync"),
+            remote("http://localhost:47823/sync"),
+            remote("https://127.0.0.1:47823/sync"),
+            remote("https://example.com/"),
+            tauri::ipc::Origin::Local,
+        ];
+        let cmds = [
+            "open_enable_banking_auth",
+            "get_desktop_update_status",
+            "check_desktop_update",
+            "install_desktop_update",
+            "plugin:event|listen",
+            "plugin:event|unlisten",
+        ];
+
+        assert!(authority.resolve_access("restore_backup", "main", "main", &tauri::ipc::Origin::Local).is_some());
+        for cmd in cmds {
+            assert!(authority.resolve_access(cmd, "main", "main", &bound).is_none(), "{cmd}");
+        }
+
+        authority.add_capability(update::capability(47823)).unwrap();
+        authority.add_capability(enable_banking::capability(47823)).unwrap();
+
+        for cmd in cmds {
+            assert!(authority.resolve_access(cmd, "main", "main", &bound).is_some(), "{cmd}");
+            for origin in &rejected {
+                assert!(authority.resolve_access(cmd, "main", "main", origin).is_none(), "{cmd} on {origin}");
+            }
+            assert!(authority.resolve_access(cmd, "enable-banking-auth-1", "enable-banking-auth-1", &bound).is_none());
+        }
+
+        assert!(authority.resolve_access("restore_backup", "main", "main", &tauri::ipc::Origin::Local).is_some());
+        assert!(authority.resolve_access("restore_backup", "main", "main", &bound).is_none());
+        assert!(authority.resolve_access("restore_backup", "main", "main", &rejected[0]).is_none());
+    }
+
+    #[test]
+    fn splash_page_csp_forbids_unsafe_inline_and_uses_external_stylesheet() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = config["app"]["security"]["csp"].as_str().unwrap();
+        assert_eq!(csp, "default-src 'self'");
+        assert!(!csp.contains("unsafe-inline"));
+
+        let html = include_str!("../../ui/index.html");
+        assert!(html.contains(r#"<link rel="stylesheet" href="style.css" />"#));
+        assert!(!html.contains("<style") && !html.contains("style="));
+
+        let css = include_str!("../../ui/style.css");
+        assert!(css.contains(":root") && css.contains("#error"));
     }
 }
