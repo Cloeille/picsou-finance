@@ -49,18 +49,23 @@ describe('ContributorsPage', () => {
     expect(within(places[0]).getByText('settings.contributors.rank {"rank":1}')).toBeInTheDocument()
   })
 
-  it('lists every contributor with commits, merged pull requests, lines and a named profile link', () => {
+  it('lists the contributors after the podium with commits, merged pull requests, lines and a named profile link', () => {
     render(<ContributorsPage data={DATA} />)
 
     const rows = within(list('settings.contributors.ranking')).getAllByRole('listitem')
-    expect(rows).toHaveLength(4)
-    const dave = within(rows[3]).getByRole('link', { name: 'settings.contributors.profile {"name":"dave"}' })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent(/^4/)
+    const dave = within(rows[0]).getByRole('link', { name: 'settings.contributors.profile {"name":"dave"}' })
     expect(dave).toHaveAttribute('href', 'https://github.com/dave')
     expect(dave).toHaveAttribute('target', '_blank')
     expect(dave).toHaveTextContent('settings.contributors.commits {"count":10,"value":"10"}')
     expect(dave).toHaveTextContent('settings.contributors.mergedPullRequests {"count":2,"value":"2"}')
     expect(within(dave).getByText(/^settings\.contributors\.lines/)).toBeInTheDocument()
-    expect(within(dave).getByText(/\+1[\s\u00a0,]200 \/ −34/)).toBeVisible()
+    const added = within(dave).getByText(/^\+1[\s\u00a0,]200$/)
+    const removed = within(dave).getByText(/^−34$/)
+    expect(added).toBeVisible()
+    expect(added.className).toContain('emerald')
+    expect(removed.className).toContain('text-destructive')
     expect(within(dave).getByText('DA')).toBeInTheDocument()
   })
 

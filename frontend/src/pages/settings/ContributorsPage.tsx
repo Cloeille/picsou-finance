@@ -3,6 +3,7 @@ import { PageHeader } from '@/components/shared/PageHeader'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatNumber } from '@/lib/utils'
 import snapshot from './contributors.json'
 
@@ -70,9 +71,27 @@ function Identity({ contributor, size }: { contributor: Contributor; size: 'base
   )
 }
 
-/** Commits, merged pull requests and lines, in Ledger Ink: they are the figures the page is for. */
-function Counts({ contributor, className }: { contributor: Contributor; className?: string }) {
+/**
+ * Commits, merged pull requests and lines, in Ledger Ink: they are the figures the page is for.
+ * Added lines use Growth Green and removed lines Alert Red, like every signed figure.
+ * `columns` lays the four figures on a fixed grid so every row of the ranking lines up.
+ */
+function Counts({
+  contributor,
+  className,
+  columns = false,
+}: {
+  contributor: Contributor
+  className?: string
+  columns?: boolean
+}) {
   const { t } = useTranslation()
+  const additions = (
+    <span className={signedAmountClass(contributor.additions)}>+{formatNumber(contributor.additions)}</span>
+  )
+  const deletions = (
+    <span className={signedAmountClass(-contributor.deletions)}>−{formatNumber(contributor.deletions)}</span>
+  )
   return (
     <p className={cn('tabular-nums text-foreground', className)}>
       <span>
@@ -87,9 +106,10 @@ function Counts({ contributor, className }: { contributor: Contributor; classNam
           value: formatNumber(contributor.mergedPullRequests),
         })}
       </span>
-      <span>
-        <span aria-hidden="true">
-          +{formatNumber(contributor.additions)} / −{formatNumber(contributor.deletions)}
+      <span className={columns ? 'contents' : undefined}>
+        <span aria-hidden="true" className={columns ? 'contents' : 'inline-flex gap-2'}>
+          {additions}
+          {deletions}
         </span>
         <span className="sr-only">
           {t('settings.contributors.lines', {
@@ -138,13 +158,16 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
         </ol>
       )}
 
+      {data.contributors.length > podium.length && (
       <Card>
         <CardHeader>
           <CardTitle className="text-base font-semibold">{t('settings.contributors.ranking')}</CardTitle>
         </CardHeader>
         <CardContent>
           <ol aria-label={t('settings.contributors.ranking')} className="-my-2 divide-y divide-border/60">
-            {data.contributors.map((contributor, index) => (
+            {data.contributors.slice(podium.length).map((contributor, offset) => {
+              const index = podium.length + offset
+              return (
               <li key={contributor.login}>
                 <ProfileLink
                   contributor={contributor}
@@ -158,15 +181,18 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
                     <Identity contributor={contributor} size="sm" />
                     <Counts
                       contributor={contributor}
-                      className="mt-1 flex flex-wrap gap-x-3 text-xs sm:text-sm xl:mt-0 xl:shrink-0 xl:justify-end"
+                      columns
+                      className="mt-1 flex flex-wrap gap-x-3 text-xs sm:text-sm xl:mt-0 xl:grid xl:shrink-0 xl:grid-cols-[7rem_15rem_6.5rem_6.5rem] xl:gap-x-4"
                     />
                   </div>
                 </ProfileLink>
               </li>
-            ))}
+              )
+            })}
           </ol>
         </CardContent>
       </Card>
+      )}
     </div>
   )
 }
