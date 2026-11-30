@@ -578,6 +578,85 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                         self.assertIs(step.get("with", {}).get("persist-credentials"), False)
         self.assertGreater(checkouts, 0)
 
+    def run_chart_push(self, *, fail_push_times=0, login_exit=0, push_exit=1):
+        workflow = _load(DOCKER_WORKFLOW)
+        step = next(s for s in workflow["jobs"]["chart"]["steps"] if s.get("name") == "Push to GHCR")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "events.log"
+            counter = root / "push_count"
+            counter.write_text("0", encoding="utf-8")
+            helm = root / "helm"
+            helm.write_text(
+                "#!/bin/sh\n"
+                f"log={shlex.quote(str(log))}\n"
+                f"counter={shlex.quote(str(counter))}\n"
+                'if [ "$1" = "registry" ] && [ "$2" = "login" ]; then\n'
+                '  token=$(cat)\n'
+                '  printf "login %s %s %s %s\\n" "$3" "$4" "$5" "$token" >> "$log"\n'
+                f"  exit {login_exit}\n"
+                'fi\n'
+                'if [ "$1" = "push" ]; then\n'
+                '  n=$(($(cat "$counter") + 1))\n'
+                '  printf "%s" "$n" > "$counter"\n'
+                '  printf "push %s %s\\n" "$2" "$3" >> "$log"\n'
+                f'  if [ "$n" -le {fail_push_times} ]; then\n'
+                f"    exit {push_exit}\n"
+                '  fi\n'
+                '  exit 0\n'
+                'fi\n'
+                'exit 93\n',
+                encoding="utf-8",
+            )
+            helm.chmod(0o755)
+            sleep = root / "sleep"
+            sleep.write_text(
+                "#!/bin/sh\n"
+                f"printf 'sleep %s\\n' \"$1\" >> {shlex.quote(str(log))}\n",
+                encoding="utf-8",
+            )
+            sleep.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+                env={
+                    **os.environ,
+                    "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
+                    "REGISTRY": "ghcr.io",
+                    "VERSION": "1.2.3",
+                    "TOKEN": "fake-token",
+                    "GITHUB_ACTOR": "octocat",
+                    "GITHUB_REPOSITORY_OWNER": "MyOrg",
+                },
+                capture_output=True,
+                text=True,
+            )
+            events = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return result, events
+
+    def test_chart_push_retries_transient_ghcr_failures_with_backoff(self):
+        login = "login ghcr.io --username octocat fake-token"
+        push = "push dist/picsou-1.2.3.tgz oci://ghcr.io/myorg/charts"
+
+        with self.subTest("succeeds on first attempt"):
+            result, events = self.run_chart_push(fail_push_times=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events, [login, push])
+
+        with self.subTest("recovers after two transient failures"):
+            result, events = self.run_chart_push(fail_push_times=2)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events, [login, push, "sleep 5", push, "sleep 10", push])
+
+        with self.subTest("fails with exit code after exhausting three attempts"):
+            result, events = self.run_chart_push(fail_push_times=3, push_exit=2)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(events, [login, push, "sleep 5", push, "sleep 10", push])
+
+        with self.subTest("stops immediately when registry login fails"):
+            result, events = self.run_chart_push(login_exit=1)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(events, [login])
+
 
 SELECTOR = "changes"
 GATE = "ci-ok"

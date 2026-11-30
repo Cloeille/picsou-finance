@@ -407,4 +407,14 @@ jobs:
         shell: bash
         run: |
           printf '%s' "$TOKEN" | helm registry login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
-          helm push "dist/picsou-${VERSION}.tgz" "oci://${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/charts"
+          for attempt in 1 2 3; do
+            rc=0
+            helm push "dist/picsou-${VERSION}.tgz" "oci://${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/charts" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit "$rc"
+            fi
+            sleep "$((attempt * 5))"
+          done
