@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
 import { useAppStore } from '@/stores/app-store'
 
-const { translate } = vi.hoisted(() => ({
+const { translate, ibkrTabLoaded } = vi.hoisted(() => ({
   translate: { current: (key: string) => key },
+  ibkrTabLoaded: vi.fn(),
 }))
 
 function lookupEn(key: string): string {
@@ -32,6 +33,10 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('./LouveTab', () => ({ LouveTab: () => <div>louve-panel</div> }))
 vi.mock('./BankSyncTab', () => ({ BankSyncTab: () => <div>banks-panel</div> }))
+vi.mock('./IbkrTab', () => {
+  ibkrTabLoaded()
+  return { IbkrTab: () => <div>ibkr-panel</div> }
+})
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -61,30 +66,30 @@ function renderAt(entry: InitialEntry, extra?: ReactNode) {
 }
 
 describe('SyncPage Louve Invest entry points', () => {
-  it('opens the Louve Invest panel on its OAuth callback path', () => {
+  it('opens the Louve Invest panel on its OAuth callback path', async () => {
     renderAt('/sync/louve/callback?code=c&state=s&iss=i')
-    expect(screen.getByText('louve-panel')).toBeInTheDocument()
+    expect(await screen.findByText('louve-panel')).toBeInTheDocument()
     expect(screen.queryByText('banks-panel')).not.toBeInTheDocument()
   })
 
-  it('opens the Louve Invest panel from ?tab=louve, as the sync-all reconnect link does', () => {
+  it('opens the Louve Invest panel from ?tab=louve, as the sync-all reconnect link does', async () => {
     renderAt('/sync?tab=louve')
-    expect(screen.getByText('louve-panel')).toBeInTheDocument()
+    expect(await screen.findByText('louve-panel')).toBeInTheDocument()
   })
 
-  it('lists Louve Invest among the connectors', () => {
+  it('lists Louve Invest among the connectors', async () => {
     renderAt('/sync')
     expect(screen.getAllByRole('tab', { name: 'sync.louve.title' }).length).toBeGreaterThan(0)
-    expect(screen.getByText('banks-panel')).toBeInTheDocument()
+    expect(await screen.findByText('banks-panel')).toBeInTheDocument()
   })
 })
 
 describe('SyncPage on the Enable Banking callback path', () => {
-  it('opens Banks, then still lets the user switch connector if the link failed', () => {
+  it('opens Banks, then still lets the user switch connector if the link failed', async () => {
     renderAt('/sync/callback?error=access_denied')
-    expect(screen.getByText('banks-panel')).toBeInTheDocument()
+    expect(await screen.findByText('banks-panel')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('tab', { name: 'sync.louve.title' })[0])
-    expect(screen.getByText('louve-panel')).toBeInTheDocument()
+    expect(await screen.findByText('louve-panel')).toBeInTheDocument()
   })
 })
 
@@ -110,12 +115,12 @@ describe('SyncPage inside the desktop app', () => {
     expect(screen.queryByText('louve-panel')).not.toBeInTheDocument()
   })
 
-  it('does not ask which banks are missing outside the desktop app', () => {
+  it('does not ask which banks are missing outside the desktop app', async () => {
     const fetchSpy = answerInfo()
 
     renderAt('/sync?tab=louve')
 
-    expect(screen.getByText('louve-panel')).toBeInTheDocument()
+    expect(await screen.findByText('louve-panel')).toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 })
@@ -153,6 +158,18 @@ describe('SyncPage connector search', () => {
 
     expect(screen.getAllByRole('tab', { name: 'SimpleFIN' }).length).toBeGreaterThan(0)
     expect(screen.queryByRole('tab', { name: 'Interactive Brokers' })).not.toBeInTheDocument()
+  })
+})
+
+describe('SyncPage lazy tab loading', () => {
+  it('loads a tab module only when that tab is selected', async () => {
+    renderAt('/sync')
+    expect(await screen.findByText('banks-panel')).toBeInTheDocument()
+    expect(ibkrTabLoaded).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getAllByRole('tab', { name: 'sync.ibkr.title' })[0])
+    expect(await screen.findByText('ibkr-panel')).toBeInTheDocument()
+    expect(ibkrTabLoaded).toHaveBeenCalledOnce()
   })
 })
 
