@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   immediately instead of showing stale figures until cache expiry. Editing an account no longer
   resets unsaved form fields on background price refetches, non-holding accounts no longer poll
   holdings, and invalid `/accounts/:id` routes no longer fire `NaN` position requests.
+- **Desktop and backend crate version alignment.** Aligned `desktop/src-tauri` and `backend-rs`
+  crate versions with `frontend/package.json` (`1.3.4`), passed `VITE_APP_VERSION` to the desktop
+  release SPA build so in-app version reporting matches the release tag, and enforced version
+  alignment in CI and `make release` so local `make desktop` builds no longer trip the downgrade
+  guard on newer databases.
 - **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
   (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
   old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.
