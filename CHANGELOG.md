@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Ownership splits: non-admin owners can no longer add new members.** `PUT /api/accounts/{id}/ownership`
+  now enforces on the server that a non-admin owner may only keep, remove, or re-weight members
+  already in the split (plus themselves); submitting any new member ID returns `403 Forbidden`
+  before looking up the member.
 - **Persistent-token secret verification.** The 2FA trusted-device check, logout revocation,
   SSO timestamp lookup, persistent-cookie detection, and current-session matching now verify the
   secret token hash of `persistent_token` in constant time (accepting the previous hash only
