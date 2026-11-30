@@ -124,6 +124,8 @@ function EbCallLogDialog() {
                         <button
                           type="button"
                           aria-expanded={expandedIdx === idx}
+                          // The time alone repeats across rows and days: date, method and path tell them apart.
+                          aria-label={`${new Date(entry.timestamp).toLocaleString(locale)} · ${entry.method} ${entry.url.replace('https://api.enablebanking.com', '')}`}
                           className="text-left hover:text-foreground"
                           onClick={(e) => {
                             e.stopPropagation()

@@ -1759,7 +1759,8 @@
       "reconnect": "Se reconnecter depuis l'onglet du fournisseur",
       "trManualInfo": "Les sessions Trade Republic expirent au bout d'environ 24 heures. Pour vous reconnecter, ressaisissez votre PIN ou mot de passe ; le numéro est conservé.",
       "trSlowWarning": "La connexion peut prendre quelques instants, c'est normal.",
-      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants."
+      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants.",
+      "syncOne": "Synchroniser {{name}}"
     },
     "bourso": {
       "title": "BoursoBank",

@@ -1759,7 +1759,8 @@
       "reconnect": "Reconnect on the provider's tab",
       "trManualInfo": "Trade Republic sessions end after about 24 hours. To reconnect, re-enter your PIN or password; the phone number is kept.",
       "trSlowWarning": "Connection may take a few moments, this is normal.",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials."
+      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
+      "syncOne": "Sync {{name}}"
     },
     "bourso": {
       "title": "BoursoBank",

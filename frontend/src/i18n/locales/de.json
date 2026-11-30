@@ -1410,7 +1410,8 @@
       "trManualInfo": "Trade-Republic-Sitzungen enden nach etwa 24 Stunden. Gib zum erneuten Verbinden deine PIN oder dein Passwort ein; die Telefonnummer bleibt gespeichert.",
       "trSlowWarning": "Die Verbindung kann einen Moment dauern, das ist normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials."
+      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
+      "syncOne": "{{name}} synchronisieren"
     },
     "bourso": {
       "title": "BoursoBank",

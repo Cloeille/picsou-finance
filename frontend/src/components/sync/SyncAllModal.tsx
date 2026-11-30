@@ -1010,7 +1010,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                   : tab === 'revolut'
                     ? t('sync.all.openRevolut')
                     : t('sync.all.reconnect')
-                : undefined
+                : t('sync.all.syncOne', { name: connection.name })
               return (
                 <Card key={connection.id} size="sm">
                   <CardContent className="flex flex-col gap-0">

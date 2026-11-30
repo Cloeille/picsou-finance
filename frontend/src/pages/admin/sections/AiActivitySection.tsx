@@ -116,6 +116,8 @@ function AiCallsDialog() {
                         <button
                           type="button"
                           aria-expanded={expandedId === call.id}
+                          // The time alone repeats across rows: the merchant tells the calls apart.
+                          aria-label={[new Date(call.createdAt).toLocaleString(locale), call.merchantLabel].filter(Boolean).join(' · ')}
                           className="text-left hover:text-foreground"
                           onClick={(e) => {
                             e.stopPropagation()

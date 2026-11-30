@@ -33,6 +33,8 @@ describe('useTablist', () => {
     const tabs = screen.getAllByRole('tab')
     expect(tabs.map((el) => el.tabIndex)).toEqual([0, -1, -1])
     expect(tabs[0]).toHaveAttribute('aria-controls', screen.getByRole('tabpanel').id)
+    expect(tabs[1]).not.toHaveAttribute('aria-controls')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('tabindex', '0')
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[0].id)
 
     fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })

@@ -40,7 +40,8 @@ export function useTablist<T extends string>({
       id: getTabId(id),
       tabIndex: focusableId === id ? 0 : -1,
       'aria-selected': activeId === id,
-      'aria-controls': getPanelId(id),
+      // Only the active panel is mounted, so only its tab can point at it.
+      'aria-controls': activeId === id ? getPanelId(id) : undefined,
       onClick: () => onChange(id),
       onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => handleKeyDown(event, index),
     }),
@@ -48,6 +49,8 @@ export function useTablist<T extends string>({
       role: 'tabpanel' as const,
       id: getPanelId(id),
       'aria-labelledby': getTabId(id),
+      // APG: a panel that may hold no focusable content stays reachable with Tab.
+      tabIndex: 0,
     }),
   }
 }

@@ -197,9 +197,21 @@ export function SettingsPage() {
   const [usernameError, setUsernameError] = useState<string | null>(null)
   const [usernameSaving, setUsernameSaving] = useState(false)
 
+  // Focus the field when the user opens the editor, not when tab navigation remounts it:
+  // autoFocus would pull focus out of the tablist on every return to this panel.
+  const usernameInputRef = useRef<HTMLInputElement>(null)
+  const focusUsernameOnOpen = useRef(false)
+  useEffect(() => {
+    if (editingUsername && focusUsernameOnOpen.current) {
+      focusUsernameOnOpen.current = false
+      usernameInputRef.current?.focus()
+    }
+  }, [editingUsername])
+
   function startEditUsername() {
     setNewUsername(user?.username ?? '')
     setUsernameError(null)
+    focusUsernameOnOpen.current = true
     setEditingUsername(true)
   }
 
@@ -482,7 +494,7 @@ export function SettingsPage() {
                         onKeyDown={e => { if (e.key === 'Enter') saveUsername(); if (e.key === 'Escape') cancelEditUsername() }}
                         aria-label={t('settings.username')}
                         className="w-64 sm:w-72"
-                        autoFocus
+                        ref={usernameInputRef}
                         disabled={usernameSaving}
                       />
                       <Button size="icon" variant="outline" aria-label={t('common.save')} onClick={saveUsername} disabled={usernameSaving}>

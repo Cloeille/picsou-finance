@@ -286,6 +286,7 @@ export function SyncPage() {
           role="tabpanel"
           id={panelId}
           aria-labelledby={filteredIds.includes(tab) ? desktopTablist.getTabId(tab) : undefined}
+          aria-label={filteredIds.includes(tab) ? undefined : t(CONNECTOR_CATALOG.find((c) => c.id === tab)?.labelKey ?? 'sync.title')}
           className="min-w-0"
         >
           <Suspense fallback={<TabFallback />}>
