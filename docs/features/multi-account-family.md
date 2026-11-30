@@ -98,12 +98,14 @@ Activation also revokes the admin's ability to **impersonate** the member. As so
 as a member has set their own password (`activated=true`), the admin can no longer
 switch into their profile and browse their data:
 
-- **Backend (authoritative):** `UserContext.getMemberIdOverride()` honors `?memberId=X`
-  only when X is the admin's own member id, or when member X has no activated login
-  (a true managed profile: child / no-login / login created but not yet activated).
-  Overriding to an **activated** member throws `403 "Cannot access an independent
-  member's data"`. This is the single choke point through which every controller
-  scopes data (`currentMemberId()`), so all endpoints are covered at once.
+- **Backend (authoritative):** `Auth::effective_member` (`backend-rs/src/auth/mod.rs`) honors `?memberId=X`
+  only for an `AuthMethod::Session` admin when X is the admin's own member id, or when member X
+  is a managed profile with no independent login (no `app_user`, or a managed `MEMBER` user with
+  `is_activated = false` and an empty `password_hash`). Any activated user, any `ADMIN` user
+  (including an unactivated peer admin during `ADMIN_RECOVERY_ENABLED=true`), any user with a
+  password set, or any non-managed user is treated as independent and rejected with `403 "Cannot
+  access an independent member's data"`. This is the single choke point through which every
+  handler scopes data (`auth.member_id`), so all endpoints are covered at once.
 - **Frontend (UX):** admin users get a visible sidebar profile switcher. It is
   built from `selectSwitchableMembers()` (`frontend/src/features/family/members.ts` =
   `managed && !activated`) so independent members cannot be impersonated from
@@ -198,8 +200,9 @@ An activated (independent) member is **no longer protected** from deletion — t
 admin who runs the instance may remove anyone. `FamilyService.deleteMember(id,
 requesterMemberId)` keeps only two guards so the instance stays usable:
 
-1. **Self-delete** — an admin cannot delete their own member (`id == requesterMemberId`
-   → 403 "Cannot delete your own account"), avoiding a lock-out.
+1. **Self-delete** — an admin cannot delete their own member (`id == auth.user.member_id`
+   → 403 "Cannot delete your own account"), avoiding a lock-out. The check always compares against
+   the authenticated admin's own `member_id`, never an impersonated `?memberId=` override.
 2. **Last administrator** — if the target's `AppUser.role == ADMIN` and
    `AppUserRepository.findAllByRoleForUpdate(ADMIN)` returns at most one row, deletion is
    refused (403 "Cannot delete the last administrator"). The admin rows are locked
@@ -294,7 +297,7 @@ Admin selects their own account
 - **Username change requires token rotation**: `PATCH /api/auth/username` must re-issue the JWT cookies. If you only update the DB row, the existing tokens still carry the old username — the filter can't find the user → immediate 401 on next request.
 - **`isIndependent` in frontend must include `managed`**: The display logic for a member's status in `FamilySettingsPage` uses `isIndependent = member.managed && member.hasLogin && member.activated`. Without `managed`, admin users (who are also `hasLogin && activated`) would show "Compte indépendant" instead of "Administrateur".
 - **Member deletion cascades everything — but order matters**: `FamilyService.deleteMember(id, requesterMemberId)` must delete the loaded `AppUser` **before** the member. `AppUser.member` is a non-nullable `@OneToOne`; deleting the member while a managed `AppUser` still references it makes Hibernate throw `TransientObjectException` at flush (before any SQL), so the DB `ON DELETE CASCADE` never runs. After the `AppUser` is removed, `memberRepository.delete(member)` cascades the rest (accounts, goals, sessions…) at the DB level. A Mockito `InOrder` test (`FamilyServiceTest.deleteMember_withLogin_deletesUserBeforeMember`) locks the ordering; a true flush test isn't possible because the PG-specific schema (`TIMESTAMPTZ`, native enums) won't replay on H2 (see "Member deletion" and `docs/conventions/testing.md`). Only two 403 guards remain — self-delete and last-admin (see "Member deletion"). Activated members are deletable (the old "cannot delete an activated member" rule was removed). The frontend requires retyping the display name (`ConfirmDialog confirmPhrase`) before deleting an activated member, and surfaces any backend error inside the dialog via `formatApiError` (see `docs/conventions/error-handling.md`).
-- **Cannot impersonate an activated member**: `UserContext.getMemberIdOverride()` throws 403 when an admin's `?memberId=X` targets an activated (independent) member other than themselves. The sidebar switcher hides them via `selectSwitchableMembers`, but the backend is the authoritative guard — never rely on the frontend filter alone.
+- **Cannot impersonate independent members or peer admins**: `Auth::effective_member` returns 403 when an admin's `?memberId=X` targets any activated user, any `ADMIN` user (even when deactivated during `ADMIN_RECOVERY_ENABLED=true`), any user with a password set, or any non-managed profile other than themselves. The sidebar switcher hides them via `selectSwitchableMembers`, but the backend is the authoritative guard — never rely on the frontend filter alone.
 - **Yahoo Finance null closes**: Yahoo can return `null` in historical price arrays for non-trading days. Must check `close == null` before unboxing to avoid NPE.
 - **Profile switch cache**: TanStack Query cache is global. The sidebar switcher must invalidate queries on every effective switch; otherwise the old member's data persists visually.
 - **Cross-user leak on a shared browser**: query keys are not scoped by user and `activeMemberId` is persisted to localStorage, so every auth-boundary crossing MUST `queryClient.clear()` + `useProfileStore.getState().reset()` — centralised in `resetClientState` (`frontend/src/lib/reset-client-state.ts`), wired into `useLogout` (logout) and `useLoginWithRememberMe`/`useVerifyMfa` (login). Otherwise the next person to log in on the same device briefly sees the previous user's balance/history (and, for an admin re-login, the stale `?memberId` returns another member's real data). Regression that prompted the fix: a member reported seeing "un solde et historique qui n'est pas du tout le sien" on first login. A related **identity** bleed — entering one user's credentials but landing on *another* user's account — is the server-side cookie-severing case in [mfa-and-remember-me.md](./mfa-and-remember-me.md#cross-identity-session-bleed-at-login).

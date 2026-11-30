@@ -261,6 +261,15 @@ fn validate_fees(fees: Option<Decimal>) -> AppResult<()> {
     Ok(())
 }
 
+/// Normalizes an optional request currency, defaulting omitted or blank values to the account's
+/// currency (and EUR only if the account itself carries no currency).
+fn resolved_currency(requested: Option<&str>, account_currency: &str) -> String {
+    requested
+        .filter(|c| !java_is_blank(c))
+        .or_else(|| (!java_is_blank(account_currency)).then_some(account_currency))
+        .map_or_else(|| "EUR".to_owned(), |c| java_trim(c).to_uppercase())
+}
+
 async fn resolve_category<'e>(
     db: impl DbExec<'e>,
     category_id: i64,
@@ -332,7 +341,7 @@ pub async fn add_transaction(
     tx.price_per_unit = req.price_per_unit;
     tx.fees = req.fees;
     tx.is_manual = true;
-    tx.native_currency = req.currency.clone().unwrap_or_else(|| "EUR".to_owned());
+    tx.native_currency = resolved_currency(req.currency.as_deref(), &account.currency);
     if let Some(resolved) = instrument_fields(account.account_type, req, lookup).await? {
         remember_isin(&mut *conn, &account, &resolved, ctx.now).await?;
         tx.ticker = Some(resolved.ticker);
@@ -402,8 +411,8 @@ pub async fn update_transaction(
     if req.fees.is_some() {
         tx.fees = req.fees;
     }
-    if let Some(currency) = &req.currency {
-        tx.native_currency.clone_from(currency);
+    if let Some(currency) = req.currency.as_deref().filter(|c| !java_is_blank(c)) {
+        tx.native_currency = java_trim(currency).to_uppercase();
     }
     if let Some(resolved) = instrument_fields(account.account_type, req, lookup).await? {
         remember_isin(&mut *conn, &account, &resolved, ctx.now).await?;

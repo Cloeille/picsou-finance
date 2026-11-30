@@ -22,7 +22,7 @@ import type {
 type FinaryVariant = 'page' | 'modal'
 
 const SELECT_CLASS =
-  'h-10 w-full rounded-xl border border-input bg-background text-foreground px-4 text-sm outline-none [color-scheme:light] dark:[color-scheme:dark]'
+  'h-10 w-full rounded-xl border border-input bg-background text-foreground px-4 text-sm [color-scheme:light] dark:[color-scheme:dark]'
 
 export function FinaryStepIndicator({ step, variant }: { step: FinaryStep; variant: FinaryVariant }) {
   const { t } = useTranslation()

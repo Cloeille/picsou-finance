@@ -87,7 +87,7 @@ impl Auth {
     }
 
     pub fn is_admin(&self) -> bool {
-        self.user.role == Role::Admin
+        self.role() == Some(Role::Admin)
     }
 
     pub fn has_scope(&self, scope: &str) -> bool {
@@ -107,7 +107,7 @@ impl Auth {
         query: Option<&str>,
     ) -> Result<i64, AppError> {
         let own = principal.user.member_id;
-        if principal.method != AuthMethod::Session || principal.user.role != Role::Admin {
+        if principal.role() != Some(Role::Admin) {
             return Ok(own);
         }
         let Some(param) = query.and_then(member_id_param) else {
@@ -121,7 +121,8 @@ impl Auth {
         }
         let independent = users::find_by_member_id(&state.db, requested)
             .await?
-            .is_some_and(|u| u.activated);
+            .as_ref()
+            .is_some_and(is_independent_user);
         if independent {
             return Err(AppError::status(
                 StatusCode::FORBIDDEN,
@@ -130,6 +131,16 @@ impl Auth {
         }
         Ok(requested)
     }
+}
+
+/// True when a user row represents an independent account that an admin may never impersonate via
+/// `?memberId=`: any activated user, any administrator (even while deactivated during
+/// `ADMIN_RECOVERY_ENABLED=true`), any user with a password hash set, or any non-managed profile.
+fn is_independent_user(user: &AppUser) -> bool {
+    user.activated
+        || user.role == Role::Admin
+        || !user.password_hash.trim().is_empty()
+        || !user.managed
 }
 
 fn member_id_param(query: &str) -> Option<String> {
@@ -200,5 +211,110 @@ impl OptionalFromRequestParts<AppState> for Auth {
             method: principal.method,
             member_id,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_user(role: Role) -> AppUser {
+        AppUser {
+            id: 1,
+            username: "jane".into(),
+            password_hash: "$2b$12$example".into(),
+            role,
+            activated: true,
+            acknowledged_warning: true,
+            token_version: 0,
+            activation_token: None,
+            activation_token_expires: None,
+            member_id: 1,
+            display_name: "Jane Doe".into(),
+            avatar_color: "#6366f1".into(),
+            managed: false,
+        }
+    }
+
+    #[test]
+    fn is_admin_requires_a_session_auth_method() {
+        let admin_session = Auth {
+            user: test_user(Role::Admin),
+            method: AuthMethod::Session,
+            member_id: 1,
+        };
+        assert!(admin_session.is_admin());
+        assert_eq!(admin_session.role(), Some(Role::Admin));
+
+        let admin_access_key = Auth {
+            user: test_user(Role::Admin),
+            method: AuthMethod::AccessKey {
+                key_id: 7,
+                scopes: vec!["accounts:read".into()],
+            },
+            member_id: 1,
+        };
+        assert!(!admin_access_key.is_admin());
+        assert_eq!(admin_access_key.role(), None);
+
+        let admin_oauth = Auth {
+            user: test_user(Role::Admin),
+            method: AuthMethod::OAuthToken {
+                scopes: vec!["accounts:read".into()],
+            },
+            member_id: 1,
+        };
+        assert!(!admin_oauth.is_admin());
+        assert_eq!(admin_oauth.role(), None);
+
+        let member_session = Auth {
+            user: test_user(Role::Member),
+            method: AuthMethod::Session,
+            member_id: 1,
+        };
+        assert!(!member_session.is_admin());
+        assert_eq!(member_session.role(), Some(Role::Member));
+    }
+
+    #[test]
+    fn independent_user_check_blocks_admins_passwords_activated_and_unmanaged() {
+        let managed_pending = AppUser {
+            password_hash: String::new(),
+            role: Role::Member,
+            activated: false,
+            managed: true,
+            ..test_user(Role::Member)
+        };
+        assert!(!is_independent_user(&managed_pending));
+
+        let managed_blank_password = AppUser {
+            password_hash: "   ".into(),
+            ..managed_pending.clone()
+        };
+        assert!(!is_independent_user(&managed_blank_password));
+
+        let activated_sso_member = AppUser {
+            activated: true,
+            ..managed_pending.clone()
+        };
+        assert!(is_independent_user(&activated_sso_member));
+
+        let unactivated_with_password = AppUser {
+            password_hash: "$2b$12$example".into(),
+            ..managed_pending.clone()
+        };
+        assert!(is_independent_user(&unactivated_with_password));
+
+        let unactivated_admin_no_password = AppUser {
+            role: Role::Admin,
+            ..managed_pending.clone()
+        };
+        assert!(is_independent_user(&unactivated_admin_no_password));
+
+        let unmanaged_pending = AppUser {
+            managed: false,
+            ..managed_pending
+        };
+        assert!(is_independent_user(&unmanaged_pending));
     }
 }
