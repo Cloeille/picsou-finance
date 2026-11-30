@@ -12,6 +12,7 @@ import { InstitutionSearch } from '@/components/sync/InstitutionSearch'
 import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { getErrorDetail, formatApiError } from '@/lib/errors'
+import { isHttpUrl } from '@/lib/utils'
 import {
   useInitiateBankSync,
   useRevolutStatus,
@@ -91,6 +92,10 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
       { institutionId, institutionName },
       {
         onSuccess: (data) => {
+          if (!isHttpUrl(data.authLink)) {
+            setError(t('sync.banks.initiateError'))
+            return
+          }
           if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
             window.location.href = data.authLink
             return

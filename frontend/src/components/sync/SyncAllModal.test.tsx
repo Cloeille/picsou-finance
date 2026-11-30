@@ -1392,4 +1392,26 @@ describe('SyncAllModal Enable Banking NO_ACCOUNTS', () => {
     await waitFor(() =>
       expect(within(row).queryByText('common.errors.serverError')).not.toBeInTheDocument())
   })
+
+  it('blocks a non-HTTP authLink returned on Reconnect and shows a row error', async () => {
+    const originalLocation = window.location
+    let assignedHref: string | null = null
+    Object.defineProperty(window, 'location', {
+      configurable: true, writable: true,
+      value: { ...originalLocation, get href() { return assignedHref ?? 'http://localhost/' }, set href(v: string) { assignedHref = v } },
+    })
+    try {
+      banksFixture = [{ ...NO_ACCOUNTS_BANK, errorCode: null }]
+      apiPost.mockImplementation((url: string) => url === '/sync/11/reconnect'
+        ? Promise.resolve({ data: { requisitionId: 'auth-2', authLink: 'javascript:alert(1)' } })
+        : Promise.reject(new Error(`Unexpected POST ${url}`)))
+      renderModal()
+      const row = (await screen.findByText('Test Bank')).closest('[data-slot="card"]') as HTMLElement
+      fireEvent.click(within(row).getByTitle('sync.banks.reconnect'))
+      expect(await within(row).findByText('sync.banks.initiateError')).toBeInTheDocument()
+      expect(assignedHref).toBeNull()
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, writable: true, value: originalLocation })
+    }
+  })
 })
