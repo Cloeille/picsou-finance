@@ -831,6 +831,9 @@ class CiJobSelectionTest(unittest.TestCase):
         )
         self.assertIn("backend-rs", json.loads(draft["jobs"]))
         self.assertIn("frontend", json.loads(draft["jobs"]))
+        # Without the path filter every job runs, so the sidecar matrix stays full.
+        huge = _select_sidecars([], every=True, changes=(), draft=True)
+        self.assertEqual(json.loads(huge["matrix"]), _legs())
         ready = _select_sidecars(["services/sofidy-auth/main.py"], changes=every)
         self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(json.loads(ready["jobs"])))
         self.assertTrue(DESKTOP_JOBS <= NON_BLOCKING)

@@ -127,7 +127,9 @@ def main(args):
         # The macOS and Windows runs cover the browserless sidecars only.
         if not any(leg["base"] == "python" for leg in selected):
             jobs = [job for job in jobs if job != "native-sidecars"]
-        if os.environ.get("DRAFT") == "true":
+        # With $ALL the job conditions ignore `jobs` and run everything, the sidecar job
+        # included, so its matrix must stay full.
+        if os.environ.get("DRAFT") == "true" and os.environ.get("ALL") != "true":
             jobs = [job for job in jobs if job not in DRAFT_SKIPPED]
             selected = []
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

@@ -112,3 +112,4 @@ image builds, browsers, the sidecar matrix, the macOS and Windows runners) and k
 frontend and the quick checks. `ready_for_review` is one of the `pull_request` triggers, so
 marking the draft ready starts the full run. `ci-ok` stays green on the light run, since it
 checks only what the selector picked, and says so in a notice; a draft cannot be merged anyway.
+A draft too large for the path filter (3000 files) runs everything, as any such pull request does.
