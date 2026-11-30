@@ -3810,7 +3810,8 @@
     "updateInstructions": "Um deine Docker-Instanz zu aktualisieren, führe aus:",
     "copied": "Kopiert",
     "copy": "Kopieren",
-    "cardTitle": "Entdecke Picsou {{version}}"
+    "cardTitle": "Entdecke Picsou {{version}}",
+    "seeMore": "Alles auf GitHub ansehen"
   },
   "desktop": {
     "unavailable": "Nicht in der Desktop-App",
