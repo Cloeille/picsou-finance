@@ -415,8 +415,7 @@ mod tests {
         for uri in bad {
             let detail = bad_request_detail(&[uri]);
             assert_eq!(
-                detail,
-                "redirect_uris must not contain commas, whitespace, or control characters",
+                detail, "redirect_uris must not contain commas, whitespace, or control characters",
                 "for {uri:?}"
             );
         }
