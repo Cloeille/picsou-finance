@@ -186,6 +186,9 @@ test.describe('Phone layout (360px)', () => {
       const cut = await item.evaluate((el) => {
         if (!el.matches(':focus-visible')) return ['not focus-visible']
         const style = getComputedStyle(el)
+        if (style.outlineStyle === 'none' || parseFloat(style.outlineWidth) < 2) {
+          return [`outline suppressed (${style.outlineStyle} ${style.outlineWidth})`]
+        }
         const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
         const box = el.getBoundingClientRect()
         const sides: string[] = []
@@ -202,6 +205,49 @@ test.describe('Phone layout (360px)', () => {
       expect(cut).toEqual([])
     })
   }
+
+  test('keyboard-focused Button, Switch, NativeSelect, and Input render the global focus outline', async ({ page }) => {
+    const readOutline = async (locator: ReturnType<Page['locator']>) => {
+      await expect(locator).toBeVisible()
+      await locator.focus()
+      return locator.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return {
+          focusVisible: el.matches(':focus-visible'),
+          outlineStyle: style.outlineStyle,
+          outlineWidth: parseFloat(style.outlineWidth),
+        }
+      })
+    }
+
+    await open(page, '/budget/settings')
+    for (const slot of ['switch', 'select-trigger'] as const) {
+      const state = await readOutline(page.getByRole('main').locator(`[data-slot="${slot}"]:not([disabled])`).first())
+      expect(state.focusVisible, `${slot} should match :focus-visible`).toBe(true)
+      expect(state.outlineStyle, `${slot} outlineStyle`).not.toBe('none')
+      expect(state.outlineWidth, `${slot} outlineWidth`).toBeGreaterThanOrEqual(2)
+    }
+
+    await open(page, '/budget/transactions')
+    const inputState = await readOutline(page.getByRole('main').locator('[data-slot="input"]:not([disabled])').first())
+    expect(inputState.focusVisible, 'input should match :focus-visible').toBe(true)
+    expect(inputState.outlineStyle, 'input outlineStyle').not.toBe('none')
+    expect(inputState.outlineWidth, 'input outlineWidth').toBeGreaterThanOrEqual(2)
+
+    await open(page, '/accounts')
+    const toggleBtn = page.getByRole('main').locator('[data-slot="button"][aria-pressed]').first()
+    const btnState = await readOutline(toggleBtn)
+    expect(btnState.focusVisible, 'button should match :focus-visible').toBe(true)
+    expect(btnState.outlineStyle, 'button outlineStyle').not.toBe('none')
+    expect(btnState.outlineWidth, 'button outlineWidth').toBeGreaterThanOrEqual(2)
+
+    // Pointer click on a Button should not trigger :focus-visible (run last so pointer
+    // modality cannot affect earlier :focus-visible checks).
+    // Blur first: an element already focused by keyboard keeps :focus-visible when clicked.
+    await toggleBtn.evaluate((el) => (el as HTMLElement).blur())
+    await toggleBtn.click()
+    expect(await toggleBtn.evaluate((el) => el.matches(':focus-visible'))).toBe(false)
+  })
 })
 
 const NAV_INSET = 16
