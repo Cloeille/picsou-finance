@@ -68,7 +68,7 @@ function EbCallLogDialog() {
           </Button>
           {data && data.length > 0 && (
             <Button variant="outline" size="sm" onClick={() => exportTxt(data)}>
-              <DownloadSimple className=".5 size-3.5" />
+              <DownloadSimple className="size-3.5" />
               Export .txt
             </Button>
           )}
@@ -78,7 +78,7 @@ function EbCallLogDialog() {
             disabled={clear.isPending || !data?.length}
             onClick={() => { clear.mutate(); setExpandedIdx(null) }}
           >
-            <Trash className=".5 size-3.5" />
+            <Trash className="size-3.5" />
             Vider
           </Button>
         </div>

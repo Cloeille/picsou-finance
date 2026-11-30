@@ -19,7 +19,7 @@ import { INVESTMENT_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 import { usePreciousMetals } from '@/features/accounts/hooks'
 
 const SELECT_CLS =
-  'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus:border-ring'
+  'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm outline-none focus:border-ring'
 
 type InitialValues = TransactionRequest & { id?: number }
 

@@ -228,7 +228,7 @@ export function ProjectionSection() {
                 className={cn(
                   'inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-medium transition-colors',
                   view === key
-                    ? 'bg-background text-foreground shadow-xs'
+                    ? 'bg-background text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -246,7 +246,7 @@ export function ProjectionSection() {
                 className={cn(
                   'inline-flex h-8 items-center justify-center rounded-md px-3 text-xs font-medium tabular-nums transition-colors',
                   horizon === years
-                    ? 'bg-background text-foreground shadow-xs'
+                    ? 'bg-background text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >

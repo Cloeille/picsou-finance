@@ -99,6 +99,8 @@ describe('LoginPage SSO', () => {
 
     renderLogin()
 
+    expect(screen.getByRole('heading', { level: 1, name: en.auth.login })).toBeInTheDocument()
+
     expect(screen.getByRole('button', { name: 'Sign in with SSO' })).toBeInTheDocument()
     expect(screen.getByText('or')).toBeInTheDocument()
     expect(useSsoInfo).toHaveBeenCalledWith(true)
