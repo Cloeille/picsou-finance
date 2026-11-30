@@ -251,10 +251,21 @@ async fn delete(
                 ));
             }
         }
-        db::query("DELETE FROM app_user WHERE id = $1")
-            .bind(user.id)
-            .execute(&mut tx)
-            .await?;
+        let deleted_username: Option<String> =
+            db::query_scalar("DELETE FROM app_user WHERE id = $1 RETURNING username")
+                .bind(user.id)
+                .fetch_optional(&mut tx)
+                .await?;
+        if let Some(username) = deleted_username {
+            db::query("DELETE FROM oauth2_authorization WHERE principal_name = $1")
+                .bind(&username)
+                .execute(&mut tx)
+                .await?;
+            db::query("DELETE FROM oauth2_authorization_consent WHERE principal_name = $1")
+                .bind(&username)
+                .execute(&mut tx)
+                .await?;
+        }
     }
     db::query("DELETE FROM family_member WHERE id = $1")
         .bind(id)

@@ -77,15 +77,26 @@ pub async fn revoke(
     auth: Auth,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
-    let removed =
-        crate::db::query("DELETE FROM oauth2_authorization WHERE id = $1 AND principal_name = $2")
-            .bind(&id)
-            .bind(&auth.user.username)
-            .execute(&state.db)
-            .await?
-            .rows_affected();
-    if removed == 0 {
+    let mut tx = state.db.begin().await?;
+    let client_id: Option<String> = crate::db::query_scalar(
+        "DELETE FROM oauth2_authorization WHERE id = $1 AND principal_name = $2 \
+         RETURNING registered_client_id",
+    )
+    .bind(&id)
+    .bind(&auth.user.username)
+    .fetch_optional(&mut tx)
+    .await?;
+    let Some(client_id) = client_id else {
         return Err(AppError::NotFound("Connected app not found".into()));
-    }
+    };
+    crate::db::query(
+        "DELETE FROM oauth2_authorization_consent \
+         WHERE registered_client_id = $1 AND principal_name = $2",
+    )
+    .bind(&client_id)
+    .bind(&auth.user.username)
+    .execute(&mut tx)
+    .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

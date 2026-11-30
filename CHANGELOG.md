@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **OAuth2 connected-app revocation, username changes, and member deletion.** Revoking a connected
+  app in Settings → Connected apps now removes its stored OAuth2 consent so the client must obtain
+  interactive consent again to reconnect. Changing a username now moves the user's OAuth2
+  authorizations and consents to the new username in the same transaction, and deleting a family
+  member removes their OAuth2 authorizations and consents so another member cannot inherit them.
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on

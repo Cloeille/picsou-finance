@@ -563,11 +563,53 @@ pub async fn change_username(
         );
     }
     let persistent_device = is_persistent_device(&state, &headers, &user).await?;
+    let mut tx = state.db.begin().await?;
+    let old_username: String =
+        crate::db::query_scalar("SELECT username FROM app_user WHERE id = $1 FOR UPDATE")
+            .bind(user.id)
+            .fetch_optional(&mut tx)
+            .await?
+            .ok_or(AppError::BadCredentials)?;
+    if new_username == old_username {
+        return Ok(axum::Json(UsernameResponse {
+            username: old_username,
+        })
+        .into_response());
+    }
+    if users::exists_by_username(&mut tx, &new_username).await? {
+        return Ok(
+            Problem::with_detail(StatusCode::CONFLICT, "Username already taken").into_response(),
+        );
+    }
     crate::db::query("UPDATE app_user SET username = $1, updated_at = now() WHERE id = $2")
         .bind(&new_username)
         .bind(user.id)
-        .execute(&state.db)
+        .execute(&mut tx)
         .await?;
+    // Clear any stale rows orphaned under the freed username before reassigning this user's rows.
+    crate::db::query("DELETE FROM oauth2_authorization WHERE principal_name = $1")
+        .bind(&new_username)
+        .execute(&mut tx)
+        .await?;
+    crate::db::query("DELETE FROM oauth2_authorization_consent WHERE principal_name = $1")
+        .bind(&new_username)
+        .execute(&mut tx)
+        .await?;
+    crate::db::query(
+        "UPDATE oauth2_authorization SET principal_name = $1 WHERE principal_name = $2",
+    )
+    .bind(&new_username)
+    .bind(&old_username)
+    .execute(&mut tx)
+    .await?;
+    crate::db::query(
+        "UPDATE oauth2_authorization_consent SET principal_name = $1 WHERE principal_name = $2",
+    )
+    .bind(&new_username)
+    .bind(&old_username)
+    .execute(&mut tx)
+    .await?;
+    tx.commit().await?;
     user.username = new_username.clone();
     if state.config.sso.enabled()
         && request_access_claims(&state, &headers)

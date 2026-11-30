@@ -1,6 +1,6 @@
 # Feature: Remote-MCP OAuth for third-party clients (claude.ai)
 
-> Last updated: 2026-10-31
+> Last updated: 2026-11-30
 
 ## Context
 
@@ -79,7 +79,16 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
   `oauth2_authorization`, `oauth2_authorization_consent`, Flyway `V54`), so registered clients and
   authorizations survive redeploys. `picsou-ios` is seeded at startup if absent.
 - **Revocation:** Settings → "Connected apps" (`GET/DELETE /api/connected-apps`, cookie-authed,
-  member-scoped) lists and revokes OAuth authorizations, mirroring access-key revoke.
+  member-scoped) lists and revokes OAuth authorizations, mirroring access-key revoke. Revoking an
+  authorization also deletes the matching `(registered_client_id, principal_name)` row in
+  `oauth2_authorization_consent` in the same transaction so the client must go through interactive
+  consent again to reconnect.
+- **Username changes and member deletion:** Both `oauth2_authorization` and
+  `oauth2_authorization_consent` key rows on `principal_name` (`app_user.username`) with no foreign
+  key. `PATCH /api/auth/username` updates `principal_name` in both tables inside the same
+  transaction as `app_user.username` (clearing any stale orphaned rows for the target username
+  first), and `DELETE /api/family/members/{id}` removes the deleted user's rows from both tables in
+  the same transaction.
 
 ## Key files
 
