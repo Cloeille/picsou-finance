@@ -4,11 +4,14 @@ use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, Client, TestApp};
 use reqwest::StatusCode;
 use serde_json::json;
 
-/// Enrolls the admin and returns (secret, recovery codes).
-async fn enroll(app: &TestApp, client: &Client) -> (String, Vec<String>) {
+async fn enroll_with_password(
+    app: &TestApp,
+    client: &Client,
+    password: &str,
+) -> (String, Vec<String>) {
     let init = client
         .post("/api/auth/mfa/enroll/init")
-        .json(&json!({"currentPassword": ADMIN_PASSWORD}))
+        .json(&json!({"currentPassword": password}))
         .send()
         .await;
     assert_eq!(init.status, StatusCode::OK);
@@ -21,20 +24,24 @@ async fn enroll(app: &TestApp, client: &Client) -> (String, Vec<String>) {
             .unwrap()
             .starts_with("data:image/png;base64,iVBOR")
     );
-    let code = picsou::setup_auth::mfa::current_code(&app.state, &secret).unwrap();
     let verified = client
         .post("/api/auth/mfa/enroll/verify")
-        .json(&json!({"code": code}))
+        .json(&json!({"code": code(app, &secret)}))
         .send()
         .await;
     assert_eq!(verified.status, StatusCode::OK);
-    let codes: Vec<String> = verified.json()["recoveryCodes"]
+    let codes = verified.json()["recoveryCodes"]
         .as_array()
         .unwrap()
         .iter()
         .map(|c| c.as_str().unwrap().to_owned())
         .collect();
     (secret, codes)
+}
+
+/// Enrolls the admin and returns (secret, recovery codes).
+async fn enroll(app: &TestApp, client: &Client) -> (String, Vec<String>) {
+    enroll_with_password(app, client, ADMIN_PASSWORD).await
 }
 
 fn code(app: &TestApp, secret: &str) -> String {
@@ -191,7 +198,7 @@ async fn login_challenge() {
         .send()
         .await;
     assert_eq!(recovery.status, StatusCode::OK);
-    // Five verifications per IP per 15 minutes.
+    // Five verifications per user per 15 minutes.
     app.clock.advance(Duration::from_secs(15 * 60));
     let third = app.client();
     third
@@ -516,5 +523,357 @@ async fn disable_rolls_back_when_deleting_mfa_fails() {
     assert_eq!(
         status["remainingRecoveryCodes"], 10,
         "recovery codes must not be deleted when disabling 2FA rolls back"
+    );
+}
+
+async fn app_with_proxy() -> TestApp {
+    TestApp::builder()
+        .with_admin()
+        .env("PICSOU_PROXY_IP", "127.0.0.1")
+        .spawn()
+        .await
+}
+
+async fn post_from(
+    client: &Client,
+    path: &str,
+    ip: &str,
+    body: &serde_json::Value,
+) -> picsou::testing::Response {
+    client
+        .post(path)
+        .header("x-forwarded-for", ip)
+        .json(body)
+        .send()
+        .await
+}
+
+async fn start_mfa_login(app: &TestApp, username: &str, password: &str, ip: &str) -> Client {
+    let client = app.client();
+    let resp = post_from(
+        &client,
+        "/api/auth/login",
+        ip,
+        &json!({"username": username, "password": password}),
+    )
+    .await;
+    assert_eq!(resp.status, StatusCode::OK);
+    assert_eq!(resp.json()["mfaRequired"], true);
+    assert!(client.cookie("mfa_challenge_token").is_some());
+    client
+}
+
+fn wrong_code(app: &TestApp, secret: &str) -> &'static str {
+    if code(app, secret) == "000000" {
+        "111111"
+    } else {
+        "000000"
+    }
+}
+
+#[tokio::test]
+async fn mfa_challenge_is_rejected_after_password_change_or_deactivation() {
+    let app = TestApp::with_admin().await;
+    let active = app.login_admin().await;
+    let (secret, _) = enroll(&app, &active).await;
+    app.clock.advance(Duration::from_secs(30));
+
+    // Password change bumps token_version -> outstanding challenge fails.
+    let stale_after_pw = start_mfa_login(&app, ADMIN_USERNAME, ADMIN_PASSWORD, "127.0.0.1").await;
+    assert_eq!(
+        active
+            .post("/api/auth/change-password")
+            .json(&json!({"currentPassword": ADMIN_PASSWORD, "newPassword": "a-new-password"}))
+            .send()
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let rejected = stale_after_pw
+        .post("/api/auth/mfa/verify")
+        .json(&json!({"code": code(&app, &secret)}))
+        .send()
+        .await;
+    assert_eq!(rejected.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(rejected.json()["detail"], "Invalid MFA challenge");
+    assert!(stale_after_pw.cookie("mfa_challenge_token").is_none());
+    assert!(stale_after_pw.cookie("access_token").is_none());
+
+    // Deactivation without bumping token_version -> outstanding challenge fails.
+    let stale_after_disable =
+        start_mfa_login(&app, ADMIN_USERNAME, "a-new-password", "127.0.0.1").await;
+    picsou::db::query("UPDATE app_user SET is_activated = false WHERE username = $1")
+        .bind(ADMIN_USERNAME)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let deactivated = stale_after_disable
+        .post("/api/auth/mfa/verify")
+        .json(&json!({"code": code(&app, &secret)}))
+        .send()
+        .await;
+    assert_eq!(deactivated.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(deactivated.json()["detail"], "Invalid MFA challenge");
+    assert!(stale_after_disable.cookie("mfa_challenge_token").is_none());
+    assert!(stale_after_disable.cookie("access_token").is_none());
+}
+
+#[tokio::test]
+async fn mfa_verify_is_throttled_per_user_across_ips_and_capped_per_ip() {
+    let app = app_with_proxy().await;
+    let (admin_secret, _) = enroll(&app, &app.login_admin().await).await;
+    app.create_member("bob", "bob-password-1").await;
+    let (bob_secret, _) = enroll_with_password(
+        &app,
+        &app.login("bob", "bob-password-1").await,
+        "bob-password-1",
+    )
+    .await;
+    app.clock.advance(Duration::from_secs(30));
+
+    let admin = start_mfa_login(&app, ADMIN_USERNAME, ADMIN_PASSWORD, "203.0.113.1").await;
+    let bad = json!({"code": wrong_code(&app, &admin_secret)});
+    for i in 1..=5 {
+        let ip = format!("203.0.113.{i}");
+        assert_eq!(
+            post_from(&admin, "/api/auth/mfa/verify", &ip, &bad)
+                .await
+                .status,
+            StatusCode::BAD_REQUEST,
+            "attempt {i}"
+        );
+    }
+    let valid = json!({"code": code(&app, &admin_secret)});
+    assert_eq!(
+        post_from(&admin, "/api/auth/mfa/verify", "203.0.113.6", &valid)
+            .await
+            .status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert!(admin.cookie("mfa_challenge_token").is_none());
+
+    // Another user sharing an IP admin already used is unaffected.
+    let bob = start_mfa_login(&app, "bob", "bob-password-1", "203.0.113.1").await;
+    assert_eq!(
+        post_from(
+            &bob,
+            "/api/auth/mfa/verify",
+            "203.0.113.1",
+            &json!({"code": code(&app, &bob_secret)}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    // Cookie-less spam from a single IP still hits the coarse per-IP cap (20/15m).
+    let spammer = app.client();
+    for i in 1..=20 {
+        assert_eq!(
+            post_from(
+                &spammer,
+                "/api/auth/mfa/verify",
+                "198.51.100.1",
+                &json!({"code": "123456"}),
+            )
+            .await
+            .status,
+            StatusCode::UNAUTHORIZED,
+            "ip attempt {i}"
+        );
+    }
+    assert_eq!(
+        post_from(
+            &spammer,
+            "/api/auth/mfa/verify",
+            "198.51.100.1",
+            &json!({"code": "123456"}),
+        )
+        .await
+        .status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    app.clock.advance(Duration::from_secs(15 * 60));
+    let retry = start_mfa_login(&app, ADMIN_USERNAME, ADMIN_PASSWORD, "203.0.113.7").await;
+    assert_eq!(
+        post_from(
+            &retry,
+            "/api/auth/mfa/verify",
+            "203.0.113.7",
+            &json!({"code": code(&app, &admin_secret)}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn mfa_enroll_endpoints_are_throttled_per_user_across_ips() {
+    let app = app_with_proxy().await;
+    let client = app.login_admin().await;
+
+    let wrong_pw = json!({"currentPassword": "wrong-password"});
+    let right_pw = json!({"currentPassword": ADMIN_PASSWORD});
+    for i in 1..=10 {
+        let ip = format!("203.0.113.{i}");
+        assert_eq!(
+            post_from(&client, "/api/auth/mfa/enroll/init", &ip, &wrong_pw)
+                .await
+                .status,
+            StatusCode::BAD_REQUEST,
+            "init attempt {i}"
+        );
+    }
+    assert_eq!(
+        post_from(
+            &client,
+            "/api/auth/mfa/enroll/init",
+            "203.0.113.11",
+            &right_pw
+        )
+        .await
+        .status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    app.clock.advance(Duration::from_secs(60 * 60));
+    assert_eq!(
+        client.post("/api/auth/refresh").send().await.status,
+        StatusCode::OK
+    );
+    let init = post_from(
+        &client,
+        "/api/auth/mfa/enroll/init",
+        "203.0.113.12",
+        &right_pw,
+    )
+    .await;
+    assert_eq!(init.status, StatusCode::OK);
+    let secret = init.json()["secret"].as_str().unwrap().to_owned();
+
+    let bad = json!({"code": wrong_code(&app, &secret)});
+    for i in 1..=5 {
+        let ip = format!("203.0.113.{i}");
+        assert_eq!(
+            post_from(&client, "/api/auth/mfa/enroll/verify", &ip, &bad)
+                .await
+                .status,
+            StatusCode::BAD_REQUEST,
+            "verify attempt {i}"
+        );
+    }
+    assert_eq!(
+        post_from(
+            &client,
+            "/api/auth/mfa/enroll/verify",
+            "203.0.113.6",
+            &json!({"code": code(&app, &secret)}),
+        )
+        .await
+        .status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    app.clock.advance(Duration::from_secs(15 * 60));
+    assert_eq!(
+        client.post("/api/auth/refresh").send().await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_from(
+            &client,
+            "/api/auth/mfa/enroll/verify",
+            "203.0.113.7",
+            &json!({"code": code(&app, &secret)}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn mfa_disable_and_regenerate_are_throttled_per_user() {
+    let app = app_with_proxy().await;
+    let client = app.login_admin().await;
+    let (secret, _) = enroll(&app, &client).await;
+    app.clock.advance(Duration::from_secs(30));
+
+    let bad = json!({"currentPassword": ADMIN_PASSWORD, "code": wrong_code(&app, &secret)});
+    for i in 1..=3 {
+        let ip = format!("203.0.113.{i}");
+        assert_eq!(
+            post_from(&client, "/api/auth/mfa/disable", &ip, &bad)
+                .await
+                .status,
+            StatusCode::BAD_REQUEST,
+            "disable {i}"
+        );
+    }
+    for i in 4..=5 {
+        let ip = format!("203.0.113.{i}");
+        assert_eq!(
+            post_from(
+                &client,
+                "/api/auth/mfa/recovery-codes/regenerate",
+                &ip,
+                &bad
+            )
+            .await
+            .status,
+            StatusCode::BAD_REQUEST,
+            "regenerate {i}"
+        );
+    }
+
+    let valid = json!({"currentPassword": ADMIN_PASSWORD, "code": code(&app, &secret)});
+    assert_eq!(
+        post_from(&client, "/api/auth/mfa/disable", "203.0.113.6", &valid)
+            .await
+            .status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        post_from(
+            &client,
+            "/api/auth/mfa/recovery-codes/regenerate",
+            "203.0.113.7",
+            &valid,
+        )
+        .await
+        .status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    app.clock.advance(Duration::from_secs(15 * 60));
+    assert_eq!(
+        client.post("/api/auth/refresh").send().await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_from(
+            &client,
+            "/api/auth/mfa/recovery-codes/regenerate",
+            "203.0.113.8",
+            &json!({"currentPassword": ADMIN_PASSWORD, "code": code(&app, &secret)}),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    app.clock.advance(Duration::from_secs(30));
+    assert_eq!(
+        post_from(
+            &client,
+            "/api/auth/mfa/disable",
+            "203.0.113.9",
+            &json!({"currentPassword": ADMIN_PASSWORD, "code": code(&app, &secret)}),
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
     );
 }
