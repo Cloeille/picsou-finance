@@ -53,8 +53,8 @@ export const budgetApi = {
   deleteRule: (id: number) => api.delete(`/categorization-rules/${id}`),
   recategorize: () =>
     api.post<{ categorized: number }>('/categorization-rules/recategorize').then(r => r.data),
-  previewRule: (data: RulePreviewRequest) =>
-    api.post<RulePreviewResponse>('/categorization-rules/preview', data).then(r => r.data),
+  previewRule: (data: RulePreviewRequest, signal?: AbortSignal) =>
+    api.post<RulePreviewResponse>('/categorization-rules/preview', data, { signal }).then(r => r.data),
 
   // ─── Cross-account transaction search ────────────────────────────────────
   searchTransactions: (from: string, to: string, accountId?: number, categoryId?: number) => {
