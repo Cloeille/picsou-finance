@@ -396,7 +396,12 @@ async fn retry_on_an_authorized_empty_session_marks_no_accounts_and_stops_furthe
         .expect(3)
         .mount(&b.server)
         .await;
+    let past_cooldown = picsou::sync::enable_banking::service::RETRY_COOLDOWN
+        .to_std()
+        .unwrap()
+        + std::time::Duration::from_secs(60);
 
+    b.app.clock.advance(past_cooldown);
     let first = retry_failed_reporting(&b.app.state, b.member_id).await;
     assert_eq!(first.status, SyncStatus::Failed);
     let error_code: Option<String> =
@@ -407,7 +412,8 @@ async fn retry_on_an_authorized_empty_session_marks_no_accounts_and_stops_furthe
             .unwrap();
     assert_eq!(error_code.as_deref(), Some("ENABLE_BANKING_NO_ACCOUNTS"));
 
-    // Subsequent scheduled retries must not hit Enable Banking again.
+    // Subsequent scheduled retries must not hit Enable Banking again, even past the cooldown.
+    b.app.clock.advance(past_cooldown);
     let second = retry_failed_reporting(&b.app.state, b.member_id).await;
     assert_eq!(second.status, SyncStatus::SkippedNotConnected);
 
