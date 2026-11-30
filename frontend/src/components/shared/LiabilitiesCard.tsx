@@ -78,11 +78,11 @@ function LoanProgress({ liability }: { liability: DashboardLiability }) {
       <div className="flex items-center gap-1.5">
         <span
           aria-label="Parameters not configured"
-          className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-muted-foreground/30 text-[9px] text-muted-foreground/40"
+          className="flex size-3.5 shrink-0 items-center justify-center rounded-full border border-muted-foreground/60 text-[9px] text-muted-foreground"
         >
           i
         </span>
-        <span className="text-xs italic text-muted-foreground/50">
+        <span className="text-xs italic text-muted-foreground">
           {t('dashboard.loanParamsUnconfigured')}
         </span>
       </div>
