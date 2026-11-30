@@ -253,16 +253,23 @@ function makeClient() {
 
 const REVOLUT_ACCOUNT = { ...TR_ACCOUNT, id: 3, name: 'Revolut Main', type: 'CHECKING', provider: 'Revolut' }
 
-function renderModal(onOpenChange: (open: boolean) => void = () => {}) {
+function renderModal(
+  onOpenChange: (open: boolean) => void = () => {},
+  onActiveSyncChange?: (active: boolean) => void,
+) {
+  const client = makeClient()
   function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <QueryClientProvider client={makeClient()}>
+      <QueryClientProvider client={client}>
         <TooltipProvider>{children}</TooltipProvider>
       </QueryClientProvider>
     )
   }
 
-  render(<SyncAllModal open onOpenChange={onOpenChange} />, { wrapper: Wrapper })
+  return render(
+    <SyncAllModal open onOpenChange={onOpenChange} onActiveSyncChange={onActiveSyncChange} />,
+    { wrapper: Wrapper },
+  )
 }
 
 /** Opens the TR inline auth form and fills phone + PIN. */
@@ -488,6 +495,15 @@ describe('SyncAllModal session providers', () => {
 
     const amundiRow = screen.getByText('Amundi').closest('[data-slot="card"]') as HTMLElement
     expect(within(amundiRow).getByRole('button').querySelector('.animate-spin')).toBeNull()
+  })
+
+  it('stays active while a server-side sync job runs so its completion still refreshes the views', async () => {
+    corumStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'RUNNING', lastSyncCompletedAt: '2026-08-10T08:00:00Z' }
+    const onActiveSyncChange = vi.fn()
+    renderModal(vi.fn(), onActiveSyncChange)
+
+    await screen.findByText('CORUM')
+    await waitFor(() => expect(onActiveSyncChange).toHaveBeenLastCalledWith(true))
   })
 
   it('lists a provider whose session is live', async () => {
@@ -1113,6 +1129,32 @@ describe('SyncAllModal Revolut and "Sync all"', () => {
     }))
   })
 
+  it('notifies onActiveSyncChange while Revolut discovery runs and still confirms after the dialog closes', async () => {
+    revolutStatus = REVOLUT_REMEMBERED
+    const onActiveSyncChange = vi.fn()
+    let finishDiscovery!: () => void
+    const defaultGet = apiGet.getMockImplementation()!
+    apiGet.mockImplementation((url: string) =>
+      url === '/revolut/sync/progress'
+        ? new Promise((resolve) => { finishDiscovery = () => resolve({ data: REVOLUT_DONE }) })
+        : defaultGet(url),
+    )
+
+    const { rerender } = renderModal(vi.fn(), onActiveSyncChange)
+    const row = (await screen.findByText('Revolut')).closest('[data-slot="card"]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button'))
+    await waitFor(() => expect(onActiveSyncChange).toHaveBeenCalledWith(true))
+
+    rerender(<SyncAllModal open={false} onOpenChange={vi.fn()} onActiveSyncChange={onActiveSyncChange} />)
+    await waitFor(() => expect(finishDiscovery).toBeDefined())
+    finishDiscovery()
+
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/revolut/sync/confirm', {
+      selectedExternalIds: ['acc-1', 'acc-2'], remember: true, voluntary: false,
+    }))
+    await waitFor(() => expect(onActiveSyncChange).toHaveBeenLastCalledWith(false))
+  })
+
   it('shows an immediate discovery error without confirming accounts', async () => {
     revolutStatus = REVOLUT_REMEMBERED
     apiPost.mockImplementation((url: string) => {
@@ -1391,5 +1433,27 @@ describe('SyncAllModal Enable Banking NO_ACCOUNTS', () => {
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/sync/11/reconnect'))
     await waitFor(() =>
       expect(within(row).queryByText('common.errors.serverError')).not.toBeInTheDocument())
+  })
+
+  it('blocks a non-HTTP authLink returned on Reconnect and shows a row error', async () => {
+    const originalLocation = window.location
+    let assignedHref: string | null = null
+    Object.defineProperty(window, 'location', {
+      configurable: true, writable: true,
+      value: { ...originalLocation, get href() { return assignedHref ?? 'http://localhost/' }, set href(v: string) { assignedHref = v } },
+    })
+    try {
+      banksFixture = [{ ...NO_ACCOUNTS_BANK, errorCode: null }]
+      apiPost.mockImplementation((url: string) => url === '/sync/11/reconnect'
+        ? Promise.resolve({ data: { requisitionId: 'auth-2', authLink: 'javascript:alert(1)' } })
+        : Promise.reject(new Error(`Unexpected POST ${url}`)))
+      renderModal()
+      const row = (await screen.findByText('Test Bank')).closest('[data-slot="card"]') as HTMLElement
+      fireEvent.click(within(row).getByTitle('sync.banks.reconnect'))
+      expect(await within(row).findByText('sync.banks.initiateError')).toBeInTheDocument()
+      expect(assignedHref).toBeNull()
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, writable: true, value: originalLocation })
+    }
   })
 })

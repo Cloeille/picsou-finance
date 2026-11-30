@@ -29,7 +29,12 @@ export function TransactionRow({ transaction: tx, logoUrlFor, onClick, index = 0
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
       onClick={() => onClick?.(tx)}
-      onKeyDown={(e) => { if (onClick && (e.key === 'Enter' || e.key === ' ')) onClick(tx) }}
+      onKeyDown={(e) => {
+        if (onClick && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          onClick(tx)
+        }
+      }}
       className={cn(
         'flex items-center justify-between rounded-xl px-4 py-3 transition-colors',
         onClick ? 'cursor-pointer hover:bg-muted/60' : 'hover:bg-muted/60',
