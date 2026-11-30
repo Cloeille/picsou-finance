@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Manual transaction currency default and multi-currency ledger balances.** Adding a manual
+  transaction without an explicit currency now inherits the account's currency instead of defaulting
+  to `EUR`, and manual ledger balance recalculation converts foreign-currency transactions into the
+  account's currency (returning HTTP 422 if a required FX rate is unavailable) so balances and
+  reconstructed snapshots stay aligned.
 - **Helm chart hardening and Compose alignment.** Fixed a render panic in `migration-job.yaml` when
   `app.podLabels` is set to `null`, added `seccompProfile: RuntimeDefault` and
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled

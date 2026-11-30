@@ -178,6 +178,25 @@ pub async fn sum_amount<'e>(db: impl DbExec<'e>, account_id: i64) -> sqlx::Resul
     .await
 }
 
+/// The sum of every row of the account, grouped by `native_currency`.
+pub async fn sum_amount_by_currency<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Vec<(String, Decimal)>> {
+    let sum = if db.is_sqlite() {
+        "COALESCE(dec_sum(amount), '0') AS amount"
+    } else {
+        "COALESCE(SUM(amount), 0)"
+    };
+    crate::db::query_as(&format!(
+        "SELECT native_currency, {sum} FROM \"transaction\" WHERE account_id = $1 \
+         GROUP BY native_currency ORDER BY native_currency"
+    ))
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
+
 /// The sum of the rows booked after a statement typed on date at entered_at: later days, and
 /// the same day's rows created after it.
 pub async fn sum_amount_after_statement<'e>(
@@ -199,6 +218,31 @@ pub async fn sum_amount_after_statement<'e>(
     .bind(date)
     .bind(entered_at)
     .fetch_one(db)
+    .await
+}
+
+/// The sum of the rows booked after a statement typed on date at entered_at, grouped by
+/// `native_currency`: later days, and the same day's rows created after it.
+pub async fn sum_amount_by_currency_after_statement<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    date: NaiveDate,
+    entered_at: DateTime<Utc>,
+) -> sqlx::Result<Vec<(String, Decimal)>> {
+    let sum = if db.is_sqlite() {
+        "COALESCE(dec_sum(amount), '0') AS amount"
+    } else {
+        "COALESCE(SUM(amount), 0)"
+    };
+    crate::db::query_as(&format!(
+        "SELECT native_currency, {sum} FROM \"transaction\" WHERE account_id = $1 \
+         AND (date > $2 OR (date = $2 AND created_at > $3)) \
+         GROUP BY native_currency ORDER BY native_currency"
+    ))
+    .bind(account_id)
+    .bind(date)
+    .bind(entered_at)
+    .fetch_all(db)
     .await
 }
 
