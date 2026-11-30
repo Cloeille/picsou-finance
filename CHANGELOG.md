@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Tailwind `outline-none`, resting shadows, and one-off focus-ring overrides on core interactive UI
   primitives and custom controls so the centralized `:focus-visible` outline in `index.css` stays
   visible without double rings in Tailwind CSS v4.
+- **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
+  Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
+  alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
+  re-sync and preventing duplicate rows when syncing the same account through Enable Banking.
 - **First-launch setup wizard completion and reduced-motion intro.** The Done step now stays
   mounted after `POST /api/setup/complete` flips setup status to complete so auto-login, the
   summary, and the dashboard button can finish instead of bouncing prematurely to `/`; direct

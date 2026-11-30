@@ -1367,7 +1367,7 @@ async fn upsert_account(
         &saved,
         &data.transactions,
         context,
-        SOURCE,
+        sidecar_import::SidecarProvider::Bnp,
         state.clock.now(),
     )
     .await?;
