@@ -678,3 +678,116 @@ async fn export_from_postgres_refuses_a_history_ahead_of_this_binary() {
     assert!(matches!(err, ArchiveError::SchemaMismatch(_)), "{err}");
     assert!(!out.exists());
 }
+
+#[tokio::test]
+async fn an_external_sqlite_connection_without_lockfile_is_still_refused() {
+    let source = Instance::new("src17");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    let out = source.root.join("out.picsou-archive");
+    export_sqlite(&source, &out).await;
+
+    let target = Instance::new("dst17");
+    target.write_secrets(TARGET_KEY);
+    target.seed_sqlite(&["carol"]);
+    // Open directly via rusqlite without SqliteDb so `<db>.lock` is not held, simulating an
+    // external SQLite client or older Picsou binary.
+    let external = rusqlite::Connection::open(target.db()).expect("external open");
+    external
+        .query_row("SELECT COUNT(*) FROM app_user", [], |r| r.get::<_, i64>(0))
+        .expect("touch WAL");
+
+    let err = import_archive(&out, &target.db(), true, &target.env())
+        .await
+        .expect_err("external WAL connection must block import");
+    assert!(matches!(err, ArchiveError::InUse(_)), "{err}");
+    assert_eq!(target.usernames(), ["carol"]);
+    assert!(backups(&target).is_empty());
+
+    drop(external);
+    import_archive(&out, &target.db(), true, &target.env())
+        .await
+        .expect("import succeeds once external connection closes");
+    assert_eq!(target.usernames(), ["alice"]);
+}
+
+#[tokio::test]
+async fn a_failed_verification_leaves_an_uncheckpointed_target_wal_untouched() {
+    let source = Instance::new("src18");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    export_sqlite(&source, &source.root.join("out.picsou-archive")).await;
+    let bad = archive_with_manifest(&source, "bad-wal", |m| {
+        m.table_counts.insert("app_user".to_owned(), 99);
+    });
+
+    // Build a stopped target database that has an uncheckpointed WAL file (for instance after an
+    // unclean shutdown), by copying `picsou.db` and `picsou.db-wal` while a writer holds WAL pages
+    // with autocheckpoint disabled.
+    let writer_dir = Instance::new("wal-maker");
+    writer_dir.seed_sqlite(&["carol"]);
+    let conn = rusqlite::Connection::open(writer_dir.db()).expect("open wal maker");
+    conn.pragma_update(None, "wal_autocheckpoint", 0)
+        .expect("disable autocheckpoint");
+    conn.execute(
+        "INSERT INTO family_member (id, display_name) VALUES (2, 'dave')",
+        [],
+    )
+    .expect("insert member");
+    let wal_src = PathBuf::from(format!("{}-wal", writer_dir.db().display()));
+    assert!(
+        std::fs::metadata(&wal_src).expect("wal exists").len() > 0,
+        "expected uncheckpointed WAL pages"
+    );
+
+    let target = Instance::new("dst18");
+    target.write_secrets(TARGET_KEY);
+    std::fs::copy(writer_dir.db(), target.db()).expect("copy db");
+    let target_wal = PathBuf::from(format!("{}-wal", target.db().display()));
+    std::fs::copy(&wal_src, &target_wal).expect("copy wal");
+    drop(conn);
+
+    let wal_before = std::fs::read(&target_wal).expect("read wal before");
+    let db_before = std::fs::read(target.db()).expect("read db before");
+
+    let err = import_archive(&bad, &target.db(), true, &target.env())
+        .await
+        .expect_err("count mismatch must fail in staging");
+    assert!(matches!(err, ArchiveError::Verification(_)), "{err}");
+    assert_eq!(
+        std::fs::read(&target_wal).expect("wal still present"),
+        wal_before,
+        "failed verification must not checkpoint or remove the target WAL"
+    );
+    assert_eq!(std::fs::read(target.db()).expect("db unchanged"), db_before);
+    assert!(backups(&target).is_empty());
+}
+
+#[tokio::test]
+async fn a_stale_rollback_journal_is_moved_aside_on_replace() {
+    let source = Instance::new("src19");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    let out = source.root.join("out.picsou-archive");
+    export_sqlite(&source, &out).await;
+
+    let target = Instance::new("dst19");
+    target.write_secrets(TARGET_KEY);
+    target.seed_sqlite(&["carol"]);
+    let journal = PathBuf::from(format!("{}-journal", target.db().display()));
+    std::fs::write(&journal, b"stale-rollback-journal").expect("write stale journal");
+
+    let imported = import_archive(&out, &target.db(), true, &target.env())
+        .await
+        .expect("import with --replace");
+    assert!(
+        !journal.exists(),
+        "stale rollback journal must not remain beside the imported database"
+    );
+    let bak = imported.backup_dir.expect("backup dir");
+    assert_eq!(
+        std::fs::read(bak.join("picsou.db-journal")).expect("backed up journal"),
+        b"stale-rollback-journal"
+    );
+    assert_eq!(target.usernames(), ["alice"]);
+}

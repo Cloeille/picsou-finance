@@ -25,12 +25,11 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use zeroize::Zeroizing;
 
-use super::flyway;
-use super::sqlite::export_pg::{ExportError, export_pg_to_sqlite};
+use super::sqlite::export_pg::{ExportError, export_pg_to_sqlite_verified};
 use super::sqlite::migrate::{HISTORY_TABLE, migrations};
 use super::sqlite::{SqliteDb, SqliteError};
 use crate::clock::{Clock, SystemClock};
-use crate::config::Env;
+use crate::config::{Config, Env};
 use crate::crypto::encryption::CryptoEncryption;
 use crate::crypto::secrets::crypto_key_file;
 
@@ -61,7 +60,6 @@ const MAX_KEY_BYTES: u64 = 64 << 10;
 pub const MAX_ENTRY_BYTES: u64 = 1 << 30;
 /// A sealed archive: the largest entry plus the zip framing, the manifest and the keys.
 pub const MAX_ARCHIVE_BYTES: u64 = MAX_ENTRY_BYTES + (16 << 20);
-const DEFAULT_ENABLEBANKING_KEY_PATH: &str = "/data/keys/enablebanking-private.pem";
 const INUSE_BUSY_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
@@ -104,7 +102,7 @@ pub enum ArchiveError {
     KeyOverridden,
     #[error("imported database failed verification: {0}")]
     Verification(String),
-    #[error("{what} is larger than {} MiB", .limit >> 20)]
+    #[error("{what} is larger than {}", format_size_limit(*limit))]
     TooLarge { what: &'static str, limit: u64 },
     #[error(
         "the database migration history does not match this binary ({0}): run `picsou migrate` with the same version first"
@@ -121,6 +119,24 @@ pub enum ArchiveError {
     Rusqlite(#[from] rusqlite::Error),
     #[error("PostgreSQL export failed: {0}")]
     Export(#[from] ExportError),
+    #[error(
+        "{primary}; rollback was incomplete (restore manually from the retained backup paths): {}",
+        failures.join("; ")
+    )]
+    RollbackIncomplete {
+        primary: Box<ArchiveError>,
+        failures: Vec<String>,
+    },
+}
+
+fn format_size_limit(limit: u64) -> String {
+    if limit >= (1 << 20) && limit.is_multiple_of(1 << 20) {
+        format!("{} MiB", limit >> 20)
+    } else if limit >= (1 << 10) && limit.is_multiple_of(1 << 10) {
+        format!("{} KiB", limit >> 10)
+    } else {
+        format!("{limit} bytes")
+    }
 }
 
 fn io_err(context: &'static str) -> impl FnOnce(std::io::Error) -> ArchiveError {
@@ -498,6 +514,7 @@ fn latest_migration(conn: &Connection) -> Result<String, ArchiveError> {
 }
 
 fn open_read_only(path: &Path) -> Result<Connection, rusqlite::Error> {
+    super::sqlite::initialize_library();
     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
 }
 
@@ -509,6 +526,18 @@ fn set_mode(path: &Path, mode: u32) {
 
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) {}
+
+fn create_private_dir(dir: &Path, context: &'static str) -> Result<(), ArchiveError> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir).map_err(io_err(context))?;
+    set_mode(dir, 0o700);
+    Ok(())
+}
 
 /// Creates a new file readable by its owner only; never overwrites. A file this call created and
 /// could not finish writing is removed, so no empty key file is left behind.
@@ -553,8 +582,7 @@ impl Scratch {
             rand::rng().random::<u64>()
         );
         let dir = parent.join(name);
-        std::fs::create_dir_all(&dir).map_err(io_err("cannot create a scratch directory"))?;
-        set_mode(&dir, 0o700);
+        create_private_dir(&dir, "cannot create a scratch directory")?;
         Ok(Self(dir))
     }
 }
@@ -580,20 +608,48 @@ fn check_size(what: &'static str, len: u64, limit: u64) -> Result<(), ArchiveErr
     Ok(())
 }
 
+/// Reads a file up to `limit` bytes into a `Zeroizing` buffer. Returns `Ok(None)` when the file
+/// does not exist; any other I/O error fails explicitly, and files larger than `limit` fail with
+/// `TooLarge` before allocating more than `limit + 1` bytes.
+fn read_bounded(
+    path: &Path,
+    what: &'static str,
+    limit: u64,
+    context: &'static str,
+) -> Result<Option<Zeroizing<Vec<u8>>>, ArchiveError> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io_err(context)(e)),
+    };
+    let meta_len = file.metadata().map_err(io_err(context))?.len();
+    check_size(what, meta_len, limit)?;
+    let capacity = usize::try_from(meta_len.min(limit) + 1).unwrap_or(0);
+    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_err(context))?;
+    check_size(what, bytes.len() as u64, limit)?;
+    Ok(Some(bytes))
+}
+
 /// The key as the server reads it: from `CRYPTO_ENCRYPTION_KEY`, else from
 /// `PICSOU_SECRETS_DIR/crypto_key`, without trailing newlines, and parseable.
 fn crypto_key_for_export(env: &Env) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
     let raw = match env.raw("CRYPTO_ENCRYPTION_KEY").filter(|v| !v.is_empty()) {
-        Some(key) => Zeroizing::new(key.as_bytes().to_vec()),
+        Some(key) => {
+            check_size("the encryption key", key.len() as u64, MAX_KEY_BYTES)?;
+            Zeroizing::new(key.as_bytes().to_vec())
+        }
         None => {
             let file = crypto_key_file(env).ok_or(ArchiveError::NoCryptoKey)?;
-            match std::fs::read(file) {
-                Ok(bytes) => Zeroizing::new(bytes),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(ArchiveError::NoCryptoKey);
-                }
-                Err(e) => return Err(io_err("cannot read the encryption key")(e)),
-            }
+            read_bounded(
+                &file,
+                "the encryption key",
+                MAX_KEY_BYTES,
+                "cannot read the encryption key",
+            )?
+            .ok_or(ArchiveError::NoCryptoKey)?
         }
     };
     let key = trim_newline(&raw);
@@ -605,24 +661,25 @@ fn crypto_key_for_export(env: &Env) -> Result<Zeroizing<Vec<u8>>, ArchiveError> 
 }
 
 fn enablebanking_key_path(env: &Env) -> PathBuf {
-    PathBuf::from(
-        env.raw("ENABLEBANKING_PRIVATE_KEY_PATH")
-            .filter(|v| !v.is_empty())
-            .unwrap_or(DEFAULT_ENABLEBANKING_KEY_PATH),
-    )
+    PathBuf::from(Config::enablebanking_private_key_path_of(env))
 }
 
 /// The Enable Banking key the instance uses: its file, else the inline `ENABLEBANKING_PRIVATE_KEY`
 /// (literal `\n` standing for newlines, as the server reads it). A file that exists but cannot be
 /// read is an error, never "no key".
 fn enablebanking_key_for_export(env: &Env) -> Result<Option<Zeroizing<Vec<u8>>>, ArchiveError> {
-    let key = match std::fs::read(enablebanking_key_path(env)) {
-        Ok(bytes) => Some(Zeroizing::new(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => env
+    let path = enablebanking_key_path(env);
+    let key = match read_bounded(
+        &path,
+        "the Enable Banking key",
+        MAX_KEY_BYTES,
+        "cannot read the Enable Banking key",
+    )? {
+        Some(bytes) => Some(bytes),
+        None => env
             .raw("ENABLEBANKING_PRIVATE_KEY")
             .filter(|v| !v.trim().is_empty())
             .map(|inline| Zeroizing::new(inline.replace("\\n", "\n").into_bytes())),
-        Err(e) => return Err(io_err("cannot read the Enable Banking key")(e)),
     };
     if let Some(key) = &key {
         check_size("the Enable Banking key", key.len() as u64, MAX_KEY_BYTES)?;
@@ -630,20 +687,42 @@ fn enablebanking_key_for_export(env: &Env) -> Result<Option<Zeroizing<Vec<u8>>>,
     Ok(key)
 }
 
-/// The migration history of a PostgreSQL source must match this binary: the export only knows the
-/// tables and columns of this binary's schema and would silently drop newer ones.
-async fn check_postgres_history(pool: &PgPool) -> Result<(), ArchiveError> {
-    let history = |source: sqlx::Error| {
-        ArchiveError::Export(ExportError::Postgres {
-            table: "flyway_schema_history".to_owned(),
-            source,
-        })
-    };
-    let mut conn = pool.acquire().await.map_err(history)?;
-    match flyway::verify(&mut conn).await {
+fn hard_link_unsupported(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        if matches!(
+            err.raw_os_error(),
+            Some(libc::EOPNOTSUPP | libc::ENOSYS | libc::EPERM | libc::EXDEV | libc::EINVAL)
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Publishes a staged archive to `output` without ever replacing an existing file.
+///
+/// Prefers `hard_link` for atomic visibility on POSIX/NTFS filesystems, and falls back to
+/// `create_new` (`write_private`) on filesystems without hard links (such as exFAT/FAT32).
+fn publish_archive(staged: &Path, output: &Path, sealed: &[u8]) -> Result<(), ArchiveError> {
+    match std::fs::hard_link(staged, output) {
         Ok(()) => Ok(()),
-        Err(flyway::MigrationError::Database(source)) => Err(history(source)),
-        Err(other) => Err(ArchiveError::SchemaMismatch(other.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(ArchiveError::OutputExists(output.to_path_buf()))
+        }
+        Err(e) if hard_link_unsupported(&e) => match write_private(output, sealed) {
+            Ok(()) => Ok(()),
+            Err(ArchiveError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                Err(ArchiveError::OutputExists(output.to_path_buf()))
+            }
+            Err(other) => Err(other),
+        },
+        Err(e) => Err(io_err("cannot move the archive into place")(e)),
     }
 }
 
@@ -659,16 +738,18 @@ pub async fn export_archive(
     }
     let crypto_key = crypto_key_for_export(env)?;
     let enablebanking_key = enablebanking_key_for_export(env)?;
-    if let ExportSource::Postgres(pool) = &source {
-        check_postgres_history(pool).await?;
-    }
     let parent = parent_of(output);
     ensure_dir(parent)?;
     let scratch = Scratch::create(parent, ".picsou-archive")?;
     let snapshot = scratch.0.join(DB_ENTRY);
     let source_engine = match source {
         ExportSource::Postgres(pool) => {
-            export_pg_to_sqlite(pool, &snapshot).await?;
+            export_pg_to_sqlite_verified(pool, &snapshot)
+                .await
+                .map_err(|err| match err {
+                    ExportError::SchemaMismatch(msg) => ArchiveError::SchemaMismatch(msg),
+                    other => ArchiveError::Export(other),
+                })?;
             SourceEngine::Postgres
         }
         ExportSource::Sqlite(path) => {
@@ -693,6 +774,13 @@ pub async fn export_archive(
         rows: table_counts.values().sum(),
         enablebanking_key: enablebanking_key.is_some(),
     };
+    let mut database = Vec::with_capacity(usize::try_from(snapshot_bytes).unwrap_or(0));
+    std::fs::File::open(&snapshot)
+        .map_err(io_err("cannot read the snapshot"))?
+        .take(MAX_ENTRY_BYTES + 1)
+        .read_to_end(&mut database)
+        .map_err(io_err("cannot read the snapshot"))?;
+    check_size("the database", database.len() as u64, MAX_ENTRY_BYTES)?;
     let contents = Contents {
         manifest: Manifest {
             format_version: FORMAT_VERSION,
@@ -706,22 +794,17 @@ pub async fn export_archive(
             table_counts,
             created_at: SystemClock.now().to_rfc3339(),
         },
-        database: std::fs::read(&snapshot).map_err(io_err("cannot read the snapshot"))?,
+        database,
         crypto_key,
         enablebanking_key,
     };
     let zip = pack(&contents)?;
+    drop(contents);
     let sealed = seal(&zip, &passphrase)?;
+    drop(zip);
     let staged = scratch.0.join("archive");
     write_private(&staged, &sealed)?;
-    // A hard link publishes the file without ever replacing an output created meanwhile.
-    std::fs::hard_link(&staged, output).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            ArchiveError::OutputExists(output.to_path_buf())
-        } else {
-            io_err("cannot move the archive into place")(e)
-        }
-    })?;
+    publish_archive(&staged, output, &sealed)?;
     Ok(report)
 }
 
@@ -746,29 +829,41 @@ async fn snapshot_sqlite(source: &Path, snapshot: &Path) -> Result<(), ArchiveEr
 }
 
 fn sidecars(db: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    ["", "-wal", "-shm"].into_iter().map(|suffix| {
+    ["", "-wal", "-shm", "-journal"].into_iter().map(|suffix| {
         let mut name = db.as_os_str().to_os_string();
         name.push(suffix);
         PathBuf::from(name)
     })
 }
 
-/// Moves a file, copying across devices. A partial copy this call made is removed if the copy or
-/// the removal of the source fails; a destination that existed before is never touched.
+/// Moves a file, copying across devices with `0o600` permissions from creation and `sync_all`
+/// before removing the source. A partial copy this call made is removed if copying or removing
+/// the source fails; a destination that existed before is never touched.
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    let existed = to.exists();
-    let undo = |e: std::io::Error| {
-        if !existed {
-            let _ = std::fs::remove_file(to);
-        }
-        e
-    };
-    std::fs::copy(from, to).map_err(undo)?;
-    set_mode(to, 0o600);
-    std::fs::remove_file(from).map_err(undo)
+    let mut src = std::fs::File::open(from)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut dst = options.open(to)?;
+    let copied = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all());
+    drop(dst);
+    drop(src);
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(to);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::remove_file(from) {
+        let _ = std::fs::remove_file(to);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// The name of the backup directory: zero-padded like the desktop upgrade backups, so that they
@@ -811,28 +906,29 @@ impl Placement {
         let mut dir = self
             .backup_root
             .join(backup_dir_name(self.now_secs, attempt));
-        while dir.exists() {
+        while dir.symlink_metadata().is_ok() {
             attempt += 1;
             dir = self
                 .backup_root
                 .join(backup_dir_name(self.now_secs, attempt));
         }
-        std::fs::create_dir(&dir).map_err(io_err("cannot create the backup directory"))?;
-        set_mode(&dir, 0o700);
+        create_private_dir(&dir, "cannot create the backup directory")?;
         self.backup_dir = Some(dir.clone());
         Ok(dir)
     }
 
     fn move_aside(&mut self, original: &Path) -> Result<(), ArchiveError> {
-        if !original.exists() {
+        if original.symlink_metadata().is_err() {
             return Ok(());
         }
         let dir = self.backup_dir()?;
         let name = original.file_name().unwrap_or_default();
         let mut backup = dir.join(name);
-        if backup.exists() {
+        let mut suffix = 1u32;
+        while backup.symlink_metadata().is_ok() {
+            suffix += 1;
             let mut renamed = name.to_os_string();
-            renamed.push(".2");
+            renamed.push(format!(".{suffix}"));
             backup = dir.join(renamed);
         }
         move_file(original, &backup).map_err(io_err("cannot move a file to backups"))?;
@@ -858,16 +954,32 @@ impl Placement {
         Ok(())
     }
 
-    fn rollback(&mut self) {
+    /// Undoes everything recorded in `placed` and `moved`. Returns human-readable descriptions
+    /// (including exact retained backup paths) for any step that could not be undone.
+    fn rollback(&mut self) -> Vec<String> {
+        let mut failures = Vec::new();
         for path in self.placed.drain(..).rev() {
-            let _ = std::fs::remove_file(path);
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                failures.push(format!("could not remove {}: {e}", path.display()));
+            }
         }
         for (original, backup) in self.moved.drain(..).rev() {
-            let _ = move_file(&backup, &original);
+            if let Err(e) = move_file(&backup, &original) {
+                failures.push(format!(
+                    "could not restore {} from retained backup {}: {e}",
+                    original.display(),
+                    backup.display()
+                ));
+            }
         }
-        if let Some(dir) = self.backup_dir.take() {
+        if failures.is_empty()
+            && let Some(dir) = self.backup_dir.take()
+        {
             let _ = std::fs::remove_dir(dir);
         }
+        failures
     }
 }
 
@@ -910,6 +1022,7 @@ fn ensure_not_in_use(path: &Path) -> Result<(), ArchiveError> {
         }
         _ => ArchiveError::Rusqlite(e),
     };
+    super::sqlite::initialize_library();
     let conn =
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(refused)?;
     conn.busy_timeout(INUSE_BUSY_TIMEOUT).map_err(refused)?;
@@ -993,14 +1106,23 @@ fn read_sealed(path: &Path) -> Result<Vec<u8>, ArchiveError> {
         .len();
     check_size("the archive", len, MAX_ARCHIVE_BYTES)?;
     let mut magic = [0u8; MAGIC.len()];
-    if file.read_exact(&mut magic).is_err() || &magic != MAGIC {
+    match file.read_exact(&mut magic) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            return Err(ArchiveError::NotAnArchive);
+        }
+        Err(e) => return Err(io_err("cannot read the archive")(e)),
+    }
+    if &magic != MAGIC {
         return Err(ArchiveError::NotAnArchive);
     }
-    let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+    let mut bytes = Vec::with_capacity(usize::try_from(len.min(MAX_ARCHIVE_BYTES)).unwrap_or(0));
     bytes.extend_from_slice(&magic);
-    file.take(MAX_ARCHIVE_BYTES)
+    let remaining_limit = MAX_ARCHIVE_BYTES - MAGIC.len() as u64;
+    file.take(remaining_limit + 1)
         .read_to_end(&mut bytes)
         .map_err(io_err("cannot read the archive"))?;
+    check_size("the archive", bytes.len() as u64, MAX_ARCHIVE_BYTES)?;
     Ok(bytes)
 }
 
@@ -1008,11 +1130,14 @@ fn read_sealed(path: &Path) -> Result<Vec<u8>, ArchiveError> {
 ///
 /// Nothing of the target is touched before the passphrase, the format, the migration, the row
 /// counts and the schema of the archived database are accepted: it is written to a staging
-/// directory beside the target and verified there. A target that holds users is refused unless
-/// `replace`, and so is one a running Picsou has open. With `replace` (or an empty target) the old
-/// database and key move to `<db dir>/backups/<unix-secs>-before-import/`, the staged database is
-/// renamed into place, and the keys are written; if any step fails, what was placed is removed and
-/// what was moved comes back. The target's `jwt_secret` is left alone.
+/// directory beside the target and verified there. Once verified, an exclusive lock on
+/// `<db_path>.lock` (shared with [`SqliteDb::open`]) is held across the final target checks,
+/// placement, and any rollback so the server cannot open the database mid-import and another
+/// import cannot race with it. A target that holds users is refused unless `replace`, and so is
+/// one a running Picsou or external SQLite connection has open. With `replace` (or an empty
+/// target) the old database and keys move to `<db dir>/backups/<unix-secs>-before-import/`, the
+/// staged database is renamed into place, and the keys are written; if any step fails, what was
+/// placed is removed and what was moved comes back. The target's `jwt_secret` is left alone.
 pub async fn import_archive(
     archive: &Path,
     db_path: &Path,
@@ -1022,6 +1147,7 @@ pub async fn import_archive(
     let passphrase = passphrase(env)?;
     let file = read_sealed(archive)?;
     let zip = open(&file, &passphrase)?;
+    drop(file);
     let contents = unpack(&zip)?;
     drop(zip);
 
@@ -1036,7 +1162,6 @@ pub async fn import_archive(
     if !replace && holds_data(db_path) {
         return Err(ArchiveError::TargetNotEmpty(db_path.to_path_buf()));
     }
-    ensure_not_in_use(db_path)?;
 
     let parent = parent_of(db_path);
     ensure_dir(parent)?;
@@ -1044,6 +1169,18 @@ pub async fn import_archive(
     let staged_db = staging.0.join(DB_ENTRY);
     write_private(&staged_db, &contents.database)?;
     let rows = verify_staged(&staged_db, &contents.manifest).await?;
+
+    // Hold the exclusive interlock from before target checks through placement and rollback so
+    // startup (`SqliteDb::open`) and concurrent imports stay out until the target is consistent.
+    let _db_lock = match super::sqlite::try_lock_db_exclusive(db_path) {
+        Ok(lock) => lock,
+        Err(SqliteError::Locked(_)) => return Err(ArchiveError::InUse(db_path.to_path_buf())),
+        Err(e) => return Err(ArchiveError::Sqlite(e)),
+    };
+    if !replace && holds_data(db_path) {
+        return Err(ArchiveError::TargetNotEmpty(db_path.to_path_buf()));
+    }
+    ensure_not_in_use(db_path)?;
 
     let mut placement = Placement::new(parent.join("backups"), SystemClock.now().timestamp());
     let enablebanking_dest = contents
@@ -1063,7 +1200,7 @@ pub async fn import_archive(
                 placement.install(&from, &to)?;
             }
         }
-        placement.place(&key_dest, &contents.crypto_key)?;
+        placement.place(&key_dest, trim_newline(&contents.crypto_key))?;
         if let (Some(dest), Some(key)) = (&enablebanking_dest, &contents.enablebanking_key) {
             placement.place(dest, key)?;
         }
@@ -1077,8 +1214,15 @@ pub async fn import_archive(
             enablebanking_key: enablebanking_dest.is_some(),
         }),
         Err(err) => {
-            placement.rollback();
-            Err(err)
+            let failures = placement.rollback();
+            if failures.is_empty() {
+                Err(err)
+            } else {
+                Err(ArchiveError::RollbackIncomplete {
+                    primary: Box::new(err),
+                    failures,
+                })
+            }
         }
     }
 }
@@ -1374,39 +1518,170 @@ mod tests {
             .expect_err("over the limit");
         assert!(matches!(err, ArchiveError::TooLarge { .. }), "{err}");
         assert_eq!(err.to_string(), "the database is larger than 1024 MiB");
+
+        let key_err = check_size("the Enable Banking key", MAX_KEY_BYTES + 1, MAX_KEY_BYTES)
+            .expect_err("over key limit");
+        assert_eq!(
+            key_err.to_string(),
+            "the Enable Banking key is larger than 64 KiB"
+        );
     }
 
     #[test]
     fn a_big_file_or_a_foreign_file_is_refused_before_it_is_read() {
-        let dir = std::env::temp_dir().join(format!("picsou_archive_unit_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let foreign = dir.join("foreign");
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-unit").expect("dir");
+        let foreign = dir.0.join("foreign");
         std::fs::write(&foreign, b"%PDF-1.7 not an archive").expect("write");
         assert!(matches!(
             read_sealed(&foreign),
             Err(ArchiveError::NotAnArchive)
         ));
-        let short = dir.join("short");
+        let short = dir.0.join("short");
         std::fs::write(&short, b"PIC").expect("write");
         assert!(matches!(
             read_sealed(&short),
             Err(ArchiveError::NotAnArchive)
         ));
-        let sealed = dir.join("sealed");
+        let sealed = dir.0.join("sealed");
         std::fs::write(&sealed, seal(b"zip bytes", PASSPHRASE).expect("seal")).expect("write");
         let bytes = read_sealed(&sealed).expect("a sealed archive");
         assert_eq!(*open(&bytes, PASSPHRASE).expect("open"), b"zip bytes");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn write_private_never_replaces_a_file() {
-        let dir = std::env::temp_dir().join(format!("picsou_archive_wp_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let target = dir.join("key");
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-wp").expect("dir");
+        let target = dir.0.join("key");
         std::fs::write(&target, b"precious").expect("write");
         assert!(write_private(&target, b"other").is_err());
         assert_eq!(std::fs::read(&target).expect("read"), b"precious");
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_key_files_are_rejected_without_reading_past_the_cap() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-keycap").expect("dir");
+        let secrets_dir = dir.0.join("secrets");
+        std::fs::create_dir_all(&secrets_dir).expect("secrets");
+        let big = vec![b'A'; usize::try_from(MAX_KEY_BYTES).expect("fits") + 1];
+        std::fs::write(secrets_dir.join("crypto_key"), &big).expect("write crypto_key");
+        let eb_path = dir.0.join("enablebanking.pem");
+        std::fs::write(&eb_path, &big).expect("write pem");
+
+        let env = Env::from_map([
+            ("PICSOU_SECRETS_DIR", secrets_dir.display().to_string()),
+            (
+                "ENABLEBANKING_PRIVATE_KEY_PATH",
+                eb_path.display().to_string(),
+            ),
+        ]);
+        let crypto_err = crypto_key_for_export(&env).expect_err("oversized crypto_key");
+        assert!(
+            matches!(crypto_err, ArchiveError::TooLarge { limit, .. } if limit == MAX_KEY_BYTES),
+            "{crypto_err}"
+        );
+        let eb_err = enablebanking_key_for_export(&env).expect_err("oversized enablebanking key");
+        assert!(
+            matches!(eb_err, ArchiveError::TooLarge { limit, .. } if limit == MAX_KEY_BYTES),
+            "{eb_err}"
+        );
+    }
+
+    #[test]
+    fn enablebanking_key_path_matches_runtime_dev_and_default_rules() {
+        let default_env = Env::default();
+        assert_eq!(
+            enablebanking_key_path(&default_env),
+            PathBuf::from("/data/keys/enablebanking-private.pem")
+        );
+        let dev_env = Env::from_map([("SPRING_PROFILES_ACTIVE", "foo, dev")]);
+        assert_eq!(
+            enablebanking_key_path(&dev_env),
+            PathBuf::from(".local/keys/enablebanking-private.pem")
+        );
+        let override_env = Env::from_map([
+            ("SPRING_PROFILES_ACTIVE", "dev"),
+            ("ENABLEBANKING_PRIVATE_KEY_PATH", "/custom/key.pem"),
+        ]);
+        assert_eq!(
+            enablebanking_key_path(&override_env),
+            PathBuf::from("/custom/key.pem")
+        );
+    }
+
+    #[test]
+    fn move_aside_allocates_distinct_backup_names_for_three_same_basenames() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-bak").expect("dir");
+        let a = dir.0.join("a").join("same");
+        let b = dir.0.join("b").join("same");
+        let c = dir.0.join("c").join("same");
+        for (p, content) in [
+            (&a, &b"first"[..]),
+            (&b, &b"second"[..]),
+            (&c, &b"third"[..]),
+        ] {
+            std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+            std::fs::write(p, content).expect("write");
+        }
+        let mut placement = Placement::new(dir.0.join("backups"), 1_790_000_000);
+        placement.move_aside(&a).expect("move a");
+        placement.move_aside(&b).expect("move b");
+        placement.move_aside(&c).expect("move c");
+
+        let bak = placement.backup_dir.as_ref().expect("backup dir");
+        assert_eq!(std::fs::read(bak.join("same")).expect("1"), b"first");
+        assert_eq!(std::fs::read(bak.join("same.2")).expect("2"), b"second");
+        assert_eq!(std::fs::read(bak.join("same.3")).expect("3"), b"third");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rollback_reports_retained_backup_paths_when_restoration_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        struct RestoreMode(PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-rb").expect("dir");
+        let secrets_dir = dir.0.join("secrets");
+        std::fs::create_dir_all(&secrets_dir).expect("secrets");
+        let key_path = secrets_dir.join("crypto_key");
+        std::fs::write(&key_path, KEY).expect("write key");
+
+        let mut placement = Placement::new(dir.0.join("backups"), 1_790_000_000);
+        placement.move_aside(&key_path).expect("move aside");
+        let backup_file = placement
+            .backup_dir
+            .as_ref()
+            .expect("backup dir")
+            .join("crypto_key");
+
+        let _restore = RestoreMode(secrets_dir.clone());
+        std::fs::set_permissions(&secrets_dir, std::fs::Permissions::from_mode(0o500))
+            .expect("chmod");
+        if std::fs::write(secrets_dir.join("probe"), b"x").is_ok() {
+            // Running as root: chmod 0500 does not block writes.
+            return;
+        }
+
+        let failures = placement.rollback();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].contains(&backup_file.display().to_string()),
+            "{}",
+            failures[0]
+        );
+        assert!(
+            failures[0].contains(&key_path.display().to_string()),
+            "{}",
+            failures[0]
+        );
+        assert_eq!(
+            std::fs::read(&backup_file).expect("backup preserved"),
+            KEY,
+            "retained backup must remain intact"
+        );
     }
 }

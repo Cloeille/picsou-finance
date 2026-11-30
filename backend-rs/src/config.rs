@@ -691,6 +691,23 @@ impl Config {
             })
     }
 
+    /// Enable Banking private key path: `ENABLEBANKING_PRIVATE_KEY_PATH` when set and non-empty,
+    /// otherwise `.local/keys/enablebanking-private.pem` under the `dev` profile or
+    /// `/data/keys/enablebanking-private.pem`. Shared by startup, export, and import.
+    pub fn enablebanking_private_key_path_of(env: &Env) -> String {
+        let dev = env
+            .get("SPRING_PROFILES_ACTIVE")
+            .is_some_and(|p| p.split(',').any(|p| p.trim() == "dev"));
+        env.raw("ENABLEBANKING_PRIVATE_KEY_PATH")
+            .filter(|v| !v.is_empty())
+            .unwrap_or(if dev {
+                ".local/keys/enablebanking-private.pem"
+            } else {
+                "/data/keys/enablebanking-private.pem"
+            })
+            .to_owned()
+    }
+
     pub fn load(env: &Env) -> Result<Self, ConfigError> {
         let secrets = secrets::bootstrap(env).map_err(|e| invalid(e.to_string()))?;
         Self::from_resolved(env, &secrets)
@@ -908,16 +925,7 @@ impl Config {
                     )
                     .to_owned(),
                 private_key: env.or("ENABLEBANKING_PRIVATE_KEY", "").to_owned(),
-                private_key_path: env
-                    .or(
-                        "ENABLEBANKING_PRIVATE_KEY_PATH",
-                        if dev {
-                            ".local/keys/enablebanking-private.pem"
-                        } else {
-                            "/data/keys/enablebanking-private.pem"
-                        },
-                    )
-                    .to_owned(),
+                private_key_path: Self::enablebanking_private_key_path_of(env),
                 base_url: env
                     .or("ENABLEBANKING_BASE_URL", "https://api.enablebanking.com")
                     .to_owned(),

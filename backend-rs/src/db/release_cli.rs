@@ -41,17 +41,35 @@ pub async fn run_with_args(command: &str, args: &[String], env: &Env) -> i32 {
         );
         return 1;
     }
-    if command == "export-archive" && args.len() != 1 {
-        eprintln!("Usage: picsou export-archive <output.picsou-archive>");
-        return 1;
+    if command == "export-archive" {
+        if is_help_flag(args) {
+            println!("Usage: picsou export-archive <output.picsou-archive>");
+            return 0;
+        }
+        if args.len() != 1 {
+            eprintln!("Usage: picsou export-archive <output.picsou-archive>");
+            return 1;
+        }
     }
-    if command == "import-archive" && !import_args_valid(args) {
-        eprintln!("Usage: picsou import-archive <input.picsou-archive> [--replace]");
-        return 1;
+    if command == "import-archive" {
+        if is_help_flag(args) {
+            println!("Usage: picsou import-archive <input.picsou-archive> [--replace]");
+            return 0;
+        }
+        if !import_args_valid(args) {
+            eprintln!("Usage: picsou import-archive <input.picsou-archive> [--replace]");
+            return 1;
+        }
     }
-    if command == "export-sqlite" && args.len() != 1 {
-        eprintln!("Usage: picsou export-sqlite <output.db>");
-        return 1;
+    if command == "export-sqlite" {
+        if is_help_flag(args) {
+            println!("Usage: picsou export-sqlite <output.db>");
+            return 0;
+        }
+        if args.len() != 1 {
+            eprintln!("Usage: picsou export-sqlite <output.db>");
+            return 1;
+        }
     }
     let database = match resolve_database(env) {
         Ok(database) => database,
@@ -213,6 +231,10 @@ async fn run_export_sqlite(datasource: &Datasource, output: &Path) -> i32 {
     }
 }
 
+fn is_help_flag(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--help" || a == "-h")
+}
+
 fn import_args_valid(args: &[String]) -> bool {
     let files = args.iter().filter(|a| *a != "--replace").count();
     let flags = args.len() - files;
@@ -336,7 +358,8 @@ fn diagnose_export(error: &ExportError) -> Vec<String> {
         | ExportError::UnsupportedType { .. }
         | ExportError::RowCountMismatch { .. }
         | ExportError::ForeignKeyViolations(_)
-        | ExportError::IntegrityFailed(_) => vec![format!("Reason: {error}")],
+        | ExportError::IntegrityFailed(_)
+        | ExportError::SchemaMismatch(_) => vec![format!("Reason: {error}")],
     }
 }
 
@@ -453,5 +476,28 @@ mod tests {
         // Missing both URLs errors with a message naming both variables.
         let err = resolve_database(&Env::default()).expect_err("missing URL must fail");
         assert!(err.contains("DATABASE_URL") && err.contains("SPRING_DATASOURCE_URL"));
+    }
+
+    #[tokio::test]
+    async fn help_flag_prints_usage_without_touching_database_or_files() {
+        let empty_env = Env::default();
+        for cmd in ["export-archive", "import-archive", "export-sqlite"] {
+            assert_eq!(
+                run_with_args(cmd, &["--help".to_owned()], &empty_env).await,
+                0,
+                "{cmd} --help"
+            );
+            assert_eq!(
+                run_with_args(cmd, &["-h".to_owned()], &empty_env).await,
+                0,
+                "{cmd} -h"
+            );
+        }
+        // Explicit relative paths such as `./--help` are treated as filenames, not help flags.
+        assert!(!is_help_flag(&["./--help".to_owned()]));
+        assert_eq!(
+            run_with_args("export-archive", &["./--help".to_owned()], &empty_env).await,
+            1
+        );
     }
 }
