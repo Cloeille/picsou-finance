@@ -209,9 +209,11 @@ liabilities (whose rows include pending card lines that are not settled
 movements), are skipped. A foreign-currency account is walked in its native
 currency and converted to EUR once, at a single rate, so the anchor and the
 derived days share the same rate basis. Before any row is written, the walk is
-reconciled against the snapshots already stored (0.01 EUR tolerance): a partial
-ledger skips the account entirely, since existing rows are never overwritten and
-a wrong derived day would persist.
+reconciled against the snapshots already stored (0.01 EUR tolerance): the account
+is skipped when the walk disagrees with an existing snapshot. This check detects
+only inconsistencies exposed by existing snapshots -- with only the anchor stored
+it cannot establish ledger completeness -- and existing rows are never overwritten,
+so a wrong derived day would persist.
 
 For securities accounts, quantities are replayed forward from the first trade in
 the ledger and valued day by day against `price_snapshot`. A day where any held
