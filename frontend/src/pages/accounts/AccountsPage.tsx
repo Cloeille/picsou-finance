@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { Suspense, useState, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
@@ -7,8 +7,8 @@ import { useHistory } from '@/features/history/hooks'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
 import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
-import { AddAccountModal } from '@/components/shared/AddAccountModal'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
+import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
 import { AccountCard } from '@/components/shared/AccountCard'
@@ -139,6 +139,10 @@ function PocketCard({ account, to }: { account: Account; to: string }) {
   )
 }
 
+const AddAccountModal = lazyWithRetry(() =>
+  import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
+)
+
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export function AccountsPage() {
@@ -154,6 +158,7 @@ export function AccountsPage() {
   const hasSavingsSuggestions = Array.isArray(savingsSuggestions) && savingsSuggestions.length > 0
 
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [createModalMounted, setCreateModalMounted] = useState(false)
   const [createType, setCreateType] = useState<AccountType | undefined>()
   const [showPropertyModal, setShowPropertyModal] = useState(false)
   const [showExportModal, setShowExportModal] = useState(false)
@@ -467,6 +472,7 @@ export function AccountsPage() {
       return
     }
     setCreateType(type)
+    setCreateModalMounted(true)
     setShowCreateModal(true)
   }
 
@@ -906,16 +912,20 @@ export function AccountsPage() {
       )}
 
 
-      <AddAccountModal
-        open={showCreateModal}
-        onOpenChange={setShowCreateModal}
-        defaultType={createType}
-        onCreated={(created) => {
-          if (created.type === 'PEER_LOAN') {
-            navigate(`/accounts/${created.id}`)
-          }
-        }}
-      />
+      {createModalMounted && (
+        <Suspense fallback={null}>
+          <AddAccountModal
+            open={showCreateModal}
+            onOpenChange={setShowCreateModal}
+            defaultType={createType}
+            onCreated={(created) => {
+              if (created.type === 'PEER_LOAN') {
+                navigate(`/accounts/${created.id}`)
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

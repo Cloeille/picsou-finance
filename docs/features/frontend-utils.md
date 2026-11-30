@@ -1,6 +1,6 @@
 # Feature: Frontend utility library (`frontend/src/lib/utils.ts`)
 
-> Last updated: 2026-11-01 (amount fields keep thousands separators)
+> Last updated: 2026-11-30 (`isHttpUrl`, chart/card `toDate` usage)
 
 ## Context
 
@@ -35,6 +35,7 @@ Shared formatting functions used across the frontend. Centralised in one file to
 | `ageAt` | `(birthDate, at) => number \| null` | `('1998-09-20', '2042-08-31')` → `43`; completed years between two `yyyy-MM-dd` dates |
 | `todayLabel` | `(locale=getLocale(), date=new Date())` | `"Mardi 8 avril 2026"` (weekday + full date, sentence-cased) |
 | `safeRedirect` | `(redirect, fallback='/')` | Returns the path only if it starts with `/`, else fallback |
+| `isHttpUrl` | `(value) => boolean` | True only for absolute `http:` or `https:` URLs (guards external OAuth / IdP navigations) |
 
 ## Technical choices
 

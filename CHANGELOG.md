@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   icon-only action buttons and mobile bottom-bar links carry localized `aria-label` attributes
   (guarded in CI); and custom `role="tablist"` bars now implement roving `tabIndex`, arrow/Home/End
   navigation, and `role="tabpanel"` associations.
+- **Dashboard polling, cache invalidations, and lazy-loaded modals and sync tabs.** Visiting the dashboard no longer mounts `SyncAllModal` while closed (avoiding ~25 eager provider status requests and background polls per minute) while still keeping it mounted until any in-modal sync finishes; `useProviderStatus` and `useTrSessionStatus` no longer invalidate cached views on mount for already-completed syncs; `SyncAllModal`, `AddAccountModal`, and the 28 `/sync` tabs now load lazily; and `PriceFreshnessDot` shares one 30-second clock across live rows and uses the root tooltip provider.
 - **Account edits and cache refresh after manual changes.** Adding, editing or deleting manual
   transactions, balance snapshots, holdings, accounts, or loan/property/SCPI/ownership metadata now
   refreshes the account list, dashboard, history, P&L, budget, analysis, goals and dividend views
@@ -102,6 +103,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
   (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
   old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.
+- **Frontend chart dates, Sync tab navigation, and keyboard/storage edge cases.** Charts, loan
+  cards, property cards, and realized P&L dates now parse date-only values at local midnight so
+  months no longer shift backward west of UTC; `/sync` now follows URL `?tab=` and callback
+  changes while mounted; external OAuth redirects validate the `http(s):` scheme; corrupted
+  `sessionStorage` auth state recovers cleanly; Space on a transaction row no longer scrolls the
+  page; and the Vite `/mcp` dev proxy is registered under `server.proxy`.
 - **Design token conformance, contrast, and auth headings.** Standardized status badges and labels
   on WCAG AA emerald/destructive tokens with dark-mode variants (removing low-contrast greens,
   emerald progress overrides, and yellow/orange/violet/purple chrome), restored Ledger Ink on
