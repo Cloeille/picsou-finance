@@ -2053,3 +2053,35 @@ async fn the_price_jobs_leave_out_the_fund_codes_of_never_market_priced_accounts
         vec!["FR0010405035", EURO_STOXX_BANKS]
     );
 }
+
+#[tokio::test]
+async fn two_writers_of_the_same_new_day_both_succeed_and_leave_one_row() {
+    let f = Fixture::new().await;
+    let account = f.account(AccountType::Checking, "100", eur()).await;
+    let date = day("2026-03-15");
+    let db = &f.app.state.db;
+    let write = |balance: &'static str| async move {
+        let mut conn = db.acquire().await.unwrap();
+        picsou::ledger::snapshots::upsert(
+            &mut conn.as_handle(),
+            account.id,
+            d(balance),
+            d(balance),
+            date,
+            now(),
+        )
+        .await
+    };
+    let (a, b) = tokio::join!(write("100"), write("200"));
+    a.unwrap();
+    b.unwrap();
+    let rows: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+    )
+    .bind(account.id)
+    .bind(date)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1);
+}

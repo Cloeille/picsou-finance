@@ -151,15 +151,16 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
                 Some(snap) => {
                     snapshots::update_amounts(&state.db, snap.id, val.live_eur, val.invested_eur)
                         .await
+                        .map(|_| ())
                 }
-                None => {
-                    snapshots::insert(
-                        &state.db,
-                        &NewSnapshot::derived(account.id, today, val.live_eur, val.invested_eur),
-                        now,
-                    )
-                    .await
-                }
+                // A sync may have written today's row while the valuation ran: keep it.
+                None => snapshots::insert_if_absent(
+                    &state.db,
+                    &NewSnapshot::derived(account.id, today, val.live_eur, val.invested_eur),
+                    now,
+                )
+                .await
+                .map(|_| ()),
             };
             match write {
                 Ok(_) => written += 1,
