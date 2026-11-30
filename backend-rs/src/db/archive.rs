@@ -525,13 +525,32 @@ fn open_read_only(path: &Path) -> Result<Connection, rusqlite::Error> {
 }
 
 #[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) {
+fn chmod_unsupported(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::Unsupported
+        || matches!(err.raw_os_error(), Some(libc::EOPNOTSUPP | libc::ENOSYS))
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> Result<(), ArchiveError> {
     use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    match std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
+        Ok(()) => Ok(()),
+        Err(err) if chmod_unsupported(&err) => {
+            tracing::warn!(
+                "could not chmod {:o} {}: {err} (the filesystem may not support it; archive files may be readable by other users on the host)",
+                mode,
+                path.display()
+            );
+            Ok(())
+        }
+        Err(err) => Err(io_err("cannot restrict file permissions")(err)),
+    }
 }
 
 #[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) {}
+fn set_mode(_path: &Path, _mode: u32) -> Result<(), ArchiveError> {
+    Ok(())
+}
 
 fn create_private_dir(dir: &Path, context: &'static str) -> Result<(), ArchiveError> {
     let mut builder = std::fs::DirBuilder::new();
@@ -541,7 +560,10 @@ fn create_private_dir(dir: &Path, context: &'static str) -> Result<(), ArchiveEr
         builder.mode(0o700);
     }
     builder.create(dir).map_err(io_err(context))?;
-    set_mode(dir, 0o700);
+    if let Err(err) = set_mode(dir, 0o700) {
+        let _ = std::fs::remove_dir(dir);
+        return Err(err);
+    }
     Ok(())
 }
 
