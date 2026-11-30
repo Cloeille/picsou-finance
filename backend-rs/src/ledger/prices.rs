@@ -103,16 +103,18 @@ impl PriceNeeds {
 
     /// The same, for an account as it stands and the holdings it has.
     pub fn of(account: &Account, holdings: &[AccountHolding]) -> Self {
-        // As valuation::quotes_for reads them: ISINs on non-crypto accounts, plus tickers so the
-        // ticker fallback is already cached before a write transaction opens (SQLite single
-        // writer) whenever an ISIN lookup misses.
+        // As valuation::quotes_for reads them: the ISIN of a line on a non-crypto account, the
+        // ticker of every other line. An ISIN line's ticker is never priced (#706).
         let by_isin = account.account_type != AccountType::Crypto;
         let mut needs = Self::default();
         needs.account(
             account.account_type,
             &account.currency,
             account.ticker.as_deref(),
-            holdings.iter().map(|h| h.ticker.as_str()),
+            holdings
+                .iter()
+                .filter(|h| !(by_isin && h.isin.is_some()))
+                .map(|h| h.ticker.as_str()),
         );
         if by_isin {
             for h in holdings {

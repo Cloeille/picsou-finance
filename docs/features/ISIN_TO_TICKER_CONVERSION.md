@@ -4,6 +4,12 @@
 
 ## Context
 
+> **Not a price source since #706.** A holding that carries its ISIN (`account_holding.isin`) on a
+> non-crypto account is priced by that ISIN only ([isin-pricing.md](isin-pricing.md)). The ticker
+> resolved here is still stored with the line, for its display name, logo, security profile and
+> dividends, and it still prices lines that have no ISIN. The Yahoo check below stays because a
+> logo and a profile need a symbol Yahoo carries.
+
 Trade Republic returns account holdings with ISIN codes (e.g., `IE00BYVQ9F29`), but Yahoo Finance expects ticker symbols (e.g., `IWDA.AS`). This feature converts ISINs to Yahoo-compatible tickers via the OpenFIGI API, and also resolves the display name (e.g., "ISHARES CORE MSCI WORLD") for the frontend.
 
 OpenFIGI answers with *every* listing of an instrument, not with the one Yahoo quotes, so the pick is **verified against Yahoo** before it is returned — see [Verification](#verification-the-pick-is-checked-against-yahoo) and [ADR 2026-08-10](../decisions/2026-08-10-yahoo-verified-isin-tickers.md). A ticker that cannot be priced is not a cosmetic problem: `AccountService.valuation()` drops an unpriceable holding from the account total, so an all-ETF account where every ISIN resolved badly displays **0 €** (GH issue #74).

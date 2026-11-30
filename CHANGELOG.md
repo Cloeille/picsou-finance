@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A line with an ISIN is never priced through a ticker (#706).** When no ISIN source quotes it,
+  it shows the bank's own value, or no price, instead of the price of the ticker it was mapped to,
+  which could be another listing (#683). Lines without an ISIN and crypto keep their ticker. Last
+  step of #698.
 - **Consistent Back control on every sub-page (#918).** Sub-pages (`/accounts/:id`,
   `/goals/:id/calendar`, `/budget/spending/:categoryId`, `/settings/family`, `/admin`, `/sync`,
   `/login/mfa`) now share a top-left Back link above the page title — kept visible across loading,

@@ -37,22 +37,13 @@ None of the sources goes through OpenFIGI or a ticker held on the holding.
 ### Valuation (#701)
 
 A line with an ISIN (`account_holding.isin`, #699) on a non-crypto account is priced by its ISIN
-first. When an ISIN quote is available it wins over the ticker the line also carries (even when
-the ticker still names a wrong listing like `MULYF`).
+only. The ticker the line also carries is never read for its price (#706), even when the ISIN
+sources return nothing: it may name a wrong listing like `MULYF`.
 
 1. The ISIN quote: `PriceRead::isin_quotes`, which asks `IsinPriceService` and then falls back to
    a price recorded under the ISIN itself within the usual 7 days (stale).
-2. **Temporary ticker fallback (until #706 lands).** When the ISIN sources return nothing
-   — for example during a Yahoo 429 cooldown, offline, or for an ISIN domicile outside `EURO_AREA`
-   and `MARKET_CURRENCY` — `valuation::quotes_for` falls back to the line's ticker quote
-   (including its 7-day recorded `price_snapshot` fallback). Step 1 already reads the ISIN prices
-   recorded since #702; until tickers are removed in #706, this keeps IBKR, DEGIRO, manual accounts,
-   and holdings from unsupported domiciles from dropping to 0 EUR or freezing provider-valued
-   account totals. On synced provider-valued accounts, `valuation::provider_overrules_quote`
-   (#690) continues to overrule any contradictory quote (from either an ISIN source or the ticker
-   fallback) and keep the bank's line value.
-3. Else the bank's own line value (`provider_value_eur`), as for any unpriced line.
-4. Else the line is unpriced: left out of the value and the cost basis.
+2. Else the bank's own line value (`provider_value_eur`), as for any unpriced line.
+3. Else the line is unpriced: left out of the value and the cost basis.
 
 Lines without an ISIN, and every line of a crypto account, keep their ticker. The account value,
 the holdings page, the dashboard, the daily snapshots and the account export all go through the
@@ -166,8 +157,11 @@ done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker pr
 - Unlisted funds (OPCVM with only a daily NAV) have no price from justETF or Yahoo. Boursorama
   covers those it knows and quotes in euros (#704); any remaining fund without a price takes the
   bank's own figure.
-- The ticker fallback of step 2 stays until #706: an ISIN whose sources never answered has no
-  recorded ISIN price to fall back on.
+- An ISIN no source quotes (an ISIN domicile outside `EURO_AREA` and `MARKET_CURRENCY`, a fund
+  Boursorama does not know, or every source in a 429 pause with no ISIN price recorded in the last
+  7 days) takes the bank's value, else is unpriced. Its ticker is never asked (#706).
+- The ticker stays on the line for display, logos, profiles and dividends. The hourly refresh
+  still records its price, because a logo is fetched only for a ticker with a recorded price.
 - Past days valued through a wrong ticker are rewritten once per account at startup, see
   [Rewriting wrong history](#rewriting-wrong-history-705).
 - Up to 4 ISIN lookups run at once; each is cached 15 min (5 min for a miss).
