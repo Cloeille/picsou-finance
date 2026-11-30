@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Admin identity and impersonation checks.** Deleting a member now checks the authenticated
+  admin's own member ID rather than any `?memberId=` override (preventing both self-deletion
+  bypass and false rejections when viewing a managed profile), `?memberId=` impersonation now
+  refuses all `ADMIN` users (including unactivated peer admins during `ADMIN_RECOVERY_ENABLED=true`),
+  non-managed users, and users with a password set, and `Auth::is_admin()` now requires a session
+  authentication method.
 - **Helm chart hardening and Compose alignment.** Fixed a render panic in `migration-job.yaml` when
   `app.podLabels` is set to `null`, added `seccompProfile: RuntimeDefault` and
   `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled
