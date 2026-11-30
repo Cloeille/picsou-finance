@@ -65,11 +65,14 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-/** Flush microtasks and TanStack Query's 0ms notifyManager timer without firing debounce unless ms > 0. */
+/** Flush debounce timers, let React commit, then flush TanStack Query's 0ms notifyManager timer. */
 async function flushTimers(ms = 0) {
   await act(async () => {
     await Promise.resolve()
     await vi.advanceTimersByTimeAsync(ms)
+  })
+  await act(async () => {
+    await Promise.resolve()
     await Promise.resolve()
     await vi.advanceTimersByTimeAsync(0)
   })
@@ -362,6 +365,7 @@ describe('RuleWordPicker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'France' }))
     await flushTimers(300)
     expect(screen.queryByText('Netflix Fresh')).not.toBeInTheDocument()
+    expect(confirmBtn()).toBeEnabled()
     fireEvent.click(confirmBtn())
     expect(onConfirm).toHaveBeenLastCalledWith({
       pattern: 'netflix france',
