@@ -303,6 +303,42 @@ class SyncSidecarsTest(unittest.TestCase):
         self.values.write_text("sidecars: {}\n", encoding="utf-8")
         self.assertEqual(self.findings("--check"), (2, {("x-auth", "standard")}))
 
+    def test_compose_hardening_and_memory_keys_are_standard(self):
+        service = textwrap.dedent(
+            """\
+            image: x
+            profiles: [x, all-connectors]
+            mem_limit: 1g
+            cap_drop: ["ALL"]
+            security_opt: ["no-new-privileges:true"]
+            environment:
+              APP_SIDECAR_API_KEY: k
+            """
+        )
+        self.assertEqual(self.single(service), {})
+
+        self.sidecar_urls.write_text(
+            "existing-auth\tEXISTING_AUTH_URL\thttp://existing-auth:8001\thttp://127.0.0.1:8001\n"
+            "x-auth\tX_AUTH_URL\thttp://x-auth:8001\thttp://127.0.0.1:8002\n",
+            encoding="utf-8",
+        )
+        self.compose.write_text(
+            "services:\n  app:\n    image: app\n  existing-auth:\n    image: existing\n"
+            "  x-auth:\n" + textwrap.indent(service, "    "),
+            encoding="utf-8",
+        )
+        self.values.write_text(
+            "sidecars:\n  existing-auth:\n    enabled: true\n    urlEnv: EXISTING_AUTH_URL\n    port: 8001\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(self.findings("--check"), (2, {("x-auth", "standard")}))
+        self.assertEqual(self.findings("--apply"), (0, {("x-auth", "added")}))
+        self.assertIn(
+            "  x-auth:\n    enabled: true\n    urlEnv: X_AUTH_URL\n    port: 8001\n",
+            self.values.read_text(encoding="utf-8"),
+        )
+        self.assertEqual(self.findings("--check"), (0, set()))
+
     def test_generic_compose_networks_are_covered_by_network_policies(self):
         self.assertEqual(self.single("image: x\nnetworks: [isolated]\n"), {})
 
