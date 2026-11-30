@@ -581,6 +581,8 @@ describe('api-client 401 refresh queue', () => {
     calls.length = 0
     await expect(api.get('/goals')).resolves.toMatchObject({ data: { items: [] } })
     expect(calls).toEqual(['get /goals', 'post /auth/refresh', 'get /goals'])
+  })
+})
 
 describe('api-client offline detection', () => {
   beforeEach(() => {
