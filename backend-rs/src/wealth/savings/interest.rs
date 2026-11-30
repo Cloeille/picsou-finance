@@ -304,7 +304,10 @@ mod tests {
         // Negative starting capital also earns 0 across the whole year.
         let negative_start = project(&c, d("-1000"), &[], day("2025-06-10"));
         assert_eq!(negative_start.estimated_interest_ytd.to_string(), "0.00");
-        assert_eq!(negative_start.projected_interest_full_year.to_string(), "0.00");
+        assert_eq!(
+            negative_start.projected_interest_full_year.to_string(),
+            "0.00"
+        );
     }
 
     #[test]
