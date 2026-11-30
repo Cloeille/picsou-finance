@@ -11,6 +11,8 @@ no workflow file.
                                (one leg per affected sidecar and runner architecture) to
                                $GITHUB_OUTPUT. $ALL is 'true' when the path filter did not
                                run; $FILES lists the paths the `sidecar` filter matched.
+                               $DRAFT is 'true' on a draft pull request, which drops the
+                               DRAFT_SKIPPED jobs and the sidecar matrix.
   sidecars.py --desktop        the desktop app's runtime pins, read from the Docker files
                                (Java, PostgreSQL major, Python, Playwright) and the sidecar list
                                with a `desktop` flag. Nothing is copied, so nothing drifts.
@@ -102,6 +104,14 @@ def desktop_manifest():
     }
 
 
+# The slow jobs a draft pull request skips: image builds, browsers, and the macOS and
+# Windows runners. Marking the draft ready for review starts the full run.
+DRAFT_SKIPPED = {
+    "compose-sidecar-build", "desktop", "desktop-macos", "desktop-windows", "e2e",
+    "native-sidecars", "release-deployment", "sidecar",
+}
+
+
 def main(args):
     if not args:
         print(json.dumps(inventory()))
@@ -117,6 +127,9 @@ def main(args):
         # The macOS and Windows runs cover the browserless sidecars only.
         if not any(leg["base"] == "python" for leg in selected):
             jobs = [job for job in jobs if job != "native-sidecars"]
+        if os.environ.get("DRAFT") == "true":
+            jobs = [job for job in jobs if job not in DRAFT_SKIPPED]
+            selected = []
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"jobs={json.dumps(jobs)}\nmatrix={json.dumps(selected)}\n")
     else:

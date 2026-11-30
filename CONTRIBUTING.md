@@ -279,7 +279,9 @@ the checklist below.
 4. **Sync with `main` and get CI green before asking for review.** Merge `origin/main` (or
    `upstream/main` from a fork) into your branch (a merge, not a rebase, so commits others fetched
    stay valid) right before you open the pull request and again before you ask for another round;
-   run the `make test-…` targets your change touches. Open a draft while it is red.
+   run the `make test-…` targets your change touches. Open a draft while it is red. A draft runs
+   a light CI selection (no image builds, browsers, macOS or Windows runners); marking it ready for
+   review starts the full run, and a pull request merges only on that full run.
 5. **Test every behaviour change**, including the failure case (a fix starts with a test that
    fails without it). Tests must not depend on the date or the time of day: inject a `Clock` or
    use dates relative to a fixed one, never `Utc::now()` or `new Date()` against a literal date. A test that
