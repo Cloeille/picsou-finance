@@ -1,10 +1,10 @@
 //! AccountDisplayPrefRepository: each viewer's own list position and collapsed state of an
-//! account (hidden is a column of the account itself).
+//! account and whether it is pinned to their dashboard (hidden is a column of the account itself).
 
 use super::model::AccountDisplayPref;
 use crate::db::DbExec;
 
-const COLUMNS: &str = "id, account_id, member_id, list_position, list_collapsed";
+const COLUMNS: &str = "id, account_id, member_id, list_position, list_collapsed, dashboard_pinned";
 
 pub async fn find_by_member<'e>(
     db: impl DbExec<'e>,
@@ -32,7 +32,7 @@ pub async fn find_by_member_and_account<'e>(
     .await
 }
 
-/// Writes the given fields of the viewer's row, creating it (not collapsed) when absent; a None
+/// Writes the given fields of the viewer's row, creating it (not collapsed, not pinned) when absent; a None
 /// field keeps its stored value.
 pub async fn upsert<'e>(
     db: impl DbExec<'e>,
@@ -40,18 +40,21 @@ pub async fn upsert<'e>(
     member_id: i64,
     position: Option<i32>,
     collapsed: Option<bool>,
+    pinned: Option<bool>,
 ) -> sqlx::Result<()> {
     crate::db::query(
-        "INSERT INTO account_display_pref (account_id, member_id, list_position, list_collapsed, created_at, updated_at) \
-         VALUES ($1, $2, $3, COALESCE($4, FALSE), NOW(), NOW()) \
+        "INSERT INTO account_display_pref (account_id, member_id, list_position, list_collapsed, dashboard_pinned, created_at, updated_at) \
+         VALUES ($1, $2, $3, COALESCE($4, FALSE), COALESCE($5, FALSE), NOW(), NOW()) \
          ON CONFLICT (account_id, member_id) DO UPDATE SET \
          list_position = COALESCE($3, account_display_pref.list_position), \
-         list_collapsed = COALESCE($4, account_display_pref.list_collapsed), updated_at = NOW()",
+         list_collapsed = COALESCE($4, account_display_pref.list_collapsed), \
+         dashboard_pinned = COALESCE($5, account_display_pref.dashboard_pinned), updated_at = NOW()",
     )
     .bind(account_id)
     .bind(member_id)
     .bind(position)
     .bind(collapsed)
+    .bind(pinned)
     .execute(db)
     .await?;
     Ok(())

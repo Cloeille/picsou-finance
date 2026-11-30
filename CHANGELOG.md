@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SQLite database with the app stopped. The import checks the archived database in a staging
   directory first, then moves any previous data to `backups/`, and puts it back if a step fails.
   First step of #865: importing into PostgreSQL is not supported yet.
+- **Favourite accounts on the dashboard (#805).** A Pin to dashboard button on an account page
+  adds a compact card for that account to your dashboard: its balance and, for an account with
+  holdings, its performance over the selected period. Pins are yours alone, shared accounts
+  included, and change no total.
 
 ### Changed
 
@@ -23,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Projection: no source note under a set monthly contribution.** The line saying the monthly
   contributions come from "Monthly investment" goals now shows only at 0 €, with its link to create
   one.
+- **What's new: a link to each release on GitHub.** Each version in the What's new dialog links to
+  its full release notes on GitHub, the sidebar card shows up to three lines of the summary, and the
+  1.3.3 highlights list more of its changes.
 
 ## [1.3.3] — 2026-11-29
 

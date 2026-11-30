@@ -51,7 +51,7 @@ export function SidebarWhatsNewCard() {
           <p className="text-sm font-semibold leading-snug text-foreground">
             {t('whatsNew.cardTitle', { version: latest.version })}
           </p>
-          <p className="line-clamp-1 text-xs leading-relaxed text-muted-foreground">
+          <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
             {latest.summary[locale]}
           </p>
         </div>

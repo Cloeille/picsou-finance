@@ -83,6 +83,9 @@ export const accountsApi = {
   /** Display-only collapse; the account stays in every total, budget and chart. */
   setListCollapsed: (id: number, collapsed: boolean) =>
     api.put<Account>(`/accounts/${id}/display`, { collapsed }).then(r => r.data),
+  /** Display-only favourite: a pinned account gets its own card on the viewer's dashboard. */
+  setDashboardPinned: (id: number, pinned: boolean) =>
+    api.put<Account>(`/accounts/${id}/pinned`, { pinned }).then(r => r.data),
   /** Replace the member's whole manual order; an empty list clears all positions. */
   setDisplayOrder: (accountIds: number[]) =>
     api.put<Account[]>(`/accounts/display-order`, { accountIds }).then(r => r.data),

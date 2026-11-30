@@ -116,6 +116,7 @@
     "fixConnections": "Fix connections",
     "invested": "Capital invested",
     "portfolioPerformance": "portfolio performance",
+    "favouriteAccounts": "Favourite accounts",
     "marketsClosed": "Markets are closed — no intraday data available",
     "noHistoryForRange": "No history for this period",
     "distribution": "Distribution",
@@ -330,6 +331,7 @@
     "moveUp": "Move up",
     "moveDown": "Move down",
     "collapseAccount": "Collapse account",
+    "pinToDashboard": "Pin to dashboard",
     "expandAccount": "Expand account",
     "collapsedRecap": "{{count}} collapsed account",
     "collapsedRecap_other": "{{count}} collapsed accounts",
@@ -3810,7 +3812,8 @@
     "updateInstructions": "To update your Docker instance, run:",
     "copied": "Copied",
     "copy": "Copy",
-    "cardTitle": "Discover Picsou {{version}}"
+    "cardTitle": "Discover Picsou {{version}}",
+    "seeMore": "See everything on GitHub"
   },
   "desktop": {
     "unavailable": "Not on desktop",

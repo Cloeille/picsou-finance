@@ -331,6 +331,14 @@ handlers.set(key('PUT', '/accounts/:id/display'), (config, { id }) => {
     : a)
   return _demoAccounts.find(a => a.id === accountId)
 })
+handlers.set(key('PUT', '/accounts/:id/pinned'), (config, { id }) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const accountId = Number(id)
+  _demoAccounts = _demoAccounts.map(a => a.id === accountId
+    ? { ...a, dashboardPinned: body.pinned === true }
+    : a)
+  return _demoAccounts.find(a => a.id === accountId)
+})
 handlers.set(key('PUT', '/accounts/display-order'), (config) => {
   const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
   const ids: number[] = body.accountIds ?? []

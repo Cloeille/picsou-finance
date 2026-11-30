@@ -149,6 +149,7 @@
       "financial": "Evolución de los activos financieros"
     },
     "portfolioPerformance": "portfolio performance",
+    "favouriteAccounts": "Cuentas favoritas",
     "liabilities": "Pasivos",
     "monthlyPayment": "Cuota mensual",
     "perMonthSuffix": "/mes",
@@ -310,6 +311,7 @@
     "moveUp": "Subir",
     "moveDown": "Bajar",
     "collapseAccount": "Plegar cuenta",
+    "pinToDashboard": "Fijar en el panel",
     "expandAccount": "Desplegar cuenta",
     "collapsedRecap": "{{count}} cuenta plegada",
     "collapsedRecap_other": "{{count}} cuentas plegadas",
@@ -3810,7 +3812,8 @@
     "updateInstructions": "Para actualizar tu instancia de Docker, ejecuta:",
     "copied": "Copiado",
     "copy": "Copiar",
-    "cardTitle": "Descubre Picsou {{version}}"
+    "cardTitle": "Descubre Picsou {{version}}",
+    "seeMore": "Ver todo en GitHub"
   },
   "desktop": {
     "unavailable": "No en la app de escritorio",

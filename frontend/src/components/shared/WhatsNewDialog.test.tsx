@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { PICSOU_UPDATE_COMMAND } from '@/lib/whats-new'
+import { PICSOU_UPDATE_COMMAND, WHATS_NEW_RELEASES } from '@/lib/whats-new'
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>()
@@ -89,5 +89,17 @@ describe('WhatsNewDialog', () => {
     expect(await screen.findByText('whatsNew.updateAvailable')).toBeInTheDocument()
     expect(screen.queryByText('whatsNew.updateInstructions')).not.toBeInTheDocument()
     expect(screen.queryByText(PICSOU_UPDATE_COMMAND)).not.toBeInTheDocument()
+  })
+
+  it('links every release to its GitHub release page', async () => {
+    renderDialog()
+
+    const links = await screen.findAllByRole('link', { name: 'whatsNew.seeMore' })
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(
+      WHATS_NEW_RELEASES.map(
+        (r) => `https://github.com/Cloeille/picsou-finance/releases/tag/${r.version}`,
+      ),
+    )
+    for (const a of links) expect(a).toHaveAttribute('target', '_blank')
   })
 })
