@@ -3824,7 +3824,8 @@
     "updateInstructions": "Pour mettre à jour votre instance Docker, exécutez :",
     "copied": "Copié",
     "copy": "Copier",
-    "cardTitle": "Découvrez Picsou {{version}}"
+    "cardTitle": "Découvrez Picsou {{version}}",
+    "seeMore": "Tout voir sur GitHub"
   },
   "desktop": {
     "unavailable": "Pas sur l’app desktop",

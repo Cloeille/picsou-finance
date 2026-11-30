@@ -9,6 +9,11 @@ export interface WhatsNewRelease {
 
 export const PICSOU_GITHUB_URL = 'https://github.com/Cloeille/picsou-finance'
 export const PICSOU_RELEASES_URL = 'https://github.com/Cloeille/picsou-finance/releases'
+/** GitHub page of one release; tags are bare versions such as `1.3.3`. */
+export function releaseNotesUrl(version: string): string {
+  return `${PICSOU_RELEASES_URL}/tag/${version}`
+}
+
 export const PICSOU_UPDATE_COMMAND = 'docker compose pull && docker compose up -d'
 
 /**
@@ -34,6 +39,9 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         'Comptes : les filtres Comptes courants et Épargne affichent désormais la courbe du solde sur la période choisie.',
         'Connecteurs : LEP Banque Populaire importé, connexion Natixis Interépargne avec numéro d’entreprise, Fortuneo qui ne bloque plus derrière le bandeau cookies, session BoursoBank expirée détectée, et libellés de carte Caisse d’Epargne corrigés.',
         'Analyse : les montants non classés de la diversification s’expliquent position par position, et la projection suggère un objectif d’investissement mensuel détecté dans vos virements.',
+        'Comptes masqués : ils ne comptent plus dans l’estimation des dépenses essentielles ni dans la file à catégoriser, même quand un compte est synchronisé deux fois.',
+        'Montants : les entrées, plus-values et dividendes s’affichent en vert, les sorties en rouge, et les soldes restent neutres.',
+        'Corrections : connexion CIC confirmée sur le téléphone qui aboutit, recherche « ibkr » qui trouve Interactive Brokers, connecteurs Chromium qui démarrent dans l’AppImage Linux, et valeurs passées d’un PEA gonflées par un mauvais ticker recalculées.',
       ],
       en: [
         'New identity: an emerald palette, two bundled fonts (Libre Franklin for headings, DM Sans for everything else) and a new wordmark with the Picsou coin.',
@@ -42,6 +50,9 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         'Accounts: the Checking and Savings filters now show the balance history over the selected period.',
         'Connectors: Banque Populaire LEP imported, Natixis Interépargne login with a company number, Fortuneo no longer stuck behind the cookie banner, expired BoursoBank sessions detected, and Caisse d’Epargne card labels fixed.',
         'Analysis: unclassified diversification amounts are explained position by position, and the projection suggests a monthly investment goal detected from your transfers.',
+        'Hidden accounts: they no longer count in the essential-expense estimate or the categorization queue, even when an account is synced twice.',
+        'Amounts: inflows, gains and dividends show in green, outflows in red, and balances stay neutral.',
+        'Fixes: CIC logins confirmed on the phone go through, searching “ibkr” finds Interactive Brokers, Chromium connectors start in the Linux AppImage, and past PEA values inflated by a wrong ticker are recomputed.',
       ],
       de: [
         'Neue Gestaltung: eine smaragdgrüne Farbpalette, zwei mitgelieferte Schriften (Libre Franklin für Überschriften, DM Sans für alles andere) und ein neues Logo mit der Picsou-Münze.',
@@ -50,6 +61,9 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         'Konten: Die Filter Girokonten und Sparkonten zeigen jetzt den Saldoverlauf über den gewählten Zeitraum.',
         'Connectoren: LEP der Banque Populaire wird importiert, Natixis-Interépargne-Anmeldung mit Firmennummer, Fortuneo bleibt nicht mehr am Cookie-Banner hängen, abgelaufene BoursoBank-Sitzungen werden erkannt und Kartenbezeichnungen der Caisse d’Epargne korrigiert.',
         'Analyse: Nicht klassifizierte Beträge der Diversifikation werden pro Position erklärt, und die Projektion schlägt ein aus Ihren Überweisungen erkanntes monatliches Anlageziel vor.',
+        'Ausgeblendete Konten: Sie zählen nicht mehr zur Schätzung der Fixkosten und nicht mehr zur Kategorisierungsliste, auch wenn ein Konto doppelt synchronisiert wird.',
+        'Beträge: Eingänge, Gewinne und Dividenden erscheinen grün, Ausgänge rot, Salden bleiben neutral.',
+        'Korrekturen: Am Telefon bestätigte CIC-Anmeldungen gehen durch, die Suche nach „ibkr“ findet Interactive Brokers, Chromium-Connectoren starten im Linux-AppImage, und durch einen falschen Ticker überhöhte frühere PEA-Werte werden neu berechnet.',
       ],
       es: [
         'Nueva identidad: una paleta esmeralda, dos fuentes integradas (Libre Franklin para los títulos, DM Sans para el resto) y un nuevo logotipo con la moneda de Picsou.',
@@ -58,6 +72,9 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         'Cuentas: los filtros Cuentas corrientes y Ahorro muestran ahora la evolución del saldo en el periodo elegido.',
         'Conectores: LEP de Banque Populaire importado, acceso a Natixis Interépargne con número de empresa, Fortuneo ya no se bloquea tras el aviso de cookies, sesiones de BoursoBank caducadas detectadas y etiquetas de tarjeta de Caisse d’Epargne corregidas.',
         'Análisis: los importes sin clasificar de la diversificación se explican posición por posición, y la proyección sugiere un objetivo de inversión mensual detectado en tus transferencias.',
+        'Cuentas ocultas: ya no cuentan en la estimación de gastos esenciales ni en la cola de categorización, aunque una cuenta se sincronice dos veces.',
+        'Importes: las entradas, plusvalías y dividendos se muestran en verde, las salidas en rojo, y los saldos siguen neutros.',
+        'Correcciones: los accesos a CIC confirmados en el móvil se completan, buscar «ibkr» encuentra Interactive Brokers, los conectores Chromium arrancan en la AppImage de Linux y se recalculan los valores pasados de un PEA inflados por un ticker erróneo.',
       ],
     },
   },
