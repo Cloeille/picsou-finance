@@ -34,6 +34,7 @@ green `make test-…` locally is the CI job. `make help` lists them.
 | `make desktop` | The desktop app for this machine (Linux `.deb` and AppImage, macOS `.app`, Windows installer): the shell links the backend and carries the SPA; its data is an embedded SQLite database. See [desktop-app.md](docs/features/desktop-app.md). |
 | `make format` | Prettier on the frontend sources. |
 | `make deps` | Reinstalls the frontend dependencies (after a `bun.lock` change). |
+| `make changelog VERSION=x.y.z` | Maintainers. Moves the `changelog.d/` fragments and the `[Unreleased]` entries into a new `## [x.y.z] — <today>` section of `CHANGELOG.md` and deletes the fragments. |
 | `make release VERSION=x.y.z` | Maintainers. Checks that `CHANGELOG.md` has a `## [x.y.z]` section, that `frontend/package.json`, `desktop/src-tauri/Cargo.toml` (+ `Cargo.lock`), and `backend-rs/Cargo.toml` (+ `Cargo.lock`) all match `x.y.z`, that the tree is clean and `HEAD` is on `origin/main`, then tags and pushes the tag (`REMOTE=upstream` from a fork). CI publishes the images and the chart once green. |
 
 `bun run build` (`tsc` + Vite) runs inside the app image, so `make build` fails on
@@ -237,12 +238,14 @@ Documentation lives in `docs/` and is written in **English**:
 - **Migrations** take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=x`
   computes both PostgreSQL and SQLite versions). If another pull request merges first, renumber
   your unmerged file; never renumber or edit a migration already on `main`.
-- **`CHANGELOG.md`**: add one entry under `[Unreleased]` on `main` as the last step, after your
-  final sync.
+- **Changelog**: a user-visible change adds one fragment file in [`changelog.d/`](changelog.d/README.md)
+  (`<number or slug>.<section>.md`), not a line in `CHANGELOG.md`, so pull requests never conflict
+  on it. CI checks the fragments.
 - **Release flow (maintainers).** A release is a tag on `main`:
   1. Merge what is ready on `main`.
-  2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [x.y.z]` (leaving an empty
-     `## [Unreleased]` above it), add the release entry to `frontend/src/lib/whats-new.ts` (all
+  2. Run `make changelog VERSION=x.y.z`: it moves the `changelog.d/` fragments and any entry
+     still under `[Unreleased]` into a new `## [x.y.z]` section (leaving an empty
+     `## [Unreleased]` above it) and deletes the fragments. Add the release entry to `frontend/src/lib/whats-new.ts` (all
      four locales), bump `frontend/package.json`, and run
      `python3 .github/scripts/desktop_release.py stamp x.y.z` to align `desktop/src-tauri` and
      `backend-rs` (`Cargo.toml` and `Cargo.lock`). Merge that commit to `main`.
@@ -267,7 +270,7 @@ the checklist below.
 
 1. **One concern per pull request.** A refactor, a feature and a dependency bump are three pull
    requests. Do not mix a mechanical change (rename, move, reformat) with behaviour changes.
-2. **Stay under about 600 changed lines**, not counting lockfiles, `CHANGELOG.md`, snapshots and
+2. **Stay under about 600 changed lines**, not counting lockfiles, the changelog, snapshots and
    fixtures. It is a soft budget: a workflow comments when a ready, human-authored pull request
    against `main` is above it (never on a draft or a bot's) and never blocks it. If the work is
    bigger, land a small refactor first, then the feature in complete slices that each build and
@@ -296,10 +299,9 @@ the checklist below.
    and **deletes its data and its generated `CRYPTO_ENCRYPTION_KEY`**. Dump what you need first
    (`pg_dump`) and keep the key (`docker exec picsou-db printenv PICSOU_DEV_CRYPTO_ENCRYPTION_KEY`),
    because encrypted credentials in a dump cannot be read without it.
-7. **`CHANGELOG.md`**: one entry under `[Unreleased]` on `main` for a user-visible change, written
-   as the last step, after your final sync with `main`, so it rarely conflicts. When it does (every
-   pull request appends to the same place), keep both entries. The same goes for the table in
-   [`docs/INDEX.md`](docs/INDEX.md).
+7. **Changelog**: one fragment file in [`changelog.d/`](changelog.d/README.md) for a user-visible
+   change, never an edit to `CHANGELOG.md` (the release assembles it). A new file cannot conflict.
+   When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and

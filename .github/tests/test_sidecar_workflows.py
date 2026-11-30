@@ -828,6 +828,7 @@ class CiJobSelectionTest(unittest.TestCase):
         cases = {
             "docs/features/budget.md": set(),
             "CHANGELOG.md": set(),
+            "changelog.d/961.fixed.md": set(),
             "frontend/src/App.tsx": {"frontend", "e2e", "release-deployment"},
             "backend-rs/src/main.rs": {
                 "backend-rs", "desktop", "desktop-windows", "desktop-macos", "release-deployment",
