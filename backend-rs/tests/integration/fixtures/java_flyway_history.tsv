@@ -155,3 +155,4 @@
 155	159	bourso skipped accounts	SQL	V159__bourso_skipped_accounts.sql	-297530346	t
 156	160	account dashboard pinned	SQL	V160__account_dashboard_pinned.sql	-820462699	t
 157	161	revolut session member cascade	SQL	V161__revolut_session_member_cascade.sql	-1948627928	t
+158	162	schema index cleanup	SQL	V162__schema_index_cleanup.sql	-1762165045	t

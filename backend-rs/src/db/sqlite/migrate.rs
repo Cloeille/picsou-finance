@@ -30,6 +30,8 @@ const V7_ACCOUNT_DASHBOARD_PINNED: &str =
 const V8_REVOLUT_SESSION_MEMBER_CASCADE: &str =
     include_str!("migrations/V8__revolut_session_member_cascade.sql");
 
+const V9_SCHEMA_INDEX_CLEANUP: &str = include_str!("migrations/V9__schema_index_cleanup.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -150,6 +152,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V8_REVOLUT_SESSION_MEMBER_CASCADE,
             checksum: sha256_checksum(V8_REVOLUT_SESSION_MEMBER_CASCADE),
             mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "9",
+            description: "schema index cleanup",
+            sql: V9_SCHEMA_INDEX_CLEANUP,
+            checksum: sha256_checksum(V9_SCHEMA_INDEX_CLEANUP),
+            mode: MigrationMode::Transactional,
         },
     ]
 }
@@ -894,5 +903,47 @@ mod tests {
         let integrity = db.check_integrity().expect("integrity check after V8");
         assert!(integrity.integrity_ok, "{:?}", integrity.integrity_messages);
         assert!(integrity.foreign_key_violations.is_empty());
+    }
+
+    #[test]
+    fn v9_drops_the_duplicate_indexes_and_keeps_external_id_unique() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all)?, all.len());
+            let indexes: Vec<String> = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            for gone in [
+                "idx_transaction_account_external",
+                "idx_price_snapshot_ticker_date",
+                "idx_persistent_session_series",
+                "idx_savings_interest_config_account",
+                "idx_goal_account_goal",
+            ] {
+                assert!(!indexes.iter().any(|i| i == gone), "{gone} still exists");
+            }
+            for kept in [
+                "ux_transaction_account_external_id",
+                "idx_peer_loan_terms_lending_transaction",
+                "idx_peer_loan_repayment_cash_transaction",
+            ] {
+                assert!(indexes.iter().any(|i| i == kept), "{kept} is missing");
+            }
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO account (id, member_id, name, type) VALUES (1, 1, 'Main', 'CHECKING');
+                 INSERT INTO \"transaction\" (account_id, date, amount, external_id) VALUES (1, '2026-01-02', '-1', 'ext-1');",
+            )?;
+            let duplicate = conn.execute(
+                "INSERT INTO \"transaction\" (account_id, date, amount, external_id) VALUES (1, '2026-01-03', '-2', 'ext-1')",
+                [],
+            );
+            assert!(duplicate.is_err(), "an account's external id stays unique");
+            Ok(())
+        })
+        .expect("v9");
+        db.verify_schema().expect("schema parity after V9");
     }
 }
