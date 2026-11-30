@@ -243,6 +243,8 @@ test.describe('Phone layout (360px)', () => {
 
     // Pointer click on a Button should not trigger :focus-visible (run last so pointer
     // modality cannot affect earlier :focus-visible checks).
+    // Blur first: an element already focused by keyboard keeps :focus-visible when clicked.
+    await toggleBtn.evaluate((el) => (el as HTMLElement).blur())
     await toggleBtn.click()
     expect(await toggleBtn.evaluate((el) => el.matches(':focus-visible'))).toBe(false)
   })
