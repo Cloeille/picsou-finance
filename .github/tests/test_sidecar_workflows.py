@@ -564,6 +564,20 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         }
         self.assertEqual(docker_secrets, {"GITHUB_TOKEN"})
 
+    def test_every_workflow_checkout_disables_persisted_credentials(self):
+        # Persisting GITHUB_TOKEN into .git/config leaves write-scoped tokens readable
+        # by later build scripts, postinstall hooks, and third-party actions.
+        checkouts = 0
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for job_name, job in _load(path)["jobs"].items():
+                for index, step in enumerate(job.get("steps", [])):
+                    if not step.get("uses", "").startswith("actions/checkout@"):
+                        continue
+                    checkouts += 1
+                    with self.subTest(workflow=path.name, job=job_name, step=step.get("name", index)):
+                        self.assertIs(step.get("with", {}).get("persist-credentials"), False)
+        self.assertGreater(checkouts, 0)
+
 
 SELECTOR = "changes"
 GATE = "ci-ok"
