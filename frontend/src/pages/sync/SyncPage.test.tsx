@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type InitialEntry } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
@@ -183,7 +183,7 @@ describe('SyncPage back control', () => {
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/accounts')
   })
 
-  it('supports vertical arrow navigation and roving tabIndex on the connector tablist', () => {
+  it('supports vertical arrow navigation and roving tabIndex on the connector tablist', async () => {
     renderAt('/sync')
     const verticalList = screen.getAllByRole('tablist').find((el) => el.getAttribute('aria-orientation') === 'vertical')!
     const tabs = Array.from(verticalList.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
@@ -192,7 +192,8 @@ describe('SyncPage back control', () => {
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[0].id)
 
     fireEvent.keyDown(tabs[0], { key: 'ArrowDown' })
-    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+    // The active tab comes from the URL, which the router updates in a transition.
+    await waitFor(() => expect(tabs[1]).toHaveAttribute('aria-selected', 'true'))
     expect(tabs[1]).toHaveFocus()
   })
 })
