@@ -188,6 +188,8 @@ fn resolve_redirect(client: &RegisteredClient, requested: Option<&str>) -> Optio
         url::Url::parse(registered).is_ok_and(|r| {
             r.scheme() == parsed.scheme()
                 && r.host_str() == parsed.host_str()
+                && r.username() == parsed.username()
+                && r.password() == parsed.password()
                 && r.path() == parsed.path()
                 && r.query() == parsed.query()
         })
@@ -929,7 +931,7 @@ mod tests {
     }
 
     #[test]
-    fn a_localhost_redirect_must_keep_scheme_host_path_and_query() {
+    fn a_localhost_redirect_must_keep_everything_but_the_port() {
         let c = client(&["http://localhost:8080/cb?x=1"]);
         for requested in [
             "http://localhost:9999/other?x=1",
@@ -938,6 +940,8 @@ mod tests {
             "https://localhost:9999/cb?x=1",
             "http://127.0.0.1:9999/cb?x=1",
             "http://localhost:9999/cb?x=1#frag",
+            "http://user@localhost:9999/cb?x=1",
+            "http://user:pass@localhost:8080/cb?x=1",
         ] {
             assert_eq!(resolve_redirect(&c, Some(requested)), None, "{requested}");
         }
