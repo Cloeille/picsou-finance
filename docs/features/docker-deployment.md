@@ -1,6 +1,6 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-11-26 (SQLite Compose stack `docker/compose.sqlite.yml` now defines opt-in profiles for all 11 browser-based connectors including `tr-auth` and forwards `APP_SIDECAR_API_KEY`; the Rust backend replaces the Java one; the app generates the JWT and encryption keys, never the database password; connectors opt-in through Compose profiles; sidecar URLs only in `backend-rs/src/sidecars.tsv`; shared Camoufox base; explicit proxy trust for client addresses; shared sidecar Python runtime compatibility; La Banque Postale on the shared Chromium base)
+> Last updated: 2026-11-30 (PostgreSQL isolated on internal `db-net` network with `pg_isready` healthcheck and `service_healthy` wait; `revolut-auth` uses `init: true`; `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, and `mem_limit` applied to `app` and sidecars across both Compose stacks; `HEALTHCHECK` added to `services/base/Dockerfile` and `docker/Dockerfile.demo`)
 
 ## Context
 
@@ -252,7 +252,7 @@ connector is enabled: the app starts without it, and each sidecar refuses to sta
 when it is missing or empty. Sidecar URLs are set in one place,
 `backend-rs/src/sidecars.tsv` (the Compose service name, and one `127.0.0.1` port per
 sidecar under the dev profile). Compose and the
-entrypoint set none. The AMEX and BNP Paribas services use `init: true` so an init process reaps orphaned
+entrypoint set none. The AMEX, BNP Paribas and Revolut services use `init: true` so an init process reaps orphaned
 browser children during repeated logins. The app does not generate the
 shared secret: the sidecars run in separate containers and
 cannot read the app's `/data/.secrets/` volume.
@@ -279,6 +279,12 @@ cannot read the app's `/data/.secrets/` volume.
   Check `docker compose -f docker/docker-compose.yml ps` and
   `docker compose -f docker/docker-compose.yml logs <bank>-auth`, then set the key and
   recreate the app and enabled sidecars.
+
+### Database isolation, health checks and container hardening
+
+- **Internal database network (`db-net`).** In `docker/docker-compose.yml`, `db` attaches only to the internal `db-net` bridge network, shared exclusively with `app`. Connector sidecars, `proxy`, and `ollama` cannot reach `db:5432` over the `default` network. Existing deployments upgraded with `docker/deploy.sh` keep working without recreating `db` immediately because `app` remains attached to `default` as well; run `docker compose -f docker/docker-compose.yml up -d db` once to move an existing `db` container onto `db-net`.
+- **Health checks.** `db` defines a `pg_isready` health check against the container's `POSTGRES_USER` and `POSTGRES_DB`, and `app` waits on `db` with `condition: service_healthy` to avoid startup races during `initdb` or recovery. `services/base/Dockerfile` defines a stdlib Python `HEALTHCHECK` on the `python` stage (inherited by `chromium`, `camoufox`, and every sidecar) probing `http://127.0.0.1:${SIDECAR_PORT:-8001}/health` with proxies bypassed. `docker/Dockerfile.demo` defines a `wget` `HEALTHCHECK` against `http://127.0.0.1:8080/`.
+- **Container hardening and memory limits.** Across both `docker/docker-compose.yml` and `docker/compose.sqlite.yml`, `app` (`512m`), browser sidecars (`1g`), and Python sidecars (`256m`) drop all Linux capabilities (`cap_drop: ["ALL"]`), set `security_opt: ["no-new-privileges:true"]`, and bound container memory with `mem_limit`. `data-permissions`, `db`, and `proxy` are excluded because they require root/privileged capabilities (`chown`, `gosu`, binding ports 80/443).
 
 ### Secrets and the trusted proxy
 
@@ -828,8 +834,10 @@ docker build -f docker/Dockerfile --build-arg APP_VERSION=1.0.13 .
 
 - `python3 -m pytest docker/tests/test_proxy_client_ip.py -v` runs the Compose address and TLS
   start-order checks in Docker.
-- `python3 -m unittest discover -s docker/tests -p 'test_compose.py' -v` checks the app and
-  database password expressions and the `data-permissions` wiring.
+- `python3 -m unittest discover -s docker/tests -p 'test_compose.py' -v` checks the Compose
+  database network isolation, `pg_isready` / `service_healthy` dependency, password expressions,
+  `data-permissions` wiring, Camoufox `init: true`, container hardening (`cap_drop`, `security_opt`,
+  `mem_limit`), and base/demo Dockerfile `HEALTHCHECK` definitions.
 
 - `python3 -m pytest docker/tests/test_deploy.py -v` exercises deployment ordering and failure
   isolation against command doubles. CI runs it independently of the application tests.
