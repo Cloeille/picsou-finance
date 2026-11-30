@@ -759,6 +759,28 @@ pub async fn account_needs_of_member(
     Ok(needs)
 }
 
+/// The rates rebuilding one manual ledger can read: the account's currency and those of the
+/// rows already entered on it. For PriceRead::prefetch, before an import that rebuilds it; add
+/// the currencies of the new rows.
+pub async fn currency_needs_of_account(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+) -> sqlx::Result<PriceNeeds> {
+    let currencies: Vec<String> = crate::db::query_scalar(
+        "SELECT DISTINCT native_currency FROM \"transaction\" \
+         WHERE account_id = $1 AND native_currency IS NOT NULL",
+    )
+    .bind(account.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut needs = PriceNeeds::default();
+    needs.currency(&account.currency);
+    for currency in &currencies {
+        needs.currency(currency);
+    }
+    Ok(needs)
+}
+
 /// The rates rebuilding the manual ledgers of a member can read: the currencies of their
 /// accounts and of the rows entered on them. For PriceRead::prefetch, before an import that
 /// rebuilds whichever of them it writes into.

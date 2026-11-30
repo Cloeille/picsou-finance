@@ -385,11 +385,12 @@ async fn import_cash(
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let context =
         categorize::load_context(&state.db, kb, account.member_id, state.clock.now()).await?;
-    // Rebuilding the manual ledger converts from these currencies: ask the rates before the
-    // write transaction opens, where a slow provider would hold SQLite's only writer.
+    // Rebuilding this account's ledger converts from its currency, the currencies of the lines
+    // it already holds and those of the new lines: ask those rates before the write transaction
+    // opens, where a slow provider would hold SQLite's only writer. Only this account: the other
+    // accounts of the member are not revalued here.
     let mut needs =
-        valuation::currency_needs_of_member(&mut state.db.pool_handle(), account.member_id).await?;
-    needs.currency(&account.currency);
+        valuation::currency_needs_of_account(&mut state.db.pool_handle(), account).await?;
     for row in &mapped {
         needs.currency(&row.native_currency);
     }
