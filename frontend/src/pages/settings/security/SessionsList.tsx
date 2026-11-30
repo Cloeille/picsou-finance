@@ -53,7 +53,7 @@ export function SessionsList() {
             onClick={() => revokeOthers.mutate()}
             disabled={revokeOthers.isPending}
           >
-            {revokeOthers.isPending && <CircleNotch size={14} className=".5 animate-spin" />}
+            {revokeOthers.isPending && <CircleNotch size={14} className="animate-spin" />}
             {t('settings.sessionsRevokeAllOthers')}
           </Button>
         </div>
@@ -112,7 +112,7 @@ function SessionRow({
           className="self-end sm:self-auto"
         >
           {disabled ? (
-            <CircleNotch size={14} className=".5 animate-spin" />
+            <CircleNotch size={14} className="animate-spin" />
           ) : (
             <Trash size={14} />
           )}

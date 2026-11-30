@@ -176,6 +176,10 @@ title as a length, form ids and field names and types, a few element ids. Names 
 - An account is matched by its external id, then by IBAN across the provider family (BNP Paribas and
   Hello bank! share one platform, and an existing Enable Banking link of the same bank is adopted), so it
   is not duplicated.
+- Transactions are imported through the shared sidecar importer with `SidecarProvider::Bnp` (`bnp:`
+  key prefix in `external_transaction_id`), recognised by `sidecar_import::is_sidecar_key` in both
+  `sidecar_import` and `bank_import` so distinct same-day operations are kept on re-sync and adopted
+  Enable Banking links deduplicate overlapping rows without duplicating them.
 - An incomplete snapshot (`snapshotComplete: false`) fails the whole sync and keeps the previous data:
   nothing is imported and nothing is closed.
 - On a complete snapshot, an imported account (`bnp_` external id, same provider: BNP Paribas and Hello

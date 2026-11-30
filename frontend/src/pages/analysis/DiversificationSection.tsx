@@ -56,9 +56,9 @@ function storedView(): BreakdownView {
 const MIN_VISIBLE_PERCENT = 0.5
 
 function scoreTone(score: number): string {
-  if (score >= 75) return 'text-emerald-600 dark:text-emerald-400'
+  if (score >= 75) return 'text-emerald-700 dark:text-emerald-400'
   if (score >= 50) return 'text-foreground'
-  return 'text-rose-600 dark:text-rose-400'
+  return 'text-destructive'
 }
 
 function UnclassifiedBadgeButton({
@@ -437,7 +437,7 @@ export function DiversificationSection({ data }: { data: Diversification }) {
                 className={cn(
                   'inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
                   view === value
-                    ? 'bg-background text-foreground shadow-xs'
+                    ? 'bg-background text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >

@@ -111,11 +111,11 @@ export function PeerLoanRepaymentDialog({
 
           {accruedInterest > 0 && (
             <p className="text-sm text-muted-foreground">
-              {t('peerLoan.forecast.accruedHint')} <CurrencyDisplay value={accruedInterest} />
+              {t('peerLoan.forecast.accruedHint')} <CurrencyDisplay value={accruedInterest} className="text-foreground" />
             </p>
           )}
           <p className="text-sm text-muted-foreground">
-            {t('peerLoan.forecast.remainingHint')} <CurrencyDisplay value={remainingDue} />
+            {t('peerLoan.forecast.remainingHint')} <CurrencyDisplay value={remainingDue} className="text-foreground" />
           </p>
 
           <div className="space-y-2">

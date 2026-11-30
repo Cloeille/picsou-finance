@@ -133,7 +133,7 @@ export function AllocationTrajectory({ allocation }: { allocation: AllocationPoi
                 </td>
                 <td className="py-1.5 text-right tabular-nums text-foreground">
                   {formatPercent(then.percent)}
-                  <span className="ml-2 text-xs text-muted-foreground">
+                  <span className="ml-2 text-xs text-foreground">
                     <CurrencyDisplay value={then.valueEur} />
                   </span>
                 </td>

@@ -18,9 +18,9 @@ interface PropertyValuationCardProps {
 }
 
 const CONFIDENCE_STYLES: Record<ValuationConfidence, string> = {
-  HIGH: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+  HIGH: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
   MEDIUM: 'bg-muted text-foreground',
-  LOW: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+  LOW: 'bg-destructive/10 text-destructive',
 }
 
 export function PropertyValuationCard({ accountId, metadata, currentValue }: PropertyValuationCardProps) {
@@ -88,9 +88,9 @@ export function PropertyValuationCard({ accountId, metadata, currentValue }: Pro
             {result.lowValue != null && result.highValue != null && (
               <p className="text-sm text-muted-foreground">
                 {t('property.valuation.range')}{' '}
-                <CurrencyDisplay value={result.lowValue} className="tabular-nums" />
+                <CurrencyDisplay value={result.lowValue} className="tabular-nums text-foreground" />
                 {' – '}
-                <CurrencyDisplay value={result.highValue} className="tabular-nums" />
+                <CurrencyDisplay value={result.highValue} className="tabular-nums text-foreground" />
               </p>
             )}
 

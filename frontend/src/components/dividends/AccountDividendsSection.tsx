@@ -206,7 +206,7 @@ function DividendCard({
         )}
       </p>
       <p className="mt-3 text-sm text-muted-foreground">
-        <CurrencyDisplay value={row.amountPerShareEur} />
+        <CurrencyDisplay value={row.amountPerShareEur} className="text-foreground" />
         {' '}
         {t('accounts.dividends.perShare')}
       </p>

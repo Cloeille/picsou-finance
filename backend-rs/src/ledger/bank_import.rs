@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::decimal::{HALF_UP, set_scale};
 use super::model::{Account, NewTransaction, Transaction};
+use super::sidecar_import::is_sidecar_key;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
 use crate::db::{AsDbHandle, DbExec, DbHandle};
@@ -306,10 +307,6 @@ fn is_bank_stable_key(key: &str) -> bool {
     !key.starts_with(FINGERPRINT_PREFIX) && !is_sidecar_key(key)
 }
 
-fn is_sidecar_key(key: &str) -> bool {
-    key.starts_with("bourso:") || key.starts_with("revolut:")
-}
-
 fn clean_external_id(id: Option<&str>) -> Option<&str> {
     id.filter(|id| !java_is_blank(id)).map(java_trim)
 }
@@ -413,4 +410,21 @@ fn currency_of<'a>(data: &'a TransactionData, account: &'a Account) -> &'a str {
         return &account.currency;
     }
     DEFAULT_CURRENCY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ledger::sidecar_import::SidecarProvider;
+
+    #[test]
+    fn sidecar_and_fingerprint_keys_are_not_bank_stable_keys() {
+        for &provider in SidecarProvider::ALL {
+            let key = format!("{}:op-1", provider.key_prefix());
+            assert!(!is_bank_stable_key(&key), "{key} must not be bank-stable");
+        }
+        assert!(!is_bank_stable_key("fp:0123456789abcdef"));
+        assert!(is_bank_stable_key("eb-transaction-1"));
+        assert!(is_bank_stable_key("id:0123456789abcdef"));
+    }
 }
