@@ -421,11 +421,13 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         cases = {
             ("tag", "v1.2.3"): {
                 "app-version": "1.2.3", "image-tag": "1.2.3",
-                "chart-release-version": "1.2.3", "latest": "true", "latest-major": "true",
+                "chart-release-version": "1.2.3", "latest": "true",
+                "latest-major": "true", "latest-minor": "true",
             },
             ("branch", "main"): {
                 "app-version": "nightly-0123456", "image-tag": "sha-0123456",
-                "chart-release-version": "", "latest": "false", "latest-major": "false",
+                "chart-release-version": "", "latest": "false",
+                "latest-major": "false", "latest-minor": "false",
             },
         }
         tags = ("1.0.9", "v1.2.3", "1.10.0-rc.1", "not-a-version")
@@ -439,7 +441,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         chart = workflow["jobs"]["chart"]
         self.assertEqual(set(base["outputs"]), {
             "python", "chromium", "camoufox", "app-version", "image-tag", "chart-release-version",
-            "latest", "latest-major", "matrix",
+            "latest", "latest-major", "latest-minor", "matrix",
         })
         self.assertEqual(chart["needs"], ["base", "build"])
         version = next(step for step in chart["steps"] if step.get("id") == "version")
@@ -461,28 +463,36 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
     def test_latest_follows_only_the_highest_stable_release_tag(self):
         # #553: latest moved on every main push, so a revert on main walked installs back
-        # to an older schema. An older line's patch release must not move it either.
+        # to an older schema. An older line's patch release must not move latest, major,
+        # or major.minor backwards either.
         tags = ("1.0.18", "1.0.19", "1.1.0", "1.1.1", "1.2.0-rc.1")
         cases = {
-            ("branch", "main"): ("false", "false"),
-            ("tag", "1.1.1"): ("true", "true"),
-            ("tag", "v1.1.1"): ("true", "true"),
-            ("tag", "1.0.19"): ("false", "false"),
-            ("tag", "1.1.0"): ("false", "false"),
-            ("tag", "1.2.0-rc.1"): ("false", "false"),
+            ("branch", "main"): ("false", "false", "false"),
+            ("tag", "1.1.1"): ("true", "true", "true"),
+            ("tag", "v1.1.1"): ("true", "true", "true"),
+            ("tag", "1.0.19"): ("false", "false", "true"),
+            ("tag", "1.0.18"): ("false", "false", "false"),
+            ("tag", "1.1.0"): ("false", "false", "false"),
+            ("tag", "1.2.0-rc.1"): ("false", "false", "false"),
         }
         for ref, expected in cases.items():
             with self.subTest(ref=ref):
                 values = self.run_publish_versions(*ref, "0123456789abcdef", tags)
-                self.assertEqual((values["latest"], values["latest-major"]), expected)
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
         # Numeric order, not lexical: 1.0.10 is above 1.0.9.
-        for version, expected in (("1.0.10", ("true", "true")), ("1.0.9", ("false", "false"))):
+        for version, expected in (("1.0.10", ("true", "true", "true")), ("1.0.9", ("false", "false", "false"))):
             with self.subTest(version=version):
                 values = self.run_publish_versions("tag", version, "0123456789abcdef", ("1.0.9", "1.0.10"))
-                self.assertEqual((values["latest"], values["latest-major"]), expected)
-        # An older major's patch still moves its own major tag, not latest.
-        values = self.run_publish_versions("tag", "0.9.4", "0123456789abcdef", ("0.9.3", "0.9.4", "1.1.1"))
-        self.assertEqual((values["latest"], values["latest-major"]), ("false", "true"))
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
+        # An older major's highest patch moves its own major and major.minor tags, not latest;
+        # an older patch in that same line moves none of them.
+        for version, expected in (("0.9.4", ("false", "true", "true")), ("0.9.3", ("false", "false", "false"))):
+            with self.subTest(version=version):
+                values = self.run_publish_versions("tag", version, "0123456789abcdef", ("0.9.3", "0.9.4", "1.1.1"))
+                self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), expected)
+        # The dot between major and minor must be matched literally (1.3 must not match 103.0.0).
+        values = self.run_publish_versions("tag", "1.3.2", "0123456789abcdef", ("1.3.2", "103.0.0"))
+        self.assertEqual((values["latest"], values["latest-major"], values["latest-minor"]), ("false", "true", "true"))
 
         workflow = _load(DOCKER_WORKFLOW)
         checkout = next(step for step in workflow["jobs"]["base"]["steps"] if step.get("name") == "Checkout")
@@ -497,6 +507,11 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 tag_lines = step["with"]["tags"].splitlines()
                 self.assertEqual(step["with"]["flavor"], "latest=false")
                 self.assertIn(f"type=raw,value=latest,enable=${{{{ {outputs}.latest == 'true' }}}}", tag_lines)
+                self.assertIn(
+                    f"type=semver,pattern={{{{major}}}}.{{{{minor}}}},enable=${{{{ {outputs}.latest-minor == 'true' }}}}",
+                    tag_lines,
+                )
+                self.assertNotIn("type=semver,pattern={{major}}.{{minor}}", tag_lines)
                 self.assertIn(
                     f"type=semver,pattern={{{{major}}}},enable=${{{{ {outputs}.latest-major == 'true' }}}}", tag_lines)
                 self.assertNotIn("type=semver,pattern={{major}}", tag_lines)
@@ -543,11 +558,123 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 values = self.run_chart_version(version)
                 self.assertEqual(values, {"publish": "false"})
 
+    def test_reusable_workflow_calls_do_not_inherit_all_secrets(self):
+        # docker.yml only uses GITHUB_TOKEN (passed implicitly with declared permissions),
+        # so forwarding repository secrets with `secrets: inherit` unnecessarily exposes
+        # unrelated secrets (such as desktop signing keys) to all publish jobs.
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for name, job in _load(path)["jobs"].items():
+                if "uses" not in job:
+                    continue
+                with self.subTest(workflow=path.name, job=name):
+                    self.assertNotEqual(job.get("secrets"), "inherit")
+        expressions = re.findall(r"\$\{\{(.*?)\}\}", DOCKER_WORKFLOW.read_text(encoding="utf-8"), re.DOTALL)
+        docker_secrets = {
+            secret
+            for expr in expressions
+            for secret in re.findall(r"\bsecrets\.([A-Za-z0-9_]+)\b", expr)
+        }
+        self.assertEqual(docker_secrets, {"GITHUB_TOKEN"})
+
+    def test_every_workflow_checkout_disables_persisted_credentials(self):
+        # Persisting GITHUB_TOKEN into .git/config leaves write-scoped tokens readable
+        # by later build scripts, postinstall hooks, and third-party actions.
+        checkouts = 0
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for job_name, job in _load(path)["jobs"].items():
+                for index, step in enumerate(job.get("steps", [])):
+                    if not step.get("uses", "").startswith("actions/checkout@"):
+                        continue
+                    checkouts += 1
+                    with self.subTest(workflow=path.name, job=job_name, step=step.get("name", index)):
+                        self.assertIs(step.get("with", {}).get("persist-credentials"), False)
+        self.assertGreater(checkouts, 0)
+
+    def run_chart_push(self, *, fail_push_times=0, login_exit=0, push_exit=1):
+        workflow = _load(DOCKER_WORKFLOW)
+        step = next(s for s in workflow["jobs"]["chart"]["steps"] if s.get("name") == "Push to GHCR")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "events.log"
+            counter = root / "push_count"
+            counter.write_text("0", encoding="utf-8")
+            helm = root / "helm"
+            helm.write_text(
+                "#!/bin/sh\n"
+                f"log={shlex.quote(str(log))}\n"
+                f"counter={shlex.quote(str(counter))}\n"
+                'if [ "$1" = "registry" ] && [ "$2" = "login" ]; then\n'
+                '  token=$(cat)\n'
+                '  printf "login %s %s %s %s\\n" "$3" "$4" "$5" "$token" >> "$log"\n'
+                f"  exit {login_exit}\n"
+                'fi\n'
+                'if [ "$1" = "push" ]; then\n'
+                '  n=$(($(cat "$counter") + 1))\n'
+                '  printf "%s" "$n" > "$counter"\n'
+                '  printf "push %s %s\\n" "$2" "$3" >> "$log"\n'
+                f'  if [ "$n" -le {fail_push_times} ]; then\n'
+                f"    exit {push_exit}\n"
+                '  fi\n'
+                '  exit 0\n'
+                'fi\n'
+                'exit 93\n',
+                encoding="utf-8",
+            )
+            helm.chmod(0o755)
+            sleep = root / "sleep"
+            sleep.write_text(
+                "#!/bin/sh\n"
+                f"printf 'sleep %s\\n' \"$1\" >> {shlex.quote(str(log))}\n",
+                encoding="utf-8",
+            )
+            sleep.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+                env={
+                    **os.environ,
+                    "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
+                    "REGISTRY": "ghcr.io",
+                    "VERSION": "1.2.3",
+                    "TOKEN": "fake-token",
+                    "GITHUB_ACTOR": "octocat",
+                    "GITHUB_REPOSITORY_OWNER": "MyOrg",
+                },
+                capture_output=True,
+                text=True,
+            )
+            events = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return result, events
+
+    def test_chart_push_retries_transient_ghcr_failures_with_backoff(self):
+        login = "login ghcr.io --username octocat fake-token"
+        push = "push dist/picsou-1.2.3.tgz oci://ghcr.io/myorg/charts"
+
+        with self.subTest("succeeds on first attempt"):
+            result, events = self.run_chart_push(fail_push_times=0)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events, [login, push])
+
+        with self.subTest("recovers after two transient failures"):
+            result, events = self.run_chart_push(fail_push_times=2)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events, [login, push, "sleep 5", push, "sleep 10", push])
+
+        with self.subTest("fails with exit code after exhausting three attempts"):
+            result, events = self.run_chart_push(fail_push_times=3, push_exit=2)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(events, [login, push, "sleep 5", push, "sleep 10", push])
+
+        with self.subTest("stops immediately when registry login fails"):
+            result, events = self.run_chart_push(login_exit=1)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(events, [login])
+
 
 SELECTOR = "changes"
 GATE = "ci-ok"
 PUBLISH = "docker"
 NON_BLOCKING = {"helm-chart", "desktop", "desktop-windows", "desktop-macos"}
+DESKTOP_JOBS = {"desktop", "desktop-windows", "desktop-macos"}
 # Path filters that select no job of their own.
 HELPER_FILTERS = {"workflows", "release-deps"}
 
@@ -672,14 +799,16 @@ class CiJobSelectionTest(unittest.TestCase):
             "FILES": "${{ steps.filter.outputs.sidecar_count < 1000 && steps.filter.outputs.sidecar_files || '[]' }}",
         })
         self.assertEqual(sidecars["run"].strip(), "python3 .github/scripts/sidecars.py --select")
+        self.assertTrue(DESKTOP_JOBS <= NON_BLOCKING)
         for name in _selectable(jobs):
             with self.subTest(job=name):
                 self.assertEqual(jobs[name]["needs"], SELECTOR)
-                self.assertEqual(
-                    jobs[name]["if"],
+                selected = (
                     "needs.changes.outputs.all == 'true' || "
-                    f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')",
+                    f"contains(fromJSON(needs.changes.outputs.jobs), '{name}')"
                 )
+                expected_if = f"github.ref_type != 'tag' && ({selected})" if name in DESKTOP_JOBS else selected
+                self.assertEqual(jobs[name]["if"], expected_if)
 
     def test_runs_without_a_file_list_select_every_sidecar(self):
         everything = _select_sidecars([], every=True, changes=())
@@ -738,8 +867,23 @@ class CiJobSelectionTest(unittest.TestCase):
             | {"sidecar-base", "native-sidecars"}
             | services,
             ".github/workflows/ci.yml": everything,
-            ".github/tests/test_sidecar_workflows.py": everything,
             ".github/scripts/sidecars.py": everything,
+            ".github/scripts/release_cases.py": everything,
+            ".github/scripts/backend_shards.py": everything,
+            ".github/scripts/vitest_coverage.py": everything,
+            ".github/scripts/native_sidecars.py": everything,
+            "Makefile": everything,
+            ".github/tests/test_sidecar_workflows.py": {"workflow-inventory"},
+            ".github/ISSUE_TEMPLATE/bug_report.yml": {"workflow-inventory"},
+            ".github/PULL_REQUEST_TEMPLATE.md": {"workflow-inventory"},
+            ".github/dependabot.yml": {"workflow-inventory"},
+            ".github/workflows/codeql.yml": {"workflow-inventory"},
+            ".github/workflows/desktop-release.yml": {"workflow-inventory"},
+            ".github/workflows/pr-size.yml": {"workflow-inventory"},
+            ".github/workflows/stale.yml": {"workflow-inventory"},
+            ".github/workflows/docker.yml": {"helm-chart", "workflow-inventory"},
+            ".github/scripts/contributors.py": {"workflow-inventory"},
+            ".github/scripts/stale_prs.py": {"workflow-inventory"},
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -848,17 +992,18 @@ class CiJobSelectionTest(unittest.TestCase):
     def test_ci_runs_the_make_targets_contributors_run(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
         expected = {
-            "backend-rs": "make lint-backend unit-backend",
-            "frontend": "make lint-frontend",
-            "e2e": "make test-e2e",
-            "sidecar-base": "make test-sidecar-base SKIP_BASE_BUILD=1",
-            "sidecar": "make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }} SKIP_BASE_BUILD=1",
-            "compose-sidecar-build": 'make build SERVICES="tr-auth bourso-auth amex-auth"',
+            "backend-rs": ("make lint-backend", "make unit-backend"),
+            "frontend": ("make lint-frontend",),
+            "e2e": ("make test-e2e",),
+            "sidecar-base": ("make test-sidecar-base SKIP_BASE_BUILD=1",),
+            "sidecar": ("make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }} SKIP_BASE_BUILD=1",),
+            "compose-sidecar-build": ('make build SERVICES="tr-auth bourso-auth amex-auth"',),
         }
-        for job, command in expected.items():
+        for job, commands in expected.items():
             with self.subTest(job=job):
                 lines = [line.strip() for step in jobs[job]["steps"] for line in step.get("run", "").splitlines()]
-                self.assertIn(command, lines)
+                for command in commands:
+                    self.assertIn(command, lines)
 
     def test_the_rust_backend_is_tested_on_the_postgres_major_it_ships_with_and_gates_ci(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
@@ -908,7 +1053,7 @@ class CiJobSelectionTest(unittest.TestCase):
         legs = job["strategy"]["matrix"]["include"]
 
         self.assertIs(job["strategy"]["fail-fast"], False)
-        self.assertEqual([leg for leg in legs if "shard" not in leg], [{"task": "lint"}])
+        self.assertEqual([leg for leg in legs if "shard" not in leg], [{"task": "lint"}, {"task": "unit"}])
         counts = {}
         for engine, db in (("postgres", None), ("sqlite", "sqlite")):
             shards = [leg for leg in legs if leg["task"].startswith(engine)]
@@ -918,13 +1063,30 @@ class CiJobSelectionTest(unittest.TestCase):
                 # Every k of k/n once, and the task name ci-ok groups the outputs by.
                 self.assertEqual([(leg["task"], leg["shard"]) for leg in shards],
                                  [(f"{engine}-{k}", f"{k}/{len(shards)}") for k in range(1, len(shards) + 1)])
-        self.assertEqual(len(legs), 1 + sum(counts.values()))
+        self.assertEqual(len(legs), 2 + sum(counts.values()))
+        lint_step = next(step for step in job["steps"] if step.get("run", "").strip() == "make lint-backend")
+        unit_step = next(step for step in job["steps"] if step.get("run", "").strip() == "make unit-backend")
+        self.assertEqual(lint_step["if"], "matrix.task == 'lint'")
+        self.assertEqual(unit_step["if"], "matrix.task == 'unit'")
         # tee would hide a failed test without pipefail, which only an explicit `shell: bash` sets.
-        shard = next(step["run"].splitlines() for step in job["steps"] if "make integration-backend" in step.get("run", ""))
-        self.assertEqual(shard, [
+        shard_step = next(step for step in job["steps"] if "make integration-backend" in step.get("run", ""))
+        upload_step = next(step for step in job["steps"] if "upload-artifact" in step.get("uses", ""))
+        self.assertEqual(shard_step["if"], "matrix.shard != ''")
+        self.assertEqual(upload_step["if"], "matrix.shard != ''")
+        self.assertEqual(shard_step["run"].splitlines(), [
             "set -o pipefail",
             'make integration-backend DB=${{ matrix.db }} SHARD=${{ matrix.shard }} 2>&1 | tee "$RUNNER_TEMP/tests.txt"',
         ])
+        # lint keeps clippy rmeta in its own cache; unit writes the shared test rlib cache for all shards.
+        cache_step = next(step for step in job["steps"] if "rust-cache" in step.get("uses", ""))
+        self.assertEqual(
+            cache_step["with"]["shared-key"],
+            "${{ matrix.task == 'lint' && 'backend-rs-lint' || 'backend-rs' }}",
+        )
+        self.assertEqual(
+            cache_step["with"]["save-if"],
+            "${{ github.event_name == 'push' && github.ref_type == 'branch' && (matrix.task == 'lint' || matrix.task == 'unit') }}",
+        )
         # ci-ok expects the outputs of exactly these legs.
         self.assertIn(
             'python3 .github/scripts/backend_shards.py check "$RUNNER_TEMP/backend-rs" '
@@ -951,16 +1113,72 @@ class CiJobSelectionTest(unittest.TestCase):
 
     def test_frontend_jobs_restore_bun_downloads_before_installing(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
-        for name in ("frontend", "e2e"):
+        bun_jobs = {
+            name for name, job in jobs.items()
+            if any("bun install" in _expand(step.get("run", "")) for step in job.get("steps", []))
+        }
+        self.assertEqual(bun_jobs, {"frontend", "e2e", "desktop-windows", "desktop-macos"})
+        for name in sorted(bun_jobs):
             with self.subTest(job=name):
                 steps = jobs[name]["steps"]
-                cache = next(
+                install = next(
                     index for index, step in enumerate(steps)
-                    if step.get("with", {}).get("path") == "~/.bun/install/cache"
+                    if "bun install" in _expand(step.get("run", ""))
                 )
-                install = next(index for index, step in enumerate(steps) if "bun install" in _expand(step.get("run", "")))
-                self.assertLess(cache, install)
-                self.assertIn("hashFiles('frontend/bun.lock')", steps[cache]["with"]["key"])
+                caches = [
+                    (index, step) for index, step in enumerate(steps)
+                    if step.get("with", {}).get("path") == "~/.bun/install/cache"
+                ]
+                self.assertEqual(len(caches), 2, f"{name} must have branch save and non-branch restore bun cache steps")
+                save_idx, save_step = next(
+                    (i, s) for i, s in caches if s.get("uses", "").startswith("actions/cache@")
+                )
+                restore_idx, restore_step = next(
+                    (i, s) for i, s in caches if s.get("uses", "").startswith("actions/cache/restore@")
+                )
+                self.assertLess(save_idx, install)
+                self.assertLess(restore_idx, install)
+                self.assertEqual(save_step["if"], "github.event_name == 'push' && github.ref_type == 'branch'")
+                self.assertEqual(restore_step["if"], "github.event_name != 'push' || github.ref_type != 'branch'")
+                expected_key = "bun-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}"
+                self.assertEqual(save_step["with"]["key"], expected_key)
+                self.assertEqual(restore_step["with"]["key"], expected_key)
+                self.assertNotIn("restore-keys", save_step["with"])
+                self.assertEqual(restore_step["with"]["restore-keys"], "bun-${{ runner.os }}-")
+
+    def test_desktop_ci_jobs_save_cargo_registry_cache_on_branch_pushes_only(self):
+        jobs = _load(CI_WORKFLOW)["jobs"]
+        expected_path = "~/.cargo/registry/index\n~/.cargo/registry/cache\n"
+        expected_key = "cargo-registry-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}"
+        for name in sorted(DESKTOP_JOBS):
+            with self.subTest(job=name):
+                steps = jobs[name]["steps"]
+                lookup_idx, lookup_step = next(
+                    (i, s) for i, s in enumerate(steps)
+                    if s.get("id") == "cargo-registry-cache"
+                )
+                save_idx, save_step = next(
+                    (i, s) for i, s in enumerate(steps)
+                    if s.get("uses", "").startswith("actions/cache/save@")
+                )
+                build_idx = next(
+                    i for i, s in enumerate(steps)
+                    if "cargo build" in s.get("run", "") or "@tauri-apps/cli@" in s.get("run", "")
+                )
+                self.assertLess(lookup_idx, build_idx)
+                self.assertLess(build_idx, save_idx)
+                self.assertTrue(lookup_step["uses"].startswith("actions/cache/restore@"))
+                self.assertEqual(lookup_step["if"], "github.event_name == 'push' && github.ref_type == 'branch'")
+                self.assertIs(lookup_step["with"]["lookup-only"], True)
+                self.assertEqual(lookup_step["with"]["path"], expected_path)
+                self.assertEqual(lookup_step["with"]["key"], expected_key)
+                self.assertEqual(
+                    save_step["if"],
+                    "github.event_name == 'push' && github.ref_type == 'branch' "
+                    "&& steps.cargo-registry-cache.outputs.cache-hit != 'true'",
+                )
+                self.assertEqual(save_step["with"]["path"], expected_path)
+                self.assertEqual(save_step["with"]["key"], expected_key)
 
 
 def _dockerfile_stages(path):
