@@ -93,7 +93,7 @@ export function DesktopLockCard() {
   return (
     <Card className="rounded-xl border-0 bg-card ring-1 ring-foreground/10">
       <CardHeader>
-        <CardTitle className="text-sm font-bold">
+        <CardTitle>
           {t('desktop.lock.title')}
         </CardTitle>
         <CardDescription className="text-sm">

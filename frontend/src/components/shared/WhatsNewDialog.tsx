@@ -86,7 +86,7 @@ export function WhatsNewDialog({ open, onOpenChange }: WhatsNewDialogProps) {
                       onClick={() => void handleCopyUpdate()}
                     >
                       {copied
-                        ? <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
+                        ? <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                         : <Copy className="size-3.5" aria-hidden="true" />}
                     </Button>
                   </div>

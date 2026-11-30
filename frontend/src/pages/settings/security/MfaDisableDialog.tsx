@@ -115,7 +115,7 @@ export function MfaDisableDialog({
               {t('settings.mfaCancel')}
             </Button>
             <Button type="submit" variant="destructive" disabled={disable.isPending}>
-              {disable.isPending && <CircleNotch size={14} className=".5 animate-spin" />}
+              {disable.isPending && <CircleNotch size={14} className="animate-spin" />}
               {t('settings.mfaDisable')}
             </Button>
           </DialogFooter>

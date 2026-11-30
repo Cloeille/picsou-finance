@@ -117,7 +117,7 @@ const CASH_BALANCE_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
 function PocketCard({ account, onClick }: { account: Account; onClick?: () => void }) {
   return (
     <Card
-      className="cursor-pointer transition-shadow hover:shadow-md"
+      className="cursor-pointer transition-colors hover:bg-muted/20"
       onClick={onClick}
     >
       <CardContent className="flex items-start gap-3">

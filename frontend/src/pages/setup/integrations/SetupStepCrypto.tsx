@@ -91,7 +91,7 @@ export function SetupStepCrypto() {
 
       {(phase === 'existed' || phase === 'created') && (
         <div className="space-y-3 rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-6 text-center">
-          <CheckCircle className="mx-auto h-10 w-10 text-emerald-500" />
+          <CheckCircle className="mx-auto h-10 w-10 text-emerald-700 dark:text-emerald-400" />
           <p className="text-lg font-medium">{successCopy}</p>
           {keyPath && (
             <p className="text-sm text-muted-foreground">

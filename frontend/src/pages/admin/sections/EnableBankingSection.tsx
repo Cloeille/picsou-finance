@@ -135,7 +135,7 @@ export function EnableBankingSection({ settings }: { settings: AdminEnableBankin
             {update.isPending ? t('admin.enableBanking.saving') : t('admin.enableBanking.save')}
           </Button>
           {update.isSuccess && !formState.isDirty && (
-            <span className="ml-3 text-sm text-emerald-600">{t('admin.enableBanking.saved')}</span>
+            <span className="ml-3 text-sm text-emerald-700 dark:text-emerald-400">{t('admin.enableBanking.saved')}</span>
           )}
         </form>
 

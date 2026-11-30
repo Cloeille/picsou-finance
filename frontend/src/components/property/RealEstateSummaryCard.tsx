@@ -71,7 +71,7 @@ export function RealEstateSummaryCard({ enabled = true }: { enabled?: boolean })
         {data.monthlyRentalIncome > 0 && (
           <p className="text-sm text-muted-foreground">
             {t('property.summary.rentalIncome')}{' '}
-            <CurrencyDisplay value={data.monthlyRentalIncome} className="tabular-nums" />
+            <CurrencyDisplay value={data.monthlyRentalIncome} className="tabular-nums text-foreground" />
           </p>
         )}
 
