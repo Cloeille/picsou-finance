@@ -9,6 +9,7 @@ use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
 use picsou::ledger::categorize;
 use picsou::ledger::model::{Account, AccountType, NewTransaction, Transaction};
+use picsou::ledger::sidecar_import::SidecarProvider;
 use picsou::ledger::transactions;
 use picsou::testing::{ADMIN_USERNAME, TestApp};
 use rust_decimal::Decimal;
@@ -864,4 +865,48 @@ async fn a_manual_category_survives_a_re_sync_unchanged() {
             .iter()
             .all(|r| r.category_id == Some(category) && r.category_manual)
     );
+}
+
+#[tokio::test]
+async fn import_for_deduplicates_against_stored_sidecar_rows_for_every_provider() {
+    let f = Fixture::new().await;
+    let category = f.courses_category().await;
+    for &provider in SidecarProvider::ALL {
+        let prefix = provider.key_prefix();
+        let account = f.eb_account().await;
+        let stored_key = format!("{prefix}:sidecar-transaction-1");
+        let sidecar = f
+            .store(&eb_stored(
+                &account,
+                &stored_key,
+                Some("sidecar-transaction-1"),
+                Some(category),
+            ))
+            .await;
+
+        let overlapping = [data(Some("eb-transaction-1"), DESCRIPTION)];
+        assert_eq!(
+            f.import_for(&account, &overlapping).await,
+            0,
+            "overlapping Enable Banking row should not duplicate stored {prefix}: row"
+        );
+        assert_eq!(f.rows(&account).await, std::slice::from_ref(&sidecar));
+
+        let with_additional = [
+            data(Some("eb-transaction-1"), DESCRIPTION),
+            data(Some("eb-transaction-2"), DESCRIPTION),
+        ];
+        assert_eq!(
+            f.import_for(&account, &with_additional).await,
+            1,
+            "stored {prefix}: row should consume one overlapping row and keep the second"
+        );
+        let rows = f.rows(&account).await;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], sidecar);
+        assert_eq!(
+            rows[1].external_transaction_id.as_deref(),
+            Some("eb-transaction-2")
+        );
+    }
 }

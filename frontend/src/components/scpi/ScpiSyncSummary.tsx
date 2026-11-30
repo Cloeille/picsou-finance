@@ -35,7 +35,7 @@ export function ScpiSyncSummary({ provider, completedAt, hideWhenEmpty = false }
   return (
     <div className="mt-2 space-y-1 text-sm" data-testid="scpi-sync-summary">
       {applied > 0 ? (
-        <p className="text-emerald-600 dark:text-emerald-400">
+        <p className="text-emerald-700 dark:text-emerald-400">
           {t('scpi.sync.found', { count: listed.length })}
           {parts.length > 0 && ` — ${parts.join(', ')}`}
         </p>

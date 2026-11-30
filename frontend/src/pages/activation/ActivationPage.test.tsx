@@ -92,6 +92,7 @@ describe('ActivationPage', () => {
     getInfo.mockResolvedValue(SSO_ON)
     renderPage()
 
+    expect(screen.getByRole('heading', { level: 1, name: en.activation.title })).toBeInTheDocument()
     expect(await screen.findByText(en.activation.noticeTitle)).toBeInTheDocument()
     expect(screen.getByText(en.activation.noticeBody)).toBeInTheDocument()
   })
