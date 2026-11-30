@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
   tokens, and the dividends carousel switches from smooth to instant scrolling when
   `prefers-reduced-motion` is enabled.
+- **Foreign-currency loans: EUR valuation.** A `LOAN` account kept in another currency (USD,
+  CHF, GBP…) is now converted to EUR in net worth, balance snapshots, the dashboard's monthly
+  payments and their total. Its repaid percentage is computed in the loan's own currency, so an
+  exchange rate no longer shows fake repayment on day one.
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
