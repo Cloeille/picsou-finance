@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Backend security hardening (AI test redirects, multi-header `X-Forwarded-For`, secret key file
+  permissions).** `POST /api/admin/settings/ai/test` now uses the non-redirecting AI HTTP client so
+  `x-api-key` and `Authorization` headers cannot be forwarded on `3xx` redirects; trusted-proxy
+  client IP resolution now walks all `X-Forwarded-For` header values right to left; and Enable
+  Banking private keys and setup-generated crypto keys are now created directly with mode `0600` on
+  Unix while surfacing permission errors instead of discarding them.
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
