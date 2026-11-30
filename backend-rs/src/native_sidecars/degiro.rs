@@ -275,6 +275,17 @@ impl NativeDegiro {
                 .await
         };
         let positions = build_positions(&raw_positions, &products);
+        // Without the product currency a USD or GBp price would be counted as euros: refuse the
+        // portfolio (a failed product lookup or a product without currency) rather than guess.
+        if positions
+            .iter()
+            .any(|p| !p.quantity.is_zero() && p.currency.is_none())
+        {
+            return Err(NativeSidecarError::new(
+                StatusCode::BAD_GATEWAY,
+                "Could not identify the currency of a DEGIRO position",
+            ));
+        }
         Ok(PortfolioOutput {
             cash_eur,
             cash_balances,
@@ -584,14 +595,19 @@ fn parse_decimal_or_zero(value: Option<&Value>) -> Decimal {
     parse_decimal_opt(value).unwrap_or(Decimal::ZERO)
 }
 
+/// An ISO 4217 code (three letters) or GBp/GBX pence. Anything else (DEGIRO also reports
+/// internal pockets such as `FLATEX_EUR`) is not a currency and gets no FX lookup.
 fn sanitize_currency(value: Option<&Value>) -> Option<String> {
     let raw = sanitize_string(value)?;
     let trimmed = raw.trim();
     if trimmed == "GBp" {
-        Some("GBp".to_owned())
-    } else {
-        Some(trimmed.to_ascii_uppercase())
+        return Some("GBp".to_owned());
     }
+    if trimmed.len() == 3 && trimmed.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Some(trimmed.to_ascii_uppercase());
+    }
+    tracing::warn!("DEGIRO: ignoring a non-ISO currency code {trimmed:?}");
+    None
 }
 
 pub fn sanitize_product_info(info: &Value) -> ProductInfo {

@@ -394,6 +394,11 @@ fn degiro_portfolio_parser_preserves_currency_and_foreign_cash_pockets() {
     assert_eq!(ccy("gbx").as_deref(), Some("GBX"));
     assert_eq!(ccy(" usd ").as_deref(), Some("USD"));
     assert_eq!(ccy("NULL"), None);
+    assert_eq!(
+        ccy("FLATEX_EUR"),
+        None,
+        "an internal pocket name is not a currency"
+    );
 
     let cash_row = |code, val| json!({"value": [{"name": "currencyCode", "value": code}, {"name": "value", "value": n(val)}]});
     let cash_rows = [
@@ -403,6 +408,7 @@ fn degiro_portfolio_parser_preserves_currency_and_foreign_cash_pockets() {
         cash_row("CHF", "-20.00"),
         cash_row("JPY", "0"),
         cash_row("NULL", "50.00"),
+        cash_row("FLATEX_EUR", "75.00"),
     ];
     let cb = |c: &str, a: &str| CashBalanceOutput {
         currency: c.into(),
@@ -546,6 +552,77 @@ async fn degiro_end_to_end_native_converts_usd_gbp_pence_and_chf_to_eur() {
     .await
     .unwrap();
     assert_eq!((snap_balance, snap_invested), (d("3279.50"), d("2739.50")));
+}
+
+#[tokio::test]
+async fn degiro_native_refuses_a_portfolio_whose_position_currency_is_unknown() {
+    let bank = MockServer::start().await;
+    let sid = "NOCCY.prod_1";
+    Mock::given(method("POST"))
+        .and(path("/login/secure/login"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Set-Cookie", format!("JSESSIONID={sid}; Path=/"))
+                .set_body_json(json!({"status": 0, "statusText": "success"})),
+        )
+        .mount(&bank)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/pa/secure/client"))
+        .and(query_param("sessionId", sid))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": {"intAccount": 445566}})),
+        )
+        .mount(&bank)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/trading/secure/v5/update/445566;jsessionid={sid}"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "cashFunds": {"value": []},
+            "portfolio": {"value": [
+                {"id": "1001", "value": [{"name": "size", "value": n("5")}, {"name": "price", "value": n("120")}, {"name": "breakEvenPrice", "value": n("100")}]}
+            ]}
+        })))
+        .mount(&bank)
+        .await;
+    // The product lookup fails once: the USD price must not be stored as euros.
+    Mock::given(method("POST"))
+        .and(path("/product_search/secure/v5/products/info"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&bank)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("DEGIRO_AUTH_URL", "native://degiro-auth")
+        .env("DEGIRO_BASE_URL", bank.uri())
+        .spawn()
+        .await;
+    let (client, _) = admin_client(&app).await;
+    let init = client
+        .post("/api/degiro/auth/initiate")
+        .json(&json!({"username": "demo", "password": "secret"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200, "{}", init.text());
+
+    let accounts: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM account WHERE external_account_id = 'degiro-portfolio'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        accounts, 0,
+        "nothing is written when a position currency is unknown"
+    );
+    let holdings: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account_holding")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(holdings, 0);
 }
 
 // ============================================================================
