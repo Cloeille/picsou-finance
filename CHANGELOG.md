@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory first, then moves any previous data to `backups/`, and puts it back if a step fails.
   First step of #865: importing into PostgreSQL is not supported yet.
 
+### Changed
+
+- App icon, favicon and home-screen icons use the emerald coin.
+- **Projection: no source note under a set monthly contribution.** The line saying the monthly
+  contributions come from "Monthly investment" goals now shows only at 0 €, with its link to create
+  one.
+
 ## [1.3.3] — 2026-11-29
 
 ### Added
