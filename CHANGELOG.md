@@ -54,6 +54,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   non-floating controls and cards, gave `/login`, `/login/mfa`, and `/activate` proper `<h1>`
   landmarks while keeping `CardTitle` at 1rem, and fixed malformed `.5` spinner/icon classes.
 
+### Security
+
+- **Container supply-chain pinning and demo HTTP security headers.** `services/base/pin_camoufox.py`
+  now pins `GeoLite2-City.mmdb` to a fixed release tag and `DefaultAddons` to versioned AMO XPI URLs,
+  verifying SHA-256 digests on Camoufox (`x86_64`/`arm64`), GeoLite, and addons before extraction or
+  installation. Base images in `docker/Dockerfile` and `docker/Dockerfile.demo` plus third-party
+  images in `docker/docker-compose.yml` are pinned by version and multi-arch SHA-256 digest.
+  `docker/Dockerfile.demo` disables nginx `server_tokens` and emits the same HTTP security headers as
+  the main app (`Content-Security-Policy`, `X-Content-Type-Options`, `X-XSS-Protection`,
+  `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) across all locations and error responses.
+
 ## [1.3.4] — 2026-11-30
 
 ### Added
