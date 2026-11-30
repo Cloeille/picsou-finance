@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Persistent-token secret verification.** The 2FA trusted-device check, logout revocation,
+  SSO timestamp lookup, persistent-cookie detection, and current-session matching now verify the
+  secret token hash of `persistent_token` in constant time (accepting the previous hash only
+  within the rotation grace window) instead of trusting the public `series_id` alone.
 - **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
   `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
   control characters so comma-delimited storage round-trips identically without bypassing the
