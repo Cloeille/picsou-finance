@@ -1,6 +1,6 @@
 # Feature: 2FA (TOTP) and Remember Me
 
-> Last updated: 2026-11-30 (Trusted-device check verifies secret token hash)
+> Last updated: 2026-11-30 (Persistent-token secret verification across trusted-device, logout, SSO, and session checks)
 > Status: ✅ Implemented (2026-04-26)
 >
 > Implementation notes vs. original design:
@@ -183,7 +183,7 @@ The SSO sign-in-method changes (turning password login off or on, unlinking an i
 | Disable 2FA | Revoke all persistent sessions (paranoid wipe — even non-trusted ones, in case the disable was a recovery action). |
 | Regenerate recovery codes | No session impact (only revokes the codes themselves). |
 | Admin force-disables target's 2FA | Same as user-initiated disable: wipe target's persistent sessions. |
-| Logout | Revoke only the current device's persistent session. |
+| Logout | Revoke only the current device's persistent session (verifying the `persistent_token` secret hash before revoking or deriving SSO logout state). |
 | Turn password login off / set a password (`/api/auth/password`) | Bump `tokenVersion`, revoke all persistent sessions, re-issue session-scoped cookies for the current browser. Turning it off also disables 2FA. |
 
 ### Cross-identity session bleed at login

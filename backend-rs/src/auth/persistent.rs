@@ -324,11 +324,36 @@ pub async fn revoke_by_series(state: &AppState, series: Uuid) -> Result<(), sqlx
     Ok(())
 }
 
+/// Revokes the active persistent session whose secret matches `cookie` (current token or
+/// previous token within the rotation grace window). A forged secret is ignored.
+pub async fn revoke_by_cookie(state: &AppState, cookie: &str) -> Result<(), sqlx::Error> {
+    if let Some(session) = find_verified_active(state, cookie).await? {
+        revoke_by_series(state, session.series_id).await?;
+    }
+    Ok(())
+}
+
 pub async fn is_series_active(state: &AppState, series: Uuid) -> Result<bool, sqlx::Error> {
     let now = state.clock.now();
     Ok(find_by_series(&state.db, series)
         .await?
         .is_some_and(|s| s.is_active(now)))
+}
+
+/// Looks up the active persistent session whose secret matches `cookie` (current token or
+/// previous token within the rotation grace window). Never revokes on mismatch.
+pub async fn find_verified_active(
+    state: &AppState,
+    cookie: &str,
+) -> Result<Option<PersistentSession>, sqlx::Error> {
+    let Some((series, token)) = parse_cookie(cookie) else {
+        return Ok(None);
+    };
+    let now = state.clock.now();
+    let grace = rotation_grace(state);
+    Ok(find_by_series(&state.db, series)
+        .await?
+        .filter(|s| s.is_active(now) && s.match_token(token, now, grace) != TokenMatch::None))
 }
 
 /// The cookie's owner, without checking the token: only for "is this left-over cookie the
@@ -345,17 +370,9 @@ pub async fn is_trusted_device_for(
     user_id: i64,
     cookie: &str,
 ) -> Result<bool, sqlx::Error> {
-    let Some((series, token)) = parse_cookie(cookie) else {
-        return Ok(false);
-    };
-    let now = state.clock.now();
-    let grace = rotation_grace(state);
-    Ok(find_by_series(&state.db, series).await?.is_some_and(|s| {
-        s.user_id == user_id
-            && s.trusted_for_2fa
-            && s.is_active(now)
-            && s.match_token(token, now, grace) != TokenMatch::None
-    }))
+    Ok(find_verified_active(state, cookie)
+        .await?
+        .is_some_and(|s| s.user_id == user_id && s.trusted_for_2fa))
 }
 
 #[cfg(test)]
