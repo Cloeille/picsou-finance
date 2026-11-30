@@ -12,7 +12,7 @@ function VisibilityRow({ account, indent = false }: { account: Account; indent?:
     <div className={`flex items-center justify-between gap-3 py-2 ${indent ? 'pl-6' : ''}`}>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{account.name}</p>
-        <CurrencyDisplay value={account.currentBalanceEur} className="text-xs text-muted-foreground" />
+        <CurrencyDisplay value={account.currentBalanceEur} className="text-xs text-foreground" />
       </div>
       <Switch
         checked={!account.hidden}

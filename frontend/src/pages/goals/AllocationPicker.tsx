@@ -120,10 +120,10 @@ export function AllocationPicker({
           {allocations.length > 0 && (
             <div className="space-y-1">
               <p className={cn('text-sm', over ? 'text-destructive' : 'text-muted-foreground')}>
-                {t('goals.allocation.allocated')} <CurrencyDisplay value={allocated} />
+                {t('goals.allocation.allocated')} <CurrencyDisplay value={allocated} className={over ? undefined : 'text-foreground'} />
                 {', '}
                 {over ? t('goals.allocation.over') : t('goals.allocation.remaining')}{' '}
-                <CurrencyDisplay value={Math.abs(remainder)} />
+                <CurrencyDisplay value={Math.abs(remainder)} className={over ? undefined : 'text-foreground'} />
               </p>
               {incomplete && (
                 <p role="alert" className="text-sm text-destructive">

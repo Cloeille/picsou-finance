@@ -19,14 +19,7 @@ import {
   ArrowsClockwise,
   Trash,
 } from '@phosphor-icons/react'
-import type { ChainType } from '@/types/api'
 import { extractErrorMessage, formatApiError } from '@/lib/errors'
-
-const CHAIN_COLORS: Record<ChainType, string> = {
-  BITCOIN: 'bg-orange-500/15 text-orange-600 dark:text-orange-400',
-  EVM: 'bg-primary/15 text-primary',
-  SOLANA: 'bg-purple-500/15 text-purple-600 dark:text-purple-400',
-}
 
 function truncateAddress(address: string): string {
   if (address.length <= 12) return address
@@ -117,7 +110,7 @@ export function CryptoWalletTab() {
                       {wallet.label && (
                         <span className="font-medium">{wallet.label}</span>
                       )}
-                      <Badge className={CHAIN_COLORS[wallet.chain]}>
+                      <Badge variant="secondary">
                         {wallet.chain}
                       </Badge>
                     </div>

@@ -85,7 +85,7 @@ function EnvelopeForm({
               value={categoryId}
               disabled={editing != null}
               onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus:border-ring disabled:opacity-60"
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm outline-none focus:border-ring disabled:opacity-60"
             >
               <option value="">{t('budget.envelope.selectCategory')}</option>
               {options.map((c) => (
@@ -201,7 +201,7 @@ function EnvelopeRow({
 
         <div className="flex items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground tabular-nums">
-            <CurrencyDisplay value={budget.spent} /> / <CurrencyDisplay value={budget.monthlyLimit} />
+            <CurrencyDisplay value={budget.spent} className="text-foreground" /> / <CurrencyDisplay value={budget.monthlyLimit} className="text-foreground" />
           </span>
           {budget.rollup && (
             <Badge variant="secondary" className="shrink-0 text-xs font-normal">
