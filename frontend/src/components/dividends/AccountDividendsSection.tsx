@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useReducedMotion } from '@/hooks/use-reduced-motion'
 import { formatDate, localeFromLanguage } from '@/lib/utils'
 import type { DividendCadence, HoldingResponse, UpcomingDividend } from '@/types/api'
 
@@ -51,12 +52,16 @@ export function AccountDividendsSection({ accountId, holdings }: AccountDividend
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const scrollerRef = useRef<HTMLDivElement>(null)
+  const reducedMotion = useReducedMotion()
   const query = useUpcomingDividends({ horizonDays: 366, accountId })
   const rows = query.data ?? []
   const total = rows.reduce((sum, row) => sum + row.amountEur, 0)
 
   function scroll(direction: -1 | 1) {
-    scrollerRef.current?.scrollBy({ left: direction * CARD_SCROLL_PX, behavior: 'smooth' })
+    scrollerRef.current?.scrollBy({
+      left: direction * CARD_SCROLL_PX,
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    })
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
