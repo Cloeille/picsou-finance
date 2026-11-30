@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
   tokens, and the dividends carousel switches from smooth to instant scrolling when
   `prefers-reduced-motion` is enabled.
+- **Goals: monthly progress on co-owned accounts.** A savings goal linked to a co-owned property,
+  SCPI or loan now counts only the member's ownership share in the monthly actuals, the average
+  monthly contribution and the on-track verdict, matching the current total it is compared with.
+
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on

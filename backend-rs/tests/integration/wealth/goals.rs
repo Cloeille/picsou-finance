@@ -217,3 +217,41 @@ async fn recurring_goal_allocations_summing_past_decimal_max_return_validation_e
         json!({"allocationWithinMonthlyAmount": "the split cannot exceed the monthly amount"})
     );
 }
+
+#[tokio::test]
+async fn a_co_owned_account_counts_only_the_member_share_of_its_monthly_progress() {
+    let f = Fixture::new().await;
+    let (_, partner) = f.app.create_member("partner", "partner-password-1").await;
+    let home = f.account(f.member, AccountType::RealEstate, "102000").await;
+    // A 50/50 property whose snapshots hold the whole account's value (ownership ADR).
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ({home}, {owner}, 50, now(), now()), ({home}, {partner}, 50, now(), now()); \
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+             VALUES ({home}, '2025-12-31', 100000, 100000, now(), 'DERIVED'), \
+                    ({home}, '2026-01-10', 102000, 100000, now(), 'DERIVED')",
+            owner = f.member,
+        ))
+        .await
+        .unwrap();
+    let id = f
+        .goal(target(&[home], 200000, "2027-01-31"))
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+
+    let months = f.admin.get(&format!("/api/goals/{id}/months")).send().await.json();
+    let january = months
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["yearMonth"] == "2026-01")
+        .unwrap()
+        .clone();
+    // The account gained 2000 in January; the member owns half of it.
+    assert_eq!(d(&january["effective"].to_string()), d("1000"));
+}

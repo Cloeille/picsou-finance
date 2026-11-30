@@ -122,8 +122,8 @@ pub async fn monthly_needed(
     Ok(figures(conn, ctx, goal).await?.monthly_needed)
 }
 
-/// Snapshot deltas over the last three months, summed over the accounts; else the mean of the
-/// manual contributions; None when neither has data.
+/// Snapshot deltas over the last three months, weighted by the goal owner's share and summed
+/// over the accounts; else the mean of the manual contributions; None when neither has data.
 async fn avg_monthly_contribution(
     conn: &mut DbHandle<'_>,
     ctx: &Ctx<'_>,
@@ -134,6 +134,7 @@ async fn avg_monthly_contribution(
         .checked_sub_months(Months::new(3))
         .and_then(|d| d.with_day0(0))
         .expect("a representable date");
+    let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
     let mut total = Decimal::ZERO;
     let mut with_data = 0;
     for account in &goal.accounts {
@@ -146,7 +147,8 @@ async fn avg_monthly_contribution(
             if account.account_type == AccountType::Loan {
                 delta = -delta;
             }
-            total += divide(delta, Decimal::from(months), 2, HALF_UP);
+            let share = shares.get(&account.id).copied().unwrap_or_default();
+            total += divide(access::weigh(delta, share), Decimal::from(months), 2, HALF_UP);
             with_data += 1;
         }
     }
@@ -198,8 +200,9 @@ async fn is_on_track(
     Ok(!any || effective >= objective)
 }
 
-/// End-of-month balance minus end-of-previous-month balance, summed over the accounts that have
-/// both (a LOAN paid down counts as progress); None for a future month or without data.
+/// End-of-month balance minus end-of-previous-month balance, weighted by the goal owner's share
+/// and summed over the accounts that have both (a LOAN paid down counts as progress); None for a
+/// future month or without data.
 pub async fn actual_for_month(
     conn: &mut DbHandle<'_>,
     ctx: &Ctx<'_>,
@@ -211,6 +214,7 @@ pub async fn actual_for_month(
     }
     let previous_end = ym.plus_months(-1).at_end_of_month();
     let this_end = ym.at_end_of_month();
+    let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
     let mut total = Decimal::ZERO;
     let mut any = false;
     for account in &goal.accounts {
@@ -223,7 +227,8 @@ pub async fn actual_for_month(
             if account.account_type == AccountType::Loan {
                 delta = -delta;
             }
-            total += delta;
+            let share = shares.get(&account.id).copied().unwrap_or_default();
+            total += access::weigh(delta, share);
             any = true;
         }
     }
