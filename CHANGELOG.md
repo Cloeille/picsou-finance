@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **2FA trusted-device token verification.** Password login now verifies the secret token hash of
+  the `persistent_token` cookie in constant time (accepting the previous hash only within the
+  rotation grace window) before skipping 2FA, instead of checking only the public `series_id`.
 - **First-launch setup wizard completion and reduced-motion intro.** The Done step now stays
   mounted after `POST /api/setup/complete` flips setup status to complete so auto-login, the
   summary, and the dashboard button can finish instead of bouncing prematurely to `/`; direct

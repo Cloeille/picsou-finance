@@ -1,6 +1,6 @@
 # Feature: 2FA (TOTP) and Remember Me
 
-> Last updated: 2026-11-04 (SSO-born Remember-Me series and local 2FA)
+> Last updated: 2026-11-30 (Trusted-device check verifies secret token hash)
 > Status: ✅ Implemented (2026-04-26)
 >
 > Implementation notes vs. original design:
@@ -192,7 +192,7 @@ On a **shared family browser**, login cookies from a *previous* user can outlive
 
 `AuthController.login` closes this at the instant the password is verified:
 
-1. **MFA-required branch** — before issuing the `mfa_challenge`, it calls `AuthCookieWriter.clearSessionCookies` (access + refresh + persistent). The caller has proven a password but is **not** authenticated yet; any session cookies present must not bleed through while the second factor is pending or abandoned. A genuinely **trusted device** is detected first (`PersistentSessionService.isTrustedDeviceFor`, user-scoped) and is exempt — it falls through to a normal session.
+1. **MFA-required branch** — before issuing the `mfa_challenge`, it calls `AuthCookieWriter.clearSessionCookies` (access + refresh + persistent). The caller has proven a password but is **not** authenticated yet; any session cookies present must not bleed through while the second factor is pending or abandoned. A genuinely **trusted device** is detected first (`persistent::is_trusted_device_for`, user-scoped, verifying the secret token's SHA-256 in constant time against `token_hash` or `previous_token_hash` within the rotation grace window — never `series_id` alone) and is exempt — it falls through to a normal session.
 2. **Session-completion without Remember Me** — `SessionIssuer.issue` (shared by password, MFA and SSO sign-ins) drops a leftover `persistent_token` whose `series_id` resolves to a **different** `AppUser` (`PersistentSessionService.ownerUserId`, a series-only lookup that never validates the token hash and never grants access). A cookie belonging to the *same* user (a trusted device logging in without re-ticking Remember Me) is left intact so the device stays trusted.
 
 This is the server-side half of the shared-browser fix; the client-side half — resetting the cache + impersonation target when the new identity is written — lives in [multi-account-family.md](./multi-account-family.md#client-state-isolation-across-the-login-boundary).
