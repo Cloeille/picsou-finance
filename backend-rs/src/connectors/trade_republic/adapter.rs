@@ -746,7 +746,9 @@ struct Exchange<'a> {
     /// Positions keyed by `(sec_account_index, sec_acc_no)` so multiple sub-accounts consolidated
     /// under one wrapper do not overwrite each other.
     positions_by_sec_acc: HashMap<(usize, String), Vec<(String, Value)>>,
-    crypto_positions: Vec<(String, Value)>,
+    /// Native crypto positions per default sub-account, cleared on each fresh answer like
+    /// `positions_by_sec_acc` so a coin sold since the last frame does not linger.
+    crypto_positions: HashMap<(usize, String), Vec<(String, Value)>>,
     ticker_prices: HashMap<String, Decimal>,
     bond_isins: HashSet<String>,
     unpriced_bond_isins: HashSet<String>,
@@ -759,12 +761,27 @@ struct Exchange<'a> {
     scoped_cash_subs: HashMap<i64, (usize, String)>,
     received_portfolio_subs: HashSet<i64>,
     errored_portfolio_subs: HashSet<i64>,
+    /// Sub-accounts TR refuses with FORBIDDEN (a closed legacy pocket): answered, holding nothing.
+    forbidden_portfolio_subs: HashSet<i64>,
+    /// The global availableCash subscription answered (with data or an error frame).
+    cash_answered: bool,
     received_scoped_cash_subs: HashSet<i64>,
     auth_expired: bool,
     expected_tickers: i64,
     answered_ticker_subs: HashSet<i64>,
     total_portfolio_subs: usize,
     total_scoped_cash_subs: usize,
+}
+
+/// `E {"errors":[{"errorCode":"FORBIDDEN"}]}`: TR refuses a sub-account it closed.
+fn is_forbidden_error(payload: &str) -> bool {
+    serde_json::from_str::<Value>(payload)
+        .ok()
+        .is_some_and(|root| {
+            elements(root.get("errors"))
+                .iter()
+                .any(|e| e.get("errorCode").and_then(Value::as_str) == Some("FORBIDDEN"))
+        })
 }
 
 fn put_position(list: &mut Vec<(String, Value)>, isin: &str, position: &Value) {
@@ -789,7 +806,7 @@ impl<'a> Exchange<'a> {
             cash_json: None,
             scoped_cash_json: HashMap::new(),
             positions_by_sec_acc: HashMap::new(),
-            crypto_positions: Vec::new(),
+            crypto_positions: HashMap::new(),
             ticker_prices: HashMap::new(),
             bond_isins: HashSet::new(),
             unpriced_bond_isins: HashSet::new(),
@@ -800,6 +817,8 @@ impl<'a> Exchange<'a> {
             scoped_cash_subs: HashMap::new(),
             received_portfolio_subs: HashSet::new(),
             errored_portfolio_subs: HashSet::new(),
+            forbidden_portfolio_subs: HashSet::new(),
+            cash_answered: false,
             received_scoped_cash_subs: HashSet::new(),
             auth_expired: false,
             expected_tickers: -1,
@@ -834,7 +853,15 @@ impl<'a> Exchange<'a> {
             return Vec::new();
         }
         if ws_id == 1 {
-            self.cash_json = Some(payload.to_owned());
+            self.cash_answered = true;
+            if extract_ws_type(text) == "E" {
+                // An error frame parses as 0: never let it zero the cash account.
+                tracing::warn!(
+                    "TR availableCash answered with an error frame -- keeping the previous cash balance"
+                );
+            } else {
+                self.cash_json = Some(payload.to_owned());
+            }
         } else if let Some((index, _)) = self.scoped_cash_subs.get(&ws_id) {
             self.received_scoped_cash_subs.insert(ws_id);
             if extract_ws_type(text) == "E" {
@@ -938,6 +965,21 @@ impl<'a> Exchange<'a> {
             payload.encode_utf16().count()
         );
         if extract_ws_type(text) == "E" {
+            if is_forbidden_error(payload) {
+                // A closed legacy pocket (an old PEA number) is refused for good: count it as
+                // answered and empty so its active siblings still sync (PR #816).
+                self.forbidden_portfolio_subs.insert(ws_id);
+                self.errored_portfolio_subs.remove(&ws_id);
+                self.positions_by_sec_acc
+                    .remove(&(index, sec_no.to_owned()));
+                self.crypto_positions.remove(&(index, sec_no.to_owned()));
+                self.expect_no_tickers_yet();
+                tracing::info!(
+                    "TR compactPortfolioByType [{}] sub-account {sec_no} is FORBIDDEN (closed) -- treated as empty",
+                    account.name
+                );
+                return Vec::new();
+            }
             self.errored_portfolio_subs.insert(ws_id);
             self.expect_no_tickers_yet();
             tracing::warn!(
@@ -953,8 +995,10 @@ impl<'a> Exchange<'a> {
             return Vec::new();
         };
         self.errored_portfolio_subs.remove(&ws_id);
+        self.forbidden_portfolio_subs.remove(&ws_id);
         self.positions_by_sec_acc
             .remove(&(index, sec_no.to_owned()));
+        self.crypto_positions.remove(&(index, sec_no.to_owned()));
         let mut positions: Vec<(String, &Value)> = Vec::new();
         match root.get("categories") {
             Some(Value::Array(categories)) => {
@@ -1004,7 +1048,13 @@ impl<'a> Exchange<'a> {
                 self.bond_isins.insert(isin.clone());
             }
             if split_native_crypto && is_native_crypto(category_type, &instrument_type) {
-                put_position(&mut self.crypto_positions, &isin, position);
+                put_position(
+                    self.crypto_positions
+                        .entry((index, sec_no.to_owned()))
+                        .or_default(),
+                    &isin,
+                    position,
+                );
             } else {
                 put_position(
                     self.positions_by_sec_acc
@@ -1095,7 +1145,7 @@ impl<'a> Exchange<'a> {
         if self.auth_expired {
             return true;
         }
-        let cash_done = self.cash_json.is_some()
+        let cash_done = self.cash_answered
             && self.received_scoped_cash_subs.len() >= self.total_scoped_cash_subs;
         let all_portfolios_in = self.received_portfolio_subs.len() >= self.total_portfolio_subs;
         let tickers_done = all_portfolios_in
@@ -1236,7 +1286,14 @@ fn build_accounts(exchange: &Exchange<'_>) -> JobResult<TrPortfolio> {
         let any_errored = sub_ids
             .iter()
             .any(|ws_id| exchange.errored_portfolio_subs.contains(ws_id));
-        let errored = any_errored || !answered;
+        // At least one sub-account must answer with real data: a pocket TR refuses as closed
+        // (FORBIDDEN) counts as empty only next to a sibling that answered.
+        let any_clean = sub_ids.iter().any(|ws_id| {
+            exchange.received_portfolio_subs.contains(ws_id)
+                && !exchange.errored_portfolio_subs.contains(ws_id)
+                && !exchange.forbidden_portfolio_subs.contains(ws_id)
+        });
+        let errored = any_errored || !answered || !any_clean;
         if account.wrapper == "default" {
             has_default = true;
             if errored {
@@ -1267,16 +1324,22 @@ fn build_accounts(exchange: &Exchange<'_>) -> JobResult<TrPortfolio> {
         });
     }
     let default_complete = has_default && !default_errored;
-    if default_errored && !exchange.crypto_positions.is_empty() {
+    let mut crypto_keys: Vec<&(usize, String)> = exchange.crypto_positions.keys().collect();
+    crypto_keys.sort();
+    let crypto_positions: Vec<(String, Value)> = crypto_keys
+        .into_iter()
+        .flat_map(|key| exchange.crypto_positions[key].iter().cloned())
+        .collect();
+    if default_errored && !crypto_positions.is_empty() {
         tracing::warn!(
             "TR portfolio [TR Crypto]: incomplete or errored default portfolio answer this sync -- the account keeps its previous holdings and balance"
         );
-    } else if !exchange.crypto_positions.is_empty() {
-        let valued = value_portfolio(&exchange.crypto_positions, &exchange.ticker_prices, None)
-            .map_err(invalid)?;
+    } else if !crypto_positions.is_empty() {
+        let valued =
+            value_portfolio(&crypto_positions, &exchange.ticker_prices, None).map_err(invalid)?;
         tracing::info!(
             "TR portfolio [TR Crypto]: {} positions, {} with live prices",
-            exchange.crypto_positions.len(),
+            crypto_positions.len(),
             valued.priced
         );
         if !valued.positions.is_empty() {
@@ -1756,6 +1819,87 @@ mod tests {
         complete.on_frame(&format!(r#"{sec1} A {{"categories":[]}}"#));
         complete.on_frame(&format!(r#"{sec2} A {{"categories":[]}}"#));
         assert!(build_accounts(&complete).unwrap().default_complete);
+    }
+
+    #[test]
+    fn a_cash_error_frame_keeps_the_previous_cash_balance() {
+        let claims = json!({"act": {"acc": {"owner": {
+            "default": {"sec": ["SEC1"], "cash": ["CASH1"]}
+        }}}});
+        let sec_accounts = extract_sec_accounts("opaque", Some(&claims));
+        let mut exchange = Exchange::new("opaque", &sec_accounts);
+        exchange.on_frame("connected");
+        exchange.on_frame(r#"1 E {"errors":[{"errorCode":"INTERNAL"}]}"#);
+        let sec1 = sub_id_for(&exchange, "SEC1");
+        exchange.on_frame(&format!(
+            r#"{sec1} A {{"categories":[{{"categoryType":"stocksAndETFs","positions":[{{"isin":"LU0000000001","netSize":"1","averageBuyIn":"100"}}]}}]}}"#
+        ));
+        answer_pending_instruments_and_tickers(&mut exchange, &[("LU0000000001", "110")]);
+        assert!(
+            exchange.all_answered(),
+            "an error frame still answers the cash subscription"
+        );
+        let built = build_accounts(&exchange).unwrap();
+        assert!(
+            built
+                .accounts
+                .iter()
+                .all(|a| a.external_id != EXTERNAL_ID_CASH),
+            "an error frame must not write a 0 EUR cash balance"
+        );
+    }
+
+    #[test]
+    fn a_coin_sold_since_the_previous_frame_leaves_tr_crypto() {
+        let claims = json!({"act": {"acc": {"owner": {
+            "default": {"sec": ["SEC1"], "cash": ["CASH1"]}
+        }}}});
+        let sec_accounts = extract_sec_accounts("opaque", Some(&claims));
+        let mut exchange = Exchange::new("opaque", &sec_accounts);
+        exchange.on_frame("connected");
+        exchange.on_frame(r#"1 A [{"amount":10}]"#);
+        let sec1 = sub_id_for(&exchange, "SEC1");
+        exchange.on_frame(&format!(
+            r#"{sec1} A {{"categories":[{{"categoryType":"cryptos","positions":[{{"isin":"XF000BTC0017","instrumentType":"crypto","netSize":"0.5","averageBuyIn":"50000"}}]}}]}}"#
+        ));
+        exchange.on_frame(&format!(r#"{sec1} A {{"categories":[]}}"#));
+        let built = build_accounts(&exchange).unwrap();
+        assert!(
+            built
+                .accounts
+                .iter()
+                .all(|a| a.external_id != EXTERNAL_ID_CRYPTO),
+            "the stale coin must not survive a fresh empty answer"
+        );
+    }
+
+    #[test]
+    fn a_forbidden_pocket_alone_fails_closed_but_beside_an_answer_counts_as_empty() {
+        let claims = json!({"act": {"acc": {"owner": {
+            "default": {"sec": ["SEC1"], "cash": ["CASH1"]},
+            "tax_wrapper_fr": {"sec": ["PEA1"], "cash": ["PCASH1"]}
+        }}}});
+        let sec_accounts = extract_sec_accounts("opaque", Some(&claims));
+        let mut exchange = Exchange::new("opaque", &sec_accounts);
+        exchange.on_frame("connected");
+        exchange.on_frame(r#"1 A [{"amount":10}]"#);
+        let (sec1, pea1) = (sub_id_for(&exchange, "SEC1"), sub_id_for(&exchange, "PEA1"));
+        exchange.on_frame(&format!(r#"{sec1} A {{"categories":[]}}"#));
+        exchange.on_frame(&format!(
+            r#"{pea1} E {{"errors":[{{"errorCode":"FORBIDDEN"}}]}}"#
+        ));
+        let built = build_accounts(&exchange).unwrap();
+        let pea = sec_accounts
+            .iter()
+            .find(|a| a.account_type == AccountType::Pea)
+            .unwrap();
+        assert!(
+            built
+                .accounts
+                .iter()
+                .all(|a| a.external_id != pea.external_id),
+            "a PEA whose only pocket is FORBIDDEN keeps its previous holdings"
+        );
     }
 
     #[tokio::test]

@@ -1342,7 +1342,7 @@ async fn tax_wrapper_fr_errored_active_sub_account_keeps_previous_holdings() {
 }
 
 #[tokio::test]
-async fn tax_wrapper_fr_closed_cash_pocket_error_does_not_block_active_positions_or_cash() {
+async fn tax_wrapper_fr_closed_sub_account_error_does_not_block_active_positions_or_cash() {
     let sidecar = MockServer::start().await;
     mount_session(
         &sidecar,
@@ -1359,7 +1359,10 @@ async fn tax_wrapper_fr_closed_cash_pocket_error_does_not_block_active_positions
     let socket = TrSocket {
         portfolios: HashMap::from([
             ("SEC1".to_owned(), r#"A {"categories":[]}"#.to_owned()),
-            ("PEA1".to_owned(), r#"A {"categories":[]}"#.to_owned()),
+            (
+                "PEA1".to_owned(),
+                r#"E {"errors":[{"errorCode":"FORBIDDEN"}]}"#.to_owned(),
+            ),
             (
                 "PEA3".to_owned(),
                 r#"A {"categories":[{"categoryType":"stocksAndETFs","positions":[{"isin":"LU0000000001","netSize":"4","averageBuyIn":"100"}]}]}"#
