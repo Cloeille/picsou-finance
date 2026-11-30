@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { Children, cloneElement, isValidElement, type ReactNode } from 'react'
-import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeMoneyFormatter, NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
 import type { Account } from '@/types/api'
 
@@ -20,8 +20,8 @@ let activeTooltipPayload: TooltipEntry[] = []
 
 vi.mock('recharts', async (importOriginal) => {
   const { getNiceTickValues } = await importOriginal<typeof import('recharts')>()
-  const LineChart = ({ children }: { children?: ReactNode }) => (
-    <div data-testid="line-chart">
+  const LineChart = ({ data, children }: { data?: Array<{ date: string }>; children?: ReactNode }) => (
+    <div data-testid="line-chart" data-dates={data?.map(p => p.date).join(',') ?? ''}>
       {Children.map(children, child => isValidElement(child) && typeof child.type !== 'string' ? child : null)}
     </div>
   )
@@ -34,7 +34,9 @@ vi.mock('recharts', async (importOriginal) => {
     Line: Empty,
     Legend: Empty,
     CartesianGrid: Empty,
-    XAxis: Empty,
+    XAxis: ({ tickFormatter }: { tickFormatter?: (v: string) => string }) => (
+      <span data-testid="x-axis-tick">{tickFormatter ? tickFormatter('2026-07-01') : ''}</span>
+    ),
     YAxis: Empty,
     Tooltip: Empty,
   }
@@ -55,7 +57,11 @@ vi.mock('@/components/ui/chart', async (importOriginal) => {
     },
   }
 })
-vi.mock('@/components/shared/TimeRangeSelector', () => ({ TimeRangeSelector: () => null }))
+vi.mock('@/components/shared/TimeRangeSelector', () => ({
+  TimeRangeSelector: ({ onChange }: { onChange: (r: string) => void }) => (
+    <button type="button" onClick={() => onChange('YTD')}>YTD</button>
+  ),
+}))
 vi.mock('@/hooks/use-money', () => ({
   useMoney: () => makeMoneyFormatter({ hidden: false, locale: 'fr-FR' }),
 }))
@@ -147,5 +153,24 @@ describe('AccountsStackedChart tooltip formatting', () => {
     expect(totalEl).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
     expect(totalEl).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
     expect(totalEl.textContent).toBe(formatter.amount(0, 'EUR'))
+  })
+})
+
+describe('AccountsStackedChart dates west of UTC', () => {
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/New_York')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-15T12:00:00Z'))
+  })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
+
+  it('keeps Jan 1 in YTD and renders month-start axis ticks and tooltips on their calendar day', () => {
+    activeTooltipPayload = [{ dataKey: '1', value: 50, payload: { date: '2026-07-01' } }]
+    render(<AccountsStackedChart accounts={[account(1, 'PEA')]} data={[{ date: '2026-01-01', 1: 10 }, { date: '2026-06-01', 1: 50 }]} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'YTD' }))
+    expect(screen.getByTestId('line-chart')).toHaveAttribute('data-dates', '2026-01-01,2026-06-01')
+    expect(screen.getByTestId('x-axis-tick').textContent?.toLowerCase()).toContain('juil')
+    expect(screen.getByTestId('active-tooltip').textContent?.toLowerCase()).toContain('1 juil')
   })
 })

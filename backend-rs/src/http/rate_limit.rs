@@ -95,7 +95,11 @@ pub mod policies {
         DESKTOP_AUTOLOGIN = "desktopAutologinBuckets": [20 / 1];
         DESKTOP_LOCK = "desktopLockBuckets": [5 / 15];
         MFA_VERIFY = "mfaVerifyBuckets": [5 / 15];
+        MFA_VERIFY_IP = "mfaVerifyIpBuckets": [20 / 15];
         MFA_ENROLL = "mfaEnrollBuckets": [10 / 60];
+        MFA_ENROLL_VERIFY = "mfaEnrollVerifyBuckets": [5 / 15];
+        MFA_MANAGE = "mfaManageBuckets": [5 / 15];
+        CHANGE_PASSWORD = "changePasswordBuckets": [5 / 15];
         EXPORT = "exportBuckets": [5 / 60];
         ACCOUNT_EXPORT = "accountExportBuckets": [20 / 60];
         LOGO = "logoBuckets": [60 / 1];
