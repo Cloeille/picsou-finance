@@ -1453,6 +1453,61 @@ async fn envelopes_list_batches_multiple_rollups_leaves_and_empty_budgets() {
 }
 
 #[tokio::test]
+async fn envelopes_and_cashflow_convert_foreign_currency_transactions_to_euros() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let yahoo = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.9]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let (_, member) = app.create_member("alice", "password-1234").await;
+    let client = app.login("alice", "password-1234").await;
+    let c = Ctx {
+        app,
+        member,
+        client,
+    };
+
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    let r = c
+        .client
+        .post("/api/budgets")
+        .json(&json!({"categoryId": food, "monthlyLimit": 400.0}))
+        .send()
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+
+    c.tx(&checking, "2026-01-05", "-100", "Shop", Some(food))
+        .await;
+    let mut usd = NewTransaction::new(checking.id, day("2026-01-06"), "Diner", d("-100"));
+    usd.counterparty = Some("Diner".to_owned());
+    usd.category_id = Some(food);
+    usd.native_currency = "USD".to_owned();
+    transactions::insert(&c.app.state.db, &usd, epoch())
+        .await
+        .unwrap();
+
+    // 100 EUR + 100 USD at 0.90 = 190 EUR, not 200.
+    let b = &c.get("/api/budgets").await[0];
+    assert_eq!(d(&num(&b["spent"])), d("190"));
+}
+
+#[tokio::test]
 async fn concurrent_first_reads_seed_the_default_categories_once() {
     let app = TestApp::with_admin().await;
     let (_, member) = app.create_member("alice", "password-1234").await;
