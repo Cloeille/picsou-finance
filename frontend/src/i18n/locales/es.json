@@ -2158,7 +2158,13 @@
       "commits_one": "{{value}} commit",
       "commits_other": "{{value}} commits",
       "mergedPullRequests_one": "{{value}} pull request fusionada",
-      "mergedPullRequests_other": "{{value}} pull requests fusionadas"
+      "mergedPullRequests_other": "{{value}} pull requests fusionadas",
+      "columns": {
+        "commits": "Commits",
+        "pullRequests": "PR fusionadas",
+        "added": "Añadidas",
+        "removed": "Eliminadas"
+      }
     },
     "application": "Aplicación",
     "version": "Versión",

@@ -2158,7 +2158,13 @@
       "commits_one": "{{value}} Commit",
       "commits_other": "{{value}} Commits",
       "mergedPullRequests_one": "{{value}} gemergter Pull Request",
-      "mergedPullRequests_other": "{{value}} gemergte Pull Requests"
+      "mergedPullRequests_other": "{{value}} gemergte Pull Requests",
+      "columns": {
+        "commits": "Commits",
+        "pullRequests": "Gemergte PRs",
+        "added": "Hinzugefügt",
+        "removed": "Entfernt"
+      }
     },
     "application": "Anwendung",
     "version": "Version",

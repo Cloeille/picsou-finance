@@ -92,20 +92,34 @@ function Counts({
   const deletions = (
     <span className={signedAmountClass(-contributor.deletions)}>−{formatNumber(contributor.deletions)}</span>
   )
+  const commits = t('settings.contributors.commits', {
+    count: contributor.commits,
+    value: formatNumber(contributor.commits),
+  })
+  const pulls = t('settings.contributors.mergedPullRequests', {
+    count: contributor.mergedPullRequests,
+    value: formatNumber(contributor.mergedPullRequests),
+  })
   return (
     <p className={cn('tabular-nums text-foreground', className)}>
-      <span>
-        {t('settings.contributors.commits', {
-          count: contributor.commits,
-          value: formatNumber(contributor.commits),
-        })}
-      </span>
-      <span>
-        {t('settings.contributors.mergedPullRequests', {
-          count: contributor.mergedPullRequests,
-          value: formatNumber(contributor.mergedPullRequests),
-        })}
-      </span>
+      {columns ? (
+        <>
+          {/* Wide screens show bare figures under the table header; the full phrase stays for screen readers. */}
+          <span>
+            <span className="xl:sr-only">{commits}</span>
+            <span aria-hidden="true" className="hidden xl:inline">{formatNumber(contributor.commits)}</span>
+          </span>
+          <span>
+            <span className="xl:sr-only">{pulls}</span>
+            <span aria-hidden="true" className="hidden xl:inline">{formatNumber(contributor.mergedPullRequests)}</span>
+          </span>
+        </>
+      ) : (
+        <>
+          <span>{commits}</span>
+          <span>{pulls}</span>
+        </>
+      )}
       <span className={columns ? 'contents' : undefined}>
         <span aria-hidden="true" className={columns ? 'contents' : 'inline-flex gap-2'}>
           {additions}
@@ -164,6 +178,17 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
           <CardTitle className="text-base font-semibold">{t('settings.contributors.ranking')}</CardTitle>
         </CardHeader>
         <CardContent>
+          <div
+            aria-hidden="true"
+            className="-mt-2 hidden justify-end border-b border-border/60 pb-2 text-xs text-muted-foreground xl:flex"
+          >
+            <div className="grid grid-cols-[5.5rem_8rem_6.5rem_6.5rem] gap-x-4 text-right">
+              <span>{t('settings.contributors.columns.commits')}</span>
+              <span>{t('settings.contributors.columns.pullRequests')}</span>
+              <span>{t('settings.contributors.columns.added')}</span>
+              <span>{t('settings.contributors.columns.removed')}</span>
+            </div>
+          </div>
           <ol aria-label={t('settings.contributors.ranking')} className="-my-2 divide-y divide-border/60">
             {data.contributors.slice(podium.length).map((contributor, offset) => {
               const index = podium.length + offset
@@ -182,7 +207,7 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
                     <Counts
                       contributor={contributor}
                       columns
-                      className="mt-1 flex flex-wrap gap-x-3 text-xs sm:text-sm xl:mt-0 xl:grid xl:shrink-0 xl:grid-cols-[7rem_15rem_6.5rem_6.5rem] xl:gap-x-4"
+                      className="mt-1 flex flex-wrap gap-x-3 text-xs sm:text-sm xl:mt-0 xl:grid xl:shrink-0 xl:grid-cols-[5.5rem_8rem_6.5rem_6.5rem] xl:gap-x-4 xl:text-right"
                     />
                   </div>
                 </ProfileLink>
