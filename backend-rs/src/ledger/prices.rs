@@ -67,7 +67,7 @@ impl PriceNeeds {
     pub fn currency(&mut self, currency: &str) -> &mut Self {
         let trimmed = java_trim(currency);
         if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("EUR") {
-            self.currencies.insert(trimmed.to_owned());
+            self.currencies.insert(trimmed.to_uppercase());
         }
         self
     }
@@ -425,4 +425,22 @@ pub async fn priced_tickers<'e>(
     .bind(tickers)
     .fetch_all(db)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PriceNeeds;
+
+    #[test]
+    fn currency_trims_uppercases_deduplicates_and_skips_eur_or_blank() {
+        let mut needs = PriceNeeds::default();
+        needs
+            .currency(" usd ")
+            .currency("USD")
+            .currency("gbp")
+            .currency(" eur ")
+            .currency("   ");
+        let got: Vec<&str> = needs.currencies().iter().map(String::as_str).collect();
+        assert_eq!(got, vec!["GBP", "USD"]);
+    }
 }
