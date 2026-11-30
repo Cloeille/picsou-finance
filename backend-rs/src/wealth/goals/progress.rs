@@ -148,7 +148,12 @@ async fn avg_monthly_contribution(
                 delta = -delta;
             }
             let share = shares.get(&account.id).copied().unwrap_or_default();
-            total += divide(access::weigh(delta, share), Decimal::from(months), 2, HALF_UP);
+            total += divide(
+                access::weigh(delta, share),
+                Decimal::from(months),
+                2,
+                HALF_UP,
+            );
             with_data += 1;
         }
     }

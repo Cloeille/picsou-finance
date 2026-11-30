@@ -237,14 +237,16 @@ async fn a_co_owned_account_counts_only_the_member_share_of_its_monthly_progress
         ))
         .await
         .unwrap();
-    let id = f
-        .goal(target(&[home], 200000, "2027-01-31"))
-        .await
-        .json()["id"]
+    let id = f.goal(target(&[home], 200000, "2027-01-31")).await.json()["id"]
         .as_i64()
         .unwrap();
 
-    let months = f.admin.get(&format!("/api/goals/{id}/months")).send().await.json();
+    let months = f
+        .admin
+        .get(&format!("/api/goals/{id}/months"))
+        .send()
+        .await
+        .json();
     let january = months
         .as_array()
         .unwrap()
