@@ -3,7 +3,9 @@
 //! isolation. The TestApp clock is fixed at 2026-01-15.
 
 use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
+use http::StatusCode;
 use picsou::db::AsDbHandle;
+use picsou::error::AppError;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
 use picsou::ledger::reconstruct::{reconstruct, reconstruct_member_accounts};
@@ -535,6 +537,22 @@ async fn non_positive_fx_rate_skips_the_account_without_failing() {
         tx.commit().await.unwrap();
         assert_eq!(created, 0);
     }
+    let mut tx = app.state.db.begin().await.unwrap();
+    let missing = reconstruct(
+        &mut tx.as_handle(),
+        &account,
+        &FakePrices::default(),
+        d("100"),
+        today(),
+        now(),
+    )
+    .await;
+    assert!(matches!(
+        missing,
+        Err(AppError::Status { status, ref detail })
+            if status == StatusCode::UNPROCESSABLE_ENTITY && detail.contains("USD")
+    ));
+    tx.rollback().await.unwrap();
     assert_eq!(snapshots_of(&app, account.id).await.len(), 1);
 }
 

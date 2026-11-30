@@ -761,7 +761,7 @@ export function BpceSessionPanel({
                     key={index}
                     type="button"
                     aria-label={t(key("keypad.key"), { n: index + 1 })}
-                    className="flex aspect-square items-center justify-center rounded-lg border bg-background p-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex aspect-square items-center justify-center rounded-lg border bg-background p-1 hover:bg-muted"
                     onClick={() => pressKey(index)}
                   >
                     <img src={src} alt="" draggable={false} className="size-full object-contain" />

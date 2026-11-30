@@ -145,7 +145,7 @@ export function PeerLoansOverviewCard({ data }: { data: PeerLoansOverview }) {
                 <TableCell className="font-medium">
                   <button
                     type="button"
-                    className="cursor-pointer text-left underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="cursor-pointer text-left underline-offset-4 hover:underline"
                     onClick={() => open(loan.accountId)}
                   >
                     {loan.name}

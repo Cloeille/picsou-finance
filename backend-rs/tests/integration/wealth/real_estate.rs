@@ -177,6 +177,42 @@ async fn geocoding_maps_features_skips_short_queries_and_is_rate_limited() {
 }
 
 #[tokio::test]
+async fn geocode_rate_limit_cannot_be_bypassed_by_rotating_member_id() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(r#"{"features":[]}"#, "application/json"),
+        )
+        .mount(&server)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("GEOCODING_API_URL", server.uri())
+        .spawn()
+        .await;
+    let managed = app.create_managed_member("Kid").await;
+    let admin = app.login_admin().await;
+
+    for i in 0..60 {
+        let target = if i % 2 == 0 { managed } else { 10_000 + i };
+        let resp = admin
+            .get(&format!("/api/geocode?q=rue&memberId={target}"))
+            .send()
+            .await;
+        assert_eq!(resp.status, 200);
+    }
+    for target in [managed, 99_999] {
+        let limited = admin
+            .get(&format!("/api/geocode?q=rue&memberId={target}"))
+            .send()
+            .await;
+        assert_eq!(limited.status, 429);
+        assert!(limited.body.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn property_valuation_adjusts_reindexes_geocodes_and_respects_manual_lock() {
     use picsou::ledger::model::{ValuationMode, ValuationStatus};
     use picsou::wealth::real_estate::valuation::{

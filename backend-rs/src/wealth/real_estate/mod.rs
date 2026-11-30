@@ -462,9 +462,9 @@ async fn geocode(
     }
     if !state
         .limits
-        .try_consume(&policies::GEOCODE, &auth.member_id.to_string())
+        .try_consume(&policies::GEOCODE, &auth.user.member_id.to_string())
     {
-        tracing::warn!("geocode.rate_limited memberId={}", auth.member_id);
+        tracing::warn!("geocode.rate_limited memberId={}", auth.user.member_id);
         return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
     }
     let results = geocoding::autocomplete(

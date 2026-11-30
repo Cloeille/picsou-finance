@@ -733,7 +733,7 @@ export function SidecarSessionPanel({
                   </Label>
                   <NativeSelect
                     id={`${fieldIdPrefix}-${extraField.id}`}
-                    className="border-input flex h-10 w-full rounded-lg border bg-input/20 px-3.5 py-2 text-sm outline-none focus-visible:ring-2"
+                    className="border-input flex h-10 w-full rounded-lg border bg-input/20 px-3.5 py-2 text-sm"
                     value={extraValue}
                     onChange={(event) => setExtraValue(event.target.value)}
                   >
