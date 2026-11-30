@@ -200,7 +200,7 @@ export function SavingsConfigSection({
               onClick={handleSave}
               disabled={setConfig.isPending}
             >
-              {setConfig.isPending && <CircleNotch size={14} className=".5 animate-spin" />}
+              {setConfig.isPending && <CircleNotch size={14} className="animate-spin" />}
               {t('savings.saveConfig')}
             </Button>
             {hasSavedConfig && (
@@ -210,7 +210,7 @@ export function SavingsConfigSection({
                 onClick={handleDelete}
                 disabled={deleteConfig.isPending}
               >
-                {deleteConfig.isPending && <CircleNotch size={14} className=".5 animate-spin" />}
+                {deleteConfig.isPending && <CircleNotch size={14} className="animate-spin" />}
                 {confirmDelete ? t('savings.deleteConfigConfirm') : t('savings.deleteConfig')}
               </Button>
             )}

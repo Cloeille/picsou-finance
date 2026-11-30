@@ -517,7 +517,7 @@ export function SidecarSessionPanel({
           <Badge
             className={
               connected
-                ? "bg-green-500/10 text-green-600 dark:text-green-400"
+                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                 : undefined
             }
             variant={connected ? "default" : "outline"}
@@ -539,7 +539,7 @@ export function SidecarSessionPanel({
           )}
           {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
             successSummary ?? (
-              <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+              <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
                 {t(key("syncSuccess"))}
               </p>
             )

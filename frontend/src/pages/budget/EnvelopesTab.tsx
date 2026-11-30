@@ -201,7 +201,7 @@ function EnvelopeRow({
 
         <div className="flex items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground tabular-nums">
-            <CurrencyDisplay value={budget.spent} /> / <CurrencyDisplay value={budget.monthlyLimit} />
+            <CurrencyDisplay value={budget.spent} className="text-foreground" /> / <CurrencyDisplay value={budget.monthlyLimit} className="text-foreground" />
           </span>
           {budget.rollup && (
             <Badge variant="secondary" className="shrink-0 text-xs font-normal">

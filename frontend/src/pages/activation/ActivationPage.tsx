@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 
 export function ActivationPage() {
   const { t } = useTranslation()
@@ -75,7 +75,7 @@ export function ActivationPage() {
       <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-10">
         <Card className="w-full max-w-md rounded-xl border border-border/60 py-7 ring-0 sm:py-8">
           <CardHeader className="items-center gap-1.5 px-6 text-center sm:px-8">
-            <CardTitle className="text-2xl font-semibold tracking-tight">{t('activation.successTitle')}</CardTitle>
+            <h1 className="font-heading text-2xl font-bold tracking-tight">{t('activation.successTitle')}</h1>
             <CardDescription className="text-sm leading-relaxed">{t('activation.successRedirect')}</CardDescription>
           </CardHeader>
         </Card>
@@ -87,7 +87,7 @@ export function ActivationPage() {
     <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-10">
       <Card className="w-full max-w-md rounded-xl border border-border/60 py-7 ring-0 sm:py-8">
         <CardHeader className="items-center gap-1.5 px-6 text-center sm:px-8">
-          <CardTitle className="text-2xl font-semibold tracking-tight">{t('activation.title')}</CardTitle>
+          <h1 className="font-heading text-2xl font-bold tracking-tight">{t('activation.title')}</h1>
           <CardDescription className="text-sm leading-relaxed">
             {sso ? t('activation.subtitleSso', { provider: sso.providerName }) : t('activation.subtitle')}
           </CardDescription>

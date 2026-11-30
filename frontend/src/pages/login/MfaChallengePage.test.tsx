@@ -38,4 +38,10 @@ describe('MfaChallengePage back control', () => {
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/login')
   })
+
+  it('exposes the page title as a level-1 heading landmark', () => {
+    renderPage()
+
+    expect(screen.getByRole('heading', { level: 1, name: 'auth.mfaTitle' })).toBeInTheDocument()
+  })
 })

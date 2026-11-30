@@ -484,7 +484,7 @@ export function SettingsPage() {
                         disabled={usernameSaving}
                       />
                       <Button size="icon" variant="outline" onClick={saveUsername} disabled={usernameSaving}>
-                        <Check className="size-4 text-emerald-600" />
+                        <Check className="size-4 text-emerald-700 dark:text-emerald-400" />
                       </Button>
                       <Button size="icon" variant="outline" onClick={cancelEditUsername} disabled={usernameSaving}>
                         <X className="size-4" />
