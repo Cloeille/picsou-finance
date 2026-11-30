@@ -347,6 +347,25 @@ async fn the_client_address_comes_from_the_trusted_proxy_only() {
 }
 
 #[tokio::test]
+async fn multiple_forwarded_for_headers_use_the_trusted_proxy_value() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("PICSOU_PROXY_IP", "127.0.0.1")
+        .spawn()
+        .await;
+    let client = app.client();
+    client
+        .post("/api/auth/login")
+        .header("x-forwarded-for", "198.51.100.42")
+        .header("x-forwarded-for", "203.0.113.7")
+        .json(&json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD, "rememberMe": true}))
+        .send()
+        .await;
+    let sessions = client.get("/api/auth/sessions").send().await.json();
+    assert_eq!(sessions[0]["ipPrefix"], "203.0.113.");
+}
+
+#[tokio::test]
 async fn json_responses_are_compressed() {
     let app = TestApp::spawn().await;
     let response = app
