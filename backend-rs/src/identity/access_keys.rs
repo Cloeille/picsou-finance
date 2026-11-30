@@ -77,7 +77,7 @@ pub async fn list(
     let rows: Vec<KeyRow> = crate::db::query_as(&format!(
         "SELECT {COLUMNS} FROM access_key WHERE member_id = $1 ORDER BY created_at DESC"
     ))
-    .bind(auth.member_id)
+    .bind(auth.user.member_id)
     .fetch_all(&state.db)
     .await?;
     Ok(axum::Json(rows.into_iter().map(Into::into).collect()))
@@ -128,7 +128,7 @@ pub async fn create(
     let request = body.value;
     if !state
         .limits
-        .try_consume(&policies::ACCESS_KEY_CREATE, &auth.member_id.to_string())
+        .try_consume(&policies::ACCESS_KEY_CREATE, &auth.user.member_id.to_string())
     {
         return Ok(Problem::with_detail(
             StatusCode::TOO_MANY_REQUESTS,
@@ -174,7 +174,7 @@ pub async fn delete(
         "UPDATE access_key SET revoked_at = COALESCE(revoked_at, $3), updated_at = $3 WHERE id = $1 AND member_id = $2",
     )
     .bind(id)
-    .bind(auth.member_id)
+    .bind(auth.user.member_id)
     .bind(state.clock.now())
     .execute(&state.db)
     .await?

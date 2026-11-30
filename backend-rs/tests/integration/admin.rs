@@ -1559,3 +1559,29 @@ async fn reads_validates_and_updates_the_daily_sync_schedule() {
         json!(["00:00", "12:00", "23:59"])
     );
 }
+
+#[tokio::test]
+async fn admin_settings_uses_authenticated_member_for_effective_integrations() {
+    let app = TestApp::with_admin().await;
+    let managed = app.create_managed_member("Kid").await;
+    let admin_member: i64 =
+        picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, is_active) VALUES ('FORTUNEO', $1, '{}', true)",
+    )
+    .bind(admin_member)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let admin = app.login_admin().await;
+    let settings = admin
+        .get(&format!("/api/admin/settings?memberId={managed}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(settings["integrations"]["fortuneo"], true);
+}
