@@ -607,6 +607,51 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
   })
 
+  it('requires an accessible name (aria-label, aria-labelledby, or sr-only) on every icon-only Button', () => {
+    function findUnlabeledIconButtons(content: string): string[] {
+      const hits: string[] = []
+      for (const m of content.matchAll(/<Button\b/g)) {
+        let i = m.index + m[0].length, depth = 0, quote: string | null = null
+        while (i < content.length) {
+          const [ch, next] = [content[i], content[i + 1]]
+          if (quote) {
+            if (ch === '\\') { i += 2; continue }
+            if (ch === quote) quote = null
+          } else if (ch === '/' && next === '/') { i = (content.indexOf('\n', i + 2) + 1) || content.length; continue }
+          else if (ch === '/' && next === '*') { const end = content.indexOf('*/', i + 2); i = end === -1 ? content.length : end + 2; continue }
+          else if (ch === '"' || ch === "'" || ch === '`') quote = ch
+          else if (ch === '{') depth++
+          else if (ch === '}') depth = Math.max(0, depth - 1)
+          else if (ch === '>' && depth === 0) {
+            const props = content.slice(m.index + m[0].length, i)
+            if (/\bsize=["']icon(?:-[^"']*)?["']/.test(props)) {
+              const closeIdx = props.trimEnd().endsWith('/') ? i : content.indexOf('</Button>', i + 1)
+              const body = closeIdx > i ? content.slice(i + 1, closeIdx) : ''
+              if (!/\baria-label(?:ledby)?=/.test(props) && !/\bsr-only\b/.test(body)) {
+                hits.push(`L${content.slice(0, m.index).split('\n').length}`)
+              }
+            }
+            break
+          }
+          i++
+        }
+      }
+      return hits
+    }
+
+    expect(findUnlabeledIconButtons('<Button size="icon" title="Edit"><Pencil /></Button>')).toEqual(['L1'])
+    expect(findUnlabeledIconButtons('<Button size="icon-sm" aria-label={t("common.edit")}><Pencil /></Button>')).toEqual([])
+    expect(findUnlabeledIconButtons('<Button size="icon-xs"><X /><span className="sr-only">Close</span></Button>')).toEqual([])
+
+    const violations = tsxEntries.flatMap(([file, content]) =>
+      findUnlabeledIconButtons(content).map((loc) => `${file}:${loc}`),
+    )
+    expect(
+      violations,
+      'Every icon-only <Button size="icon*"> must carry aria-label, aria-labelledby, or sr-only text (Phosphor icons default to aria-hidden="true"; title alone is not reliable for touch screen readers).',
+    ).toEqual([])
+  })
+
   it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {
     expect(indexCss, 'index.css must keep the centralized :focus-visible outline').toMatch(
       /:where\([^)]+(?:\([^)]*\))*[^)]*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,

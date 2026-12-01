@@ -188,4 +188,15 @@ describe('HoldingsTable logos', () => {
     expect(rowFor('AAPL').queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByText('accounts.holdings')).toBeInTheDocument()
   })
+
+  it('gives edit and delete icon buttons explicit aria-labels', () => {
+    const onEdit = vi.fn()
+    const onDelete = vi.fn()
+    render(<HoldingsTable holdings={[AAPL]} onEdit={onEdit} onDelete={onDelete} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
+    expect(onEdit).toHaveBeenCalledWith(AAPL)
+    expect(onDelete).toHaveBeenCalledWith(AAPL)
+  })
 })

@@ -1,5 +1,5 @@
 import { Suspense, useState, useMemo } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
 import { orderAccountsForList, splitCollapsed } from '@/features/accounts/display'
@@ -114,19 +114,18 @@ const CASH_BALANCE_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
 
 // ─── Inline pocket card (smaller, with "alloué" tooltip) ─────────────────────
 
-function PocketCard({ account, onClick }: { account: Account; onClick?: () => void }) {
+function PocketCard({ account, to }: { account: Account; to: string }) {
   return (
-    <Card
-      className="cursor-pointer transition-colors hover:bg-muted/20"
-      onClick={onClick}
-    >
+    <Card className="relative cursor-pointer transition-colors hover:bg-muted/20">
       <CardContent className="flex items-start gap-3">
         <div
           className="mt-1 h-8 w-1 shrink-0 rounded-full"
           style={{ backgroundColor: account.color }}
         />
         <div className="min-w-0 flex-1">
-          <span className="truncate text-sm font-medium">{account.name}</span>
+          <Link to={to} className="block truncate text-sm font-medium after:absolute after:inset-0">
+            {account.name}
+          </Link>
           <div className="mt-1">
             <CurrencyDisplay
               value={account.currentBalance}
@@ -750,7 +749,7 @@ export function AccountsPage() {
                 <AccountCard
                   account={wallet}
                   closed={closedPeerLoanIds.has(wallet.id)}
-                  onClick={() => navigate(`/accounts/${wallet.id}`)}
+                  to={`/accounts/${wallet.id}`}
                   footer={reorderActive ? (
                     <>
                       <Button
@@ -808,7 +807,7 @@ export function AccountsPage() {
                     <PocketCard
                       key={pocket.id}
                       account={pocket}
-                      onClick={() => navigate(`/accounts/${pocket.id}`)}
+                      to={`/accounts/${pocket.id}`}
                     />
                   ))}
                 </div>
@@ -824,7 +823,7 @@ export function AccountsPage() {
                   <AccountCard
                     account={account}
                     closed={closedPeerLoanIds.has(account.id)}
-                    onClick={() => navigate(`/accounts/${account.id}`)}
+                    to={`/accounts/${account.id}`}
                     footer={reorderActive ? (
                       <>
                         <Button

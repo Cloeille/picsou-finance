@@ -343,7 +343,8 @@
       "amountDue": "Importe a pagar",
       "dueDate": "Fecha de domiciliación",
       "miles": "Millas ganadas este ciclo"
-    }
+    },
+    "colorSwatch": "Color {{index}}"
   },
   "analysis": {
     "title": "Análisis",
@@ -1218,6 +1219,7 @@
       "connect": "Conectar",
       "connectError": "No se pudo conectar el exchange. Comprueba tu clave API y tu secreto.",
       "connectErrorKeyOnly": "No se pudo conectar el exchange. Comprueba tu clave API.",
+      "sync": "Sincronizar",
       "remove": "Eliminar",
       "removeConfirm": "¿Eliminar este exchange?",
       "noExchanges": "Sin exchanges conectados",
@@ -1233,6 +1235,7 @@
       "connectError": "No se pudo añadir el wallet. Comprueba la dirección e inténtalo de nuevo.",
       "syncError": "Error de sincronización. Comprueba la dirección o inténtalo más tarde.",
       "removeError": "No se pudo eliminar este wallet. Inténtalo de nuevo.",
+      "sync": "Sincronizar",
       "remove": "Eliminar",
       "removeConfirm": "¿Eliminar este wallet?",
       "noWallets": "Sin wallets en seguimiento",
@@ -1407,7 +1410,8 @@
       "trManualInfo": "Las sesiones de Trade Republic caducan tras unas 24 horas. Para volver a conectarte, introduce de nuevo tu PIN o contraseña; el número de teléfono se conserva.",
       "trSlowWarning": "La conexión puede tardar unos instantes, es normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials."
+      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
+      "syncOne": "Sincronizar {{name}}"
     },
     "bourso": {
       "title": "BoursoBank",

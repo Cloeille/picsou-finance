@@ -1010,7 +1010,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                   : tab === 'revolut'
                     ? t('sync.all.openRevolut')
                     : t('sync.all.reconnect')
-                : undefined
+                : isTr && !trStatus?.isActive
+                  // handleSync opens the phone sign-in here instead of syncing.
+                  ? `${t('sync.tr.connect')} ${connection.name}`
+                  : t('sync.all.syncOne', { name: connection.name })
               return (
                 <Card key={connection.id} size="sm">
                   <CardContent className="flex flex-col gap-0">
@@ -1078,6 +1081,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                               size="icon-sm"
                               variant="ghost"
                               title={t('sync.banks.reconnect')}
+                              aria-label={t('sync.banks.reconnect')}
                               disabled={isReconnecting || reconnectingBankWindowId !== null}
                               onClick={() => reconnectBankMutation.mutate(connection.syncId!, {
                                 onSuccess: (data) => {
@@ -1127,6 +1131,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                             disabled={isSyncing}
                             onClick={() => handleSync(connection)}
                             title={actionTitle}
+                            aria-label={actionTitle}
                           >
                             {isSyncing ? (
                               <CircleNotch className="size-4 animate-spin" />

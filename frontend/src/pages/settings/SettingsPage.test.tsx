@@ -39,7 +39,7 @@ vi.mock('@/stores/app-store', () => {
   return { useAppStore: Object.assign(() => state, { getState: () => state }) }
 })
 vi.mock('@/hooks/use-money', () => ({
-  useMoney: () => ({ format: (value: number) => String(value) }),
+  useMoney: () => ({ format: (value: number) => String(value), amount: (value: number) => String(value) }),
 }))
 vi.mock('@/features/auth/hooks', () => ({
   useLogout: () => ({ mutate: vi.fn() }),
@@ -93,5 +93,29 @@ describe('SettingsPage', () => {
     fireEvent.click(link)
 
     expect(await screen.findByText('contributors route')).toBeInTheDocument()
+  })
+
+  it('names username controls and supports roving tabIndex & arrow keys on settings tabs', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs[0].tabIndex).toBe(0)
+    expect(tabs[1].tabIndex).toBe(-1)
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[0].id)
+
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+    expect(tabs[1]).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
+    expect(screen.getByRole('textbox', { name: 'settings.username' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.cancel' })).toBeInTheDocument()
   })
 })
