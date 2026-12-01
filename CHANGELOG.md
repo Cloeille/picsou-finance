@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.5] — 2026-12-01
+
 ### Added
 
 - **Contributors page (#696).** Settings → System → About opens the list of everyone who
@@ -21,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error, and not-found states — targeting the logical parent (or a validated caller path via
   `location.state.from`) instead of blind browser history. `ErrorScreen` now hides its history Back
   button when there is no prior in-app entry.
+- **Fewer database queries on the busiest pages (#967, #978, #979, #981, #982, #983).** The
+  dashboard and goals pages read each goal's balance history once instead of twice per account
+  and month; the family dashboard values its shared accounts and goals in a few batched queries;
+  the CORS and secure-cookie settings are cached instead of read on every request; recurring
+  detection reads the member's series once per pass, outside the write transaction; category
+  reads no longer open a write transaction; and duplicate indexes are dropped while the
+  peer-loan transaction links gain the two indexes they lacked (PostgreSQL V162, SQLite V9).
 
 ### Fixed
 
