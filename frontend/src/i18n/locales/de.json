@@ -512,10 +512,55 @@
     "tabs": {
       "pyramid": "Pyramide",
       "diversification": "Diversifikation",
-      "projection": "Projektion"
+      "projection": "Projektion",
+      "simulation": "Simulationen"
     },
     "alertsTitle": "Wichtige Hinweise",
-    "allocationCardTitle": "Aufteilung nach Anlageklasse"
+    "allocationCardTitle": "Aufteilung nach Anlageklasse",
+    "simulation": {
+      "title": "Szenario",
+      "presetsLabel": "Vordefinierte Szenarien",
+      "presets": {
+        "equity20": "Aktiencrash −20 %",
+        "equity35": "Aktiencrash −35 %",
+        "equity50": "Aktiencrash −50 %",
+        "like2008": "Wie 2008",
+        "like2020": "Wie 2020",
+        "risingRates": "Steigende Zinsen",
+        "inflation": "Hohe Inflation (6 %/Jahr, 3 Jahre)",
+        "cryptoCrash": "Krypto-Crash",
+        "incomeLoss": "Einkommensverlust (6 Monate)"
+      },
+      "before": "Vermögen heute",
+      "after": "Nach dem Schock",
+      "recovery": "Zurück auf heutigem Stand",
+      "months_one": "{{count}} Monat",
+      "months_other": "{{count}} Monate",
+      "unreachable": "Nicht erreicht",
+      "assumedReturn": "Hypothetisches Szenario, keine Finanzberatung, nichts wird gespeichert. Annahmen: Jahresrendite {{rate}}",
+      "assumedSavings": "monatliche Sparrate",
+      "assumedExpenses": "monatliche Ausgaben",
+      "byClass": "Nach Anlageklasse",
+      "byAccount": "Nach Konto",
+      "goals": "Auswirkung auf Ihre Ziele",
+      "noGoals": "Kein Sparziel zu verschieben.",
+      "slip_one": "+{{count}} Monat",
+      "slip_other": "+{{count}} Monate",
+      "classes": {
+        "EQUITY": "Aktien und ETFs",
+        "REAL_ESTATE": "Immobilien (abzüglich Kredit)",
+        "CRYPTO": "Krypto",
+        "ALTERNATIVE": "Alternative Anlagen",
+        "CASH": "Liquidität"
+      },
+      "rows": {
+        "cash": "Liquidität",
+        "propertyDebt": "Immobilienkredit",
+        "incomeLoss": "Ausgaben ohne Einkommen"
+      },
+      "expensesMissing": "Geben Sie Ihre monatlichen Grundausgaben an, um einen Einkommensverlust zu simulieren.",
+      "configureExpenses": "Ausgaben angeben"
+    }
   },
   "accountTypes": {
     "checking": "Girokonto",

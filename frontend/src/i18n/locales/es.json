@@ -512,10 +512,55 @@
     "tabs": {
       "pyramid": "Pirámide",
       "diversification": "Diversificación",
-      "projection": "Proyección"
+      "projection": "Proyección",
+      "simulation": "Simulaciones"
     },
     "alertsTitle": "Puntos de atención",
-    "allocationCardTitle": "Distribución por clase de activo"
+    "allocationCardTitle": "Distribución por clase de activo",
+    "simulation": {
+      "title": "Escenario",
+      "presetsLabel": "Escenarios predefinidos",
+      "presets": {
+        "equity20": "Caída bursátil −20 %",
+        "equity35": "Caída bursátil −35 %",
+        "equity50": "Caída bursátil −50 %",
+        "like2008": "Como en 2008",
+        "like2020": "Como en 2020",
+        "risingRates": "Subida de tipos",
+        "inflation": "Inflación alta (6 %/año, 3 años)",
+        "cryptoCrash": "Caída cripto",
+        "incomeLoss": "Pérdida de ingresos (6 meses)"
+      },
+      "before": "Patrimonio hoy",
+      "after": "Tras el choque",
+      "recovery": "Vuelta al nivel actual",
+      "months_one": "{{count}} mes",
+      "months_other": "{{count}} meses",
+      "unreachable": "No alcanzado",
+      "assumedReturn": "Escenario hipotético, no es asesoramiento financiero, no se guarda nada. Hipótesis: rentabilidad anual {{rate}}",
+      "assumedSavings": "ahorro mensual",
+      "assumedExpenses": "gastos mensuales",
+      "byClass": "Por clase de activo",
+      "byAccount": "Por cuenta",
+      "goals": "Efecto en sus objetivos",
+      "noGoals": "Ningún objetivo de ahorro que desplazar.",
+      "slip_one": "+{{count}} mes",
+      "slip_other": "+{{count}} meses",
+      "classes": {
+        "EQUITY": "Acciones y ETF",
+        "REAL_ESTATE": "Inmobiliario (neto del préstamo)",
+        "CRYPTO": "Cripto",
+        "ALTERNATIVE": "Activos alternativos",
+        "CASH": "Liquidez"
+      },
+      "rows": {
+        "cash": "Liquidez",
+        "propertyDebt": "Hipoteca",
+        "incomeLoss": "Gastos sin ingresos"
+      },
+      "expensesMissing": "Indique sus gastos mensuales esenciales para simular una pérdida de ingresos.",
+      "configureExpenses": "Indicar mis gastos"
+    }
   },
   "accountTypes": {
     "checking": "Cuenta corriente",

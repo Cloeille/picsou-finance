@@ -13,12 +13,13 @@ import { useAllocationTargets, useDiversification, useWealthPyramid } from '@/fe
 import { PyramidSection } from './PyramidSection'
 import { DiversificationSection } from './DiversificationSection'
 import { ProjectionSection } from './ProjectionSection'
+import { SimulationSection } from './SimulationSection'
 import {
   AllocationTargetsModal,
   type AllocationTargetsFocusField,
 } from './AllocationTargetsModal'
 
-type AnalysisTab = 'pyramid' | 'diversification' | 'projection'
+type AnalysisTab = 'pyramid' | 'diversification' | 'projection' | 'simulation'
 
 export function AnalysisPage() {
   const { t } = useTranslation()
@@ -41,12 +42,18 @@ export function AnalysisPage() {
     if (!open) setTargetsInitialFocus(undefined)
   }
 
-  const hasWealth = (pyramid.data?.totalAssetsEur ?? 0) !== 0
+  // Net of the mortgage, the total can be zero while a shock still moves the assets behind it.
+  const hasWealth = pyramid.data != null && (
+    pyramid.data.totalAssetsEur !== 0 ||
+    pyramid.data.safetyNet.valueEur + pyramid.data.safetyNet.dailyCashEur !== 0 ||
+    pyramid.data.tiers.some((tier) => tier.accounts.some((line) => line.valueEur !== 0))
+  )
 
   const tabs: Array<{ id: AnalysisTab; label: string }> = [
     { id: 'pyramid', label: t('analysis.tabs.pyramid') },
     { id: 'diversification', label: t('analysis.tabs.diversification') },
     { id: 'projection', label: t('analysis.tabs.projection') },
+    { id: 'simulation', label: t('analysis.tabs.simulation') },
   ]
   const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: activeTab, onChange: setActiveTab })
 
@@ -136,6 +143,11 @@ export function AnalysisPage() {
             )}
 
             {activeTab === 'projection' && <ProjectionSection />}
+
+            {activeTab === 'simulation' && <SimulationSection
+                pyramid={pyramid.data}
+                onConfigureExpenses={targets.data ? () => openTargets('expenses') : undefined}
+              />}
           </div>
         </div>
       )}
