@@ -73,9 +73,12 @@ the scenario, the assumptions and today's date:
   on the fallback values (no goals, no return, no expenses).
 - The Analysis page opens as soon as some account carries a value, even at zero net wealth: a
   property fully offset by its mortgage still loses money under a property shock.
-- The assumptions are printed under the result, with the "not financial advice, nothing is
-  saved" notice, rather than as a footer (CONTRIBUTING §9 forbids filler card footers). With no recurring investment the savings are 0
-  and recovery can only come from the return.
+- The result shows no assumptions line and no notice: the change under "After the shock" reads
+  like the dashboard's net worth change (arrow, signed amount, share of today's wealth in
+  parentheses, coloured by sign), and in the class and account breakdowns only the lines the
+  scenario moves take a colour, the others stay in ink. Differences under one cent count as no
+  change. With no recurring investment the savings are 0 and recovery can only come from the
+  return.
 - "Bonds" is not a class of the pyramid: bond funds count as equities there. A per-region or
   bond shock needs the diversification payload and is out of scope of this first version.
 - Monte Carlo and historical backtests are out of scope (issue #875).
@@ -84,5 +87,6 @@ the scenario, the assumptions and today's date:
 
 - `simulation.test.ts`: preset crash by class and account, a custom multi-shock scenario with
   expected figures on synthetic holdings, goal slips, unreachable goals, inputs left unchanged.
-- `SimulationSection.test.tsx`: rendering, preset switch, assumptions shown, error with retry.
+- `SimulationSection.test.tsx`: rendering, preset switch, the coloured change and moved lines,
+  error with retry.
 - `AnalysisPage.test.tsx`: the page opens for a property its mortgage cancels.
