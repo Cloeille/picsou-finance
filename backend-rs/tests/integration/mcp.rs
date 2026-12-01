@@ -1183,6 +1183,198 @@ async fn account_and_transaction_tools_lifecycle_and_member_isolation() {
 }
 
 #[tokio::test]
+async fn upsert_holding_sets_validates_and_keeps_the_average_buy_in() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("buyin-alice", "pass12345678").await;
+    let key = app
+        .create_access_key(uid, &["accounts:read", "accounts:write"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let pea = mcp
+        .call_tool_json(
+            2,
+            "create_manual_account",
+            json!({ "name": "My PEA", "type": "PEA", "currency": "EUR" }),
+        )
+        .await;
+    let pea_id = pea["id"].as_i64().unwrap();
+    let line = |holdings: &Value, ticker: &str| -> Value {
+        holdings
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["ticker"] == ticker)
+            .unwrap_or_else(|| panic!("no {ticker} line in {holdings}"))
+            .clone()
+    };
+    let upsert = |id: i64, args: Value| {
+        let mut args = args;
+        args["accountId"] = json!(pea_id);
+        args["name"] = json!("Amundi MSCI World");
+        mcp.call_tool(id, "upsert_holding", args)
+    };
+
+    // Created with a cost basis: it is stored as given and the cost basis follows it.
+    let (err, text) = upsert(
+        3,
+        json!({ "ticker": "CW8.PA", "quantity": 10, "currentPriceEur": 500, "averageBuyIn": 412.5 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let created = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(created["averageBuyIn"].as_f64(), Some(412.5));
+    assert_eq!(created["costBasisEur"].as_f64(), Some(4125.0));
+
+    // Omitted on update: the stored cost basis is kept.
+    let (err, text) = upsert(
+        4,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let kept = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(kept["averageBuyIn"].as_f64(), Some(412.5));
+    assert_eq!(kept["quantity"].as_f64(), Some(12.0));
+
+    // Given on update: it replaces the stored one.
+    let (err, text) = upsert(
+        5,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520, "averageBuyIn": "430" }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let edited = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(edited["averageBuyIn"].as_f64(), Some(430.0));
+    assert_eq!(edited["costBasisEur"].as_f64(), Some(5160.0));
+
+    // Omitted on create: the line starts at the current price, as before.
+    let (err, text) = upsert(
+        6,
+        json!({ "ticker": "ESE.PA", "quantity": 2, "currentPriceEur": 25 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "ESE.PA")["averageBuyIn"].as_f64(),
+        Some(25.0)
+    );
+
+    // A negative or non-numeric cost basis is rejected and nothing is written.
+    // Out of the NUMERIC(20, 8) column (PostgreSQL would answer with a 500), and blank strings,
+    // which would otherwise read as omitted while quantity and price are written.
+    for (id, bad) in [
+        (7, json!(-1)),
+        (8, json!("abc")),
+        (20, json!(1e12)),
+        (21, json!("1000000000000")),
+        (22, json!("")),
+        (23, json!("  ")),
+    ] {
+        let (err, text) = upsert(
+            id,
+            json!({ "ticker": "CW8.PA", "quantity": 1, "currentPriceEur": 1, "averageBuyIn": bad }),
+        )
+        .await;
+        assert!(err, "averageBuyIn {bad} should be rejected: {text}");
+        assert!(text.contains("averageBuyIn"), "{text}");
+    }
+    let unchanged = mcp
+        .call_tool_json(9, "get_account_holdings", json!({ "accountId": pea_id }))
+        .await;
+    assert_eq!(
+        line(&unchanged, "CW8.PA")["averageBuyIn"].as_f64(),
+        Some(430.0)
+    );
+    assert_eq!(line(&unchanged, "CW8.PA")["quantity"].as_f64(), Some(12.0));
+
+    // A quantity or a price out of the column is rejected the same way.
+    for (id, field) in [(24, "quantity"), (25, "currentPriceEur")] {
+        let mut args = json!({ "ticker": "CW8.PA", "quantity": 1, "currentPriceEur": 1 });
+        args[field] = json!(1e12);
+        let (err, text) = upsert(id, args).await;
+        assert!(err, "{field} 1e12 should be rejected: {text}");
+        assert!(text.contains(field), "{text}");
+    }
+
+    // An explicit null is read as omitted: the stored cost basis is kept.
+    let (err, text) = upsert(
+        26,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520, "averageBuyIn": null }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "CW8.PA")["averageBuyIn"].as_f64(),
+        Some(430.0)
+    );
+
+    // Zero is a valid cost basis (a gifted or free share).
+    let (err, text) = upsert(
+        27,
+        json!({ "ticker": "ESE.PA", "quantity": 2, "currentPriceEur": 25, "averageBuyIn": 0 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "ESE.PA")["averageBuyIn"].as_f64(),
+        Some(0.0)
+    );
+
+    // On a synced line, a new cost basis invalidates the broker's value and P&L like the form
+    // edit does, so the P&L is recomputed from it; a call without one leaves them alone.
+    let synced_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Broker', 'COMPTE_TITRES', 'EUR', 1000, false, '#111111') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, name, quantity, average_buy_in, \
+         current_price, provider_value_eur, provider_pnl_eur) \
+         VALUES ($1, 'AIR.PA', 'Airbus', 5, 100, 200, 1000, 500)",
+    )
+    .bind(synced_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let provider_columns = || async {
+        picsou::db::query_as::<(Option<rust_decimal::Decimal>, Option<rust_decimal::Decimal>)>(
+            "SELECT provider_value_eur, provider_pnl_eur FROM account_holding WHERE account_id = $1",
+        )
+        .bind(synced_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+    };
+    let synced_args = |buy_in: Option<i64>| {
+        let mut args = json!({
+            "accountId": synced_id,
+            "ticker": "AIR.PA",
+            "name": "Airbus",
+            "quantity": 5,
+            "currentPriceEur": 200
+        });
+        if let Some(b) = buy_in {
+            args["averageBuyIn"] = json!(b);
+        }
+        args
+    };
+    mcp.call_tool_ok(10, "upsert_holding", synced_args(None))
+        .await;
+    let (value, pnl) = provider_columns().await;
+    assert!(value.is_some() && pnl.is_some());
+    mcp.call_tool_ok(11, "upsert_holding", synced_args(Some(150)))
+        .await;
+    assert_eq!(provider_columns().await, (None, None));
+}
+
+#[tokio::test]
 async fn goal_and_insight_tools_lifecycle() {
     let app = TestApp::builder()
         .with_admin()

@@ -237,6 +237,19 @@ async fn list(
     Ok(axum::Json(lines))
 }
 
+/// A member's edit of a line invalidates the broker's value and P&L as a pair, except where the
+/// provider's value is the line's only valuation (CORUM Life, an insurer contract, or a
+/// never-market-priced account): the P&L is then recomputed from the edited cost basis.
+pub(crate) fn invalidate_provider_valuation(account: &Account, draft: &mut HoldingDraft) {
+    if !account.is_synced_corum_life()
+        && !providers::is_insurer_contract(account)
+        && !providers::is_never_market_priced(account)
+    {
+        draft.provider_value_eur = None;
+    }
+    draft.provider_pnl_eur = None;
+}
+
 fn holding_not_found() -> AppError {
     AppError::NotFound("Holding not found".to_owned())
 }
@@ -261,16 +274,7 @@ async fn update(
     if let Some(buy_in) = request.average_buy_in {
         draft.average_buy_in = Some(buy_in);
     }
-    // An edit invalidates the broker's value and P&L as a pair, except where the provider's
-    // value is the line's only valuation (CORUM Life, an insurer contract, or a
-    // never-market-priced account).
-    if !account.is_synced_corum_life()
-        && !providers::is_insurer_contract(&account)
-        && !providers::is_never_market_priced(&account)
-    {
-        draft.provider_value_eur = None;
-    }
-    draft.provider_pnl_eur = None;
+    invalidate_provider_valuation(&account, &mut draft);
     let mut saved = holdings::update(&mut tx, holding.id, &draft, state.clock.now()).await?;
     tx.commit().await?;
     fix_holding(&mut saved);

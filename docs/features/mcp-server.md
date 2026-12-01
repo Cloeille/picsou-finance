@@ -173,6 +173,18 @@ by `delete_account`.
 | `goals:write` | `create_goal`, `update_goal`, `delete_goal`, `set_goal_month_contribution` |
 | `sync:trigger` | `trigger_full_sync`, `trigger_bank_sync`, `trigger_broker_sync`, `trigger_crypto_exchange_sync`, `trigger_crypto_wallet_sync` |
 
+`upsert_holding` creates or updates one line of an account by ticker. Its optional
+`averageBuyIn` is the per-unit cost basis in EUR that the P&L is computed from, the value the
+holdings form sends to `PUT /api/accounts/{id}/holdings/{ticker}`. Omitted, an existing line keeps
+its stored cost basis and a new line starts at `currentPriceEur`. A negative value, or one whose
+product with the quantity is out of bounds, is rejected before anything is written. When it is
+given on an existing line, the broker's value and P&L are invalidated as the form edit does
+(`invalidate_provider_valuation`), so the P&L is recomputed from the new cost basis.
+An explicit `null` or a missing key keeps the stored cost basis, so the tool cannot clear it, as
+the form cannot. A blank string, or a quantity, price or cost basis of 10^12 or more (the
+`NUMERIC(20, 8)` columns), is rejected before anything is written. On an account a connector
+syncs, the next sync rewrites its lines, cost basis included.
+
 `set_scpi_position` is to a SCPI account what `upsert_holding` is to a brokerage account: it
 records the share count and the prices of the one fund the account holds. It calls
 `ScpiPositionService.save`, the method behind `PUT /api/accounts/{id}/scpi`, so the balance
