@@ -210,6 +210,21 @@ describe('ManageTab AI categorization', () => {
     expect(screen.getByRole('button', { name: 'budget.categorize.aiSettings' })).toBeInTheDocument()
   })
 
+  // The behaviour menu sat in an inset grey panel, offset from the rest of the card, with the
+  // threshold squeezed beside it.
+  it('stacks the confidence threshold under the behaviour menu, with no inset panel', () => {
+    useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
+    state.settings = { ...settings(true), aiMode: 'AUTO_HIGH_CONFIDENCE' }
+    render(<MemoryRouter><ManageTab /></MemoryRouter>)
+
+    const mode = screen.getByLabelText('budget.settings.aiModeLabel')
+    const threshold = screen.getByLabelText('budget.settings.aiThresholdLabel')
+    const group = mode.parentElement!.parentElement!
+    expect(group).toContainElement(threshold)
+    expect(group.className).not.toMatch(/\bbg-|\bp-\d|grid-cols/)
+    expect(mode.compareDocumentPosition(threshold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('points an admin at the AI configuration when no provider is set', () => {
     useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
     state.settings = settings(false)
