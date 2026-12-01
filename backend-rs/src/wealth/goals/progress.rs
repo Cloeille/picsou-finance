@@ -186,6 +186,7 @@ async fn is_on_track(
     }
     let overrides = repo::month_amounts(&mut *conn, MonthTable::Override, goal.id).await?;
     let manuals = repo::month_amounts(&mut *conn, MonthTable::Manual, goal.id).await?;
+    let actuals = MonthActuals::load(&mut *conn, ctx, goal).await?;
     let mut objective = Decimal::ZERO;
     let mut effective = Decimal::ZERO;
     let mut any = false;
@@ -193,7 +194,7 @@ async fn is_on_track(
         let ym = cursor.to_string();
         let actual = match manuals.get(&ym) {
             Some(manual) => Some(*manual),
-            None => actual_for_month(&mut *conn, ctx, goal, cursor).await?,
+            None => actuals.of(cursor),
         };
         if let Some(actual) = actual {
             objective += overrides.get(&ym).copied().unwrap_or(monthly_needed);
@@ -214,30 +215,85 @@ pub async fn actual_for_month(
     goal: &Goal,
     ym: YearMonth,
 ) -> sqlx::Result<Option<Decimal>> {
-    if ym > ctx.current_month() {
-        return Ok(None);
-    }
-    let previous_end = ym.plus_months(-1).at_end_of_month();
-    let this_end = ym.at_end_of_month();
-    let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
-    let mut total = Decimal::ZERO;
-    let mut any = false;
-    for account in &goal.accounts {
-        let previous =
-            snapshots::find_latest_on_or_before(&mut *conn, account.id, previous_end, None).await?;
-        let current =
-            snapshots::find_latest_on_or_before(&mut *conn, account.id, this_end, None).await?;
-        if let (Some(previous), Some(current)) = (previous, current) {
-            let mut delta = current.balance - previous.balance;
-            if account.account_type == AccountType::Loan {
-                delta = -delta;
+    Ok(MonthActuals::load(conn, ctx, goal).await?.of(ym))
+}
+
+/// [`actual_for_month`] for any month of one goal, from the shares and the balance history
+/// read once: a goal's calendar or on-track check spans every month since its creation.
+pub struct MonthActuals<'g> {
+    goal: &'g Goal,
+    current: YearMonth,
+    shares: HashMap<i64, Decimal>,
+    /// Each account's snapshot balances, oldest first, up to the end of the current month.
+    balances: HashMap<i64, Vec<(NaiveDate, Decimal)>>,
+}
+
+impl<'g> MonthActuals<'g> {
+    pub async fn load(
+        conn: &mut DbHandle<'_>,
+        ctx: &Ctx<'_>,
+        goal: &'g Goal,
+    ) -> sqlx::Result<Self> {
+        let current = ctx.current_month();
+        let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
+        let ids: Vec<i64> = goal.accounts.iter().map(|a| a.id).collect();
+        let mut balances: HashMap<i64, Vec<(NaiveDate, Decimal)>> = HashMap::new();
+        if !ids.is_empty() {
+            let rows: Vec<(i64, NaiveDate, Decimal)> = crate::db::query_as(
+                "SELECT account_id, date, balance FROM balance_snapshot \
+                 WHERE account_id = ANY($1) AND date <= $2 ORDER BY account_id, date",
+            )
+            .bind(&ids)
+            .bind(current.at_end_of_month())
+            .fetch_all(&mut *conn)
+            .await?;
+            for (account_id, date, balance) in rows {
+                balances
+                    .entry(account_id)
+                    .or_default()
+                    .push((date, balance));
             }
-            let share = shares.get(&account.id).copied().unwrap_or_default();
-            total += access::weigh(delta, share);
-            any = true;
         }
+        Ok(Self {
+            goal,
+            current,
+            shares,
+            balances,
+        })
     }
-    Ok(any.then(|| set_scale(total, 2, HALF_UP)))
+
+    /// The balance of the latest snapshot dated on or before `date`, as
+    /// `snapshots::find_latest_on_or_before` reads it (one row per account and day).
+    fn on_or_before(&self, account_id: i64, date: NaiveDate) -> Option<Decimal> {
+        let rows = self.balances.get(&account_id)?;
+        let end = rows.partition_point(|(d, _)| *d <= date);
+        end.checked_sub(1).map(|i| rows[i].1)
+    }
+
+    pub fn of(&self, ym: YearMonth) -> Option<Decimal> {
+        if ym > self.current {
+            return None;
+        }
+        let previous_end = ym.plus_months(-1).at_end_of_month();
+        let this_end = ym.at_end_of_month();
+        let mut total = Decimal::ZERO;
+        let mut any = false;
+        for account in &self.goal.accounts {
+            if let (Some(previous), Some(current)) = (
+                self.on_or_before(account.id, previous_end),
+                self.on_or_before(account.id, this_end),
+            ) {
+                let mut delta = current - previous;
+                if account.account_type == AccountType::Loan {
+                    delta = -delta;
+                }
+                let share = self.shares.get(&account.id).copied().unwrap_or_default();
+                total += access::weigh(delta, share);
+                any = true;
+            }
+        }
+        any.then(|| set_scale(total, 2, HALF_UP))
+    }
 }
 
 async fn allocation_responses(
