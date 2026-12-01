@@ -748,6 +748,7 @@ enum	account_type	CEL
 enum	account_type	CHECKING
 enum	account_type	COMPTE_TITRES
 enum	account_type	CREDIT_CARD
+enum	account_type	CROWDFUNDING
 enum	account_type	CRYPTO
 enum	account_type	EMPLOYEE_SAVINGS
 enum	account_type	LDDS

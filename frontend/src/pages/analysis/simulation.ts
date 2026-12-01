@@ -98,7 +98,7 @@ export function classOfAccountType(type: AccountType): ShockClass | null {
       return 'EQUITY'
     case 'CRYPTO':
       return 'CRYPTO'
-    case 'PRECIOUS_METALS': case 'OTHER':
+    case 'PRECIOUS_METALS': case 'CROWDFUNDING': case 'OTHER':
       return 'ALTERNATIVE'
     default:
       return null
