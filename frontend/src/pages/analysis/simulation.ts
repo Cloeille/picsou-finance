@@ -58,6 +58,9 @@ export interface SimulationResult {
 
 export const MAX_MONTHS = 600
 
+/** Half a cent: a sum of monthly additions can land a hair under its target in floating point. */
+const REACHED_TOLERANCE_EUR = 0.005
+
 export interface Preset {
   id: string
   scenario: Scenario
@@ -123,7 +126,7 @@ export function monthsToReach(
   let value = start
   for (let month = 1; month <= MAX_MONTHS; month++) {
     value = value * (1 + rate) + (month <= pausedMonths ? 0 : monthly)
-    if (value >= target) return month
+    if (value >= target - REACHED_TOLERANCE_EUR) return month
   }
   return null
 }

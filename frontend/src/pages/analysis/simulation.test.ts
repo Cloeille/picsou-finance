@@ -146,6 +146,10 @@ describe('helpers', () => {
     expect(monthsToReach(100, 100, 0, 5)).toBe(0)
     expect(monthsToReach(1000, 1100, 0, 12)).toBe(11)
     expect(monthsToReach(0, 1, 0, 0)).toBeNull()
+    // Ten additions of 0.1 sum to 0.9999999999999999: the target is reached, not a month later.
+    expect(monthsToReach(0, 1, 0.1, 0)).toBe(10)
+    // A real one-cent shortfall still counts as not reached.
+    expect(monthsToReach(0, 1, 0.099, 0)).toBe(11)
   })
 
   it('counts calendar months from today', () => {
