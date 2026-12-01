@@ -339,6 +339,12 @@ pub async fn authorize(
             requested_scopes.push(scope.to_owned());
         }
     }
+    // RFC 6749 §3.3: a request without `scope` gets a pre-defined default. claude.ai sends none,
+    // so a client that asks for consent is offered its registered scopes and the member narrows
+    // them on the consent page. A first-party client without consent keeps the scope-less grant.
+    if requested_scopes.is_empty() && client.require_consent {
+        requested_scopes.clone_from(&client.scopes);
+    }
     if requested_scopes.iter().any(|s| !client.scopes.contains(s)) {
         return Ok(error_redirect(
             &redirect_uri,

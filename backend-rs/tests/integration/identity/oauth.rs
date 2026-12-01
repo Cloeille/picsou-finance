@@ -394,6 +394,50 @@ async fn an_mcp_client_registers_gets_consent_and_calls_mcp() {
     assert_eq!(remaining, 0);
 }
 
+/// claude.ai sends no `scope` (#980): the consent page must offer the registered scopes, or the
+/// member has nothing to approve and the client gets access_denied.
+#[tokio::test]
+async fn an_authorize_request_without_scope_offers_the_registered_scopes() {
+    let app = TestApp::with_admin().await;
+    let client_id = register(&app, "accounts:read transactions:read").await;
+    let admin = app.login_admin().await;
+    let q = form(&[
+        ("response_type", "code"),
+        ("client_id", &client_id),
+        ("redirect_uri", MCP_REDIRECT),
+        ("state", "xyz"),
+        ("code_challenge", &challenge()),
+        ("code_challenge_method", "S256"),
+    ]);
+    let parked = admin.get(&format!("/oauth2/authorize?{q}")).send().await;
+    let consent = location(&parked);
+    assert!(
+        consent.starts_with(&format!("{}/consent?", app.base_url)),
+        "{consent}"
+    );
+    let offered = query(&consent);
+    assert_eq!(offered["scope"], "accounts:read transactions:read");
+
+    // The member keeps one of them: the code carries only that one.
+    let approved = admin
+        .post("/oauth2/authorize")
+        .body(
+            "application/x-www-form-urlencoded",
+            form(&[
+                ("client_id", &client_id),
+                ("state", &offered["state"]),
+                ("scope", "accounts:read"),
+            ]),
+        )
+        .send()
+        .await;
+    let back = location(&approved);
+    assert!(back.starts_with(&format!("{MCP_REDIRECT}?code=")), "{back}");
+    let issued = exchange(&app, &query(&back)["code"], &client_id, MCP_REDIRECT).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.text());
+    assert_eq!(issued.json()["scope"], "accounts:read");
+}
+
 #[tokio::test]
 async fn denying_consent_returns_access_denied_to_the_client() {
     let app = TestApp::with_admin().await;

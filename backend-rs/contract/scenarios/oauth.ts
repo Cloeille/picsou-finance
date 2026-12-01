@@ -103,4 +103,26 @@ const mcpClient: Scenario = {
   ],
 };
 
-export const scenarios: Scenario[] = [discovery, iosApp, mcpClient];
+const mcpNoScope: Scenario = {
+  name: "oauth.mcp-no-scope",
+  description: "claude.ai's flow: an authorize request without scope offers the registered scopes on the consent page (#980)",
+  steps: [
+    ...bootstrap(),
+    post("/oauth2/register", { client_name: "Claude", redirect_uris: [MCP_REDIRECT], scope: "accounts:read transactions:read" }, {
+      as: "anon",
+      expect: 201,
+      keep: withoutIssuedAt,
+      capture: { client: (r) => r.json.client_id },
+    }),
+    get(`/oauth2/authorize?response_type=code&client_id={client}&redirect_uri=${encodeURIComponent(MCP_REDIRECT)}&state=n1&code_challenge=${CHALLENGE}&code_challenge_method=S256`, {
+      headers: HOST,
+      expect: 302,
+      capture: { consent: fromLocation("state") },
+    }),
+    get("/api/oauth2/consent-info?client_id={client}&scope=accounts%3Aread%20transactions%3Aread&state={consent}", { expect: 200 }),
+    post("/oauth2/authorize", undefined, { raw: form((v) => ({ client_id: v.str("client"), state: v.str("consent"), scope: "accounts:read" })), expect: 302, capture: { code: fromLocation("code") } }),
+    post("/oauth2/token", undefined, { as: "anon", raw: exchange("code", (v) => v.str("client"), MCP_REDIRECT), expect: 200 }),
+  ],
+};
+
+export const scenarios: Scenario[] = [discovery, iosApp, mcpClient, mcpNoScope];
