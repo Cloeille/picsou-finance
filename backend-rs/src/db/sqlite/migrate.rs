@@ -32,6 +32,9 @@ const V8_REVOLUT_SESSION_MEMBER_CASCADE: &str =
 
 const V9_SCHEMA_INDEX_CLEANUP: &str = include_str!("migrations/V9__schema_index_cleanup.sql");
 
+const V10_ACCOUNT_TYPE_CROWDFUNDING: &str =
+    include_str!("migrations/V10__account_type_crowdfunding.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -159,6 +162,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V9_SCHEMA_INDEX_CLEANUP,
             checksum: sha256_checksum(V9_SCHEMA_INDEX_CLEANUP),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "10",
+            description: "account type crowdfunding",
+            sql: V10_ACCOUNT_TYPE_CROWDFUNDING,
+            checksum: sha256_checksum(V10_ACCOUNT_TYPE_CROWDFUNDING),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
@@ -945,5 +955,78 @@ mod tests {
         })
         .expect("v9");
         db.verify_schema().expect("schema parity after V9");
+    }
+
+    #[test]
+    fn v10_accepts_crowdfunding_and_keeps_the_accounts_their_children_and_indexes() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let before_v10: Vec<SqliteMigration> =
+            all.iter().filter(|m| m.version != "10").cloned().collect();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &before_v10)?, all.len() - 1);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO account (id, member_id, name, type, current_balance) VALUES (1, 1, 'Main', 'CHECKING', '12.34');
+                 INSERT INTO account (id, member_id, name, type, parent_account_id, tracked_isin) VALUES (2, 1, 'Pocket', 'SAVINGS', 1, 'FR0000120271');
+                 INSERT INTO \"transaction\" (account_id, date, amount, external_id) VALUES (1, '2026-01-02', '-1', 'ext-1');",
+            )?;
+            let refused = conn.execute(
+                "INSERT INTO account (member_id, name, type) VALUES (1, 'Bricks', 'CROWDFUNDING')",
+                [],
+            );
+            assert!(refused.is_err(), "the old CHECK refuses the new type");
+
+            assert_eq!(migrate_with(conn, &all)?, 1);
+
+            let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
+            assert_eq!(fk_on, 1);
+            let kept: (String, Option<i64>, Option<String>) = conn.query_row(
+                "SELECT (SELECT current_balance FROM account WHERE id = 1), parent_account_id, tracked_isin \
+                 FROM account WHERE id = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!(
+                kept,
+                ("12.34".to_owned(), Some(1), Some("FR0000120271".to_owned()))
+            );
+            let children: i64 = conn.query_row(
+                "SELECT count(*) FROM \"transaction\" WHERE account_id = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(children, 1);
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+
+            conn.execute(
+                "INSERT INTO account (member_id, name, type) VALUES (1, 'Bricks', 'CROWDFUNDING')",
+                [],
+            )?;
+            let bogus = conn.execute(
+                "INSERT INTO account (member_id, name, type) VALUES (1, 'X', 'BOGUS')",
+                [],
+            );
+            assert!(bogus.is_err(), "unknown types are still refused");
+
+            let indexes: Vec<String> = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'account' AND name NOT LIKE 'sqlite_%'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            for index in [
+                "account_external_unique_active",
+                "idx_account_deleted_at",
+                "idx_account_external_id",
+                "idx_account_iban_member",
+                "idx_account_member",
+                "idx_account_parent_account_id",
+                "idx_account_requisition",
+            ] {
+                assert!(indexes.iter().any(|i| i == index), "{index} is missing");
+            }
+            Ok(())
+        })
+        .expect("v10");
+        db.verify_schema().expect("schema parity after V10");
     }
 }

@@ -287,6 +287,7 @@ async fn add_transaction_valued_account_keeps_its_value_and_snapshots() {
         AccountType::Scpi,
         AccountType::RealEstate,
         AccountType::EmployeeSavings,
+        AccountType::Crowdfunding,
     ] {
         let account = f.account(account_type, "1000", true).await;
         let req = request(
@@ -315,6 +316,7 @@ async fn update_transaction_valued_account_keeps_its_value() {
         AccountType::Scpi,
         AccountType::RealEstate,
         AccountType::EmployeeSavings,
+        AccountType::Crowdfunding,
     ] {
         let account = f.account(account_type, "1000", true).await;
         let tx = f.booked(account.id, "6.67", true).await;
@@ -341,6 +343,7 @@ async fn delete_transaction_valued_account_keeps_its_value() {
         AccountType::Scpi,
         AccountType::RealEstate,
         AccountType::EmployeeSavings,
+        AccountType::Crowdfunding,
     ] {
         let account = f.account(account_type, "1000", true).await;
         let tx = f.booked(account.id, "6.67", true).await;

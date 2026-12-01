@@ -168,6 +168,19 @@ async fn accounts_land_in_their_tiers_and_cash_sits_outside_the_allocation() {
 }
 
 #[tokio::test]
+async fn a_crowdfunding_contract_counts_as_an_alternative_asset_not_real_estate() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    simple(&app, alice, "PEA", "6000").await;
+    simple(&app, alice, "CROWDFUNDING", "4000").await;
+
+    let pyramid = get_json(&client, "/api/analysis/pyramid").await;
+    assert_eq!(num(&pyramid["allocatableEur"]), "10000.00");
+    assert_eq!(dec(&tier(&pyramid, "ALTERNATIVE")["valueEur"]), d("4000"));
+    assert_eq!(dec(&tier(&pyramid, "REAL_ESTATE")["valueEur"]), d("0"));
+}
+
+#[tokio::test]
 async fn property_enters_net_of_its_mortgage_and_reports_the_loan_to_value() {
     let app = TestApp::with_admin().await;
     let (alice, client) = signed_in(&app, "alice").await;

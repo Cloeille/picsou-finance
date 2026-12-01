@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Account, GoalProgress, WealthPyramid } from '@/types/api'
-import { PRESETS, addMonths, inflationErosion, monthsToReach, simulate, type Assumptions } from './simulation'
+import { PRESETS, addMonths, classOfAccountType, inflationErosion, monthsToReach, simulate, type Assumptions } from './simulation'
 
 const TODAY = '2026-12-01'
 
@@ -142,6 +142,10 @@ describe('simulate', () => {
 })
 
 describe('helpers', () => {
+  it('shocks a crowdfunding contract as an alternative asset, not as real estate', () => {
+    expect(classOfAccountType('CROWDFUNDING')).toBe('ALTERNATIVE')
+  })
+
   it('compounds the assumed return monthly', () => {
     expect(monthsToReach(100, 100, 0, 5)).toBe(0)
     expect(monthsToReach(1000, 1100, 0, 12)).toBe(11)

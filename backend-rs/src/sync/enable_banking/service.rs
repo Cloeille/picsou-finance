@@ -52,14 +52,24 @@ pub async fn initiate_connection(
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".to_owned()))?;
     let nonce = new_state();
-    let result = connector::initiate(state, institution_id, &nonce).await?;
-    let logo_url = logo_url_or_null(
+    // The catalog entry gives the logo and how long a consent this bank grants.
+    let entry = catalog_entry_or_null(
         state,
         connector::country_of(institution_id).as_deref(),
         Some(institution_id),
         Some(institution_name),
     )
     .await;
+    let result = connector::initiate(
+        state,
+        institution_id,
+        &nonce,
+        entry
+            .as_ref()
+            .and_then(|e| exact_max_consent(e, institution_id)),
+    )
+    .await?;
+    let logo_url = entry.and_then(|e| e.logo_url);
     let requisition_id = result.requisition_id.clone().ok_or_else(|| {
         EbError::Other(AppError::internal(
             "Enable Banking /auth returned no authorization id",
@@ -300,7 +310,16 @@ pub async fn reconnect(
         ));
     }
     let nonce = new_state();
-    let result = connector::initiate(state, &req.institution_id, &nonce).await?;
+    let max_consent_seconds = catalog_entry_or_null(
+        state,
+        connector::country_of(&req.institution_id).as_deref(),
+        Some(&req.institution_id),
+        req.institution_name.as_deref(),
+    )
+    .await
+    .and_then(|e| exact_max_consent(&e, &req.institution_id));
+    let result =
+        connector::initiate(state, &req.institution_id, &nonce, max_consent_seconds).await?;
     req.requisition_id = result.requisition_id.clone().ok_or_else(|| {
         EbError::Other(AppError::internal(
             "Enable Banking /auth returned no authorization id",
@@ -603,6 +622,37 @@ pub async fn logo_url(
     let matches = connector::search_institutions(state, institution_name, country).await?;
     Ok(find_institution(&matches, institution_id, institution_name)
         .and_then(|i| i.logo_url.clone()))
+}
+
+/// The consent length of the entry only when it is this exact institution (name, country and PSU
+/// type): a looser match (same name, other PSU type) may grant longer than this one, and a bank
+/// that refuses the length refuses the connection. Anything else asks the default length.
+fn exact_max_consent(entry: &InstitutionData, institution_id: &str) -> Option<i64> {
+    (entry.id == institution_id)
+        .then_some(entry.max_consent_seconds)
+        .flatten()
+}
+
+/// The institution's catalog entry, matched as `logo_url` does; a catalog outage or an
+/// unconfigured install only means no entry (no logo, the default consent length).
+async fn catalog_entry_or_null(
+    state: &AppState,
+    country: Option<&str>,
+    institution_id: Option<&str>,
+    institution_name: Option<&str>,
+) -> Option<InstitutionData> {
+    match connector::search_institutions(state, institution_name, country).await {
+        Ok(matches) => find_institution(&matches, institution_id, institution_name).cloned(),
+        Err(e) => {
+            tracing::warn!(
+                "Could not read the catalog entry of institution {} ({}): {}",
+                institution_id.unwrap_or("null"),
+                institution_name.unwrap_or("null"),
+                e.message()
+            );
+            None
+        }
+    }
 }
 
 /// BankLogoResolver.logoUrlOrNull: a catalog outage or an unconfigured install only means no logo.
