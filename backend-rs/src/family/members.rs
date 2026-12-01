@@ -251,10 +251,14 @@ async fn delete(
                 ));
             }
         }
-        db::query("DELETE FROM app_user WHERE id = $1")
-            .bind(user.id)
-            .execute(&mut tx)
-            .await?;
+        let deleted_username: Option<String> =
+            db::query_scalar("DELETE FROM app_user WHERE id = $1 RETURNING username")
+                .bind(user.id)
+                .fetch_optional(&mut tx)
+                .await?;
+        if let Some(username) = deleted_username {
+            crate::identity::oauth::apps::forget_principal(&mut tx.as_handle(), &username).await?;
+        }
     }
     db::query("DELETE FROM family_member WHERE id = $1")
         .bind(id)
@@ -309,12 +313,13 @@ async fn activate(
                  activation_token, activation_token_expires, acknowledged_warning) \
                  VALUES ($1, '', $2, 'MEMBER', false, $3, $4, false)",
             )
-            .bind(username)
+            .bind(&username)
             .bind(id)
             .bind(&token)
             .bind(expires)
             .execute(&mut tx)
             .await?;
+            crate::identity::oauth::apps::forget_principal(&mut tx.as_handle(), &username).await?;
         }
     }
     tx.commit().await?;

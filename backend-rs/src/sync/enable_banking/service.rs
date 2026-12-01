@@ -23,6 +23,9 @@ use rust_decimal::Decimal;
 
 pub const SOURCE: &str = "enable-banking";
 pub const RETRY_SOURCE: &str = "enable-banking-retry";
+
+/// How long a FAILED requisition rests before the automatic retry calls the bank again.
+pub const RETRY_COOLDOWN: chrono::TimeDelta = chrono::TimeDelta::minutes(30);
 const ACCOUNT_COLOR: &str = "#6366f1";
 
 /// SyncService.InitiateResponse.
@@ -329,10 +332,14 @@ pub async fn delete_requisition(state: &AppState, id: i64, member_id: i64) -> Ap
 
 /// SyncService.retryFailedReporting: retries every retryable FAILED requisition of the member.
 pub async fn retry_failed_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    let failed = match requisitions::find_retryable_failed_by_member(&state.db, member_id).await {
-        Ok(failed) => failed,
-        Err(e) => return unexpected(RETRY_SOURCE, member_id, &e),
-    };
+    let failed_before = state.clock.now() - RETRY_COOLDOWN;
+    let failed =
+        match requisitions::find_retryable_failed_by_member(&state.db, member_id, failed_before)
+            .await
+        {
+            Ok(failed) => failed,
+            Err(e) => return unexpected(RETRY_SOURCE, member_id, &e),
+        };
     if failed.is_empty() {
         return result(
             RETRY_SOURCE,

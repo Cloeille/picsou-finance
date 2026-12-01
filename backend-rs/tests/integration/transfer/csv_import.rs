@@ -731,3 +731,46 @@ fn csv_parser_never_panics_on_a_mangled_file() {
         }
     });
 }
+
+#[tokio::test]
+async fn the_database_stays_writable_while_a_statement_import_converts_its_currency() {
+    use crate::writer_free::{Slow, stays_writable_while};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let yahoo = MockServer::start().await;
+    let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+        "chart": {"result": [{
+            "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
+            "timestamp": [1768471200],
+            "indicators": {"quote": [{"close": [0.9]}]}
+        }], "error": null}
+    })));
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(slow)
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let client = app.login_admin().await;
+    let checking = account(&app, admin_member(&app).await, AccountType::Checking, true).await;
+    picsou::db::query("UPDATE account SET currency = 'USD' WHERE id = $1")
+        .bind(checking.id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let r = stays_writable_while(
+        &app.state.db,
+        &asked,
+        statement_import(&client, checking.id, STATEMENT, false),
+    )
+    .await;
+
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(lines(&app, checking.id).await.len(), 3);
+}
