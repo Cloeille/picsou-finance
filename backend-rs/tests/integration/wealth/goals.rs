@@ -257,3 +257,62 @@ async fn a_co_owned_account_counts_only_the_member_share_of_its_monthly_progress
     // The account gained 2000 in January; the member owns half of it.
     assert_eq!(d(&january["effective"].to_string()), d("1000"));
 }
+
+#[tokio::test]
+async fn monthly_progress_reads_the_last_snapshot_of_each_month_and_counts_a_loan_paid_down() {
+    let f = Fixture::new().await;
+    let livret = f.account(f.member, AccountType::Savings, "0").await;
+    let loan = f.account(f.member, AccountType::Loan, "0").await;
+    // Several snapshots in a month: the last one on or before the month's end counts. A month
+    // without a snapshot carries the previous balance. The loan going down is progress.
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
+             ({livret}, '2025-09-30', 1000, 1000, now(), 'DERIVED'), \
+             ({livret}, '2025-10-05', 1100, 1000, now(), 'DERIVED'), \
+             ({livret}, '2025-10-31', 1300, 1000, now(), 'DERIVED'), \
+             ({livret}, '2025-12-15', 1500, 1000, now(), 'DERIVED'), \
+             ({loan}, '2025-09-30', 9000, 9000, now(), 'DERIVED'), \
+             ({loan}, '2025-10-31', 8800, 8800, now(), 'DERIVED'), \
+             ({loan}, '2025-11-30', 8600, 8600, now(), 'DERIVED')"
+        ))
+        .await
+        .unwrap();
+    let id = f
+        .goal(target(&[livret, loan], 20000, "2027-01-31"))
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    f.admin
+        .post(&format!("/api/goals/{id}/history/extend"))
+        .send()
+        .await;
+    let months = f
+        .admin
+        .get(&format!("/api/goals/{id}/months"))
+        .send()
+        .await
+        .json();
+    let actual = |ym: &str| {
+        months
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["yearMonth"] == ym)
+            .map(|m| m["actual"].clone())
+            .unwrap()
+    };
+    // October: livret 1000 -> 1300, loan 9000 -> 8800 (+200).
+    assert_eq!(d(&actual("2025-10").to_string()), d("500"));
+    // November: livret unchanged (1300 -> 1300), loan 8800 -> 8600.
+    assert_eq!(d(&actual("2025-11").to_string()), d("200"));
+    // December: livret 1300 -> 1500, loan unchanged.
+    assert_eq!(d(&actual("2025-12").to_string()), d("200"));
+    // September: no snapshot before it, so no month delta.
+    assert_eq!(actual("2025-09"), Value::Null);
+    // A month after the current one has no actual yet.
+    assert_eq!(actual("2026-02"), Value::Null);
+}
