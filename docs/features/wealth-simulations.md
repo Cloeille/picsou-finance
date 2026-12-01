@@ -49,10 +49,18 @@ the scenario, the assumptions and today's date:
 | Crypto crash | crypto −75 % |
 | Loss of income | 6 months without income |
 
+### Custom scenario
+
+The Custom button opens a form: one shock per class (−100 % to +200 %), months without income
+(0 to 120), and the monthly savings and expenses, empty by default so the detected figures apply.
+`parseDraft()` turns the typed text into a scenario; while any field is invalid the form says so
+and no result is shown, rather than a figure computed from half the input.
+
 ### Key files
 
 - `frontend/src/pages/analysis/simulation.ts`: the engine and the presets
 - `frontend/src/pages/analysis/SimulationSection.tsx`: the tab
+- `frontend/src/pages/analysis/CustomScenarioForm.tsx`: the custom scenario form
 - `frontend/src/pages/analysis/AnalysisPage.tsx`: tab registration
 
 ## Technical choices
@@ -79,4 +87,6 @@ the scenario, the assumptions and today's date:
 
 - `simulation.test.ts`: preset crash by class and account, a custom multi-shock scenario with
   expected figures on synthetic holdings, goal slips, unreachable goals, inputs left unchanged.
-- `SimulationSection.test.tsx`: rendering, preset switch, assumptions shown.
+- `CustomScenarioForm.test.ts`: field parsing, fallbacks, invalid input.
+- `SimulationSection.test.tsx`: rendering, preset switch, assumptions shown, custom scenario and
+  its invalid state.

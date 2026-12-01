@@ -526,7 +526,8 @@
         "risingRates": "Subida de tipos",
         "inflation": "Inflación alta (6 %/año, 3 años)",
         "cryptoCrash": "Caída cripto",
-        "incomeLoss": "Pérdida de ingresos (6 meses)"
+        "incomeLoss": "Pérdida de ingresos (6 meses)",
+        "custom": "Personalizado"
       },
       "before": "Patrimonio hoy",
       "after": "Tras el choque",
@@ -556,7 +557,15 @@
         "incomeLoss": "Gastos sin ingresos"
       },
       "expensesMissing": "Indique sus gastos mensuales esenciales para simular una pérdida de ingresos.",
-      "configureExpenses": "Indicar mis gastos"
+      "configureExpenses": "Indicar mis gastos",
+      "custom": {
+        "shock": "{{label}} (%)",
+        "incomeLossMonths": "Meses sin ingresos",
+        "monthlySavings": "Ahorro mensual (€)",
+        "monthlyExpenses": "Gastos mensuales (€)",
+        "hint": "Un campo vacío no cambia nada. Un choque va de −100 % a +200 %.",
+        "invalid": "Corrija los campos señalados para ver el resultado."
+      }
     }
   },
   "accountTypes": {

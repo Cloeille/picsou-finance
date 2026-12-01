@@ -82,4 +82,18 @@ describe('SimulationSection', () => {
     expect(screen.getByText('analysis.simulation.rows.incomeLoss')).toBeInTheDocument()
     expect(screen.getByTestId('simulation-assumptions')).toHaveTextContent('analysis.simulation.assumedExpenses')
   })
+
+  it('runs a custom scenario and hides the result while a field is invalid', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    const equity = screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY')
+
+    fireEvent.change(equity, { target: { value: '-50' } })
+    const pea = screen.getAllByText('PEA')[0].closest('div')!
+    expect(within(pea).getByText(/50,000/)).toBeInTheDocument()
+
+    fireEvent.change(equity, { target: { value: '-150' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('analysis.simulation.custom.invalid')
+    expect(screen.queryByText('PEA')).not.toBeInTheDocument()
+  })
 })
