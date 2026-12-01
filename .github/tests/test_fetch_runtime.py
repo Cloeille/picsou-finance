@@ -1,11 +1,14 @@
 """The desktop runtime downloads retry a transient failure and stop on a missing file."""
 
+import hashlib
 import importlib.util
 import io
 from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 import urllib.error
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("fetch_runtime", ROOT / "desktop/scripts/fetch_runtime.py")
@@ -50,6 +53,60 @@ class DownloadRetryTest(unittest.TestCase):
         result, calls, slept = self.run_read([_http_error(404)])
         self.assertIsInstance(result, urllib.error.HTTPError)
         self.assertEqual((calls, slept), (1, []))
+
+
+class ChecksumRetryTest(unittest.TestCase):
+    GOOD = hashlib.sha256(b"body").hexdigest()
+
+    def run_download(self, bodies):
+        slept = []
+        with mock.patch.object(fetch_runtime, "_read", side_effect=bodies) as read, \
+                mock.patch("sys.stderr", io.StringIO()):
+            try:
+                result = fetch_runtime.download("https://example.invalid/a", self.GOOD, sleep=slept.append)
+            except SystemExit as error:
+                result = error
+        return result, read.call_count, slept
+
+    def test_a_garbled_body_is_downloaded_again(self):
+        self.assertEqual(self.run_download([b"cut", b"body"]), (b"body", 2, [5]))
+
+    def test_a_body_that_never_matches_stops_the_build(self):
+        result, calls, slept = self.run_download([b"cut", b"cut", b"cut"])
+        self.assertIsInstance(result, SystemExit)
+        self.assertIn("checksum mismatch", str(result))
+        self.assertEqual((calls, slept), (3, [5, 15]))
+
+
+class NsisToolsetTest(unittest.TestCase):
+    """Tauri skips its own NSIS download when these files are already in its cache folder."""
+
+    @staticmethod
+    def nsis_zip():
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr("nsis-3.13/makensis.exe", b"exe")
+            zipped.writestr("nsis-3.13/Include/MUI2.nsh", b"nsh")
+        return archive.getvalue()
+
+    def test_places_the_toolset_where_tauri_looks_for_it(self):
+        bodies = {fetch_runtime.NSIS_ZIP[0]: self.nsis_zip(), fetch_runtime.NSIS_TAURI_UTILS[0]: b"dll"}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(fetch_runtime, "download", side_effect=lambda url, sha: bodies[url]):
+            fetch_runtime.nsis_toolset(Path(tmp))
+            nsis = Path(tmp) / "NSIS"
+            self.assertEqual((nsis / "makensis.exe").read_bytes(), b"exe")
+            self.assertEqual((nsis / "Include/MUI2.nsh").read_bytes(), b"nsh")
+            self.assertEqual((nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").read_bytes(), b"dll")
+
+    def test_a_complete_toolset_is_not_downloaded_again(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch_runtime, "download") as download:
+            nsis = Path(tmp) / "NSIS"
+            (nsis / "Plugins/x86-unicode/additional").mkdir(parents=True)
+            (nsis / "makensis.exe").write_bytes(b"exe")
+            (nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").write_bytes(b"dll")
+            fetch_runtime.nsis_toolset(nsis.parent)
+        download.assert_not_called()
 
 
 if __name__ == "__main__":

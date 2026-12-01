@@ -102,11 +102,39 @@ def _read(url, timeout, sleep=time.sleep):
         sleep(delay)
 
 
-def download(url, sha256):
-    body = _read(url, 120)
-    if hashlib.sha256(body).hexdigest() != sha256.strip().split()[0]:
-        sys.exit(f"checksum mismatch for {url}")
-    return body
+def download(url, sha256, sleep=time.sleep):
+    # A cut or garbled body fails the checksum like a tampered one: ask again before giving up.
+    for delay in (*RETRY_DELAYS, None):
+        body = _read(url, 120, sleep)
+        if hashlib.sha256(body).hexdigest() == sha256.strip().split()[0]:
+            return body
+        if delay is None:
+            sys.exit(f"checksum mismatch for {url}")
+        print(f"{url}: checksum mismatch, retrying in {delay}s", file=sys.stderr)
+        sleep(delay)
+
+
+# The NSIS toolset `tauri build --bundles nsis` downloads into %LOCALAPPDATA%\tauri\NSIS, once,
+# with no retry: a cut download fails the build with "hash mismatch of downloaded file". Placed
+# here first, through the retrying download, Tauri finds it complete and skips the download.
+# These are the files and hashes of @tauri-apps/cli 2.12.4; a CLI that wants another NSIS finds a
+# different NSIS.exe and downloads its own, as before.
+NSIS_ZIP = ("https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip",
+            "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8")
+NSIS_TAURI_UTILS = ("https://github.com/tauri-apps/nsis-tauri-utils/releases/download/"
+                    "nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll",
+                    "5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709")
+
+
+def nsis_toolset(tools):
+    """Tauri's NSIS toolset in `tools` (its cache folder), unless already there."""
+    nsis = tools / "NSIS"
+    utils = nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll"
+    if utils.exists() and (nsis / "makensis.exe").exists():
+        return
+    extract(download(*NSIS_ZIP), nsis, strip_top=True)
+    utils.parent.mkdir(parents=True, exist_ok=True)
+    utils.write_bytes(download(*NSIS_TAURI_UTILS))
 
 
 def text(url):
@@ -264,6 +292,8 @@ def main():
     if not native:
         print(f"warning: no sidecars, a {target['os']} runtime built elsewhere cannot install their wheels", file=sys.stderr)
     served = sidecars(manifest, target) if native else []
+    if target["os"] == "windows" and sys.platform == "win32":
+        nsis_toolset(Path(os.environ["LOCALAPPDATA"]) / "tauri")
     print(f"runtime ready: embedded SQLite, sidecars: {', '.join(served) or 'none'}")
 
 

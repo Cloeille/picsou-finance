@@ -123,6 +123,11 @@ no external database process, and no bundled PostgreSQL server.
   `picsou-windows-installer` artifact. The job installs it silently, starts the installed app,
   waits for readiness, checks that only loopback listens, kills the app hard, and checks no child
   process is left.
+- `fetch_runtime.py --target windows` also places Tauri's NSIS toolset in
+  `%LOCALAPPDATA%\tauri\NSIS`, through its retrying, checksum-verified download. Tauri then skips
+  its own single-try download, whose cut body failed the build with "hash mismatch of downloaded
+  file". The pinned files are the ones `@tauri-apps/cli` 2.12.4 checks; another CLI version that
+  wants a different NSIS downloads it itself.
 - Install per user (`%LOCALAPPDATA%\Picsou`, no admin prompt). Data in
   `%LOCALAPPDATA%\com.picsou.desktop` (local: a roaming profile never syncs the SQLite database).
   WebView2 ships with Windows 10 and 11.
