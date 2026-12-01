@@ -286,7 +286,8 @@ async fn transfers(
     to: NaiveDate,
     mut cash_legs: HashMap<PairKey, usize>,
 ) -> AppResult<Transfers> {
-    let rows = repo::member_transfers_between(&state.db, member_id, from, to).await?;
+    let mut rows = repo::member_transfers_between(&state.db, member_id, from, to).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     let mut tracked: Vec<(Account, Decimal)> = Vec::new();
     let mut all_legs = Decimal::ZERO;
@@ -317,7 +318,8 @@ pub async fn flow(
 ) -> AppResult<CashflowFlowResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (from, to) = cycle::range(period, today, day);
-    let rows = repo::member_between(&state.db, member_id, from, to).await?;
+    let mut rows = repo::member_between(&state.db, member_id, from, to).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     let mut income = Tally::default();
     let mut expense = Tally::default();
@@ -559,7 +561,8 @@ pub async fn spending_by_category(
 ) -> AppResult<SpendingByCategoryResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (from, to) = cycle::range(period, today, day);
-    let rows = repo::member_between(&state.db, member_id, from, to).await?;
+    let mut rows = repo::member_between(&state.db, member_id, from, to).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     let mut expense = Tally::default();
     let mut total = Decimal::ZERO;
@@ -655,7 +658,8 @@ pub async fn category_detail(
     let children = repo::children(&state.db, member_id, category_id).await?;
     let mut ids = vec![category_id];
     ids.extend(children.iter().map(|c| c.id));
-    let rows = repo::member_in_categories_between(&state.db, member_id, &ids, from, to).await?;
+    let mut rows = repo::member_in_categories_between(&state.db, member_id, &ids, from, to).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     let mut total = Decimal::ZERO;
     let mut per_child: HashMap<i64, (Decimal, i32)> = HashMap::new();

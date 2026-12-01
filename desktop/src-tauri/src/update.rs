@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::ipc::CapabilityBuilder;
 use tauri::menu::MenuItem;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
@@ -48,6 +49,20 @@ pub fn wants_install(args: impl IntoIterator<Item = String>) -> bool {
 
 /// Event emitted to the main window whenever the desktop updater state changes.
 pub const STATUS_EVENT: &str = "desktop-update-status";
+
+/// Runtime IPC capability for the desktop updater bridge, scoped to the exact loopback port
+/// bound by `supervisor::start` (never wildcard `http://127.0.0.1:*` or the local `ui/` origin).
+pub fn capability(port: u16) -> CapabilityBuilder {
+    CapabilityBuilder::new("desktop-updater")
+        .local(false)
+        .remote(format!("http://{}:{port}", supervisor::LOOPBACK))
+        .window("main")
+        .permission("allow-get-desktop-update-status")
+        .permission("allow-check-desktop-update")
+        .permission("allow-install-desktop-update")
+        .permission("core:event:allow-listen")
+        .permission("core:event:allow-unlisten")
+}
 
 /// Snapshot of the desktop updater exposed to the main window via IPC and [`STATUS_EVENT`].
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -1254,13 +1269,17 @@ mod tests {
         assert!(!script.contains("Plus Jakarta Sans"));
         assert!(!script.contains("Geist"));
 
+        // The splash styles live in style.css so the CSP can forbid inline styles.
         let shell_html = include_str!("../../ui/index.html");
-        assert!(shell_html.contains(r#""DM Sans Variable""#));
-        assert!(shell_html.contains(r#""Libre Franklin Variable""#));
-        assert!(!shell_html.contains("Plus Jakarta Sans"));
-        assert!(!shell_html.contains("Geist"));
-        assert!(!shell_html.contains("fonts.googleapis.com"));
-        assert!(!shell_html.contains("fonts.gstatic.com"));
+        let shell_css = include_str!("../../ui/style.css");
+        assert!(shell_css.contains(r#""DM Sans Variable""#));
+        assert!(shell_css.contains(r#""Libre Franklin Variable""#));
+        for shell in [shell_html, shell_css] {
+            assert!(!shell.contains("Plus Jakarta Sans"));
+            assert!(!shell.contains("Geist"));
+            assert!(!shell.contains("fonts.googleapis.com"));
+            assert!(!shell.contains("fonts.gstatic.com"));
+        }
     }
 
     #[test]
@@ -1405,19 +1424,20 @@ mod tests {
             serde_json::json!(["allow-restore-backup"])
         );
 
-        let updater_cap: serde_json::Value =
-            serde_json::from_str(include_str!("../capabilities/desktop-updater.json")).unwrap();
-        assert_eq!(updater_cap["local"], false);
-        assert_eq!(updater_cap["windows"], serde_json::json!(["main"]));
+        let cap = match tauri::ipc::RuntimeCapability::build(capability(47823)) {
+            tauri::utils::acl::capability::CapabilityFile::Capability(cap) => cap,
+            _ => panic!("expected a single Capability"),
+        };
+        assert!(!cap.local);
+        assert_eq!(cap.windows, vec!["main"]);
         assert_eq!(
-            updater_cap["remote"]["urls"],
-            serde_json::json!(["http://127.0.0.1:*"])
+            cap.remote.as_ref().map(|r| r.urls.as_slice()),
+            Some(&["http://127.0.0.1:47823".to_owned()][..])
         );
-        let perms: Vec<&str> = updater_cap["permissions"]
-            .as_array()
-            .unwrap()
+        let perms: Vec<&str> = cap
+            .permissions
             .iter()
-            .map(|v| v.as_str().unwrap())
+            .map(|entry| entry.identifier().get())
             .collect();
         assert!(perms.contains(&"allow-get-desktop-update-status"));
         assert!(perms.contains(&"allow-check-desktop-update"));
