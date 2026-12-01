@@ -83,6 +83,9 @@ jobs:
           FILES: ${{ steps.filter.outputs.sidecar_count < 1000 && steps.filter.outputs.sidecar_files || '[]' }}
           DRAFT: ${{ github.event.pull_request.draft == true }}
         run: python3 .github/scripts/sidecars.py --select
+      # Cheap, and a fragment-only change selects no other job.
+      - name: Check the changelog fragments
+        run: python3 .github/scripts/changelog.py check
       - name: List the release smoke cases
         id: release
         run: python3 .github/scripts/release_cases.py >> "$GITHUB_OUTPUT"
