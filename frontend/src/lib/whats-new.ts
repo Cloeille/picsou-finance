@@ -23,6 +23,46 @@ export const PICSOU_UPDATE_COMMAND = 'docker compose pull && docker compose up -
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
   {
+    version: '1.3.7',
+    date: '2026-12-01',
+    summary: {
+      fr: 'Un type de compte Crowdfunding pour le financement participatif, un onglet Synchronisation dans les Paramètres, des consentements Enable Banking plus longs jusqu’à 180 jours, des simulations plus lisibles et un réglage d’intelligence artificielle mieux aligné.',
+      en: 'A Crowdfunding account type for real-estate and business platforms, a Sync tab in Settings, longer Enable Banking consents up to 180 days, clearer Simulations results, and cleaner AI settings in Budget.',
+      de: 'Ein Kontotyp Crowdfunding für Immobilien- und Unternehmensplattformen, ein Reiter Synchronisierung in den Einstellungen, längere Enable-Banking-Einwilligungen bis zu 180 Tagen, übersichtlichere Simulationen und sauberer ausgerichtete KI-Einstellungen im Budget.',
+      es: 'Un tipo de cuenta Crowdfunding para plataformas inmobiliarias y de empresas, una pestaña Sincronización en Ajustes, consentimientos de Enable Banking más largos de hasta 180 días, simulaciones más claras y ajustes de IA mejor alineados en Presupuesto.',
+    },
+    highlights: {
+      fr: [
+        'Crowdfunding : un nouveau type de compte permet de suivre manuellement vos contrats de financement participatif immobilier ou d’entreprise (Bricks.co et plateformes similaires), classés en actif alternatif plutôt qu’en immobilier dans la pyramide patrimoniale.',
+        'Paramètres, Synchronisation : un onglet dédié ouvre directement la page des connexions bancaires, lance une synchronisation globale et permet à l’administrateur de régler les horaires quotidiens.',
+        'Enable Banking : Picsou demande désormais à chaque banque la durée maximale de consentement qu’elle autorise (jusqu’à 180 jours au lieu de 90 jours) pour espacer les reconnexions.',
+        'Simulations : la variation sous « Après le choc » affiche désormais une flèche, le montant et le pourcentage en rouge en cas de perte comme sur le tableau de bord, les boutons décrivent le choc en termes directs et seules les lignes touchées sont colorées.',
+        'Budget, Gérer : les réglages de comportement de l’intelligence artificielle et le seuil de confiance sont désormais alignés avec le reste de la page, sans encadré gris et avec le seuil empilé sous le menu.',
+      ],
+      en: [
+        'Crowdfunding: a new account type tracks real-estate and business crowdlending contracts (such as Bricks.co) manually, counted as an alternative asset in the wealth pyramid rather than real estate.',
+        'Settings, Sync: a dedicated tab opens the bank connections page, syncs every account at once, and lets an administrator set the daily sync schedule.',
+        'Enable Banking: Picsou now requests each bank’s longest supported consent duration (up to 180 days instead of 90) so you have to reconnect far less often.',
+        'Simulations: the change under “After the shock” matches the dashboard display with an arrow, amount and percentage, buttons name the shock in plain words, and only affected classes and accounts are coloured.',
+        'Budget, Manage: the AI behaviour menu and confidence threshold now line up cleanly with the rest of the page, with the threshold stacked below the menu.',
+      ],
+      de: [
+        'Crowdfunding: Ein neuer Kontotyp erfasst Immobilien- und Unternehmens-Crowdlending-Verträge (etwa Bricks.co) manuell und ordnet sie in der Vermögenspyramide als alternative Anlage statt als Immobilie ein.',
+        'Einstellungen, Synchronisierung: Ein eigener Reiter öffnet direkt die Bankverbindungen, synchronisiert alle Konten auf einmal und lässt Administratoren die täglichen Zeiten festlegen.',
+        'Enable Banking: Picsou fragt nun bei jeder Bank die längste unterstützte Einwilligungsdauer an (bis zu 180 statt 90 Tage), damit Sie sich seltener neu anmelden müssen.',
+        'Simulationen: Die Veränderung unter „Nach dem Schock“ entspricht mit Pfeil, Betrag und Prozent dem Dashboard, die Schaltflächen benennen den Schock direkt und nur betroffene Positionen werden farbig hervorgehoben.',
+        'Budget, Verwalten: Das Menü für das KI-Verhalten und die Vertrauensschwelle schließen jetzt bündig mit dem Rest der Seite ab, mit der Schwelle unter dem Menü.',
+      ],
+      es: [
+        'Crowdfunding: un nuevo tipo de cuenta permite seguir manualmente sus contratos de financiación participativa inmobiliaria o empresarial (como Bricks.co), clasificados como activo alternativo en la pirámide patrimonial.',
+        'Ajustes, Sincronización: una pestaña dedicada abre directamente la página de conexiones bancarias, sincroniza todas las cuentas a la vez y permite al administrador fijar los horarios diarios.',
+        'Enable Banking: Picsou solicita ahora a cada banco la duración máxima de consentimiento admitida (hasta 180 días en lugar de 90) para espaciar las reconexiones.',
+        'Simulaciones: la variación bajo «Tras el choque» muestra flecha, importe y porcentaje como en el panel, los botones describen el choque con claridad y solo se colorean las líneas afectadas.',
+        'Presupuesto, Gestionar: el selector de comportamiento de la IA y el umbral de confianza quedan alineados con el resto de la página, con el umbral debajo del menú.',
+      ],
+    },
+  },
+  {
     version: '1.3.6',
     date: '2026-12-01',
     summary: {
