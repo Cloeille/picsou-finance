@@ -1,6 +1,7 @@
 """The desktop runtime downloads retry a transient failure and stop on a missing file."""
 
 import hashlib
+import http.client
 import importlib.util
 import io
 from pathlib import Path
@@ -42,6 +43,22 @@ class DownloadRetryTest(unittest.TestCase):
     def test_an_expired_signed_url_is_asked_again(self):
         result, calls, slept = self.run_read([_http_error(618), b"body"])
         self.assertEqual((result, calls, slept), (b"body", 2, [5]))
+
+    def test_a_body_cut_short_is_read_again(self):
+        # http.client.IncompleteRead is an HTTPException, not an OSError.
+        class CutResponse(io.BytesIO):
+            def read(self, *args):
+                raise http.client.IncompleteRead(b"par", 10)
+
+        calls, slept = [], []
+
+        def fake_open(url, timeout):
+            calls.append(url)
+            return CutResponse() if len(calls) == 1 else io.BytesIO(b"body")
+
+        with mock.patch.object(fetch_runtime, "_open", fake_open), mock.patch("sys.stderr", io.StringIO()):
+            result = fetch_runtime._read("https://example.invalid/a", 5, sleep=slept.append)
+        self.assertEqual((result, len(calls), slept), (b"body", 2, [5]))
 
     def test_a_network_error_is_retried_until_the_attempts_run_out(self):
         error = urllib.error.URLError("reset")
@@ -99,14 +116,47 @@ class NsisToolsetTest(unittest.TestCase):
             self.assertEqual((nsis / "Include/MUI2.nsh").read_bytes(), b"nsh")
             self.assertEqual((nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").read_bytes(), b"dll")
 
+    @staticmethod
+    def cache(nsis, dll):
+        (nsis / "Plugins/x86-unicode/additional").mkdir(parents=True)
+        (nsis / "makensis.exe").write_bytes(b"exe")
+        (nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").write_bytes(dll)
+
     def test_a_complete_toolset_is_not_downloaded_again(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch_runtime, "download") as download:
-            nsis = Path(tmp) / "NSIS"
-            (nsis / "Plugins/x86-unicode/additional").mkdir(parents=True)
-            (nsis / "makensis.exe").write_bytes(b"exe")
-            (nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").write_bytes(b"dll")
-            fetch_runtime.nsis_toolset(nsis.parent)
+        pinned = (fetch_runtime.NSIS_TAURI_UTILS[0], hashlib.sha256(b"dll").hexdigest())
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(fetch_runtime, "NSIS_TAURI_UTILS", pinned), \
+                mock.patch.object(fetch_runtime, "download") as download:
+            self.cache(Path(tmp) / "NSIS", b"dll")
+            fetch_runtime.nsis_toolset(Path(tmp))
         download.assert_not_called()
+
+    def test_a_cut_cached_dll_is_provisioned_again(self):
+        pinned = (fetch_runtime.NSIS_TAURI_UTILS[0], hashlib.sha256(b"dll").hexdigest())
+        bodies = {fetch_runtime.NSIS_ZIP[0]: self.nsis_zip(), pinned[0]: b"dll"}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(fetch_runtime, "NSIS_TAURI_UTILS", pinned), \
+                mock.patch.object(fetch_runtime, "download", side_effect=lambda url, sha: bodies[url]):
+            self.cache(Path(tmp) / "NSIS", b"cu")
+            fetch_runtime.nsis_toolset(Path(tmp))
+            dll = Path(tmp) / "NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll"
+            self.assertEqual(dll.read_bytes(), b"dll")
+
+    def test_a_failed_second_download_keeps_the_existing_toolset(self):
+        def fake_download(url, sha):
+            if url == fetch_runtime.NSIS_ZIP[0]:
+                return self.nsis_zip()
+            raise SystemExit("checksum mismatch")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(fetch_runtime, "download", side_effect=fake_download):
+            self.cache(Path(tmp) / "NSIS", b"old")
+            with self.assertRaises(SystemExit):
+                fetch_runtime.nsis_toolset(Path(tmp))
+            nsis = Path(tmp) / "NSIS"
+            self.assertEqual((nsis / "makensis.exe").read_bytes(), b"exe")
+            self.assertEqual((nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").read_bytes(), b"old")
+            self.assertFalse((nsis / "Include").exists())
 
 
 if __name__ == "__main__":

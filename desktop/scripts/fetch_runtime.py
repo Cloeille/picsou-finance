@@ -15,6 +15,7 @@ Windows on x86_64 (`--target windows`) and macOS on Apple Silicon (`--target mac
 import argparse
 import hashlib
 import io
+import http.client
 import json
 import os
 from pathlib import Path
@@ -95,7 +96,8 @@ def _read(url, timeout, sleep=time.sleep):
             if delay is None or error.code in (404, 410):
                 raise
             print(f"{url}: HTTP {error.code}, retrying in {delay}s", file=sys.stderr)
-        except (urllib.error.URLError, OSError) as error:
+        except (urllib.error.URLError, OSError, http.client.IncompleteRead) as error:
+            # IncompleteRead (body cut short of its Content-Length) is an HTTPException, not an OSError.
             if delay is None:
                 raise
             print(f"{url}: {error}, retrying in {delay}s", file=sys.stderr)
@@ -130,11 +132,15 @@ def nsis_toolset(tools):
     """Tauri's NSIS toolset in `tools` (its cache folder), unless already there."""
     nsis = tools / "NSIS"
     utils = nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll"
-    if utils.exists() and (nsis / "makensis.exe").exists():
+    # The pinned DLL's hash, not just its presence: a cut file left by an older run is replaced.
+    if (nsis / "makensis.exe").exists() and utils.is_file() \
+            and hashlib.sha256(utils.read_bytes()).hexdigest() == NSIS_TAURI_UTILS[1]:
         return
-    extract(download(*NSIS_ZIP), nsis, strip_top=True)
+    # Both downloads first: a failed second one must not leave a wiped NSIS folder behind.
+    zipped, dll = download(*NSIS_ZIP), download(*NSIS_TAURI_UTILS)
+    extract(zipped, nsis, strip_top=True)
     utils.parent.mkdir(parents=True, exist_ok=True)
-    utils.write_bytes(download(*NSIS_TAURI_UTILS))
+    utils.write_bytes(dll)
 
 
 def text(url):
