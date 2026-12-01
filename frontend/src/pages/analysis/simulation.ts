@@ -26,7 +26,7 @@ export interface ClassImpact {
   afterEur: number
 }
 
-export type AccountRowKind = 'account' | 'cash' | 'propertyDebt'
+export type AccountRowKind = 'account' | 'cash' | 'propertyDebt' | 'incomeLoss'
 
 export interface AccountImpact {
   kind: AccountRowKind
@@ -58,6 +58,9 @@ export interface SimulationResult {
 }
 
 export const MAX_MONTHS = 600
+
+/** Half a cent: a sum of monthly additions can land a hair under its target in floating point. */
+const REACHED_TOLERANCE_EUR = 0.005
 
 export interface Preset {
   id: string
@@ -188,7 +191,7 @@ export function monthsToReach(
   let value = start
   for (let month = 1; month <= MAX_MONTHS; month++) {
     value = value * (1 + rate) + (month <= pausedMonths ? 0 : monthly)
-    if (value >= target) return month
+    if (value >= target - REACHED_TOLERANCE_EUR) return month
   }
   return null
 }
@@ -239,6 +242,9 @@ export function simulate(
   }
 
   const incomeLossEur = round2(scenario.incomeLossMonths * assumptions.monthlyExpensesEur)
+  if (incomeLossEur > 0) {
+    byAccount.push({ kind: 'incomeLoss', accountId: null, name: null, beforeEur: 0, afterEur: -incomeLossEur })
+  }
   const beforeEur = round2(byClass.reduce((sum, c) => sum + c.beforeEur, 0))
   const afterEur = round2(byClass.reduce((sum, c) => sum + c.afterEur, 0) - incomeLossEur)
   const recoveryMonths = monthsToReach(

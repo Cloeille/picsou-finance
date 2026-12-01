@@ -21,7 +21,12 @@ const goals: GoalProgress[] = [
     expectedReturn: null, startDate: null, endDate: null, allocations: [],
   },
 ]
-vi.mock('@/features/goals/hooks', () => ({ useGoals: () => ({ data: goals }) }))
+const goalsQuery = vi.hoisted(() => ({ isError: false, refetch: (() => {}) as () => void }))
+vi.mock('@/features/goals/hooks', () => ({
+  useGoals: () => (goalsQuery.isError
+    ? { data: undefined, isError: true, refetch: goalsQuery.refetch }
+    : { data: goals, isError: false, refetch: goalsQuery.refetch }),
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -48,6 +53,19 @@ const pyramid: WealthPyramid = {
 describe('SimulationSection', () => {
   beforeEach(() => {
     expenses.value = 2000
+    goalsQuery.isError = false
+  })
+
+  it('offers a retry instead of reporting no goals when the goals fail to load', () => {
+    goalsQuery.isError = true
+    goalsQuery.refetch = vi.fn()
+    render(<SimulationSection pyramid={pyramid} />)
+
+    expect(screen.getByText('analysis.error')).toBeInTheDocument()
+    expect(screen.queryByText('analysis.simulation.noGoals')).not.toBeInTheDocument()
+    expect(screen.queryByText('analysis.simulation.after')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(goalsQuery.refetch).toHaveBeenCalledOnce()
   })
 
   it('asks for the expenses instead of showing a loss of income with no impact', () => {
@@ -79,7 +97,8 @@ describe('SimulationSection', () => {
     render(<SimulationSection pyramid={pyramid} />)
     fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.incomeLoss' }))
 
-    expect(screen.getByText('analysis.simulation.rows.incomeLoss')).toBeInTheDocument()
+    // Once by class, once by account: both breakdowns add up to the same total.
+    expect(screen.getAllByText('analysis.simulation.rows.incomeLoss')).toHaveLength(2)
     expect(screen.getByTestId('simulation-assumptions')).toHaveTextContent('analysis.simulation.assumedExpenses')
   })
 

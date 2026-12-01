@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ErrorState } from '@/components/shared/ErrorState'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { useAllocationTargets, useProjection } from '@/features/analysis/hooks'
 import { useGoals } from '@/features/goals/hooks'
@@ -160,6 +161,8 @@ export function SimulationSection({
   const projection = useProjection(20)
   const targets = useAllocationTargets()
   const loading = goals.isLoading || projection.isLoading || targets.isLoading
+  // A failed query must not pass for an empty answer: no goals, no return, no expenses.
+  const failed = [goals, projection, targets].filter((q) => q.isError)
 
   const defaults = useMemo<Assumptions>(() => ({
     annualReturnPercent:
@@ -228,6 +231,8 @@ export function SimulationSection({
 
       {loading ? (
         <Skeleton className="h-48 w-full rounded-xl" />
+      ) : failed.length > 0 ? (
+        <ErrorState title={t('analysis.error')} onRetry={() => failed.forEach((q) => void q.refetch())} />
       ) : (
         active && result && !expensesMissing && <Result result={result} assumptions={active.assumptions} />
       )}

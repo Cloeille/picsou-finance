@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Info } from '@phosphor-icons/react'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { FRENCH_HOUSEHOLD_SAVINGS_RATE } from '@/lib/constants'
@@ -9,7 +8,7 @@ import { formatPercent } from '@/lib/utils'
 import { monthlyContributions } from './plan-math'
 import type { GoalProgress } from '@/types/api'
 
-interface SavingsRateCardProps {
+interface SavingsRateSummaryProps {
   /** The member's recurring plans; the card decides for itself which are running. */
   plans: GoalProgress[]
   /**
@@ -35,72 +34,79 @@ interface SavingsRateCardProps {
  * are not all of saving — so the tooltip quotes the definition rather than presenting the
  * comparison as arithmetic. It answers "more or less than people around me", which is the
  * question being asked.
+ *
+ * One line beside the section heading rather than a card: a card in a list of plans read as one
+ * more plan, and this is a total over them, not an item of the list.
  */
-export function SavingsRateCard({
+export function SavingsRateSummary({
   plans,
   monthlyNetIncome,
   today,
   onOpenSettings,
-}: SavingsRateCardProps) {
+}: SavingsRateSummaryProps) {
   const { t } = useTranslation()
 
   const contributions = monthlyContributions(plans, today)
   if (contributions <= 0) return null
+
+  const total = (
+    <span>
+      <CurrencyDisplay value={contributions} className="font-medium text-foreground" />{' '}
+      {t('goals.savingsRate.perMonth')}
+    </span>
+  )
 
   // No income stated: show what is being put aside and say what is missing, rather than
   // inventing a denominator. Same principle as the allocation targets form, which never guesses
   // an expense on the member's behalf.
   if (monthlyNetIncome == null || monthlyNetIncome <= 0) {
     return (
-      <Card>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted-foreground">{t('goals.savingsRate.needsIncome')}</p>
-          <Button type="button" variant="outline" size="sm" onClick={onOpenSettings}>
-            {t('goals.savingsRate.goToSettings')}
-          </Button>
-        </CardContent>
-      </Card>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+        {total}
+        <span aria-hidden="true">·</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-auto px-1.5 py-0.5 text-sm font-medium text-primary hover:text-primary"
+          onClick={onOpenSettings}
+          title={t('goals.savingsRate.needsIncome')}
+        >
+          {t('goals.savingsRate.setIncome')}
+        </Button>
+      </p>
     )
   }
 
   const rate = (contributions / monthlyNetIncome) * 100
 
   return (
-    <Card>
-      <CardContent className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <p className="text-xs text-muted-foreground">{t('goals.savingsRate.title')}</p>
-            {/* Wrapped locally like AccountCard: providers.tsx already supplies one app-wide,
-                but this keeps the card renderable on its own. */}
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t('goals.savingsRate.benchmarkLabel')}
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    <Info className="size-3.5" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-xs">
-                  {t('goals.savingsRate.benchmark', { rate: formatPercent(FRENCH_HOUSEHOLD_SAVINGS_RATE) })}
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          </div>
-          {/* A ratio, so it stays legible in privacy mode -- the amounts beside it do not. */}
-          <p className="text-2xl font-semibold tabular-nums">{formatPercent(rate)}</p>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            <CurrencyDisplay value={contributions} className="text-foreground" />
-            {' / '}
-            <CurrencyDisplay value={monthlyNetIncome} className="text-foreground" />
-            {' '}
-            {t('goals.savingsRate.perMonth')}
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+      {total}
+      <span aria-hidden="true">·</span>
+      <span className="inline-flex items-center gap-1.5">
+        {t('goals.savingsRate.title')}
+        {/* A ratio, so it stays legible in privacy mode -- the amounts beside it do not. */}
+        <span className="font-semibold tabular-nums text-foreground">{formatPercent(rate)}</span>
+        {/* Wrapped locally like AccountCard: providers.tsx already supplies one app-wide,
+            but this keeps the line renderable on its own. */}
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('goals.savingsRate.benchmarkLabel')}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <Info className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">
+              {t('goals.savingsRate.benchmark', { rate: formatPercent(FRENCH_HOUSEHOLD_SAVINGS_RATE) })}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </span>
+    </p>
   )
 }

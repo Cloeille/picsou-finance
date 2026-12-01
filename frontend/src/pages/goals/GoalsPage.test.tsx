@@ -56,12 +56,38 @@ const defaultAccounts = [
   },
 ]
 
+// Dates far from any real "today", so the plan statuses below hold whatever day the suite runs.
+const runningPlan: GoalProgress = {
+  ...behindGoal,
+  id: 3,
+  name: 'Monthly ETF',
+  type: 'RECURRING_INVESTMENT',
+  targetAmount: null,
+  deadline: null,
+  percentComplete: null,
+  monthlyNeeded: null,
+  avgMonthlyContribution: null,
+  monthlyAmount: 150,
+  startDate: '2000-01-01',
+  endDate: '2999-12-01',
+}
+
+const endedPlan: GoalProgress = {
+  ...runningPlan,
+  id: 4,
+  name: 'Old PEA plan',
+  monthlyAmount: 200,
+  startDate: '2019-11-29',
+  endDate: '2019-11-30',
+}
+
+const goalsData = vi.fn<() => GoalProgress[]>()
 const useAccounts = vi.fn<() => { data: typeof defaultAccounts | undefined }>()
 const allocationPicker = vi.fn()
 const mutation = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }
 
 vi.mock('@/features/goals/hooks', () => ({
-  useGoals: () => ({ data: [behindGoal], isLoading: false, isError: false, refetch: vi.fn() }),
+  useGoals: () => ({ data: goalsData(), isLoading: false, isError: false, refetch: vi.fn() }),
   useGoal: (id: number) => ({
     data: id === behindGoal.id ? behindGoal : undefined,
     isLoading: false,
@@ -76,7 +102,7 @@ vi.mock('@/features/accounts/hooks', () => ({
 vi.mock('@/features/profile/hooks', () => ({ useMemberProfile: () => ({ data: undefined }) }))
 vi.mock('@/features/history/hooks', () => ({ useHistory: () => ({ data: [], isLoading: false }) }))
 vi.mock('@/components/shared/NetWorthChart', () => ({ NetWorthChart: () => null }))
-vi.mock('./SavingsRateCard', () => ({ SavingsRateCard: () => null }))
+vi.mock('./SavingsRateSummary', () => ({ SavingsRateSummary: () => null }))
 vi.mock('./AllocationPicker', () => ({
   AllocationPicker: (props: { accountId: number | null }) => {
     allocationPicker(props)
@@ -89,6 +115,7 @@ const { GoalsPage } = await import('./GoalsPage')
 describe('GoalsPage goal cards', () => {
   beforeEach(() => {
     useAccounts.mockReturnValue({ data: defaultAccounts })
+    goalsData.mockReturnValue([behindGoal])
     allocationPicker.mockClear()
   })
 
@@ -163,5 +190,43 @@ describe('GoalsPage goal cards', () => {
     expect(within(dialog).getByLabelText('goals.monthlyAmount')).toHaveValue('')
     expect(within(dialog).getByRole('button', { name: 'common.save' })).toBeDisabled()
     expect(allocationPicker).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: null }))
+  })
+})
+
+describe('GoalsPage recurring plans', () => {
+  beforeEach(() => {
+    useAccounts.mockReturnValue({ data: defaultAccounts })
+    goalsData.mockReturnValue([endedPlan, runningPlan])
+  })
+
+  // A plan past its end date pays nothing and drops out of the projection; before, its card looked
+  // like a running one, so the member created a second plan for the same money.
+  it('says a plan has ended and lists it after the running ones', () => {
+    render(<MemoryRouter><GoalsPage /></MemoryRouter>)
+
+    const names = screen.getAllByText(/Monthly ETF|Old PEA plan/).map((el) => el.textContent)
+    expect(names).toEqual(['Monthly ETF', 'Old PEA plan'])
+    expect(screen.getByText('goals.planStatus.ended')).toBeInTheDocument()
+    expect(screen.getByText('goals.endedOn')).toBeInTheDocument()
+    expect(screen.getByText('goals.endedHint')).toBeInTheDocument()
+  })
+
+  it('shows how far through its schedule a dated running plan is', () => {
+    render(<MemoryRouter><GoalsPage /></MemoryRouter>)
+
+    expect(screen.getByRole('progressbar', { name: 'goals.schedule' })).toBeInTheDocument()
+    expect(screen.getByText('goals.until')).toBeInTheDocument()
+  })
+
+  it('opens the plan named by ?edit= and warns that its end date has passed', () => {
+    render(
+      <MemoryRouter initialEntries={['/goals?edit=4']}>
+        <GoalsPage />
+      </MemoryRouter>,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByLabelText('goals.title')).toHaveValue('Old PEA plan')
+    expect(within(dialog).getByText('goals.endDatePast')).toBeInTheDocument()
   })
 })

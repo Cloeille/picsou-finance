@@ -71,13 +71,20 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
   submits a native form POST to `/oauth2/authorize` with one `scope` field per approved scope (deny =
   submit with none → `access_denied`). Only the logged-in user (password + TOTP) can approve, and
   the consent narrows scopes — it can never widen past `Scopes.ALL`.
+- **No `scope` on the authorize request** (claude.ai sends none, #980): a client that requires
+  consent is offered its registered scopes (RFC 6749 §3.3 default), and the member narrows them on
+  the consent page. Before, the page had nothing to approve and the client got `access_denied`.
+  A first-party client without consent (`picsou-ios`) keeps the scope-less grant.
 - **Dynamic Client Registration** (`POST /oauth2/register`, RFC 7591) is open (unauthenticated per
   spec — harmless because issuing a token still requires login + consent). It creates public
   (`none` auth) PKCE clients with `requireAuthorizationConsent(true)` and the `picsou-mcp` client
   flag; scopes validated ⊆ `Scopes.ALL`; `redirect_uris` must be `https://` or loopback
   `http://127.0.0.1` / `http://localhost` with no fragment, commas, whitespace, or control
   characters (so comma-delimited storage round-trips identically), capped at 10 entries, 512 bytes
-  per entry, and 1000 UTF-16 code units combined, then stored and exact-matched.
+  per entry, and 1000 UTF-16 code units combined, then stored. `/oauth2/authorize` exact-matches
+  the `redirect_uri`, except for a loopback one (`localhost`, `127.0.0.0/8`, `[::1]`): it may use
+  any port as long as scheme, host, path and query match a registered URI (RFC 8252 §7.3), so MCP
+  clients such as Claude Code, which register `http://localhost:<port>/callback`, can authorize.
 - **Persistence:** the AS uses the JDBC repositories (`oauth2_registered_client`,
   `oauth2_authorization`, `oauth2_authorization_consent`, Flyway `V54`), so registered clients and
   authorizations survive redeploys. `picsou-ios` is seeded at startup if absent.

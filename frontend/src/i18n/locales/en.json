@@ -485,7 +485,10 @@
       "customRateHint": "Enter an annual rate (e.g. 12%) to simulate your own return.",
       "customRateResult": "In {{count}} years ({{value}}):",
       "customRateGains": "in gains",
-      "customRateClear": "Clear custom rate"
+      "customRateClear": "Clear custom rate",
+      "planEnded": "Your “{{name}}” plan ended on {{date}}.",
+      "planUpcoming": "Your “{{name}}” plan starts on {{date}}.",
+      "editPlanLink": "Edit it"
     },
     "classification": {
       "title": "Classify this security",
@@ -1012,6 +1015,16 @@
     "startDate": "Start",
     "endDate": "End",
     "until": "until {{date}}",
+    "endedOn": "Ended on {{date}}",
+    "startsOn": "Starts on {{date}}",
+    "endedHint": "No longer counts in your monthly contributions.",
+    "schedule": "Month {{current}} of {{total}}",
+    "perMonthSuffix": "/ month",
+    "endDatePast": "This end date has passed: the plan will not count in your monthly contributions or in the projection.",
+    "planStatus": {
+      "upcoming": "Upcoming",
+      "ended": "Ended"
+    },
     "recurringHint": "With no end date the plan runs indefinitely. The expected return, when given, is the rate this plan compounds at in the projection; otherwise the account type’s own rate applies.",
     "types": {
       "SAVINGS_TARGET": "Savings target",
@@ -1043,7 +1056,7 @@
       "benchmarkLabel": "About the French average",
       "benchmark": "The average savings rate of French households sits at around {{rate}} of their gross disposable income",
       "needsIncome": "Add your monthly net before tax and your withholding rate to see your savings rate.",
-      "goToSettings": "Go to settings"
+      "setIncome": "Add my income"
     },
     "objectiveShort": "Target"
   },
@@ -1245,6 +1258,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
+      "recategorized_one": "{{count}} transaction categorized automatically.",
+      "recategorized_other": "{{count}} transactions categorized automatically.",
+      "recategorizedNone": "No pending transaction could be categorized automatically.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "AI: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
@@ -1324,8 +1340,10 @@
       "logoHint": "Fetch brand logos online to show instead of monograms. Off by default and purely cosmetic — it never influences categorization.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
+      "aiAvailableHint": "Run it from \"Automate\" in the To categorize tab. It only handles transactions your rules did not recognize.",
+      "aiMissingAdmin": "No AI provider is configured. Configure one to categorize the remaining transactions.",
+      "aiMissingMember": "No AI provider is configured on this Picsou. The administrator can add one.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
-      "aiEnableLabel": "Enable AI suggestions",
       "aiModeLabel": "What the AI does with its answer",
       "aiModeOption": {
         "SUGGEST": "Only suggest",
