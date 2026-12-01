@@ -3612,6 +3612,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
+      "recategorized_one": "{{count}} operación categorizada por sus reglas.",
+      "recategorized_other": "{{count}} operaciones categorizadas por sus reglas.",
+      "recategorizedNone": "Ninguna operación pendiente coincide con sus reglas.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "IA: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
@@ -3691,8 +3694,10 @@
       "logoHint": "Fetch brand logos online to show instead of monograms. Off by default and purely cosmetic — it never influences categorization.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
+      "aiAvailableHint": "Ejecútela desde «Automatizar» en la pestaña Por categorizar. Solo trata las operaciones que sus reglas no reconocieron.",
+      "aiMissingAdmin": "No hay ninguna IA configurada. Configure una para categorizar las operaciones restantes.",
+      "aiMissingMember": "No hay ninguna IA configurada en este Picsou. El administrador puede añadir una.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
-      "aiEnableLabel": "Enable AI suggestions",
       "aiModeLabel": "What the AI does with its answer",
       "aiModeOption": {
         "SUGGEST": "Only suggest",

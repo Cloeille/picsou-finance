@@ -3612,6 +3612,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
+      "recategorized_one": "{{count}} Umsatz durch Ihre Regeln kategorisiert.",
+      "recategorized_other": "{{count}} Umsätze durch Ihre Regeln kategorisiert.",
+      "recategorizedNone": "Kein offener Umsatz passt zu Ihren Regeln.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "KI: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
@@ -3691,8 +3694,10 @@
       "logoHint": "Fetch brand logos online to show instead of monograms. Off by default and purely cosmetic — it never influences categorization.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
+      "aiAvailableHint": "Starten Sie sie über „Automatisieren“ im Tab Zu kategorisieren. Sie bearbeitet nur Umsätze, die Ihre Regeln nicht erkannt haben.",
+      "aiMissingAdmin": "Es ist keine KI konfiguriert. Konfigurieren Sie eine, um die übrigen Umsätze zu kategorisieren.",
+      "aiMissingMember": "Auf diesem Picsou ist keine KI konfiguriert. Der Administrator kann eine hinzufügen.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
-      "aiEnableLabel": "Enable AI suggestions",
       "aiModeLabel": "What the AI does with its answer",
       "aiModeOption": {
         "SUGGEST": "Only suggest",

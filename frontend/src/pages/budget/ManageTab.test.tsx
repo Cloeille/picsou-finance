@@ -6,7 +6,7 @@ import { ManageTab } from './ManageTab'
 import { chooseSelectOption } from '@/test/radix-select'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
-import type { CategorizationRule, Category } from '@/types/api'
+import type { BudgetSettings, CategorizationRule, Category } from '@/types/api'
 
 const mocks = vi.hoisted(() => ({
   createRuleMutate: vi.fn(),
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 const state = vi.hoisted(() => ({
   rules: [] as CategorizationRule[],
   categories: [] as Category[],
+  settings: undefined as BudgetSettings | undefined,
 }))
 
 vi.mock('react-i18next', () => ({
@@ -27,7 +28,7 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@/features/budget/hooks', () => ({
-  useBudgetSettings: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
+  useBudgetSettings: () => ({ data: state.settings, isLoading: false, isError: false, refetch: vi.fn() }),
   useUpdateBudgetSettings: () => ({ mutate: vi.fn(), isPending: false }),
   useCategories: () => ({ data: state.categories, isLoading: false, isError: false, refetch: vi.fn() }),
   useCreateCategory: () => ({ mutate: vi.fn(), isPending: false }),
@@ -175,5 +176,56 @@ describe('ManageTab — categorization rules', () => {
 
     expect(document.getElementById('rules')).not.toBeNull()
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
+})
+
+describe('ManageTab AI categorization', () => {
+  const settings = (aiAvailable: boolean): BudgetSettings => ({
+    cycleStartDay: 1,
+    logoFetchEnabled: false,
+    aiAvailable,
+    aiMode: 'SUGGEST',
+    aiConfidenceThreshold: 75,
+    currentCycleStart: '2026-01-01',
+    currentCycleEnd: '2026-01-31',
+  })
+
+  beforeEach(() => {
+    state.rules = []
+    state.categories = []
+    useAppStore.setState({ advancedMode: true })
+  })
+
+  // Configuring a provider used to be half the job: a second, per-member switch here had to be
+  // turned on before the Automate menu offered anything.
+  it('has no AI switch and shows the AI behaviour as soon as a provider is configured', () => {
+    useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
+    state.settings = settings(true)
+    render(<MemoryRouter><ManageTab /></MemoryRouter>)
+
+    expect(screen.queryByLabelText('budget.settings.aiEnableLabel')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('switch')).toHaveLength(1)
+    expect(screen.getByText('budget.settings.aiAvailableHint')).toBeInTheDocument()
+    expect(screen.getByLabelText('budget.settings.aiModeLabel')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'budget.categorize.aiSettings' })).toBeInTheDocument()
+  })
+
+  it('points an admin at the AI configuration when no provider is set', () => {
+    useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
+    state.settings = settings(false)
+    render(<MemoryRouter><ManageTab /></MemoryRouter>)
+
+    expect(screen.getByText('budget.settings.aiMissingAdmin')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'budget.categorize.configureAi' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('budget.settings.aiModeLabel')).not.toBeInTheDocument()
+  })
+
+  it('tells a member that the administrator has to add an AI', () => {
+    useAuthStore.setState({ user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' }, isAuthenticated: true })
+    state.settings = settings(false)
+    render(<MemoryRouter><ManageTab /></MemoryRouter>)
+
+    expect(screen.getByText('budget.settings.aiMissingMember')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'budget.categorize.configureAi' })).not.toBeInTheDocument()
   })
 })

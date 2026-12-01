@@ -2267,7 +2267,6 @@ handlers.set(key('PUT', '/budget/settings'), (config) => {
     ...mockBudgetSettings,
     cycleStartDay: body.cycleStartDay ?? mockBudgetSettings.cycleStartDay,
     logoFetchEnabled: body.logoFetchEnabled ?? mockBudgetSettings.logoFetchEnabled,
-    aiCategorizationEnabled: body.aiCategorizationEnabled ?? mockBudgetSettings.aiCategorizationEnabled,
     aiMode: body.aiMode ?? mockBudgetSettings.aiMode,
     aiConfidenceThreshold: body.aiConfidenceThreshold ?? mockBudgetSettings.aiConfidenceThreshold,
   }

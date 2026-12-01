@@ -1191,6 +1191,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
+      "recategorized_one": "{{count}} transaction categorized by your rules.",
+      "recategorized_other": "{{count}} transactions categorized by your rules.",
+      "recategorizedNone": "No pending transaction matches your rules.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "AI: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
@@ -1270,8 +1273,10 @@
       "logoHint": "Fetch brand logos online to show instead of monograms. Off by default and purely cosmetic — it never influences categorization.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
+      "aiAvailableHint": "Run it from \"Automate\" in the To categorize tab. It only handles transactions your rules did not recognize.",
+      "aiMissingAdmin": "No AI provider is configured. Configure one to categorize the remaining transactions.",
+      "aiMissingMember": "No AI provider is configured on this Picsou. The administrator can add one.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
-      "aiEnableLabel": "Enable AI suggestions",
       "aiModeLabel": "What the AI does with its answer",
       "aiModeOption": {
         "SUGGEST": "Only suggest",
