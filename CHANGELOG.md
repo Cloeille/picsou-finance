@@ -139,6 +139,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
   tokens, and the dividends carousel switches from smooth to instant scrolling when
   `prefers-reduced-motion` is enabled.
+- **Goals: monthly progress on co-owned accounts.** A savings goal linked to a co-owned property,
+  SCPI or loan now counts only the member's ownership share in the monthly actuals, the average
+  monthly contribution and the on-track verdict, matching the current total it is compared with.
+
 - **Foreign-currency loans: EUR valuation.** A `LOAN` account kept in another currency (USD,
   CHF, GBP…) is now converted to EUR in net worth, balance snapshots, the dashboard's monthly
   payments and their total. Its repaid percentage is computed in the loan's own currency, so an
