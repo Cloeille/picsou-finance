@@ -71,6 +71,10 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
   submits a native form POST to `/oauth2/authorize` with one `scope` field per approved scope (deny =
   submit with none → `access_denied`). Only the logged-in user (password + TOTP) can approve, and
   the consent narrows scopes — it can never widen past `Scopes.ALL`.
+- **No `scope` on the authorize request** (claude.ai sends none, #980): a client that requires
+  consent is offered its registered scopes (RFC 6749 §3.3 default), and the member narrows them on
+  the consent page. Before, the page had nothing to approve and the client got `access_denied`.
+  A first-party client without consent (`picsou-ios`) keeps the scope-less grant.
 - **Dynamic Client Registration** (`POST /oauth2/register`, RFC 7591) is open (unauthenticated per
   spec — harmless because issuing a token still requires login + consent). It creates public
   (`none` auth) PKCE clients with `requireAuthorizationConsent(true)` and the `picsou-mcp` client
