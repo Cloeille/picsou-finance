@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **No more unique-key failures on concurrent price and balance snapshots.** Price refreshes,
+  history backfills, syncs and the daily snapshot job write the day's row with one atomic
+  statement, so two writers of the same day no longer abort each other (a failed sync on
+  PostgreSQL).
 - **OAuth2 connected-app revocation, username changes, and member deletion.** Revoking a connected
   app in Settings → Connected apps now removes its stored OAuth2 consent so the client must obtain
   interactive consent again to reconnect. Changing a username now moves the user's OAuth2

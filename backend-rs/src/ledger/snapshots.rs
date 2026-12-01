@@ -285,15 +285,20 @@ pub async fn upsert(
     date: NaiveDate,
     now: DateTime<Utc>,
 ) -> sqlx::Result<BalanceSnapshot> {
-    match find_by_account_and_date(&mut *conn, account_id, date).await? {
-        Some(existing) => update_amounts(&mut *conn, existing.id, balance, invested_amount).await,
-        None => {
-            insert(
-                &mut *conn,
-                &NewSnapshot::derived(account_id, date, balance, invested_amount),
-                now,
-            )
-            .await
-        }
-    }
+    // One atomic statement: a sync and the daily snapshot job writing the same day no longer
+    // collide on balance_snapshot_account_id_date_key (which aborts a PostgreSQL transaction).
+    crate::db::query_as(&format!(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+         VALUES ($1, $2, $3, $4, $5, 'DERIVED') \
+         ON CONFLICT (account_id, date) DO UPDATE \
+         SET balance = EXCLUDED.balance, invested_amount = EXCLUDED.invested_amount \
+         RETURNING {SNAPSHOT_RETURNING}"
+    ))
+    .bind(account_id)
+    .bind(date)
+    .bind(balance)
+    .bind(invested_amount)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await
 }
