@@ -3612,9 +3612,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
-      "recategorized_one": "{{count}} Umsatz durch Ihre Regeln kategorisiert.",
-      "recategorized_other": "{{count}} Umsätze durch Ihre Regeln kategorisiert.",
-      "recategorizedNone": "Kein offener Umsatz passt zu Ihren Regeln.",
+      "recategorized_one": "{{count}} Umsatz automatisch kategorisiert.",
+      "recategorized_other": "{{count}} Umsätze automatisch kategorisiert.",
+      "recategorizedNone": "Kein offener Umsatz konnte automatisch kategorisiert werden.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "KI: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",

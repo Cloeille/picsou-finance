@@ -3612,9 +3612,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
-      "recategorized_one": "{{count}} operación categorizada por sus reglas.",
-      "recategorized_other": "{{count}} operaciones categorizadas por sus reglas.",
-      "recategorizedNone": "Ninguna operación pendiente coincide con sus reglas.",
+      "recategorized_one": "{{count}} operación categorizada automáticamente.",
+      "recategorized_other": "{{count}} operaciones categorizadas automáticamente.",
+      "recategorizedNone": "Ninguna operación pendiente pudo categorizarse automáticamente.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "IA: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",

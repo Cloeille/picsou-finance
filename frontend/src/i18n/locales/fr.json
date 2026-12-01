@@ -1191,9 +1191,9 @@
     "categorize": {
       "subtitle": "Affectez une catégorie aux transactions non classées.",
       "recategorize": "Recatégoriser",
-      "recategorized_one": "{{count}} opération catégorisée par vos règles.",
-      "recategorized_other": "{{count}} opérations catégorisées par vos règles.",
-      "recategorizedNone": "Aucune opération en attente ne correspond à vos règles.",
+      "recategorized_one": "{{count}} opération catégorisée automatiquement.",
+      "recategorized_other": "{{count}} opérations catégorisées automatiquement.",
+      "recategorizedNone": "Aucune opération en attente n'a pu être catégorisée automatiquement.",
       "categorizeAi": "Catégoriser par intelligence artificielle",
       "aiSuggested": "Suggestion d'intelligence artificielle : {{name}} ({{confidence}})",
       "selectCategory": "Choisir une catégorie",

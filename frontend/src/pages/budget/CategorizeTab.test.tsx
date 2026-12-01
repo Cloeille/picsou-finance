@@ -162,7 +162,7 @@ describe('CategorizeTab — AI suggestions', () => {
     expect(await screen.findByRole('menuitem', { name: 'budget.categorize.categorizeAi' })).toBeInTheDocument()
   })
 
-  // Rules that match nothing changed nothing on screen, so the click looked dead.
+  // A run that categorizes nothing changed nothing on screen, so the click looked dead.
   it('says what Recategorize did, including when no rule matched', async () => {
     state.txs = [tx()]
     renderTab()

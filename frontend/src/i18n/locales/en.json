@@ -1191,9 +1191,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
-      "recategorized_one": "{{count}} transaction categorized by your rules.",
-      "recategorized_other": "{{count}} transactions categorized by your rules.",
-      "recategorizedNone": "No pending transaction matches your rules.",
+      "recategorized_one": "{{count}} transaction categorized automatically.",
+      "recategorized_other": "{{count}} transactions categorized automatically.",
+      "recategorizedNone": "No pending transaction could be categorized automatically.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "AI: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
