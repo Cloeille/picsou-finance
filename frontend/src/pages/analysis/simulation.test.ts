@@ -103,6 +103,19 @@ describe('simulate', () => {
     ])
   })
 
+  it('shocks a goal account the pyramid does not list by its type, at the member share', () => {
+    const hiddenWallet = { ...account(40, 'CRYPTO', 10000), sharePercent: 50 }
+    const jointLivret = { ...account(41, 'LIVRET_A', 8000), sharePercent: 50 }
+    const goals = [
+      goal({ id: 4, accounts: [hiddenWallet], currentTotal: 5000, targetAmount: 6000, avgMonthlyContribution: 500 }),
+      goal({ id: 5, accounts: [jointLivret], currentTotal: 4000, targetAmount: 5000, avgMonthlyContribution: 500 }),
+    ]
+    const result = simulate(pyramid, goals, { shocks: { CRYPTO: -40, CASH: -25 }, incomeLossMonths: 0 }, assumptions, TODAY)
+
+    // Wallet: 2 000 lost on the member's 5 000; livret: 1 000 lost on the member's 4 000.
+    expect(result.goals.map((g) => g.slipMonths)).toEqual([4, 2])
+  })
+
   it('reports a goal with no pace as unreachable rather than inventing a date', () => {
     const goals = [goal({ accounts: [account(2, 'PEA', 100000)], currentTotal: 100000, targetAmount: 120000, avgMonthlyContribution: null })]
     const result = simulate(pyramid, goals, { shocks: { EQUITY: -20 }, incomeLossMonths: 0 }, assumptions, TODAY)

@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { useAllocationTargets, useProjection } from '@/features/analysis/hooks'
 import { useGoals } from '@/features/goals/hooks'
 import { cn, formatPercent, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
 import type { WealthPyramid } from '@/types/api'
-import { PRESETS, simulate, type AccountImpact, type Assumptions } from './simulation'
+import { PRESETS, simulate, type AccountImpact, type Assumptions, type SimulationResult } from './simulation'
 
 function Row({ label, before, after }: { label: string; before: number; after: number }) {
   return (
@@ -21,26 +23,9 @@ function Row({ label, before, after }: { label: string; before: number; after: n
   )
 }
 
-export function SimulationSection({ pyramid }: { pyramid: WealthPyramid }) {
+function Result({ result, assumptions }: { result: SimulationResult; assumptions: Assumptions }) {
   const { t, i18n } = useTranslation()
-  const [presetId, setPresetId] = useState(PRESETS[0].id)
-  const goals = useGoals()
-  const projection = useProjection(20)
-  const targets = useAllocationTargets()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
-
-  const assumptions = useMemo<Assumptions>(() => ({
-    annualReturnPercent:
-      projection.data?.scenarios.find((s) => s.key === 'REFERENCE')?.annualPercent ?? 0,
-    monthlySavingsEur: projection.data?.monthlyInflowEur ?? 0,
-    monthlyExpensesEur: targets.data?.monthlyEssentialExpenses ?? 0,
-  }), [projection.data, targets.data])
-
-  const scenario = (PRESETS.find((p) => p.id === presetId) ?? PRESETS[0]).scenario
-  const result = useMemo(
-    () => simulate(pyramid, goals.data ?? [], scenario, assumptions, toLocalIsoDate()),
-    [pyramid, goals.data, scenario, assumptions],
-  )
 
   const month = (yearMonth: string | null) =>
     yearMonth == null
@@ -50,34 +35,10 @@ export function SimulationSection({ pyramid }: { pyramid: WealthPyramid }) {
   const accountLabel = (row: AccountImpact) =>
     row.kind === 'account' ? row.name ?? '' : t(`analysis.simulation.rows.${row.kind}`)
 
-  const delta = result.afterEur - result.beforeEur
-
   return (
-    <div className="space-y-6">
+    <>
       <Card>
-        <CardHeader>
-          <CardTitle>{t('analysis.simulation.title')}</CardTitle>
-        </CardHeader>
         <CardContent className="space-y-5">
-          <div className="flex flex-wrap gap-2" role="group" aria-label={t('analysis.simulation.presetsLabel')}>
-            {PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                aria-pressed={preset.id === presetId}
-                onClick={() => setPresetId(preset.id)}
-                className={cn(
-                  'inline-flex h-8 items-center rounded-md px-3 text-xs font-medium transition-colors',
-                  preset.id === presetId
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-muted text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {t(`analysis.simulation.presets.${preset.id}`)}
-              </button>
-            ))}
-          </div>
-
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl bg-muted/40 px-4 py-3">
               <p className="text-xs text-muted-foreground">{t('analysis.simulation.before')}</p>
@@ -91,7 +52,7 @@ export function SimulationSection({ pyramid }: { pyramid: WealthPyramid }) {
                 <CurrencyDisplay value={result.afterEur} />
               </p>
               <p className="mt-1 text-sm tabular-nums">
-                <CurrencyDisplay value={delta} showSign colorBySign />
+                <CurrencyDisplay value={result.afterEur - result.beforeEur} showSign colorBySign />
               </p>
             </div>
             <div className="rounded-xl bg-muted/40 px-4 py-3">
@@ -169,8 +130,88 @@ export function SimulationSection({ pyramid }: { pyramid: WealthPyramid }) {
           )}
         </CardContent>
       </Card>
+    </>
+  )
+}
 
-      <p className="text-xs text-muted-foreground">{t('analysis.simulation.disclaimer')}</p>
+export function SimulationSection({
+  pyramid,
+  onConfigureExpenses,
+}: {
+  pyramid: WealthPyramid
+  onConfigureExpenses?: () => void
+}) {
+  const { t } = useTranslation()
+  const [presetId, setPresetId] = useState(PRESETS[0].id)
+  const goals = useGoals()
+  const projection = useProjection(20)
+  const targets = useAllocationTargets()
+  const loading = goals.isLoading || projection.isLoading || targets.isLoading
+
+  const defaults = useMemo<Assumptions>(() => ({
+    annualReturnPercent:
+      projection.data?.scenarios.find((s) => s.key === 'REFERENCE')?.annualPercent ?? 0,
+    monthlySavingsEur: projection.data?.monthlyInflowEur ?? 0,
+    monthlyExpensesEur: targets.data?.monthlyEssentialExpenses ?? 0,
+  }), [projection.data, targets.data])
+
+  const active = useMemo(
+    () => ({ scenario: (PRESETS.find((p) => p.id === presetId) ?? PRESETS[0]).scenario, assumptions: defaults }),
+    [presetId, defaults],
+  )
+
+  const result = useMemo(
+    () => simulate(pyramid, goals.data ?? [], active.scenario, active.assumptions, toLocalIsoDate()),
+    [pyramid, goals.data, active],
+  )
+
+  // Without stated expenses a loss of income would read as "no impact": ask for them instead.
+  const expensesMissing = active.scenario.incomeLossMonths > 0 && active.assumptions.monthlyExpensesEur <= 0
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('analysis.simulation.title')}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t('analysis.simulation.presetsLabel')}>
+            {PRESETS.map(({ id }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={id === presetId}
+                onClick={() => setPresetId(id)}
+                className={cn(
+                  'inline-flex h-8 items-center rounded-md px-3 text-xs font-medium transition-colors',
+                  id === presetId
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {t(`analysis.simulation.presets.${id}`)}
+              </button>
+            ))}
+          </div>
+
+          {expensesMissing && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border/60 bg-muted/25 px-4 py-3 text-sm text-muted-foreground">
+              <span>{t('analysis.simulation.expensesMissing')}</span>
+              {onConfigureExpenses && (
+                <Button variant="outline" size="sm" onClick={onConfigureExpenses}>
+                  {t('analysis.simulation.configureExpenses')}
+                </Button>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {loading ? (
+        <Skeleton className="h-48 w-full rounded-xl" />
+      ) : (
+        !expensesMissing && <Result result={result} assumptions={active.assumptions} />
+      )}
     </div>
   )
 }

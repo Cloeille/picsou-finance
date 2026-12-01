@@ -81,9 +81,26 @@ export const PRESETS: readonly Preset[] = [
   { id: 'incomeLoss', scenario: { shocks: {}, incomeLossMonths: 6 } },
 ]
 
-const CASH_TYPES: ReadonlySet<AccountType> = new Set([
-  'CHECKING', 'SAVINGS', 'LEP', 'LIVRET_A', 'LDDS', 'LIVRET_JEUNE', 'PEL', 'CEL',
-])
+/**
+ * The class of an account the pyramid does not list (hidden, or a pocket), as `WealthTier.of` in
+ * backend-rs/src/ledger/model.rs. Null for what a shock does not move (loans, cards, peer loans).
+ */
+export function classOfAccountType(type: AccountType): ShockClass | null {
+  switch (type) {
+    case 'CHECKING': case 'SAVINGS': case 'LEP': case 'LIVRET_A': case 'LDDS': case 'LIVRET_JEUNE': case 'PEL': case 'CEL':
+      return 'CASH'
+    case 'REAL_ESTATE': case 'SCPI':
+      return 'REAL_ESTATE'
+    case 'PEA': case 'COMPTE_TITRES': case 'EMPLOYEE_SAVINGS': case 'ASSURANCE_VIE': case 'PER': case 'BROKERAGE':
+      return 'EQUITY'
+    case 'CRYPTO':
+      return 'CRYPTO'
+    case 'PRECIOUS_METALS': case 'OTHER':
+      return 'ALTERNATIVE'
+    default:
+      return null
+  }
+}
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100
@@ -190,8 +207,15 @@ function goalImpacts(
     let loss = 0
     for (const account of goal.accounts) {
       const row = accounts.get(account.id)
-      if (row) loss += row.beforeEur - row.afterEur
-      else if (CASH_TYPES.has(account.type)) loss += account.currentBalanceEur * -(scenario.shocks.CASH ?? 0) / 100
+      if (row) {
+        loss += row.beforeEur - row.afterEur
+        continue
+      }
+      // Not in the pyramid: shock it by its type, at the member's share like `currentTotal`.
+      const cls = classOfAccountType(account.type)
+      if (cls == null) continue
+      const share = (account.sharePercent ?? 100) / 100
+      loss += account.currentBalanceEur * share * -(scenario.shocks[cls] ?? 0) / 100
     }
     const pace = goal.avgMonthlyContribution ?? 0
     const before = monthsToReach(goal.currentTotal, goal.targetAmount, pace, 0)

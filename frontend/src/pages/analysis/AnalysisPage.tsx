@@ -139,7 +139,10 @@ export function AnalysisPage() {
 
             {activeTab === 'projection' && <ProjectionSection />}
 
-            {activeTab === 'simulation' && <SimulationSection pyramid={pyramid.data} />}
+            {activeTab === 'simulation' && <SimulationSection
+                pyramid={pyramid.data}
+                onConfigureExpenses={targets.data ? () => openTargets('expenses') : undefined}
+              />}
           </div>
         </div>
       )}

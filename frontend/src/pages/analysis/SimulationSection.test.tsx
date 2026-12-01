@@ -1,14 +1,15 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { SimulationSection } from './SimulationSection'
 import type { GoalProgress, WealthPyramid } from '@/types/api'
 
+const expenses = vi.hoisted(() => ({ value: 2000 as number | null }))
 vi.mock('@/features/analysis/hooks', () => ({
   useProjection: () => ({
     data: { monthlyInflowEur: 1000, scenarios: [{ key: 'REFERENCE', annualPercent: 0, riskyDelta: 0, points: [] }] },
   }),
-  useAllocationTargets: () => ({ data: { monthlyEssentialExpenses: 2000 } }),
+  useAllocationTargets: () => ({ data: { monthlyEssentialExpenses: expenses.value } }),
 }))
 
 const goals: GoalProgress[] = [
@@ -45,6 +46,22 @@ const pyramid: WealthPyramid = {
 }
 
 describe('SimulationSection', () => {
+  beforeEach(() => {
+    expenses.value = 2000
+  })
+
+  it('asks for the expenses instead of showing a loss of income with no impact', () => {
+    expenses.value = null
+    const configure = vi.fn()
+    render(<SimulationSection pyramid={pyramid} onConfigureExpenses={configure} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.incomeLoss' }))
+
+    expect(screen.getByText('analysis.simulation.expensesMissing')).toBeInTheDocument()
+    expect(screen.queryByText('analysis.simulation.after')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.configureExpenses' }))
+    expect(configure).toHaveBeenCalledOnce()
+  })
+
   it('shows the equity crash by account and the goal date it moves', () => {
     render(<SimulationSection pyramid={pyramid} />)
 

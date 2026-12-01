@@ -534,7 +534,7 @@
       "months_one": "{{count}} Monat",
       "months_other": "{{count}} Monate",
       "unreachable": "Nicht erreicht",
-      "assumedReturn": "Annahmen: Jahresrendite {{rate}}",
+      "assumedReturn": "Hypothetisches Szenario, keine Finanzberatung, nichts wird gespeichert. Annahmen: Jahresrendite {{rate}}",
       "assumedSavings": "monatliche Sparrate",
       "assumedExpenses": "monatliche Ausgaben",
       "byClass": "Nach Anlageklasse",
@@ -555,7 +555,8 @@
         "propertyDebt": "Immobilienkredit",
         "incomeLoss": "Ausgaben ohne Einkommen"
       },
-      "disclaimer": "Ein hypothetisches Szenario auf Basis Ihrer aktuellen Daten. Keine Finanzberatung, und nichts wird gespeichert."
+      "expensesMissing": "Geben Sie Ihre monatlichen Grundausgaben an, um einen Einkommensverlust zu simulieren.",
+      "configureExpenses": "Ausgaben angeben"
     }
   },
   "accountTypes": {

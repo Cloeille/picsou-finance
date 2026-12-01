@@ -33,7 +33,9 @@ the scenario, the assumptions and today's date:
    at 600 months, shown as "not reached" beyond.
 5. Each savings goal loses what the shock takes from its linked accounts and keeps its observed
    pace, with no return (as the goal page counts it). The expected month before and after the
-   shock, and the slip, are shown. A goal with no observed pace has no date.
+   shock, and the slip, are shown. A goal with no observed pace has no date. A linked account the
+   pyramid does not list (hidden, or a pocket) is shocked by its account type, the same mapping
+   as `WealthTier.of`, at the member's `sharePercent`, like the goal's `currentTotal`.
 
 ### Presets
 
@@ -64,7 +66,10 @@ the scenario, the assumptions and today's date:
 ## Gotchas / Pitfalls
 
 - Nothing is persisted: the tab only reads queries. No snapshot, goal or account is changed.
-- The assumptions are printed under the result. With no recurring investment the savings are 0
+- Loss of income needs the monthly essential expenses (Analysis targets). Without them the tab
+  asks for them instead of showing a result with no impact.
+- The assumptions are printed under the result, with the "not financial advice, nothing is
+  saved" notice, rather than as a footer (CONTRIBUTING §9 forbids filler card footers). With no recurring investment the savings are 0
   and recovery can only come from the return.
 - "Bonds" is not a class of the pyramid: bond funds count as equities there. A per-region or
   bond shock needs the diversification payload and is out of scope of this first version.

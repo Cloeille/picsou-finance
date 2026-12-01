@@ -545,7 +545,7 @@
       "months_one": "{{count}} mois",
       "months_other": "{{count}} mois",
       "unreachable": "Non atteint",
-      "assumedReturn": "Hypothèses : rendement annuel {{rate}}",
+      "assumedReturn": "Scénario hypothétique, pas un conseil financier, rien n'est enregistré. Hypothèses : rendement annuel {{rate}}",
       "assumedSavings": "épargne mensuelle",
       "assumedExpenses": "dépenses mensuelles",
       "byClass": "Par classe d'actifs",
@@ -566,7 +566,8 @@
         "propertyDebt": "Crédit immobilier",
         "incomeLoss": "Dépenses sans revenus"
       },
-      "disclaimer": "Scénario hypothétique calculé sur vos données actuelles. Ce n'est pas un conseil financier, et rien n'est enregistré."
+      "expensesMissing": "Indiquez vos dépenses mensuelles essentielles pour simuler une perte de revenus.",
+      "configureExpenses": "Renseigner mes dépenses"
     }
   },
   "accountTypes": {

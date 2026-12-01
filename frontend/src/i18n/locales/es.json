@@ -534,7 +534,7 @@
       "months_one": "{{count}} mes",
       "months_other": "{{count}} meses",
       "unreachable": "No alcanzado",
-      "assumedReturn": "Hipótesis: rentabilidad anual {{rate}}",
+      "assumedReturn": "Escenario hipotético, no es asesoramiento financiero, no se guarda nada. Hipótesis: rentabilidad anual {{rate}}",
       "assumedSavings": "ahorro mensual",
       "assumedExpenses": "gastos mensuales",
       "byClass": "Por clase de activo",
@@ -555,7 +555,8 @@
         "propertyDebt": "Hipoteca",
         "incomeLoss": "Gastos sin ingresos"
       },
-      "disclaimer": "Un escenario hipotético calculado con sus datos actuales. No es asesoramiento financiero y no se guarda nada."
+      "expensesMissing": "Indique sus gastos mensuales esenciales para simular una pérdida de ingresos.",
+      "configureExpenses": "Indicar mis gastos"
     }
   },
   "accountTypes": {

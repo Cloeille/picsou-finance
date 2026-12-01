@@ -545,7 +545,7 @@
       "months_one": "{{count}} month",
       "months_other": "{{count}} months",
       "unreachable": "Not reached",
-      "assumedReturn": "Assumptions: annual return {{rate}}",
+      "assumedReturn": "Hypothetical scenario, not financial advice, nothing is saved. Assumptions: annual return {{rate}}",
       "assumedSavings": "monthly savings",
       "assumedExpenses": "monthly expenses",
       "byClass": "By asset class",
@@ -566,7 +566,8 @@
         "propertyDebt": "Mortgage",
         "incomeLoss": "Expenses with no income"
       },
-      "disclaimer": "A hypothetical scenario computed from your current data. This is not financial advice, and nothing is saved."
+      "expensesMissing": "State your essential monthly expenses to simulate a loss of income.",
+      "configureExpenses": "Set my expenses"
     }
   },
   "accountTypes": {
