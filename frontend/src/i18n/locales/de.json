@@ -2355,9 +2355,16 @@
     "tabs": {
       "appearance": "Darstellung",
       "profile": "Profil & Konto",
+      "sync": "Synchronisierung",
       "security": "Sicherheit",
       "api": "API & Apps",
       "system": "Bereich & System"
+    },
+    "sync": {
+      "connections": "Bankverbindungen",
+      "connectionsDescription": "Eine Bank, einen Broker oder einen Import hinzufügen und eine abgelaufene Verbindung erneuern.",
+      "syncNow": "Jetzt synchronisieren",
+      "syncNowDescription": "Alle Konten aktualisieren und sehen, welche eine erneute Anmeldung brauchen."
     },
     "profilePhoto": "Profilbild",
     "profilePhotoUpload": "Foto auswählen",

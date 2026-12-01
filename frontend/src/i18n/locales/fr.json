@@ -2666,9 +2666,16 @@
     "tabs": {
       "appearance": "Apparence",
       "profile": "Profil et compte",
+      "sync": "Synchronisation",
       "security": "Sécurité",
       "api": "API et applications",
       "system": "Espace et système"
+    },
+    "sync": {
+      "connections": "Connexions bancaires",
+      "connectionsDescription": "Ajouter une banque, un courtier ou un import, et reconnecter une connexion expirée.",
+      "syncNow": "Synchroniser maintenant",
+      "syncNowDescription": "Mettre à jour tous vos comptes et voir ceux qui demandent une reconnexion."
     },
     "profilePhoto": "Photo de profil",
     "profilePhotoUpload": "Choisir une photo",

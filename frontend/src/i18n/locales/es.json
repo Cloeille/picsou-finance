@@ -2355,9 +2355,16 @@
     "tabs": {
       "appearance": "Apariencia",
       "profile": "Perfil y Cuenta",
+      "sync": "Sincronización",
       "security": "Seguridad",
       "api": "API y Apps",
       "system": "Espacio y Sistema"
+    },
+    "sync": {
+      "connections": "Conexiones bancarias",
+      "connectionsDescription": "Añadir un banco, un bróker o una importación, y volver a conectar una conexión caducada.",
+      "syncNow": "Sincronizar ahora",
+      "syncNowDescription": "Actualizar todas sus cuentas y ver cuáles necesitan que vuelva a conectarse."
     },
     "profilePhoto": "Foto de perfil",
     "profilePhotoUpload": "Elegir una foto",
