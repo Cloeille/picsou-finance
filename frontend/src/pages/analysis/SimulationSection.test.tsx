@@ -94,7 +94,7 @@ describe('SimulationSection', () => {
     // The drop reads like the dashboard's change: arrow, signed amount and share, all in red.
     const change = screen.getByTestId('simulation-change')
     expect(change).toHaveClass(NEGATIVE_AMOUNT_CLASS)
-    expect(change).toHaveTextContent(/[-\u2212]€20,000/)
+    expect(change).toHaveTextContent(/[-\u2212]\D20,000\.00/)
     // 20 000 of 112 000: the share sits in parentheses (formatPercent's minus sign is U+2212).
     expect(change).toHaveTextContent(/\([-\u2212]17\.9\s?%\)/)
     // Only the lines the crash moves turn red; the others stay in ink.
