@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **CSV statement import no longer blocks the database on exchange rates.** The import of a
+  statement into a non-EUR manual account asks the rates it needs before it opens its write
+  transaction, so a slow rate provider no longer stalls every other write on SQLite.
 - **No more unique-key failures on concurrent price and balance snapshots.** Price refreshes,
   history backfills, syncs and the daily snapshot job write the day's row with one atomic
   statement, so two writers of the same day no longer abort each other (a failed sync on
