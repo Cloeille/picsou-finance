@@ -592,7 +592,8 @@
     "brokerage": "Compte de courtage",
     "scpi": "SCPI",
     "creditCard": "Carte de crédit",
-    "peerLoan": "Prêt entre particuliers"
+    "peerLoan": "Prêt entre particuliers",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "Le montant prêté, la date, et si besoin un taux et une prévision.",

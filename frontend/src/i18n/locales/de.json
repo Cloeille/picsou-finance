@@ -581,7 +581,8 @@
     "brokerage": "Brokerage-Depot",
     "scpi": "SCPI",
     "creditCard": "Kreditkarte",
-    "peerLoan": "Privatdarlehen"
+    "peerLoan": "Privatdarlehen",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "Der verliehene Betrag, das Datum und optional ein Zinssatz und eine Prognose.",

@@ -22,17 +22,19 @@ export const ACCOUNT_TYPES: { value: AccountType; labelKey: string }[] = [
   { value: 'LOAN', labelKey: 'accountTypes.loan' },
   { value: 'CREDIT_CARD', labelKey: 'accountTypes.creditCard' },
   { value: 'PEER_LOAN', labelKey: 'accountTypes.peerLoan' },
+  { value: 'CROWDFUNDING', labelKey: 'accountTypes.crowdfunding' },
   { value: 'OTHER', labelKey: 'accountTypes.other' },
 ]
 
 /**
  * Mirrors `AccountType.isLedger()` on the backend: these types are not cash ledgers. Investment
- * accounts derive their balance from positions; SCPI, property and employee savings are valued.
+ * accounts derive their balance from positions; SCPI, property, crowdfunding and employee savings
+ * are valued.
  * A ledger import cannot target them, and a manual transaction never rewrites their balance.
  */
 export const NON_LEDGER_ACCOUNT_TYPES: AccountType[] = [
   'PEA', 'COMPTE_TITRES', 'CRYPTO', 'ASSURANCE_VIE', 'PER', 'PRECIOUS_METALS', 'BROKERAGE', 'EMPLOYEE_SAVINGS',
-  'REAL_ESTATE', 'SCPI', 'PEER_LOAN',
+  'REAL_ESTATE', 'SCPI', 'PEER_LOAN', 'CROWDFUNDING',
 ]
 
 /**

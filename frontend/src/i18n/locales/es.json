@@ -581,7 +581,8 @@
     "brokerage": "Cuenta de corretaje",
     "scpi": "SCPI",
     "creditCard": "Tarjeta de crédito",
-    "peerLoan": "Préstamo entre particulares"
+    "peerLoan": "Préstamo entre particulares",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "El importe prestado, la fecha y, opcionalmente, un tipo de interés y una previsión.",

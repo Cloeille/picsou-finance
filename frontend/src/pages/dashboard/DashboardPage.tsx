@@ -50,7 +50,9 @@ type WealthMode = 'net' | 'gross' | 'financial'
 // metals are tangible movables; OTHER has an unknown nature and must not inflate
 // the figure by default. A peer loan is a real asset but neither liquid nor
 // invested, so it counts in net and gross wealth only. SCPI stays in: a share
-// of a real-estate fund is an intangible, exchangeable security.
+// of a real-estate fund is an intangible, exchangeable security. CROWDFUNDING stays in
+// too: a bond on a project is money the member placed to earn a return, unlike a loan
+// to someone they know.
 const EXCLUDED_FINANCIAL = new Set(['CHECKING', 'LOAN', 'REAL_ESTATE', 'PRECIOUS_METALS', 'PEER_LOAN', 'OTHER'])
 
 const AddAccountModal = lazyWithRetry(() =>
