@@ -178,13 +178,7 @@ function BudgetPreferencesCard() {
               </div>
 
               {data.aiAvailable && (
-                <div
-                  className={
-                    data.aiMode === 'AUTO_HIGH_CONFIDENCE'
-                      ? 'mt-4 grid gap-4 rounded-xl bg-muted/35 p-4 sm:grid-cols-2 sm:items-end'
-                      : 'mt-4 max-w-md rounded-xl bg-muted/35 p-4'
-                  }
-                >
+                <div className="mt-4 max-w-md space-y-4">
                   <div className="space-y-1.5">
                     <Label htmlFor="ai-mode">{t('budget.settings.aiModeLabel')}</Label>
                     <NativeSelect
@@ -200,7 +194,7 @@ function BudgetPreferencesCard() {
                   </div>
 
                   {data.aiMode === 'AUTO_HIGH_CONFIDENCE' && (
-                    <div className="space-y-2.5 pb-1">
+                    <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <Label htmlFor="ai-threshold">{t('budget.settings.aiThresholdLabel')}</Label>
                         <Badge variant="outline" className="bg-background tabular-nums">
