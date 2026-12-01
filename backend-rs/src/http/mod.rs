@@ -625,14 +625,20 @@ async fn catch_panics(request: Request, next: Next) -> Response {
 /// waiting on `/auth/complete`; axum then drops the handler with it, and the session the bank just
 /// granted was never stored, so the panel's status polling waited for nothing. The handler runs as
 /// its own task, so only the answer is lost; each connector's own timeouts still bound it, and a
-/// panic is handed back to `catch_panics`.
+/// panic is handed back to `catch_panics`. Enable Banking's completion is
+/// `/api/sync/complete` (#920): a bank with several accounts (N26 and its Spaces) outlasts the
+/// phone's browser, and the requisition stayed pending with nothing imported.
 async fn finish_login_completions(request: Request, next: Next) -> Response {
-    if request.method() != Method::POST || !request.uri().path().ends_with("/auth/complete") {
+    if request.method() != Method::POST || !is_login_completion(request.uri().path()) {
         return next.run(request).await;
     }
     tokio::spawn(next.run(request))
         .await
         .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
+}
+
+fn is_login_completion(path: &str) -> bool {
+    path.ends_with("/auth/complete") || path == "/api/sync/complete"
 }
 
 /// No route: the SPA for a browser read outside the backend, else Spring's 404.
@@ -737,6 +743,52 @@ mod tests {
             .expect("build the request");
 
         // The OS dropped the request: its future goes away unanswered.
+        let answered = tokio::time::timeout(Duration::from_millis(50), app.call(request)).await;
+        assert!(answered.is_err());
+        release.notify_one();
+
+        tokio::time::timeout(Duration::from_secs(5), done_rx)
+            .await
+            .expect("the completion ran to its end")
+            .expect("the handler finished");
+    }
+
+    #[test]
+    fn every_bank_login_completion_outlives_the_browser() {
+        assert!(is_login_completion("/api/caisse-epargne/auth/complete"));
+        assert!(is_login_completion("/api/sync/complete"));
+        assert!(!is_login_completion("/api/sync/complete/extra"));
+        assert!(!is_login_completion("/api/setup/complete"));
+        assert!(!is_login_completion("/api/recurring/1/confirm"));
+    }
+
+    #[tokio::test]
+    async fn an_enable_banking_completion_runs_to_its_end_after_the_browser_left() {
+        use std::time::Duration;
+        use tower::Service;
+
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let done_tx = Arc::new(std::sync::Mutex::new(Some(done_tx)));
+        let handler = {
+            let release = release.clone();
+            move || async move {
+                // The bank still has balances to send when the phone's browser goes away.
+                release.notified().await;
+                if let Some(tx) = done_tx.lock().expect("lock").take() {
+                    let _ = tx.send(());
+                }
+            }
+        };
+        let mut app: Router = Router::new()
+            .route("/api/sync/complete", axum::routing::post(handler))
+            .layer(from_fn(finish_login_completions));
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/api/sync/complete")
+            .body(axum::body::Body::empty())
+            .expect("build the request");
+
         let answered = tokio::time::timeout(Duration::from_millis(50), app.call(request)).await;
         assert!(answered.is_err());
         release.notify_one();
