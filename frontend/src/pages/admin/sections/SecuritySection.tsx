@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useForm, useFieldArray, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -31,21 +31,63 @@ export function SecuritySection({ settings }: { settings: AdminSecuritySettings 
   const update = useUpdateSecurity()
   const reloadCors = useReloadCorsFromEnv()
 
-  const { register, handleSubmit, control, reset, formState } = useForm<FormValues>({
+  const { register, handleSubmit, control, getValues, setValue, reset, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: settings,
+    defaultValues: {
+      allowedOrigins: settings.allowedOrigins,
+      secureCookies: settings.secureCookies,
+    },
   })
 
-  useEffect(() => { reset(settings) }, [settings, reset])
+  // Sync server refreshes into a pristine form without wiping unsaved edits on
+  // background refetches, and skip identical-content refetches so useFieldArray
+  // does not regenerate keys and drop input focus.
+  const syncIfClean = useEffectEvent((next: FormValues) => {
+    if (formState.isDirty) return
+    const current = getValues()
+    const sameOrigins =
+      current.allowedOrigins.length === next.allowedOrigins.length &&
+      current.allowedOrigins.every((origin, i) => origin === next.allowedOrigins[i])
+    if (sameOrigins && current.secureCookies === next.secureCookies) return
+    reset(next)
+  })
+
+  useEffect(() => {
+    syncIfClean({
+      allowedOrigins: settings.allowedOrigins,
+      secureCookies: settings.secureCookies,
+    })
+  }, [settings.allowedOrigins, settings.secureCookies])
 
   const { fields, append, remove } = useFieldArray({ control, name: 'allowedOrigins' as never })
 
   const onSubmit = handleSubmit(async (values) => {
-    await update.mutateAsync({
+    const payload = {
       allowedOrigins: values.allowedOrigins.filter((o) => o.trim().length > 0),
       secureCookies: values.secureCookies,
-    })
+    }
+    try {
+      await update.mutateAsync(payload)
+    } catch {
+      return
+    }
+    reset(payload)
   })
+
+  const handleReloadCors = () => {
+    reloadCors.mutate(undefined, {
+      onSuccess: (data) => {
+        const currentSecureCookies = getValues('secureCookies')
+        reset({
+          allowedOrigins: data.allowedOrigins,
+          secureCookies: settings.secureCookies,
+        })
+        if (currentSecureCookies !== settings.secureCookies) {
+          setValue('secureCookies', currentSecureCookies, { shouldDirty: true })
+        }
+      },
+    })
+  }
 
   return (
     <Card className="rounded-xl bg-card">
@@ -86,7 +128,7 @@ export function SecuritySection({ settings }: { settings: AdminSecuritySettings 
                 variant="outline"
                 size="sm"
                 className="mt-1"
-                onClick={() => reloadCors.mutate()}
+                onClick={handleReloadCors}
                 disabled={reloadCors.isPending}
                 title={t('admin.security.reloadFromEnvHint')}
               >

@@ -5,7 +5,7 @@ import { SortableTableHead } from '@/components/shared/SortableTableHead'
 import { useTableSort, type SortColumns } from '@/hooks/use-table-sort'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { signedAmountClass } from '@/lib/money'
-import { cn, localeFromLanguage } from '@/lib/utils'
+import { cn, localeFromLanguage, toDate } from '@/lib/utils'
 import { TrendDown, TrendUp } from '@phosphor-icons/react'
 import {
   Table,
@@ -65,7 +65,7 @@ export function RealizedPnlSection({ accountId, enabled = true }: RealizedPnlSec
   const { currency, realizedTotal } = data
 
   const formatDate = (iso: string) => {
-    const d = new Date(iso)
+    const d = toDate(iso)
     return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(locale)
   }
 
