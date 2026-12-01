@@ -42,7 +42,12 @@ export function AnalysisPage() {
     if (!open) setTargetsInitialFocus(undefined)
   }
 
-  const hasWealth = (pyramid.data?.totalAssetsEur ?? 0) !== 0
+  // Net of the mortgage, the total can be zero while a shock still moves the assets behind it.
+  const hasWealth = pyramid.data != null && (
+    pyramid.data.totalAssetsEur !== 0 ||
+    pyramid.data.safetyNet.valueEur + pyramid.data.safetyNet.dailyCashEur !== 0 ||
+    pyramid.data.tiers.some((tier) => tier.accounts.some((line) => line.valueEur !== 0))
+  )
 
   const tabs: Array<{ id: AnalysisTab; label: string }> = [
     { id: 'pyramid', label: t('analysis.tabs.pyramid') },

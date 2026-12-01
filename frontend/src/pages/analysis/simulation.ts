@@ -25,7 +25,7 @@ export interface ClassImpact {
   afterEur: number
 }
 
-export type AccountRowKind = 'account' | 'cash' | 'propertyDebt'
+export type AccountRowKind = 'account' | 'cash' | 'propertyDebt' | 'incomeLoss'
 
 export interface AccountImpact {
   kind: AccountRowKind
@@ -174,6 +174,9 @@ export function simulate(
   }
 
   const incomeLossEur = round2(scenario.incomeLossMonths * assumptions.monthlyExpensesEur)
+  if (incomeLossEur > 0) {
+    byAccount.push({ kind: 'incomeLoss', accountId: null, name: null, beforeEur: 0, afterEur: -incomeLossEur })
+  }
   const beforeEur = round2(byClass.reduce((sum, c) => sum + c.beforeEur, 0))
   const afterEur = round2(byClass.reduce((sum, c) => sum + c.afterEur, 0) - incomeLossEur)
   const recoveryMonths = monthsToReach(

@@ -28,6 +28,7 @@ the scenario, the assumptions and today's date:
 2. Property falls on its gross value; the loan does not fall with it. The loan is
    `sum(accounts) - tier.valueEur` and appears as its own row in the per-account table.
 3. Loss of income for N months removes N × monthly expenses and pauses savings for N months.
+   The expenses appear as their own row in both tables, so each table adds up to the result.
 4. Recovery is the number of months for the shocked wealth to reach today's level again, saving
    the monthly amount after the paused months and compounding the assumed return monthly. Capped
    at 600 months, shown as "not reached" beyond.
@@ -68,6 +69,10 @@ the scenario, the assumptions and today's date:
 - Nothing is persisted: the tab only reads queries. No snapshot, goal or account is changed.
 - Loss of income needs the monthly essential expenses (Analysis targets). Without them the tab
   asks for them instead of showing a result with no impact.
+- A failed goals, projection or targets query shows an error with a retry, never a result built
+  on the fallback values (no goals, no return, no expenses).
+- The Analysis page opens as soon as some account carries a value, even at zero net wealth: a
+  property fully offset by its mortgage still loses money under a property shock.
 - The assumptions are printed under the result, with the "not financial advice, nothing is
   saved" notice, rather than as a footer (CONTRIBUTING §9 forbids filler card footers). With no recurring investment the savings are 0
   and recovery can only come from the return.
@@ -79,4 +84,5 @@ the scenario, the assumptions and today's date:
 
 - `simulation.test.ts`: preset crash by class and account, a custom multi-shock scenario with
   expected figures on synthetic holdings, goal slips, unreachable goals, inputs left unchanged.
-- `SimulationSection.test.tsx`: rendering, preset switch, assumptions shown.
+- `SimulationSection.test.tsx`: rendering, preset switch, assumptions shown, error with retry.
+- `AnalysisPage.test.tsx`: the page opens for a property its mortgage cancels.

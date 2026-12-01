@@ -87,6 +87,17 @@ describe('simulate', () => {
     expect(result.recoveryMonths).toBe(65)
   })
 
+  it('lists the expenses paid without income in the account breakdown, so its rows add up to the total', () => {
+    const result = simulate(pyramid, [], PRESETS.find((p) => p.id === 'incomeLoss')!.scenario, assumptions, TODAY)
+
+    expect(result.afterEur).toBe(225000)
+    expect(result.byAccount.find((a) => a.kind === 'incomeLoss')).toEqual({
+      kind: 'incomeLoss', accountId: null, name: null, beforeEur: 0, afterEur: -12000,
+    })
+    expect(result.byAccount.reduce((sum, a) => sum + a.afterEur, 0)).toBe(225000)
+    expect(result.byAccount.reduce((sum, a) => sum + a.beforeEur, 0)).toBe(237000)
+  })
+
   it('moves each savings goal date by what the shock takes from its accounts', () => {
     const goals = [
       goal({ id: 1, name: 'Equity goal', accounts: [account(2, 'PEA', 100000)], currentTotal: 100000, targetAmount: 120000, avgMonthlyContribution: 1000 }),
