@@ -243,10 +243,27 @@ async fn retry_failure_persists_failed_and_a_good_retry_links() {
     )
     .await;
     no_transactions(&b.server).await;
+    // Just failed: the automatic retry leaves it alone until the cooldown has passed, so a
+    // single sync run never calls the bank twice for the same requisition.
+    let too_soon = retry_failed_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(
+        too_soon.status,
+        SyncStatus::SkippedNotConnected,
+        "{too_soon:?}"
+    );
+    assert_eq!(status_of(&b.app, id).await.0, "FAILED");
+    b.app.clock.advance(
+        picsou::sync::enable_banking::service::RETRY_COOLDOWN
+            .to_std()
+            .unwrap()
+            + std::time::Duration::from_secs(60),
+    );
     let result = retry_failed_reporting(&b.app.state, b.member_id).await;
     assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
     assert_eq!(status_of(&b.app, id).await.0, "LINKED");
-    let retried = b.admin.post(&format!("/api/sync/{id}/retry")).send().await;
+    // The cooldown outlived the access token: sign in again for the manual retry.
+    let admin = b.app.login_admin().await;
+    let retried = admin.post(&format!("/api/sync/{id}/retry")).send().await;
     assert_eq!(retried.status, StatusCode::OK);
     assert_eq!(retried.json().as_array().unwrap().len(), 1);
 }
@@ -381,7 +398,12 @@ async fn retry_on_an_authorized_empty_session_marks_no_accounts_and_stops_furthe
         .expect(3)
         .mount(&b.server)
         .await;
+    let past_cooldown = picsou::sync::enable_banking::service::RETRY_COOLDOWN
+        .to_std()
+        .unwrap()
+        + std::time::Duration::from_secs(60);
 
+    b.app.clock.advance(past_cooldown);
     let first = retry_failed_reporting(&b.app.state, b.member_id).await;
     assert_eq!(first.status, SyncStatus::Failed);
     let error_code: Option<String> =
@@ -392,7 +414,8 @@ async fn retry_on_an_authorized_empty_session_marks_no_accounts_and_stops_furthe
             .unwrap();
     assert_eq!(error_code.as_deref(), Some("ENABLE_BANKING_NO_ACCOUNTS"));
 
-    // Subsequent scheduled retries must not hit Enable Banking again.
+    // Subsequent scheduled retries must not hit Enable Banking again, even past the cooldown.
+    b.app.clock.advance(past_cooldown);
     let second = retry_failed_reporting(&b.app.state, b.member_id).await;
     assert_eq!(second.status, SyncStatus::SkippedNotConnected);
 

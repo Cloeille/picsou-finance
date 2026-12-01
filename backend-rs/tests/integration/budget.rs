@@ -214,7 +214,7 @@ async fn settings_are_created_on_first_read_and_validated() {
     let s = c.get("/api/budget/settings").await;
     assert_eq!(
         s,
-        json!({"cycleStartDay": 1, "logoFetchEnabled": false, "aiCategorizationEnabled": false,
+        json!({"cycleStartDay": 1, "logoFetchEnabled": false, "aiAvailable": false,
         "aiMode": "AUTO_HIGH_CONFIDENCE", "aiConfidenceThreshold": 75,
         "currentCycleStart": "2026-01-01", "currentCycleEnd": "2026-01-31"})
     );
@@ -1063,9 +1063,10 @@ async fn recurring_label_matching_is_unicode_case_insensitive() {
     let series_id = created.json()["id"].as_i64().unwrap();
 
     // Direct lookup with lowercase accented equivalent must find the exact same row on both PG and SQLite.
-    let found = picsou::budget::recurring::find_by_label(&c.app.state.db, c.member, "élodie")
+    let by_label = picsou::budget::recurring::by_label(&c.app.state.db, c.member)
         .await
         .unwrap();
+    let found = by_label.get(&picsou::budget::recurring::label_key("élodie"));
     assert_eq!(found.map(|s| s.id), Some(series_id));
 
     // Detection on transactions with lowercase accented label updates the existing series instead of duplicating it.
@@ -1086,7 +1087,7 @@ async fn recurring_label_matching_is_unicode_case_insensitive() {
 }
 
 #[tokio::test]
-async fn ai_job_is_a_no_op_when_disabled_and_runs_the_plugged_categorizer_when_enabled() {
+async fn ai_job_needs_no_member_switch_and_abstains_until_a_provider_is_plugged() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
     let tx = c
@@ -1102,9 +1103,26 @@ async fn ai_job_is_a_no_op_when_disabled_and_runs_the_plugged_categorizer_when_e
         .post("/api/transactions/categorize-ai")
         .send()
         .await;
+    // No switch to turn on: the request is the opt-in. Without a provider every call abstains.
     assert_eq!(r.status, 202);
-    assert_eq!(r.json()["done"], true);
-    assert_eq!(r.json()["total"], 0);
+    assert_eq!(r.json()["total"], 1);
+    let mut first = Value::Null;
+    for _ in 0..100 {
+        first = c.get("/api/transactions/categorize-ai/status").await;
+        if first["done"] == true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        (
+            first["done"].clone(),
+            first["applied"].clone(),
+            first["suggested"].clone()
+        ),
+        (json!(true), json!(0), json!(0))
+    );
+    assert_eq!(c.get("/api/budget/settings").await["aiAvailable"], false);
 
     struct Fixed;
     #[async_trait::async_trait]
@@ -1131,7 +1149,8 @@ async fn ai_job_is_a_no_op_when_disabled_and_runs_the_plugged_categorizer_when_e
         }
     }
     c.app.state.budget.ai.set(Arc::new(Fixed));
-    c.client.put("/api/budget/settings").json(&json!({"cycleStartDay": 1, "aiCategorizationEnabled": true, "aiMode": "AUTO_HIGH_CONFIDENCE", "aiConfidenceThreshold": 80})).send().await;
+    assert_eq!(c.get("/api/budget/settings").await["aiAvailable"], true);
+    c.client.put("/api/budget/settings").json(&json!({"cycleStartDay": 1, "aiMode": "AUTO_HIGH_CONFIDENCE", "aiConfidenceThreshold": 80})).send().await;
     let r = c
         .client
         .post("/api/transactions/categorize-ai")
@@ -1450,4 +1469,118 @@ async fn envelopes_list_batches_multiple_rollups_leaves_and_empty_budgets() {
         ),
         (Some(unused), Some(false), "0".into())
     );
+}
+
+#[tokio::test]
+async fn envelopes_and_cashflow_convert_foreign_currency_transactions_to_euros() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let yahoo = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.9},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.9]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let (_, member) = app.create_member("alice", "password-1234").await;
+    let client = app.login("alice", "password-1234").await;
+    let c = Ctx {
+        app,
+        member,
+        client,
+    };
+
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    let r = c
+        .client
+        .post("/api/budgets")
+        .json(&json!({"categoryId": food, "monthlyLimit": 400.0}))
+        .send()
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+
+    c.tx(&checking, "2026-01-05", "-100", "Shop", Some(food))
+        .await;
+    let mut usd = NewTransaction::new(checking.id, day("2026-01-06"), "Diner", d("-100"));
+    usd.counterparty = Some("Diner".to_owned());
+    usd.category_id = Some(food);
+    usd.native_currency = "USD".to_owned();
+    transactions::insert(&c.app.state.db, &usd, epoch())
+        .await
+        .unwrap();
+
+    // 100 EUR + 100 USD at 0.90 = 190 EUR, not 200.
+    let b = &c.get("/api/budgets").await[0];
+    assert_eq!(d(&num(&b["spent"])), d("190"));
+}
+
+#[tokio::test]
+async fn concurrent_first_reads_seed_the_default_categories_once() {
+    let app = TestApp::with_admin().await;
+    let (_, member) = app.create_member("alice", "password-1234").await;
+    let db = &app.state.db;
+    let (a, b) = tokio::join!(
+        picsou::ledger::categorize::ensure_seeded(db, member, epoch()),
+        picsou::ledger::categorize::ensure_seeded(db, member, epoch()),
+    );
+    a.unwrap();
+    b.unwrap();
+    let (rows, slugs): (i64, i64) = picsou::db::query_as(
+        "SELECT COUNT(*), COUNT(DISTINCT slug) FROM category WHERE member_id = $1",
+    )
+    .bind(member)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert!(rows > 0);
+    assert_eq!(rows, slugs, "each default category exists once");
+    // A seeded member is answered without opening a write transaction.
+    picsou::ledger::categorize::ensure_seeded(db, member, epoch())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn forward_fill_reads_only_the_asked_accounts() {
+    let c = ctx().await;
+    let a = c.account("A", AccountType::Checking).await;
+    let b = c.account("B", AccountType::Checking).await;
+    for (id, bal) in [(a.id, "10"), (b.id, "20")] {
+        picsou::db::query(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+             VALUES ($1, $2, $3, $3, now(), 'DERIVED')",
+        )
+        .bind(id)
+        .bind(day("2026-01-02"))
+        .bind(d(bal))
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    }
+    let from = day("2026-01-01");
+    let only_a = picsou::ledger::snapshots::forward_fill_data(&c.app.state.db, from, Some(&[a.id]))
+        .await
+        .unwrap();
+    assert_eq!(only_a.len(), 1);
+    assert_eq!(only_a[0].account_id, a.id);
+    let none = picsou::ledger::snapshots::forward_fill_data(&c.app.state.db, from, Some(&[]))
+        .await
+        .unwrap();
+    assert!(none.is_empty());
+    let all = picsou::ledger::snapshots::forward_fill_data(&c.app.state.db, from, None)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 2);
 }

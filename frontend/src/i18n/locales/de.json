@@ -343,7 +343,8 @@
       "amountDue": "Zu zahlender Betrag",
       "dueDate": "Lastschriftdatum",
       "miles": "In diesem Zeitraum gesammelte Meilen"
-    }
+    },
+    "colorSwatch": "Farbe {{index}}"
   },
   "analysis": {
     "title": "Analyse",
@@ -473,7 +474,10 @@
       "customRateHint": "Geben Sie einen jährlichen Zinssatz (z. B. 12 %) für eine eigene Simulation ein.",
       "customRateResult": "In {{count}} Jahren ({{value}}):",
       "customRateGains": "Gewinn",
-      "customRateClear": "Eigenen Zinssatz löschen"
+      "customRateClear": "Eigenen Zinssatz löschen",
+      "planEnded": "Ihr Plan „{{name}}“ ist am {{date}} ausgelaufen.",
+      "planUpcoming": "Ihr Plan „{{name}}“ beginnt am {{date}}.",
+      "editPlanLink": "Bearbeiten"
     },
     "classification": {
       "title": "Wertpapier einordnen",
@@ -946,6 +950,16 @@
     "startDate": "Beginn",
     "endDate": "Ende",
     "until": "bis {{date}}",
+    "endedOn": "Beendet am {{date}}",
+    "startsOn": "Beginnt am {{date}}",
+    "endedHint": "Zählt nicht mehr zu Ihren monatlichen Einzahlungen.",
+    "schedule": "Monat {{current}} von {{total}}",
+    "perMonthSuffix": "/ Monat",
+    "endDatePast": "Dieses Enddatum liegt in der Vergangenheit: Der Plan zählt weder zu Ihren monatlichen Einzahlungen noch zur Projektion.",
+    "planStatus": {
+      "upcoming": "Geplant",
+      "ended": "Beendet"
+    },
     "recurringHint": "Ohne Enddatum läuft der Plan unbefristet. Die erwartete Rendite ist, sofern angegeben, der Satz, mit dem dieser Plan in der Projektion verzinst wird; sonst gilt der Satz der Kontoart.",
     "types": {
       "SAVINGS_TARGET": "Sparziel",
@@ -977,7 +991,7 @@
       "benchmarkLabel": "Zum französischen Durchschnitt",
       "benchmark": "Die durchschnittliche Sparquote der Haushalte in Frankreich liegt bei rund {{rate}} ihres verfügbaren Bruttoeinkommens",
       "needsIncome": "Trage dein monatliches Netto vor Steuern und deinen Quellensteuersatz ein, um deine Sparquote zu sehen.",
-      "goToSettings": "Zu den Einstellungen"
+      "setIncome": "Einkommen angeben"
     },
     "objectiveShort": "Ziel"
   },
@@ -1218,6 +1232,7 @@
       "connect": "Verbinden",
       "connectError": "Exchange konnte nicht verbunden werden. Prüfe deinen API-Key und dein Secret.",
       "connectErrorKeyOnly": "Exchange konnte nicht verbunden werden. Prüfe deinen API-Key.",
+      "sync": "Synchronisieren",
       "remove": "Entfernen",
       "removeConfirm": "Diesen Exchange entfernen?",
       "noExchanges": "Keine Exchanges verbunden",
@@ -1233,6 +1248,7 @@
       "connectError": "Wallet konnte nicht hinzugefügt werden. Prüfe die Adresse und versuche es erneut.",
       "syncError": "Synchronisierung fehlgeschlagen. Prüfe die Adresse oder versuche es später erneut.",
       "removeError": "Wallet konnte nicht entfernt werden. Bitte versuche es erneut.",
+      "sync": "Synchronisieren",
       "remove": "Entfernen",
       "removeConfirm": "Dieses Wallet entfernen?",
       "noWallets": "Keine Wallets im Blick",
@@ -1407,7 +1423,8 @@
       "trManualInfo": "Trade-Republic-Sitzungen enden nach etwa 24 Stunden. Gib zum erneuten Verbinden deine PIN oder dein Passwort ein; die Telefonnummer bleibt gespeichert.",
       "trSlowWarning": "Die Verbindung kann einen Moment dauern, das ist normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials."
+      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
+      "syncOne": "{{name}} synchronisieren"
     },
     "bourso": {
       "title": "BoursoBank",
@@ -3608,6 +3625,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
+      "recategorized_one": "{{count}} Umsatz automatisch kategorisiert.",
+      "recategorized_other": "{{count}} Umsätze automatisch kategorisiert.",
+      "recategorizedNone": "Kein offener Umsatz konnte automatisch kategorisiert werden.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "KI: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
@@ -3687,8 +3707,10 @@
       "logoHint": "Fetch brand logos online to show instead of monograms. Off by default and purely cosmetic — it never influences categorization.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
+      "aiAvailableHint": "Starten Sie sie über „Automatisieren“ im Tab Zu kategorisieren. Sie bearbeitet nur Umsätze, die Ihre Regeln nicht erkannt haben.",
+      "aiMissingAdmin": "Es ist keine KI konfiguriert. Konfigurieren Sie eine, um die übrigen Umsätze zu kategorisieren.",
+      "aiMissingMember": "Auf diesem Picsou ist keine KI konfiguriert. Der Administrator kann eine hinzufügen.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
-      "aiEnableLabel": "Enable AI suggestions",
       "aiModeLabel": "What the AI does with its answer",
       "aiModeOption": {
         "SUGGEST": "Only suggest",

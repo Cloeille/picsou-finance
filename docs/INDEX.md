@@ -39,7 +39,7 @@
 | 2026-06-02 | [Budget cycle, categorization engine, and transfer kind](./decisions/2026-06-02-budget-cycle-and-categorization.md) | Active |
 | 2026-06-05 | [Access-key auth + embedded MCP server](./decisions/2026-06-05-access-key-auth-and-embedded-mcp.md) | Active (amended) |
 | 2026-06-09 | [Offline merchant knowledge base and nested-route Budget IA](./decisions/2026-06-09-merchant-kb-and-budget-ia.md) | Active |
-| 2026-06-26 | [Optional AI transaction categorization via TransactionCategorizerPort](./decisions/2026-06-26-ai-transaction-categorization.md) | Active |
+| 2026-06-26 | [Optional AI transaction categorization via TransactionCategorizerPort](./decisions/2026-06-26-ai-transaction-categorization.md) | Active (member switch superseded) |
 | 2026-06-26 | [AI provider runtime admin config (DB-only, no restart)](./decisions/2026-06-26-ai-provider-runtime-admin-config.md) | Active |
 | 2026-06-28 | [Reconstruct Revolut pockets from PSD2 internal-transfer rows](./decisions/2026-06-28-revolut-pockets-reconstruction.md) | ⚠️ Superseded |
 | 2026-06-28 | [Savings livrets: classify accounts and project interest (not written to balance)](./decisions/2026-06-28-savings-livrets-interest-projection.md) | Active |
@@ -103,6 +103,8 @@
 | 2026-11-22 | [Dual-engine database architecture (Embedded SQLite + PostgreSQL)](./decisions/2026-11-22-sqlite-dual-engine.md) | Proposed |
 | 2026-11-24 | [A dependency cache and test shards for the Rust CI jobs](./decisions/2026-11-24-rust-ci-cache-and-shards.md) | Active |
 | 2026-11-25 | [How Picsou names a fund the provider does not identify](./decisions/2026-11-25-tracked-fund-isin.md) | Active |
+| 2026-11-30 | [Changelog fragments instead of edits to CHANGELOG.md](./decisions/2026-11-30-changelog-fragments.md) | Active |
+| 2026-12-01 | [AI categorization without a member switch](./decisions/2026-12-01-ai-categorization-without-member-switch.md) | Active |
 
 ## Feature notes
 
@@ -114,12 +116,12 @@
 | Feature | Last updated | Note |
 |---------|-------------|------|
 | Contributors page | 2026-11-30 | [contributors-page.md](./features/contributors-page.md) |
-| Desktop app (Linux shell) | 2026-11-15 | [desktop-app.md](./features/desktop-app.md) |
+| Desktop app (Linux shell) | 2026-11-30 | [desktop-app.md](./features/desktop-app.md) |
 | Encrypted archive Docker ⇄ desktop | 2026-11-28 | [docker-desktop-archive.md](./features/docker-desktop-archive.md) |
 | Scheduler catch-up after a missed slot | 2026-11-15 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |
 | MCP server + scoped access-keys | 2026-06-26 | [mcp-server.md](./features/mcp-server.md) |
 | Budget + OAuth2 tools in MCP | 2026-07-06 | [mcp-budget-oauth2.md](./features/mcp-budget-oauth2.md) |
-| Remote-MCP OAuth (claude.ai connector) | 2026-07-12 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
+| Remote-MCP OAuth (claude.ai connector) | 2026-11-30 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
 | Internationalization (FR/EN/DE/ES) | 2026-11-03 | [i18n.md](./features/i18n.md) |
 | German and Spanish strings awaiting translation | 2026-11-03 | [i18n-untranslated.md](./features/i18n-untranslated.md) |
 | Frontend utilities (lib/utils.ts) | 2026-11-01 | [frontend-utils.md](./features/frontend-utils.md) |

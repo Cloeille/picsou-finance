@@ -822,10 +822,12 @@ mod tests {
                 vec![account_json("", "1", "X", json!(1), "0000 1234 5678")],
             ),
         ]);
-        assert!(parse_accounts(&payload, &HashMap::new())
-            .unwrap()
-            .0
-            .is_empty());
+        assert!(
+            parse_accounts(&payload, &HashMap::new())
+                .unwrap()
+                .0
+                .is_empty()
+        );
         assert!(parse_accounts(&json!({"infoUdc": {}}), &HashMap::new()).is_err());
     }
 
@@ -908,13 +910,15 @@ mod tests {
         .unwrap();
         let dates: Vec<&str> = ops.iter().map(|o| o.date.as_str()).collect();
         assert_eq!(dates, vec!["2026-01-05", "2026-01-31"]);
-        assert!(parse_operations(&op_payload(vec![op_json(
-            "CARTE",
-            json!(-1),
-            "31-02-2026",
-            None
-        )]))
-        .is_none());
+        assert!(
+            parse_operations(&op_payload(vec![op_json(
+                "CARTE",
+                json!(-1),
+                "31-02-2026",
+                None
+            )]))
+            .is_none()
+        );
     }
 
     #[test]
@@ -948,11 +952,13 @@ mod tests {
             assert!(parse_operations(&op_payload(vec![bad])).is_none());
         }
         assert!(parse_operations(&json!({})).is_none());
-        assert!(parse_operations(&op_payload(vec![
-            op_json("CARTE", json!(-1), "05/01/2026", Some("x")),
-            op_json("CARTE", json!(-1), "05/01/2026", Some("x")),
-        ]))
-        .is_none());
+        assert!(
+            parse_operations(&op_payload(vec![
+                op_json("CARTE", json!(-1), "05/01/2026", Some("x")),
+                op_json("CARTE", json!(-1), "05/01/2026", Some("x")),
+            ]))
+            .is_none()
+        );
     }
 
     #[test]
@@ -985,16 +991,18 @@ mod tests {
                 pnl: Some("100.00".to_owned()),
             }]
         );
-        assert!(parse_positions(&json!({
-            "listofPortfolios": [{
-                "securityCode": "CASH",
-                "securityName": "Action A",
-                "quantityOwned": 10,
-                "valorizationValuation": 1000,
-                "profitLossValorisation": 100
-            }]
-        }))
-        .is_none());
+        assert!(
+            parse_positions(&json!({
+                "listofPortfolios": [{
+                    "securityCode": "CASH",
+                    "securityName": "Action A",
+                    "quantityOwned": 10,
+                    "valorizationValuation": 1000,
+                    "profitLossValorisation": 100
+                }]
+            }))
+            .is_none()
+        );
         assert!(parse_positions(&json!({})).is_none());
     }
 

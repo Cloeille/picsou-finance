@@ -1,6 +1,6 @@
 # Feature: 2FA (TOTP) and Remember Me
 
-> Last updated: 2026-11-30 (Persistent-token secret verification across trusted-device, logout, SSO, and session checks)
+> Last updated: 2026-11-30 (MFA challenge `tv`/activation enforcement and per-user MFA/password rate limits; persistent-token secret verification across trusted-device, logout, SSO, and session checks)
 > Status: ✅ Implemented (2026-04-26)
 >
 > Implementation notes vs. original design:
@@ -99,7 +99,7 @@ AppUser (id, username, password_hash, role, member_id, ...)
 |---|---|---|---|---|
 | `access_token` | 15 min | API auth (existing) | login, refresh, mfa/verify, persistent-filter | logout; login (severs a pending/foreign session) |
 | `refresh_token` | 7 days | Rotate access token (existing) | login, refresh, mfa/verify, persistent-filter | logout, password change, mfa change; login (sever) |
-| `mfa_challenge` | 5 min | Single-purpose token to call `/api/auth/mfa/verify` | login (when 2FA on) | mfa/verify success, mfa/verify rate-limit lockout |
+| `mfa_challenge` | 5 min | Single-purpose token to call `/api/auth/mfa/verify` | login (when 2FA on) | mfa/verify success, mfa/verify rate-limit lockout, stale/invalid challenge rejection |
 | `persistent_token` | 90 days | Remember Me / trusted-device | login, mfa/verify (if rememberMe), SSO callback (if rememberMe), persistent-filter rotation | logout, password change, mfa change, session revoke; login (foreign "Remember Me") |
 | `reauth_proof` | 5 min | Proof of a fresh re-authentication for credential changes and the export | `POST /api/auth/reauth`, SSO `reauth` callback | logout; expiry |
 
@@ -112,10 +112,10 @@ All cookies share the same attributes: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Se
 A separate JWT type, distinct from `access`/`refresh`:
 
 ```
-{ sub: <username>, uid: <id>, type: "mfa_challenge", remember_me: <bool>, exp: now+5min }
+{ sub: <username>, uid: <id>, tv: <token_version>, type: "mfa_challenge", remember_me: <bool>, exp: now+5min }
 ```
 
-Only `/api/auth/mfa/verify` reads it; no other endpoint accepts it. Implemented via an explicit cookie read in `AuthController.mfaVerify`, not via the `JwtAuthenticationFilter`. The filter chain leaves `mfaVerify` accessible to anonymous requests in `SecurityConfig`.
+Only `/api/auth/mfa/verify` reads it; no other endpoint accepts it. Implemented via an explicit cookie read in `setup_auth::auth::mfa_verify`, not via the auth middleware. `mfa_verify` requires the account to still be active (`is_activated = true`) and `claims.tv == user.token_version`; a password change, reset, or admin-recovery deactivation invalidates any outstanding challenge cookie and clears it with `401`.
 
 ### `persistent_token` format
 
@@ -153,13 +153,17 @@ The cookie value is opaque to the client. The server splits on `:` and looks up 
 
 ### Rate limiting
 
-| Bucket | Scope | Limit | Tool |
+| Policy (`http::rate_limit::policies`) | Scope | Limit | Endpoints |
 |---|---|---|---|
-| `loginBuckets` (existing) | IP | 5 / 15 min | Bucket4j |
-| `mfaVerifyBuckets` (new) | uid | 5 / 15 min | Bucket4j |
-| `mfaEnrollBuckets` (new) | uid | 10 / 1 h | Bucket4j |
+| `LOGIN` (`loginBuckets`) | IP | 5 / 15 min | `POST /api/auth/login` |
+| `MFA_VERIFY` (`mfaVerifyBuckets`) | uid | 5 / 15 min | `POST /api/auth/mfa/verify` |
+| `MFA_VERIFY_IP` (`mfaVerifyIpBuckets`) | IP | 20 / 15 min | `POST /api/auth/mfa/verify` (coarse cap before cookie parsing) |
+| `MFA_ENROLL` (`mfaEnrollBuckets`) | uid | 10 / 1 h | `POST /api/auth/mfa/enroll/init` |
+| `MFA_ENROLL_VERIFY` (`mfaEnrollVerifyBuckets`) | uid | 5 / 15 min | `POST /api/auth/mfa/enroll/verify` |
+| `MFA_MANAGE` (`mfaManageBuckets`) | uid | 5 / 15 min | `POST /api/auth/mfa/disable`, `POST /api/auth/mfa/recovery-codes/regenerate` |
+| `CHANGE_PASSWORD` (`changePasswordBuckets`) | uid | 5 / 15 min | `POST /api/auth/change-password` |
 
-On `mfaVerifyBuckets` exhaustion, the `mfa_challenge` cookie is **cleared** so the user has to re-enter the password (kills any active challenge after lockout). 429 ProblemDetail returned.
+On `MFA_VERIFY` or `MFA_VERIFY_IP` exhaustion, the `mfa_challenge_token` cookie is **cleared** so the user has to re-enter the password (kills any active challenge after lockout). 429 ProblemDetail returned.
 
 ### Step-up reauthentication
 

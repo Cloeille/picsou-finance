@@ -17,6 +17,7 @@ class PrSizeTest(unittest.TestCase):
             ("frontend/bun.lock", 5000, 4000),
             ("services/tr-auth/requirements.lock", 300, 0),
             ("CHANGELOG.md", 40, 0),
+            ("changelog.d/961.fixed.md", 3, 0),
             ("frontend/src/__snapshots__/Chart.test.tsx.snap", 900, 0),
             ("backend/src/test/resources/fixtures/sync.json", 700, 0),
             ("services/bourso-auth/tests/fixtures/page.html", 500, 0),

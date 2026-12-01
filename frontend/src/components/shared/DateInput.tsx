@@ -15,6 +15,7 @@ interface DateInputProps {
   required?: boolean
   disabled?: boolean
   className?: string
+  'aria-describedby'?: string
 }
 
 function dateSeparator(locale: string, format: DateFormat): string {
@@ -69,7 +70,16 @@ function formatDateTyping(raw: string, prev: string, sep: string): string {
  * always follows the OS/browser locale), which is exactly why desktop needs the
  * text variant to honor the in-app `dd/mm/yyyy` vs `dd-mm-yyyy` setting.
  */
-export function DateInput({ value, onChange, id, min, required, disabled, className }: DateInputProps) {
+export function DateInput({
+  value,
+  onChange,
+  id,
+  min,
+  required,
+  disabled,
+  className,
+  'aria-describedby': describedBy,
+}: DateInputProps) {
   const { t } = useTranslation()
   const isTouch = useIsTouchDevice()
   const dateFormat = useAppStore((s) => s.dateFormat)
@@ -103,6 +113,7 @@ export function DateInput({ value, onChange, id, min, required, disabled, classN
         required={required}
         disabled={disabled}
         className={className}
+        aria-describedby={describedBy}
       />
     )
   }
@@ -148,6 +159,7 @@ export function DateInput({ value, onChange, id, min, required, disabled, classN
       required={required}
       disabled={disabled}
       aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       className={className}
     />
   )

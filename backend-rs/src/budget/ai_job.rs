@@ -22,7 +22,7 @@ use super::repo;
 use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
-use crate::ledger::categorize::{self, budget_settings_of_member};
+use crate::ledger::categorize;
 use crate::ledger::model::AiCategorizationMode;
 
 /// How many recent categorized rows the model gets as few-shot examples.
@@ -193,14 +193,12 @@ struct AiContext {
     threshold: i32,
 }
 
-/// loadAiContext: None when the member has no settings row or AI categorization is off.
+/// loadAiContext. The member asking for the job is the opt-in, so there is no switch to check;
+/// a member with no settings row gets the defaults. Without a provider the job still runs and
+/// every call abstains (logged as DISABLED), as it always has; the menu only offers the job when
+/// `aiAvailable` is true.
 async fn load_context(state: &AppState, member_id: i64) -> AppResult<Option<AiContext>> {
-    let Some(settings) = budget_settings_of_member(&state.db, member_id).await? else {
-        return Ok(None);
-    };
-    if !settings.ai_categorization_enabled {
-        return Ok(None);
-    }
+    let settings = super::settings::get_or_create(&state.db, member_id, state.clock.now()).await?;
     let by_slug = categorize::categories_by_slug(&state.db, member_id, state.clock.now()).await?;
     let options = by_slug
         .iter()

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { Suspense, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { useDashboard, useNetWorthIntraday, usePnl } from '@/features/dashboard/hooks'
@@ -13,9 +13,8 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { HoldingsCard } from '@/components/shared/HoldingsCard'
 import { LiabilitiesCard } from '@/components/shared/LiabilitiesCard'
 import { RealEstateSummaryCard } from '@/components/property/RealEstateSummaryCard'
-import { AddAccountModal } from '@/components/shared/AddAccountModal'
-import { SyncAllModal } from '@/components/sync/SyncAllModal'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
+import { lazyWithRetry } from '@/lib/chunk-reload'
 import {
   Card,
   CardContent,
@@ -42,7 +41,7 @@ import { TrendUp, TrendDown, Plus, ArrowsClockwise, CaretDown, Warning } from '@
 import { GoalDetailModal } from '@/pages/goals/GoalDetailModal'
 import { FavouriteAccounts } from './FavouriteAccounts'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
-import { cn, formatPercent } from '@/lib/utils'
+import { cn, formatPercent, toLocalIsoDate } from '@/lib/utils'
 
 type WealthMode = 'net' | 'gross' | 'financial'
 
@@ -54,13 +53,23 @@ type WealthMode = 'net' | 'gross' | 'financial'
 // of a real-estate fund is an intangible, exchangeable security.
 const EXCLUDED_FINANCIAL = new Set(['CHECKING', 'LOAN', 'REAL_ESTATE', 'PRECIOUS_METALS', 'PEER_LOAN', 'OTHER'])
 
+const AddAccountModal = lazyWithRetry(() =>
+  import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
+)
+const SyncAllModal = lazyWithRetry(() =>
+  import('@/components/sync/SyncAllModal').then((m) => ({ default: m.SyncAllModal })),
+)
+
 export function DashboardPage() {
   const { t } = useTranslation()
   const [showSyncModal, setShowSyncModal] = useState(false)
+  const [hasActiveSync, setHasActiveSync] = useState(false)
   const [showAddAccountModal, setShowAddAccountModal] = useState(false)
+  const [addAccountMounted, setAddAccountMounted] = useState(false)
   const [range, setRange] = useState<TimeRange>('1Y')
   const [wealthMode, setWealthMode] = useState<WealthMode>('net')
   const [detailGoalId, setDetailGoalId] = useState<number | null>(null)
+  const mountSyncModal = showSyncModal || hasActiveSync
 
   const { data, isLoading, isError, refetch } = useDashboard(range)
   const { data: bankConnections } = useBankSyncStatus()
@@ -110,7 +119,7 @@ export function DashboardPage() {
     const now = new Date()
     let from: Date
     switch (range) {
-      case '24H': from = new Date(now.getTime() - 24 * 60 * 60 * 1000); break
+      case '24H': from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1); break
       case '7D': from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7); break
       case '1M': from = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break
       case '3M': from = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break
@@ -118,7 +127,7 @@ export function DashboardPage() {
       case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
       default: return undefined // ALL → live PnL only
     }
-    return from.toISOString().slice(0, 10)
+    return toLocalIsoDate(from)
   }, [range])
 
   const { data: pnlData } = usePnl(investmentAccountIds, pnlFromDate)
@@ -220,7 +229,10 @@ export function DashboardPage() {
             </div>
             <Button
               type="button"
-              onClick={() => setShowAddAccountModal(true)}
+              onClick={() => {
+                setAddAccountMounted(true)
+                setShowAddAccountModal(true)
+              }}
               className="shrink-0"
             >
               <Plus className="size-4" aria-hidden="true" />
@@ -380,8 +392,13 @@ export function DashboardPage() {
                 <Item
                   key={goal.id}
                   variant="muted"
+                  role="button"
+                  tabIndex={0}
                   className="flex-col items-stretch rounded-xl px-4 py-3 gap-4 cursor-pointer"
                   onClick={() => setDetailGoalId(goal.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetailGoalId(goal.id) }
+                  }}
                 >
                   <ItemContent className="gap-3">
                     <ItemDescription className="cn-font-heading text-sm font-semibold text-foreground">
@@ -427,12 +444,22 @@ export function DashboardPage() {
       {/* Holdings overview */}
       <HoldingsCard />
 
-      {/* Sync all modal */}
-      <SyncAllModal open={showSyncModal} onOpenChange={setShowSyncModal} />
+      {/* Sync all modal (mounted only while open or finishing an in-modal sync) */}
+      {mountSyncModal && (
+        <Suspense fallback={null}>
+          <SyncAllModal
+            open={showSyncModal}
+            onOpenChange={setShowSyncModal}
+            onActiveSyncChange={setHasActiveSync}
+          />
+        </Suspense>
+      )}
 
-      {/* Add first account modal (mounted on demand) */}
-      {showAddAccountModal && (
-        <AddAccountModal open={showAddAccountModal} onOpenChange={setShowAddAccountModal} />
+      {/* Add first account modal (mounted on first open so Manual/Property sub-dialogs survive picker close) */}
+      {addAccountMounted && (
+        <Suspense fallback={null}>
+          <AddAccountModal open={showAddAccountModal} onOpenChange={setShowAddAccountModal} />
+        </Suspense>
       )}
 
       {/* Goal detail modal */}

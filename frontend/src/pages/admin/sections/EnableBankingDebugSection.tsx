@@ -121,7 +121,19 @@ function EbCallLogDialog() {
                       onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)}
                     >
                       <td className="py-2 pr-3 text-xs text-muted-foreground whitespace-nowrap">
-                        {new Date(entry.timestamp).toLocaleTimeString(locale)}
+                        <button
+                          type="button"
+                          aria-expanded={expandedIdx === idx}
+                          // The time alone repeats across rows and days: date, method and path tell them apart.
+                          aria-label={`${new Date(entry.timestamp).toLocaleString(locale)} · ${entry.method} ${entry.url.replace('https://api.enablebanking.com', '')}`}
+                          className="text-left hover:text-foreground"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setExpandedIdx(expandedIdx === idx ? null : idx)
+                          }}
+                        >
+                          {new Date(entry.timestamp).toLocaleTimeString(locale)}
+                        </button>
                       </td>
                       <td className="py-2 pr-3 text-xs font-mono font-medium">
                         {entry.method}

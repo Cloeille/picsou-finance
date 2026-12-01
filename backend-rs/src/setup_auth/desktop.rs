@@ -452,7 +452,10 @@ pub async fn update_lock(
 ) -> AppResult<Response> {
     require_admin_session(&auth)?;
     let ip_str = ip.as_java_string();
-    if !state.limits.try_consume(&policies::DESKTOP_LOCK, &ip_str) {
+    if !state
+        .limits
+        .try_consume(&policies::DESKTOP_LOCK, &auth.user.id.to_string())
+    {
         return Err(AppError::status(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many attempts. Please wait before trying again.",

@@ -334,6 +334,15 @@ impl Validate for MfaVerifyRequest {
     }
 }
 
+fn mfa_verify_rate_limited(mut jar: Cookies) -> Response {
+    jar.clear_mfa_challenge();
+    let problem = Problem::with_detail(
+        StatusCode::TOO_MANY_REQUESTS,
+        "Too many verification attempts. Please log in again in 15 minutes.",
+    );
+    (jar, problem).into_response()
+}
+
 pub async fn mfa_verify(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -343,14 +352,9 @@ pub async fn mfa_verify(
     let mut jar = cookie_jar(&state).await;
     if !state
         .limits
-        .try_consume(&policies::MFA_VERIFY, &ip.as_java_string())
+        .try_consume(&policies::MFA_VERIFY_IP, &ip.as_java_string())
     {
-        jar.clear_mfa_challenge();
-        let problem = Problem::with_detail(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many verification attempts. Please log in again in 15 minutes.",
-        );
-        return Ok((jar, problem).into_response());
+        return Ok(mfa_verify_rate_limited(jar));
     }
     let Some(challenge) = cookies::read(&headers, cookies::MFA_CHALLENGE) else {
         return Ok(
@@ -373,8 +377,21 @@ pub async fn mfa_verify(
     let user = match claims.uid {
         Some(uid) => users::find_by_id(&state.db, uid).await?,
         None => None,
+    };
+    let Some(user) = user.filter(|u| u.activated && claims.tv == Some(u.token_version)) else {
+        jar.clear_mfa_challenge();
+        return Ok((
+            jar,
+            Problem::with_detail(StatusCode::UNAUTHORIZED, "Invalid MFA challenge"),
+        )
+            .into_response());
+    };
+    if !state
+        .limits
+        .try_consume(&policies::MFA_VERIFY, &user.id.to_string())
+    {
+        return Ok(mfa_verify_rate_limited(jar));
     }
-    .ok_or(AppError::BadCredentials)?;
     let recovery = req.is_recovery_code == Some(true);
     if !mfa::verify_totp_or_recovery(&state, &user, &req.code.unwrap_or_default(), recovery).await?
     {
@@ -576,11 +593,46 @@ pub async fn change_username(
     }
     let verified_series = verified_series_for(&state, &headers, &user).await?;
     let persistent_device = verified_series.is_some();
+    let mut tx = state.db.begin().await?;
+    let old_username: String =
+        crate::db::query_scalar("SELECT username FROM app_user WHERE id = $1 FOR UPDATE")
+            .bind(user.id)
+            .fetch_optional(&mut tx)
+            .await?
+            .ok_or(AppError::BadCredentials)?;
+    if new_username == old_username {
+        return Ok(axum::Json(UsernameResponse {
+            username: old_username,
+        })
+        .into_response());
+    }
+    if users::exists_by_username(&mut tx, &new_username).await? {
+        return Ok(
+            Problem::with_detail(StatusCode::CONFLICT, "Username already taken").into_response(),
+        );
+    }
     crate::db::query("UPDATE app_user SET username = $1, updated_at = now() WHERE id = $2")
         .bind(&new_username)
         .bind(user.id)
-        .execute(&state.db)
+        .execute(&mut tx)
         .await?;
+    // Clear any stale rows orphaned under the freed username before reassigning this user's rows.
+    crate::identity::oauth::apps::forget_principal(&mut tx.as_handle(), &new_username).await?;
+    crate::db::query(
+        "UPDATE oauth2_authorization SET principal_name = $1 WHERE principal_name = $2",
+    )
+    .bind(&new_username)
+    .bind(&old_username)
+    .execute(&mut tx)
+    .await?;
+    crate::db::query(
+        "UPDATE oauth2_authorization_consent SET principal_name = $1 WHERE principal_name = $2",
+    )
+    .bind(&new_username)
+    .bind(&old_username)
+    .execute(&mut tx)
+    .await?;
+    tx.commit().await?;
     user.username = new_username.clone();
     if state.config.sso.enabled()
         && request_access_claims(&state, &headers)
@@ -633,6 +685,15 @@ pub async fn change_password(
     auth: Auth,
     Json(req): Json<ChangePasswordRequest>,
 ) -> AppResult<Response> {
+    if !state
+        .limits
+        .try_consume(&policies::CHANGE_PASSWORD, &auth.user.id.to_string())
+    {
+        return Err(AppError::status(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many password change attempts. Try again in 15 minutes.",
+        ));
+    }
     let mut user = auth.user;
     if !password::matches(
         &req.current_password.unwrap_or_default(),

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -104,5 +104,16 @@ describe('AdminPage back control', () => {
       '/settings?tab=system',
     )
     expect(screen.getByText('common.error')).toBeInTheDocument()
+  })
+
+  it('supports arrow-key tab navigation and wires tabpanel semantics', () => {
+    renderPage()
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map((el) => el.tabIndex)).toEqual([0, -1, -1, -1])
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[0].id)
+
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+    expect(tabs[1]).toHaveFocus()
   })
 })

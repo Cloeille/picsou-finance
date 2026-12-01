@@ -116,6 +116,7 @@ export function HoldingsTable({ holdings, onEdit, onDelete }: HoldingsTableProps
                         <Button
                           variant="ghost"
                           size="icon"
+                          aria-label={t('common.edit')}
                           className="text-muted-foreground hover:text-foreground"
                           onClick={() => onEdit(h)}
                         >
@@ -126,6 +127,7 @@ export function HoldingsTable({ holdings, onEdit, onDelete }: HoldingsTableProps
                         <Button
                           variant="ghost"
                           size="icon"
+                          aria-label={t('common.delete')}
                           className="text-muted-foreground hover:text-destructive"
                           onClick={() => onDelete(h)}
                         >

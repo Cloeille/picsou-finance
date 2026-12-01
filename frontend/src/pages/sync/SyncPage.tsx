@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Suspense, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useSearchParams } from 'react-router'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
@@ -6,7 +6,10 @@ import { PageHeader } from '@/components/shared/PageHeader'
 import { ScrollStrip } from '@/components/shared/ScrollStrip'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
+import { lazyWithRetry } from '@/lib/chunk-reload'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useDesktopUnavailable } from '@/features/desktop/hooks'
@@ -16,37 +19,54 @@ import {
   matchesConnectorSearch,
   type SyncCategory,
 } from '@/features/sync/connector-catalog'
-import { BankSyncTab } from './BankSyncTab'
-import { CryptoExchangeTab } from './CryptoExchangeTab'
-import { CryptoWalletTab } from './CryptoWalletTab'
-import { TradeRepublicTab } from './TradeRepublicTab'
-import { RevolutTab } from './RevolutTab'
-import { IbkrTab } from './IbkrTab'
-import { SimplefinTab } from './SimplefinTab'
-import { WiseTab } from './WiseTab'
-import { FinaryTab } from './FinaryTab'
-import { HomeBankTab } from './HomeBankTab'
-import { BourseDirectTab } from './BourseDirectTab'
-import { AccountsVisibilityTab } from './AccountsVisibilityTab'
-import { DegiroTab } from './DegiroTab'
-import { AmundiTab } from './AmundiTab'
-import { CmesTab } from './CmesTab'
-import { NatixisTab } from './NatixisTab'
-import { CicTab } from './CicTab'
-import { AmexTab } from './AmexTab'
-import { CorumTab } from './CorumTab'
-import { SofidyTab } from './SofidyTab'
-import { LouveTab } from './LouveTab'
-import { LOUVE_CALLBACK_PATH } from '@/components/sync/LouvePanel'
-import { BoursoTab } from './BoursoTab'
-import { CaisseEpargneTab } from './CaisseEpargneTab'
-import { BanquePopulaireTab } from './BanquePopulaireTab'
-import { LbpTab } from './LbpTab'
-import { BnpTab } from './BnpTab'
-import { FortuneoTab } from './FortuneoTab'
-import { ActualBudgetTab } from './ActualBudgetTab'
+
+const LOUVE_CALLBACK_PATH = '/sync/louve/callback'
+
+const BankSyncTab = lazyWithRetry(() => import('./BankSyncTab').then((m) => ({ default: m.BankSyncTab })))
+const CryptoExchangeTab = lazyWithRetry(() => import('./CryptoExchangeTab').then((m) => ({ default: m.CryptoExchangeTab })))
+const CryptoWalletTab = lazyWithRetry(() => import('./CryptoWalletTab').then((m) => ({ default: m.CryptoWalletTab })))
+const TradeRepublicTab = lazyWithRetry(() => import('./TradeRepublicTab').then((m) => ({ default: m.TradeRepublicTab })))
+const RevolutTab = lazyWithRetry(() => import('./RevolutTab').then((m) => ({ default: m.RevolutTab })))
+const IbkrTab = lazyWithRetry(() => import('./IbkrTab').then((m) => ({ default: m.IbkrTab })))
+const SimplefinTab = lazyWithRetry(() => import('./SimplefinTab').then((m) => ({ default: m.SimplefinTab })))
+const WiseTab = lazyWithRetry(() => import('./WiseTab').then((m) => ({ default: m.WiseTab })))
+const FinaryTab = lazyWithRetry(() => import('./FinaryTab').then((m) => ({ default: m.FinaryTab })))
+const HomeBankTab = lazyWithRetry(() => import('./HomeBankTab').then((m) => ({ default: m.HomeBankTab })))
+const BourseDirectTab = lazyWithRetry(() => import('./BourseDirectTab').then((m) => ({ default: m.BourseDirectTab })))
+const AccountsVisibilityTab = lazyWithRetry(() => import('./AccountsVisibilityTab').then((m) => ({ default: m.AccountsVisibilityTab })))
+const DegiroTab = lazyWithRetry(() => import('./DegiroTab').then((m) => ({ default: m.DegiroTab })))
+const AmundiTab = lazyWithRetry(() => import('./AmundiTab').then((m) => ({ default: m.AmundiTab })))
+const CmesTab = lazyWithRetry(() => import('./CmesTab').then((m) => ({ default: m.CmesTab })))
+const NatixisTab = lazyWithRetry(() => import('./NatixisTab').then((m) => ({ default: m.NatixisTab })))
+const CicTab = lazyWithRetry(() => import('./CicTab').then((m) => ({ default: m.CicTab })))
+const AmexTab = lazyWithRetry(() => import('./AmexTab').then((m) => ({ default: m.AmexTab })))
+const CorumTab = lazyWithRetry(() => import('./CorumTab').then((m) => ({ default: m.CorumTab })))
+const SofidyTab = lazyWithRetry(() => import('./SofidyTab').then((m) => ({ default: m.SofidyTab })))
+const LouveTab = lazyWithRetry(() => import('./LouveTab').then((m) => ({ default: m.LouveTab })))
+const BoursoTab = lazyWithRetry(() => import('./BoursoTab').then((m) => ({ default: m.BoursoTab })))
+const CaisseEpargneTab = lazyWithRetry(() => import('./CaisseEpargneTab').then((m) => ({ default: m.CaisseEpargneTab })))
+const BanquePopulaireTab = lazyWithRetry(() => import('./BanquePopulaireTab').then((m) => ({ default: m.BanquePopulaireTab })))
+const LbpTab = lazyWithRetry(() => import('./LbpTab').then((m) => ({ default: m.LbpTab })))
+const BnpTab = lazyWithRetry(() => import('./BnpTab').then((m) => ({ default: m.BnpTab })))
+const FortuneoTab = lazyWithRetry(() => import('./FortuneoTab').then((m) => ({ default: m.FortuneoTab })))
+const ActualBudgetTab = lazyWithRetry(() => import('./ActualBudgetTab').then((m) => ({ default: m.ActualBudgetTab })))
 
 const VALID_IDS = new Set<string>(CONNECTOR_CATALOG.map((c) => c.id))
+
+function TabFallback() {
+  const { t } = useTranslation()
+  const [revealed, setRevealed] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setRevealed(true), 200)
+    return () => clearTimeout(id)
+  }, [])
+  if (!revealed) return null
+  return (
+    <div role="status" aria-label={t('common.loading')}>
+      <Skeleton className="h-64 w-full rounded-xl" />
+    </div>
+  )
+}
 
 export function SyncPage() {
   const { t } = useTranslation()
@@ -78,6 +98,10 @@ export function SyncPage() {
       return matchesConnectorSearch(c, query, t)
     })
   }, [category, query, t])
+  const panelId = useId()
+  const filteredIds = useMemo<string[]>(() => filtered.map((c) => c.id), [filtered])
+  const mobileTablist = useTablist({ ids: filteredIds, activeId: tab, onChange: setTab, panelId })
+  const desktopTablist = useTablist({ ids: filteredIds, activeId: tab, onChange: setTab, orientation: 'vertical', panelId })
 
   // A bank the desktop app does not ship: its panel says so instead of offering a login that cannot work.
   const unavailableOnDesktop = (
@@ -184,15 +208,14 @@ export function SyncPage() {
       <div className="lg:hidden">
         <ScrollStrip activeKey={tab}>
           <div role="tablist" aria-label={t('sync.title')} className="flex w-max gap-1.5">
-            {filtered.map(({ id, labelKey, icon: Icon }) => {
+            {filtered.map(({ id, labelKey, icon: Icon }, index) => {
               const active = tab === id
               return (
                 <button
                   key={id}
                   role="tab"
                   type="button"
-                  aria-selected={active}
-                  onClick={() => setTab(id)}
+                  {...mobileTablist.getTabProps(id, index)}
                   className={cn(
                     'inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-colors',
                     active
@@ -219,15 +242,14 @@ export function SyncPage() {
           className="hidden max-h-[calc(100vh-14rem)] space-y-1 overflow-y-auto rounded-xl border border-border/60 bg-card p-2 lg:block"
         >
           {filtered.length > 0 ? (
-            filtered.map(({ id, labelKey, icon: Icon }) => {
+            filtered.map(({ id, labelKey, icon: Icon }, index) => {
               const active = tab === id
               return (
                 <button
                   key={id}
                   role="tab"
                   type="button"
-                  aria-selected={active}
-                  onClick={() => setTab(id)}
+                  {...desktopTablist.getTabProps(id, index)}
                   className={cn(
                     'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
                     active
@@ -260,8 +282,18 @@ export function SyncPage() {
         </div>
 
         {/* Active connector panel */}
-        <div role="tabpanel" className="min-w-0">
-          {renderPanel()}
+        <div
+          role="tabpanel"
+          id={panelId}
+          aria-labelledby={filteredIds.includes(tab) ? desktopTablist.getTabId(tab) : undefined}
+          aria-label={filteredIds.includes(tab) ? undefined : t(CONNECTOR_CATALOG.find((c) => c.id === tab)?.labelKey ?? 'sync.title')}
+          // A panel may hold only an explanation (a bank the desktop app does not ship).
+          tabIndex={0}
+          className="min-w-0"
+        >
+          <Suspense fallback={<TabFallback />}>
+            {renderPanel()}
+          </Suspense>
         </div>
       </div>
     </div>

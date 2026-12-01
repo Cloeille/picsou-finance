@@ -23,6 +23,46 @@ export const PICSOU_UPDATE_COMMAND = 'docker compose pull && docker compose up -
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
   {
+    version: '1.3.5',
+    date: '2026-12-01',
+    summary: {
+      fr: 'Montants en devises convertis en euros partout, sécurité renforcée sur la connexion et les applications liées, tableau de bord et objectifs plus rapides, navigation au clavier sur toute l’application et page des contributeurs.',
+      en: 'Foreign-currency amounts converted to euros everywhere, stronger security on sign-in and connected apps, a faster dashboard and goals, keyboard navigation across the app, and a contributors page.',
+      de: 'Beträge in Fremdwährung überall in Euro umgerechnet, mehr Sicherheit bei Anmeldung und verbundenen Apps, schnelleres Dashboard und schnellere Ziele, Tastaturbedienung in der ganzen App und eine Seite der Mitwirkenden.',
+      es: 'Importes en divisas convertidos a euros en todas partes, más seguridad en el inicio de sesión y las aplicaciones conectadas, panel y objetivos más rápidos, navegación con teclado en toda la aplicación y una página de colaboradores.',
+    },
+    highlights: {
+      fr: [
+        'Devises : le budget, les prêts, les transactions saisies à la main et DEGIRO convertissent désormais en euros les montants dans une autre devise, au lieu de les additionner tels quels.',
+        'Sécurité : la double authentification, le changement de mot de passe, la révocation d’une application liée et la fenêtre de l’application de bureau sont mieux protégés.',
+        'Rapidité : le tableau de bord, les objectifs, la vue famille et la détection des paiements récurrents interrogent beaucoup moins la base de données.',
+        'Accessibilité : les cartes de comptes, les lignes et les onglets se pilotent au clavier, et chaque bouton à icône a un nom lu par les lecteurs d’écran.',
+        'Contributeurs : Paramètres, Système, À propos ouvre la liste de toutes les personnes qui ont contribué à Picsou.',
+      ],
+      en: [
+        'Currencies: the budget, loans, manually entered transactions and DEGIRO now convert amounts in another currency to euros instead of adding them as they are.',
+        'Security: two-factor authentication, password changes, revoking a connected app and the desktop app window are better protected.',
+        'Speed: the dashboard, goals, the family view and recurring payment detection query the database far less.',
+        'Accessibility: account cards, rows and tabs work with the keyboard, and every icon button has a name that screen readers announce.',
+        'Contributors: Settings, System, About opens the list of everyone who has contributed to Picsou.',
+      ],
+      de: [
+        'Währungen: Budget, Kredite, manuell erfasste Buchungen und DEGIRO rechnen Beträge in einer anderen Währung jetzt in Euro um, statt sie unverändert zu addieren.',
+        'Sicherheit: Zwei-Faktor-Authentifizierung, Passwortänderung, das Widerrufen einer verbundenen App und das Fenster der Desktop-App sind besser geschützt.',
+        'Geschwindigkeit: Dashboard, Ziele, Familienansicht und die Erkennung wiederkehrender Zahlungen fragen die Datenbank deutlich seltener ab.',
+        'Barrierefreiheit: Kontokarten, Zeilen und Reiter lassen sich mit der Tastatur bedienen, und jede Symbolschaltfläche hat einen Namen, den Bildschirmleser vorlesen.',
+        'Mitwirkende: Einstellungen, System, Über öffnet die Liste aller Personen, die zu Picsou beigetragen haben.',
+      ],
+      es: [
+        'Divisas: el presupuesto, los préstamos, las transacciones introducidas a mano y DEGIRO convierten ahora a euros los importes en otra divisa en lugar de sumarlos tal cual.',
+        'Seguridad: la autenticación en dos pasos, el cambio de contraseña, la revocación de una aplicación conectada y la ventana de la aplicación de escritorio están mejor protegidos.',
+        'Rapidez: el panel, los objetivos, la vista familiar y la detección de pagos recurrentes consultan mucho menos la base de datos.',
+        'Accesibilidad: las tarjetas de cuentas, las filas y las pestañas se manejan con el teclado, y cada botón con icono tiene un nombre que leen los lectores de pantalla.',
+        'Colaboradores: Ajustes, Sistema, Acerca de abre la lista de todas las personas que han contribuido a Picsou.',
+      ],
+    },
+  },
+  {
     version: '1.3.4',
     date: '2026-11-30',
     summary: {

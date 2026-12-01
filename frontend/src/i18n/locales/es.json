@@ -343,7 +343,8 @@
       "amountDue": "Importe a pagar",
       "dueDate": "Fecha de domiciliación",
       "miles": "Millas ganadas este ciclo"
-    }
+    },
+    "colorSwatch": "Color {{index}}"
   },
   "analysis": {
     "title": "Análisis",
@@ -473,7 +474,10 @@
       "customRateHint": "Introduce una tasa anual (p. ej. 12 %) para simular tu propio rendimiento.",
       "customRateResult": "En {{count}} años ({{value}}):",
       "customRateGains": "de ganancias",
-      "customRateClear": "Borrar la tasa personalizada"
+      "customRateClear": "Borrar la tasa personalizada",
+      "planEnded": "Su plan «{{name}}» terminó el {{date}}.",
+      "planUpcoming": "Su plan «{{name}}» empieza el {{date}}.",
+      "editPlanLink": "Modificarlo"
     },
     "classification": {
       "title": "Clasificar este valor",
@@ -946,6 +950,16 @@
     "startDate": "Inicio",
     "endDate": "Fin",
     "until": "hasta el {{date}}",
+    "endedOn": "Terminado el {{date}}",
+    "startsOn": "Empieza el {{date}}",
+    "endedHint": "Ya no cuenta en sus aportaciones mensuales.",
+    "schedule": "Mes {{current}} de {{total}}",
+    "perMonthSuffix": "/ mes",
+    "endDatePast": "Esta fecha de fin ya ha pasado: el plan no contará en sus aportaciones mensuales ni en la proyección.",
+    "planStatus": {
+      "upcoming": "Próximo",
+      "ended": "Terminado"
+    },
     "recurringHint": "Sin fecha de fin el plan es indefinido. La rentabilidad esperada, si se indica, es la que se aplica a este plan en la proyección; si no, se usa la del tipo de cuenta.",
     "types": {
       "SAVINGS_TARGET": "Objetivo de ahorro",
@@ -977,7 +991,7 @@
       "benchmarkLabel": "Sobre la media francesa",
       "benchmark": "La tasa de ahorro media de los hogares en Francia se sitúa en torno al {{rate}} de su renta bruta disponible",
       "needsIncome": "Indica tu neto mensual antes de impuestos y tu tipo de retención para ver tu tasa de ahorro.",
-      "goToSettings": "Ir a ajustes"
+      "setIncome": "Indicar mis ingresos"
     },
     "objectiveShort": "Objetivo"
   },
@@ -1218,6 +1232,7 @@
       "connect": "Conectar",
       "connectError": "No se pudo conectar el exchange. Comprueba tu clave API y tu secreto.",
       "connectErrorKeyOnly": "No se pudo conectar el exchange. Comprueba tu clave API.",
+      "sync": "Sincronizar",
       "remove": "Eliminar",
       "removeConfirm": "¿Eliminar este exchange?",
       "noExchanges": "Sin exchanges conectados",
@@ -1233,6 +1248,7 @@
       "connectError": "No se pudo añadir el wallet. Comprueba la dirección e inténtalo de nuevo.",
       "syncError": "Error de sincronización. Comprueba la dirección o inténtalo más tarde.",
       "removeError": "No se pudo eliminar este wallet. Inténtalo de nuevo.",
+      "sync": "Sincronizar",
       "remove": "Eliminar",
       "removeConfirm": "¿Eliminar este wallet?",
       "noWallets": "Sin wallets en seguimiento",
@@ -1407,7 +1423,8 @@
       "trManualInfo": "Las sesiones de Trade Republic caducan tras unas 24 horas. Para volver a conectarte, introduce de nuevo tu PIN o contraseña; el número de teléfono se conserva.",
       "trSlowWarning": "La conexión puede tardar unos instantes, es normal.",
       "openRevolut": "Open the Revolut page to connect",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials."
+      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
+      "syncOne": "Sincronizar {{name}}"
     },
     "bourso": {
       "title": "BoursoBank",
@@ -3608,6 +3625,9 @@
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
       "recategorize": "Re-categorize",
+      "recategorized_one": "{{count}} operación categorizada automáticamente.",
+      "recategorized_other": "{{count}} operaciones categorizadas automáticamente.",
+      "recategorizedNone": "Ninguna operación pendiente pudo categorizarse automáticamente.",
       "categorizeAi": "Categorize with AI",
       "aiSuggested": "IA: {{name}} · {{confidence}}",
       "selectCategory": "Pick a category",
@@ -3687,8 +3707,10 @@
       "logoHint": "Fetch brand logos online to show instead of monograms. Off by default and purely cosmetic — it never influences categorization.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
+      "aiAvailableHint": "Ejecútela desde «Automatizar» en la pestaña Por categorizar. Solo trata las operaciones que sus reglas no reconocieron.",
+      "aiMissingAdmin": "No hay ninguna IA configurada. Configure una para categorizar las operaciones restantes.",
+      "aiMissingMember": "No hay ninguna IA configurada en este Picsou. El administrador puede añadir una.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
-      "aiEnableLabel": "Enable AI suggestions",
       "aiModeLabel": "What the AI does with its answer",
       "aiModeOption": {
         "SUGGEST": "Only suggest",

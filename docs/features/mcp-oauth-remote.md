@@ -77,12 +77,24 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
   flag; scopes validated ⊆ `Scopes.ALL`; `redirect_uris` must be `https://` or loopback
   `http://127.0.0.1` / `http://localhost` with no fragment, commas, whitespace, or control
   characters (so comma-delimited storage round-trips identically), capped at 10 entries, 512 bytes
-  per entry, and 1000 UTF-16 code units combined, then stored and exact-matched.
+  per entry, and 1000 UTF-16 code units combined, then stored. `/oauth2/authorize` exact-matches
+  the `redirect_uri`, except for a loopback one (`localhost`, `127.0.0.0/8`, `[::1]`): it may use
+  any port as long as scheme, host, path and query match a registered URI (RFC 8252 §7.3), so MCP
+  clients such as Claude Code, which register `http://localhost:<port>/callback`, can authorize.
 - **Persistence:** the AS uses the JDBC repositories (`oauth2_registered_client`,
   `oauth2_authorization`, `oauth2_authorization_consent`, Flyway `V54`), so registered clients and
   authorizations survive redeploys. `picsou-ios` is seeded at startup if absent.
 - **Revocation:** Settings → "Connected apps" (`GET/DELETE /api/connected-apps`, cookie-authed,
-  member-scoped) lists and revokes OAuth authorizations, mirroring access-key revoke.
+  member-scoped) lists and revokes OAuth authorizations, mirroring access-key revoke. Revoking an
+  authorization also deletes the matching `(registered_client_id, principal_name)` row in
+  `oauth2_authorization_consent` in the same transaction so the client must go through interactive
+  consent again to reconnect.
+- **Username changes and member deletion:** Both `oauth2_authorization` and
+  `oauth2_authorization_consent` key rows on `principal_name` (`app_user.username`) with no foreign
+  key. `PATCH /api/auth/username` updates `principal_name` in both tables inside the same
+  transaction as `app_user.username` (clearing any stale orphaned rows for the target username
+  first), and `DELETE /api/family/members/{id}` removes the deleted user's rows from both tables in
+  the same transaction.
 
 ## Key files
 

@@ -68,6 +68,16 @@ export function buildRecurringGoalUrl(options?: {
   return `/goals?${params.toString()}`
 }
 
+/** Opens the edit form of one goal on the goals page. */
+export function buildGoalEditUrl(goalId: number): string {
+  return `/goals?${new URLSearchParams({ edit: String(goalId) }).toString()}`
+}
+
+export function parseGoalEditParam(params: URLSearchParams): number | null {
+  const raw = params.get('edit')?.trim() ?? ''
+  return POSITIVE_INT_PATTERN.test(raw) ? sanitizeAccountId(Number(raw)) : null
+}
+
 export interface RecurringGoalPrefill {
   open: boolean
   monthlyAmount: string

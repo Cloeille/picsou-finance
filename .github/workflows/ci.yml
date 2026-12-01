@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+    # ready_for_review: a draft runs the light selection (sidecars.py DRAFT_SKIPPED),
+    # so marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, 'release/**']
     tags: ['[0-9]*', 'v[0-9]*']
@@ -78,7 +81,11 @@ jobs:
           ALL: ${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.sidecar_count >= 1000 }}
           CHANGES: ${{ steps.filter.outputs.changes }}
           FILES: ${{ steps.filter.outputs.sidecar_count < 1000 && steps.filter.outputs.sidecar_files || '[]' }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
         run: python3 .github/scripts/sidecars.py --select
+      # Cheap, and a fragment-only change selects no other job.
+      - name: Check the changelog fragments
+        run: python3 .github/scripts/changelog.py check
       - name: List the release smoke cases
         id: release
         run: python3 .github/scripts/release_cases.py >> "$GITHUB_OUTPUT"
@@ -782,6 +789,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Say that a draft ran the light selection
+        if: github.event.pull_request.draft == true
+        run: echo "::notice title=draft::A draft runs the light selection only; marking it ready for review starts the full CI run."
       - name: Every selected job succeeded
         env: {NEEDS: '${{ toJSON(needs) }}'}
         run: |

@@ -79,7 +79,8 @@ pub async fn compute(
             expense: Decimal::ZERO,
         })
         .collect();
-    let rows = repo::member_between(&state.db, member_id, from, to).await?;
+    let mut rows = repo::member_between(&state.db, member_id, from, to).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     for tx in rows
         .iter()
