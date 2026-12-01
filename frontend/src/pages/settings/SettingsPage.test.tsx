@@ -112,7 +112,9 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: /settings\.sync\.syncNow/ })).toBeInTheDocument()
     // Only an administrator sets the daily sync times.
     expect(screen.queryByText('admin.syncSchedule.title')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /settings\.sync\.connections/ }))
+    const connections = screen.getByRole('link', { name: /settings\.sync\.connections/ })
+    expect(connections).toHaveAttribute('href', '/sync')
+    fireEvent.click(connections)
 
     expect(await screen.findByText('sync route')).toBeInTheDocument()
   })
