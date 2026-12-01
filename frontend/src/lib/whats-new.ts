@@ -36,8 +36,8 @@ export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
         'Simulations : Analyse, Simulations applique un scénario à votre patrimoine actuel (krach boursier, crise type 2008 ou 2020, hausse des taux, inflation forte, krach crypto, six mois sans revenus) et montre le patrimoine avant et après, le temps de récupération et la nouvelle date de chaque objectif.',
         'Objectifs : une carte de versement mensuel affiche son montant en grand et sa progression, un plan terminé est marqué comme tel, et la projection propose de le modifier au lieu d’en créer un doublon.',
         'Banques : la session Fortuneo enregistrée à la connexion est complète, et l’ajout d’une banque Enable Banking avec beaucoup de comptes, comme N26 et ses Espaces, va jusqu’au bout.',
-        'IA : la catégorisation automatique est disponible dès qu’une IA est configurée, sans interrupteur à activer, et indique combien de transactions elle a classées.',
-        'Assistants IA : la connexion depuis claude.ai fonctionne de nouveau, les clients MCP qui utilisent localhost peuvent se connecter, et upsert_holding enregistre le prix de revient moyen.',
+        'Intelligence artificielle : la catégorisation automatique est disponible dès qu’un fournisseur d’intelligence artificielle est configuré, sans interrupteur à activer, et indique combien de transactions elle a classées.',
+        'Assistants d’intelligence artificielle : la connexion depuis claude.ai fonctionne de nouveau, les clients MCP qui utilisent localhost peuvent se connecter, et upsert_holding enregistre le prix de revient moyen.',
       ],
       en: [
         'Simulations: Analysis, Simulations applies a scenario to your current wealth (a stock market crash, a 2008-like or 2020-like crisis, rising rates, high inflation, a crypto crash, six months without income) and shows your net worth before and after, the recovery time and each goal’s new date.',
