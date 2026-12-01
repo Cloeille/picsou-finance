@@ -103,6 +103,15 @@ describe('SimulationSection', () => {
     expect(within(pea).getByText(/100,000/)).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
   })
 
+  it('shows no arrow nor colour when the scenario leaves the wealth unchanged', () => {
+    // No equity: the default equity crash moves nothing.
+    render(<SimulationSection pyramid={{ ...pyramid, tiers: [] }} />)
+
+    const change = screen.getByTestId('simulation-change')
+    expect(change.querySelector('svg')).toBeNull()
+    expect(change).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+
   it('switches preset and counts the months without income as expenses', () => {
     render(<SimulationSection pyramid={pyramid} />)
     fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.incomeLoss' }))

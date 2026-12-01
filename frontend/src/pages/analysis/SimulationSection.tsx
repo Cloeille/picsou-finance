@@ -65,9 +65,9 @@ function Result({ result }: { result: SimulationResult }) {
                 <CurrencyDisplay value={result.afterEur} />
               </p>
               <p className={cn('mt-1 flex items-center gap-1.5 text-sm font-medium tabular-nums', changeColor)} data-testid="simulation-change">
-                {change < 0
-                  ? <TrendDown className="shrink-0" size={16} aria-hidden="true" />
-                  : <TrendUp className={cn('shrink-0', changeColor || 'text-muted-foreground')} size={16} aria-hidden="true" />}
+                {/* No arrow when the scenario leaves the wealth as it is. */}
+                {change < 0 && <TrendDown className="shrink-0" size={16} aria-hidden="true" />}
+                {change > 0 && <TrendUp className="shrink-0" size={16} aria-hidden="true" />}
                 <span>
                   <CurrencyDisplay value={change} showSign />
                   {changePercent != null && (
