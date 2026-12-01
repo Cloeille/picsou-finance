@@ -149,7 +149,7 @@ export function SyncPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('sync.title')} back={{ to: '/' }} />
+      <PageHeader title={t('sync.title')} back={{ to: '/settings?tab=sync' }} />
 
       <div className="space-y-3">
         <div className="relative">

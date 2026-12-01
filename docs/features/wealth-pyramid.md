@@ -1,6 +1,6 @@
 # Feature: Wealth pyramid (Analysis)
 
-> Last updated: 2026-11-26
+> Last updated: 2026-12-01
 
 ## Context
 
@@ -28,7 +28,12 @@ silently vanish from a chart. A `Map` cannot have this property; a switch expres
 | `REAL_ESTATE` | `REAL_ESTATE`, `SCPI` (and `LOAN`, only so the switch stays total — loans never enter as assets) |
 | `EQUITY` | `PEA`, `COMPTE_TITRES`, `BROKERAGE`, `EMPLOYEE_SAVINGS`, `ASSURANCE_VIE`, `PER` |
 | `CRYPTO` | `CRYPTO` |
-| `ALTERNATIVE` | `PRECIOUS_METALS`, `OTHER` |
+| `ALTERNATIVE` | `PRECIOUS_METALS`, `CROWDFUNDING`, `OTHER` |
+
+`CROWDFUNDING` (issue #902) is a bond on a project, real-estate or business: the risk is the
+project's and its developer's, not the property's, so it sits with the alternatives rather than
+with `REAL_ESTATE`. It is a valued balance like `SCPI` (`is_ledger()` is false), and its asset
+class is `INVESTMENT`, so money paid into it counts as a contribution.
 
 This is **not** `AccountsPage.ASSET_FILTER_MAP`, and PR1 does not touch it: the filters group
 accounts the way a user browses them, the pyramid groups them by the role they play. To avoid a

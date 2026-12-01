@@ -250,7 +250,7 @@ Seven asset categories defined in `AccountsPage.tsx`:
 | CHECKING | CHECKING | `#0ea5e9` |
 | CRYPTO | CRYPTO | `#f97316` |
 | REAL_ESTATE | REAL_ESTATE, SCPI | `#a855f7` |
-| OTHER | OTHER | see `AccountsPage.tsx` |
+| OTHER | OTHER, CROWDFUNDING | see `AccountsPage.tsx` |
 
 The filter affects the summary card, chart, and account card grid simultaneously.
 

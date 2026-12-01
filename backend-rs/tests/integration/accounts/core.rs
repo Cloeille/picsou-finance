@@ -53,6 +53,30 @@ async fn create_scpi_ignores_the_typed_balance_and_forces_manual_eur() {
 }
 
 #[tokio::test]
+async fn a_crowdfunding_contract_keeps_the_value_typed_on_create_and_update() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let created = admin
+        .post("/api/accounts")
+        .json(&json!({"name": "Bricks", "type": "CROWDFUNDING", "currency": "EUR", "currentBalance": 2500, "isManual": true}))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let body = created.json();
+    assert_eq!(body["type"], "CROWDFUNDING");
+    assert_eq!(num(&body["currentBalance"]), "2500");
+    let id = body["id"].as_i64().unwrap();
+
+    let updated = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({"name": "Bricks", "type": "CROWDFUNDING", "currency": "EUR", "currentBalance": 2600, "isManual": true}))
+        .send()
+        .await;
+    assert_eq!(updated.status, 200, "{}", updated.text());
+    assert_eq!(num(&updated.json()["currentBalance"]), "2600");
+}
+
+#[tokio::test]
 async fn create_validation_reports_every_field_and_a_future_opening_date() {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;

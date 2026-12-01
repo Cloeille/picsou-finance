@@ -592,7 +592,8 @@
     "brokerage": "Compte de courtage",
     "scpi": "SCPI",
     "creditCard": "Carte de crédit",
-    "peerLoan": "Prêt entre particuliers"
+    "peerLoan": "Prêt entre particuliers",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "Le montant prêté, la date, et si besoin un taux et une prévision.",
@@ -2666,9 +2667,16 @@
     "tabs": {
       "appearance": "Apparence",
       "profile": "Profil et compte",
+      "sync": "Synchronisation",
       "security": "Sécurité",
       "api": "API et applications",
       "system": "Espace et système"
+    },
+    "sync": {
+      "connections": "Connexions bancaires",
+      "connectionsDescription": "Ajouter une banque, un courtier ou un import, et reconnecter une connexion expirée.",
+      "syncNow": "Synchroniser maintenant",
+      "syncNowDescription": "Mettre à jour tous vos comptes et voir ceux qui demandent une reconnexion."
     },
     "profilePhoto": "Photo de profil",
     "profilePhotoUpload": "Choisir une photo",

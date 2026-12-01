@@ -27,6 +27,12 @@ const COUNTRIES_CACHE_TTL_SECONDS: i64 = 21_600;
 const MAX_TRANSACTION_PAGES: usize = 20;
 /// Raised from 20 when the psu_type filter was dropped: the logo lookup re-searches by full name.
 const MAX_INSTITUTION_RESULTS: usize = 30;
+/// The consent asked when the bank's catalog entry gives no maximum: what every bank accepts.
+const DEFAULT_CONSENT_DAYS: i64 = 90;
+/// The longest access the EU rules allow without a new strong authentication (EBA RTS 2022/2360).
+const MAX_CONSENT_DAYS: i64 = 180;
+/// Taken off the bank's own maximum, so a clock a little ahead of Enable Banking's is not refused.
+const CONSENT_MARGIN_MINUTES: i64 = 10;
 pub const DEFAULT_COUNTRY: &str = "FR";
 const PSU_PERSONAL: &str = "personal";
 const PSU_BUSINESS: &str = "business";
@@ -50,6 +56,10 @@ pub struct InstitutionData {
     pub logo_url: Option<String>,
     pub country: Option<String>,
     pub psu_type: String,
+    /// The longest consent this bank grants, in seconds (Enable Banking's
+    /// `maximum_consent_validity`). Internal: not part of the search answer.
+    #[serde(skip)]
+    pub max_consent_seconds: Option<i64>,
 }
 
 /// BankConnectorPort.InitiateResult.
@@ -259,11 +269,31 @@ struct AuthStartResponse {
     authorization_id: Option<String>,
 }
 
+/// The end of the access asked at /auth: the bank's own maximum when its catalog entry gives one
+/// (most EU banks grant 180 days since 2023), capped at 180 days and less a small margin, else 90
+/// days. A longer consent means fewer reconnections: past it, only the user can sign in again.
+pub fn consent_valid_until(
+    now: chrono::DateTime<chrono::Utc>,
+    max_consent_seconds: Option<i64>,
+) -> chrono::DateTime<chrono::Utc> {
+    // Capped in seconds before building a Duration: Duration::seconds panics past ~i64::MAX/1000,
+    // and the value comes from the bank catalog.
+    let cap_seconds = MAX_CONSENT_DAYS * 86_400;
+    match max_consent_seconds.filter(|s| *s > CONSENT_MARGIN_MINUTES * 60) {
+        Some(seconds) => {
+            now + chrono::Duration::seconds(seconds.min(cap_seconds))
+                - chrono::Duration::minutes(CONSENT_MARGIN_MINUTES)
+        }
+        None => now + chrono::Duration::days(DEFAULT_CONSENT_DAYS),
+    }
+}
+
 /// POST /auth: the bank's authorization link, with the state nonce the callback echoes back.
 pub async fn initiate(
     state: &AppState,
     institution_id: &str,
     oauth_state: &str,
+    max_consent_seconds: Option<i64>,
 ) -> Result<InitiateResult, EbError> {
     let institution = parse_institution_id(institution_id)?;
     let redirect_url = state
@@ -273,7 +303,7 @@ pub async fn initiate(
         .redirect_uri(state)
         .await?
         .ok_or_else(|| missing("redirect URL"))?;
-    let valid_until = (state.clock.now() + chrono::Duration::days(90))
+    let valid_until = consent_valid_until(state.clock.now(), max_consent_seconds)
         .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
     let body = AuthBody {
         access: Access { valid_until },
@@ -537,6 +567,8 @@ pub struct AspspResponse {
     pub logo: Option<String>,
     pub country: Option<String>,
     pub psu_types: Option<Vec<String>>,
+    /// Seconds.
+    pub maximum_consent_validity: Option<i64>,
 }
 
 /// GET /aspsps, unfiltered by PSU type so business-only banks (Swan, Qonto) are listed too.
@@ -615,6 +647,7 @@ pub fn to_institutions(
             logo_url: a.logo.clone(),
             country: country.map(str::to_owned),
             psu_type,
+            max_consent_seconds: a.maximum_consent_validity,
         };
         match by_id.iter_mut().find(|i| i.id == candidate.id) {
             Some(existing) => {
@@ -684,4 +717,47 @@ pub async fn list_countries(state: &AppState) -> Result<Vec<String>, EbError> {
         return Ok(countries);
     }
     Ok(cached.map_or(countries, |(c, _)| c))
+}
+
+#[cfg(test)]
+mod consent_tests {
+    use super::consent_valid_until;
+    use chrono::{Duration, TimeZone, Utc};
+
+    fn now() -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 1, 15, 10, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn asks_the_banks_own_maximum_less_a_margin() {
+        let ninety_days = 90 * 86_400;
+        assert_eq!(
+            consent_valid_until(now(), Some(ninety_days)),
+            now() + Duration::days(90) - Duration::minutes(10)
+        );
+        assert_eq!(
+            consent_valid_until(now(), Some(180 * 86_400)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+    }
+
+    #[test]
+    fn never_asks_more_than_180_days() {
+        assert_eq!(
+            consent_valid_until(now(), Some(400 * 86_400)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+        // A catalog value no Duration can hold is capped, never a panic.
+        assert_eq!(
+            consent_valid_until(now(), Some(i64::MAX)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+    }
+
+    #[test]
+    fn falls_back_to_90_days_without_a_usable_maximum() {
+        for max in [None, Some(0), Some(-5), Some(60)] {
+            assert_eq!(consent_valid_until(now(), max), now() + Duration::days(90));
+        }
+    }
 }

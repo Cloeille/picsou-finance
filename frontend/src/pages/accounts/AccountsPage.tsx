@@ -67,7 +67,7 @@ const ASSET_FILTER_MAP: Record<AssetFilter, AccountType[] | null> = {
   REAL_ESTATE: ['REAL_ESTATE', 'SCPI'],
   RECEIVABLES: ['PEER_LOAN'],
   DEBTS: LIABILITY_ACCOUNT_TYPES,
-  OTHER: ['OTHER'],
+  OTHER: ['OTHER', 'CROWDFUNDING'],
 }
 
 const TYPE_GROUP_META: Record<string, { key: string; labelKey: string; color: string }> = {
@@ -91,6 +91,7 @@ const TYPE_TO_GROUP: Record<AccountType, string> = {
   BROKERAGE: 'STOCKS',
   PRECIOUS_METALS: 'METALS',
   OTHER: 'OTHER',
+  CROWDFUNDING: 'OTHER',
   LEP: 'SAVINGS',
   LIVRET_A: 'SAVINGS',
   LDDS: 'SAVINGS',

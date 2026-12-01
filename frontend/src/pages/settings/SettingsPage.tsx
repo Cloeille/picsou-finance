@@ -49,6 +49,7 @@ import { SecuritySection } from './security/SecuritySection'
 import { DesktopLockCard } from './security/DesktopLockCard'
 import { AccessKeysSection } from './sections/AccessKeysSection'
 import { ProfileSection } from './sections/ProfileSection'
+import { SyncSettingsSection } from './sections/SyncSettingsSection'
 import { ConnectedAppsSection } from './sections/ConnectedAppsSection'
 import { DeletedAccountsSection } from './sections/DeletedAccountsSection'
 
@@ -115,9 +116,9 @@ function SectionCard({
   )
 }
 
-type SettingsTab = 'appearance' | 'profile' | 'security' | 'api' | 'system'
+type SettingsTab = 'appearance' | 'profile' | 'sync' | 'security' | 'api' | 'system'
 
-const VALID_TABS: SettingsTab[] = ['appearance', 'profile', 'security', 'api', 'system']
+const VALID_TABS: SettingsTab[] = ['appearance', 'profile', 'sync', 'security', 'api', 'system']
 
 function resolveTab(params: URLSearchParams): SettingsTab {
   const raw = params.get('tab')
@@ -293,6 +294,7 @@ export function SettingsPage() {
   const tabs: Array<{ id: SettingsTab; label: string }> = [
     { id: 'appearance', label: t('settings.tabs.appearance') },
     { id: 'profile', label: t('settings.tabs.profile') },
+    { id: 'sync', label: t('settings.tabs.sync') },
     { id: 'security', label: t('settings.tabs.security') },
     ...(isAdvancedMode ? [{ id: 'api' as const, label: t('settings.tabs.api') }] : []),
     { id: 'system', label: t('settings.tabs.system') },
@@ -539,6 +541,12 @@ export function SettingsPage() {
           >
             <DeletedAccountsSection />
           </SectionCard>
+        </div>
+      )}
+
+      {effectiveTab === 'sync' && (
+        <div {...tablist.getPanelProps('sync')}>
+          <SyncSettingsSection isAdmin={isAdmin} />
         </div>
       )}
 

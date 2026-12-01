@@ -6,8 +6,7 @@ no workflow file.
   sidecars.py                  JSON list of {"service", "base"}, one per sidecar
   sidecars.py --publish        docker.yml's build matrix: the app image, the demo frontend, then every sidecar
   sidecars.py --select         ci.yml: writes `jobs` (the path filters that matched, $CHANGES,
-                               without `sidecar` when no sidecar leg is left, without
-                               `native-sidecars` when no browserless one is) and `matrix`
+                               without `sidecar` when no sidecar leg is left) and `matrix`
                                (one leg per affected sidecar and runner architecture) to
                                $GITHUB_OUTPUT. $ALL is 'true' when the path filter did not
                                run; $FILES lists the paths the `sidecar` filter matched.
@@ -108,7 +107,7 @@ def desktop_manifest():
 # Windows runners. Marking the draft ready for review starts the full run.
 DRAFT_SKIPPED = {
     "compose-sidecar-build", "desktop", "desktop-macos", "desktop-windows", "e2e",
-    "native-sidecars", "release-deployment", "sidecar",
+    "release-deployment", "sidecar",
 }
 
 
@@ -124,9 +123,6 @@ def main(args):
         jobs = [job for job in json.loads(os.environ.get("CHANGES") or "[]") if job != "workflows"]
         if not selected:
             jobs = [job for job in jobs if job != "sidecar"]
-        # The macOS and Windows runs cover the browserless sidecars only.
-        if not any(leg["base"] == "python" for leg in selected):
-            jobs = [job for job in jobs if job != "native-sidecars"]
         # With $ALL the job conditions ignore `jobs` and run everything, the sidecar job
         # included, so its matrix must stay full.
         if os.environ.get("DRAFT") == "true" and os.environ.get("ALL") != "true":

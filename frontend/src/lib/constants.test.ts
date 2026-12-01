@@ -14,7 +14,7 @@ import es from '@/i18n/locales/es.json'
 const EVERY_TYPE: AccountType[] = [
   'CHECKING', 'SAVINGS', 'LEP', 'LIVRET_A', 'LDDS', 'LIVRET_JEUNE', 'PEL', 'CEL',
   'PEA', 'COMPTE_TITRES', 'CRYPTO', 'ASSURANCE_VIE', 'PER', 'PRECIOUS_METALS', 'BROKERAGE', 'REAL_ESTATE', 'SCPI',
-  'EMPLOYEE_SAVINGS', 'LOAN', 'CREDIT_CARD', 'PEER_LOAN', 'OTHER',
+  'EMPLOYEE_SAVINGS', 'LOAN', 'CREDIT_CARD', 'PEER_LOAN', 'CROWDFUNDING', 'OTHER',
 ]
 
 const LOCALES = { fr, en, de, es } as Record<string, { accountTypes: Record<string, string> }>
@@ -79,5 +79,13 @@ describe('INVESTMENT_ACCOUNT_TYPES', () => {
     expect(INVESTMENT_ACCOUNT_TYPES).toContain('ASSURANCE_VIE')
     expect(INVESTMENT_ACCOUNT_TYPES).not.toContain('EMPLOYEE_SAVINGS')
     expect(INVESTMENT_ACCOUNT_TYPES).not.toContain('SCPI')
+  })
+})
+
+describe('crowdfunding account type', () => {
+  it('is a valued balance: no ledger, no holdings, no debt', () => {
+    expect(NON_LEDGER_ACCOUNT_TYPES).toContain('CROWDFUNDING')
+    expect(HOLDING_ACCOUNT_TYPES).not.toContain('CROWDFUNDING')
+    expect(LIABILITY_ACCOUNT_TYPES).not.toContain('CROWDFUNDING')
   })
 })

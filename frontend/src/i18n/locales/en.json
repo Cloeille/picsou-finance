@@ -592,7 +592,8 @@
     "brokerage": "Brokerage account",
     "scpi": "SCPI",
     "creditCard": "Credit card",
-    "peerLoan": "Peer loan"
+    "peerLoan": "Peer loan",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "The amount lent, the date, and optionally a rate and a forecast.",
@@ -2666,9 +2667,16 @@
     "tabs": {
       "appearance": "Appearance",
       "profile": "Profile & Account",
+      "sync": "Sync",
       "security": "Security",
       "api": "API & Apps",
       "system": "Workspace & System"
+    },
+    "sync": {
+      "connections": "Bank connections",
+      "connectionsDescription": "Add a bank, a broker or an import, and reconnect an expired connection.",
+      "syncNow": "Sync now",
+      "syncNowDescription": "Update all your accounts and see which ones need you to reconnect."
     },
     "profilePhoto": "Profile photo",
     "profilePhotoUpload": "Choose a photo",
