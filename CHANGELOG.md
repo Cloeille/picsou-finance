@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.7] — 2026-12-01
+
+### Added
+
+- **Crowdfunding account type (#902).** Real-estate crowdfunding and crowdlending contracts
+  (Bricks.co, business platforms) get their own account type, entered by hand for now. The
+  wealth pyramid counts them as an alternative asset, not as real estate.
+- **Settings → Sync (#910).** The connections page was only reachable from the account menu or a
+  reconnect prompt. Settings now has a Sync tab that opens it, syncs every account at once and, for
+  an administrator, sets the daily sync times. The connections page's Back link returns there.
+
+### Changed
+
+- **Budget → Manage: the AI behaviour settings line up with the rest of the page.** The behaviour
+  menu and the confidence threshold lose their grey panel and its inset, and the threshold now sits
+  under the menu instead of beside it.
+- **Enable Banking asks each bank for its longest consent (#909).** A bank connection used to ask
+  for 90 days of access, so you had to sign in to your bank again every three months. Picsou now
+  asks for the length the bank grants, up to 180 days for most European banks.
+- **Simulations: the drop reads at a glance.** Under "After the shock" the change shows an arrow,
+  the amount and its share of today's wealth in parentheses, in red for a loss, like the net worth
+  change on the dashboard. In the class and account breakdowns the lines the scenario moves are
+  coloured, the others stay in black. The assumptions line under the result is gone. The scenario
+  buttons say the shock in plain words, such as "Stocks down 20%", "2008 financial crisis" or
+  "6 months without income".
+
 ## [1.3.6] — 2026-12-01
 
 ### Added
