@@ -58,10 +58,18 @@ function ContributorAvatar({ contributor, className }: { contributor: Contributo
   )
 }
 
-function Identity({ contributor, size }: { contributor: Contributor; size: 'base' | 'sm' }) {
+function Identity({
+  contributor,
+  size,
+  nameClassName,
+}: {
+  contributor: Contributor
+  size: 'base' | 'sm'
+  nameClassName?: string
+}) {
   return (
     <div className="min-w-0">
-      <p className={cn('truncate font-semibold text-foreground', size === 'base' ? 'text-base' : 'text-sm')}>
+      <p className={cn('truncate font-semibold text-foreground', size === 'base' ? 'text-base' : 'text-sm', nameClassName)}>
         {contributor.name ?? contributor.login}
       </p>
       <p className={cn('truncate text-muted-foreground', size === 'base' ? 'text-sm' : 'text-xs')}>
@@ -136,6 +144,17 @@ function Counts({
   )
 }
 
+/**
+ * Each step of the podium is a little smaller than the one before: the column, the padding, the
+ * avatar and the name shrink with the rank, and each card starts a little lower. The figures keep
+ * one size on all three, so the narrowest card stays readable.
+ */
+const PODIUM_STEPS = [
+  { card: 'sm:p-6', avatar: 'sm:size-20', name: 'sm:text-lg', counts: 'text-sm', offset: '' },
+  { card: 'sm:p-5', avatar: 'sm:size-16', name: 'sm:text-base', counts: 'text-sm', offset: 'sm:mt-5' },
+  { card: 'sm:p-4', avatar: 'sm:size-14', name: 'sm:text-sm', counts: 'text-sm', offset: 'sm:mt-10' },
+] as const
+
 export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapshot }) {
   const { t } = useTranslation()
   const podium = data.contributors.slice(0, 3)
@@ -149,27 +168,30 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
       />
 
       {podium.length > 0 && (
-        <ol aria-label={t('settings.contributors.podium')} className="grid gap-4 sm:grid-cols-3 sm:items-start">
-          {podium.map((contributor, index) => (
-            <li key={contributor.login} className={cn('min-w-0', index > 0 && 'sm:mt-6')}>
+        <ol aria-label={t('settings.contributors.podium')} className="grid gap-4 sm:grid-cols-[1.2fr_1.05fr_0.95fr] sm:items-start">
+          {podium.map((contributor, index) => {
+            const step = PODIUM_STEPS[index]
+            return (
+            <li key={contributor.login} className={cn('min-w-0', step.offset)}>
               <ProfileLink
                 contributor={contributor}
-                className="flex items-center gap-4 rounded-xl border border-border/60 bg-card p-4 transition-colors hover:bg-muted/35 sm:flex-col sm:gap-3 sm:p-5 sm:text-center"
+                className={cn(
+                  'flex items-center gap-4 rounded-xl border border-border/60 bg-card p-4 transition-colors hover:bg-muted/35 sm:flex-col sm:gap-3 sm:text-center',
+                  step.card,
+                )}
               >
-                <ContributorAvatar
-                  contributor={contributor}
-                  className={cn('size-14', index === 0 ? 'sm:size-20' : 'sm:size-16')}
-                />
+                <ContributorAvatar contributor={contributor} className={cn('size-14', step.avatar)} />
                 <div className="min-w-0 flex-1 space-y-2 sm:max-w-full sm:flex-none">
                   <Badge variant={index === 0 ? 'default' : 'secondary'} className="tabular-nums">
                     {t('settings.contributors.rank', { rank: index + 1 })}
                   </Badge>
-                  <Identity contributor={contributor} size="base" />
-                  <Counts contributor={contributor} className="flex flex-col gap-0.5 text-sm" />
+                  <Identity contributor={contributor} size="base" nameClassName={step.name} />
+                  <Counts contributor={contributor} className={cn('flex flex-col gap-0.5', step.counts)} />
                 </div>
               </ProfileLink>
             </li>
-          ))}
+            )
+          })}
         </ol>
       )}
 
