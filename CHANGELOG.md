@@ -15,11 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributed to Picsou: the top three on a podium, then the full ranking with commits, merged pull
   requests and lines changed. Each release refreshes it, and it loads with no request to GitHub.
 
-- **MCP `upsert_holding` sets the average buy price.** The tool takes an optional
-  `averageBuyIn` (per-unit cost basis in EUR, zero or more), so an agent can record the cost basis
-  the P&L is computed from, as the holdings form does. Omitted, an existing holding keeps its cost
-  basis.
-
 ### Changed
 
 - **Consistent Back control on every sub-page (#918).** Sub-pages (`/accounts/:id`,

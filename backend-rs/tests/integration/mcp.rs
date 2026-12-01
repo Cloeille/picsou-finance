@@ -1264,7 +1264,16 @@ async fn upsert_holding_sets_validates_and_keeps_the_average_buy_in() {
     );
 
     // A negative or non-numeric cost basis is rejected and nothing is written.
-    for (id, bad) in [(7, json!(-1)), (8, json!("abc"))] {
+    // Out of the NUMERIC(20, 8) column (PostgreSQL would answer with a 500), and blank strings,
+    // which would otherwise read as omitted while quantity and price are written.
+    for (id, bad) in [
+        (7, json!(-1)),
+        (8, json!("abc")),
+        (20, json!(1e12)),
+        (21, json!("1000000000000")),
+        (22, json!("")),
+        (23, json!("  ")),
+    ] {
         let (err, text) = upsert(
             id,
             json!({ "ticker": "CW8.PA", "quantity": 1, "currentPriceEur": 1, "averageBuyIn": bad }),
@@ -1281,6 +1290,39 @@ async fn upsert_holding_sets_validates_and_keeps_the_average_buy_in() {
         Some(430.0)
     );
     assert_eq!(line(&unchanged, "CW8.PA")["quantity"].as_f64(), Some(12.0));
+
+    // A quantity or a price out of the column is rejected the same way.
+    for (id, field) in [(24, "quantity"), (25, "currentPriceEur")] {
+        let mut args = json!({ "ticker": "CW8.PA", "quantity": 1, "currentPriceEur": 1 });
+        args[field] = json!(1e12);
+        let (err, text) = upsert(id, args).await;
+        assert!(err, "{field} 1e12 should be rejected: {text}");
+        assert!(text.contains(field), "{text}");
+    }
+
+    // An explicit null is read as omitted: the stored cost basis is kept.
+    let (err, text) = upsert(
+        26,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520, "averageBuyIn": null }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "CW8.PA")["averageBuyIn"].as_f64(),
+        Some(430.0)
+    );
+
+    // Zero is a valid cost basis (a gifted or free share).
+    let (err, text) = upsert(
+        27,
+        json!({ "ticker": "ESE.PA", "quantity": 2, "currentPriceEur": 25, "averageBuyIn": 0 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "ESE.PA")["averageBuyIn"].as_f64(),
+        Some(0.0)
+    );
 
     // On a synced line, a new cost basis invalidates the broker's value and P&L like the form
     // edit does, so the P&L is recomputed from it; a call without one leaves them alone.

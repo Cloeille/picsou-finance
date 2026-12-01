@@ -357,9 +357,17 @@ pub async fn call(
             let account_id = req_i64(args, "accountId")?;
             let ticker = req_str(args, "ticker")?;
             let asset_name = req_str(args, "name")?;
-            let quantity = req_decimal(args, "quantity")?;
-            let current_price_eur = req_decimal(args, "currentPriceEur")?;
-            let average_buy_in = opt_decimal(args, "averageBuyIn")?;
+            let quantity = within_holding_column("quantity", req_decimal(args, "quantity")?)?;
+            let current_price_eur =
+                within_holding_column("currentPriceEur", req_decimal(args, "currentPriceEur")?)?;
+            // A blank string would read as omitted and keep the old cost basis while the rest is
+            // written: reject it instead, so a failed call writes nothing.
+            if matches!(args.get("averageBuyIn"), Some(Value::String(s)) if s.trim().is_empty()) {
+                return Err(invalid("averageBuyIn", "expected decimal number"));
+            }
+            let average_buy_in = opt_decimal(args, "averageBuyIn")?
+                .map(|v| within_holding_column("averageBuyIn", v))
+                .transpose()?;
             if let Some(buy_in) = average_buy_in {
                 if buy_in < rust_decimal::Decimal::ZERO {
                     return Err(invalid("averageBuyIn", "must be zero or positive"));
@@ -519,4 +527,17 @@ fn parse_account_request(args: &Map<String, Value>) -> AppResult<AccountRequest>
         opened_at: None,
         tracked_isin: None,
     })
+}
+
+/// `account_holding.quantity`, `current_price` and `average_buy_in` are `NUMERIC(20, 8)`: below
+/// 10^12 in absolute value. PostgreSQL refuses more with an internal error while SQLite stores it,
+/// so the bound is checked here, before anything is written.
+fn within_holding_column(
+    field: &str,
+    value: rust_decimal::Decimal,
+) -> AppResult<rust_decimal::Decimal> {
+    if value.abs() >= rust_decimal::Decimal::from(1_000_000_000_000_i64) {
+        return Err(invalid(field, "numeric value out of bounds"));
+    }
+    Ok(value)
 }
