@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **DEGIRO: FX conversion for non-EUR holdings and foreign cash pockets.** DEGIRO sync now
+  captures each security's trading currency (handling `GBp` / `GBX` London pence as `GBP / 100`)
+  and every non-zero cash pocket, prefetches FX rates before opening the database transaction,
+  converts prices and cash balances to EUR with `quote_currency = "EUR"`, and fails the sync
+  instead of writing unconverted amounts if any required FX rate is unavailable.
 - **CSV statement import no longer blocks the database on exchange rates.** The import of a
   statement into a non-EUR manual account asks the rates it needs before it opens its write
   transaction, so a slow rate provider no longer stalls every other write on SQLite.
