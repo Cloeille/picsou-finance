@@ -26,6 +26,19 @@ use super::sqlite::decimal;
 use super::sqlite::export_pg::ColKind;
 use super::sqlite::migrate::expected_schema_from_tsv;
 
+/// The statement that empties every application table. `RESTRICT` makes PostgreSQL refuse (and
+/// the transaction roll back) when a table outside `schema.tsv` references one of them, instead
+/// of silently clearing data the archive cannot restore. All listed tables go in one statement,
+/// so references among them are allowed.
+fn truncate_statement(tables: &BTreeSet<String>) -> String {
+    let all = tables
+        .iter()
+        .map(|t| format!("\"public\".{}", quote_ident(t)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("TRUNCATE TABLE {all} RESTART IDENTITY RESTRICT")
+}
+
 const MAX_BATCH_ROWS: usize = 500;
 /// PostgreSQL accepts 65 535 bind parameters per statement.
 const MAX_BIND_PARAMS: usize = 65_000;
@@ -61,7 +74,7 @@ pub(super) async fn holds_data(conn: &mut PgConnection) -> Result<bool, ArchiveE
     if !table {
         return Ok(false);
     }
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_user)")
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.app_user)")
         .fetch_one(&mut *conn)
         .await
         .map_err(pg_err("app_user"))
@@ -93,17 +106,10 @@ pub(super) async fn load(
 
     let mut tx = conn.begin().await.map_err(pg_err("<transaction>"))?;
     let loaded = async {
-        let all = names
-            .iter()
-            .map(|t| format!("\"public\".{}", quote_ident(t)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "TRUNCATE TABLE {all} RESTART IDENTITY CASCADE"
-        )))
-        .execute(&mut *tx)
-        .await
-        .map_err(pg_err("<truncate>"))?;
+        sqlx::query(sqlx::AssertSqlSafe(truncate_statement(&names)))
+            .execute(&mut *tx)
+            .await
+            .map_err(pg_err("<truncate>"))?;
         for name in &order {
             let table = by_name[name.as_str()];
             insert_table(&mut tx, table, keys.self_refs.get(name)).await?;
@@ -114,7 +120,13 @@ pub(super) async fn load(
     .await;
     match loaded {
         Ok(rows) => {
-            tx.commit().await.map_err(pg_err("<transaction>"))?;
+            // An error from the commit itself may mean the commit went through and only its
+            // reply was lost: the caller must not treat it like a confirmed rollback.
+            if tx.commit().await.is_err() {
+                return Err(ArchiveError::CommitUnknown {
+                    keys: String::new(),
+                });
+            }
             Ok(rows)
         }
         Err(err) => {
@@ -336,9 +348,7 @@ fn push_value(
             parse_instant(s).map(|t| t.and_utc())
         })?),
         ColKind::Timestamp => query.push_bind(parse(value, &bad, parse_instant)?),
-        ColKind::Date => query.push_bind(parse(value, &bad, |s| {
-            NaiveDate::parse_from_str(s.get(..10).unwrap_or(s), "%Y-%m-%d").ok()
-        })?),
+        ColKind::Date => query.push_bind(parse(value, &bad, parse_date)?),
         ColKind::Uuid => query.push_bind(parse(value, &bad, |s| Uuid::parse_str(s).ok())?),
         ColKind::Bytea => match value {
             SqliteValue::Blob(bytes) => query.push_bind(Some(bytes.clone())),
@@ -350,6 +360,15 @@ fn push_value(
     query.push("::");
     query.push(quote_ident(&column.udt));
     Ok(())
+}
+
+/// A `date` column: the whole value first, so an expanded year such as `+10000-12-31` parses,
+/// then the leading `YYYY-MM-DD` of a timestamp-shaped legacy value.
+fn parse_date(s: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().or_else(|| {
+        s.get(..10)
+            .and_then(|head| NaiveDate::parse_from_str(head, "%Y-%m-%d").ok())
+    })
 }
 
 fn parse<T>(
@@ -480,6 +499,26 @@ mod tests {
         let err = insertion_order(&names(&["a", "b"]), &edges(&[("a", "b"), ("b", "a")]))
             .expect_err("a cycle");
         assert!(matches!(err, ArchiveError::Verification(_)));
+    }
+
+    #[test]
+    fn truncation_restricts_instead_of_cascading() {
+        let sql = truncate_statement(&names(&["account", "app_user"]));
+        assert_eq!(
+            sql,
+            "TRUNCATE TABLE \"public\".\"account\", \"public\".\"app_user\" RESTART IDENTITY RESTRICT"
+        );
+    }
+
+    #[test]
+    fn dates_parse_whole_before_the_legacy_prefix() {
+        let date = |s: &str| parse_date(s).map(|d| d.to_string());
+        assert_eq!(date("+10000-12-31").as_deref(), Some("+10000-12-31"));
+        assert_eq!(date("2026-03-04").as_deref(), Some("2026-03-04"));
+        assert_eq!(date("2026-03-04T10:00:00Z").as_deref(), Some("2026-03-04"));
+        assert_eq!(date("2026-03-04 10:00:00").as_deref(), Some("2026-03-04"));
+        assert_eq!(date("not a date"), None);
+        assert_eq!(date("é"), None);
     }
 
     #[test]

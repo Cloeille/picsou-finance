@@ -1099,6 +1099,7 @@ async fn a_sqlite_instance_round_trips_into_an_empty_postgres() {
     );
 
     assert_eq!(std::fs::read(target.crypto_key()).expect("key"), CRYPTO_KEY);
+    #[cfg(unix)]
     assert_eq!(mode(&target.crypto_key()), 0o600);
     assert!(no_scratch_left(&target));
 }
@@ -1159,35 +1160,35 @@ async fn a_failed_load_into_postgres_rolls_back_rows_and_key() {
     source.seed_sqlite(&["alice"]);
     let good = source.root.join("good.picsou-archive");
     export_sqlite(&source, &good).await;
-    let sealed = std::fs::read(&good).expect("read the archive");
-    let zip = archive::open(&sealed, PASSPHRASE).expect("open");
-    let mut contents = archive::unpack(&zip).expect("unpack");
-    contents
-        .manifest
-        .table_counts
-        .insert("app_user".to_owned(), 99);
-    let bad = source.root.join("bad.picsou-archive");
-    std::fs::write(
-        &bad,
-        archive::seal(&archive::pack(&contents).expect("pack"), PASSPHRASE).expect("seal"),
-    )
-    .expect("write");
 
     let db = fresh_database().await;
     let pool = connect(&db).await;
     seed_pg_user(&pool, "carol").await;
+    // The archive stays valid (it passes staged SQLite verification); PostgreSQL itself rejects
+    // the imported row, after the target was truncated and the keys were moved.
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_alice() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN IF NEW.username = 'alice' THEN RAISE EXCEPTION 'rejected'; END IF; RETURN NEW; END $$; \
+         CREATE TRIGGER reject_alice BEFORE INSERT ON app_user \
+         FOR EACH ROW EXECUTE FUNCTION reject_alice()",
+    )
+    .execute(&pool)
+    .await
+    .expect("install the rejecting trigger");
     let member_before: i64 = sqlx::query_scalar("SELECT MAX(id) FROM family_member")
         .fetch_one(&pool)
         .await
         .expect("max id");
     let target = Instance::new("pg-bad-dst");
-    target.write_secrets(b"the-target-own-crypto-key-0123456");
+    target.write_secrets(TARGET_KEY);
 
-    let err = import_pg(&bad, &db, true, &target)
+    let err = import_pg(&good, &db, true, &target)
         .await
-        .expect_err("a count mismatch");
-    assert!(matches!(err, ArchiveError::Verification(_)), "{err}");
-    assert!(err.to_string().contains("app_user"), "{err}");
+        .expect_err("PostgreSQL rejects the row");
+    assert!(
+        matches!(&err, ArchiveError::Import { table, .. } if table == "app_user"),
+        "{err}"
+    );
     assert_eq!(pg_usernames(&pool).await, ["carol"]);
     let member_after: i64 = sqlx::query_scalar("SELECT MAX(id) FROM family_member")
         .fetch_one(&pool)
@@ -1195,9 +1196,51 @@ async fn a_failed_load_into_postgres_rolls_back_rows_and_key() {
         .expect("max id");
     assert_eq!(member_after, member_before);
     assert_eq!(
-        std::fs::read(target.crypto_key()).expect("key"),
-        b"the-target-own-crypto-key-0123456"
+        std::fs::read(target.crypto_key()).expect("the old key is back"),
+        TARGET_KEY
     );
     assert!(backups(&target).is_empty());
     assert!(no_scratch_left(&target));
+}
+
+#[tokio::test]
+async fn a_postgres_import_waits_for_the_import_lock_and_releases_it() {
+    let source = Instance::new("pg-lock-src");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    let good = source.root.join("good.picsou-archive");
+    export_sqlite(&source, &good).await;
+
+    let db = fresh_database().await;
+    let pool = connect(&db).await;
+    let target = Instance::new("pg-lock-dst");
+    target.write_secrets(TARGET_KEY);
+
+    let mut holder = pool.acquire().await.expect("a connection");
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(archive::ARCHIVE_IMPORT_LOCK)
+        .execute(&mut *holder)
+        .await
+        .expect("hold the import lock");
+
+    let import = import_pg(&good, &db, false, &target);
+    tokio::pin!(import);
+    let waiting = tokio::time::timeout(std::time::Duration::from_millis(1500), &mut import).await;
+    assert!(waiting.is_err(), "the import must wait for the held lock");
+    assert_eq!(pg_usernames(&pool).await, Vec::<String>::new());
+
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(archive::ARCHIVE_IMPORT_LOCK)
+        .execute(&mut *holder)
+        .await
+        .expect("release the import lock");
+    import.await.expect("the import goes on once released");
+    assert_eq!(pg_usernames(&pool).await, ["alice"]);
+
+    let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+        .bind(archive::ARCHIVE_IMPORT_LOCK)
+        .fetch_one(&mut *holder)
+        .await
+        .expect("try the lock");
+    assert!(free, "a finished import leaves no lock behind");
 }

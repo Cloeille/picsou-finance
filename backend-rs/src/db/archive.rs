@@ -143,6 +143,12 @@ pub enum ArchiveError {
     Import { table: String, source: sqlx::Error },
     #[error("a value of [{table}.{column}] cannot be converted for PostgreSQL")]
     Convert { table: String, column: String },
+    /// `COMMIT` itself returned an error: the rows may or may not be in the database. `keys`
+    /// names the key files (filled in by the caller, which knows the paths).
+    #[error(
+        "the PostgreSQL commit result is unknown (the connection failed while committing), so the imported rows may or may not be stored; the archived key was kept in place and was NOT rolled back{keys}: check which rows the database holds, then keep the key that matches them"
+    )]
+    CommitUnknown { keys: String },
     #[error("PostgreSQL migration failed: {0}")]
     Migrate(#[from] flyway::MigrationError),
 }
@@ -770,6 +776,27 @@ fn publish_archive(staged: &Path, output: &Path, sealed: &[u8]) -> Result<(), Ar
     }
 }
 
+async fn lock_import_shared(pool: &PgPool) -> Result<PgConnection, ArchiveError> {
+    let mut conn = PgConnection::connect_with(&pool.connect_options())
+        .await
+        .map_err(pg_err("<connection>"))?;
+    sqlx::query("SELECT pg_advisory_lock_shared($1)")
+        .bind(ARCHIVE_IMPORT_LOCK)
+        .execute(&mut conn)
+        .await
+        .map_err(pg_err("<lock>"))?;
+    Ok(conn)
+}
+
+/// Releases the shared lock; closing the connection would release it anyway.
+async fn unlock_import_shared(mut conn: PgConnection) {
+    let _ = sqlx::query("SELECT pg_advisory_unlock_shared($1)")
+        .bind(ARCHIVE_IMPORT_LOCK)
+        .execute(&mut conn)
+        .await;
+    let _ = conn.close().await;
+}
+
 /// Writes a sealed archive of the instance to `output`, which must not exist.
 pub async fn export_archive(
     source: ExportSource<'_>,
@@ -796,6 +823,14 @@ pub async fn export_archive(
             lock
         }
     };
+    // PostgreSQL: take the import interlock shared BEFORE reading the keys and hold it through
+    // the snapshot, so the keys and the rows come from the same side of an import. It sits on a
+    // dedicated connection (not a pool slot, which the snapshot also needs). See
+    // [`ARCHIVE_IMPORT_LOCK`] for what it covers.
+    let pg_lock = match source {
+        ExportSource::Postgres(pool) => Some(lock_import_shared(pool).await?),
+        ExportSource::Sqlite(_) => None,
+    };
     let crypto_key = crypto_key_for_export(env)?;
     let enablebanking_key = enablebanking_key_for_export(env)?;
     let parent = parent_of(output);
@@ -818,6 +853,9 @@ pub async fn export_archive(
         }
     };
     drop(sqlite_lock);
+    if let Some(lock) = pg_lock {
+        unlock_import_shared(lock).await;
+    }
     let snapshot_bytes = std::fs::metadata(&snapshot)
         .map_err(io_err("cannot read the snapshot"))?
         .len();
@@ -1018,6 +1056,33 @@ impl Placement {
             .map_err(io_err("cannot move the imported database into place"))?;
         self.placed.push(dest.to_path_buf());
         Ok(())
+    }
+
+    /// Where the new and the old key files are, for a message that lets the user pick one.
+    fn describe_keys(&self) -> String {
+        let new: Vec<String> = self
+            .placed
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        let old: Vec<String> = self
+            .moved
+            .iter()
+            .map(|(original, backup)| format!("{} (was {})", backup.display(), original.display()))
+            .collect();
+        format!(
+            " (imported key in place: {}; previous key in backups: {})",
+            if new.is_empty() {
+                "none".into()
+            } else {
+                new.join(", ")
+            },
+            if old.is_empty() {
+                "none".into()
+            } else {
+                old.join(", ")
+            },
+        )
     }
 
     /// Undoes everything recorded in `placed` and `moved`. Returns human-readable descriptions
@@ -1290,6 +1355,18 @@ impl Prepared {
     }
 }
 
+/// Settles the key files after a failed PostgreSQL load. An unknown commit result keeps both
+/// keys where they are (the rows may be committed, and only the new key decrypts them); every
+/// other error is a confirmed rollback and restores the old keys.
+fn settle_failed_load(placement: &mut Placement, err: ArchiveError) -> ArchiveError {
+    match err {
+        ArchiveError::CommitUnknown { .. } => ArchiveError::CommitUnknown {
+            keys: placement.describe_keys(),
+        },
+        other => roll_back(placement, other),
+    }
+}
+
 /// Undoes `placement` after `err`, and keeps both errors when the undo itself fails.
 fn roll_back(placement: &mut Placement, err: ArchiveError) -> ArchiveError {
     let failures = placement.rollback();
@@ -1330,9 +1407,12 @@ pub async fn import_archive(
 ///
 /// PostgreSQL: the target is migrated with Flyway, then every table is reloaded in one
 /// transaction. The keys are placed first (the old ones go to `backups/` beside
-/// `PICSOU_SECRETS_DIR`) and put back when the transaction rolls back: restoring local files
-/// cannot fail halfway the way a commit followed by a failed key write would, which would leave
-/// data the key cannot decrypt. The PostgreSQL data itself has no backup copy.
+/// `PICSOU_SECRETS_DIR`) and put back when the transaction is confirmed rolled back, which
+/// avoids a commit followed by a failed key write (data the key cannot decrypt). Restoring the
+/// keys is attempted, not guaranteed: when it fails the error names the retained backup paths.
+/// When `COMMIT` itself fails the outcome is unknown and both keys are kept
+/// ([`ArchiveError::CommitUnknown`]). Imports on one database are serialized by a PostgreSQL
+/// advisory lock ([`ARCHIVE_IMPORT_LOCK`]). The PostgreSQL data itself has no backup copy.
 pub async fn import_archive_into(
     archive: &Path,
     target: ImportTarget<'_>,
@@ -1421,7 +1501,38 @@ async fn import_postgres(
     outcome
 }
 
+/// Serializes PostgreSQL imports, and keeps exports from reading the key mid-import. Imports take
+/// it exclusively before the empty-target check and hold it until the load and the key
+/// placement or rollback are done; exports take it shared before reading the keys and hold it
+/// through the snapshot. It is a session lock, so a closed connection releases it.
+///
+/// The key files live on one host and the lock lives in one database: this covers the supported
+/// setup (one host, one database). Two hosts sharing one database but not their secrets
+/// directory are not protected.
+pub const ARCHIVE_IMPORT_LOCK: i64 = 0x5049_4353_4152_4348; // "PICSARCH"
+
 async fn load_postgres(
+    prepared: &Prepared,
+    conn: &mut PgConnection,
+    staged: &Path,
+    home: &Path,
+    replace: bool,
+) -> Result<ImportReport, ArchiveError> {
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(ARCHIVE_IMPORT_LOCK)
+        .execute(&mut *conn)
+        .await
+        .map_err(pg_err("<lock>"))?;
+    let outcome = load_postgres_locked(prepared, conn, staged, home, replace).await;
+    // A failed unlock is harmless: the caller closes the connection, which drops the lock.
+    let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(ARCHIVE_IMPORT_LOCK)
+        .execute(&mut *conn)
+        .await;
+    outcome
+}
+
+async fn load_postgres_locked(
     prepared: &Prepared,
     conn: &mut PgConnection,
     staged: &Path,
@@ -1444,7 +1555,7 @@ async fn load_postgres(
     .await;
     match outcome {
         Ok(rows) => Ok(prepared.report(rows, &placement)),
-        Err(err) => Err(roll_back(&mut placement, err)),
+        Err(err) => Err(settle_failed_load(&mut placement, err)),
     }
 }
 
@@ -2016,5 +2127,43 @@ mod tests {
             KEY,
             "retained backup must remain intact"
         );
+    }
+
+    #[test]
+    fn an_unknown_commit_keeps_both_keys_and_a_confirmed_failure_restores() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-commit").expect("dir");
+        let key_path = dir.0.join("secrets").join("crypto_key");
+        std::fs::create_dir_all(key_path.parent().expect("parent")).expect("secrets");
+        std::fs::write(&key_path, b"old").expect("old key");
+
+        let mut placement = Placement::new(dir.0.join("backups"), 1_790_000_000);
+        placement.move_aside(&key_path).expect("move aside");
+        placement.place(&key_path, b"new").expect("place");
+        let backup = placement.moved[0].1.clone();
+
+        let err = settle_failed_load(
+            &mut placement,
+            ArchiveError::CommitUnknown {
+                keys: String::new(),
+            },
+        );
+        let message = err.to_string();
+        assert!(
+            matches!(err, ArchiveError::CommitUnknown { .. }),
+            "{message}"
+        );
+        assert!(message.contains("unknown"), "{message}");
+        assert!(
+            message.contains(&key_path.display().to_string()),
+            "{message}"
+        );
+        assert!(message.contains(&backup.display().to_string()), "{message}");
+        assert_eq!(std::fs::read(&key_path).expect("new key kept"), b"new");
+        assert_eq!(std::fs::read(&backup).expect("old key kept"), b"old");
+
+        let err = settle_failed_load(&mut placement, ArchiveError::DatabaseNotEmpty);
+        assert!(matches!(err, ArchiveError::DatabaseNotEmpty), "{err}");
+        assert_eq!(std::fs::read(&key_path).expect("old key restored"), b"old");
+        assert!(!backup.exists());
     }
 }
