@@ -5,9 +5,15 @@ import { useGoals, useCreateGoal, useUpdateGoal, useDeleteGoal } from '@/feature
 import { useAccounts } from '@/features/accounts/hooks'
 import { useMemberProfile } from '@/features/profile/hooks'
 import { AllocationPicker } from './AllocationPicker'
-import { allocatedTotal, hasIncompleteAllocations } from './plan-math'
-import { SavingsRateCard } from './SavingsRateCard'
-import { parseRecurringGoalPrefill } from '@/pages/analysis/projection-inflow'
+import {
+  allocatedTotal,
+  hasIncompleteAllocations,
+  planSchedule,
+  planStatus,
+  type PlanStatus,
+} from './plan-math'
+import { SavingsRateSummary } from './SavingsRateSummary'
+import { parseGoalEditParam, parseRecurringGoalPrefill } from '@/pages/analysis/projection-inflow'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
@@ -90,6 +96,9 @@ export function GoalsPage() {
     }
   })
   const [detailGoalId, setDetailGoalId] = useState<number | null>(null)
+  // `?edit=<id>`, from the projection pointing at a plan that stopped paying in: open that
+  // plan's form once the list has loaded, then forget the parameter.
+  const [pendingEditId, setPendingEditId] = useState(() => parseGoalEditParam(searchParams))
   // Lazy initializer, not a bare `new Date()` in render: the React Compiler's `purity` rule
   // forbids reading the clock while rendering, and a date that changed every render would
   // re-evaluate which plans are running on every keystroke.
@@ -125,14 +134,19 @@ export function GoalsPage() {
     setShowForm(true)
   }
 
+  if (pendingEditId != null && goals) {
+    setPendingEditId(null)
+    const target = goals.find((g) => g.id === pendingEditId)
+    if (target) openEdit(target)
+  }
+
   const closeForm = () => {
     setShowForm(false)
     setEditingGoal(null)
-    if (searchParams.has('create') || searchParams.has('amount') || searchParams.has('accountId')) {
+    const linkParams = ['create', 'amount', 'accountId', 'edit']
+    if (linkParams.some((key) => searchParams.has(key))) {
       const next = new URLSearchParams(searchParams)
-      next.delete('create')
-      next.delete('amount')
-      next.delete('accountId')
+      for (const key of linkParams) next.delete(key)
       setSearchParams(next, { replace: true })
     }
   }
@@ -226,7 +240,14 @@ export function GoalsPage() {
   // Two shapes, two sections: a savings target has a percentage and a deadline, a recurring plan
   // has neither, and one list would have to render an empty progress bar for half its rows.
   const savingsTargets = goalList.filter((g) => g.type !== 'RECURRING_INVESTMENT')
-  const recurringPlans = goalList.filter((g) => g.type === 'RECURRING_INVESTMENT')
+  // Running plans first: an ended one stays on the page as a record, below what is paying in.
+  const statusOrder: Record<PlanStatus, number> = { active: 0, upcoming: 1, ended: 2 }
+  const recurringPlans = goalList
+    .filter((g) => g.type === 'RECURRING_INVESTMENT')
+    .map((goal) => ({ goal, status: planStatus(goal, today) }))
+    .sort((a, b) => statusOrder[a.status] - statusOrder[b.status])
+  const endDateHasPassed =
+    form.type === 'RECURRING_INVESTMENT' && form.endDate !== '' && form.endDate.slice(0, 7) < today.slice(0, 7)
 
   return (
     <div className="space-y-6">
@@ -267,17 +288,21 @@ export function GoalsPage() {
 
           {recurringPlans.length > 0 && (
             <section className="flex flex-col gap-3">
-              <h2 className="text-sm text-muted-foreground">{t('goals.sections.recurring')}</h2>
-              <SavingsRateCard
-                plans={recurringPlans}
-                monthlyNetIncome={profile?.monthlyNetIncome ?? null}
-                today={today}
-                onOpenSettings={() => navigate('/settings?tab=profile')}
-              />
-              {recurringPlans.map((goal) => (
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h2 className="text-sm text-muted-foreground">{t('goals.sections.recurring')}</h2>
+                <SavingsRateSummary
+                  plans={recurringPlans.map(({ goal }) => goal)}
+                  monthlyNetIncome={profile?.monthlyNetIncome ?? null}
+                  today={today}
+                  onOpenSettings={() => navigate('/settings?tab=profile')}
+                />
+              </div>
+              {recurringPlans.map(({ goal, status }) => (
                 <RecurringPlanCard
                   key={goal.id}
                   goal={goal}
+                  status={status}
+                  schedule={planSchedule(goal, today)}
                   onEdit={() => openEdit(goal)}
                   onDelete={() => setDeleteId(goal.id)}
                 />
@@ -420,9 +445,15 @@ export function GoalsPage() {
                       id="goal-end"
                       value={form.endDate}
                       onChange={(iso) => setForm((f) => ({ ...f, endDate: iso }))}
+                      aria-describedby={endDateHasPassed ? 'goal-end-past' : undefined}
                     />
                   </div>
                 </div>
+                {endDateHasPassed && (
+                  <p id="goal-end-past" className="text-sm text-destructive">
+                    {t('goals.endDatePast')}
+                  </p>
+                )}
               </>
             )}
 
@@ -502,16 +533,22 @@ export function GoalsPage() {
 }
 
 /**
- * A recurring plan has no target, no deadline and no progress bar — showing an empty one would
- * be inventing a completion percentage for something with no end. It shows what goes in every
- * month, into which account, and what that account is worth today.
+ * A recurring plan has no target and no completion percentage, so it does not borrow the savings
+ * card's bar for one. It leads with the same large figure, the amount that goes in every month,
+ * and when both dates are set it shows how far through its schedule the plan is: a time gauge,
+ * which is the one honest progress a plan has. A plan that is over says so, because it no longer
+ * counts in the projection and nothing else on the page would explain why.
  */
 function RecurringPlanCard({
   goal,
+  status,
+  schedule,
   onEdit,
   onDelete,
 }: {
   goal: GoalProgress
+  status: PlanStatus
+  schedule: { current: number; total: number } | null
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -526,15 +563,40 @@ function RecurringPlanCard({
   // and a breakdown that silently does not add up to the amount above it reads as a bug.
   const unallocated = monthlyAmount - allocated
 
+  const dateNote =
+    status === 'ended' && goal.endDate
+      ? t('goals.endedOn', { date: formatDate(goal.endDate) })
+      : status === 'upcoming' && goal.startDate
+        ? t('goals.startsOn', { date: formatDate(goal.startDate) })
+        : goal.endDate
+          ? t('goals.until', { date: formatDate(goal.endDate) })
+          : null
+  const scheduleNote =
+    status === 'ended'
+      ? t('goals.endedHint')
+      : schedule && status === 'active'
+        ? t('goals.schedule', { current: schedule.current, total: schedule.total })
+        : null
+
   return (
-    <Card className="py-3.5">
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-2">
+    <Card className={cn('py-4', status === 'ended' && 'bg-muted/30')}>
+      <CardContent className="flex flex-col">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="cn-font-heading line-clamp-2 break-words text-sm font-semibold text-foreground">
+              {goal.name}
+            </span>
+            {account && <Badge variant="secondary">{account.name}</Badge>}
+            {status !== 'active' && (
+              <Badge variant="outline">{t(`goals.planStatus.${status}`)}</Badge>
+            )}
+          </div>
+          <div className="-mt-1.5 -mr-2 flex shrink-0 items-center">
             {detailed && (
               <Button
                 variant="ghost"
                 size="icon"
+                className="size-8 text-muted-foreground hover:text-foreground"
                 onClick={() => setOpen(o => !o)}
                 aria-expanded={open}
                 aria-label={t('goals.allocation.toggle')}
@@ -544,29 +606,6 @@ function RecurringPlanCard({
                 />
               </Button>
             )}
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate font-medium text-foreground">{goal.name}</span>
-                {account && <Badge variant="secondary">{account.name}</Badge>}
-                {goal.endDate && (
-                  <Badge variant="outline">
-                    {t('goals.until', { date: formatDate(goal.endDate) })}
-                  </Badge>
-                )}
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t('common.labelColon', { label: t('goals.currentTotal') })} <CurrencyDisplay value={goal.currentTotal} className="text-foreground" />
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <div className="text-right">
-              <p className="mb-0.5 text-xs text-muted-foreground">{t('goals.monthlyAmount')}</p>
-              <p className="text-sm font-semibold tabular-nums">
-                <CurrencyDisplay value={monthlyAmount} />
-              </p>
-            </div>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -595,8 +634,32 @@ function RecurringPlanCard({
           </div>
         </div>
 
+        <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5">
+          <CurrencyDisplay value={monthlyAmount} className="text-3xl font-semibold tabular-nums" />
+          <span className="text-sm text-muted-foreground">{t('goals.perMonthSuffix')}</span>
+        </p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {t('common.labelColon', { label: t('goals.currentTotal') })}{' '}
+          <CurrencyDisplay value={goal.currentTotal} className="text-foreground" />
+        </p>
+
+        {schedule && status !== 'ended' && (
+          <Progress
+            value={(schedule.current / schedule.total) * 100}
+            className="mt-3"
+            aria-label={t('goals.schedule', { current: schedule.current, total: schedule.total })}
+          />
+        )}
+
+        {(scheduleNote || dateNote) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            <span>{scheduleNote}</span>
+            {dateNote && <span className="tabular-nums">{dateNote}</span>}
+          </div>
+        )}
+
         {detailed && open && (
-          <div className="flex flex-col gap-1.5 border-t pt-3">
+          <div className="mt-3 flex flex-col gap-1.5 border-t pt-3">
             {goal.allocations.map((line) => (
               <div key={line.ticker} className="flex items-center justify-between gap-3 text-sm">
                 <span className="flex min-w-0 items-center gap-2">

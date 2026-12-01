@@ -474,7 +474,10 @@
       "customRateHint": "Introduce una tasa anual (p. ej. 12 %) para simular tu propio rendimiento.",
       "customRateResult": "En {{count}} años ({{value}}):",
       "customRateGains": "de ganancias",
-      "customRateClear": "Borrar la tasa personalizada"
+      "customRateClear": "Borrar la tasa personalizada",
+      "planEnded": "Su plan «{{name}}» terminó el {{date}}.",
+      "planUpcoming": "Su plan «{{name}}» empieza el {{date}}.",
+      "editPlanLink": "Modificarlo"
     },
     "classification": {
       "title": "Clasificar este valor",
@@ -947,6 +950,16 @@
     "startDate": "Inicio",
     "endDate": "Fin",
     "until": "hasta el {{date}}",
+    "endedOn": "Terminado el {{date}}",
+    "startsOn": "Empieza el {{date}}",
+    "endedHint": "Ya no cuenta en sus aportaciones mensuales.",
+    "schedule": "Mes {{current}} de {{total}}",
+    "perMonthSuffix": "/ mes",
+    "endDatePast": "Esta fecha de fin ya ha pasado: el plan no contará en sus aportaciones mensuales ni en la proyección.",
+    "planStatus": {
+      "upcoming": "Próximo",
+      "ended": "Terminado"
+    },
     "recurringHint": "Sin fecha de fin el plan es indefinido. La rentabilidad esperada, si se indica, es la que se aplica a este plan en la proyección; si no, se usa la del tipo de cuenta.",
     "types": {
       "SAVINGS_TARGET": "Objetivo de ahorro",
@@ -978,7 +991,7 @@
       "benchmarkLabel": "Sobre la media francesa",
       "benchmark": "La tasa de ahorro media de los hogares en Francia se sitúa en torno al {{rate}} de su renta bruta disponible",
       "needsIncome": "Indica tu neto mensual antes de impuestos y tu tipo de retención para ver tu tasa de ahorro.",
-      "goToSettings": "Ir a ajustes"
+      "setIncome": "Indicar mis ingresos"
     },
     "objectiveShort": "Objetivo"
   },

@@ -15,14 +15,20 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart'
 import { useProjection, useProjectionDateLabel } from '@/features/analysis/hooks'
+import { useGoals } from '@/features/goals/hooks'
+import { planStatus } from '@/pages/goals/plan-math'
 import { useMoney } from '@/hooks/use-money'
 import { MONEY_AXIS_WIDTH, signedAmountClass } from '@/lib/money'
 import { MoneyChartTooltip } from '@/components/shared/MoneyChartTooltip'
-import { cn, formatPercent } from '@/lib/utils'
+import { cn, formatDate, formatPercent, toLocalIsoDate } from '@/lib/utils'
 import type { ProjectionScenario } from '@/types/api'
 import { AXIS_PROPS, AXIS_PROPS_FLUSH } from '@/lib/chart-axis'
 import { parseCustomRate, projectCustomRate } from './custom-projection'
-import { buildRecurringGoalUrl, shouldSuggestDetectedInflow } from './projection-inflow'
+import {
+  buildGoalEditUrl,
+  buildRecurringGoalUrl,
+  shouldSuggestDetectedInflow,
+} from './projection-inflow'
 
 const HORIZONS = [10, 20, 30] as const
 
@@ -55,6 +61,9 @@ export function ProjectionSection() {
   const [customRateRaw, setCustomRateRaw] = useState('')
   const money = useMoney()
   const projection = useProjection(years)
+  const goals = useGoals()
+  // Lazy, like the goals page: the React Compiler forbids reading the clock while rendering.
+  const [today] = useState(() => toLocalIsoDate())
 
   const customRate = useMemo(() => parseCustomRate(customRateRaw), [customRateRaw])
 
@@ -188,10 +197,41 @@ export function ProjectionSection() {
       detectedAmount,
       detectedActiveMonths,
     )
-  const detectedCreateUrl = buildRecurringGoalUrl({
-    amount: detectedPrefillAmount,
-    accountId: projection.data?.detectedInflowAccountId ?? null,
-  })
+  // A plan that exists but pays nothing this month: name it, and point at it instead of
+  // inviting a second plan for the same money.
+  // Only when no plan is running: beside a running one, an old plan is a record, not the reason
+  // the projection is empty.
+  const plans = (goals.data ?? [])
+    .filter((g) => g.type === 'RECURRING_INVESTMENT')
+    .map((goal) => ({ goal, status: planStatus(goal, today) }))
+  const idlePlan = plans.some(({ status }) => status === 'active')
+    ? undefined
+    : plans.sort((a, b) => (a.status === b.status ? 0 : a.status === 'ended' ? -1 : 1))[0]
+  const idlePlanNote = idlePlan ? (
+    <>
+      {idlePlan.status === 'ended' && idlePlan.goal.endDate
+        ? t('analysis.projection.planEnded', {
+            name: idlePlan.goal.name,
+            date: formatDate(idlePlan.goal.endDate),
+          })
+        : t('analysis.projection.planUpcoming', {
+            name: idlePlan.goal.name,
+            date: formatDate(idlePlan.goal.startDate ?? ''),
+          })}{' '}
+      <Link
+        to={buildGoalEditUrl(idlePlan.goal.id)}
+        className="font-medium text-primary underline-offset-4 hover:underline"
+      >
+        {t('analysis.projection.editPlanLink')}
+      </Link>
+    </>
+  ) : null
+  const detectedCreateUrl = idlePlan
+    ? buildGoalEditUrl(idlePlan.goal.id)
+    : buildRecurringGoalUrl({
+        amount: detectedPrefillAmount,
+        accountId: projection.data?.detectedInflowAccountId ?? null,
+      })
 
   const detectedSuggestionBanner =
     showDetectedSuggestion && detectedAmount != null && detectedActiveMonths != null ? (
@@ -208,7 +248,9 @@ export function ProjectionSection() {
           to={detectedCreateUrl}
           className="font-medium text-primary underline-offset-4 hover:underline"
         >
-          {t('analysis.projection.detectedAction')}
+          {idlePlan
+            ? t('analysis.projection.editPlanLink')
+            : t('analysis.projection.detectedAction')}
         </Link>
       </div>
     ) : null
@@ -260,13 +302,17 @@ export function ProjectionSection() {
         {!projection.data ? null : !hasSomethingToProject ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              {t('analysis.projection.nothingToProject')}{' '}
-              <Link
-                to={buildRecurringGoalUrl()}
-                className="font-medium text-primary underline-offset-4 hover:underline"
-              >
-                {t('analysis.projection.createRecurringLink')}
-              </Link>
+              {idlePlanNote ?? (
+                <>
+                  {t('analysis.projection.nothingToProject')}{' '}
+                  <Link
+                    to={buildRecurringGoalUrl()}
+                    className="font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    {t('analysis.projection.createRecurringLink')}
+                  </Link>
+                </>
+              )}
             </p>
             {detectedSuggestionBanner}
           </div>
@@ -287,13 +333,17 @@ export function ProjectionSection() {
                 {/* Only the empty case needs words: it says where the figure comes from and how to set it. */}
                 {projection.data.monthlyInflowEur <= 0 && (
                   <p className="mt-1 text-sm text-muted-foreground">
-                    {t('analysis.projection.monthlySource')}{' '}
-                    <Link
-                      to={buildRecurringGoalUrl()}
-                      className="font-medium text-primary underline-offset-4 hover:underline"
-                    >
-                      {t('analysis.projection.createRecurringLink')}
-                    </Link>
+                    {idlePlanNote ?? (
+                      <>
+                        {t('analysis.projection.monthlySource')}{' '}
+                        <Link
+                          to={buildRecurringGoalUrl()}
+                          className="font-medium text-primary underline-offset-4 hover:underline"
+                        >
+                          {t('analysis.projection.createRecurringLink')}
+                        </Link>
+                      </>
+                    )}
                   </p>
                 )}
               </div>
