@@ -40,15 +40,17 @@ the scenario, the assumptions and today's date:
 
 ### Presets
 
+The labels say the shock in plain words (French: "Bourse en baisse de 20 %", "Crise financière de 2008", "6 mois sans revenus"), with a non-breaking space before the percent sign.
+
 | Preset | Shocks |
 |---|---|
-| Equity crash | equities −20 %, −35 % or −50 % |
-| 2008-like | equities −50 %, property −15 %, crypto −70 % |
-| 2020-like | equities −34 %, crypto −50 % |
-| Rising rates | equities −10 %, property −15 % |
-| High inflation | cash loses its real value at 6 % a year for 3 years (−16.04 %) |
-| Crypto crash | crypto −75 % |
-| Loss of income | 6 months without income |
+| Stocks down 20%, 35% or 50% | equities −20 %, −35 % or −50 % |
+| 2008 financial crisis | equities −50 %, property −15 %, crypto −70 % |
+| 2020 Covid crash | equities −34 %, crypto −50 % |
+| Interest rates rise | equities −10 %, property −15 % |
+| 6% inflation for 3 years | cash loses its real value at 6 % a year for 3 years (−16.04 %) |
+| Crypto down 75% | crypto −75 % |
+| 6 months without income | 6 months without income |
 
 ### Key files
 
