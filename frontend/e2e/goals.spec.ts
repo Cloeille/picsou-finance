@@ -29,8 +29,10 @@ test.describe('Goals page', () => {
   test('should list recurring investment plans in their own section', async ({ page }) => {
     await expect(page.getByText('Investissements récurrents')).toBeVisible()
     await expect(page.getByText('DCA mensuel PEA')).toBeVisible()
-    // A recurring plan has no target, so it must not render a completion percentage.
-    await expect(page.getByText('Montant mensuel')).toBeVisible()
+    // A recurring plan has no target, so it leads with its monthly amount, not a percentage.
+    const card = page.locator('[data-slot="card"]').filter({ hasText: 'DCA mensuel PEA' })
+    await expect(card.getByText('/ mois')).toBeVisible()
+    await expect(card.getByText(/% atteint/)).toHaveCount(0)
   })
 
   test('should switch the create dialog between the two goal shapes', async ({ page }) => {

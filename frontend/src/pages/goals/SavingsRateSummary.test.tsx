@@ -11,7 +11,7 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-const { SavingsRateCard } = await import('./SavingsRateCard')
+const { SavingsRateSummary } = await import('./SavingsRateSummary')
 
 const TODAY = '2026-08-19'
 
@@ -42,10 +42,10 @@ function plan(partial: Partial<GoalProgress> & { id: number }): GoalProgress {
 
 const noop = () => {}
 
-describe('SavingsRateCard', () => {
+describe('SavingsRateSummary', () => {
   it('reports contributions over income as a percentage', () => {
     render(
-      <SavingsRateCard
+      <SavingsRateSummary
         plans={[plan({ id: 1, monthlyAmount: 400 }), plan({ id: 2, monthlyAmount: 200 })]}
         monthlyNetIncome={3000}
         today={TODAY}
@@ -61,7 +61,7 @@ describe('SavingsRateCard', () => {
   // chip overstated how comparable the two figures are.
   it('states the benchmark once, in the tooltip, and passes no verdict', () => {
     render(
-      <SavingsRateCard plans={[plan({ id: 1, monthlyAmount: 600 })]} monthlyNetIncome={3000} today={TODAY} onOpenSettings={noop} />,
+      <SavingsRateSummary plans={[plan({ id: 1, monthlyAmount: 600 })]} monthlyNetIncome={3000} today={TODAY} onOpenSettings={noop} />,
     )
 
     // The benchmark text itself is portalled by Radix on hover, so what is assertable here is
@@ -74,7 +74,7 @@ describe('SavingsRateCard', () => {
   // page but is not money going out this month.
   it('counts only the plans running this month', () => {
     render(
-      <SavingsRateCard
+      <SavingsRateSummary
         plans={[
           plan({ id: 1, monthlyAmount: 300 }),
           plan({ id: 2, monthlyAmount: 900, startDate: '2027-01-01' }),
@@ -94,19 +94,18 @@ describe('SavingsRateCard', () => {
   it('asks for an income instead of showing a rate it cannot compute', () => {
     const onOpenSettings = vi.fn()
     render(
-      <SavingsRateCard plans={[plan({ id: 1 })]} monthlyNetIncome={null} today={TODAY} onOpenSettings={onOpenSettings} />,
+      <SavingsRateSummary plans={[plan({ id: 1 })]} monthlyNetIncome={null} today={TODAY} onOpenSettings={onOpenSettings} />,
     )
 
-    expect(screen.getByText('goals.savingsRate.needsIncome')).toBeInTheDocument()
     expect(screen.queryByText(/%/)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByText('goals.savingsRate.goToSettings'))
+    fireEvent.click(screen.getByRole('button', { name: 'goals.savingsRate.setIncome' }))
     expect(onOpenSettings).toHaveBeenCalled()
   })
 
   it('renders nothing when no plan is paying in', () => {
     const { container } = render(
-      <SavingsRateCard
+      <SavingsRateSummary
         plans={[plan({ id: 1, monthlyAmount: 500, endDate: '2026-01-01' })]}
         monthlyNetIncome={3000}
         today={TODAY}

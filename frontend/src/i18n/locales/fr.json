@@ -485,7 +485,10 @@
       "customRateHint": "Saisissez un taux annuel (ex. 12 %) pour simuler votre propre rendement.",
       "customRateResult": "À {{count}} ans ({{value}}) :",
       "customRateGains": "de gains",
-      "customRateClear": "Effacer le taux personnalisé"
+      "customRateClear": "Effacer le taux personnalisé",
+      "planEnded": "Votre plan « {{name}} » s'est terminé le {{date}}.",
+      "planUpcoming": "Votre plan « {{name}} » commence le {{date}}.",
+      "editPlanLink": "Le modifier"
     },
     "classification": {
       "title": "Classer ce titre",
@@ -958,6 +961,16 @@
     "startDate": "Début",
     "endDate": "Fin",
     "until": "Jusqu'au {{date}}",
+    "endedOn": "Terminé le {{date}}",
+    "startsOn": "Commence le {{date}}",
+    "endedHint": "Ne compte plus dans vos versements mensuels.",
+    "schedule": "Mois {{current}} sur {{total}}",
+    "perMonthSuffix": "/ mois",
+    "endDatePast": "Cette date de fin est passée : le plan ne comptera pas dans vos versements mensuels ni dans la projection.",
+    "planStatus": {
+      "upcoming": "À venir",
+      "ended": "Terminé"
+    },
     "recurringHint": "Sans date de fin, le versement est considéré comme indéfini. Le rendement attendu, s'il est renseigné, est celui appliqué à ce plan dans la projection ; sinon c'est celui du type de compte.",
     "types": {
       "SAVINGS_TARGET": "Épargne à échéance",
@@ -989,7 +1002,7 @@
       "benchmarkLabel": "À propos de la moyenne française",
       "benchmark": "Le taux d'épargne moyen des ménages en France s'établit autour de {{rate}} de leur revenu disponible brut",
       "needsIncome": "Renseignez votre net mensuel avant impôt et votre taux de prélèvement à la source pour voir votre taux d'épargne.",
-      "goToSettings": "Aller aux paramètres"
+      "setIncome": "Renseigner mes revenus"
     },
     "objectiveShort": "Objectif"
   },

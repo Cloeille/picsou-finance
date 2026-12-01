@@ -485,7 +485,10 @@
       "customRateHint": "Enter an annual rate (e.g. 12%) to simulate your own return.",
       "customRateResult": "In {{count}} years ({{value}}):",
       "customRateGains": "in gains",
-      "customRateClear": "Clear custom rate"
+      "customRateClear": "Clear custom rate",
+      "planEnded": "Your “{{name}}” plan ended on {{date}}.",
+      "planUpcoming": "Your “{{name}}” plan starts on {{date}}.",
+      "editPlanLink": "Edit it"
     },
     "classification": {
       "title": "Classify this security",
@@ -958,6 +961,16 @@
     "startDate": "Start",
     "endDate": "End",
     "until": "until {{date}}",
+    "endedOn": "Ended on {{date}}",
+    "startsOn": "Starts on {{date}}",
+    "endedHint": "No longer counts in your monthly contributions.",
+    "schedule": "Month {{current}} of {{total}}",
+    "perMonthSuffix": "/ month",
+    "endDatePast": "This end date has passed: the plan will not count in your monthly contributions or in the projection.",
+    "planStatus": {
+      "upcoming": "Upcoming",
+      "ended": "Ended"
+    },
     "recurringHint": "With no end date the plan runs indefinitely. The expected return, when given, is the rate this plan compounds at in the projection; otherwise the account type’s own rate applies.",
     "types": {
       "SAVINGS_TARGET": "Savings target",
@@ -989,7 +1002,7 @@
       "benchmarkLabel": "About the French average",
       "benchmark": "The average savings rate of French households sits at around {{rate}} of their gross disposable income",
       "needsIncome": "Add your monthly net before tax and your withholding rate to see your savings rate.",
-      "goToSettings": "Go to settings"
+      "setIncome": "Add my income"
     },
     "objectiveShort": "Target"
   },

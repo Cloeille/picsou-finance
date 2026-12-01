@@ -474,7 +474,10 @@
       "customRateHint": "Geben Sie einen jährlichen Zinssatz (z. B. 12 %) für eine eigene Simulation ein.",
       "customRateResult": "In {{count}} Jahren ({{value}}):",
       "customRateGains": "Gewinn",
-      "customRateClear": "Eigenen Zinssatz löschen"
+      "customRateClear": "Eigenen Zinssatz löschen",
+      "planEnded": "Ihr Plan „{{name}}“ ist am {{date}} ausgelaufen.",
+      "planUpcoming": "Ihr Plan „{{name}}“ beginnt am {{date}}.",
+      "editPlanLink": "Bearbeiten"
     },
     "classification": {
       "title": "Wertpapier einordnen",
@@ -947,6 +950,16 @@
     "startDate": "Beginn",
     "endDate": "Ende",
     "until": "bis {{date}}",
+    "endedOn": "Beendet am {{date}}",
+    "startsOn": "Beginnt am {{date}}",
+    "endedHint": "Zählt nicht mehr zu Ihren monatlichen Einzahlungen.",
+    "schedule": "Monat {{current}} von {{total}}",
+    "perMonthSuffix": "/ Monat",
+    "endDatePast": "Dieses Enddatum liegt in der Vergangenheit: Der Plan zählt weder zu Ihren monatlichen Einzahlungen noch zur Projektion.",
+    "planStatus": {
+      "upcoming": "Geplant",
+      "ended": "Beendet"
+    },
     "recurringHint": "Ohne Enddatum läuft der Plan unbefristet. Die erwartete Rendite ist, sofern angegeben, der Satz, mit dem dieser Plan in der Projektion verzinst wird; sonst gilt der Satz der Kontoart.",
     "types": {
       "SAVINGS_TARGET": "Sparziel",
@@ -978,7 +991,7 @@
       "benchmarkLabel": "Zum französischen Durchschnitt",
       "benchmark": "Die durchschnittliche Sparquote der Haushalte in Frankreich liegt bei rund {{rate}} ihres verfügbaren Bruttoeinkommens",
       "needsIncome": "Trage dein monatliches Netto vor Steuern und deinen Quellensteuersatz ein, um deine Sparquote zu sehen.",
-      "goToSettings": "Zu den Einstellungen"
+      "setIncome": "Einkommen angeben"
     },
     "objectiveShort": "Ziel"
   },
