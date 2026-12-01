@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Dates no longer shift by one day east of UTC.** The dashboard P&L ranges and the default date
+  of a new transaction, peer loan, peer-loan repayment and the goals page "today" were serialised
+  in UTC, so after local midnight in France they landed on the previous day. They now use the
+  local calendar date.
 - **Desktop webview navigation guard, port-scoped IPC capabilities, and splash CSP.** The Tauri
   main window now enforces an `on_navigation` guard that keeps in-frame navigations on the bundled
   loading/error origin, the exact loopback port bound by the embedded backend, and `https://` pages
