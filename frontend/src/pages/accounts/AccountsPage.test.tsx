@@ -44,8 +44,14 @@ vi.mock('@/features/peer-loans/hooks', () => ({
 
 // The form and the two add-account modals drag in zod and the whole connector catalog. They
 // are never opened here, so stubbing them keeps this suite about the summary card.
+const addAccountModalSpy = vi.fn()
 vi.mock('@/components/shared/AccountForm', () => ({ AccountForm: () => null }))
-vi.mock('@/components/shared/AddAccountModal', () => ({ AddAccountModal: () => null }))
+vi.mock('@/components/shared/AddAccountModal', () => ({
+  AddAccountModal: (props: { open: boolean }) => {
+    addAccountModalSpy(props)
+    return <div data-testid="add-account-modal" data-open={String(props.open)} />
+  },
+}))
 vi.mock('@/components/property/AddPropertyModal', () => ({ AddPropertyModal: () => null }))
 vi.mock('@/components/shared/AccountsStackedChart', () => ({
   AccountsStackedChart: ({ data }: { data: { date: string; [key: string]: string | number }[] }) => (
@@ -676,5 +682,24 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
 
     expect(screen.getByText('accounts.balanceHistory')).toBeInTheDocument()
     expect(screen.queryByTestId('balance-chart')).not.toBeInTheDocument()
+  })
+})
+
+describe('AccountsPage lazy AddAccountModal', () => {
+  beforeEach(() => {
+    addAccountModalSpy.mockClear()
+    useAccounts.mockReturnValue({ data: [property(1, 2500)], isLoading: false })
+    useHistory.mockReturnValue({ data: [], isLoading: false })
+  })
+
+  it('does not mount AddAccountModal until the user opens it', async () => {
+    render(<AccountsPage />)
+
+    expect(addAccountModalSpy).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('add-account-modal')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.addAccount' }))
+    const modal = await screen.findByTestId('add-account-modal')
+    expect(modal).toHaveAttribute('data-open', 'true')
   })
 })

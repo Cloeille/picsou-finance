@@ -95,6 +95,7 @@ pub struct AuthInitResponse {
 /// call), and TR's CSV export of the activity (None when it was not fetched).
 pub struct Prepared {
     accounts: Vec<TrAccountData>,
+    default_complete: bool,
     tickers: HashMap<String, TickerResult>,
     csv: Option<String>,
 }
@@ -112,10 +113,10 @@ impl SyncStrategy for Strategy {
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Prepared> {
         let session = adapter::open_session(state, &job.plain_state).await?;
         let token = session.session_token.clone().unwrap_or_default();
-        let accounts = adapter::fetch_accounts(state, &token, session.claims.as_ref()).await?;
+        let portfolio = adapter::fetch_accounts(state, &token, session.claims.as_ref()).await?;
         // OpenFIGI can take seconds per ISIN: resolved here, outside the commit.
         let mut tickers = HashMap::new();
-        for data in &accounts {
+        for data in &portfolio.accounts {
             for position in &data.positions {
                 if !tickers.contains_key(&position.isin) {
                     let resolved = state.connectors.seams.isin.resolve(&position.isin).await;
@@ -125,7 +126,8 @@ impl SyncStrategy for Strategy {
         }
         let csv = fetch_transactions_csv(state, job).await?;
         Ok(Prepared {
-            accounts,
+            accounts: portfolio.accounts,
+            default_complete: portfolio.default_complete,
             tickers,
             csv,
         })
@@ -158,17 +160,13 @@ impl SyncStrategy for Strategy {
         if pea_persisted {
             zero_legacy_duplicate_pea_accounts(state, conn, job.member_id, synced_at).await?;
         }
-        // Native crypto lives in the default portfolio: when it answered with none left, an
-        // existing TR Crypto is cleared, but an empty one is never created.
-        let default_answered = prepared
-            .accounts
-            .iter()
-            .any(|a| a.external_id == EXTERNAL_ID_SECURITIES);
+        // Native crypto lives in the default portfolio: when every default sub-account answered
+        // cleanly with none left, an existing TR Crypto is cleared, but an empty one is never created.
         let crypto_returned = prepared
             .accounts
             .iter()
             .any(|a| a.external_id == EXTERNAL_ID_CRYPTO);
-        if default_answered
+        if prepared.default_complete
             && !crypto_returned
             && let Some(existing) = accounts::find_by_external_id_and_member(
                 &mut *conn,

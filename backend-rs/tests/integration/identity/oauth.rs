@@ -730,3 +730,342 @@ async fn a_code_the_java_backend_issued_is_exchanged() {
         json!(["java.util.Collections$SingletonList", ["picsou-ios"]])
     );
 }
+
+async fn register_named(app: &TestApp, name: &str, scope: &str) -> String {
+    let response = app
+        .client()
+        .post("/oauth2/register")
+        .json(&json!({"client_name": name, "redirect_uris": [MCP_REDIRECT], "scope": scope}))
+        .send()
+        .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+    response.json()["client_id"].as_str().unwrap().to_owned()
+}
+
+async fn connect_mcp_app(
+    app: &TestApp,
+    user: &Client,
+    client_id: &str,
+    client_name: &str,
+    scope: &str,
+) -> String {
+    let parked = authorize(user, client_id, MCP_REDIRECT, scope).await;
+    let consent = location(&parked);
+    assert!(
+        consent.starts_with(&format!("{}/consent?", app.base_url)),
+        "{consent}"
+    );
+    let state = query(&consent)["state"].clone();
+    let approved = user
+        .post("/oauth2/authorize")
+        .body(
+            "application/x-www-form-urlencoded",
+            form(&[
+                ("client_id", client_id),
+                ("state", &state),
+                ("scope", scope),
+            ]),
+        )
+        .send()
+        .await;
+    let back = location(&approved);
+    assert!(back.starts_with(&format!("{MCP_REDIRECT}?code=")), "{back}");
+    let issued = exchange(app, &query(&back)["code"], client_id, MCP_REDIRECT).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.text());
+    let apps = user.get("/api/connected-apps").send().await.json();
+    apps.as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["clientName"] == client_name)
+        .expect("connected app listed")
+        .get("id")
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn count_oauth(app: &TestApp, principal: &str) -> (i64, i64) {
+    let auths: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM oauth2_authorization WHERE principal_name = $1",
+    )
+    .bind(principal)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let consents: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM oauth2_authorization_consent WHERE principal_name = $1",
+    )
+    .bind(principal)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    (auths, consents)
+}
+
+#[tokio::test]
+async fn revoking_a_connected_app_drops_its_consent_and_requires_reconsent() {
+    let app = TestApp::with_admin().await;
+    let client_a = register_named(&app, "Client A", "accounts:read").await;
+    let client_b = register_named(&app, "Client B", "accounts:read").await;
+    let admin = app.login_admin().await;
+    app.create_member("bob", "bob-password-1").await;
+    let bob = app.login("bob", "bob-password-1").await;
+
+    let admin_app_a = connect_mcp_app(&app, &admin, &client_a, "Client A", "accounts:read").await;
+    connect_mcp_app(&app, &admin, &client_b, "Client B", "accounts:read").await;
+    connect_mcp_app(&app, &bob, &client_a, "Client A", "accounts:read").await;
+
+    // Consent is remembered before revocation; this also leaves an unredeemed code row to prove
+    // revocation drops consent even when another authorization row exists for the client.
+    let before = authorize(&admin, &client_a, MCP_REDIRECT, "accounts:read").await;
+    assert!(location(&before).starts_with(&format!("{MCP_REDIRECT}?code=")));
+
+    assert_eq!(
+        admin
+            .delete(&format!("/api/connected-apps/{admin_app_a}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+
+    let registered_a: String =
+        picsou::db::query_scalar("SELECT id FROM oauth2_registered_client WHERE client_id = $1")
+            .bind(&client_a)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let admin_consents: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM oauth2_authorization_consent \
+         WHERE registered_client_id = $1 AND principal_name = 'admin'",
+    )
+    .bind(&registered_a)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(admin_consents, 0);
+
+    let after = authorize(&admin, &client_a, MCP_REDIRECT, "accounts:read").await;
+    assert!(
+        location(&after).starts_with(&format!("{}/consent?", app.base_url)),
+        "revoked client must prompt for consent again: {}",
+        location(&after)
+    );
+
+    let other_client = authorize(&admin, &client_b, MCP_REDIRECT, "accounts:read").await;
+    assert!(
+        location(&other_client).starts_with(&format!("{MCP_REDIRECT}?code=")),
+        "other clients keep their consent"
+    );
+
+    let other_user = authorize(&bob, &client_a, MCP_REDIRECT, "accounts:read").await;
+    assert!(
+        location(&other_user).starts_with(&format!("{MCP_REDIRECT}?code=")),
+        "other members keep their consent"
+    );
+    let bob_apps = bob.get("/api/connected-apps").send().await.json();
+    assert_eq!(bob_apps.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn renaming_a_user_moves_oauth2_authorizations_and_consents_to_the_new_username() {
+    let app = TestApp::with_admin().await;
+    let client_id = register_named(&app, "Claude", "accounts:read").await;
+    app.create_member("alice", "alice-password-1").await;
+    app.create_member("bob", "bob-password-1").await;
+    let alice = app.login("alice", "alice-password-1").await;
+    let bob = app.login("bob", "bob-password-1").await;
+
+    let alice_app_id = connect_mcp_app(&app, &alice, &client_id, "Claude", "accounts:read").await;
+    connect_mcp_app(&app, &bob, &client_id, "Claude", "accounts:read").await;
+
+    let renamed = alice
+        .patch("/api/auth/username")
+        .json(&json!({"newUsername": "alice_new"}))
+        .send()
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text());
+
+    let apps = alice.get("/api/connected-apps").send().await.json();
+    assert_eq!(apps.as_array().unwrap().len(), 1);
+    assert_eq!(apps[0]["id"], alice_app_id);
+
+    let silent = authorize(&alice, &client_id, MCP_REDIRECT, "accounts:read").await;
+    assert!(
+        location(&silent).starts_with(&format!("{MCP_REDIRECT}?code=")),
+        "consent follows the renamed user"
+    );
+
+    assert_eq!(count_oauth(&app, "alice").await, (0, 0));
+    assert_eq!(count_oauth(&app, "bob").await, (1, 1));
+
+    assert_eq!(
+        alice
+            .delete(&format!("/api/connected-apps/{alice_app_id}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let after_revoke = authorize(&alice, &client_id, MCP_REDIRECT, "accounts:read").await;
+    assert!(location(&after_revoke).starts_with(&format!("{}/consent?", app.base_url)));
+
+    app.create_member("alice", "new-alice-password-1").await;
+    let newcomer = app.login("alice", "new-alice-password-1").await;
+    assert_eq!(
+        newcomer.get("/api/connected-apps").send().await.json(),
+        json!([])
+    );
+    let newcomer_auth = authorize(&newcomer, &client_id, MCP_REDIRECT, "accounts:read").await;
+    assert!(location(&newcomer_auth).starts_with(&format!("{}/consent?", app.base_url)));
+}
+
+#[tokio::test]
+async fn renaming_into_a_username_with_orphaned_oauth2_rows_replaces_them() {
+    let app = TestApp::with_admin().await;
+    let client_id = register_named(&app, "Claude", "accounts:read").await;
+    app.create_member("alice", "alice-password-1").await;
+    let alice = app.login("alice", "alice-password-1").await;
+
+    let alice_app_id = connect_mcp_app(&app, &alice, &client_id, "Claude", "accounts:read").await;
+    let registered_id: String =
+        picsou::db::query_scalar("SELECT id FROM oauth2_registered_client WHERE client_id = $1")
+            .bind(&client_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+
+    picsou::db::query(
+        "INSERT INTO oauth2_authorization \
+         (id, registered_client_id, principal_name, authorization_grant_type, authorized_scopes, access_token_value) \
+         VALUES ('stale-auth', $1, 'freed_name', 'authorization_code', 'goals:read', 'stale-token')",
+    )
+    .bind(&registered_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO oauth2_authorization_consent (registered_client_id, principal_name, authorities) \
+         VALUES ($1, 'freed_name', 'SCOPE_goals:read')",
+    )
+    .bind(&registered_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let renamed = alice
+        .patch("/api/auth/username")
+        .json(&json!({"newUsername": "freed_name"}))
+        .send()
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text());
+
+    let apps = alice.get("/api/connected-apps").send().await.json();
+    assert_eq!(apps.as_array().unwrap().len(), 1);
+    assert_eq!(apps[0]["id"], alice_app_id);
+
+    let authorities: String = picsou::db::query_scalar(
+        "SELECT authorities FROM oauth2_authorization_consent \
+         WHERE registered_client_id = $1 AND principal_name = 'freed_name'",
+    )
+    .bind(&registered_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(authorities, "SCOPE_accounts:read");
+}
+
+#[tokio::test]
+async fn deleting_a_member_removes_their_oauth2_authorizations_and_consents() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let client_id = register_named(&app, "Claude", "accounts:read").await;
+    let (_, alice_member_id) = app.create_member("alice", "alice-password-1").await;
+    app.create_member("bob", "bob-password-1").await;
+    let alice = app.login("alice", "alice-password-1").await;
+    let bob = app.login("bob", "bob-password-1").await;
+
+    connect_mcp_app(&app, &alice, &client_id, "Claude", "accounts:read").await;
+    connect_mcp_app(&app, &bob, &client_id, "Claude", "accounts:read").await;
+
+    assert_eq!(
+        admin
+            .delete(&format!("/api/family/members/{alice_member_id}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+
+    assert_eq!(count_oauth(&app, "alice").await, (0, 0));
+    assert_eq!(count_oauth(&app, "bob").await, (1, 1));
+
+    let bob_apps = bob.get("/api/connected-apps").send().await.json();
+    assert_eq!(bob_apps.as_array().unwrap().len(), 1);
+    let bob_silent = authorize(&bob, &client_id, MCP_REDIRECT, "accounts:read").await;
+    assert!(location(&bob_silent).starts_with(&format!("{MCP_REDIRECT}?code=")));
+
+    app.create_member("alice", "reused-alice-password-1").await;
+    let reused = app.login("alice", "reused-alice-password-1").await;
+    assert_eq!(
+        reused.get("/api/connected-apps").send().await.json(),
+        json!([])
+    );
+    let reused_auth = authorize(&reused, &client_id, MCP_REDIRECT, "accounts:read").await;
+    assert!(
+        location(&reused_auth).starts_with(&format!("{}/consent?", app.base_url)),
+        "a new member reusing the deleted username must not inherit consent: {}",
+        location(&reused_auth)
+    );
+}
+
+#[tokio::test]
+async fn a_new_login_never_inherits_oauth2_rows_orphaned_under_its_username() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let client_id = register_named(&app, "Claude", "accounts:read").await;
+    let registered_id: String =
+        picsou::db::query_scalar("SELECT id FROM oauth2_registered_client WHERE client_id = $1")
+            .bind(&client_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    // Rows left behind by a login deleted or renamed before the cleanup existed.
+    picsou::db::query(
+        "INSERT INTO oauth2_authorization \
+         (id, registered_client_id, principal_name, authorization_grant_type, authorized_scopes, access_token_value) \
+         VALUES ('orphan-auth', $1, 'jean.dupont', 'authorization_code', 'accounts:read', 'orphan-token')",
+    )
+    .bind(&registered_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO oauth2_authorization_consent (registered_client_id, principal_name, authorities) \
+         VALUES ($1, 'jean.dupont', 'SCOPE_accounts:read')",
+    )
+    .bind(&registered_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let id = app.create_managed_member("Jean Dupont").await;
+    let activated = admin
+        .post(&format!("/api/family/members/{id}/activate"))
+        .send()
+        .await;
+    assert_eq!(activated.status, StatusCode::OK, "{}", activated.text());
+
+    let leftovers: i64 = picsou::db::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM oauth2_authorization WHERE principal_name = 'jean.dupont') \
+              + (SELECT COUNT(*) FROM oauth2_authorization_consent WHERE principal_name = 'jean.dupont')",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        leftovers, 0,
+        "the new login must not inherit another login's grants"
+    );
+}

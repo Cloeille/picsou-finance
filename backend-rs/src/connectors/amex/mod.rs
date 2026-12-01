@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use regex::Regex;
 use serde::Deserialize;
 
-pub use sync::{recover_interrupted_syncs, resync_reporting};
+pub use sync::{evict_expired_pending_logins, recover_interrupted_syncs, resync_reporting};
 
 use super::sidecar::keypad::no_store;
 use super::sidecar::web::{AuthInitResponse, SessionStatusResponse, consume};

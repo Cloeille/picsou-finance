@@ -47,28 +47,49 @@ api.interceptors.request.use((config) => {
   return config
 })
 
-let isRefreshing = false
-let refreshSubscribers: Array<() => void> = []
+interface RefreshSubscriber {
+  resolve: () => void
+  reject: (error: unknown) => void
+}
 
-function subscribeToRefresh(cb: () => void) {
-  refreshSubscribers.push(cb)
+let isRefreshing = false
+let refreshSubscribers: RefreshSubscriber[] = []
+
+function subscribeToRefresh(subscriber: RefreshSubscriber) {
+  refreshSubscribers.push(subscriber)
 }
 
 function notifyRefreshSubscribers() {
-  refreshSubscribers.forEach(cb => cb())
+  const subscribers = refreshSubscribers
   refreshSubscribers = []
+  subscribers.forEach(s => s.resolve())
 }
 
-// A 401 from /auth/ is the server refusing credentials, a challenge or the refresh itself, so a
-// silent refresh would replay a wrong password or loop. The SSO sign-in-method endpoints and the
-// password re-authentication are plain authenticated calls whose 401 means an expired access token
-// (a refused re-authentication answers REAUTH_FAILED, which never refreshes), so they refresh like
-// any other.
-const REFRESHABLE_AUTH_PATH = /^\/auth\/(sign-in-methods|password|identities\/\d+|reauth)$/
+function rejectRefreshSubscribers(error: unknown) {
+  const subscribers = refreshSubscribers
+  refreshSubscribers = []
+  subscribers.forEach(s => s.reject(error))
+}
+
+// Unauthenticated /auth/* endpoints (matching backend permit_all rules): a 401 here means
+// refused credentials, an invalid challenge/activation token, or a failed refresh itself, so
+// silently calling /auth/refresh would replay bad credentials or loop. Network errors on these
+// paths also skip global offline detection.
+const UNAUTHENTICATED_AUTH_PATH =
+  /^\/?auth\/(?:(?:login|refresh|logout|desktop-bootstrap|desktop-autologin|mfa\/verify|sso)(?:$|[/?#])|activate\/)/
+
+// Authenticated /auth/* endpoints whose 401 can mean a rejected current credential without a
+// REAUTH_FAILED code (POST /auth/change-password returns 401 BadCredentials on wrong password).
+// They still participate in offline detection, but must not trigger a silent refresh and replay.
+const CREDENTIAL_CHECK_AUTH_PATH = /^\/?auth\/change-password(?:$|[/?#])/
+
+function isUnauthenticatedAuthPath(url: string | undefined): boolean {
+  return Boolean(url && UNAUTHENTICATED_AUTH_PATH.test(url))
+}
 
 function refreshesOn401(url: string | undefined): boolean {
-  if (!url?.includes('/auth/')) return true
-  return REFRESHABLE_AUTH_PATH.test(url)
+  if (!url) return true
+  return !UNAUTHENTICATED_AUTH_PATH.test(url) && !CREDENTIAL_CHECK_AUTH_PATH.test(url)
 }
 
 export function isSetupRequiredResponse(status: number | undefined, data: unknown): boolean {
@@ -90,10 +111,10 @@ api.interceptors.response.use(
     return res
   },
   async error => {
-    const originalRequest = error.config as typeof error.config & { _retry?: boolean }
+    const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined
 
     // Network error detection (no response at all, or CORS-blocked)
-    if (!axios.isCancel(error) && !error.response && !error.config?.url?.includes('/auth/')) {
+    if (!axios.isCancel(error) && !error.response && !isUnauthenticatedAuthPath(originalRequest?.url)) {
       if (!useAppStore.getState().demoMode) {
         useConnectivityStore.getState().setConnected(false)
       }
@@ -141,23 +162,28 @@ api.interceptors.response.use(
     // user (an expired proof, a wrong password or code): a refresh cannot fix it.
     if (
       error.response?.status === 401 &&
+      originalRequest &&
       !originalRequest._retry &&
       getErrorCode(error) !== 'REAUTH_FAILED' &&
       refreshesOn401(originalRequest.url)
     ) {
       if (isRefreshing) {
-        return new Promise(resolve => {
-          subscribeToRefresh(() => resolve(api(originalRequest!)))
+        originalRequest._retry = true
+        return new Promise((resolve, reject) => {
+          subscribeToRefresh({
+            resolve: () => resolve(api(originalRequest)),
+            reject,
+          })
         })
       }
 
       originalRequest._retry = true
       isRefreshing = true
 
+      let refreshed = false
       try {
         await api.post('/auth/refresh')
-        notifyRefreshSubscribers()
-        return api(originalRequest!)
+        refreshed = true
       } catch (refreshError) {
         const { desktopMode, desktopLockEnabled } = useAppStore.getState()
         if (desktopMode && !desktopLockEnabled) {
@@ -172,27 +198,36 @@ api.interceptors.response.use(
               ...res.data,
               role: res.data.role as 'ADMIN' | 'MEMBER',
             })
-            notifyRefreshSubscribers()
-            return api(originalRequest!)
+            refreshed = true
           } catch {
             // Fall through to normal logout/login flow if lock was enabled server-side.
           }
         }
-        // Refresh failed: the session is dead. Clear the JS-side auth flag
-        // (sessionStorage) before redirecting, otherwise PublicOnly on /login
-        // sees `isAuthenticated=true` and bounces back to "/", which fires
-        // /family/members → 401 → refresh → 401 → redirect → … infinite loop.
-        if (getErrorCode(refreshError) === 'SSO_REVALIDATE') markSsoRevalidate()
-        useAuthStore.getState().logout()
-        if (window.location.pathname !== '/login') {
-          window.location.href =
-            '/login?redirect=' +
-            encodeURIComponent(window.location.pathname + window.location.search)
+        if (!refreshed) {
+          // Refresh failed: the session is dead. Clear the JS-side auth flag
+          // (sessionStorage) before redirecting, otherwise PublicOnly on /login
+          // sees `isAuthenticated=true` and bounces back to "/", which fires
+          // /family/members → 401 → refresh → 401 → redirect → … infinite loop.
+          try {
+            if (getErrorCode(refreshError) === 'SSO_REVALIDATE') markSsoRevalidate()
+            useAuthStore.getState().logout()
+            if (window.location.pathname !== '/login') {
+              window.location.href =
+                '/login?redirect=' +
+                encodeURIComponent(window.location.pathname + window.location.search)
+            }
+          } finally {
+            isRefreshing = false
+            rejectRefreshSubscribers(refreshError)
+          }
+          return Promise.reject(error)
         }
-        return Promise.reject(error)
       } finally {
         isRefreshing = false
       }
+
+      notifyRefreshSubscribers()
+      return api(originalRequest)
     }
 
     return Promise.reject(error)

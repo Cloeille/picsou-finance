@@ -1,6 +1,6 @@
 # Feature: Admin Page (instance settings)
 
-> Last updated: 2026-05-29 (create-user-from-Admin + login derived from display name)
+> Last updated: 2026-11-30 (preserve unsaved edits across `adminKeys.settings()` refetches)
 
 ## Context
 
@@ -212,6 +212,12 @@ admin role only).
   (`/activate`) fails after the profile is created, you get a managed profile with no
   login — recoverable from the same screen via the per-member "Create login" button.
   No new backend endpoint was added precisely to reuse this idempotent recovery path.
+- **Shared `adminKeys.settings()` query must not wipe dirty forms.** Because every admin
+  mutation (keypair generate/import, sync schedule, AI settings, telemetry) invalidates
+  `adminKeys.settings()` — and TanStack Query also refetches on reconnect or after its
+  60 s `staleTime` — `EnableBankingSection` and `SecuritySection` only sync incoming
+  `settings` props when the form is pristine (`!formState.isDirty`) and values actually
+  changed, and call `reset(...)` explicitly after a successful save or CORS env reload.
 
 ## Tests
 
@@ -238,6 +244,11 @@ admin role only).
   port: the panel stayed empty without a failing test.
 - `frontend/src/pages/admin/sections/EnableBankingDebugSection.test.tsx` — the raw-data warning
   in the dialog and at the top of the export.
+- `frontend/src/pages/admin/sections/EnableBankingSection.test.tsx` and
+  `frontend/src/pages/admin/sections/SecuritySection.test.tsx` — verify dirty forms keep
+  unsaved edits across `settings` refetches, pristine forms sync external updates, saves
+  reset dirty state only on success, and reloading CORS from env updates origins while
+  preserving an unsaved `secureCookies` toggle.
 - Other admin sections: `make test-frontend` plus their own Vitest files where present.
 
 ## Links
