@@ -1,0 +1,68 @@
+import '@testing-library/jest-dom/vitest'
+import { describe, it, expect, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { SimulationSection } from './SimulationSection'
+import type { GoalProgress, WealthPyramid } from '@/types/api'
+
+vi.mock('@/features/analysis/hooks', () => ({
+  useProjection: () => ({
+    data: { monthlyInflowEur: 1000, scenarios: [{ key: 'REFERENCE', annualPercent: 0, riskyDelta: 0, points: [] }] },
+  }),
+  useAllocationTargets: () => ({ data: { monthlyEssentialExpenses: 2000 } }),
+}))
+
+const goals: GoalProgress[] = [
+  {
+    id: 1, name: 'Apport', type: 'SAVINGS_TARGET', createdAt: '2026-01-01T00:00:00Z', historyStartMonth: null,
+    accounts: [{ id: 2, type: 'PEA', currentBalanceEur: 100000 } as GoalProgress['accounts'][number]],
+    currentTotal: 100000, targetAmount: 120000, deadline: '2030-01-01', percentComplete: 83, monthlyNeeded: 500,
+    avgMonthlyContribution: 1000, surplus: 500, monthsLeft: 37, isOnTrack: true, monthlyAmount: null,
+    expectedReturn: null, startDate: null, endDate: null, allocations: [],
+  },
+]
+vi.mock('@/features/goals/hooks', () => ({ useGoals: () => ({ data: goals }) }))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts && typeof opts === 'object' ? `${key}:${Object.values(opts).join(',')}` : key,
+    i18n: { resolvedLanguage: 'en', language: 'en' },
+  }),
+}))
+
+const pyramid: WealthPyramid = {
+  totalAssetsEur: 112000,
+  allocatableEur: 100000,
+  safetyNet: { valueEur: 10000, dailyCashEur: 2000, targetEur: null, coverage: null, excessEur: 0, known: false, score: null },
+  tiers: [
+    {
+      tier: 'EQUITY', valueEur: 100000, actualPercent: 100, targetPercent: 50, targetEur: 0, gapPercent: 0,
+      accounts: [{ accountId: 2, name: 'PEA', color: '#000', valueEur: 100000 }],
+    },
+  ],
+  score: { global: null, allocation: null, misplacedPercent: 0, cryptoPenalty: 0, leverageBonus: 0, cryptoTopTenShare: null, loanToValue: null },
+  alerts: [],
+}
+
+describe('SimulationSection', () => {
+  it('shows the equity crash by account and the goal date it moves', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+
+    expect(screen.getByRole('button', { name: 'analysis.simulation.presets.equity20' })).toHaveAttribute('aria-pressed', 'true')
+    const pea = screen.getAllByText('PEA')[0].closest('div')!
+    expect(within(pea).getByText(/100,000/)).toBeInTheDocument()
+    expect(within(pea).getByText(/80,000/)).toBeInTheDocument()
+    expect(screen.getByText('Apport')).toBeInTheDocument()
+    // 20 000 lost on the PEA, rebuilt at the goal's pace of 1 000 a month.
+    expect(screen.getByText('Apport').closest('li')).toHaveTextContent('(analysis.simulation.slip:20)')
+    expect(screen.getByTestId('simulation-assumptions')).toHaveTextContent('analysis.simulation.assumedReturn')
+  })
+
+  it('switches preset and counts the months without income as expenses', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.incomeLoss' }))
+
+    expect(screen.getByText('analysis.simulation.rows.incomeLoss')).toBeInTheDocument()
+    expect(screen.getByTestId('simulation-assumptions')).toHaveTextContent('analysis.simulation.assumedExpenses')
+  })
+})

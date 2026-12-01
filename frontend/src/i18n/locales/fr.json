@@ -520,10 +520,54 @@
     "tabs": {
       "pyramid": "Pyramide",
       "diversification": "Diversification",
-      "projection": "Projection"
+      "projection": "Projection",
+      "simulation": "Simulations"
     },
     "alertsTitle": "Points d'attention",
-    "allocationCardTitle": "Répartition par classe d'actifs"
+    "allocationCardTitle": "Répartition par classe d'actifs",
+    "simulation": {
+      "title": "Scénario",
+      "presetsLabel": "Scénarios prédéfinis",
+      "presets": {
+        "equity20": "Krach actions −20 %",
+        "equity35": "Krach actions −35 %",
+        "equity50": "Krach actions −50 %",
+        "like2008": "Façon 2008",
+        "like2020": "Façon 2020",
+        "risingRates": "Hausse des taux",
+        "inflation": "Inflation forte (6 %/an, 3 ans)",
+        "cryptoCrash": "Krach crypto",
+        "incomeLoss": "Perte de revenus (6 mois)"
+      },
+      "before": "Patrimoine aujourd'hui",
+      "after": "Après le choc",
+      "recovery": "Retour au niveau actuel",
+      "months_one": "{{count}} mois",
+      "months_other": "{{count}} mois",
+      "unreachable": "Non atteint",
+      "assumedReturn": "Hypothèses : rendement annuel {{rate}}",
+      "assumedSavings": "épargne mensuelle",
+      "assumedExpenses": "dépenses mensuelles",
+      "byClass": "Par classe d'actifs",
+      "byAccount": "Par compte",
+      "goals": "Effet sur vos objectifs",
+      "noGoals": "Aucun objectif d'épargne à décaler.",
+      "slip_one": "+{{count}} mois",
+      "slip_other": "+{{count}} mois",
+      "classes": {
+        "EQUITY": "Actions et ETF",
+        "REAL_ESTATE": "Immobilier (net du crédit)",
+        "CRYPTO": "Crypto",
+        "ALTERNATIVE": "Actifs alternatifs",
+        "CASH": "Liquidités"
+      },
+      "rows": {
+        "cash": "Liquidités",
+        "propertyDebt": "Crédit immobilier",
+        "incomeLoss": "Dépenses sans revenus"
+      },
+      "disclaimer": "Scénario hypothétique calculé sur vos données actuelles. Ce n'est pas un conseil financier, et rien n'est enregistré."
+    }
   },
   "accountTypes": {
     "checking": "Compte courant",

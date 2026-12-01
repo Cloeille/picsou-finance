@@ -520,10 +520,54 @@
     "tabs": {
       "pyramid": "Pyramid",
       "diversification": "Diversification",
-      "projection": "Projection"
+      "projection": "Projection",
+      "simulation": "Simulations"
     },
     "alertsTitle": "Key observations",
-    "allocationCardTitle": "Allocation by asset class"
+    "allocationCardTitle": "Allocation by asset class",
+    "simulation": {
+      "title": "Scenario",
+      "presetsLabel": "Preset scenarios",
+      "presets": {
+        "equity20": "Equity crash −20%",
+        "equity35": "Equity crash −35%",
+        "equity50": "Equity crash −50%",
+        "like2008": "2008-like",
+        "like2020": "2020-like",
+        "risingRates": "Rising rates",
+        "inflation": "High inflation (6%/yr, 3 years)",
+        "cryptoCrash": "Crypto crash",
+        "incomeLoss": "Loss of income (6 months)"
+      },
+      "before": "Net worth today",
+      "after": "After the shock",
+      "recovery": "Back to today's level",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months",
+      "unreachable": "Not reached",
+      "assumedReturn": "Assumptions: annual return {{rate}}",
+      "assumedSavings": "monthly savings",
+      "assumedExpenses": "monthly expenses",
+      "byClass": "By asset class",
+      "byAccount": "By account",
+      "goals": "Effect on your goals",
+      "noGoals": "No savings goal to move.",
+      "slip_one": "+{{count}} month",
+      "slip_other": "+{{count}} months",
+      "classes": {
+        "EQUITY": "Stocks and ETFs",
+        "REAL_ESTATE": "Real estate (net of loan)",
+        "CRYPTO": "Crypto",
+        "ALTERNATIVE": "Alternative assets",
+        "CASH": "Cash"
+      },
+      "rows": {
+        "cash": "Cash",
+        "propertyDebt": "Mortgage",
+        "incomeLoss": "Expenses with no income"
+      },
+      "disclaimer": "A hypothetical scenario computed from your current data. This is not financial advice, and nothing is saved."
+    }
   },
   "accountTypes": {
     "checking": "Checking",
