@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { EMPTY_DRAFT, parseDraft, parseShock, parseWhole, type Assumptions } from './simulation'
+import de from '@/i18n/locales/de.json'
+import en from '@/i18n/locales/en.json'
+import es from '@/i18n/locales/es.json'
+import fr from '@/i18n/locales/fr.json'
+import { EMPTY_DRAFT, parseDraft, parseEuros, parseShock, parseWhole, type Assumptions } from './simulation'
 
 const defaults: Assumptions = { annualReturnPercent: 5, monthlySavingsEur: 800, monthlyExpensesEur: 2500 }
 
@@ -38,4 +42,36 @@ describe('field parsers', () => {
     expect(parseWhole('121', 120)).toBeNull()
     expect(parseWhole('-1', 120)).toBeNull()
   })
+
+  it('accepts a non-negative amount with either decimal separator, empty falling back', () => {
+    expect(parseEuros('', 800)).toBe(800)
+    expect(parseEuros('100', 0)).toBe(100)
+    expect(parseEuros('12,50', 0)).toBe(12.5)
+    expect(parseEuros('12.50', 0)).toBe(12.5)
+    expect(parseEuros(' 1200 ', 0)).toBe(1200)
+    expect(parseEuros('12.500,50', 0)).toBe(12500.5)
+    expect(parseEuros('0', 800)).toBe(0)
+  })
+
+  it('rejects an amount with trailing garbage or a negative one', () => {
+    expect(parseEuros('100abc', 0)).toBeNull()
+    expect(parseEuros('1e3', 0)).toBeNull()
+    expect(parseEuros('1,2,3x', 0)).toBeNull()
+    expect(parseEuros('abc', 0)).toBeNull()
+    expect(parseEuros('-10', 0)).toBeNull()
+    expect(parseEuros('-', 0)).toBeNull()
+  })
+})
+
+describe('custom scenario messages', () => {
+  it.each([['de', de], ['en', en], ['es', es], ['fr', fr]])(
+    'the %s hint and invalid text state the months-without-income bounds',
+    (_lang, locale) => {
+      const { hint, invalid } = locale.analysis.simulation.custom
+      for (const text of [hint, invalid]) {
+        expect(text).toContain('120')
+        expect(text).toMatch(/\b0\b/)
+      }
+    },
+  )
 })

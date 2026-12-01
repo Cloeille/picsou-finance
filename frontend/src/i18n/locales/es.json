@@ -563,8 +563,8 @@
         "incomeLossMonths": "Meses sin ingresos",
         "monthlySavings": "Ahorro mensual (€)",
         "monthlyExpenses": "Gastos mensuales (€)",
-        "hint": "Un campo vacío no cambia nada. Un choque va de −100 % a +200 %.",
-        "invalid": "Corrija los campos señalados para ver el resultado."
+        "hint": "Un campo vacío no cambia nada. Un choque va de −100 % a +200 %, y los meses sin ingresos son un número entero de 0 a 120.",
+        "invalid": "Corrija los campos señalados para ver el resultado: un choque va de −100 % a +200 % y los meses sin ingresos son un número entero de 0 a 120."
       }
     }
   },

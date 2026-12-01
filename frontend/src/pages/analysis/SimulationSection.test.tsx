@@ -133,4 +133,35 @@ describe('SimulationSection', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('analysis.simulation.custom.invalid')
     expect(screen.queryByText('PEA')).not.toBeInTheDocument()
   })
+
+  it('ties each invalid custom field to the alert that explains it', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    const equity = screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY')
+    const months = screen.getByLabelText('analysis.simulation.custom.incomeLossMonths')
+
+    expect(equity).not.toHaveAttribute('aria-describedby')
+
+    fireEvent.change(equity, { target: { value: '-150' } })
+    const alert = screen.getByRole('alert')
+    expect(alert.id).not.toBe('')
+    expect(equity).toHaveAttribute('aria-invalid', 'true')
+    expect(equity).toHaveAttribute('aria-describedby', alert.id)
+    expect(months).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('reads the custom hint in ink and the invalid alert in the destructive colour', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    const hint = screen.getByText('analysis.simulation.custom.hint')
+    expect(hint).toHaveClass('text-muted-foreground')
+    expect(hint).not.toHaveClass('text-destructive')
+
+    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY'), {
+      target: { value: '-150' },
+    })
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveClass('text-destructive')
+    expect(alert).not.toHaveClass('text-muted-foreground')
+  })
 })

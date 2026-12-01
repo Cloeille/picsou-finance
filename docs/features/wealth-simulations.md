@@ -57,7 +57,10 @@ The labels say the shock in plain words (French: "Bourse en baisse de 20 %", "Cr
 The Custom button opens a form: one shock per class (−100 % to +200 %), months without income
 (0 to 120), and the monthly savings and expenses, empty by default so the detected figures apply.
 `parseDraft()` turns the typed text into a scenario; while any field is invalid the form says so
-and no result is shown, rather than a figure computed from half the input.
+(in the destructive colour, with each invalid field pointing at the message through `aria-describedby`)
+and no result is shown, rather than a figure computed from half the input. The message states the
+bounds: shocks between −100 % and +200 %, months without income a whole number from 0 to 120.
+Amounts are strict: digits with `.` or `,` separators, so `100abc` is invalid rather than read as 100.
 
 ### Key files
 

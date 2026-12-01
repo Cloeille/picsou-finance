@@ -143,8 +143,9 @@ export const EMPTY_DRAFT: CustomDraft = {
 
 export function parseEuros(raw: string, fallback: number): number | null {
   if (raw.trim() === '') return fallback
-  const value = parseAmount(raw)
-  return Number.isFinite(value) && value >= 0 ? value : null
+  const trimmed = raw.trim()
+  if (!/^\d+(?:[.,]\d*)*$/.test(trimmed)) return null
+  return parseAmount(trimmed)
 }
 
 export interface ParsedDraft {

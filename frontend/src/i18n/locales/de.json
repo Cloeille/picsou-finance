@@ -563,8 +563,8 @@
         "incomeLossMonths": "Monate ohne Einkommen",
         "monthlySavings": "Monatliche Sparrate (€)",
         "monthlyExpenses": "Monatliche Ausgaben (€)",
-        "hint": "Ein leeres Feld ändert nichts. Ein Schock reicht von −100 % bis +200 %.",
-        "invalid": "Korrigieren Sie die markierten Felder, um das Ergebnis zu sehen."
+        "hint": "Ein leeres Feld ändert nichts. Ein Schock reicht von −100 % bis +200 %, die Monate ohne Einkommen sind eine ganze Zahl von 0 bis 120.",
+        "invalid": "Korrigieren Sie die markierten Felder, um das Ergebnis zu sehen: Ein Schock liegt zwischen −100 % und +200 %, die Monate ohne Einkommen sind eine ganze Zahl von 0 bis 120."
       }
     }
   },

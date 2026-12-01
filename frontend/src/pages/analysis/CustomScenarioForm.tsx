@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Label } from '@/components/ui/label'
 import { NumericInput } from '@/components/shared/NumericInput'
@@ -13,12 +14,13 @@ import {
 } from './simulation'
 
 function Field({
-  id, label, value, invalid, placeholder, onChange,
+  id, label, value, invalid, errorId, placeholder, onChange,
 }: {
   id: string
   label: string
   value: string
   invalid: boolean
+  errorId: string
   placeholder?: string
   onChange: (value: string) => void
 }) {
@@ -30,6 +32,7 @@ function Field({
         value={value}
         placeholder={placeholder}
         aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
         onChange={(e) => onChange(e.target.value)}
       />
     </div>
@@ -45,6 +48,7 @@ export function CustomScenarioForm({
 }) {
   const { t } = useTranslation()
   const valid = parseDraft(draft, defaults) != null
+  const errorId = useId()
 
   return (
     <div className="space-y-4 rounded-xl border border-border/60 bg-muted/25 p-4">
@@ -57,6 +61,7 @@ export function CustomScenarioForm({
             value={draft.shocks[cls]}
             placeholder="0"
             invalid={parseShock(draft.shocks[cls]) == null}
+            errorId={errorId}
             onChange={(value) => onChange({ ...draft, shocks: { ...draft.shocks, [cls]: value } })}
           />
         ))}
@@ -68,6 +73,7 @@ export function CustomScenarioForm({
           value={draft.incomeLossMonths}
           placeholder="0"
           invalid={parseWhole(draft.incomeLossMonths, MAX_INCOME_LOSS_MONTHS) == null}
+          errorId={errorId}
           onChange={(incomeLossMonths) => onChange({ ...draft, incomeLossMonths })}
         />
         <Field
@@ -76,6 +82,7 @@ export function CustomScenarioForm({
           value={draft.monthlySavings}
           placeholder={String(defaults.monthlySavingsEur)}
           invalid={parseEuros(draft.monthlySavings, 0) == null}
+          errorId={errorId}
           onChange={(monthlySavings) => onChange({ ...draft, monthlySavings })}
         />
         <Field
@@ -84,10 +91,15 @@ export function CustomScenarioForm({
           value={draft.monthlyExpenses}
           placeholder={String(defaults.monthlyExpensesEur)}
           invalid={parseEuros(draft.monthlyExpenses, 0) == null}
+          errorId={errorId}
           onChange={(monthlyExpenses) => onChange({ ...draft, monthlyExpenses })}
         />
       </div>
-      <p className="text-sm text-muted-foreground" role={valid ? undefined : 'alert'}>
+      <p
+        id={errorId}
+        className={valid ? 'text-sm text-muted-foreground' : 'text-sm text-destructive'}
+        role={valid ? undefined : 'alert'}
+      >
         {valid ? t('analysis.simulation.custom.hint') : t('analysis.simulation.custom.invalid')}
       </p>
     </div>
