@@ -137,20 +137,23 @@ fn resolve_client(peer: IpAddr, headers: &HeaderMap, trusted: &TrustedProxies) -
     if !trusted.trusts(&peer) {
         return peer;
     }
-    let Some(forwarded) = header(headers, "x-forwarded-for") else {
-        return peer;
-    };
-    // RemoteIpValve walks the list from the right, skipping trusted proxies.
+    // RemoteIpValve walks every X-Forwarded-For header from the right, skipping trusted proxies.
     let mut client = peer;
-    for entry in forwarded
-        .rsplit(',')
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-    {
-        match entry.parse::<IpAddr>() {
-            Ok(ip) if trusted.trusts(&ip) => client = ip,
-            Ok(ip) => return ip,
-            Err(_) => return client,
+    let values: Vec<_> = headers.get_all("x-forwarded-for").iter().collect();
+    for value in values.into_iter().rev() {
+        let Ok(forwarded) = value.to_str() else {
+            return client;
+        };
+        for entry in forwarded
+            .rsplit(',')
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+        {
+            match entry.parse::<IpAddr>() {
+                Ok(ip) if trusted.trusts(&ip) => client = ip,
+                Ok(ip) => return ip,
+                Err(_) => return client,
+            }
         }
     }
     client
@@ -283,6 +286,56 @@ mod tests {
             resolve_client(proxy, &headers, &TrustedProxies::Exact(proxy)),
             "203.0.113.9".parse::<IpAddr>().unwrap()
         );
+    }
+
+    #[test]
+    fn multiple_forwarded_for_headers_are_walked_right_to_left() {
+        let mut headers = HeaderMap::new();
+        headers.append("x-forwarded-for", "198.51.100.1".parse().unwrap());
+        headers.append("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        let proxy: IpAddr = "10.0.0.2".parse().unwrap();
+        let expected: IpAddr = "203.0.113.9".parse().unwrap();
+        assert_eq!(
+            resolve_client(proxy, &headers, &TrustedProxies::Exact(proxy)),
+            expected
+        );
+        assert_eq!(
+            resolve_client(proxy, &headers, &TrustedProxies::None),
+            proxy
+        );
+    }
+
+    #[test]
+    fn multi_hop_forwarded_for_skips_trusted_proxies_across_headers() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            "x-forwarded-for",
+            "198.51.100.1, 203.0.113.9".parse().unwrap(),
+        );
+        headers.append("x-forwarded-for", "10.0.0.2".parse().unwrap());
+        let peer: IpAddr = "10.0.0.1".parse().unwrap();
+        let expected: IpAddr = "203.0.113.9".parse().unwrap();
+        let trusted = TrustedProxies::Pattern(regex::Regex::new(r"^10\.0\.0\.\d+$").unwrap());
+        assert_eq!(resolve_client(peer, &headers, &trusted), expected);
+    }
+
+    #[test]
+    fn malformed_or_non_utf8_rightmost_forwarded_for_stops_at_last_trusted_hop() {
+        let proxy: IpAddr = "10.0.0.2".parse().unwrap();
+        let trusted = TrustedProxies::Exact(proxy);
+
+        let mut malformed = HeaderMap::new();
+        malformed.append("x-forwarded-for", "198.51.100.1".parse().unwrap());
+        malformed.append("x-forwarded-for", "not-an-ip".parse().unwrap());
+        assert_eq!(resolve_client(proxy, &malformed, &trusted), proxy);
+
+        let mut non_utf8 = HeaderMap::new();
+        non_utf8.append("x-forwarded-for", "198.51.100.1".parse().unwrap());
+        non_utf8.append(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_bytes(&[0xff]).unwrap(),
+        );
+        assert_eq!(resolve_client(proxy, &non_utf8, &trusted), proxy);
     }
 
     #[test]

@@ -114,14 +114,30 @@ pub async fn forward_fill_data<'e>(
     from: NaiveDate,
     account_ids: Option<&[i64]>,
 ) -> sqlx::Result<Vec<SnapshotPoint>> {
-    crate::db::query_as(
-        "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
-         WHERE date >= $1 AND ($2::bigint[] IS NULL OR account_id = ANY($2)) ORDER BY account_id, date",
-    )
-    .bind(from)
-    .bind(account_ids)
-    .fetch_all(db)
-    .await
+    // Two statements, not `($2 IS NULL OR account_id = ANY($2))`: the disjunction keeps SQLite
+    // (and PostgreSQL's generic plans) off the (account_id, date) index.
+    match account_ids {
+        Some([]) => Ok(Vec::new()),
+        Some(ids) => {
+            crate::db::query_as(
+                "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
+                 WHERE account_id = ANY($1) AND date >= $2 ORDER BY account_id, date",
+            )
+            .bind(ids)
+            .bind(from)
+            .fetch_all(db)
+            .await
+        }
+        None => {
+            crate::db::query_as(
+                "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
+                 WHERE date >= $1 ORDER BY account_id, date",
+            )
+            .bind(from)
+            .fetch_all(db)
+            .await
+        }
+    }
 }
 
 /// Writes the balance of a row only while it is still DERIVED: a row marked MANUAL since it was
