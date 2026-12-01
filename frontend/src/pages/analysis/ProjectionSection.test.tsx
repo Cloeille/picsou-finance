@@ -20,6 +20,11 @@ vi.mock('@/features/analysis/hooks', () => ({
   useProjectionDateLabel: () => (date: string) => date,
 }))
 
+const goalsData = vi.fn<() => unknown[]>(() => [])
+vi.mock('@/features/goals/hooks', () => ({
+  useGoals: () => ({ data: goalsData() }),
+}))
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
@@ -61,6 +66,7 @@ function projection(overrides: Partial<Projection> = {}): Projection {
 describe('ProjectionSection', () => {
   beforeEach(() => {
     useProjection.mockReturnValue({ data: projection() })
+    goalsData.mockReturnValue([])
   })
 
   it('labels every scenario with the rate the backend sent', () => {
@@ -322,5 +328,29 @@ describe('ProjectionSection', () => {
     expect(screen.getByText(/200/)).toBeInTheDocument()
     const suggestionLink = screen.getByRole('link', { name: 'analysis.projection.detectedAction' })
     expect(suggestionLink).toHaveAttribute('href', '/goals?create=recurring&amount=400&accountId=2')
+  })
+
+  // A plan whose end date has passed pays nothing, so the projection shows 0 € a month. Before,
+  // it then offered to create a plan, and the member made a second one for the same money.
+  it('points at an ended plan instead of offering to create another one', () => {
+    useProjection.mockReturnValue({ data: projection({ monthlyInflowEur: 0 }) })
+    goalsData.mockReturnValue([
+      {
+        id: 7,
+        name: 'PEA',
+        type: 'RECURRING_INVESTMENT',
+        startDate: '2019-11-29',
+        endDate: '2019-11-30',
+      },
+    ])
+
+    renderProjection()
+
+    expect(screen.getByText(/analysis\.projection\.planEnded:PEA/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'analysis.projection.editPlanLink' })).toHaveAttribute(
+      'href',
+      '/goals?edit=7',
+    )
+    expect(screen.queryByText('analysis.projection.createRecurringLink')).not.toBeInTheDocument()
   })
 })

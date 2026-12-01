@@ -77,7 +77,10 @@ Properties B (no `?memberId=` override) and C (scope-only authorities, never `RO
   flag; scopes validated ⊆ `Scopes.ALL`; `redirect_uris` must be `https://` or loopback
   `http://127.0.0.1` / `http://localhost` with no fragment, commas, whitespace, or control
   characters (so comma-delimited storage round-trips identically), capped at 10 entries, 512 bytes
-  per entry, and 1000 UTF-16 code units combined, then stored and exact-matched.
+  per entry, and 1000 UTF-16 code units combined, then stored. `/oauth2/authorize` exact-matches
+  the `redirect_uri`, except for a loopback one (`localhost`, `127.0.0.0/8`, `[::1]`): it may use
+  any port as long as scheme, host, path and query match a registered URI (RFC 8252 §7.3), so MCP
+  clients such as Claude Code, which register `http://localhost:<port>/callback`, can authorize.
 - **Persistence:** the AS uses the JDBC repositories (`oauth2_registered_client`,
   `oauth2_authorization`, `oauth2_authorization_consent`, Flyway `V54`), so registered clients and
   authorizations survive redeploys. `picsou-ios` is seeded at startup if absent.

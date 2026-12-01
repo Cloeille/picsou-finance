@@ -214,7 +214,7 @@ async fn settings_are_created_on_first_read_and_validated() {
     let s = c.get("/api/budget/settings").await;
     assert_eq!(
         s,
-        json!({"cycleStartDay": 1, "logoFetchEnabled": false, "aiCategorizationEnabled": false,
+        json!({"cycleStartDay": 1, "logoFetchEnabled": false, "aiAvailable": false,
         "aiMode": "AUTO_HIGH_CONFIDENCE", "aiConfidenceThreshold": 75,
         "currentCycleStart": "2026-01-01", "currentCycleEnd": "2026-01-31"})
     );
@@ -1087,7 +1087,7 @@ async fn recurring_label_matching_is_unicode_case_insensitive() {
 }
 
 #[tokio::test]
-async fn ai_job_is_a_no_op_when_disabled_and_runs_the_plugged_categorizer_when_enabled() {
+async fn ai_job_needs_no_member_switch_and_abstains_until_a_provider_is_plugged() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
     let tx = c
@@ -1103,9 +1103,26 @@ async fn ai_job_is_a_no_op_when_disabled_and_runs_the_plugged_categorizer_when_e
         .post("/api/transactions/categorize-ai")
         .send()
         .await;
+    // No switch to turn on: the request is the opt-in. Without a provider every call abstains.
     assert_eq!(r.status, 202);
-    assert_eq!(r.json()["done"], true);
-    assert_eq!(r.json()["total"], 0);
+    assert_eq!(r.json()["total"], 1);
+    let mut first = Value::Null;
+    for _ in 0..100 {
+        first = c.get("/api/transactions/categorize-ai/status").await;
+        if first["done"] == true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        (
+            first["done"].clone(),
+            first["applied"].clone(),
+            first["suggested"].clone()
+        ),
+        (json!(true), json!(0), json!(0))
+    );
+    assert_eq!(c.get("/api/budget/settings").await["aiAvailable"], false);
 
     struct Fixed;
     #[async_trait::async_trait]
@@ -1132,7 +1149,8 @@ async fn ai_job_is_a_no_op_when_disabled_and_runs_the_plugged_categorizer_when_e
         }
     }
     c.app.state.budget.ai.set(Arc::new(Fixed));
-    c.client.put("/api/budget/settings").json(&json!({"cycleStartDay": 1, "aiCategorizationEnabled": true, "aiMode": "AUTO_HIGH_CONFIDENCE", "aiConfidenceThreshold": 80})).send().await;
+    assert_eq!(c.get("/api/budget/settings").await["aiAvailable"], true);
+    c.client.put("/api/budget/settings").json(&json!({"cycleStartDay": 1, "aiMode": "AUTO_HIGH_CONFIDENCE", "aiConfidenceThreshold": 80})).send().await;
     let r = c
         .client
         .post("/api/transactions/categorize-ai")

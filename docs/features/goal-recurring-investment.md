@@ -284,16 +284,20 @@ one salary; see [member-profile.md](./member-profile.md).
 Three things the figure is careful about:
 
 - **Only the plans running this month count.** A plan starting next year or ended last one stays
-  on the page — it is a record the member keeps — but it is not money going out today.
+  on the page — it is a record the member keeps — but it is not money going out today. "This
+  month" is compared by month, as `ProjectionService` does: a plan ending on the 15th still pays
+  that month on both screens.
 - **The sum is not ownership-weighted**, unlike `ProjectionService.monthlyInflowEur`. It sits
   directly above the plan cards, which each print their raw `monthlyAmount`; two numbers
   disagreeing on one screen is worse than being approximate about a joint account.
 - **No income, no rate.** `monthlyNetIncome` is null until *both* the net-before-tax figure and
-  the withholding rate are stated; the card then asks for them and links to Settings rather than
+  the withholding rate are stated; the line then asks for them and links to Settings rather than
   inventing a denominator — the same principle as the allocation-targets form, which never guesses
   an expense on the member's behalf.
 
-The card states the benchmark **in the tooltip only** and passes no verdict of its own. A
+The rate is one line beside the section heading, total per month then rate, not a card: as a card
+in the list of plans it read as one more plan. It states the benchmark **in the tooltip only** and
+passes no verdict of its own. A
 coloured "above average" chip overstated how comparable the two figures are; the reader can place
 their own number against the one the tooltip quotes.
 
@@ -332,6 +336,19 @@ when a curve is hidden rescales every remaining curve, so hiding the optimistic 
 move the pessimistic one — the opposite of what the reader clicked for. The maximum is rounded up
 to a 1 / 2 / 2.5 / 5 × 10ⁿ figure so the ticks stay readable.
 
+### Plan cards and ended plans
+
+A plan card leads with its monthly amount at the size of a savings goal's balance. With both dates
+set it shows a time gauge, month *n* of the plan's total (both end months count, as in the
+projection): that is the only progress a plan without a target has. A plan whose end month is
+over is marked **Ended**, listed after the running ones, and says it no longer counts.
+
+That state used to be invisible: a plan saved with an end date the day after its start stopped
+paying the next month, the projection showed 0 € a month and offered to create a plan, and the
+member created a second one for the same money. When no plan is running, the projection now
+names the ended (or not yet started) plan and links to `/goals?edit=<id>`, which opens its form;
+the form warns when the end date it holds has already passed.
+
 ### Key files
 
 - `backend-rs/src/wealth/goals/dto.rs`, `backend-rs/src/wealth/goals/repo.rs`
@@ -345,8 +362,8 @@ to a 1 / 2 / 2.5 / 5 × 10ⁿ figure so the ticks stay readable.
   `V89__goal_allocation.sql`
 - `frontend/src/pages/goals/GoalsPage.tsx` — two sections, two form shapes, `RecurringPlanCard`
 - `frontend/src/pages/goals/AllocationPicker.tsx` — the split editor
-- `frontend/src/pages/goals/SavingsRateCard.tsx`, `plan-math.ts` — the savings rate and its
-  pure helpers
+- `frontend/src/pages/goals/SavingsRateSummary.tsx`, `plan-math.ts` — the savings rate, plan status
+  and schedule, and their pure helpers
 - `frontend/src/pages/analysis/ProjectionSection.tsx`,
   `AllocationTrajectory.tsx` — the two tabs, both labelled by `useProjectionDateLabel`
 
@@ -453,7 +470,7 @@ after.
   clearing the split leaves the holdings table untouched
 - `AllocationPicker.test.tsx` — the account's own holdings are what is offered, ticking adds and
   removes a line, the remainder and the over-allocation messages, the two empty states
-- `SavingsRateCard.test.tsx` — the percentage, the benchmark stated once in the tooltip with no
+- `SavingsRateSummary.test.tsx` — the percentage, the benchmark stated once in the tooltip with no
   verdict on the card, only the plans running
   this month counted, the ask-for-income state instead of a computed-from-nothing rate, and
   nothing rendered when no plan is paying in
