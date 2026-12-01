@@ -72,6 +72,17 @@ If neither the authenticated page nor the one-time-code form appears before the
 login deadline, the attempt is reported as an upstream availability failure.
 A timeout is not treated as proof that the submitted credentials were invalid.
 
+The login is detected when the SPA's `/oauth-pkce/token` request fires, but the
+SPA writes the tokens the `api.fortuneo.fr` calls need to web storage only once
+that request's response is back. The sidecar therefore waits for the response,
+then for sessionStorage and localStorage to stop changing, before it saves the
+session (both waits are bounded). A snapshot taken earlier lacked the tokens and
+the first `/accounts` call got a 401 right after a successful login.
+`wait_for_load_state("networkidle")` does not cover this: the SPA does not
+navigate, so it returns at once. When `/accounts` reopens the session, the saved
+sessionStorage is installed by an init script before any page script runs, so the
+SPA boots signed in instead of finding no session.
+
 The authenticated browser state is encrypted by the backend before it is
 stored. Session status lookups are scoped to the current member. Startup
 recovery enumerates members at the system boundary, then repairs interrupted

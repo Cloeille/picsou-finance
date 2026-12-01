@@ -354,7 +354,8 @@
       "amountDue": "Montant à payer",
       "dueDate": "Date de prélèvement",
       "miles": "Miles gagnés ce cycle"
-    }
+    },
+    "colorSwatch": "Couleur {{index}}"
   },
   "analysis": {
     "title": "Analyse",
@@ -484,7 +485,10 @@
       "customRateHint": "Saisissez un taux annuel (ex. 12 %) pour simuler votre propre rendement.",
       "customRateResult": "À {{count}} ans ({{value}}) :",
       "customRateGains": "de gains",
-      "customRateClear": "Effacer le taux personnalisé"
+      "customRateClear": "Effacer le taux personnalisé",
+      "planEnded": "Votre plan « {{name}} » s'est terminé le {{date}}.",
+      "planUpcoming": "Votre plan « {{name}} » commence le {{date}}.",
+      "editPlanLink": "Le modifier"
     },
     "classification": {
       "title": "Classer ce titre",
@@ -519,10 +523,52 @@
     "tabs": {
       "pyramid": "Pyramide",
       "diversification": "Diversification",
-      "projection": "Projection"
+      "projection": "Projection",
+      "simulation": "Simulations"
     },
     "alertsTitle": "Points d'attention",
-    "allocationCardTitle": "Répartition par classe d'actifs"
+    "allocationCardTitle": "Répartition par classe d'actifs",
+    "simulation": {
+      "title": "Scénario",
+      "presetsLabel": "Scénarios prédéfinis",
+      "presets": {
+        "equity20": "Bourse en baisse de 20 %",
+        "equity35": "Bourse en baisse de 35 %",
+        "equity50": "Bourse en baisse de 50 %",
+        "like2008": "Crise financière de 2008",
+        "like2020": "Krach du Covid en 2020",
+        "risingRates": "Hausse des taux d’intérêt",
+        "inflation": "Inflation de 6 % pendant 3 ans",
+        "cryptoCrash": "Crypto en baisse de 75 %",
+        "incomeLoss": "6 mois sans revenus"
+      },
+      "before": "Patrimoine aujourd'hui",
+      "after": "Après le choc",
+      "recovery": "Retour au niveau actuel",
+      "months_one": "{{count}} mois",
+      "months_other": "{{count}} mois",
+      "unreachable": "Non atteint",
+      "byClass": "Par classe d'actifs",
+      "byAccount": "Par compte",
+      "goals": "Effet sur vos objectifs",
+      "noGoals": "Aucun objectif d'épargne à décaler.",
+      "slip_one": "+{{count}} mois",
+      "slip_other": "+{{count}} mois",
+      "classes": {
+        "EQUITY": "Actions et ETF",
+        "REAL_ESTATE": "Immobilier (net du crédit)",
+        "CRYPTO": "Crypto",
+        "ALTERNATIVE": "Actifs alternatifs",
+        "CASH": "Liquidités"
+      },
+      "rows": {
+        "cash": "Liquidités",
+        "propertyDebt": "Crédit immobilier",
+        "incomeLoss": "Dépenses sans revenus"
+      },
+      "expensesMissing": "Indiquez vos dépenses mensuelles essentielles pour simuler une perte de revenus.",
+      "configureExpenses": "Renseigner mes dépenses"
+    }
   },
   "accountTypes": {
     "checking": "Compte courant",
@@ -957,6 +1003,16 @@
     "startDate": "Début",
     "endDate": "Fin",
     "until": "Jusqu'au {{date}}",
+    "endedOn": "Terminé le {{date}}",
+    "startsOn": "Commence le {{date}}",
+    "endedHint": "Ne compte plus dans vos versements mensuels.",
+    "schedule": "Mois {{current}} sur {{total}}",
+    "perMonthSuffix": "/ mois",
+    "endDatePast": "Cette date de fin est passée : le plan ne comptera pas dans vos versements mensuels ni dans la projection.",
+    "planStatus": {
+      "upcoming": "À venir",
+      "ended": "Terminé"
+    },
     "recurringHint": "Sans date de fin, le versement est considéré comme indéfini. Le rendement attendu, s'il est renseigné, est celui appliqué à ce plan dans la projection ; sinon c'est celui du type de compte.",
     "types": {
       "SAVINGS_TARGET": "Épargne à échéance",
@@ -988,7 +1044,7 @@
       "benchmarkLabel": "À propos de la moyenne française",
       "benchmark": "Le taux d'épargne moyen des ménages en France s'établit autour de {{rate}} de leur revenu disponible brut",
       "needsIncome": "Renseignez votre net mensuel avant impôt et votre taux de prélèvement à la source pour voir votre taux d'épargne.",
-      "goToSettings": "Aller aux paramètres"
+      "setIncome": "Renseigner mes revenus"
     },
     "objectiveShort": "Objectif"
   },
@@ -1190,6 +1246,9 @@
     "categorize": {
       "subtitle": "Affectez une catégorie aux transactions non classées.",
       "recategorize": "Recatégoriser",
+      "recategorized_one": "{{count}} opération catégorisée automatiquement.",
+      "recategorized_other": "{{count}} opérations catégorisées automatiquement.",
+      "recategorizedNone": "Aucune opération en attente n'a pu être catégorisée automatiquement.",
       "categorizeAi": "Catégoriser par intelligence artificielle",
       "aiSuggested": "Suggestion d'intelligence artificielle : {{name}} ({{confidence}})",
       "selectCategory": "Choisir une catégorie",
@@ -1269,8 +1328,10 @@
       "logoHint": "Affiche le logo des enseignes à la place de leurs initiales.",
       "logoFetchLabel": "Afficher les logos en ligne",
       "aiTitle": "Catégorisation par intelligence artificielle",
+      "aiAvailableHint": "Lancez-la depuis « Automatiser » dans l'onglet À catégoriser. Elle ne traite que les opérations que vos règles n'ont pas reconnues.",
+      "aiMissingAdmin": "Aucune intelligence artificielle n'est configurée. Configurez-en une pour catégoriser les opérations restantes.",
+      "aiMissingMember": "Aucune intelligence artificielle n'est configurée sur ce Picsou. L'administrateur peut en ajouter une.",
       "aiHint": "Laissez un modèle proposer une catégorie pour les opérations non reconnues par vos règles.",
-      "aiEnableLabel": "Activer l'intelligence artificielle",
       "aiModeLabel": "Comportement de l'intelligence artificielle",
       "aiModeOption": {
         "SUGGEST": "Seulement suggérer",
@@ -1567,6 +1628,7 @@
       "connect": "Connecter",
       "connectError": "Échec de la connexion. Vérifiez votre clé API et votre secret.",
       "connectErrorKeyOnly": "Échec de la connexion. Vérifiez votre clé API.",
+      "sync": "Synchroniser",
       "remove": "Supprimer",
       "removeConfirm": "Supprimer cette plateforme ?",
       "noExchanges": "Aucune plateforme connectée",
@@ -1582,6 +1644,7 @@
       "connectError": "Échec de l'ajout. Vérifiez l'adresse et réessayez.",
       "syncError": "Échec de la synchronisation. Vérifiez l'adresse ou réessayez plus tard.",
       "removeError": "Impossible de supprimer ce portefeuille. Veuillez réessayer.",
+      "sync": "Synchroniser",
       "remove": "Supprimer",
       "removeConfirm": "Supprimer ce portefeuille ?",
       "noWallets": "Aucun portefeuille suivi",
@@ -1756,7 +1819,8 @@
       "reconnect": "Se reconnecter depuis l'onglet du fournisseur",
       "trManualInfo": "Les sessions Trade Republic expirent au bout d'environ 24 heures. Pour vous reconnecter, ressaisissez votre PIN ou mot de passe ; le numéro est conservé.",
       "trSlowWarning": "La connexion peut prendre quelques instants, c'est normal.",
-      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants."
+      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants.",
+      "syncOne": "Synchroniser {{name}}"
     },
     "bourso": {
       "title": "BoursoBank",

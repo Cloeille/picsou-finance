@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { NumericInput } from '@/components/shared/NumericInput'
 import { DateInput } from '@/components/shared/DateInput'
-import { parseAmount } from '@/lib/utils'
+import { parseAmount, toLocalIsoDate } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
 import { useMoney } from '@/hooks/use-money'
 import { usePeerLoanSimulation } from '@/features/peer-loans/hooks'
@@ -80,7 +80,7 @@ export function PeerLoanTermsDialog({
     setWasOpen(open)
     if (open) {
       setPrincipal(text(initial?.principal))
-      setLentAt(initial?.lentAt ?? new Date().toISOString().slice(0, 10))
+      setLentAt(initial?.lentAt ?? toLocalIsoDate())
       setExpectedBack(initial?.expectedBack ?? '')
       const period = initial?.ratePeriod ?? 'ANNUAL'
       setRatePeriod(period)

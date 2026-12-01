@@ -10,11 +10,22 @@
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+use tauri::ipc::CapabilityBuilder;
 use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tokio::sync::oneshot;
 use uuid::Uuid;
+
+/// Runtime IPC capability for the Enable Banking OAuth popup command, scoped to the exact
+/// loopback port bound by `supervisor::start` (never wildcard `http://127.0.0.1:*` or local).
+pub fn capability(port: u16) -> CapabilityBuilder {
+    CapabilityBuilder::new("enable-banking-auth")
+        .local(false)
+        .remote(format!("http://{}:{port}", crate::supervisor::LOOPBACK))
+        .window("main")
+        .permission("allow-open-enable-banking-auth")
+}
 
 /// Outcome returned by [`open_enable_banking_auth`] to the main window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -282,19 +293,20 @@ mod tests {
 
     #[test]
     fn capabilities_grant_enable_banking_auth_only_to_loopback_main_window() {
-        let cap: serde_json::Value =
-            serde_json::from_str(include_str!("../capabilities/enable-banking-auth.json")).unwrap();
-        assert_eq!(cap["local"], false);
-        assert_eq!(cap["windows"], serde_json::json!(["main"]));
+        let cap = match tauri::ipc::RuntimeCapability::build(capability(47823)) {
+            tauri::utils::acl::capability::CapabilityFile::Capability(cap) => cap,
+            _ => panic!("expected a single Capability"),
+        };
+        assert!(!cap.local);
+        assert_eq!(cap.windows, vec!["main"]);
         assert_eq!(
-            cap["remote"]["urls"],
-            serde_json::json!(["http://127.0.0.1:*"])
+            cap.remote.as_ref().map(|r| r.urls.as_slice()),
+            Some(&["http://127.0.0.1:47823".to_owned()][..])
         );
-        let perms: Vec<&str> = cap["permissions"]
-            .as_array()
-            .unwrap()
+        let perms: Vec<&str> = cap
+            .permissions
             .iter()
-            .map(|v| v.as_str().unwrap())
+            .map(|entry| entry.identifier().get())
             .collect();
         assert!(perms.contains(&"allow-open-enable-banking-auth"));
         assert!(!perms.contains(&"allow-restore-backup"));

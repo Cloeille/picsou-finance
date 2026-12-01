@@ -8,6 +8,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     restart: unless-stopped
+    mem_limit: 512m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     ports:
       # Plain HTTP, published on both IPv4 and IPv6 (the unqualified short form
       # binds 0.0.0.0 *and* [::]; naming an explicit host IP would bind one
@@ -59,11 +62,12 @@ services:
       retries: 3
     depends_on:
       db:
-        condition: service_started
+        condition: service_healthy
       data-permissions:
         condition: service_completed_successfully
     networks:
       default:
+      db-net:
       fortuneo-auth-net:
       tls-proxy:
         aliases:
@@ -86,7 +90,7 @@ services:
   # already runs (Traefik, Nginx Proxy Manager, …) over :80/:443.
   # Certificate strategy is chosen by Caddy from PICSOU_DOMAIN — see Caddyfile.
   proxy:
-    image: caddy:2-alpine
+    image: caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     profiles: ["tls"]
     restart: unless-stopped
     ports:
@@ -164,6 +168,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -178,6 +185,10 @@ services:
       additional_contexts:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
+    init: true
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
     volumes:
@@ -195,6 +206,9 @@ services:
       additional_contexts:
         sidecar-python: service:sidecar-python
     restart: unless-stopped
+    mem_limit: 256m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -209,6 +223,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
       # Diagnostics only, off unless set to 1: adds the bank's catalogue product name to the
@@ -227,6 +244,9 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -241,6 +261,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
       # Emergency pins when the bank rotates its CloudFront distributions
@@ -259,6 +282,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
       CE_LOG_PRODUCT_DETAILS: ${CE_LOG_PRODUCT_DETAILS:-}
@@ -274,6 +300,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -288,6 +317,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -302,6 +334,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
     networks:
@@ -319,6 +354,9 @@ services:
       additional_contexts:
         sidecar-chromium: service:sidecar-chromium
     restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -334,6 +372,9 @@ services:
       additional_contexts:
         sidecar-python: service:sidecar-python
     restart: unless-stopped
+    mem_limit: 256m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -349,6 +390,9 @@ services:
         sidecar-camoufox: service:sidecar-camoufox
     restart: unless-stopped
     init: true
+    mem_limit: 1g
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -364,6 +408,9 @@ services:
       additional_contexts:
         sidecar-python: service:sidecar-python
     restart: unless-stopped
+    mem_limit: 256m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -379,6 +426,9 @@ services:
       additional_contexts:
         sidecar-python: service:sidecar-python
     restart: unless-stopped
+    mem_limit: 256m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -394,6 +444,9 @@ services:
       additional_contexts:
         sidecar-python: service:sidecar-python
     restart: unless-stopped
+    mem_limit: 256m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
@@ -409,11 +462,15 @@ services:
       additional_contexts:
         sidecar-python: service:sidecar-python
     restart: unless-stopped
+    mem_limit: 256m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
 
   db:
-    image: postgres:16-alpine
+    # 16.16-alpine, multi-arch index.
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     restart: unless-stopped
     env_file:
       - path: .env
@@ -426,9 +483,17 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-picsou}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER:-picsou}" -d "$${POSTGRES_DB:-picsou}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - db-net
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
     restart: unless-stopped
     profiles: ["ollama"]
     volumes:
@@ -443,6 +508,9 @@ volumes:
   caddy_config:
 
 networks:
+  db-net:
+    driver: bridge
+    internal: true
   tls-proxy:
     driver: bridge
     internal: true

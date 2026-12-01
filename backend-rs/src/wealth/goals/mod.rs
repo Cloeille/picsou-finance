@@ -276,11 +276,12 @@ pub async fn monthly_entries(
     let overrides = repo::month_amounts(&mut conn, MonthTable::Override, id).await?;
     let manuals = repo::month_amounts(&mut conn, MonthTable::Manual, id).await?;
     let end = YearMonth::of(goal.deadline.ok_or_else(progress::not_a_savings_target)?);
+    let actuals = progress::MonthActuals::load(&mut conn, &ctx, &goal).await?;
     let mut entries = Vec::new();
     let mut month = effective_start_month(&ctx, &goal);
     while month <= end {
         let ym = month.to_string();
-        let actual = progress::actual_for_month(&mut conn, &ctx, &goal, month).await?;
+        let actual = actuals.of(month);
         let manual = manuals.get(&ym).copied();
         let override_amount = overrides.get(&ym).copied();
         entries.push(GoalMonthEntryResponse {

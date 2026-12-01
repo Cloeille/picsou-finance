@@ -23,6 +23,86 @@ export const PICSOU_UPDATE_COMMAND = 'docker compose pull && docker compose up -
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
   {
+    version: '1.3.6',
+    date: '2026-12-01',
+    summary: {
+      fr: 'Un onglet Simulations pour tester un krach ou une perte de revenus sur votre patrimoine, des cartes d’objectifs plus claires, des connexions Fortuneo et Enable Banking plus fiables, et Picsou de nouveau utilisable depuis claude.ai.',
+      en: 'A Simulations tab to test a crash or a loss of income on your wealth, clearer goal cards, more reliable Fortuneo and Enable Banking connections, and Picsou usable from claude.ai again.',
+      de: 'Ein Reiter Simulationen, um einen Crash oder einen Einkommensausfall an Ihrem Vermögen durchzuspielen, übersichtlichere Zielkarten, zuverlässigere Verbindungen zu Fortuneo und Enable Banking, und Picsou lässt sich wieder aus claude.ai nutzen.',
+      es: 'Una pestaña Simulaciones para probar un desplome o una pérdida de ingresos sobre su patrimonio, tarjetas de objetivos más claras, conexiones con Fortuneo y Enable Banking más fiables, y Picsou de nuevo utilizable desde claude.ai.',
+    },
+    highlights: {
+      fr: [
+        'Simulations : Analyse, Simulations applique un scénario à votre patrimoine actuel (krach boursier, crise type 2008 ou 2020, hausse des taux, inflation forte, krach crypto, six mois sans revenus) et montre le patrimoine avant et après, le temps de récupération et la nouvelle date de chaque objectif.',
+        'Objectifs : une carte de versement mensuel affiche son montant en grand et sa progression, un plan terminé est marqué comme tel, et la projection propose de le modifier au lieu d’en créer un doublon.',
+        'Banques : la session Fortuneo enregistrée à la connexion est complète, et l’ajout d’une banque Enable Banking avec beaucoup de comptes, comme N26 et ses Espaces, va jusqu’au bout.',
+        'Intelligence artificielle : la catégorisation automatique est disponible dès qu’un fournisseur d’intelligence artificielle est configuré, sans interrupteur à activer, et indique combien de transactions elle a classées.',
+        'Assistants d’intelligence artificielle : la connexion depuis claude.ai fonctionne de nouveau, les clients MCP qui utilisent localhost peuvent se connecter, et upsert_holding enregistre le prix de revient moyen.',
+      ],
+      en: [
+        'Simulations: Analysis, Simulations applies a scenario to your current wealth (a stock market crash, a 2008-like or 2020-like crisis, rising rates, high inflation, a crypto crash, six months without income) and shows your net worth before and after, the recovery time and each goal’s new date.',
+        'Goals: a monthly plan card shows its amount in large type and its progress, an ended plan is marked as ended, and the projection offers to edit it instead of creating a duplicate.',
+        'Banks: the Fortuneo session saved at login is complete, and adding an Enable Banking bank with many accounts, such as N26 with its Spaces, runs to its end.',
+        'AI: automatic categorization is available as soon as an AI is configured, with no switch to turn on, and says how many transactions it categorized.',
+        'AI assistants: connecting from claude.ai works again, MCP clients that use localhost can connect, and upsert_holding records the average buy price.',
+      ],
+      de: [
+        'Simulationen: Analyse, Simulationen wendet ein Szenario auf Ihr aktuelles Vermögen an (Börsencrash, eine Krise wie 2008 oder 2020, steigende Zinsen, hohe Inflation, Krypto-Crash, sechs Monate ohne Einkommen) und zeigt das Vermögen davor und danach, die Erholungsdauer und das neue Datum jedes Ziels.',
+        'Ziele: Eine Karte für einen monatlichen Sparplan zeigt ihren Betrag groß und ihren Fortschritt, ein beendeter Plan ist als beendet markiert, und die Projektion schlägt vor, ihn zu bearbeiten, statt ein Duplikat anzulegen.',
+        'Banken: Die bei der Anmeldung gespeicherte Fortuneo-Sitzung ist vollständig, und das Hinzufügen einer Enable-Banking-Bank mit vielen Konten, etwa N26 mit seinen Spaces, läuft bis zum Ende.',
+        'KI: Die automatische Kategorisierung steht bereit, sobald eine KI konfiguriert ist, ohne Schalter, und meldet, wie viele Buchungen sie kategorisiert hat.',
+        'KI-Assistenten: Die Verbindung aus claude.ai funktioniert wieder, MCP-Clients mit localhost können sich verbinden, und upsert_holding speichert den durchschnittlichen Kaufpreis.',
+      ],
+      es: [
+        'Simulaciones: Análisis, Simulaciones aplica un escenario a su patrimonio actual (desplome bursátil, una crisis como la de 2008 o 2020, subida de tipos, inflación alta, desplome cripto, seis meses sin ingresos) y muestra el patrimonio antes y después, el tiempo de recuperación y la nueva fecha de cada objetivo.',
+        'Objetivos: la tarjeta de un plan mensual muestra su importe en grande y su avance, un plan terminado aparece como terminado, y la proyección propone editarlo en lugar de crear un duplicado.',
+        'Bancos: la sesión de Fortuneo guardada al iniciar sesión está completa, y añadir un banco de Enable Banking con muchas cuentas, como N26 con sus Espacios, llega hasta el final.',
+        'IA: la categorización automática está disponible en cuanto se configura una IA, sin interruptor que activar, e indica cuántas transacciones ha categorizado.',
+        'Asistentes de IA: la conexión desde claude.ai vuelve a funcionar, los clientes MCP que usan localhost pueden conectarse y upsert_holding guarda el precio medio de compra.',
+      ],
+    },
+  },
+  {
+    version: '1.3.5',
+    date: '2026-12-01',
+    summary: {
+      fr: 'Montants en devises convertis en euros partout, sécurité renforcée sur la connexion et les applications liées, tableau de bord et objectifs plus rapides, navigation au clavier sur toute l’application et page des contributeurs.',
+      en: 'Foreign-currency amounts converted to euros everywhere, stronger security on sign-in and connected apps, a faster dashboard and goals, keyboard navigation across the app, and a contributors page.',
+      de: 'Beträge in Fremdwährung überall in Euro umgerechnet, mehr Sicherheit bei Anmeldung und verbundenen Apps, schnelleres Dashboard und schnellere Ziele, Tastaturbedienung in der ganzen App und eine Seite der Mitwirkenden.',
+      es: 'Importes en divisas convertidos a euros en todas partes, más seguridad en el inicio de sesión y las aplicaciones conectadas, panel y objetivos más rápidos, navegación con teclado en toda la aplicación y una página de colaboradores.',
+    },
+    highlights: {
+      fr: [
+        'Devises : le budget, les prêts, les transactions saisies à la main et DEGIRO convertissent désormais en euros les montants dans une autre devise, au lieu de les additionner tels quels.',
+        'Sécurité : la double authentification, le changement de mot de passe, la révocation d’une application liée et la fenêtre de l’application de bureau sont mieux protégés.',
+        'Rapidité : le tableau de bord, les objectifs, la vue famille et la détection des paiements récurrents interrogent beaucoup moins la base de données.',
+        'Accessibilité : les cartes de comptes, les lignes et les onglets se pilotent au clavier, et chaque bouton à icône a un nom lu par les lecteurs d’écran.',
+        'Contributeurs : Paramètres, Système, À propos ouvre la liste de toutes les personnes qui ont contribué à Picsou.',
+      ],
+      en: [
+        'Currencies: the budget, loans, manually entered transactions and DEGIRO now convert amounts in another currency to euros instead of adding them as they are.',
+        'Security: two-factor authentication, password changes, revoking a connected app and the desktop app window are better protected.',
+        'Speed: the dashboard, goals, the family view and recurring payment detection query the database far less.',
+        'Accessibility: account cards, rows and tabs work with the keyboard, and every icon button has a name that screen readers announce.',
+        'Contributors: Settings, System, About opens the list of everyone who has contributed to Picsou.',
+      ],
+      de: [
+        'Währungen: Budget, Kredite, manuell erfasste Buchungen und DEGIRO rechnen Beträge in einer anderen Währung jetzt in Euro um, statt sie unverändert zu addieren.',
+        'Sicherheit: Zwei-Faktor-Authentifizierung, Passwortänderung, das Widerrufen einer verbundenen App und das Fenster der Desktop-App sind besser geschützt.',
+        'Geschwindigkeit: Dashboard, Ziele, Familienansicht und die Erkennung wiederkehrender Zahlungen fragen die Datenbank deutlich seltener ab.',
+        'Barrierefreiheit: Kontokarten, Zeilen und Reiter lassen sich mit der Tastatur bedienen, und jede Symbolschaltfläche hat einen Namen, den Bildschirmleser vorlesen.',
+        'Mitwirkende: Einstellungen, System, Über öffnet die Liste aller Personen, die zu Picsou beigetragen haben.',
+      ],
+      es: [
+        'Divisas: el presupuesto, los préstamos, las transacciones introducidas a mano y DEGIRO convierten ahora a euros los importes en otra divisa en lugar de sumarlos tal cual.',
+        'Seguridad: la autenticación en dos pasos, el cambio de contraseña, la revocación de una aplicación conectada y la ventana de la aplicación de escritorio están mejor protegidos.',
+        'Rapidez: el panel, los objetivos, la vista familiar y la detección de pagos recurrentes consultan mucho menos la base de datos.',
+        'Accesibilidad: las tarjetas de cuentas, las filas y las pestañas se manejan con el teclado, y cada botón con icono tiene un nombre que leen los lectores de pantalla.',
+        'Colaboradores: Ajustes, Sistema, Acerca de abre la lista de todas las personas que han contribuido a Picsou.',
+      ],
+    },
+  },
+  {
     version: '1.3.4',
     date: '2026-11-30',
     summary: {

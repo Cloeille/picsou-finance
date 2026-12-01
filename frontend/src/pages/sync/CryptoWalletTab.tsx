@@ -128,6 +128,7 @@ export function CryptoWalletTab() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
+                      aria-label={t('sync.wallets.sync')}
                       onClick={() => syncMutation.mutate(wallet.id)}
                       // Disables EVERY row while any sync is in flight, deliberately. One
                       // shared mutation drives all rows, so starting a second sync before
@@ -141,6 +142,7 @@ export function CryptoWalletTab() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
+                      aria-label={t('sync.wallets.remove')}
                       onClick={() => setRemovingId(wallet.id)}
                     >
                       <Trash />

@@ -20,6 +20,7 @@ import {
 } from '@phosphor-icons/react'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { extractErrorMessage, formatApiError } from '@/lib/errors'
+import { isHttpUrl } from '@/lib/utils'
 import {
   useBankSyncStatus,
   useCompleteBankSync,
@@ -42,6 +43,7 @@ type CallbackStatus = 'completing' | 'done' | 'error'
 const NO_ACCOUNTS_CODE = 'ENABLE_BANKING_NO_ACCOUNTS'
 
 function redirectToAuthLink(authLink: string) {
+  if (!isHttpUrl(authLink)) return
   window.location.href = authLink
 }
 
@@ -183,6 +185,10 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
     onError: (err: unknown) => void,
     reconnectId?: number,
   ) {
+    if (!isHttpUrl(authLink)) {
+      onError(new Error(t('sync.banks.initiateError')))
+      return
+    }
     if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
       redirectToAuthLink(authLink)
       return
@@ -411,6 +417,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
                               size="icon-sm"
                               variant="ghost"
                               title={t('sync.banks.retry')}
+                              aria-label={t('sync.banks.retry')}
                               onClick={() => void handleRetry(conn.id)}
                               disabled={isRetrying || isReconnecting}
                             >
@@ -422,6 +429,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
                               size="icon-sm"
                               variant="ghost"
                               title={t('sync.banks.reconnect')}
+                              aria-label={t('sync.banks.reconnect')}
                               onClick={() => handleReconnect(conn.id)}
                               disabled={isRetrying || isReconnecting}
                             >
@@ -439,6 +447,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
                         <Button
                           size="icon-sm"
                           variant="ghost"
+                          aria-label={t('sync.banks.delete')}
                           onClick={() => setDeleteId(conn.id)}
                         >
                           <Trash className="size-4 text-destructive" />

@@ -7,7 +7,7 @@ place on later pushes and never duplicated.
   pr_size.py   reads $GH_TOKEN, $REPO and $PR_NUMBER and calls the GitHub API with `gh`;
                the unit tests import counted() and render()
 
-Excluded from the count: lockfiles, CHANGELOG.md, snapshots and fixtures.
+Excluded from the count: lockfiles, CHANGELOG.md and changelog.d/, snapshots and fixtures.
 """
 
 import os
@@ -20,7 +20,7 @@ MARKER = "<!-- pr-size-check -->"
 BOT = "github-actions[bot]"
 EXCLUDED = re.compile(
     r"(^|/)(bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|poetry\.lock|Cargo\.lock|CHANGELOG\.md)$"
-    r"|\.lock$|\.snap$|(^|/)(__snapshots__|fixtures)/"
+    r"|\.lock$|\.snap$|(^|/)(__snapshots__|fixtures)/|^changelog\.d/"
     # fixture files that sit next to the code: fixtures.py, fixtures_synthetic.json, SomeFixture.java
     r"|(^|/)fixtures[^/]*\.(py|json)$|(^|/)[A-Za-z]*Fixture\.java$"
 )

@@ -412,7 +412,9 @@ SyncController.initiate() --> SyncService --> BankConnectorPort.initiateConnecti
         v
 User authorizes in browser --> redirect to /sync/callback?code=xxx&state=yyy
         |                      (frontend POSTs code + state to /api/sync/complete;
-        |                       the requisition is resolved by its stored state nonce)
+        |                       the requisition is resolved by its stored state nonce;
+        |                       http::finish_login_completions runs it as its own task,
+        |                       so it ends even when the phone's browser drops it, #920)
         |
         v
 SyncController.complete() --> SyncService.completeConnection()

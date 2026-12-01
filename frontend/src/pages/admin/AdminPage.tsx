@@ -5,6 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { useAdminSettings } from '@/features/admin/hooks'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
 import { SecuritySection } from './sections/SecuritySection'
 import { EnableBankingSection } from './sections/EnableBankingSection'
@@ -41,6 +42,7 @@ export function AdminPage() {
     { id: 'ai', label: t('admin.tabs.ai') },
     { id: 'system', label: t('admin.tabs.system') },
   ]
+  const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: activeTab, onChange: setActiveTab })
 
   return (
     <div className="space-y-6">
@@ -65,15 +67,14 @@ export function AdminPage() {
             aria-label={t('admin.title')}
             className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
           >
-            {tabs.map(({ id, label }) => {
+            {tabs.map(({ id, label }, index) => {
               const active = activeTab === id
               return (
                 <button
                   key={id}
                   role="tab"
                   type="button"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(id)}
+                  {...tablist.getTabProps(id, index)}
                   className={cn(
                     'inline-flex h-8 flex-auto items-center justify-center gap-2 rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
                     active
@@ -88,28 +89,28 @@ export function AdminPage() {
           </div>
 
           {activeTab === 'members' && (
-            <div className="space-y-6">
+            <div {...tablist.getPanelProps('members')} className="space-y-6">
               <MembersSection />
               {!desktopMode && <SecuritySection settings={data.security} />}
             </div>
           )}
 
           {activeTab === 'integrations' && (
-            <div className="space-y-6">
+            <div {...tablist.getPanelProps('integrations')} className="space-y-6">
               <EnableBankingSection settings={data.enableBanking} />
               <SyncScheduleSection settings={data.syncSchedule} />
             </div>
           )}
 
           {activeTab === 'ai' && (
-            <div className="space-y-6">
+            <div {...tablist.getPanelProps('ai')} className="space-y-6">
               <AiCategorizationSection settings={data.ai} />
               {isAdvancedMode && <AiActivitySection />}
             </div>
           )}
 
           {activeTab === 'system' && (
-            <div className="space-y-6">
+            <div {...tablist.getPanelProps('system')} className="space-y-6">
               {isAdvancedMode && <EnableBankingDebugSection />}
               <TelemetrySection settings={data.telemetry} />
             </div>

@@ -22,6 +22,14 @@ the setup wizard's Security step takes effect without a container restart:
 2. If absent/empty, fall back to the `ALLOWED_ORIGINS` env var (`app.cors.allowed-origins`).
 3. If still empty → return `null` ⇒ **fail closed** (no cross-origin allowed).
 
+The Rust backend keeps the stored values of `cors.allowed-origins` and `app.secure-cookies` in
+memory (`setup_auth::settings::SecurityCache` on `AppState`), so the middleware no longer queries
+`app_setting` on every request. The only writers while the app runs (setup wizard Security
+step, admin Security settings, "reload CORS from env") go through `settings::upsert_security`,
+which invalidates the copy, so a change still applies to the next request. A generation counter
+stops a read that started before the write from storing the old values. A backup import runs
+offline, before the app starts. Write these two keys only through `upsert_security`.
+
 Origins are `setAllowedOrigins` (exact match, `allowCredentials: true`). **Wildcards are stripped**
 (`sanitize()`): a `*` entry is incompatible with credentialed CORS, so an operator who sets `*`
 fails closed rather than silently echoing every origin. Methods: `GET/POST/PUT/PATCH/DELETE/OPTIONS`.

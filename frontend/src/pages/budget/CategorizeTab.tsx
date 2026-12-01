@@ -61,12 +61,13 @@ import {
   useStartCategorizeAi,
   useUncategorized,
 } from '@/features/budget/hooks'
-import { useAdminSettings } from '@/features/admin/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { buildBackState } from '@/lib/back-navigation'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, getLocale } from '@/lib/utils'
+import { extractErrorMessage } from '@/lib/errors'
+import { toast } from 'sonner'
 import type { Category, RuleMatchType, UncategorizedTransaction } from '@/types/api'
 
 type RulePayload = {
@@ -341,7 +342,7 @@ function InboxRow({ tx, categories }: {
             <SheetHeader className="mb-4 p-0">
               <SheetTitle>{t('budget.categorize.createRule')}</SheetTitle>
             </SheetHeader>
-            {pickerContent}
+            {rulePickerOpen && pickerContent}
           </SheetContent>
         </Sheet>
       ) : (
@@ -350,7 +351,7 @@ function InboxRow({ tx, categories }: {
             <DialogHeader>
               <DialogTitle>{t('budget.categorize.createRule')}</DialogTitle>
             </DialogHeader>
-            {pickerContent}
+            {rulePickerOpen && pickerContent}
           </DialogContent>
         </Dialog>
       )}
@@ -368,12 +369,10 @@ export function CategorizeTab() {
   const { data: txs, isLoading, isError, refetch } = useUncategorized()
   const { data: categories } = useCategories()
   const { data: settings } = useBudgetSettings()
-  const { data: adminSettings } = useAdminSettings(isAdmin)
   const recategorize = useRecategorize()
-  const aiEnabled = !!settings?.aiCategorizationEnabled
-  const aiProvider = adminSettings?.ai?.provider
-  const aiConfigured = !isAdmin || (aiProvider != null && aiProvider !== 'none')
-  const canRunAi = aiEnabled && aiConfigured
+  // No switch: configuring a provider is what makes the action available, and the job only runs
+  // when the member picks it from this menu.
+  const canRunAi = settings?.aiAvailable === true
   const aiStatus = useCategorizeAiStatus(canRunAi)
   const startAi = useStartCategorizeAi()
   const qc = useQueryClient()
@@ -465,7 +464,17 @@ export function CategorizeTab() {
 
                 <DropdownMenuItem
                   disabled={recategorize.isPending}
-                  onSelect={() => recategorize.mutate()}
+                  onSelect={() =>
+                    recategorize.mutate(undefined, {
+                      // The result is otherwise invisible when no rule matches, and the click
+                      // looked like it did nothing.
+                      onSuccess: ({ categorized }) =>
+                        categorized > 0
+                          ? toast.success(t('budget.categorize.recategorized', { count: categorized }))
+                          : toast(t('budget.categorize.recategorizedNone')),
+                      onError: (err) => toast.error(extractErrorMessage(err, t('common.error'))),
+                    })
+                  }
                 >
                   <ArrowsClockwise className={cn('size-4', recategorize.isPending && 'animate-spin')} aria-hidden="true" />
                   <span>{t('budget.categorize.recategorize')}</span>
@@ -486,7 +495,7 @@ export function CategorizeTab() {
                   </>
                 )}
 
-                {isAdmin && !isAdvancedMode && aiProvider === 'none' && (
+                {isAdmin && !isAdvancedMode && !canRunAi && (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem

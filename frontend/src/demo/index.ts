@@ -30,7 +30,7 @@ import {
 import { mockDashboard } from './data/dashboard'
 import { mockGoalMonths, mockGoals } from './data/goals'
 import { accountBalanceHistory, netWorthHistory } from './data/history'
-import { daysBeforeToday, daysFromToday, hoursAgo, monthStartFromToday } from './data/dates'
+import { daysBeforeToday, daysFromToday, hoursAgo, isoDate, monthStartFromToday } from './data/dates'
 import { holdingsValue, holdingsValueHoursAgo, mockHoldings, quoteDaysAgo, quoteHoursAgo } from './data/holdings'
 import { ageFromBirthDate, mockMemberProfile, netIncome } from './data/profile'
 import { mockTransactions } from './data/transactions'
@@ -420,7 +420,7 @@ handlers.set(key('GET', '/accounts/:id/holdings'), (_config, { id }) => mockHold
 // Per-product breakdown. Only the crypto account (id=6) has one, exactly like a real crypto
 // exchange account; every other account falls back to the flat holdings table.
 const demoExchangePositions = (() => {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = isoDate(new Date())
   return [
     { product: 'SPOT', ticker: 'BTC', quantity: 0.01204, principal: null, interest: null, averageBuyIn: 68000, currentPriceEur: 92100, currentValueEur: 1108.88, costBasisEur: 818.72, pnlEur: 290.16, pnlPercent: 35.4, priceAsOf: today, priceStale: false },
     { product: 'SPOT', ticker: 'ETH', quantity: 0.031906, principal: null, interest: null, averageBuyIn: 3200, currentPriceEur: 4116, currentValueEur: 131.32, costBasisEur: 102.1, pnlEur: 29.22, pnlPercent: 28.6, priceAsOf: today, priceStale: false },
@@ -683,7 +683,7 @@ handlers.set(key('POST', '/accounts/:id/peer-loan/close'), (config, { id }) => {
   const accountId = Number(id)
   const current = demoPeerLoanDetail(accountId)
   const date = (config.params as Record<string, string> | undefined)?.date
-    ?? new Date().toISOString().slice(0, 10)
+    ?? isoDate(new Date())
   const detail: PeerLoanDetail = {
     ...current,
     closedAt: date,
@@ -708,7 +708,7 @@ handlers.set(key('POST', '/peer-loans/from-transaction'), (config) => {
     accountName: name,
     configured: true,
     principal: Math.abs(transaction?.amount ?? 0),
-    lentAt: transaction?.date ?? new Date().toISOString().slice(0, 10),
+    lentAt: transaction?.date ?? isoDate(new Date()),
     annualRate: 0,
     ratePeriod: 'ANNUAL',
     principalRemaining: Math.abs(transaction?.amount ?? 0),
@@ -740,7 +740,7 @@ handlers.set(key('POST', '/accounts/:id/peer-loan/repayments/from-transaction'),
   const amount = Math.abs(transaction?.amount ?? 0)
   const repayment: PeerLoanRepayment = {
     id: Date.now(),
-    paidOn: transaction?.date ?? new Date().toISOString().slice(0, 10),
+    paidOn: transaction?.date ?? isoDate(new Date()),
     amount,
     kind,
     note: transaction?.description ?? null,
@@ -1063,7 +1063,7 @@ function demoInsight(ticker: string) {
         countries: toSlices(comp.countries),
         sectors: toSlices(comp.sectors),
         source: 'Boursorama',
-        asOf: new Date().toISOString().split('T')[0],
+        asOf: isoDate(new Date()),
       },
     }
   }
@@ -2267,7 +2267,6 @@ handlers.set(key('PUT', '/budget/settings'), (config) => {
     ...mockBudgetSettings,
     cycleStartDay: body.cycleStartDay ?? mockBudgetSettings.cycleStartDay,
     logoFetchEnabled: body.logoFetchEnabled ?? mockBudgetSettings.logoFetchEnabled,
-    aiCategorizationEnabled: body.aiCategorizationEnabled ?? mockBudgetSettings.aiCategorizationEnabled,
     aiMode: body.aiMode ?? mockBudgetSettings.aiMode,
     aiConfidenceThreshold: body.aiConfidenceThreshold ?? mockBudgetSettings.aiConfidenceThreshold,
   }

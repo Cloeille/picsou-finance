@@ -35,6 +35,17 @@ describe('EnableBankingDebugSection', () => {
     expect(screen.getByRole('note')).toHaveTextContent(/identifiants de session/)
     expect(screen.getByRole('note')).toHaveTextContent(/avant de partager/)
   })
+
+  it('exposes a keyboard-operable expand button with aria-expanded on each call row', () => {
+    render(<EnableBankingDebugSection />)
+    fireEvent.click(screen.getByRole('button', { name: 'Voir les appels' }))
+
+    const toggle = screen.getAllByRole('row')[1].querySelector('button')!
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText(/FR00SYNTHETIC/)).toBeInTheDocument()
+  })
 })
 
 describe('buildEbCallLogExport', () => {
