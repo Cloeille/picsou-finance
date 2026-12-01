@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { TrendDown, TrendUp } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -8,24 +9,35 @@ import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { useAllocationTargets, useProjection } from '@/features/analysis/hooks'
 import { useGoals } from '@/features/goals/hooks'
 import { cn, formatPercent, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
+import { signedAmountClass } from '@/lib/money'
 import type { WealthPyramid } from '@/types/api'
 import { PRESETS, simulate, type AccountImpact, type Assumptions, type SimulationResult } from './simulation'
 
+/** Cents, so a difference smaller than what the amounts show never colours a figure. */
+function changeEur(before: number, after: number): number {
+  return Math.round((after - before) * 100) / 100
+}
+
 function Row({ label, before, after }: { label: string; before: number; after: number }) {
+  // Only the lines the scenario moves take a colour: the rest stay in ink.
+  const changed = signedAmountClass(changeEur(before, after))
   return (
     <div className="flex items-baseline justify-between gap-3 py-2 text-sm">
       <span className="min-w-0 truncate text-foreground">{label}</span>
       <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
         <CurrencyDisplay value={before} className="text-xs" />
         <span aria-hidden="true">›</span>
-        <CurrencyDisplay value={after} className="font-semibold text-foreground" />
+        <CurrencyDisplay value={after} className={cn('font-semibold', changed || 'text-foreground')} />
       </span>
     </div>
   )
 }
 
-function Result({ result, assumptions }: { result: SimulationResult; assumptions: Assumptions }) {
+function Result({ result }: { result: SimulationResult }) {
   const { t, i18n } = useTranslation()
+  const change = changeEur(result.beforeEur, result.afterEur)
+  const changeColor = signedAmountClass(change)
+  const changePercent = result.beforeEur > 0 ? (change / result.beforeEur) * 100 : null
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
 
   const month = (yearMonth: string | null) =>
@@ -52,8 +64,16 @@ function Result({ result, assumptions }: { result: SimulationResult; assumptions
               <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
                 <CurrencyDisplay value={result.afterEur} />
               </p>
-              <p className="mt-1 text-sm tabular-nums">
-                <CurrencyDisplay value={result.afterEur - result.beforeEur} showSign colorBySign />
+              <p className={cn('mt-1 flex items-center gap-1.5 text-sm font-medium tabular-nums', changeColor)} data-testid="simulation-change">
+                {/* No arrow when the scenario leaves the wealth as it is. */}
+                {change < 0 && <TrendDown className="shrink-0" size={16} aria-hidden="true" />}
+                {change > 0 && <TrendUp className="shrink-0" size={16} aria-hidden="true" />}
+                <span>
+                  <CurrencyDisplay value={change} showSign />
+                  {changePercent != null && (
+                    <span className="ml-1">({formatPercent(changePercent, { signed: true })})</span>
+                  )}
+                </span>
               </p>
             </div>
             <div className="rounded-xl bg-muted/40 px-4 py-3">
@@ -65,18 +85,6 @@ function Result({ result, assumptions }: { result: SimulationResult; assumptions
               </p>
             </div>
           </div>
-
-          <p className="text-sm text-muted-foreground" data-testid="simulation-assumptions">
-            {t('analysis.simulation.assumedReturn', { rate: formatPercent(assumptions.annualReturnPercent) })}
-            {' · '}{t('analysis.simulation.assumedSavings')}{' '}
-            <CurrencyDisplay value={assumptions.monthlySavingsEur} />
-            {result.incomeLossEur > 0 && (
-              <>
-                {' · '}{t('analysis.simulation.assumedExpenses')}{' '}
-                <CurrencyDisplay value={assumptions.monthlyExpensesEur} />
-              </>
-            )}
-          </p>
         </CardContent>
       </Card>
 
@@ -215,7 +223,7 @@ export function SimulationSection({
       ) : failed.length > 0 ? (
         <ErrorState title={t('analysis.error')} onRetry={() => failed.forEach((q) => void q.refetch())} />
       ) : (
-        !expensesMissing && <Result result={result} assumptions={active.assumptions} />
+        !expensesMissing && <Result result={result} />
       )}
     </div>
   )
