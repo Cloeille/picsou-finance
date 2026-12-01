@@ -64,7 +64,9 @@ pub async fn initiate_connection(
         state,
         institution_id,
         &nonce,
-        entry.as_ref().and_then(|e| e.max_consent_seconds),
+        entry
+            .as_ref()
+            .and_then(|e| exact_max_consent(e, institution_id)),
     )
     .await?;
     let logo_url = entry.and_then(|e| e.logo_url);
@@ -315,7 +317,7 @@ pub async fn reconnect(
         req.institution_name.as_deref(),
     )
     .await
-    .and_then(|e| e.max_consent_seconds);
+    .and_then(|e| exact_max_consent(&e, &req.institution_id));
     let result =
         connector::initiate(state, &req.institution_id, &nonce, max_consent_seconds).await?;
     req.requisition_id = result.requisition_id.clone().ok_or_else(|| {
@@ -620,6 +622,15 @@ pub async fn logo_url(
     let matches = connector::search_institutions(state, institution_name, country).await?;
     Ok(find_institution(&matches, institution_id, institution_name)
         .and_then(|i| i.logo_url.clone()))
+}
+
+/// The consent length of the entry only when it is this exact institution (name, country and PSU
+/// type): a looser match (same name, other PSU type) may grant longer than this one, and a bank
+/// that refuses the length refuses the connection. Anything else asks the default length.
+fn exact_max_consent(entry: &InstitutionData, institution_id: &str) -> Option<i64> {
+    (entry.id == institution_id)
+        .then_some(entry.max_consent_seconds)
+        .flatten()
 }
 
 /// The institution's catalog entry, matched as `logo_url` does; a catalog outage or an
