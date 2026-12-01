@@ -286,6 +286,9 @@ async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The `last_error` code of a session whose login worked but whose first import failed.
+const FIRST_IMPORT_FAILED: &str = "FIRST_IMPORT_FAILED";
+
 pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
     Ok(match find_session(&state.db, member_id).await? {
         None => SessionStatusResponse {
@@ -342,11 +345,13 @@ async fn store_session_and_sync(
                         tracing::warn!(
                             "DEGIRO initial sync after auth failed for member {member_id}: {detail}"
                         );
+                        // last_error holds a code (VARCHAR(40)), not the message: the answer
+                        // carries the detail.
                         set_status(
                             &state.db,
                             member_id,
                             "ACTIVE",
-                            Some(detail.as_str()),
+                            Some(FIRST_IMPORT_FAILED),
                             None,
                             state.clock.now(),
                         )

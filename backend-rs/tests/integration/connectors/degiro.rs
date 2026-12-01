@@ -327,7 +327,7 @@ async fn a_first_import_without_an_fx_rate_answers_the_error_and_keeps_the_sessi
             .await
             .unwrap();
     assert_eq!(status, "ACTIVE", "the login worked, so the session is kept");
-    assert!(last_error.unwrap_or_default().contains("USD"));
+    assert_eq!(last_error.as_deref(), Some("FIRST_IMPORT_FAILED"));
     let accounts: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account")
         .fetch_one(&app.state.db)
         .await
