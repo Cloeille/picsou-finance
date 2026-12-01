@@ -593,11 +593,46 @@ pub async fn change_username(
     }
     let verified_series = verified_series_for(&state, &headers, &user).await?;
     let persistent_device = verified_series.is_some();
+    let mut tx = state.db.begin().await?;
+    let old_username: String =
+        crate::db::query_scalar("SELECT username FROM app_user WHERE id = $1 FOR UPDATE")
+            .bind(user.id)
+            .fetch_optional(&mut tx)
+            .await?
+            .ok_or(AppError::BadCredentials)?;
+    if new_username == old_username {
+        return Ok(axum::Json(UsernameResponse {
+            username: old_username,
+        })
+        .into_response());
+    }
+    if users::exists_by_username(&mut tx, &new_username).await? {
+        return Ok(
+            Problem::with_detail(StatusCode::CONFLICT, "Username already taken").into_response(),
+        );
+    }
     crate::db::query("UPDATE app_user SET username = $1, updated_at = now() WHERE id = $2")
         .bind(&new_username)
         .bind(user.id)
-        .execute(&state.db)
+        .execute(&mut tx)
         .await?;
+    // Clear any stale rows orphaned under the freed username before reassigning this user's rows.
+    crate::identity::oauth::apps::forget_principal(&mut tx.as_handle(), &new_username).await?;
+    crate::db::query(
+        "UPDATE oauth2_authorization SET principal_name = $1 WHERE principal_name = $2",
+    )
+    .bind(&new_username)
+    .bind(&old_username)
+    .execute(&mut tx)
+    .await?;
+    crate::db::query(
+        "UPDATE oauth2_authorization_consent SET principal_name = $1 WHERE principal_name = $2",
+    )
+    .bind(&new_username)
+    .bind(&old_username)
+    .execute(&mut tx)
+    .await?;
+    tx.commit().await?;
     user.username = new_username.clone();
     if state.config.sso.enabled()
         && request_access_claims(&state, &headers)

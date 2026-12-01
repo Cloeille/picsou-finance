@@ -273,14 +273,16 @@ async fn insert_account(
     .bind(display_name)
     .fetch_one(&mut *tx)
     .await?;
-    crate::db::query_scalar(
+    let user_id: i64 = crate::db::query_scalar(
         "INSERT INTO app_user (username, password_hash, member_id, role, is_activated, acknowledged_warning) \
          VALUES ($1, '', $2, 'ADMIN', true, true) RETURNING id",
     )
     .bind(username)
     .bind(member_id)
     .fetch_one(&mut *tx)
-    .await
+    .await?;
+    crate::identity::oauth::apps::forget_principal(tx, username).await?;
+    Ok(user_id)
 }
 
 async fn insert_identity(
