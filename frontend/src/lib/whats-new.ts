@@ -23,6 +23,46 @@ export const PICSOU_UPDATE_COMMAND = 'docker compose pull && docker compose up -
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
   {
+    version: '1.3.6',
+    date: '2026-12-01',
+    summary: {
+      fr: 'Un onglet Simulations pour tester un krach ou une perte de revenus sur votre patrimoine, des cartes d’objectifs plus claires, des connexions Fortuneo et Enable Banking plus fiables, et Picsou de nouveau utilisable depuis claude.ai.',
+      en: 'A Simulations tab to test a crash or a loss of income on your wealth, clearer goal cards, more reliable Fortuneo and Enable Banking connections, and Picsou usable from claude.ai again.',
+      de: 'Ein Reiter Simulationen, um einen Crash oder einen Einkommensausfall an Ihrem Vermögen durchzuspielen, übersichtlichere Zielkarten, zuverlässigere Verbindungen zu Fortuneo und Enable Banking, und Picsou lässt sich wieder aus claude.ai nutzen.',
+      es: 'Una pestaña Simulaciones para probar un desplome o una pérdida de ingresos sobre su patrimonio, tarjetas de objetivos más claras, conexiones con Fortuneo y Enable Banking más fiables, y Picsou de nuevo utilizable desde claude.ai.',
+    },
+    highlights: {
+      fr: [
+        'Simulations : Analyse, Simulations applique un scénario à votre patrimoine actuel (krach boursier, crise type 2008 ou 2020, hausse des taux, inflation forte, krach crypto, six mois sans revenus) et montre le patrimoine avant et après, le temps de récupération et la nouvelle date de chaque objectif.',
+        'Objectifs : une carte de versement mensuel affiche son montant en grand et sa progression, un plan terminé est marqué comme tel, et la projection propose de le modifier au lieu d’en créer un doublon.',
+        'Banques : la session Fortuneo enregistrée à la connexion est complète, et l’ajout d’une banque Enable Banking avec beaucoup de comptes, comme N26 et ses Espaces, va jusqu’au bout.',
+        'IA : la catégorisation automatique est disponible dès qu’une IA est configurée, sans interrupteur à activer, et indique combien de transactions elle a classées.',
+        'Assistants IA : la connexion depuis claude.ai fonctionne de nouveau, les clients MCP qui utilisent localhost peuvent se connecter, et upsert_holding enregistre le prix de revient moyen.',
+      ],
+      en: [
+        'Simulations: Analysis, Simulations applies a scenario to your current wealth (a stock market crash, a 2008-like or 2020-like crisis, rising rates, high inflation, a crypto crash, six months without income) and shows your net worth before and after, the recovery time and each goal’s new date.',
+        'Goals: a monthly plan card shows its amount in large type and its progress, an ended plan is marked as ended, and the projection offers to edit it instead of creating a duplicate.',
+        'Banks: the Fortuneo session saved at login is complete, and adding an Enable Banking bank with many accounts, such as N26 with its Spaces, runs to its end.',
+        'AI: automatic categorization is available as soon as an AI is configured, with no switch to turn on, and says how many transactions it categorized.',
+        'AI assistants: connecting from claude.ai works again, MCP clients that use localhost can connect, and upsert_holding records the average buy price.',
+      ],
+      de: [
+        'Simulationen: Analyse, Simulationen wendet ein Szenario auf Ihr aktuelles Vermögen an (Börsencrash, eine Krise wie 2008 oder 2020, steigende Zinsen, hohe Inflation, Krypto-Crash, sechs Monate ohne Einkommen) und zeigt das Vermögen davor und danach, die Erholungsdauer und das neue Datum jedes Ziels.',
+        'Ziele: Eine Karte für einen monatlichen Sparplan zeigt ihren Betrag groß und ihren Fortschritt, ein beendeter Plan ist als beendet markiert, und die Projektion schlägt vor, ihn zu bearbeiten, statt ein Duplikat anzulegen.',
+        'Banken: Die bei der Anmeldung gespeicherte Fortuneo-Sitzung ist vollständig, und das Hinzufügen einer Enable-Banking-Bank mit vielen Konten, etwa N26 mit seinen Spaces, läuft bis zum Ende.',
+        'KI: Die automatische Kategorisierung steht bereit, sobald eine KI konfiguriert ist, ohne Schalter, und meldet, wie viele Buchungen sie kategorisiert hat.',
+        'KI-Assistenten: Die Verbindung aus claude.ai funktioniert wieder, MCP-Clients mit localhost können sich verbinden, und upsert_holding speichert den durchschnittlichen Kaufpreis.',
+      ],
+      es: [
+        'Simulaciones: Análisis, Simulaciones aplica un escenario a su patrimonio actual (desplome bursátil, una crisis como la de 2008 o 2020, subida de tipos, inflación alta, desplome cripto, seis meses sin ingresos) y muestra el patrimonio antes y después, el tiempo de recuperación y la nueva fecha de cada objetivo.',
+        'Objetivos: la tarjeta de un plan mensual muestra su importe en grande y su avance, un plan terminado aparece como terminado, y la proyección propone editarlo en lugar de crear un duplicado.',
+        'Bancos: la sesión de Fortuneo guardada al iniciar sesión está completa, y añadir un banco de Enable Banking con muchas cuentas, como N26 con sus Espacios, llega hasta el final.',
+        'IA: la categorización automática está disponible en cuanto se configura una IA, sin interruptor que activar, e indica cuántas transacciones ha categorizado.',
+        'Asistentes de IA: la conexión desde claude.ai vuelve a funcionar, los clientes MCP que usan localhost pueden conectarse y upsert_holding guarda el precio medio de compra.',
+      ],
+    },
+  },
+  {
     version: '1.3.5',
     date: '2026-12-01',
     summary: {

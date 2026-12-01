@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.6] — 2026-12-01
+
+### Added
+
+- **Simulations tab (#875).** Analysis → Simulations runs a what-if scenario on your current
+  wealth: an equity crash, a 2008-like or 2020-like drawdown, rising rates, high inflation, a
+  crypto crash or six months without income. It shows the net worth before and after the shock by
+  asset class and by account, how long the recovery takes at your saving rate, and the new
+  expected date of each savings goal. The assumptions sit next to the result, and nothing is saved.
+- **MCP `upsert_holding` sets the average buy price.** The tool takes an optional
+  `averageBuyIn` (per-unit cost basis in EUR, zero or more), so an agent can record the cost basis
+  the P&L is computed from, as the holdings form does. Omitted, an existing holding keeps its cost
+  basis.
+
+### Changed
+
+- **AI categorization works as soon as an AI is configured.** The separate switch in Budget →
+  Manage is gone: once an administrator configures a provider, "Categorize with AI" appears in the
+  Automate menu, and the AI settings row links to the configuration. Recategorize now says how
+  many transactions it categorized, or that none could be, instead of showing nothing.
+- **Contributors podium in three steps.** Each place on the podium is a little smaller and lower
+  than the one before it, so second and third no longer look the same.
+- **Goals: recurring plan cards match savings goal cards.** A monthly plan leads with its amount
+  in large type and, when it has both dates, a gauge of how far through its schedule it is. The
+  savings rate moved from a card that looked like one more plan to a line beside the section
+  heading.
+
+### Fixed
+
+- **Enable Banking: adding a bank with many accounts no longer stops halfway (#920).** When you
+  approved the connection in the bank's app, the phone's browser went to the background and the
+  import stopped with nothing saved, for example N26 with its Spaces. It now runs to its end, as the
+  other banks' logins already did.
+- **MCP OAuth: `localhost` redirect URIs now work at `/oauth2/authorize`.** Dynamic client
+  registration accepted `http://localhost:<port>/callback`, but authorization then answered
+  `400 Bad Request`, so MCP clients that use `localhost` (such as Claude Code) could not connect.
+  A `localhost` redirect is now matched like a loopback IP one: any port, same scheme, host, path
+  and query.
+- **Connecting Picsou to claude.ai works again (#980).** claude.ai asks for no scope when it
+  connects, so the consent page had nothing to approve and the connection was refused. The consent
+  page now offers the scopes the connector registered, and you choose which ones to grant.
+- **Fortuneo: the session saved at login is complete.** The connector saved the browser session
+  as soon as the login request fired, before Fortuneo's answer had been stored, so the first
+  account sync was rejected as an expired session right after a successful login. It now waits
+  for that answer and for the session to settle, and restores it before the bank's page starts.
+- **Goals: an ended monthly plan says so, and the projection points at it.** A recurring
+  investment whose end date has passed stopped counting without any sign on its card, so the
+  projection showed 0 € a month and offered to create a new plan, which duplicated the old one.
+  The card is now marked Ended, and when no plan is running the projection names the ended plan
+  and opens it for editing. The form warns when an end date has already passed, and the goals
+  page and the projection now agree on a plan's last month.
+
 ## [1.3.5] — 2026-12-01
 
 ### Added
