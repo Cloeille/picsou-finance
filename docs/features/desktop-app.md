@@ -109,9 +109,11 @@ no external database process, and no bundled PostgreSQL server.
   `unknown`. The user then reinstalls the previous version.
 - The button calls the `restore_backup` command. App-level permissions live in
   `permissions/desktop-app.toml`: `capabilities/error-page.json` (bundled `ui/` origin only, no
-  remote URL) grants `allow-restore-backup`, while `capabilities/desktop-updater.json` (`local:
-  false`, remote `http://127.0.0.1:*` on the `main` window) grants only the updater commands and
-  event listen/unlisten, so backend pages can never call `restore_backup`.
+  remote URL) grants `allow-restore-backup`, while `update::capability(port)` (`local: false`,
+  registered at runtime via `add_capability` for the exact `http://127.0.0.1:<port>` bound by
+  `supervisor::start` on the `main` window) grants only the updater commands and event
+  listen/unlisten, so backend pages can never call `restore_backup` and unrelated loopback ports
+  have no Tauri IPC access.
 
 ### Windows (#591, unsigned)
 
@@ -222,8 +224,9 @@ and session cookies.
 What is implemented on desktop:
 - Launching an Enable Banking flow (`BankSyncTab`, `AddAccountWizards`, `SyncAllModal`) no longer
   leaves the main window. Instead, the SPA invokes the `open_enable_banking_auth` Tauri command
-  (`desktop/src-tauri/src/enable_banking.rs`, gated by `allow-open-enable-banking-auth` in
-  `capabilities/enable-banking-auth.json` for `main` on `http://127.0.0.1:*` only).
+  (`desktop/src-tauri/src/enable_banking.rs`, gated by `allow-open-enable-banking-auth` via
+  `enable_banking::capability(port)`, registered at runtime for `main` on the exact bound
+  `http://127.0.0.1:<port>` origin).
 - The command opens `authLink` (validated as plain `https://` with no embedded credentials) in an
   incognito `WebviewWindow` titled **Enable Banking**.
 - Its `on_navigation` hook inspects every navigation for a path ending with `/sync/callback`
@@ -331,7 +334,8 @@ SmartScreen still warns on the first install (see Windows above).
 - `desktop/src-tauri/src/i18n.rs` — tray, restore and startup failure texts in the four languages
 - `desktop/src-tauri/src/sidecars.rs` — on-demand Chromium sidecars behind loopback ports
 - `desktop/scripts/fetch_runtime.py` — builds `desktop/runtime` from the Docker release pins (`--target linux|windows|macos`)
-- `desktop/ui/index.html` — the waiting and error page
+- `desktop/ui/index.html` and `desktop/ui/style.css` — the waiting and error page (served under
+  a `default-src 'self'` CSP without `'unsafe-inline'`)
 
 ## Technical choices
 
@@ -353,9 +357,14 @@ SmartScreen still warns on the first install (see Windows above).
 - A startup error can come before `ui/index.html` finished loading: it is kept and shown again
   from `on_page_load`.
 - **The main window is built in code** (`"create": false` in `tauri.conf.json`, `main_window`
-  in `main.rs`). A window Tauri creates from the config has no new-window handler, and
-  `target="_blank"` links and `window.open` then do nothing on any system. The handler hands
-  https links to the system browser (`external.rs`) and never opens a second window.
+  in `main.rs`). A window Tauri creates from the config has neither a new-window handler nor a
+  navigation guard. `on_new_window` hands `https://` links to the system browser (`external.rs`)
+  and never opens a second window; `on_navigation` restricts in-frame navigations to the bundled
+  loading/error origin (`tauri://localhost` / `http://tauri.localhost`) and the exact
+  `http://127.0.0.1:<port>` bound by `supervisor::start`, plus `https://` pages (OAuth, SSO and
+  bank consent flows that redirect back to the app; remote IPC is scoped to the bound port, so they
+  get no Tauri access, whatever their host or port), and denies every other scheme and every
+  plain-`http` loopback port other than the bound one.
 - `backend.log` rotates; sidecar logs grow without rotation.
 - Logout and shutdown send SIGTERM to the app, which skips `RunEvent::Exit`: the backend ends
   with the process, and any spawned sidecars stop through `PR_SET_PDEATHSIG` (Linux), the job
@@ -384,7 +393,8 @@ SmartScreen still warns on the first install (see Windows above).
   backend environment (loopback, `DATABASE_URL=sqlite://...`,
   data paths, legacy `postgres/` detection), secret generated once and `0600`, port reuse,
   quitting during startup, pre-upgrade SQLite + `secrets/` backups (`0600`/`0700`, two kept),
-  downgrade guard, migration failure classification, the WebView navigation scheme filter and
+  downgrade guard, migration failure classification, the main-window navigation guard, runtime
+  port-scoped IPC capabilities, splash CSP, the WebView navigation scheme filter and
   main-frame host allowlists, the external link filter, and the shell texts in four languages.
 - `backend-rs`: `sqlite_foundation` and `desktop_mode` integration tests cover SQLite schema
   parity, exact `Decimal` precision, V1->V2 migrations, and Desktop auth/setup flows.

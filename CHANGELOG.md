@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Desktop webview navigation guard, port-scoped IPC capabilities, and splash CSP.** The Tauri
+  main window now enforces an `on_navigation` guard that keeps in-frame navigations on the bundled
+  loading/error origin, the exact loopback port bound by the embedded backend, and `https://` pages
+  (sign-in and consent flows that return to the app), and denies other loopback ports and schemes. Remote IPC capabilities for
+  the updater and Enable Banking are now registered at runtime for that bound loopback port instead
+  of wildcard `http://127.0.0.1:*`, and the splash stylesheet moved out of `desktop/ui/index.html`
+  into `desktop/ui/style.css` so `tauri.conf.json` drops `'unsafe-inline'` from its CSP.
 - **DEGIRO: FX conversion for non-EUR holdings and foreign cash pockets.** DEGIRO sync now
   captures each security's trading currency (handling `GBp` / `GBX` London pence as `GBP / 100`)
   and every non-zero cash pocket, prefetches FX rates before opening the database transaction,

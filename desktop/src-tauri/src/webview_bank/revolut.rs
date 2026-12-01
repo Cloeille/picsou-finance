@@ -16,20 +16,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::http::StatusCode;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use uuid::Uuid;
 
 use super::bnp::{
-    build_cookie_header, merge_set_cookies, random_hex, unwrap_eval_string, ApiError, StoredCookie,
-    WebviewStartResponse, WebviewStatusResponse,
+    ApiError, StoredCookie, WebviewStartResponse, WebviewStatusResponse, build_cookie_header,
+    merge_set_cookies, random_hex, unwrap_eval_string,
 };
 use super::revolut_parsers::{self, RevolutHarvestPayload};
 use super::{
-    check_navigation_scheme, document_ready_complete, enforce_main_frame_url,
-    is_domain_or_subdomain, poll_webview_slot, read_capped_text, EvalPollError, PENDING_SENTINEL,
+    EvalPollError, PENDING_SENTINEL, check_navigation_scheme, document_ready_complete,
+    enforce_main_frame_url, is_domain_or_subdomain, poll_webview_slot, read_capped_text,
 };
 
 const APP_URL: &str = "https://app.revolut.com/";
@@ -56,8 +56,7 @@ const MAX_CACHE_ENTRIES: usize = 16;
 const MAX_SESSIONS: usize = 64;
 const MAX_PROGRESS: usize = 64;
 const MAX_RESPONSE_BYTES: usize = 8_000_000;
-const REFRESH_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const REFRESH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Debug, Clone)]
 enum ProcessStatus {
@@ -831,7 +830,7 @@ impl RevolutWebviewManager {
                 return FetchResponse {
                     status: 0,
                     data: None,
-                }
+                };
             }
         };
         if !params.is_empty() {

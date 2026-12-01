@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import indexCss from './index.css?raw'
 import viteConfig from '../vite.config.ts?raw'
@@ -5,6 +7,10 @@ import frontendIndexHtml from '../index.html?raw'
 import frontendPackageJson from '../package.json?raw'
 import desktopSplashHtml from '../../desktop/ui/index.html?raw'
 import fr from './i18n/locales/fr.json'
+
+// Read from disk: Vitest does not process CSS, so a `?raw` CSS import outside the app resolves empty.
+// Vitest runs from frontend/.
+const desktopSplashCss = readFileSync(`${process.cwd()}/../desktop/ui/style.css`, 'utf8')
 import { WHATS_NEW_RELEASES } from './lib/whats-new'
 
 const allTsxRaw = import.meta.glob<string>('./**/*.tsx', {
@@ -102,6 +108,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(indexCss, 'Never load remote fonts in index.css').not.toMatch(remoteFontRx)
     expect(frontendIndexHtml, 'Never load remote fonts in frontend/index.html').not.toMatch(remoteFontRx)
     expect(desktopSplashHtml, 'Never load remote fonts in desktop/ui/index.html').not.toMatch(remoteFontRx)
+    expect(desktopSplashCss, 'Never load remote fonts in desktop/ui/style.css').not.toMatch(remoteFontRx)
     const forbiddenFontClassRx = /\bfont-(?:\[|serif\b)/
     expect(forbiddenFontClassRx.test("font-['Inter']")).toBe(true)
     expect(forbiddenFontClassRx.test('font-serif')).toBe(true)
@@ -119,8 +126,8 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       ).not.toMatch(forbiddenFontClassRx)
     }
 
-    expect(desktopSplashHtml, 'desktop/ui/index.html body must use DM Sans Variable').toContain('"DM Sans Variable"')
-    expect(desktopSplashHtml, 'desktop/ui/index.html h1 must use Libre Franklin Variable').toContain(
+    expect(desktopSplashCss, 'desktop/ui/style.css body must use DM Sans Variable').toContain('"DM Sans Variable"')
+    expect(desktopSplashCss, 'desktop/ui/style.css h1 must use Libre Franklin Variable').toContain(
       '"Libre Franklin Variable"',
     )
   })
@@ -326,14 +333,20 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(desktopSplashHtml, 'Do not refer to Coffre Blue in desktop/ui/index.html').not.toMatch(
       /Coffre Blue/i,
     )
+    expect(desktopSplashCss, 'Do not keep legacy Coffre Blue hues in desktop/ui/style.css').not.toMatch(
+      legacyBlueHueRx,
+    )
+    expect(desktopSplashCss, 'Do not refer to Coffre Blue in desktop/ui/style.css').not.toMatch(
+      /Coffre Blue/i,
+    )
     const desktopPrimaryMatches = [
-      ...desktopSplashHtml.matchAll(/--primary:\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g),
+      ...desktopSplashCss.matchAll(/--primary:\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g),
     ]
-    expect(desktopPrimaryMatches.length, 'Expected light and dark --primary definitions in desktop/ui/index.html').toBe(2)
+    expect(desktopPrimaryMatches.length, 'Expected light and dark --primary definitions in desktop/ui/style.css').toBe(2)
     for (const match of desktopPrimaryMatches) {
       const hue = Number(match[3])
-      expect(hue, 'desktop/ui/index.html --primary hue must stay in the emerald range (155..175)').toBeGreaterThanOrEqual(155)
-      expect(hue, 'desktop/ui/index.html --primary hue must stay in the emerald range (155..175)').toBeLessThanOrEqual(175)
+      expect(hue, 'desktop/ui/style.css --primary hue must stay in the emerald range (155..175)').toBeGreaterThanOrEqual(155)
+      expect(hue, 'desktop/ui/style.css --primary hue must stay in the emerald range (155..175)').toBeLessThanOrEqual(175)
     }
   })
 
