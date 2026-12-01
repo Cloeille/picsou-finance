@@ -1084,6 +1084,9 @@ class CiJobSelectionTest(unittest.TestCase):
             " VITEST_JSON=${{ runner.temp }}/vitest-${{ matrix.task }}.json",
             lines,
         )
+        upload_step = next(step for step in job["steps"] if "upload-artifact" in step.get("uses", ""))
+        self.assertEqual(upload_step["if"], "matrix.task != 'lint' && !cancelled()")
+        self.assertIs(upload_step["with"]["overwrite"], True)
 
     def test_backend_ci_splits_lint_and_sharded_integration_tests_on_both_engines(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
@@ -1110,7 +1113,9 @@ class CiJobSelectionTest(unittest.TestCase):
         shard_step = next(step for step in job["steps"] if "make integration-backend" in step.get("run", ""))
         upload_step = next(step for step in job["steps"] if "upload-artifact" in step.get("uses", ""))
         self.assertEqual(shard_step["if"], "matrix.shard != ''")
-        self.assertEqual(upload_step["if"], "matrix.shard != ''")
+        # A failed shard keeps its output too, and a re-run of that job may upload the name again.
+        self.assertEqual(upload_step["if"], "matrix.shard != '' && !cancelled()")
+        self.assertIs(upload_step["with"]["overwrite"], True)
         self.assertEqual(shard_step["run"].splitlines(), [
             "set -o pipefail",
             'make integration-backend DB=${{ matrix.db }} SHARD=${{ matrix.shard }} 2>&1 | tee "$RUNNER_TEMP/tests.txt"',
