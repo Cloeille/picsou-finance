@@ -1,11 +1,15 @@
 import '@testing-library/jest-dom/vitest'
-import type { ReactNode } from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import type { HTMLAttributes, ReactNode } from 'react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TimeRange } from '@/components/shared/TimeRangeSelector'
 import type { DashboardData } from '@/types/api'
 
 const distributionPieSpy = vi.hoisted(() => vi.fn())
+const netWorthChartSpy = vi.hoisted(() => vi.fn())
+const syncModalSpy = vi.hoisted(() => vi.fn())
+const addAccountModalSpy = vi.hoisted(() => vi.fn())
 
 const hooks = vi.hoisted(() => ({
   useDashboard: vi.fn(),
@@ -35,14 +39,34 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
 vi.mock('@/components/shared/PageHeader', () => ({
   PageHeader: ({ title, actions }: { title: string; actions?: ReactNode }) => <header><h1>{title}</h1>{actions}</header>,
 }))
-vi.mock('@/components/shared/NetWorthChart', () => ({ NetWorthChart: () => null }))
+vi.mock('@/components/shared/NetWorthChart', () => ({ NetWorthChart: netWorthChartSpy }))
 vi.mock('@/components/shared/DistributionPie', () => ({ DistributionPie: distributionPieSpy }))
 vi.mock('@/components/shared/LoadingSkeleton', () => ({ LoadingSkeleton: () => null }))
 vi.mock('@/components/shared/HoldingsCard', () => ({ HoldingsCard: () => null }))
 vi.mock('@/components/shared/LiabilitiesCard', () => ({ LiabilitiesCard: () => null }))
 vi.mock('@/components/property/RealEstateSummaryCard', () => ({ RealEstateSummaryCard: () => null }))
-vi.mock('@/components/sync/SyncAllModal', () => ({ SyncAllModal: () => null }))
-vi.mock('@/pages/goals/GoalDetailModal', () => ({ GoalDetailModal: () => null }))
+vi.mock('@/components/shared/AddAccountModal', () => ({
+  AddAccountModal: (props: { open: boolean }) => {
+    addAccountModalSpy(props)
+    return <div data-testid="add-account-modal" data-open={String(props.open)} />
+  },
+}))
+vi.mock('@/components/sync/SyncAllModal', () => ({
+  SyncAllModal: (props: { open: boolean; onOpenChange: (o: boolean) => void; onActiveSyncChange?: (a: boolean) => void }) => {
+    syncModalSpy(props)
+    return (
+      <div data-testid="sync-all-modal" data-open={String(props.open)}>
+        <button type="button" onClick={() => props.onOpenChange(false)}>close-sync</button>
+        <button type="button" onClick={() => props.onActiveSyncChange?.(true)}>start-sync</button>
+        <button type="button" onClick={() => props.onActiveSyncChange?.(false)}>finish-sync</button>
+      </div>
+    )
+  },
+}))
+vi.mock('@/pages/goals/GoalDetailModal', () => ({
+  GoalDetailModal: ({ goalId }: { goalId: number | null }) =>
+    goalId != null ? <div data-testid="goal-detail-modal">{goalId}</div> : null,
+}))
 vi.mock('@/components/ui/card', () => {
   const Part = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   return {
@@ -67,7 +91,7 @@ vi.mock('@/components/ui/dropdown-menu', () => {
   }
 })
 vi.mock('@/components/ui/item', () => {
-  const Part = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const Part = ({ children, ...props }: HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>
   return { Item: Part, ItemContent: Part, ItemDescription: Part, ItemFooter: Part, ItemGroup: Part }
 })
 vi.mock('@/components/ui/button', () => ({
@@ -321,5 +345,117 @@ describe('DashboardPage goals card', () => {
     expect(screen.getByText('Emergency fund')).toBeInTheDocument()
     expect(screen.queryByText('dashboard.goalsSummary')).not.toBeInTheDocument()
     expect(screen.queryByTestId('card-footer')).not.toBeInTheDocument()
+  })
+
+  it('opens a goal detail modal via keyboard Enter or Space', () => {
+    renderDashboard()
+
+    const goalItem = screen.getByRole('button', { name: /Emergency fund/ })
+    expect(goalItem).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(goalItem, { key: 'Enter' })
+    expect(screen.getByTestId('goal-detail-modal')).toHaveTextContent('1')
+  })
+})
+
+describe('DashboardPage lazy modals', () => {
+  beforeEach(() => {
+    syncModalSpy.mockClear()
+    addAccountModalSpy.mockClear()
+    hooks.useDashboard.mockReturnValue({ data: DASHBOARD_DATA, isLoading: false })
+    hooks.useNetWorthIntraday.mockReturnValue({ data: [] })
+    hooks.usePnl.mockReturnValue({ data: undefined })
+    hooks.useHistory.mockReturnValue({ data: [] })
+    hooks.useBankSyncStatus.mockReturnValue({ data: [] })
+    hooks.useAccounts.mockReturnValue({ data: [] })
+  })
+
+  it('mounts SyncAllModal on open, unmounts on idle close, and keeps it mounted while a sync runs', async () => {
+    renderDashboard()
+    expect(syncModalSpy).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByText('dashboard.syncAccounts'))
+    expect(await screen.findByTestId('sync-all-modal')).toHaveAttribute('data-open', 'true')
+    fireEvent.click(screen.getByText('close-sync'))
+    expect(screen.queryByTestId('sync-all-modal')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('dashboard.syncAccounts'))
+    await screen.findByTestId('sync-all-modal')
+    fireEvent.click(screen.getByText('start-sync'))
+    fireEvent.click(screen.getByText('close-sync'))
+    expect(screen.getByTestId('sync-all-modal')).toHaveAttribute('data-open', 'false')
+
+    fireEvent.click(screen.getByText('finish-sync'))
+    expect(screen.queryByTestId('sync-all-modal')).not.toBeInTheDocument()
+  })
+
+  it('does not mount AddAccountModal until the empty-state CTA is clicked', async () => {
+    hooks.useDashboard.mockReturnValue({ data: { ...DASHBOARD_DATA, totalNetWorth: 0 }, isLoading: false })
+    renderDashboard()
+    expect(addAccountModalSpy).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByText('desktop.emptyDashboard.cta'))
+    expect(await screen.findByTestId('add-account-modal')).toHaveAttribute('data-open', 'true')
+  })
+})
+
+describe('DashboardPage PnL range dates across time zones', () => {
+  beforeEach(() => {
+    hooks.useDashboard.mockReturnValue({ data: DASHBOARD_DATA, isLoading: false })
+    hooks.useNetWorthIntraday.mockReturnValue({ data: [] })
+    hooks.usePnl.mockClear()
+    hooks.usePnl.mockReturnValue({ data: undefined })
+    hooks.useHistory.mockReturnValue({ data: [] })
+    hooks.useBankSyncStatus.mockReturnValue({ data: [] })
+    hooks.useAccounts.mockReturnValue({ data: [] })
+    netWorthChartSpy.mockClear()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    [
+      'Europe/Paris',
+      '2026-06-14T22:30:00Z',
+      {
+        '1Y': '2025-06-15',
+        '24H': '2026-06-14',
+        '7D': '2026-06-08',
+        '1M': '2026-05-15',
+        '3M': '2026-03-15',
+        YTD: '2026-01-01',
+        ALL: undefined,
+      },
+    ],
+    [
+      'America/New_York',
+      '2026-06-15T02:30:00Z',
+      {
+        '1Y': '2025-06-14',
+        '24H': '2026-06-13',
+        '7D': '2026-06-07',
+        '1M': '2026-05-14',
+        '3M': '2026-03-14',
+        YTD: '2026-01-01',
+        ALL: undefined,
+      },
+    ],
+  ] as const)('passes local calendar fromDate for every range in %s', (tz, instant, expected) => {
+    vi.stubEnv('TZ', tz)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(instant))
+
+    renderDashboard()
+    expect(hooks.usePnl.mock.calls.at(-1)?.[1]).toBe(expected['1Y'])
+
+    for (const range of ['24H', '7D', '1M', '3M', 'YTD', 'ALL'] as const) {
+      const { onRangeChange } = netWorthChartSpy.mock.calls.at(-1)?.[0] as {
+        onRangeChange: (r: TimeRange) => void
+      }
+      act(() => onRangeChange(range))
+      expect(hooks.usePnl.mock.calls.at(-1)?.[1], `${tz} ${range}`).toBe(expected[range])
+    }
   })
 })

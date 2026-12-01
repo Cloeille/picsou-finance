@@ -23,6 +23,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -78,17 +80,37 @@ def _open(url, timeout):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "picsou-desktop-build"}), timeout=timeout)
 
 
+# A GitHub release asset redirects to a short-lived signed URL. On a busy runner it can
+# expire before the request (HTTP 618 "jwt:expired"), and mirrors fail now and then: ask the
+# original URL again, which signs a fresh one. A missing file (404, 410) is not retried.
+RETRY_DELAYS = (5, 15)
+
+
+def _read(url, timeout, sleep=time.sleep):
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            with _open(url, timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if delay is None or error.code in (404, 410):
+                raise
+            print(f"{url}: HTTP {error.code}, retrying in {delay}s", file=sys.stderr)
+        except (urllib.error.URLError, OSError) as error:
+            if delay is None:
+                raise
+            print(f"{url}: {error}, retrying in {delay}s", file=sys.stderr)
+        sleep(delay)
+
+
 def download(url, sha256):
-    with _open(url, 120) as response:
-        body = response.read()
+    body = _read(url, 120)
     if hashlib.sha256(body).hexdigest() != sha256.strip().split()[0]:
         sys.exit(f"checksum mismatch for {url}")
     return body
 
 
 def text(url):
-    with _open(url, 60) as response:
-        return response.read().decode()
+    return _read(url, 60).decode()
 
 
 def extract(archive, target, strip_top=False):

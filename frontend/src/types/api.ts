@@ -2042,8 +2042,11 @@ export type AiCategorizationMode = 'SUGGEST' | 'AUTO_HIGH_CONFIDENCE' | 'AUTO_AL
 export interface BudgetSettings {
   cycleStartDay: number
   logoFetchEnabled: boolean
-  /** Master opt-in for the optional AI categorizer (OFF by default). */
-  aiCategorizationEnabled: boolean
+  /**
+   * An AI provider is configured, so "categorize with AI" is offered. There is no switch: the job
+   * runs only when the member asks for it.
+   */
+  aiAvailable: boolean
   /** How an AI suggestion is applied: suggest-only / auto on high confidence / auto-all. */
   aiMode: AiCategorizationMode
   /** Sensitivity gate (0–100) for AUTO_HIGH_CONFIDENCE. */
@@ -2055,7 +2058,6 @@ export interface BudgetSettings {
 export interface BudgetSettingsRequest {
   cycleStartDay: number
   logoFetchEnabled: boolean
-  aiCategorizationEnabled: boolean
   aiMode: AiCategorizationMode
   aiConfidenceThreshold: number
 }

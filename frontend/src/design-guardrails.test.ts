@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import indexCss from './index.css?raw'
 import viteConfig from '../vite.config.ts?raw'
@@ -5,6 +7,10 @@ import frontendIndexHtml from '../index.html?raw'
 import frontendPackageJson from '../package.json?raw'
 import desktopSplashHtml from '../../desktop/ui/index.html?raw'
 import fr from './i18n/locales/fr.json'
+
+// Read from disk: Vitest does not process CSS, so a `?raw` CSS import outside the app resolves empty.
+// Vitest runs from frontend/.
+const desktopSplashCss = readFileSync(`${process.cwd()}/../desktop/ui/style.css`, 'utf8')
 import { WHATS_NEW_RELEASES } from './lib/whats-new'
 
 const allTsxRaw = import.meta.glob<string>('./**/*.tsx', {
@@ -102,6 +108,7 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(indexCss, 'Never load remote fonts in index.css').not.toMatch(remoteFontRx)
     expect(frontendIndexHtml, 'Never load remote fonts in frontend/index.html').not.toMatch(remoteFontRx)
     expect(desktopSplashHtml, 'Never load remote fonts in desktop/ui/index.html').not.toMatch(remoteFontRx)
+    expect(desktopSplashCss, 'Never load remote fonts in desktop/ui/style.css').not.toMatch(remoteFontRx)
     const forbiddenFontClassRx = /\bfont-(?:\[|serif\b)/
     expect(forbiddenFontClassRx.test("font-['Inter']")).toBe(true)
     expect(forbiddenFontClassRx.test('font-serif')).toBe(true)
@@ -119,8 +126,8 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       ).not.toMatch(forbiddenFontClassRx)
     }
 
-    expect(desktopSplashHtml, 'desktop/ui/index.html body must use DM Sans Variable').toContain('"DM Sans Variable"')
-    expect(desktopSplashHtml, 'desktop/ui/index.html h1 must use Libre Franklin Variable').toContain(
+    expect(desktopSplashCss, 'desktop/ui/style.css body must use DM Sans Variable').toContain('"DM Sans Variable"')
+    expect(desktopSplashCss, 'desktop/ui/style.css h1 must use Libre Franklin Variable').toContain(
       '"Libre Franklin Variable"',
     )
   })
@@ -326,14 +333,20 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(desktopSplashHtml, 'Do not refer to Coffre Blue in desktop/ui/index.html').not.toMatch(
       /Coffre Blue/i,
     )
+    expect(desktopSplashCss, 'Do not keep legacy Coffre Blue hues in desktop/ui/style.css').not.toMatch(
+      legacyBlueHueRx,
+    )
+    expect(desktopSplashCss, 'Do not refer to Coffre Blue in desktop/ui/style.css').not.toMatch(
+      /Coffre Blue/i,
+    )
     const desktopPrimaryMatches = [
-      ...desktopSplashHtml.matchAll(/--primary:\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g),
+      ...desktopSplashCss.matchAll(/--primary:\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g),
     ]
-    expect(desktopPrimaryMatches.length, 'Expected light and dark --primary definitions in desktop/ui/index.html').toBe(2)
+    expect(desktopPrimaryMatches.length, 'Expected light and dark --primary definitions in desktop/ui/style.css').toBe(2)
     for (const match of desktopPrimaryMatches) {
       const hue = Number(match[3])
-      expect(hue, 'desktop/ui/index.html --primary hue must stay in the emerald range (155..175)').toBeGreaterThanOrEqual(155)
-      expect(hue, 'desktop/ui/index.html --primary hue must stay in the emerald range (155..175)').toBeLessThanOrEqual(175)
+      expect(hue, 'desktop/ui/style.css --primary hue must stay in the emerald range (155..175)').toBeGreaterThanOrEqual(155)
+      expect(hue, 'desktop/ui/style.css --primary hue must stay in the emerald range (155..175)').toBeLessThanOrEqual(175)
     }
   })
 
@@ -553,6 +566,20 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
   })
 
+  it('never forces Recharts isAnimationActive={true} so built-in prefers-reduced-motion ("auto") stays active', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (!/from\s+['"]recharts['"]/.test(content)) continue
+      if (/\bisAnimationActive=\{\s*true\s*\}/.test(content)) {
+        violations.push(file)
+      }
+    }
+    expect(
+      violations,
+      'Leave Recharts isAnimationActive at its default ("auto") or false so prefers-reduced-motion is honoured.',
+    ).toEqual([])
+  })
+
   it('routes red/green amount colouring through signedAmountClass or CurrencyDisplay colorBySign', () => {
     const violations: string[] = []
     const rawColorRx = /\btext-(?:emerald|green|red|rose)-\d+\b/
@@ -577,6 +604,130 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(
       violations,
       'Use signedAmountClass() from @/lib/money or <CurrencyDisplay colorBySign /> instead of hardcoded red/green Tailwind classes on amounts (see DESIGN.md "The Green Is For Growth Rule").',
+    ).toEqual([])
+  })
+
+  it('requires an accessible name (aria-label, aria-labelledby, or sr-only) on every icon-only Button', () => {
+    function findUnlabeledIconButtons(content: string): string[] {
+      const hits: string[] = []
+      for (const m of content.matchAll(/<Button\b/g)) {
+        let i = m.index + m[0].length, depth = 0, quote: string | null = null
+        while (i < content.length) {
+          const [ch, next] = [content[i], content[i + 1]]
+          if (quote) {
+            if (ch === '\\') { i += 2; continue }
+            if (ch === quote) quote = null
+          } else if (ch === '/' && next === '/') { i = (content.indexOf('\n', i + 2) + 1) || content.length; continue }
+          else if (ch === '/' && next === '*') { const end = content.indexOf('*/', i + 2); i = end === -1 ? content.length : end + 2; continue }
+          else if (ch === '"' || ch === "'" || ch === '`') quote = ch
+          else if (ch === '{') depth++
+          else if (ch === '}') depth = Math.max(0, depth - 1)
+          else if (ch === '>' && depth === 0) {
+            const props = content.slice(m.index + m[0].length, i)
+            if (/\bsize=["']icon(?:-[^"']*)?["']/.test(props)) {
+              const closeIdx = props.trimEnd().endsWith('/') ? i : content.indexOf('</Button>', i + 1)
+              const body = closeIdx > i ? content.slice(i + 1, closeIdx) : ''
+              if (!/\baria-label(?:ledby)?=/.test(props) && !/\bsr-only\b/.test(body)) {
+                hits.push(`L${content.slice(0, m.index).split('\n').length}`)
+              }
+            }
+            break
+          }
+          i++
+        }
+      }
+      return hits
+    }
+
+    expect(findUnlabeledIconButtons('<Button size="icon" title="Edit"><Pencil /></Button>')).toEqual(['L1'])
+    expect(findUnlabeledIconButtons('<Button size="icon-sm" aria-label={t("common.edit")}><Pencil /></Button>')).toEqual([])
+    expect(findUnlabeledIconButtons('<Button size="icon-xs"><X /><span className="sr-only">Close</span></Button>')).toEqual([])
+
+    const violations = tsxEntries.flatMap(([file, content]) =>
+      findUnlabeledIconButtons(content).map((loc) => `${file}:${loc}`),
+    )
+    expect(
+      violations,
+      'Every icon-only <Button size="icon*"> must carry aria-label, aria-labelledby, or sr-only text (Phosphor icons default to aria-hidden="true"; title alone is not reliable for touch screen readers).',
+    ).toEqual([])
+  })
+
+  it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {
+    expect(indexCss, 'index.css must keep the centralized :focus-visible outline').toMatch(
+      /:where\([^)]+(?:\([^)]*\))*[^)]*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,
+    )
+
+    // Core interactive primitives must inherit the global :focus-visible style from index.css
+    // without suppressing outline or adding per-component focus rings.
+    const corePrimitives = [
+      'components/ui/button.tsx',
+      'components/ui/input.tsx',
+      'components/ui/switch.tsx',
+      'components/ui/checkbox.tsx',
+    ]
+    const primitiveViolations: string[] = []
+    for (const file of corePrimitives) {
+      const content = sourceOf(file)
+      if (/\boutline-(?:none|hidden)\b/.test(content)) {
+        primitiveViolations.push(`${file}: outline-none/outline-hidden overrides index.css :focus-visible`)
+      }
+      if (/\b(?:focus|focus-visible):ring-/.test(content)) {
+        primitiveViolations.push(`${file}: per-component focus ring doubles or weakens index.css`)
+      }
+    }
+
+    // SelectTrigger is an interactive combobox button; SelectItem (role="option") intentionally
+    // uses focus:bg-accent inside the popup listbox, so scope the strict check to SelectTrigger.
+    const selectSource = sourceOf('components/ui/select.tsx')
+    const selectTriggerMatch = selectSource.match(/function SelectTrigger[\s\S]*?^}/m)
+    expect(selectTriggerMatch, 'Expected SelectTrigger definition in components/ui/select.tsx').not.toBeNull()
+    if (selectTriggerMatch) {
+      if (/\boutline-(?:none|hidden)\b/.test(selectTriggerMatch[0])) {
+        primitiveViolations.push('components/ui/select.tsx (SelectTrigger): outline-none overrides index.css :focus-visible')
+      }
+      if (/\b(?:focus|focus-visible):ring-/.test(selectTriggerMatch[0])) {
+        primitiveViolations.push('components/ui/select.tsx (SelectTrigger): per-component focus ring doubles or weakens index.css')
+      }
+    }
+    expect(
+      primitiveViolations,
+      'Core interactive UI primitives must rely on the centralized :focus-visible rule in index.css (no outline-none or per-component focus-visible:ring-*).',
+    ).toEqual([])
+
+    // Across all source files, forbid bare `outline-none` on interactive controls (only non-control
+    // containers, OTP active-slot indicators, and listbox options are exempt) as well as one-off
+    // focus/focus-visible ring or outline-none overrides that either double or replace index.css.
+    const bareOutlineNoneRx = /(?<![:-])\boutline-none\b/
+    const hasScopedIndicatorRx = /\b(?:data-\[active=true\]:ring-2|focus:bg-accent)\b/
+    const oneOffFocusRingRx = /\b(?:focus|focus-visible):(?:outline-none|ring-)/
+    expect(bareOutlineNoneRx.test('rounded-lg outline-none')).toBe(true)
+    expect(bareOutlineNoneRx.test('focus-visible:outline-none')).toBe(false)
+    expect(oneOffFocusRingRx.test('focus-visible:ring-2 focus-visible:ring-ring')).toBe(true)
+
+    const containerAllowlist = new Set([
+      'components/ui/dialog.tsx',
+      'components/ui/tabs.tsx',
+      'components/ui/scroll-area.tsx',
+      'components/layout/AppLayout.tsx',
+    ])
+
+    const controlViolations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (containerAllowlist.has(file)) continue
+      const lines = content.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        if (bareOutlineNoneRx.test(line) && !hasScopedIndicatorRx.test(line)) {
+          controlViolations.push(`${file}:${i + 1}: bare outline-none suppresses global :focus-visible outline`)
+        }
+        if (oneOffFocusRingRx.test(line)) {
+          controlViolations.push(`${file}:${i + 1}: one-off focus ring/outline-none overrides or doubles index.css`)
+        }
+      }
+    }
+    expect(
+      controlViolations,
+      'Rely on the centralized :focus-visible rule in index.css instead of outline-none or per-component focus/focus-visible ring classes.',
     ).toEqual([])
   })
 })

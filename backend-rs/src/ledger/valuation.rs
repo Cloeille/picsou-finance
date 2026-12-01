@@ -103,6 +103,34 @@ impl ValuationBatch {
     }
 }
 
+/// Values a `Loan` account in its native currency first, then converts once to EUR.
+/// A `Debt` without dates has no schedule, and its remaining balance is the whole borrowed
+/// amount; the balance the user typed is the better figure.
+async fn loan_valuation(
+    prices: &dyn PriceRead,
+    account: &Account,
+    debt: Option<&Debt>,
+    today: NaiveDate,
+) -> Valuation {
+    let currency = account.currency.as_str();
+    let ticker = account.ticker.as_deref();
+    let scheduled = debt
+        .filter(|d| loans::has_schedule(d))
+        .map(|d| loans::compute_remaining_balance(d, today));
+    let invested = prices
+        .to_eur(Some(account.current_balance), currency, ticker, today)
+        .await;
+    let outstanding = match scheduled {
+        Some(remaining) => {
+            prices
+                .to_eur(Some(remaining), currency, ticker, today)
+                .await
+        }
+        None => invested,
+    };
+    Valuation::plain(outstanding, invested)
+}
+
 /// Values one account from preloaded [`ValuationBatch`] data without touching the database.
 pub async fn valuation_from_batch(
     prices: &dyn PriceRead,
@@ -114,19 +142,7 @@ pub async fn valuation_from_batch(
     let ticker = account.ticker.as_deref();
     match account.account_type {
         AccountType::Loan => {
-            let outstanding = match batch
-                .debts
-                .get(&account.id)
-                .filter(|d| loans::has_schedule(d))
-            {
-                Some(debt) => loans::compute_remaining_balance(debt, today),
-                None => {
-                    prices
-                        .to_eur(Some(account.current_balance), currency, ticker, today)
-                        .await
-                }
-            };
-            return Valuation::plain(outstanding, account.current_balance);
+            return loan_valuation(prices, account, batch.debts.get(&account.id), today).await;
         }
         AccountType::PeerLoan => {
             let remaining = batch.peer_terms.get(&account.id).map(|terms| {
@@ -169,20 +185,8 @@ pub async fn valuation(
     let ticker = account.ticker.as_deref();
     match account.account_type {
         AccountType::Loan => {
-            // A Debt without dates has no schedule, and its remaining balance is the whole
-            // borrowed amount; the balance the user typed is the better figure.
-            let outstanding = match liabilities::debt_of_account(&mut *conn, account.id)
-                .await?
-                .filter(loans::has_schedule)
-            {
-                Some(debt) => loans::compute_remaining_balance(&debt, today),
-                None => {
-                    prices
-                        .to_eur(Some(account.current_balance), currency, ticker, today)
-                        .await
-                }
-            };
-            return Ok(Valuation::plain(outstanding, account.current_balance));
+            let debt = liabilities::debt_of_account(&mut *conn, account.id).await?;
+            return Ok(loan_valuation(prices, account, debt.as_ref(), today).await);
         }
         AccountType::PeerLoan => {
             let remaining =
@@ -755,6 +759,28 @@ pub async fn account_needs_of_member(
         if let Some(ticker) = ticker {
             needs.ticker(ticker);
         }
+    }
+    Ok(needs)
+}
+
+/// The rates rebuilding one manual ledger can read: the account's currency and those of the
+/// rows already entered on it. For PriceRead::prefetch, before an import that rebuilds it; add
+/// the currencies of the new rows.
+pub async fn currency_needs_of_account(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+) -> sqlx::Result<PriceNeeds> {
+    let currencies: Vec<String> = crate::db::query_scalar(
+        "SELECT DISTINCT native_currency FROM \"transaction\" \
+         WHERE account_id = $1 AND native_currency IS NOT NULL",
+    )
+    .bind(account.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut needs = PriceNeeds::default();
+    needs.currency(&account.currency);
+    for currency in &currencies {
+        needs.currency(currency);
     }
     Ok(needs)
 }

@@ -2,8 +2,8 @@
 //! expired session log in again, the strict validation of a snapshot (all or nothing) and its
 //! write over the member's accounts.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use crate::db::DbHandle;
@@ -71,18 +71,17 @@ static CURRENCY: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Z]{3}$").exp
 static IBAN_SHAPE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$").expect("regex"));
 
-/// Logins waiting for their app push, per application instance (BoursoSyncService's
-/// pendingCredentials map, which lives as long as the service).
-static PENDING: LazyLock<Mutex<HashMap<usize, Arc<PendingLogins>>>> = LazyLock::new(Mutex::default);
-
+/// Logins waiting for their app push, scoped to the running application instance.
 fn pending(state: &AppState) -> Arc<PendingLogins> {
-    let key = std::ptr::from_ref::<crate::Inner>(state).addr();
-    PENDING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entry(key)
-        .or_default()
-        .clone()
+    state
+        .connectors
+        .jobs
+        .local::<PendingLogins>("bourso-logins")
+}
+
+/// The scheduled sweep of logins abandoned before their app push completes.
+pub fn evict_expired_pending_logins(state: &AppState) -> usize {
+    pending(state).evict_expired(state.clock.now())
 }
 
 /// One open position. currentPrice is in quoteCurrency; the other amounts are EUR.

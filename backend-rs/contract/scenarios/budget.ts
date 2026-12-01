@@ -50,7 +50,7 @@ const budgets: Scenario = {
   steps: [
     ...bootstrap(),
     get("/api/budget/settings", { expect: 200 }),
-    put("/api/budget/settings", { cycleStartDay: 1, logoFetchEnabled: false, aiCategorizationEnabled: false, aiMode: "SUGGEST", aiConfidenceThreshold: 80 }, { expect: 200 }),
+    put("/api/budget/settings", { cycleStartDay: 1, logoFetchEnabled: false, aiMode: "SUGGEST", aiConfidenceThreshold: 80 }, { expect: 200 }),
     put("/api/budget/settings", { cycleStartDay: 0, aiConfidenceThreshold: 120 }, { expect: 422 }),
     account("Courant", "CHECKING"),
     account("Doublon", "CHECKING", { hidden: true }),

@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react'
-import { useNavigate } from 'react-router'
+import { Suspense, useState, useMemo } from 'react'
+import { Link, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
 import { orderAccountsForList, splitCollapsed } from '@/features/accounts/display'
@@ -7,8 +7,8 @@ import { useHistory } from '@/features/history/hooks'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
 import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
-import { AddAccountModal } from '@/components/shared/AddAccountModal'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
+import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
 import { AccountCard } from '@/components/shared/AccountCard'
@@ -114,19 +114,18 @@ const CASH_BALANCE_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
 
 // ─── Inline pocket card (smaller, with "alloué" tooltip) ─────────────────────
 
-function PocketCard({ account, onClick }: { account: Account; onClick?: () => void }) {
+function PocketCard({ account, to }: { account: Account; to: string }) {
   return (
-    <Card
-      className="cursor-pointer transition-colors hover:bg-muted/20"
-      onClick={onClick}
-    >
+    <Card className="relative cursor-pointer transition-colors hover:bg-muted/20">
       <CardContent className="flex items-start gap-3">
         <div
           className="mt-1 h-8 w-1 shrink-0 rounded-full"
           style={{ backgroundColor: account.color }}
         />
         <div className="min-w-0 flex-1">
-          <span className="truncate text-sm font-medium">{account.name}</span>
+          <Link to={to} className="block truncate text-sm font-medium after:absolute after:inset-0">
+            {account.name}
+          </Link>
           <div className="mt-1">
             <CurrencyDisplay
               value={account.currentBalance}
@@ -139,6 +138,10 @@ function PocketCard({ account, onClick }: { account: Account; onClick?: () => vo
     </Card>
   )
 }
+
+const AddAccountModal = lazyWithRetry(() =>
+  import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
+)
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 
@@ -155,6 +158,7 @@ export function AccountsPage() {
   const hasSavingsSuggestions = Array.isArray(savingsSuggestions) && savingsSuggestions.length > 0
 
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [createModalMounted, setCreateModalMounted] = useState(false)
   const [createType, setCreateType] = useState<AccountType | undefined>()
   const [showPropertyModal, setShowPropertyModal] = useState(false)
   const [showExportModal, setShowExportModal] = useState(false)
@@ -468,6 +472,7 @@ export function AccountsPage() {
       return
     }
     setCreateType(type)
+    setCreateModalMounted(true)
     setShowCreateModal(true)
   }
 
@@ -744,7 +749,7 @@ export function AccountsPage() {
                 <AccountCard
                   account={wallet}
                   closed={closedPeerLoanIds.has(wallet.id)}
-                  onClick={() => navigate(`/accounts/${wallet.id}`)}
+                  to={`/accounts/${wallet.id}`}
                   footer={reorderActive ? (
                     <>
                       <Button
@@ -802,7 +807,7 @@ export function AccountsPage() {
                     <PocketCard
                       key={pocket.id}
                       account={pocket}
-                      onClick={() => navigate(`/accounts/${pocket.id}`)}
+                      to={`/accounts/${pocket.id}`}
                     />
                   ))}
                 </div>
@@ -818,7 +823,7 @@ export function AccountsPage() {
                   <AccountCard
                     account={account}
                     closed={closedPeerLoanIds.has(account.id)}
-                    onClick={() => navigate(`/accounts/${account.id}`)}
+                    to={`/accounts/${account.id}`}
                     footer={reorderActive ? (
                       <>
                         <Button
@@ -907,16 +912,20 @@ export function AccountsPage() {
       )}
 
 
-      <AddAccountModal
-        open={showCreateModal}
-        onOpenChange={setShowCreateModal}
-        defaultType={createType}
-        onCreated={(created) => {
-          if (created.type === 'PEER_LOAN') {
-            navigate(`/accounts/${created.id}`)
-          }
-        }}
-      />
+      {createModalMounted && (
+        <Suspense fallback={null}>
+          <AddAccountModal
+            open={showCreateModal}
+            onOpenChange={setShowCreateModal}
+            defaultType={createType}
+            onCreated={(created) => {
+              if (created.type === 'PEER_LOAN') {
+                navigate(`/accounts/${created.id}`)
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

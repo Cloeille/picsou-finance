@@ -119,7 +119,15 @@ fn resolve_generated(env: &Env, dir: &Path, secret: &Secret) -> Result<String, S
 }
 
 fn prepare_directory(dir: &Path) -> Result<(), SecretError> {
-    fs::create_dir_all(dir)
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(dir)
         .map_err(|_| SecretError(format!("Cannot create secrets directory {}", dir.display())))?;
     try_chmod(dir, 0o700);
     Ok(())

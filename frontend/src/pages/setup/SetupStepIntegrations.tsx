@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
 import { IntegrationCard } from './components/IntegrationCard'
 import {
@@ -179,6 +180,7 @@ export function SetupStepIntegrations() {
       : count === 1
         ? 'setup.integrations.hint.some'
         : 'setup.integrations.hint.some_other'
+  const tablist = useTablist({ ids: CATEGORIES, activeId: category, onChange: setCategory })
 
   return (
     <div className="space-y-6">
@@ -222,7 +224,7 @@ export function SetupStepIntegrations() {
           aria-label={t('setup.integrations.categoriesLabel')}
           className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
         >
-          {CATEGORIES.map((cat) => {
+          {CATEGORIES.map((cat, index) => {
             const active = category === cat
             const badgeCount = cat === 'all' ? 0 : selectedCountByCategory[cat]
             return (
@@ -230,8 +232,7 @@ export function SetupStepIntegrations() {
                 key={cat}
                 role="tab"
                 type="button"
-                aria-selected={active}
-                onClick={() => setCategory(cat)}
+                {...tablist.getTabProps(cat, index)}
                 className={cn(
                   'inline-flex h-8 flex-auto items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-[background-color,color] sm:text-sm',
                   active
@@ -259,7 +260,7 @@ export function SetupStepIntegrations() {
       </div>
 
       {filteredCatalog.length > 0 ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div {...tablist.getPanelProps()} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {filteredCatalog.map(({ key, icon }) => (
             <IntegrationCard
               key={key}
@@ -272,7 +273,10 @@ export function SetupStepIntegrations() {
           ))}
         </div>
       ) : (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border/70 bg-card/50 px-4 py-8 text-center">
+        <div
+          {...tablist.getPanelProps()}
+          className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border/70 bg-card/50 px-4 py-8 text-center"
+        >
           <p className="text-sm text-muted-foreground">
             {t('setup.integrations.empty')}
           </p>

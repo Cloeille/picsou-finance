@@ -10,11 +10,13 @@ import {
   formatPercent,
   formatQuantity,
   freshnessLevel,
+  isHttpUrl,
   isOAuthAuthorizeRedirect,
   localeFromLanguage,
   parseAmount,
   parseDate,
   todayLabel,
+  toLocalIsoDate,
 } from './utils'
 
 describe('cn', () => {
@@ -426,5 +428,36 @@ describe('deriveMonogram', () => {
       Object.defineProperty(Intl, 'Segmenter', { value: savedSegmenter, configurable: true })
       vi.resetModules()
     }
+  })
+})
+
+describe('toLocalIsoDate', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    // 00:30 local in Paris (UTC+2): UTC is still 2026-06-14, local day is 2026-06-15.
+    ['Europe/Paris', '2026-06-14T22:30:00Z', '2026-06-15'],
+    // 22:30 local in New York (UTC-4): UTC is already 2026-06-15, local day is 2026-06-14.
+    ['America/New_York', '2026-06-15T02:30:00Z', '2026-06-14'],
+  ])('formats the local calendar day in %s without UTC day shift', (tz, instant, expected) => {
+    vi.stubEnv('TZ', tz)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(instant))
+
+    expect(toLocalIsoDate()).toBe(expected)
+    expect(toLocalIsoDate(new Date(2026, 0, 1))).toBe('2026-01-01')
+    expect(toLocalIsoDate(new Date(2026, 5, 30))).toBe('2026-06-30')
+  })
+})
+
+describe('isHttpUrl', () => {
+  it.each(['https://bank.example/auth?x=1', 'http://localhost:8080/oauth'])('accepts %s', (url) => {
+    expect(isHttpUrl(url)).toBe(true)
+  })
+  it.each(['javascript:alert(1)', 'data:text/html,<p>x</p>', 'vbscript:msg', '//evil.example', '/relative', ''])('rejects %s', (url) => {
+    expect(isHttpUrl(url)).toBe(false)
   })
 })
