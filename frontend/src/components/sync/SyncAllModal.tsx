@@ -1010,7 +1010,10 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                   : tab === 'revolut'
                     ? t('sync.all.openRevolut')
                     : t('sync.all.reconnect')
-                : t('sync.all.syncOne', { name: connection.name })
+                : isTr && !trStatus?.isActive
+                  // handleSync opens the phone sign-in here instead of syncing.
+                  ? `${t('sync.tr.connect')} ${connection.name}`
+                  : t('sync.all.syncOne', { name: connection.name })
               return (
                 <Card key={connection.id} size="sm">
                   <CardContent className="flex flex-col gap-0">
