@@ -46,15 +46,15 @@ The desktop app serves one computer. For a family server, or to reach Picsou fro
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/dashboard.png" alt="Picsou dashboard with total net worth, the net worth history chart and the account distribution donut" width="100%">
+  <img src="docs/screenshots/dashboard.png" alt="Picsou dashboard with total net worth, the net worth history chart, the account distribution donut and the real estate summary" width="100%">
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/budget-recurring.png" alt="Budget page, Recurring tab, showing monthly recurring spending and income, the next 30 days and the list of subscriptions" width="49%">
   <img src="docs/screenshots/analysis-diversification.png" alt="Analysis page, Diversification tab in the compartments view, showing sector and geographic treemaps" width="49%">
-  <img src="docs/screenshots/analysis-projection.png" alt="Analysis page, Projection tab, showing the 20-year net worth projection with four scenarios" width="49%">
 </p>
 
-<p align="center"><sub>The dashboard, then the Analysis page: diversification by sector and region, and the net worth projection. Taken in demo mode: every figure is fictional. The interface is shown in French and is also available in English, German and Spanish.</sub></p>
+<p align="center"><sub>The dashboard, then the recurring payments in the Budget page and the diversification by sector and region in the Analysis page. Taken in demo mode: every figure is fictional. The interface is shown in French and is also available in English, German and Spanish.</sub></p>
 
 ---
 
