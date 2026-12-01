@@ -354,7 +354,8 @@
       "amountDue": "Amount to pay",
       "dueDate": "Direct debit date",
       "miles": "Miles earned this cycle"
-    }
+    },
+    "colorSwatch": "Colour {{index}}"
   },
   "analysis": {
     "title": "Analysis",
@@ -1567,6 +1568,7 @@
       "connect": "Connect",
       "connectError": "Failed to connect exchange. Check your API key and secret.",
       "connectErrorKeyOnly": "Failed to connect exchange. Check your API key.",
+      "sync": "Sync",
       "remove": "Remove",
       "removeConfirm": "Remove this exchange?",
       "noExchanges": "No exchanges connected",
@@ -1582,6 +1584,7 @@
       "connectError": "Failed to add wallet. Check the address and try again.",
       "syncError": "Sync failed. Check the address or try again later.",
       "removeError": "Could not remove this wallet. Please try again.",
+      "sync": "Sync",
       "remove": "Remove",
       "removeConfirm": "Remove this wallet?",
       "noWallets": "No wallets tracked",
@@ -1756,7 +1759,8 @@
       "reconnect": "Reconnect on the provider's tab",
       "trManualInfo": "Trade Republic sessions end after about 24 hours. To reconnect, re-enter your PIN or password; the phone number is kept.",
       "trSlowWarning": "Connection may take a few moments, this is normal.",
-      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials."
+      "revolutManualInfo": "Revolut requires approval on your phone. Click the icon to enter your credentials.",
+      "syncOne": "Sync {{name}}"
     },
     "bourso": {
       "title": "BoursoBank",

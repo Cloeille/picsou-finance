@@ -104,3 +104,12 @@ the path filter did not select it, which a renamed job would never match.
 - `make test-backend` takes `SHARD_INCLUDES` / `SHARD_EXCLUDES`; the plain target is unchanged.
   `make lint-frontend` and `make unit-frontend [SHARD=i/n]` run the frontend legs.
 - A test must not count entries in a shared folder such as `java.io.tmpdir`: inject the folder.
+
+## Addendum (2026-11-30): drafts run a light selection
+
+A draft pull request skips the slowest jobs (`DRAFT_SKIPPED` in `.github/scripts/sidecars.py`:
+image builds, browsers, the sidecar matrix, the macOS and Windows runners) and keeps backend-rs,
+frontend and the quick checks. `ready_for_review` is one of the `pull_request` triggers, so
+marking the draft ready starts the full run. `ci-ok` stays green on the light run, since it
+checks only what the selector picked, and says so in a notice; a draft cannot be merged anyway.
+A draft too large for the path filter (3000 files) runs everything, as any such pull request does.

@@ -354,7 +354,8 @@
       "amountDue": "Montant à payer",
       "dueDate": "Date de prélèvement",
       "miles": "Miles gagnés ce cycle"
-    }
+    },
+    "colorSwatch": "Couleur {{index}}"
   },
   "analysis": {
     "title": "Analyse",
@@ -1567,6 +1568,7 @@
       "connect": "Connecter",
       "connectError": "Échec de la connexion. Vérifiez votre clé API et votre secret.",
       "connectErrorKeyOnly": "Échec de la connexion. Vérifiez votre clé API.",
+      "sync": "Synchroniser",
       "remove": "Supprimer",
       "removeConfirm": "Supprimer cette plateforme ?",
       "noExchanges": "Aucune plateforme connectée",
@@ -1582,6 +1584,7 @@
       "connectError": "Échec de l'ajout. Vérifiez l'adresse et réessayez.",
       "syncError": "Échec de la synchronisation. Vérifiez l'adresse ou réessayez plus tard.",
       "removeError": "Impossible de supprimer ce portefeuille. Veuillez réessayer.",
+      "sync": "Synchroniser",
       "remove": "Supprimer",
       "removeConfirm": "Supprimer ce portefeuille ?",
       "noWallets": "Aucun portefeuille suivi",
@@ -1756,7 +1759,8 @@
       "reconnect": "Se reconnecter depuis l'onglet du fournisseur",
       "trManualInfo": "Les sessions Trade Republic expirent au bout d'environ 24 heures. Pour vous reconnecter, ressaisissez votre PIN ou mot de passe ; le numéro est conservé.",
       "trSlowWarning": "La connexion peut prendre quelques instants, c'est normal.",
-      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants."
+      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants.",
+      "syncOne": "Synchroniser {{name}}"
     },
     "bourso": {
       "title": "BoursoBank",

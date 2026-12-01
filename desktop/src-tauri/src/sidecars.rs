@@ -16,12 +16,12 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
-use crate::supervisor::{child, end, Layout, Shared, Signal, LOOPBACK};
+use crate::supervisor::{LOOPBACK, Layout, Shared, Signal, child, end};
 
 /// Binds an ephemeral loopback socket inside the sidecar process itself (so the port is never
 /// released between allocation and bind), writes the chosen port atomically to
@@ -117,7 +117,7 @@ fn download_browser(layout: &Layout, stack: &Shared) -> Result<(), String> {
             Ok(Some(status)) => {
                 return Err(format!(
                     "the Chromium download failed ({status}); see logs/browser-download.log"
-                ))
+                ));
             }
             _ if Instant::now() > deadline
                 || stack.lock().unwrap_or_else(|e| e.into_inner()).stopping =>
@@ -330,7 +330,10 @@ fn run(
                             continue;
                         }
                         _ => {
-                            unavailable(client, "Chromium is downloading for its first use (about 150 MB). Retry in a few minutes.");
+                            unavailable(
+                                client,
+                                "Chromium is downloading for its first use (about 150 MB). Retry in a few minutes.",
+                            );
                             continue;
                         }
                     }

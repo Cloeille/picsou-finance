@@ -289,13 +289,11 @@ pub async fn cors_origins(state: &AppState) -> Option<Vec<String>> {
             .map(str::to_owned)
             .collect()
     };
-    let stored =
-        crate::setup_auth::settings::read(state, crate::setup_auth::settings::CORS_ALLOWED_ORIGINS)
-            .await
-            .ok()
-            .flatten()
-            .map(|v| parse(&v))
-            .filter(|l| !l.is_empty());
+    let stored = crate::setup_auth::settings::security_values(state)
+        .await
+        .and_then(|v| v.cors_allowed_origins)
+        .map(|v| parse(&v))
+        .filter(|l| !l.is_empty());
     let origins = stored.unwrap_or_else(|| parse(&state.config.cors_allowed_origins));
     (!origins.is_empty()).then_some(origins)
 }

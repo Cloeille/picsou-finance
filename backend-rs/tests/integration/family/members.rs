@@ -385,6 +385,78 @@ async fn another_administrator_can_be_deleted_while_one_remains() {
 }
 
 #[tokio::test]
+async fn deleting_a_member_with_a_revolut_session_cascades_the_session() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let (_, carol) = app.create_member("carol", PASSWORD).await;
+    let kid = app.create_managed_member("Kid").await;
+    let now = app.state.clock.now();
+
+    picsou::db::query(
+        "INSERT INTO revolut_session \
+         (member_id, credentials_enc, remember_credentials, last_synced_at, created_at, updated_at) \
+         VALUES ($1, NULL, false, $2, $2, $2)",
+    )
+    .bind(bob)
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    picsou::db::query(
+        "INSERT INTO revolut_session \
+         (member_id, credentials_enc, remember_credentials, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'enc-synthetic-kid', true, $2, $2, $2)",
+    )
+    .bind(kid)
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    picsou::db::query(
+        "INSERT INTO revolut_session \
+         (member_id, credentials_enc, remember_credentials, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'enc-synthetic-carol', true, $2, $2, $2)",
+    )
+    .bind(carol)
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    for member_id in [bob, kid] {
+        let response = admin
+            .delete(&format!("/api/family/members/{member_id}"))
+            .send()
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::NO_CONTENT,
+            "deleting member {member_id} with revolut_session failed: {}",
+            response.text()
+        );
+    }
+
+    let deleted_sessions: i64 =
+        picsou::db::query_scalar("SELECT count(*) FROM revolut_session WHERE member_id = ANY($1)")
+            .bind(vec![bob, kid])
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(deleted_sessions, 0);
+
+    let carol_sessions: i64 =
+        picsou::db::query_scalar("SELECT count(*) FROM revolut_session WHERE member_id = $1")
+            .bind(carol)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(carol_sessions, 1);
+}
+
+#[tokio::test]
 async fn self_delete_check_uses_authenticated_admin_not_impersonated_member() {
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;

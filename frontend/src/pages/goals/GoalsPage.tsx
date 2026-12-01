@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NumericInput } from '@/components/shared/NumericInput'
 import { DateInput } from '@/components/shared/DateInput'
-import { formatDate, formatPercent, parseAmount } from '@/lib/utils'
+import { formatDate, formatPercent, parseAmount, toLocalIsoDate } from '@/lib/utils'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
@@ -93,7 +93,7 @@ export function GoalsPage() {
   // Lazy initializer, not a bare `new Date()` in render: the React Compiler's `purity` rule
   // forbids reading the clock while rendering, and a date that changed every render would
   // re-evaluate which plans are running on every keystroke.
-  const [today] = useState(() => new Date().toISOString().slice(0, 10))
+  const [today] = useState(() => toLocalIsoDate())
 
   // Only keep account IDs present in the loaded accounts list so an invalid or non-owned
   // `accountId` query param never triggers a 404 holdings request or enables a doomed submit.

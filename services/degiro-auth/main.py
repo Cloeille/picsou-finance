@@ -49,7 +49,13 @@ from fastapi import HTTPException
 from picsou_sidecar import PendingStore, configure_logging, create_app, safe
 from pydantic import BaseModel
 
-from portfolio_parser import build_positions, build_product_info_map, parse_cash_eur, parse_raw_positions
+from portfolio_parser import (
+    build_positions,
+    build_product_info_map,
+    parse_cash_balances,
+    parse_cash_eur,
+    parse_raw_positions,
+)
 
 log = configure_logging("degiro-auth")
 
@@ -213,14 +219,20 @@ async def _fetch_portfolio(client: httpx.AsyncClient, session_id: str, int_accou
         raise HTTPException(status_code=502, detail="Could not fetch DEGIRO portfolio")
 
     data = resp.json()
-    cash_eur = parse_cash_eur(data.get("cashFunds", {}).get("value", []))
+    cash_rows = data.get("cashFunds", {}).get("value", [])
+    cash_eur = parse_cash_eur(cash_rows)
+    cash_balances = parse_cash_balances(cash_rows)
     raw_positions = parse_raw_positions(data.get("portfolio", {}).get("value", []))
     product_ids = [p["productId"] for p in raw_positions if p["productId"] is not None]
 
     products = await _fetch_product_info(client, session_id, int_account, product_ids) if product_ids else {}
     positions = build_positions(raw_positions, products)
+    # Without the product currency a USD or GBp price would be counted as euros: refuse the
+    # portfolio (a failed product lookup or a product without currency) rather than guess.
+    if any(p["quantity"] and p["currency"] is None for p in positions):
+        raise HTTPException(status_code=502, detail="Could not identify the currency of a DEGIRO position")
 
-    return {"cashEur": cash_eur, "positions": positions}
+    return {"cashEur": cash_eur, "cashBalances": cash_balances, "positions": positions}
 
 
 async def _fetch_product_info(client: httpx.AsyncClient, session_id: str, int_account: int, product_ids: list) -> dict:

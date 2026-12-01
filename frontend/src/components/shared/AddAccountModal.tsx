@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
 import {
   BackButton,
@@ -117,6 +118,7 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
   const manualOpen = showManualForm || (open && Boolean(defaultType))
 
   const desktopUnavailable = useDesktopUnavailable()
+  const tablist = useTablist({ ids: ADD_ACCOUNT_CATEGORIES, activeId: category, onChange: setCategory })
 
   function handleSourceClick(key: string) {
     if (desktopUnavailable(key)) return
@@ -258,15 +260,14 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
                     aria-label={t('sync.categoriesLabel')}
                     className="flex w-full shrink-0 flex-wrap items-center gap-1 rounded-lg bg-muted p-1"
                   >
-                    {ADD_ACCOUNT_CATEGORIES.map((cat) => {
+                    {ADD_ACCOUNT_CATEGORIES.map((cat, index) => {
                       const active = category === cat
                       return (
                         <button
                           key={cat}
                           role="tab"
                           type="button"
-                          aria-selected={active}
-                          onClick={() => setCategory(cat)}
+                          {...tablist.getTabProps(cat, index)}
                           className={cn(
                             'inline-flex h-8 flex-auto items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-[background-color,color]',
                             active
@@ -280,7 +281,7 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
                     })}
                   </div>
 
-                  <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                  <div {...tablist.getPanelProps()} className="min-h-0 flex-1 overflow-y-auto pr-1">
                     {filteredSources.length > 0 ? (
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {filteredSources.map(({ key, icon: Icon, labelKey, descKey }) => (

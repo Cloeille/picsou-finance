@@ -4,8 +4,10 @@
 use picsou::testing::TestApp;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{PASSWORD, account, admin_member, exec, num, share, snapshot};
+use super::support::{PASSWORD, account, admin_member, d, exec, num, share, snapshot};
 
 fn by_account(list: &Value, id: i64) -> &Value {
     list.as_array()
@@ -837,4 +839,142 @@ async fn loan_summary_weighs_money_fields_by_each_members_share_and_allows_co_ow
         .await
         .json();
     assert_eq!(bob_full, full);
+}
+
+#[tokio::test]
+async fn dashboard_converts_foreign_currency_loans_and_computes_repaid_percentage_in_native_currency()
+ {
+    let yahoo = MockServer::start().await;
+    for (pair, rate) in [("USDEUR=X", 0.9), ("CHFEUR=X", 1.05)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v8/finance/chart/{pair}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chart": {"result": [{
+                    "meta": {"currency": "EUR", "regularMarketPrice": rate},
+                    "timestamp": [1768471200],
+                    "indicators": {"quote": [{"close": [rate]}]}
+                }], "error": null}
+            })))
+            .mount(&yahoo)
+            .await;
+    }
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let me = admin_member(&app).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let admin = app.login_admin().await;
+
+    account(&app, me, "Checking", "CHECKING", "500000").await;
+
+    // 1. Scheduled USD loan, 50/50 co-owned: 12 of 120 installments paid on 2026-01-15 ->
+    // 108,000 USD remaining (97,200 EUR unweighted; 48,600 EUR at 50%), 1,000 USD/mo (450 EUR at 50%), 10% repaid.
+    let scheduled_usd = account(&app, me, "US Mortgage", "LOAN", "120000").await;
+    exec(
+        &app,
+        &format!("UPDATE account SET currency = 'USD' WHERE id = {scheduled_usd}"),
+    )
+    .await;
+    share(&app, scheduled_usd, me, "50").await;
+    share(&app, scheduled_usd, bob, "50").await;
+    let put_usd = admin
+        .put(&format!("/api/accounts/{scheduled_usd}/debt"))
+        .json(&json!({
+            "borrowedAmount": 120000,
+            "interestRate": 0,
+            "monthlyPayment": 1000,
+            "startDate": "2025-01-15",
+            "endDate": "2035-01-15"
+        }))
+        .send()
+        .await;
+    assert_eq!(put_usd.status, StatusCode::OK, "{}", put_usd.text());
+
+    // 2. Unscheduled USD loan on day 1 (zero repaid): remaining = 300,000 USD (270,000 EUR),
+    // 2,000 USD/mo (1,800 EUR), 0% repaid (not 10% fake repayment from EUR vs USD mismatch).
+    let unscheduled_usd = account(&app, me, "US Bridge Loan", "LOAN", "300000").await;
+    exec(
+        &app,
+        &format!("UPDATE account SET currency = 'USD' WHERE id = {unscheduled_usd}"),
+    )
+    .await;
+    let put_unscheduled = admin
+        .put(&format!("/api/accounts/{unscheduled_usd}/debt"))
+        .json(&json!({
+            "borrowedAmount": 300000,
+            "monthlyPayment": 2000
+        }))
+        .send()
+        .await;
+    assert_eq!(
+        put_unscheduled.status,
+        StatusCode::OK,
+        "{}",
+        put_unscheduled.text()
+    );
+
+    // 3. Scheduled CHF loan with computed annuity (no explicit monthlyPayment):
+    // 108,000 CHF remaining (113,400 EUR), 1,000 CHF/mo computed (1,050 EUR), 10% repaid.
+    let scheduled_chf = account(&app, me, "Swiss Mortgage", "LOAN", "120000").await;
+    exec(
+        &app,
+        &format!("UPDATE account SET currency = 'CHF' WHERE id = {scheduled_chf}"),
+    )
+    .await;
+    let put_chf = admin
+        .put(&format!("/api/accounts/{scheduled_chf}/debt"))
+        .json(&json!({
+            "borrowedAmount": 120000,
+            "interestRate": 0,
+            "startDate": "2025-01-15",
+            "endDate": "2035-01-15"
+        }))
+        .send()
+        .await;
+    assert_eq!(put_chf.status, StatusCode::OK, "{}", put_chf.text());
+
+    let dashboard = admin.get("/api/dashboard").send().await.json();
+
+    let usd_entry = by_account(&dashboard["liabilities"], scheduled_usd);
+    assert_eq!(d(&num(&usd_entry["balanceEur"])), d("48600"));
+    assert_eq!(d(&num(&usd_entry["monthlyPayment"])), d("450"));
+    assert_eq!(num(&usd_entry["percentPaid"]), "10.0");
+
+    let unscheduled_entry = by_account(&dashboard["liabilities"], unscheduled_usd);
+    assert_eq!(d(&num(&unscheduled_entry["balanceEur"])), d("270000"));
+    assert_eq!(d(&num(&unscheduled_entry["monthlyPayment"])), d("1800"));
+    assert_eq!(num(&unscheduled_entry["percentPaid"]), "0.0");
+
+    let chf_entry = by_account(&dashboard["liabilities"], scheduled_chf);
+    assert_eq!(d(&num(&chf_entry["balanceEur"])), d("113400"));
+    assert_eq!(d(&num(&chf_entry["monthlyPayment"])), d("1050"));
+    assert_eq!(num(&chf_entry["percentPaid"]), "10.0");
+
+    assert_eq!(d(&num(&dashboard["totalLiabilities"])), d("432000"));
+    assert_eq!(d(&num(&dashboard["totalNetWorth"])), d("68000"));
+    assert_eq!(d(&num(&dashboard["totalMonthlyPayment"])), d("3300"));
+
+    // Account list exposes unweighted EUR remaining balance for each foreign-currency loan.
+    let list = admin.get("/api/accounts").send().await.json();
+    let by_id = |id: i64| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"].as_i64() == Some(id))
+            .unwrap()
+    };
+    assert_eq!(
+        d(&num(&by_id(scheduled_usd)["currentBalanceEur"])),
+        d("97200")
+    );
+    assert_eq!(
+        d(&num(&by_id(unscheduled_usd)["currentBalanceEur"])),
+        d("270000")
+    );
+    assert_eq!(
+        d(&num(&by_id(scheduled_chf)["currentBalanceEur"])),
+        d("113400")
+    );
 }
