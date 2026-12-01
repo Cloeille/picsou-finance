@@ -927,7 +927,13 @@ async fn category_names(
     db: impl DbExec<'_>,
     rows: &[crate::ledger::model::Transaction],
 ) -> sqlx::Result<HashMap<i64, String>> {
-    let ids: Vec<i64> = rows.iter().filter_map(|t| t.category_id).collect();
+    // A few categories cover thousands of rows: bind each id once.
+    let ids: Vec<i64> = rows
+        .iter()
+        .filter_map(|t| t.category_id)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
