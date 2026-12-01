@@ -174,9 +174,9 @@ describe('SyncPage lazy tab loading', () => {
 })
 
 describe('SyncPage back control', () => {
-  it('links back to / by default and honors validated location.state.from', () => {
+  it('links back to the Sync settings by default and honors validated location.state.from', () => {
     const view = renderAt('/sync')
-    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/settings?tab=sync')
     view.unmount()
 
     renderAt({ pathname: '/sync', state: { from: '/accounts' } })
