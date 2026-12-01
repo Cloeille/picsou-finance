@@ -114,12 +114,12 @@
 | Feature | Last updated | Note |
 |---------|-------------|------|
 | Contributors page | 2026-11-30 | [contributors-page.md](./features/contributors-page.md) |
-| Desktop app (Linux shell) | 2026-11-15 | [desktop-app.md](./features/desktop-app.md) |
+| Desktop app (Linux shell) | 2026-11-30 | [desktop-app.md](./features/desktop-app.md) |
 | Encrypted archive Docker ⇄ desktop | 2026-11-28 | [docker-desktop-archive.md](./features/docker-desktop-archive.md) |
 | Scheduler catch-up after a missed slot | 2026-11-15 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |
 | MCP server + scoped access-keys | 2026-06-26 | [mcp-server.md](./features/mcp-server.md) |
 | Budget + OAuth2 tools in MCP | 2026-07-06 | [mcp-budget-oauth2.md](./features/mcp-budget-oauth2.md) |
-| Remote-MCP OAuth (claude.ai connector) | 2026-07-12 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
+| Remote-MCP OAuth (claude.ai connector) | 2026-11-30 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
 | Internationalization (FR/EN/DE/ES) | 2026-11-03 | [i18n.md](./features/i18n.md) |
 | German and Spanish strings awaiting translation | 2026-11-03 | [i18n-untranslated.md](./features/i18n-untranslated.md) |
 | Frontend utilities (lib/utils.ts) | 2026-11-01 | [frontend-utils.md](./features/frontend-utils.md) |

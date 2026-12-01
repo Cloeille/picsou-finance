@@ -171,7 +171,13 @@ impl NativeSidecars {
             )),
         );
         registry.register("natixis-auth", Arc::new(natixis::NativeNatixis::new()));
-        registry.register("bourso-auth", Arc::new(bourso::NativeBourso::new()));
+        registry.register(
+            "bourso-auth",
+            Arc::new(bourso::NativeBourso::with_config(bourso::BoursoConfig {
+                zone: config.timezone,
+                ..bourso::BoursoConfig::default()
+            })),
+        );
         registry
     }
 

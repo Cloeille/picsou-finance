@@ -41,7 +41,7 @@ import { TrendUp, TrendDown, Plus, ArrowsClockwise, CaretDown, Warning } from '@
 import { GoalDetailModal } from '@/pages/goals/GoalDetailModal'
 import { FavouriteAccounts } from './FavouriteAccounts'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
-import { cn, formatPercent } from '@/lib/utils'
+import { cn, formatPercent, toLocalIsoDate } from '@/lib/utils'
 
 type WealthMode = 'net' | 'gross' | 'financial'
 
@@ -119,7 +119,7 @@ export function DashboardPage() {
     const now = new Date()
     let from: Date
     switch (range) {
-      case '24H': from = new Date(now.getTime() - 24 * 60 * 60 * 1000); break
+      case '24H': from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1); break
       case '7D': from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7); break
       case '1M': from = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break
       case '3M': from = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break
@@ -127,7 +127,7 @@ export function DashboardPage() {
       case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
       default: return undefined // ALL → live PnL only
     }
-    return from.toISOString().slice(0, 10)
+    return toLocalIsoDate(from)
   }, [range])
 
   const { data: pnlData } = usePnl(investmentAccountIds, pnlFromDate)

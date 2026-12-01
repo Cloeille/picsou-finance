@@ -1,11 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 import type { HTMLAttributes, ReactNode } from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TimeRange } from '@/components/shared/TimeRangeSelector'
 import type { DashboardData } from '@/types/api'
 
 const distributionPieSpy = vi.hoisted(() => vi.fn())
+const netWorthChartSpy = vi.hoisted(() => vi.fn())
 const syncModalSpy = vi.hoisted(() => vi.fn())
 const addAccountModalSpy = vi.hoisted(() => vi.fn())
 
@@ -37,7 +39,7 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
 vi.mock('@/components/shared/PageHeader', () => ({
   PageHeader: ({ title, actions }: { title: string; actions?: ReactNode }) => <header><h1>{title}</h1>{actions}</header>,
 }))
-vi.mock('@/components/shared/NetWorthChart', () => ({ NetWorthChart: () => null }))
+vi.mock('@/components/shared/NetWorthChart', () => ({ NetWorthChart: netWorthChartSpy }))
 vi.mock('@/components/shared/DistributionPie', () => ({ DistributionPie: distributionPieSpy }))
 vi.mock('@/components/shared/LoadingSkeleton', () => ({ LoadingSkeleton: () => null }))
 vi.mock('@/components/shared/HoldingsCard', () => ({ HoldingsCard: () => null }))
@@ -393,5 +395,67 @@ describe('DashboardPage lazy modals', () => {
 
     fireEvent.click(screen.getByText('desktop.emptyDashboard.cta'))
     expect(await screen.findByTestId('add-account-modal')).toHaveAttribute('data-open', 'true')
+  })
+})
+
+describe('DashboardPage PnL range dates across time zones', () => {
+  beforeEach(() => {
+    hooks.useDashboard.mockReturnValue({ data: DASHBOARD_DATA, isLoading: false })
+    hooks.useNetWorthIntraday.mockReturnValue({ data: [] })
+    hooks.usePnl.mockClear()
+    hooks.usePnl.mockReturnValue({ data: undefined })
+    hooks.useHistory.mockReturnValue({ data: [] })
+    hooks.useBankSyncStatus.mockReturnValue({ data: [] })
+    hooks.useAccounts.mockReturnValue({ data: [] })
+    netWorthChartSpy.mockClear()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    [
+      'Europe/Paris',
+      '2026-06-14T22:30:00Z',
+      {
+        '1Y': '2025-06-15',
+        '24H': '2026-06-14',
+        '7D': '2026-06-08',
+        '1M': '2026-05-15',
+        '3M': '2026-03-15',
+        YTD: '2026-01-01',
+        ALL: undefined,
+      },
+    ],
+    [
+      'America/New_York',
+      '2026-06-15T02:30:00Z',
+      {
+        '1Y': '2025-06-14',
+        '24H': '2026-06-13',
+        '7D': '2026-06-07',
+        '1M': '2026-05-14',
+        '3M': '2026-03-14',
+        YTD: '2026-01-01',
+        ALL: undefined,
+      },
+    ],
+  ] as const)('passes local calendar fromDate for every range in %s', (tz, instant, expected) => {
+    vi.stubEnv('TZ', tz)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(instant))
+
+    renderDashboard()
+    expect(hooks.usePnl.mock.calls.at(-1)?.[1]).toBe(expected['1Y'])
+
+    for (const range of ['24H', '7D', '1M', '3M', 'YTD', 'ALL'] as const) {
+      const { onRangeChange } = netWorthChartSpy.mock.calls.at(-1)?.[0] as {
+        onRangeChange: (r: TimeRange) => void
+      }
+      act(() => onRangeChange(range))
+      expect(hooks.usePnl.mock.calls.at(-1)?.[1], `${tz} ${range}`).toBe(expected[range])
+    }
   })
 })

@@ -2,7 +2,7 @@
 //! synchronous portfolio import. The DEGIRO sidecar does not speak the detail-code contract, so
 //! every failure is a SyncException with a fixed message and no code.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -29,8 +29,10 @@ use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
 use crate::ledger::accounts::{self, NewAccount};
+use crate::ledger::decimal::HALF_UP;
 use crate::ledger::holding_dedup::{HoldingAgg, vwap_merge};
 use crate::ledger::model::{AccountType, HoldingDraft, normalize_isin};
+use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::valuation::{self, SnapshotContext};
 use crate::ledger::{holdings, members};
@@ -284,6 +286,9 @@ async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The `last_error` code of a session whose login worked but whose first import failed.
+const FIRST_IMPORT_FAILED: &str = "FIRST_IMPORT_FAILED";
+
 pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
     Ok(match find_session(&state.db, member_id).await? {
         None => SessionStatusResponse {
@@ -326,11 +331,35 @@ async fn store_session_and_sync(
     }
     tracing::info!("DEGIRO session stored for member {member_id}");
 
-    // Run sidecar portfolio fetch and ISIN resolution completely outside any DB transaction so
-    // SQLite's writer_gate is never held across external HTTP calls.
+    // Run sidecar portfolio fetch, FX prefetch, and ISIN resolution completely outside any DB
+    // transaction so SQLite's writer_gate is never held across external HTTP calls.
     match fetch_portfolio(state, plain_blob).await {
         Ok(data) => {
-            let resolved = resolve_portfolio(state, &data, member_id).await?;
+            let resolved = match resolve_portfolio(state, &data, member_id).await {
+                Ok(resolved) => resolved,
+                Err(error) => {
+                    // Keep the session (the login worked), record why no account appeared (a
+                    // missing FX rate, an unidentified position currency) and answer with that
+                    // error, so the panel shows it instead of a silent "connected".
+                    if let AppError::Status { detail, .. } = &error {
+                        tracing::warn!(
+                            "DEGIRO initial sync after auth failed for member {member_id}: {detail}"
+                        );
+                        // last_error holds a code (VARCHAR(40)), not the message: the answer
+                        // carries the detail.
+                        set_status(
+                            &state.db,
+                            member_id,
+                            "ACTIVE",
+                            Some(FIRST_IMPORT_FAILED),
+                            None,
+                            state.clock.now(),
+                        )
+                        .await?;
+                    }
+                    return Err(error);
+                }
+            };
             let mut tx = state.db.begin().await?;
             if find_session(&mut tx, member_id).await?.is_some() {
                 upsert_account(state, &mut tx.as_handle(), &resolved, member_id).await?;
@@ -455,18 +484,85 @@ pub async fn user_sync_reporting(state: &AppState, member_id: i64) -> SourceSync
     }
 }
 
+struct CashBalance {
+    currency: String,
+    amount: Decimal,
+}
+
 struct Position {
     isin: Option<String>,
     symbol: String,
     name: String,
+    currency: Option<String>,
     quantity: Decimal,
     buying_price: Option<Decimal>,
     current_price: Option<Decimal>,
 }
 
 struct Portfolio {
-    cash_eur: Decimal,
+    cash_balances: Vec<CashBalance>,
     positions: Vec<Position>,
+}
+
+/// Normalizes a DEGIRO currency tag while preserving the case-sensitive `GBp` pence marker.
+fn normalize_currency(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "GBp" {
+        "GBp".to_owned()
+    } else {
+        trimmed.to_ascii_uppercase()
+    }
+}
+
+/// Returns the ISO currency to look up an FX rate for and whether amounts are in pence
+/// (`GBp` / `GBX` -> `GBP / 100`, matching `wealth/dividends/receipt.rs`).
+fn fx_currency(currency: &str) -> (&str, bool) {
+    if currency == "GBp" || currency.eq_ignore_ascii_case("GBX") {
+        ("GBP", true)
+    } else {
+        (currency, false)
+    }
+}
+
+fn missing_fx_error(currency: &str) -> AppError {
+    SyncError::uncoded(format!(
+        "Could not fetch the EUR exchange rate for {currency}. Please try again later."
+    ))
+    .into()
+}
+
+fn overflow_error() -> AppError {
+    SyncError::uncoded("DEGIRO portfolio amount overflows a decimal.").into()
+}
+
+fn convert_to_eur(
+    amount: Decimal,
+    currency: &str,
+    rates: &HashMap<String, Decimal>,
+) -> AppResult<Decimal> {
+    if amount.is_zero() {
+        return Ok(Decimal::ZERO);
+    }
+    let norm = normalize_currency(currency);
+    if norm == "EUR" {
+        return Ok(amount);
+    }
+    let (fx_ccy, pence) = fx_currency(&norm);
+    let rate = rates
+        .get(fx_ccy)
+        .copied()
+        .ok_or_else(|| missing_fx_error(fx_ccy))?;
+    let major = if pence {
+        amount
+            .checked_div(Decimal::ONE_HUNDRED)
+            .ok_or_else(overflow_error)?
+    } else {
+        amount
+    };
+    major
+        .checked_mul(rate)
+        .map(|v| v.round_dp_with_strategy(8, HALF_UP))
+        .ok_or_else(overflow_error)
 }
 
 /// Jackson's JsonNode.decimalValue(): a number as is, anything else zero.
@@ -504,6 +600,8 @@ async fn fetch_portfolio(state: &AppState, blob: &str) -> Result<Portfolio, Fail
                     isin: Some(as_text(p, "isin")).filter(|s| !s.trim().is_empty()),
                     symbol: as_text(p, "symbol"),
                     name: as_text(p, "name"),
+                    currency: Some(normalize_currency(&as_text(p, "currency")))
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("NULL")),
                     quantity: decimal(p.get("quantity")),
                     buying_price: Some(decimal(p.get("buyingPrice"))),
                     current_price: Some(decimal(p.get("currentPrice"))),
@@ -511,8 +609,35 @@ async fn fetch_portfolio(state: &AppState, blob: &str) -> Result<Portfolio, Fail
                 .collect()
         })
         .unwrap_or_default();
+    let cash_balances = match response.get("cashBalances").and_then(Value::as_array) {
+        Some(list) => list
+            .iter()
+            .filter_map(|entry| {
+                let currency = normalize_currency(&as_text(entry, "currency"));
+                if currency.is_empty() || currency.eq_ignore_ascii_case("NULL") {
+                    return None;
+                }
+                let amount = decimal(entry.get("amount"));
+                if amount.is_zero() {
+                    return None;
+                }
+                Some(CashBalance { currency, amount })
+            })
+            .collect(),
+        None => {
+            let cash_eur = decimal(response.get("cashEur"));
+            if cash_eur.is_zero() {
+                Vec::new()
+            } else {
+                vec![CashBalance {
+                    currency: "EUR".to_owned(),
+                    amount: cash_eur,
+                }]
+            }
+        }
+    };
     Ok(Portfolio {
-        cash_eur: decimal(response.get("cashEur")),
+        cash_balances,
         positions,
     })
 }
@@ -528,10 +653,74 @@ async fn resolve_portfolio(
     state: &AppState,
     data: &Portfolio,
     member_id: i64,
-) -> sqlx::Result<ResolvedPortfolio> {
+) -> AppResult<ResolvedPortfolio> {
+    let today = state.clock.today();
+    let active_positions: Vec<&Position> = data
+        .positions
+        .iter()
+        .filter(|p| !p.quantity.is_zero())
+        .collect();
+
+    let mut fx_currencies: BTreeSet<String> = BTreeSet::new();
+    let mut collect_fx = |currency: &str| {
+        let (fx_ccy, _) = fx_currency(currency);
+        if !fx_ccy.eq_ignore_ascii_case("EUR") {
+            fx_currencies.insert(fx_ccy.to_owned());
+        }
+    };
+    for pocket in data.cash_balances.iter().filter(|p| !p.amount.is_zero()) {
+        collect_fx(&pocket.currency);
+    }
+    for p in &active_positions {
+        if let Some(currency) = p.currency.as_deref() {
+            collect_fx(currency);
+        }
+    }
+
+    // Prefetch every needed FX rate outside any DB transaction, and fail the account sync rather
+    // than writing unconverted foreign-currency amounts as EUR when a rate is missing.
+    let mut rates: HashMap<String, Decimal> = HashMap::new();
+    if !fx_currencies.is_empty() {
+        let mut fx_needs = PriceNeeds::default();
+        for currency in &fx_currencies {
+            fx_needs.currency(currency);
+        }
+        state.ledger.prices.prefetch(&fx_needs, today).await;
+        for currency in fx_currencies {
+            let Some(rate) = state
+                .ledger
+                .prices
+                .fx_rate_eur(&currency)
+                .await
+                .filter(|r| *r > Decimal::ZERO)
+            else {
+                tracing::warn!(
+                    "DEGIRO: missing EUR FX rate for {currency}; aborting sync for member {member_id}"
+                );
+                return Err(missing_fx_error(&currency));
+            };
+            rates.insert(currency, rate);
+        }
+    }
+
+    let mut cash_eur = Decimal::ZERO;
+    for pocket in &data.cash_balances {
+        let converted = convert_to_eur(pocket.amount, &pocket.currency, &rates)?;
+        cash_eur = cash_eur.checked_add(converted).ok_or_else(overflow_error)?;
+    }
+
     let mut deduped: HashMap<String, HoldingAgg> = HashMap::new();
     let mut isin_by_ticker: HashMap<String, String> = HashMap::new();
-    for p in &data.positions {
+    for p in active_positions {
+        let currency = p.currency.as_deref().unwrap_or("EUR");
+        let buying_price = p
+            .buying_price
+            .map(|price| convert_to_eur(price, currency, &rates))
+            .transpose()?;
+        let current_price = p
+            .current_price
+            .map(|price| convert_to_eur(price, currency, &rates))
+            .transpose()?;
         let (ticker, name) = state
             .connectors
             .seams
@@ -540,8 +729,8 @@ async fn resolve_portfolio(
             .await;
         let next = HoldingAgg {
             quantity: p.quantity,
-            average_buy_in: p.buying_price,
-            current_price: p.current_price,
+            average_buy_in: buying_price,
+            current_price,
             name,
         };
         let ticker = ticker.unwrap_or_default();
@@ -554,11 +743,22 @@ async fn resolve_portfolio(
         };
         deduped.insert(ticker, merged);
     }
-    let positions_value: Decimal = deduped
-        .values()
-        .filter(|agg| !agg.quantity.is_zero())
-        .map(|agg| agg.quantity * agg.current_price.unwrap_or(Decimal::ZERO))
-        .sum();
+
+    let mut positions_value = Decimal::ZERO;
+    for agg in deduped.values().filter(|agg| !agg.quantity.is_zero()) {
+        let line_value = agg
+            .quantity
+            .checked_mul(agg.current_price.unwrap_or(Decimal::ZERO))
+            .map(|v| v.round_dp_with_strategy(8, HALF_UP))
+            .ok_or_else(overflow_error)?;
+        positions_value = positions_value
+            .checked_add(line_value)
+            .ok_or_else(overflow_error)?;
+    }
+    let total = cash_eur
+        .checked_add(positions_value)
+        .ok_or_else(overflow_error)?;
+
     // The snapshot written with this portfolio values its holdings through the price seam:
     // asked here, outside any transaction, so the write finds the quotes in memory. The account
     // as stored too, with a ticker or a currency the member may have set.
@@ -577,14 +777,10 @@ async fn resolve_portfolio(
     for isin in isin_by_ticker.values() {
         needs.isin(Some(isin));
     }
-    state
-        .ledger
-        .prices
-        .prefetch(&needs, state.clock.today())
-        .await;
+    state.ledger.prices.prefetch(&needs, today).await;
     Ok(ResolvedPortfolio {
-        cash_eur: data.cash_eur,
-        total: data.cash_eur + positions_value,
+        cash_eur,
+        total,
         deduped,
         isin_by_ticker,
     })
@@ -634,6 +830,7 @@ async fn upsert_account(
             quantity: agg.quantity,
             average_buy_in: agg.average_buy_in,
             current_price: agg.current_price,
+            quote_currency: agg.current_price.map(|_| "EUR".to_owned()),
             last_synced_at: Some(now),
             ..HoldingDraft::default()
         })
@@ -646,4 +843,34 @@ async fn upsert_account(
     };
     valuation::upsert_snapshot(&mut *conn, &ctx, &account, total, state.clock.today()).await?;
     Ok(account)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_currencies_and_pence_and_rejects_missing_rates() {
+        let d = |s: &str| s.parse::<Decimal>().unwrap();
+        let rates = HashMap::from([
+            ("USD".to_owned(), d("0.90")),
+            ("GBP".to_owned(), d("1.15")),
+            ("CHF".to_owned(), d("1.05")),
+        ]);
+        for (amt, ccy, want) in [
+            ("125.50", "EUR", "125.50"),
+            ("100", "USD", "90"),
+            ("-50", "USD", "-45"),
+            ("80", "CHF", "84"),
+            ("100", "GBP", "115"),
+            ("1200", "GBp", "13.80"),
+            ("500", "GBX", "5.75"),
+            ("500", "gbx", "5.75"),
+        ] {
+            assert_eq!(convert_to_eur(d(amt), ccy, &rates).unwrap(), d(want));
+        }
+        for ccy in ["USD", "GBp", "CHF"] {
+            assert!(convert_to_eur(d("100"), ccy, &HashMap::new()).is_err());
+        }
+    }
 }

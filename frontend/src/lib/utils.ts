@@ -134,6 +134,20 @@ export function toDate(dateStr: string): Date {
   return /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T00:00:00`) : new Date(dateStr)
 }
 
+/**
+ * Formats a `Date` as a local calendar `yyyy-MM-dd` string.
+ *
+ * Counterpart to {@link toDate}: `date.toISOString().slice(0, 10)` converts to UTC first, so
+ * local-midnight dates and timestamps just after local midnight shift to the previous day east of
+ * UTC (and late-evening timestamps shift to the next day west of UTC).
+ */
+export function toLocalIsoDate(date: Date = new Date()): string {
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export function formatDate(dateStr: string | null | undefined, locale = getLocale(), format?: DateFormat): string {
   if (!dateStr) return '—'
   const resolvedFormat = format ?? useAppStore.getState().dateFormat
