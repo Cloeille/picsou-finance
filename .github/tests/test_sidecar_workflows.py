@@ -866,30 +866,42 @@ class CiJobSelectionTest(unittest.TestCase):
             "docs/features/budget.md": set(),
             "CHANGELOG.md": set(),
             "changelog.d/961.fixed.md": set(),
-            "frontend/src/App.tsx": {"frontend", "e2e", "release-deployment"},
+            "frontend/src/App.tsx": {"frontend", "e2e"},
+            "frontend/package.json": {"frontend", "e2e", "release-deployment", "workflow-inventory"},
             "backend-rs/src/main.rs": {
-                "backend-rs", "desktop", "desktop-windows", "desktop-macos", "release-deployment",
+                "backend-rs", "desktop", "release-deployment",
             },
             "backend-rs/src/config.rs": {
-                "backend-rs", "desktop", "desktop-windows", "desktop-macos", "release-deployment",
-                "workflow-inventory",
+                "backend-rs", "desktop", "workflow-inventory",
             },
             "backend-rs/migrations/V1__init_schema.sql": {
-                "backend-rs", "desktop", "desktop-windows", "desktop-macos", "release-deployment",
+                "backend-rs", "desktop", "release-deployment",
             },
+            "backend-rs/src/db/schema.tsv": {
+                "backend-rs", "desktop", "release-deployment",
+            },
+            "backend-rs/src/db/release_cli.rs": {
+                "backend-rs", "desktop", "release-deployment",
+            },
+            "backend-rs/Cargo.lock": {
+                "backend-rs", "desktop", "release-deployment", "workflow-inventory",
+            },
+            ".dockerignore": {"release-deployment"},
             "docker/deploy.sh": {"docker-compose", "release-deployment"},
             ".env.example": {"workflow-inventory"},
             "docker/Dockerfile": {"docker-compose", "release-deployment", "workflow-inventory"},
             "docker/docker-compose.yml": {"docker-compose", "release-deployment", "helm-chart"} | services,
             "docker/compose.sqlite.yml": {"docker-compose", "release-deployment"} | services,
             "backend-rs/src/sidecars.tsv": {
-                "backend-rs", "desktop", "desktop-windows", "desktop-macos", "helm-chart", "release-deployment",
-                "workflow-inventory",
+                "backend-rs", "desktop", "helm-chart", "workflow-inventory",
             },
             "charts/picsou/values.yaml": {"helm-chart"},
             "desktop/src-tauri/src/supervisor.rs": {"desktop", "desktop-windows", "desktop-macos"},
+            "desktop/src-tauri/Cargo.lock": {
+                "desktop", "desktop-windows", "desktop-macos", "workflow-inventory",
+            },
             "charts/picsou/templates/sidecars.yaml": {"helm-chart"},
-            "services/sofidy-auth/main.py": {"sidecar:sofidy-auth", "native-sidecars"} | services,
+            "services/sofidy-auth/main.py": {"sidecar:sofidy-auth"} | services,
             "services/tr-auth/main.py": {"sidecar:tr-auth"} | services,
             "services/amex-auth/main.py": {"sidecar:amex-auth", "sidecar:amex-auth:arm64"}
             | services,
@@ -899,17 +911,22 @@ class CiJobSelectionTest(unittest.TestCase):
             | services,
             "services/new-bank-auth/main.py": services,
             "services/base/requirements.txt": sidecars
-            | {"sidecar-base", "native-sidecars"}
+            | {"sidecar-base", "desktop-windows", "desktop-macos"}
+            | services,
+            "services/base/requirements-chromium.txt": sidecars
+            | {"sidecar-base", "desktop-windows", "desktop-macos"}
+            | services,
+            "services/base/Dockerfile": sidecars
+            | {"sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             "services/base/picsou_sidecar/app.py": sidecars
-            | {"sidecar-base", "native-sidecars"}
+            | {"sidecar-base", "desktop-windows", "desktop-macos"}
             | services,
             ".github/workflows/ci.yml": everything,
             ".github/scripts/sidecars.py": everything,
             ".github/scripts/release_cases.py": everything,
             ".github/scripts/backend_shards.py": everything,
             ".github/scripts/vitest_coverage.py": everything,
-            ".github/scripts/native_sidecars.py": everything,
             "Makefile": everything,
             ".github/tests/test_sidecar_workflows.py": {"workflow-inventory"},
             ".github/ISSUE_TEMPLATE/bug_report.yml": {"workflow-inventory"},
@@ -989,7 +1006,7 @@ class CiJobSelectionTest(unittest.TestCase):
 
     def test_the_gate_is_green_only_when_every_selected_job_succeeded(self):
         jobs = _gated(_load(CI_WORKFLOW)["jobs"])
-        frontend_only = {"frontend", "e2e", "release-deployment"}
+        frontend_only = {"frontend", "e2e"}
 
         def needs(selected, **results):
             needs = {
@@ -1055,23 +1072,6 @@ class CiJobSelectionTest(unittest.TestCase):
         self.assertIn("backend-rs", jobs["ci-ok"]["needs"])
         self.assertIn("backend-rs", jobs["docker"]["needs"])
 
-    def test_browserless_sidecars_run_outside_a_container_on_macos_and_windows(self):
-        job = _load(CI_WORKFLOW)["jobs"]["native-sidecars"]
-        self.assertEqual(job["strategy"]["matrix"]["os"], ["macos-latest", "windows-latest"])
-        self.assertEqual(job["runs-on"], "${{ matrix.os }}")
-        run = " ".join(next(step["run"] for step in job["steps"] if "native_sidecars.py" in step.get("run", "")).split())
-        base = re.search(r"(?m)^FROM python:(\d+\.\d+)-", (ROOT / BASE_DOCKERFILE).read_text(encoding="utf-8"))
-        # The image's minor on uv's managed builds: the runners' toolcache lags its patch release.
-        self.assertIn(f"--managed-python --python {base.group(1)} ", run)
-        self.assertIn("--with-requirements services/base/requirements.txt", run)
-        self.assertTrue(run.endswith("python .github/scripts/native_sidecars.py"))
-
-    def test_native_script_rejects_a_sidecar_that_needs_a_browser(self):
-        result = subprocess.run([sys.executable, str(ROOT / ".github/scripts/native_sidecars.py"), "tr-auth"],
-                                capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("not a browserless sidecar: tr-auth", result.stderr)
-
     def test_frontend_ci_splits_lint_and_sharded_unit_tests(self):
         job = _load(CI_WORKFLOW)["jobs"]["frontend"]
         lines = [line.strip() for step in job["steps"] for line in step.get("run", "").splitlines()]
@@ -1079,6 +1079,17 @@ class CiJobSelectionTest(unittest.TestCase):
         self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"include": [
             {"task": "lint"}, {"task": "test-1", "shard": 1, "total": 2}, {"task": "test-2", "shard": 2, "total": 2},
         ]}})
+        # release-deployment no longer runs on every frontend PR, so the lint leg verifies the
+        # production Vite bundle directly, after installing deps and running lint/typecheck.
+        steps = job["steps"]
+        deps_idx = next(i for i, step in enumerate(steps) if "make deps" in step.get("run", ""))
+        lint_idx = next(i for i, step in enumerate(steps) if "make lint-frontend" in step.get("run", ""))
+        build_idx, build_step = next(
+            (i, step) for i, step in enumerate(steps) if "bun run build" in step.get("run", "")
+        )
+        self.assertEqual(build_step["if"], "matrix.task == 'lint'")
+        self.assertLess(deps_idx, lint_idx)
+        self.assertLess(lint_idx, build_idx)
         self.assertIn(
             "make unit-frontend SHARD=${{ matrix.shard }}/${{ matrix.total }}"
             " VITEST_JSON=${{ runner.temp }}/vitest-${{ matrix.task }}.json",
