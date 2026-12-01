@@ -1,6 +1,6 @@
 # Feature: DEGIRO sync
 
-> Last updated: 2026-08-05
+> Last updated: 2026-11-30
 > Status: ✅ **Active — validated end-to-end against a live DEGIRO account**
 > (login incl. TOTP, portfolio sync, holdings resolution). Wired into both
 > the DEGIRO tab in `SyncPage` and the unified "Add account" modal
@@ -80,13 +80,23 @@ Picsou:
 
 ### Sync scope (v1)
 
-Account valuation (cash in EUR) + open positions only — one `Account`
-(`type = COMPTE_TITRES`, `provider = "DEGIRO"`, fixed `externalAccountId =
-"degiro-portfolio"`, one per member) and its `AccountHolding` rows. Order and
-transaction history are deliberately out of scope, same exclusion Bourse
-Direct made — a user who wants historical trades can backfill them through the
-generic CSV importer ([csv-transaction-import.md](csv-transaction-import.md))
+Account valuation (all non-zero cash pockets converted to EUR) + open positions
+only — one `Account` (`type = COMPTE_TITRES`, `provider = "DEGIRO"`, fixed
+`externalAccountId = "degiro-portfolio"`, one per member) and its
+`AccountHolding` rows. Order and transaction history are deliberately out of
+scope, same exclusion Bourse Direct made — a user who wants historical trades
+can backfill them through the generic CSV importer ([csv-transaction-import.md](csv-transaction-import.md))
 using DEGIRO's own transaction export.
+
+Multi-currency portfolios are converted to EUR during sync: `native_sidecars/degiro.rs`
+preserves each product's trading `currency` (including case-sensitive `GBp`) and
+emits all non-zero `cashFunds` pockets in `cashBalances` alongside `cashEur`;
+`connectors/degiro/mod.rs` prefetches required FX rates via `PriceRead` before
+opening the DB transaction, converts cash pockets and position `buyingPrice` /
+`currentPrice` to EUR (handling `GBp`/`GBX` as `GBP / 100`), sets
+`quote_currency = "EUR"`, and fails the sync without writing if any rate is
+unavailable. Legacy payloads omitting `currency` or `cashBalances` fall back to
+`EUR` and `cashEur`.
 
 Position ISIN resolution reuses the existing `OpenFigiIsinConverter` pipeline
 (shared with manual transactions, CSV import, Bourso) — the sidecar resolves

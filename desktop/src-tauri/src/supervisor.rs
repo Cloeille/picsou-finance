@@ -11,7 +11,7 @@ use std::io::Write;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -144,9 +144,9 @@ static JOB: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
 #[cfg(windows)]
 pub fn kill_children_with_the_app() {
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     unsafe {
@@ -183,8 +183,8 @@ pub fn kill_children_with_the_app() {
 #[cfg(windows)]
 pub fn let_the_installer_outlive_the_app() {
     use windows_sys::Win32::System::JobObjects::{
+        JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JobObjectExtendedLimitInformation, SetInformationJobObject,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
     };
     let job = JOB.load(std::sync::atomic::Ordering::SeqCst);
     if job.is_null() {
@@ -210,6 +210,7 @@ pub fn let_the_installer_outlive_the_app() {
 
 /// The backend, started and ready to serve: the window can load `url` now.
 pub struct Ready {
+    pub port: u16,
     pub url: String,
     runtime: tokio::runtime::Runtime,
     state: picsou::AppState,
@@ -287,7 +288,7 @@ pub fn start(
         match upgrade::compare(upgrade::recorded(&layout.data).as_deref(), APP_VERSION) {
             _ if fresh => None,
             upgrade::Before::Downgrade { from } => {
-                return Err(i18n::newer_data(Lang::system(), Some(&from), APP_VERSION).into())
+                return Err(i18n::newer_data(Lang::system(), Some(&from), APP_VERSION).into());
             }
             upgrade::Before::Upgrade { from } => {
                 // The backend is not running yet, so copying picsou.db (+ -wal/-shm) is consistent.
@@ -370,6 +371,7 @@ pub fn start(
     // After readiness, so the download never slows the start; before any sync can need it.
     sidecars::prefetch_browser(layout, stack);
     Ok(Ready {
+        port,
         url: format!("http://{LOOPBACK}:{port}/api/auth/desktop-bootstrap?token={desktop_token}"),
         runtime,
         state,
@@ -717,9 +719,10 @@ mod tests {
         for (var, expected) in NATIVE_SIDECARS {
             assert_eq!(env[*var], *expected, "{var}");
         }
-        assert!(env
-            .values()
-            .all(|v| !v.contains("0.0.0.0") && !v.starts_with("/data")));
+        assert!(
+            env.values()
+                .all(|v| !v.contains("0.0.0.0") && !v.starts_with("/data"))
+        );
     }
 
     #[test]

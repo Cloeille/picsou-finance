@@ -114,14 +114,30 @@ pub async fn forward_fill_data<'e>(
     from: NaiveDate,
     account_ids: Option<&[i64]>,
 ) -> sqlx::Result<Vec<SnapshotPoint>> {
-    crate::db::query_as(
-        "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
-         WHERE date >= $1 AND ($2::bigint[] IS NULL OR account_id = ANY($2)) ORDER BY account_id, date",
-    )
-    .bind(from)
-    .bind(account_ids)
-    .fetch_all(db)
-    .await
+    // Two statements, not `($2 IS NULL OR account_id = ANY($2))`: the disjunction keeps SQLite
+    // (and PostgreSQL's generic plans) off the (account_id, date) index.
+    match account_ids {
+        Some([]) => Ok(Vec::new()),
+        Some(ids) => {
+            crate::db::query_as(
+                "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
+                 WHERE account_id = ANY($1) AND date >= $2 ORDER BY account_id, date",
+            )
+            .bind(ids)
+            .bind(from)
+            .fetch_all(db)
+            .await
+        }
+        None => {
+            crate::db::query_as(
+                "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
+                 WHERE date >= $1 ORDER BY account_id, date",
+            )
+            .bind(from)
+            .fetch_all(db)
+            .await
+        }
+    }
 }
 
 /// Writes the balance of a row only while it is still DERIVED: a row marked MANUAL since it was
@@ -269,15 +285,20 @@ pub async fn upsert(
     date: NaiveDate,
     now: DateTime<Utc>,
 ) -> sqlx::Result<BalanceSnapshot> {
-    match find_by_account_and_date(&mut *conn, account_id, date).await? {
-        Some(existing) => update_amounts(&mut *conn, existing.id, balance, invested_amount).await,
-        None => {
-            insert(
-                &mut *conn,
-                &NewSnapshot::derived(account_id, date, balance, invested_amount),
-                now,
-            )
-            .await
-        }
-    }
+    // One atomic statement: a sync and the daily snapshot job writing the same day no longer
+    // collide on balance_snapshot_account_id_date_key (which aborts a PostgreSQL transaction).
+    crate::db::query_as(&format!(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+         VALUES ($1, $2, $3, $4, $5, 'DERIVED') \
+         ON CONFLICT (account_id, date) DO UPDATE \
+         SET balance = EXCLUDED.balance, invested_amount = EXCLUDED.invested_amount \
+         RETURNING {SNAPSHOT_RETURNING}"
+    ))
+    .bind(account_id)
+    .bind(date)
+    .bind(balance)
+    .bind(invested_amount)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await
 }

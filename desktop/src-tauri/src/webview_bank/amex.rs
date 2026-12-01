@@ -22,13 +22,13 @@ use uuid::Uuid;
 
 use super::amex_parsers::{self, AccountPayload};
 use super::bnp::{
-    build_cookie_header, merge_set_cookies, random_hex, sha256_hex, ApiError, StoredCookie,
-    WebviewStartResponse, WebviewStatusResponse,
+    ApiError, StoredCookie, WebviewStartResponse, WebviewStatusResponse, build_cookie_header,
+    merge_set_cookies, random_hex, sha256_hex,
 };
 use super::{
-    check_navigation_scheme, document_ready_complete, enforce_main_frame_url,
-    is_domain_or_subdomain, poll_webview_slot, read_capped_text, EvalPollError, ReadBodyError,
-    PENDING_SENTINEL,
+    EvalPollError, PENDING_SENTINEL, ReadBodyError, check_navigation_scheme,
+    document_ready_complete, enforce_main_frame_url, is_domain_or_subdomain, poll_webview_slot,
+    read_capped_text,
 };
 
 const LOGIN_URL: &str = "https://www.americanexpress.com/fr-fr/account/login/";
@@ -55,8 +55,7 @@ const MAX_CACHE_ENTRIES: usize = 8;
 const MAX_COOKIES: usize = 250;
 const MAX_SESSION_STATE_BYTES: usize = 250_000;
 const MAX_RESPONSE_BYTES: usize = 8_000_000;
-const REFRESH_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const REFRESH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Debug, Clone)]
 enum ProcessStatus {

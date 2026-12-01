@@ -113,7 +113,7 @@ async fn chat(state: &AppState, cfg: &AiConfig) -> Result<Option<String>, String
     let messages = json!([{"role": "user", "content": TEST_PROMPT}]);
     let request = match cfg.provider.protocol() {
         AiProtocol::OpenAiChat => {
-            let req = state.http.post(format!("{root}/chat/completions"));
+            let req = state.admin.ai_http.post(format!("{root}/chat/completions"));
             let req = match key {
                 Some(k) => req.bearer_auth(k),
                 None => req,
@@ -121,7 +121,8 @@ async fn chat(state: &AppState, cfg: &AiConfig) -> Result<Option<String>, String
             req.json(&json!({"model": model, "messages": messages}))
         }
         AiProtocol::AnthropicMessages => state
-            .http
+            .admin
+            .ai_http
             .post(format!("{root}/messages"))
             .header("x-api-key", key.unwrap_or(""))
             .header("anthropic-version", ANTHROPIC_VERSION)
@@ -129,7 +130,8 @@ async fn chat(state: &AppState, cfg: &AiConfig) -> Result<Option<String>, String
                 &json!({"model": model, "max_tokens": ANTHROPIC_MAX_TOKENS, "messages": messages}),
             ),
         AiProtocol::Ollama => state
-            .http
+            .admin
+            .ai_http
             .post(format!("{root}/chat"))
             .json(&json!({"model": model, "messages": messages, "stream": false})),
     };
