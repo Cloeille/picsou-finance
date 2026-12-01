@@ -532,15 +532,15 @@
       "title": "Scénario",
       "presetsLabel": "Scénarios prédéfinis",
       "presets": {
-        "equity20": "Krach actions −20 %",
-        "equity35": "Krach actions −35 %",
-        "equity50": "Krach actions −50 %",
-        "like2008": "Façon 2008",
-        "like2020": "Façon 2020",
-        "risingRates": "Hausse des taux",
-        "inflation": "Inflation forte (6 %/an, 3 ans)",
-        "cryptoCrash": "Krach crypto",
-        "incomeLoss": "Perte de revenus (6 mois)",
+        "equity20": "Bourse en baisse de 20 %",
+        "equity35": "Bourse en baisse de 35 %",
+        "equity50": "Bourse en baisse de 50 %",
+        "like2008": "Crise financière de 2008",
+        "like2020": "Krach du Covid en 2020",
+        "risingRates": "Hausse des taux d’intérêt",
+        "inflation": "Inflation de 6 % pendant 3 ans",
+        "cryptoCrash": "Crypto en baisse de 75 %",
+        "incomeLoss": "6 mois sans revenus",
         "custom": "Personnalisé"
       },
       "before": "Patrimoine aujourd'hui",
@@ -549,9 +549,6 @@
       "months_one": "{{count}} mois",
       "months_other": "{{count}} mois",
       "unreachable": "Non atteint",
-      "assumedReturn": "Scénario hypothétique, pas un conseil financier, rien n'est enregistré. Hypothèses : rendement annuel {{rate}}",
-      "assumedSavings": "épargne mensuelle",
-      "assumedExpenses": "dépenses mensuelles",
       "byClass": "Par classe d'actifs",
       "byAccount": "Par compte",
       "goals": "Effet sur vos objectifs",
@@ -604,7 +601,8 @@
     "brokerage": "Compte de courtage",
     "scpi": "SCPI",
     "creditCard": "Carte de crédit",
-    "peerLoan": "Prêt entre particuliers"
+    "peerLoan": "Prêt entre particuliers",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "Le montant prêté, la date, et si besoin un taux et une prévision.",
@@ -2678,9 +2676,16 @@
     "tabs": {
       "appearance": "Apparence",
       "profile": "Profil et compte",
+      "sync": "Synchronisation",
       "security": "Sécurité",
       "api": "API et applications",
       "system": "Espace et système"
+    },
+    "sync": {
+      "connections": "Connexions bancaires",
+      "connectionsDescription": "Ajouter une banque, un courtier ou un import, et reconnecter une connexion expirée.",
+      "syncNow": "Synchroniser maintenant",
+      "syncNowDescription": "Mettre à jour tous vos comptes et voir ceux qui demandent une reconnexion."
     },
     "profilePhoto": "Photo de profil",
     "profilePhotoUpload": "Choisir une photo",

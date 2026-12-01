@@ -3,6 +3,7 @@ import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { SimulationSection } from './SimulationSection'
 import type { GoalProgress, WealthPyramid } from '@/types/api'
+import { NEGATIVE_AMOUNT_CLASS } from '@/lib/money'
 
 const expenses = vi.hoisted(() => ({ value: 2000 as number | null }))
 vi.mock('@/features/analysis/hooks', () => ({
@@ -90,7 +91,25 @@ describe('SimulationSection', () => {
     expect(screen.getByText('Apport')).toBeInTheDocument()
     // 20 000 lost on the PEA, rebuilt at the goal's pace of 1 000 a month.
     expect(screen.getByText('Apport').closest('li')).toHaveTextContent('(analysis.simulation.slip:20)')
-    expect(screen.getByTestId('simulation-assumptions')).toHaveTextContent('analysis.simulation.assumedReturn')
+    // The drop reads like the dashboard's change: arrow, signed amount and share, all in red.
+    const change = screen.getByTestId('simulation-change')
+    expect(change).toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(change).toHaveTextContent(/[-\u2212]\D20,000\.00/)
+    // 20 000 of 112 000: the share sits in parentheses (formatPercent's minus sign is U+2212).
+    expect(change).toHaveTextContent(/\([-\u2212]17\.9\s?%\)/)
+    // Only the lines the crash moves turn red; the others stay in ink.
+    const peaAfter = within(pea).getByText(/80,000/)
+    expect(peaAfter).toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(within(pea).getByText(/100,000/)).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+
+  it('shows no arrow nor colour when the scenario leaves the wealth unchanged', () => {
+    // No equity: the default equity crash moves nothing.
+    render(<SimulationSection pyramid={{ ...pyramid, tiers: [] }} />)
+
+    const change = screen.getByTestId('simulation-change')
+    expect(change.querySelector('svg')).toBeNull()
+    expect(change).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
   })
 
   it('switches preset and counts the months without income as expenses', () => {
@@ -99,7 +118,6 @@ describe('SimulationSection', () => {
 
     // Once by class, once by account: both breakdowns add up to the same total.
     expect(screen.getAllByText('analysis.simulation.rows.incomeLoss')).toHaveLength(2)
-    expect(screen.getByTestId('simulation-assumptions')).toHaveTextContent('analysis.simulation.assumedExpenses')
   })
 
   it('runs a custom scenario and hides the result while a field is invalid', () => {

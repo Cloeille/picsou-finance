@@ -95,6 +95,30 @@ describe('SettingsPage', () => {
     expect(await screen.findByText('contributors route')).toBeInTheDocument()
   })
 
+  // The connections page used to be reachable only from the account menu or a reconnect prompt.
+  it('opens the connections page from the Sync tab', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings?tab=sync']}>
+          <Routes>
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/sync" element={<p>sync route</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getByRole('tab', { name: 'settings.tabs.sync' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: /settings\.sync\.syncNow/ })).toBeInTheDocument()
+    // Only an administrator sets the daily sync times.
+    expect(screen.queryByText('admin.syncSchedule.title')).not.toBeInTheDocument()
+    const connections = screen.getByRole('link', { name: /settings\.sync\.connections/ })
+    expect(connections).toHaveAttribute('href', '/sync')
+    fireEvent.click(connections)
+
+    expect(await screen.findByText('sync route')).toBeInTheDocument()
+  })
+
   it('names username controls and supports roving tabIndex & arrow keys on settings tabs', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>

@@ -521,15 +521,15 @@
       "title": "Szenario",
       "presetsLabel": "Vordefinierte Szenarien",
       "presets": {
-        "equity20": "Aktiencrash −20 %",
-        "equity35": "Aktiencrash −35 %",
-        "equity50": "Aktiencrash −50 %",
-        "like2008": "Wie 2008",
-        "like2020": "Wie 2020",
+        "equity20": "Aktien fallen um 20 %",
+        "equity35": "Aktien fallen um 35 %",
+        "equity50": "Aktien fallen um 50 %",
+        "like2008": "Finanzkrise 2008",
+        "like2020": "Corona-Crash 2020",
         "risingRates": "Steigende Zinsen",
-        "inflation": "Hohe Inflation (6 %/Jahr, 3 Jahre)",
-        "cryptoCrash": "Krypto-Crash",
-        "incomeLoss": "Einkommensverlust (6 Monate)",
+        "inflation": "6 % Inflation über 3 Jahre",
+        "cryptoCrash": "Krypto fällt um 75 %",
+        "incomeLoss": "6 Monate ohne Einkommen",
         "custom": "Eigenes"
       },
       "before": "Vermögen heute",
@@ -538,9 +538,6 @@
       "months_one": "{{count}} Monat",
       "months_other": "{{count}} Monate",
       "unreachable": "Nicht erreicht",
-      "assumedReturn": "Hypothetisches Szenario, keine Finanzberatung, nichts wird gespeichert. Annahmen: Jahresrendite {{rate}}",
-      "assumedSavings": "monatliche Sparrate",
-      "assumedExpenses": "monatliche Ausgaben",
       "byClass": "Nach Anlageklasse",
       "byAccount": "Nach Konto",
       "goals": "Auswirkung auf Ihre Ziele",
@@ -593,7 +590,8 @@
     "brokerage": "Brokerage-Depot",
     "scpi": "SCPI",
     "creditCard": "Kreditkarte",
-    "peerLoan": "Privatdarlehen"
+    "peerLoan": "Privatdarlehen",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "Der verliehene Betrag, das Datum und optional ein Zinssatz und eine Prognose.",
@@ -2367,9 +2365,16 @@
     "tabs": {
       "appearance": "Darstellung",
       "profile": "Profil & Konto",
+      "sync": "Synchronisierung",
       "security": "Sicherheit",
       "api": "API & Apps",
       "system": "Bereich & System"
+    },
+    "sync": {
+      "connections": "Bankverbindungen",
+      "connectionsDescription": "Eine Bank, einen Broker oder einen Import hinzufügen und eine abgelaufene Verbindung erneuern.",
+      "syncNow": "Jetzt synchronisieren",
+      "syncNowDescription": "Alle Konten aktualisieren und sehen, welche eine erneute Anmeldung brauchen."
     },
     "profilePhoto": "Profilbild",
     "profilePhotoUpload": "Foto auswählen",

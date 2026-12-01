@@ -532,15 +532,15 @@
       "title": "Scenario",
       "presetsLabel": "Preset scenarios",
       "presets": {
-        "equity20": "Equity crash −20%",
-        "equity35": "Equity crash −35%",
-        "equity50": "Equity crash −50%",
-        "like2008": "2008-like",
-        "like2020": "2020-like",
-        "risingRates": "Rising rates",
-        "inflation": "High inflation (6%/yr, 3 years)",
-        "cryptoCrash": "Crypto crash",
-        "incomeLoss": "Loss of income (6 months)",
+        "equity20": "Stocks down 20%",
+        "equity35": "Stocks down 35%",
+        "equity50": "Stocks down 50%",
+        "like2008": "2008 financial crisis",
+        "like2020": "2020 Covid crash",
+        "risingRates": "Interest rates rise",
+        "inflation": "6% inflation for 3 years",
+        "cryptoCrash": "Crypto down 75%",
+        "incomeLoss": "6 months without income",
         "custom": "Custom"
       },
       "before": "Net worth today",
@@ -549,9 +549,6 @@
       "months_one": "{{count}} month",
       "months_other": "{{count}} months",
       "unreachable": "Not reached",
-      "assumedReturn": "Hypothetical scenario, not financial advice, nothing is saved. Assumptions: annual return {{rate}}",
-      "assumedSavings": "monthly savings",
-      "assumedExpenses": "monthly expenses",
       "byClass": "By asset class",
       "byAccount": "By account",
       "goals": "Effect on your goals",
@@ -604,7 +601,8 @@
     "brokerage": "Brokerage account",
     "scpi": "SCPI",
     "creditCard": "Credit card",
-    "peerLoan": "Peer loan"
+    "peerLoan": "Peer loan",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "The amount lent, the date, and optionally a rate and a forecast.",
@@ -2678,9 +2676,16 @@
     "tabs": {
       "appearance": "Appearance",
       "profile": "Profile & Account",
+      "sync": "Sync",
       "security": "Security",
       "api": "API & Apps",
       "system": "Workspace & System"
+    },
+    "sync": {
+      "connections": "Bank connections",
+      "connectionsDescription": "Add a bank, a broker or an import, and reconnect an expired connection.",
+      "syncNow": "Sync now",
+      "syncNowDescription": "Update all your accounts and see which ones need you to reconnect."
     },
     "profilePhoto": "Profile photo",
     "profilePhotoUpload": "Choose a photo",

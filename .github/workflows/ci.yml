@@ -44,13 +44,17 @@ jobs:
           filters: |
             workflows: &workflows ['.github/workflows/ci.yml', '.github/scripts/sidecars.py',
                                    '.github/scripts/release_cases.py', '.github/scripts/backend_shards.py',
-                                   '.github/scripts/vitest_coverage.py', '.github/scripts/native_sidecars.py',
-                                   'Makefile']
+                                   '.github/scripts/vitest_coverage.py', 'Makefile']
             # Not a job: a change to the dependencies the release image downloads
             # makes the release smoke build refresh its cache.
-            release-deps: ['backend-rs/Cargo.toml', 'backend-rs/Cargo.lock', 'backend-rs/macros/**',
-                           'frontend/package.json', 'frontend/bun.lock']
-            release-deployment: [*workflows, 'backend-rs/**', 'frontend/**', 'docker/**', '.dockerignore']
+            release-deps: &release-deps ['backend-rs/Cargo.toml', 'backend-rs/Cargo.lock', 'backend-rs/macros/**',
+                                         'frontend/package.json', 'frontend/bun.lock']
+            # On pull requests, run the release smoke test only when packaging, dependencies,
+            # migrations or the release CLI/schema contract change; every push to main runs it.
+            release-deployment: [*workflows, *release-deps, 'docker/**', '.dockerignore',
+                                 'backend-rs/migrations/**', 'backend-rs/src/main.rs',
+                                 'backend-rs/src/db/release_cli.rs', 'backend-rs/src/db/flyway.rs',
+                                 'backend-rs/src/db/schema.rs', 'backend-rs/src/db/schema.tsv']
             docker-compose: [*workflows, 'docker/**']
             backend-rs: &backend-rs [*workflows, 'backend-rs/**']
             frontend: [*workflows, 'frontend/**']
@@ -60,11 +64,16 @@ jobs:
             # one under services/<name>-auth only that one (sidecars.py --select).
             sidecar: [*workflows, 'services/base/**', 'services/*-auth/**']
             compose-sidecar-build: [*workflows, 'services/**', 'docker/docker-compose.yml', 'docker/compose.sqlite.yml']
-            native-sidecars: [*workflows, 'services/base/**', 'services/*-auth/**']
-            # The shell links the backend.
+            # The shell links the backend: Linux verifies that on every backend PR, while
+            # Windows and macOS run on PRs only when desktop, its Python/Playwright pins or
+            # the shared sidecar libraries bundled on desktop change (and on every push to main).
             desktop: [*backend-rs, 'desktop/**']
-            desktop-windows: [*backend-rs, 'desktop/**']
-            desktop-macos: [*backend-rs, 'desktop/**']
+            desktop-windows: [*workflows, 'desktop/**', 'services/base/requirements.txt',
+                              'services/base/requirements-chromium.txt', 'services/base/Dockerfile',
+                              'services/base/picsou_sidecar/**', 'services/base/bpce/**']
+            desktop-macos: [*workflows, 'desktop/**', 'services/base/requirements.txt',
+                            'services/base/requirements-chromium.txt', 'services/base/Dockerfile',
+                            'services/base/picsou_sidecar/**', 'services/base/bpce/**']
             workflow-inventory: [*workflows, '.github/**', 'services/**', 'backend-rs/src/sidecars.tsv',
                                  'backend-rs/src/config.rs', 'backend-rs/scripts/**',
                                  'backend-rs/src/db/sqlite/migrate.rs', '.env.example', 'docker/.env.example',
@@ -235,10 +244,12 @@ jobs:
         run: |
           set -o pipefail
           make integration-backend DB=${{ matrix.db }} SHARD=${{ matrix.shard }} 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+      # Also after a failed shard: the file keeps the whole output when the job log is cut short.
+      # overwrite: re-running the failed job uploads the same name again.
       - name: Upload the test output
-        if: matrix.shard != ''
+        if: matrix.shard != '' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: "backend-rs-${{ matrix.task }}", path: "${{ runner.temp }}/tests.txt", if-no-files-found: error, retention-days: 7}
+        with: {name: "backend-rs-${{ matrix.task }}", path: "${{ runner.temp }}/tests.txt", if-no-files-found: error, retention-days: 7, overwrite: true}
 
   frontend:
     name: frontend (${{ matrix.task }})
@@ -274,13 +285,16 @@ jobs:
       - name: Lint and typecheck
         if: matrix.task == 'lint'
         run: make lint-frontend
+      - name: Build production bundle
+        if: matrix.task == 'lint'
+        run: cd frontend && bun run build
       - name: Unit tests (shard ${{ matrix.shard }}/${{ matrix.total }})
         if: matrix.task != 'lint'
         run: make unit-frontend SHARD=${{ matrix.shard }}/${{ matrix.total }} VITEST_JSON=${{ runner.temp }}/vitest-${{ matrix.task }}.json
       - name: Upload the Vitest report
-        if: matrix.task != 'lint'
+        if: matrix.task != 'lint' && !cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: "vitest-${{ matrix.task }}", path: "${{ runner.temp }}/vitest-${{ matrix.task }}.json", if-no-files-found: error, retention-days: 7}
+        with: {name: "vitest-${{ matrix.task }}", path: "${{ runner.temp }}/vitest-${{ matrix.task }}.json", if-no-files-found: error, retention-days: 7, overwrite: true}
 
   # services/base tests. The Camoufox target inherits the python one, so it runs them all.
   sidecar-base:
@@ -337,30 +351,6 @@ jobs:
       # base (Camoufox ones also start the browser offline), then runs the tests in it.
       - name: Build and test the ${{ matrix.service }} image
         run: make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }} SKIP_BASE_BUILD=1
-
-  # The browserless sidecars outside a container, on the systems the desktop app targets
-  # (#235): their tests, then a start on 127.0.0.1 and one /health call.
-  native-sidecars:
-    needs: changes
-    if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'native-sidecars')
-    name: native-sidecars (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    steps:
-      - *checkout
-      # CPython 3.12 security releases ship no installers, so setup-python stops at 3.12.10,
-      # whose html.parser fails a cic-auth guard the base image (3.12.16) passes. uv runs the
-      # python-build-standalone build of the latest patch, the runtime the desktop app bundles.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      - name: Test and start each browserless sidecar
-        run: >-
-          uv run --no-project --managed-python --python 3.12
-          --with-requirements services/base/requirements.txt
-          python .github/scripts/native_sidecars.py
 
   # The desktop shell (#235): the supervisor's unit tests and a locked release build.
   # Not in ci-ok: a crates.io or apt outage must not hold back the image publish.
@@ -785,7 +775,7 @@ jobs:
   # prevent application images from being published.
   ci-ok:
     if: always()
-    needs: [changes, release-deployment, docker-compose, backend-rs, frontend, e2e, sidecar-base, sidecar, native-sidecars, compose-sidecar-build, workflow-inventory]
+    needs: [changes, release-deployment, docker-compose, backend-rs, frontend, e2e, sidecar-base, sidecar, compose-sidecar-build, workflow-inventory]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -827,7 +817,7 @@ jobs:
   # Images are only published after every release-blocking CI job is green, and
   # only on a push to main or a version tag — not on pull requests or release branches.
   docker:
-    needs: [ci-ok, release-deployment, docker-compose, backend-rs, frontend, e2e, sidecar-base, sidecar, native-sidecars, compose-sidecar-build, workflow-inventory]
+    needs: [ci-ok, release-deployment, docker-compose, backend-rs, frontend, e2e, sidecar-base, sidecar, compose-sidecar-build, workflow-inventory]
     if: github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/release/')
     uses: ./.github/workflows/docker.yml
     permissions: {contents: read, packages: write}

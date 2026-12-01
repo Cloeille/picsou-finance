@@ -113,3 +113,24 @@ frontend and the quick checks. `ready_for_review` is one of the `pull_request` t
 marking the draft ready starts the full run. `ci-ok` stays green on the light run, since it
 checks only what the selector picked, and says so in a notice; a draft cannot be merged anyway.
 A draft too large for the path filter (3000 files) runs everything, as any such pull request does.
+
+## Addendum (2026-12-01): drop retired `native-sidecars` and scope slow PR jobs (#1006, #1007, #1009)
+
+- **`native-sidecars` removed (#1006):** the six `base: python` sidecars it tested outside Docker
+  are now deprecated and no longer bundled in the desktop app (which serves them natively in Rust
+  via `backend-rs/src/native_sidecars/`). Their Docker containers remain tested by `sidecar` and
+  `sidecar-base`, while desktop Python/Playwright packaging on macOS and Windows is tested by
+  `desktop-macos` and `desktop-windows`. Keeping a macOS runner in `ci-ok` and `docker.needs`
+  blocked image publishing whenever GitHub failed to acquire an Apple Silicon runner.
+- **`desktop-windows` and `desktop-macos` scoped on PRs (#1007):** Linux `desktop` still runs on
+  every `backend-rs/**` PR (proving the shell builds and links, and catching missing
+  `desktop/src-tauri/Cargo.lock` updates). Windows and macOS now run on PRs only when `desktop/**`,
+  the Python/Playwright pins or shared desktop sidecar libraries under `services/base/`, or
+  `*workflows` change, and continue to run on every push to `main`.
+- **`release-deployment` scoped on PRs (#1009):** since moving to the Rust backend, physical schema
+  parity and the `picsou migrate`/`verify` CLI are already covered by `backend-rs` integration tests
+  on PostgreSQL 16 and SQLite. To avoid leaving a blind spot on the production Vite bundle, the
+  `frontend (lint)` leg now runs `bun run build`. On PRs, `release-deployment` runs when packaging
+  (`docker/**`, `.dockerignore`), `*release-deps`, SQL migrations (`backend-rs/migrations/**`), or
+  the release CLI/schema files (`main.rs`, `release_cli.rs`, `flyway.rs`, `schema.rs`, `schema.tsv`)
+  change, and continues to run on every push to `main`.
