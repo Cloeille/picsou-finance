@@ -48,6 +48,11 @@ def _run_commands(job):
     return "\n".join(_expand(step.get("run", "")) for step in job.get("steps", []))
 
 
+# GitHub's runners have bash 5; macOS ships bash 3.2, which lacks ${VAR,,}.
+BASH_HAS_CASE_EXPANSION = subprocess.run(
+    ["bash", "-c", 'x=A; test "${x,,}" = a'], capture_output=True,
+).returncode == 0
+
 SIDECARS_SCRIPT = ROOT / ".github/scripts/sidecars.py"
 
 
@@ -57,6 +62,14 @@ def _sidecars(*args, env=None):
         capture_output=True, text=True, check=True, env={**os.environ, **(env or {})},
     )
     return result.stdout
+
+
+def _sidecars_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sidecars", SIDECARS_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _inventory():
@@ -645,6 +658,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
             events = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         return result, events
 
+    @unittest.skipUnless(BASH_HAS_CASE_EXPANSION, "the step uses ${VAR,,}, which needs bash 4 (macOS ships 3.2)")
     def test_chart_push_retries_transient_ghcr_failures_with_backoff(self):
         login = "login ghcr.io --username octocat fake-token"
         push = "push dist/picsou-1.2.3.tgz oci://ghcr.io/myorg/charts"
@@ -712,11 +726,11 @@ def _glob_matches(pattern, path):
     return re.fullmatch(regex, path) is not None
 
 
-def _select_sidecars(files, every=False, changes=("sidecar",)):
+def _select_sidecars(files, every=False, changes=("sidecar",), draft=False):
     with tempfile.NamedTemporaryFile(mode="r") as output:
         _sidecars("--select", env={
             "ALL": str(every).lower(), "FILES": json.dumps(files), "GITHUB_OUTPUT": output.name,
-            "CHANGES": json.dumps(list(changes)),
+            "CHANGES": json.dumps(list(changes)), "DRAFT": str(draft).lower(),
         })
         return dict(line.rstrip("\n").split("=", 1) for line in output)
 
@@ -797,8 +811,31 @@ class CiJobSelectionTest(unittest.TestCase):
             "ALL": "${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.sidecar_count >= 1000 }}",
             "CHANGES": "${{ steps.filter.outputs.changes }}",
             "FILES": "${{ steps.filter.outputs.sidecar_count < 1000 && steps.filter.outputs.sidecar_files || '[]' }}",
+            "DRAFT": "${{ github.event.pull_request.draft == true }}",
         })
         self.assertEqual(sidecars["run"].strip(), "python3 .github/scripts/sidecars.py --select")
+
+    def test_a_draft_runs_the_light_selection_and_ready_for_review_runs_the_rest(self):
+        workflow = _load(CI_WORKFLOW)
+        triggers = workflow.get("on", workflow.get(True))
+        self.assertIn("ready_for_review", triggers["pull_request"]["types"])
+        self.assertTrue({"opened", "synchronize", "reopened"} <= set(triggers["pull_request"]["types"]))
+        jobs = workflow["jobs"]
+        every = sorted(_selectable(jobs))
+        self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(every))
+        draft = _select_sidecars(["services/sofidy-auth/main.py"], changes=every, draft=True)
+        self.assertEqual(json.loads(draft["matrix"]), [])
+        self.assertEqual(
+            set(json.loads(draft["jobs"])),
+            set(every) - _sidecars_module().DRAFT_SKIPPED,
+        )
+        self.assertIn("backend-rs", json.loads(draft["jobs"]))
+        self.assertIn("frontend", json.loads(draft["jobs"]))
+        # Without the path filter every job runs, so the sidecar matrix stays full.
+        huge = _select_sidecars([], every=True, changes=(), draft=True)
+        self.assertEqual(json.loads(huge["matrix"]), _legs())
+        ready = _select_sidecars(["services/sofidy-auth/main.py"], changes=every)
+        self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(json.loads(ready["jobs"])))
         self.assertTrue(DESKTOP_JOBS <= NON_BLOCKING)
         for name in _selectable(jobs):
             with self.subTest(job=name):
