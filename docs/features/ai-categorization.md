@@ -8,8 +8,9 @@ The deterministic categorization pipeline (rules + offline brand knowledge base)
 merchants it already knows; the long tail of unknown merchants stays in the inbox for manual
 sorting. This feature adds an **opt-in** LLM categorizer that absorbs that long tail, with a
 swappable provider (Anthropic, OpenAI, Google Gemini, Mistral, OpenRouter, Ollama, or a custom
-OpenAI-compatible endpoint) and member-tunable autonomy. It is **off by default** and never
-overrides a rule or manual choice.
+OpenAI-compatible endpoint) and member-tunable autonomy. Nothing is sent to a provider until an
+administrator configures one and a member runs the job, and it never overrides a rule or manual
+choice.
 
 The AI provider (provider type, API key, model, base URL) is configured at runtime through
 **Admin → Settings → AI categorization** and stored encrypted in the database — no env vars,
@@ -22,7 +23,12 @@ advanced mode and opens `/admin?tab=ai` directly.
 
 AI is a **fallback layer**, not a replacement. The deterministic pipeline runs first and always
 wins; the LLM is only asked about transactions still uncategorized afterwards, and only when the
-member has enabled it. It runs as a **background job** (not inline during sync, which must stay fast
+member asks for it. There is no per-member switch: the job runs only from an explicit request
+(the **Automate** menu or the MCP tool), so that request is the opt-in, and the action is offered
+whenever a provider is configured (`aiAvailable` on `GET /api/budget/settings`). The switch that
+used to sit in Budget → Manage had to be found and turned on after configuring the provider, and
+the menu offered nothing until then; see the
+[decision](../decisions/2026-12-01-ai-categorization-without-member-switch.md). It runs as a **background job** (not inline during sync, which must stay fast
 and offline), triggered on demand from the inbox.
 
 When a member clicks "Categorize with AI", `POST /api/transactions/categorize-ai` returns **202
@@ -117,7 +123,8 @@ inbox can render "AI: Transport · 92%" and pre-select that category — accepti
 - `backend-rs/src/admin/settings.rs` — `PUT /api/admin/settings/ai` + `POST /api/admin/settings/ai/test` + `POST /api/admin/settings/ai/models` + `GET /api/admin/ai-calls`
 - `backend-rs/migrations/V41__ai_categorization.sql` — settings + suggestion columns
 - `backend-rs/migrations/V42__ai_call_log.sql` — `ai_call_log` table
-- `frontend/.../pages/budget/ManageTab.tsx` — `AiCategorizationCard` (toggle + mode + sensitivity)
+- `frontend/.../pages/budget/ManageTab.tsx` — the AI row of the budget preferences: mode and
+  sensitivity when a provider is configured, a link to configure one (admin) otherwise
 - `frontend/.../pages/budget/CategorizeTab.tsx` — suggestion chip + "Categorize with AI" button + live job progress poll
 - `frontend/.../pages/admin/sections/AiCategorizationSection.tsx` — admin UI: provider, pre-filled base URL, model with `<datalist>` suggestions, parallel requests, API key, test button
 - `frontend/.../pages/admin/sections/AiActivitySection.tsx` — admin "AI activity" modal: paginated call log with expandable prompt/response + total token counts

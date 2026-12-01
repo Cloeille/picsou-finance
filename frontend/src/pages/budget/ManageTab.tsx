@@ -62,6 +62,7 @@ function BudgetPreferencesCard() {
   const location = useLocation()
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
+  const setAdvancedMode = useAppStore((s) => s.setAdvancedMode)
   const { data, isLoading, isError, refetch } = useBudgetSettings()
   const update = useUpdateBudgetSettings()
 
@@ -75,7 +76,6 @@ function BudgetPreferencesCard() {
   function save(patch: {
     cycleStartDay?: number
     logoFetchEnabled?: boolean
-    aiCategorizationEnabled?: boolean
     aiMode?: AiCategorizationMode
     aiConfidenceThreshold?: number
   }) {
@@ -83,7 +83,6 @@ function BudgetPreferencesCard() {
     update.mutate({
       cycleStartDay: data.cycleStartDay,
       logoFetchEnabled: data.logoFetchEnabled,
-      aiCategorizationEnabled: data.aiCategorizationEnabled,
       aiMode: data.aiMode,
       aiConfidenceThreshold: data.aiConfidenceThreshold,
       ...patch,
@@ -147,34 +146,38 @@ function BudgetPreferencesCard() {
 
             {/* AI categorization */}
             <div className="py-4 last:pb-1">
+              {/* No on/off switch: the provider an administrator configures is what makes AI
+                  categorization available, and it only runs from the "Automate" menu. */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <Label htmlFor="ai-enabled" className="text-sm font-medium text-foreground">
-                  {t('budget.settings.aiTitle')}
-                </Label>
-                <div className="flex shrink-0 items-center gap-3">
-                  {isAdmin && isAdvancedMode && data.aiCategorizationEnabled && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => navigate('/admin?tab=ai', { state: buildBackState(location) })}
-                    >
-                      <GearSix className="size-3.5" aria-hidden="true" />
-                      {t('budget.categorize.aiSettings')}
-                    </Button>
-                  )}
-                  <Switch
-                    id="ai-enabled"
-                    aria-label={t('budget.settings.aiEnableLabel')}
-                    className="shrink-0"
-                    checked={data.aiCategorizationEnabled}
-                    disabled={update.isPending}
-                    onCheckedChange={(checked) => save({ aiCategorizationEnabled: checked })}
-                  />
+                <div className="space-y-0.5">
+                  <p className="text-sm font-medium text-foreground">{t('budget.settings.aiTitle')}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {data.aiAvailable
+                      ? t('budget.settings.aiAvailableHint')
+                      : isAdmin
+                        ? t('budget.settings.aiMissingAdmin')
+                        : t('budget.settings.aiMissingMember')}
+                  </p>
                 </div>
+                {isAdmin && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={() => {
+                      // The AI tab of /admin is an advanced-mode surface.
+                      if (!isAdvancedMode) setAdvancedMode(true)
+                      navigate('/admin?tab=ai', { state: buildBackState(location) })
+                    }}
+                  >
+                    <GearSix className="size-3.5" aria-hidden="true" />
+                    {data.aiAvailable ? t('budget.categorize.aiSettings') : t('budget.categorize.configureAi')}
+                  </Button>
+                )}
               </div>
 
-              {data.aiCategorizationEnabled && (
+              {data.aiAvailable && (
                 <div
                   className={
                     data.aiMode === 'AUTO_HIGH_CONFIDENCE'

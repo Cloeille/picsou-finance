@@ -1,5 +1,10 @@
-//! BudgetSettingsController and BudgetSettingsService: the member's payday cycle start day and
-//! the logo / AI categorization switches, created with the defaults on first read.
+//! BudgetSettingsController and BudgetSettingsService: the member's payday cycle start day, the
+//! logo switch and how AI categorization applies its answers, created with the defaults on first
+//! read.
+//!
+//! AI categorization has no switch of its own: it runs only when the member asks for it, so the
+//! request is the opt-in, and it is offered whenever an administrator configured a provider
+//! (`aiAvailable`). The `ai_categorization_enabled` column is no longer read or written.
 
 use axum::extract::State;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -72,20 +77,30 @@ pub async fn get_or_create(
 pub struct BudgetSettingsResponse {
     pub cycle_start_day: i32,
     pub logo_fetch_enabled: bool,
-    pub ai_categorization_enabled: bool,
+    /// Whether an AI provider is configured, so "categorize with AI" can do something.
+    pub ai_available: bool,
     pub ai_mode: AiCategorizationMode,
     pub ai_confidence_threshold: i32,
     pub current_cycle_start: NaiveDate,
     pub current_cycle_end: NaiveDate,
 }
 
-fn response(settings: &BudgetSettings, on: NaiveDate) -> BudgetSettingsResponse {
+/// Whether the instance has an AI provider; without one a categorization job only abstains.
+pub async fn ai_available(state: &AppState) -> bool {
+    state.budget.ai.get().provider().await.0 != "none"
+}
+
+fn response(
+    settings: &BudgetSettings,
+    on: NaiveDate,
+    ai_available: bool,
+) -> BudgetSettingsResponse {
     let day = i32::from(settings.cycle_start_day);
     let cycle = cycle::cycle_for(on, u32::try_from(day).unwrap_or(1));
     BudgetSettingsResponse {
         cycle_start_day: day,
         logo_fetch_enabled: settings.logo_fetch_enabled,
-        ai_categorization_enabled: settings.ai_categorization_enabled,
+        ai_available,
         ai_mode: settings.ai_mode,
         ai_confidence_threshold: settings.ai_confidence_threshold,
         current_cycle_start: cycle.start,
@@ -98,7 +113,11 @@ async fn get(
     auth: Auth,
 ) -> AppResult<axum::Json<BudgetSettingsResponse>> {
     let settings = get_or_create(&state.db, auth.member_id, state.clock.now()).await?;
-    Ok(axum::Json(response(&settings, state.clock.today())))
+    Ok(axum::Json(response(
+        &settings,
+        state.clock.today(),
+        ai_available(&state).await,
+    )))
 }
 
 /// BudgetSettingsRequest. Primitive fields read a missing or null value as 0 / false.
@@ -109,8 +128,6 @@ pub struct BudgetSettingsRequest {
     cycle_start_day: Option<i32>,
     #[serde(default)]
     logo_fetch_enabled: Option<bool>,
-    #[serde(default)]
-    ai_categorization_enabled: Option<bool>,
     ai_mode: Option<AiCategorizationMode>,
     #[serde(default)]
     ai_confidence_threshold: Option<i32>,
@@ -138,24 +155,26 @@ async fn update(
     let mut settings = get_or_create(&state.db, auth.member_id, now).await?;
     settings.cycle_start_day = i16::try_from(req.cycle_start_day.unwrap_or(0)).unwrap_or(1);
     settings.logo_fetch_enabled = req.logo_fetch_enabled.unwrap_or(false);
-    settings.ai_categorization_enabled = req.ai_categorization_enabled.unwrap_or(false);
     settings.ai_mode = req
         .ai_mode
         .unwrap_or(AiCategorizationMode::AutoHighConfidence);
     settings.ai_confidence_threshold = req.ai_confidence_threshold.unwrap_or(0);
     settings.updated_at = now;
     crate::db::query(
-        "UPDATE budget_settings SET cycle_start_day = $2, logo_fetch_enabled = $3, ai_categorization_enabled = $4, \
-         ai_mode = $5, ai_confidence_threshold = $6, updated_at = $7 WHERE id = $1",
+        "UPDATE budget_settings SET cycle_start_day = $2, logo_fetch_enabled = $3, \
+         ai_mode = $4, ai_confidence_threshold = $5, updated_at = $6 WHERE id = $1",
     )
     .bind(settings.id)
     .bind(settings.cycle_start_day)
     .bind(settings.logo_fetch_enabled)
-    .bind(settings.ai_categorization_enabled)
     .bind(settings.ai_mode)
     .bind(settings.ai_confidence_threshold)
     .bind(now)
     .execute(&state.db)
     .await?;
-    Ok(axum::Json(response(&settings, state.clock.today())))
+    Ok(axum::Json(response(
+        &settings,
+        state.clock.today(),
+        ai_available(&state).await,
+    )))
 }

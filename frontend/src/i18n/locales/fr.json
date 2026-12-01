@@ -1204,6 +1204,9 @@
     "categorize": {
       "subtitle": "Affectez une catégorie aux transactions non classées.",
       "recategorize": "Recatégoriser",
+      "recategorized_one": "{{count}} opération catégorisée automatiquement.",
+      "recategorized_other": "{{count}} opérations catégorisées automatiquement.",
+      "recategorizedNone": "Aucune opération en attente n'a pu être catégorisée automatiquement.",
       "categorizeAi": "Catégoriser par intelligence artificielle",
       "aiSuggested": "Suggestion d'intelligence artificielle : {{name}} ({{confidence}})",
       "selectCategory": "Choisir une catégorie",
@@ -1283,8 +1286,10 @@
       "logoHint": "Affiche le logo des enseignes à la place de leurs initiales.",
       "logoFetchLabel": "Afficher les logos en ligne",
       "aiTitle": "Catégorisation par intelligence artificielle",
+      "aiAvailableHint": "Lancez-la depuis « Automatiser » dans l'onglet À catégoriser. Elle ne traite que les opérations que vos règles n'ont pas reconnues.",
+      "aiMissingAdmin": "Aucune intelligence artificielle n'est configurée. Configurez-en une pour catégoriser les opérations restantes.",
+      "aiMissingMember": "Aucune intelligence artificielle n'est configurée sur ce Picsou. L'administrateur peut en ajouter une.",
       "aiHint": "Laissez un modèle proposer une catégorie pour les opérations non reconnues par vos règles.",
-      "aiEnableLabel": "Activer l'intelligence artificielle",
       "aiModeLabel": "Comportement de l'intelligence artificielle",
       "aiModeOption": {
         "SUGGEST": "Seulement suggérer",
