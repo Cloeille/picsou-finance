@@ -66,6 +66,8 @@ pub struct Inner {
     /// Outbound HTTP (providers, sidecars); tests point base URLs at wiremock through Config.
     pub http: reqwest::Client,
     pub setup_complete: AtomicBool,
+    /// The CORS origins and secure-cookie mode the middleware reads on every request.
+    pub security_settings: setup_auth::settings::SecurityCache,
     /// Per-process CSPRNG secret stored in the `picsou_desktop_gate` HttpOnly cookie after
     /// `GET /api/auth/desktop-bootstrap` consumes the one-shot launch token.
     pub desktop_gate_cookie_secret: String,
@@ -164,6 +166,7 @@ impl AppState {
             connectors,
             db,
             setup_complete: AtomicBool::new(false),
+            security_settings: setup_auth::settings::SecurityCache::default(),
             desktop_gate_cookie_secret,
             desktop_bootstrap_consumed: AtomicBool::new(false),
             login_timing: TimingEqualizer::default(),

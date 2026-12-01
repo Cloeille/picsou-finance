@@ -198,6 +198,51 @@ async fn cors_follows_the_allow_list() {
     );
 }
 
+#[tokio::test]
+async fn an_allow_list_change_applies_to_the_next_request() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("ALLOWED_ORIGINS", "https://app.example")
+        .spawn()
+        .await;
+    let preflight = |origin: &'static str| {
+        app.client()
+            .request(reqwest::Method::OPTIONS, "/api/auth/login")
+            .header("origin", origin)
+            .header("access-control-request-method", "POST")
+            .send()
+    };
+    // These first requests fill the middleware's copy of the settings.
+    assert_eq!(
+        preflight("https://app.example").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        preflight("https://new.example").await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    let admin = app.login_admin().await;
+    let saved = admin
+        .put("/api/admin/settings/security")
+        .json(&json!({"allowedOrigins": ["https://new.example"], "secureCookies": false}))
+        .send()
+        .await;
+    assert_eq!(saved.status, StatusCode::NO_CONTENT);
+
+    let now_allowed = preflight("https://new.example").await;
+    assert_eq!(now_allowed.status, StatusCode::OK);
+    assert_eq!(
+        now_allowed.header("access-control-allow-origin"),
+        Some("https://new.example")
+    );
+    assert_eq!(
+        preflight("https://app.example").await.status,
+        StatusCode::FORBIDDEN,
+        "the stored list replaces ALLOWED_ORIGINS at once"
+    );
+}
+
 async fn raw_http_exchange(base_url: &str, request: &[u8]) -> (String, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

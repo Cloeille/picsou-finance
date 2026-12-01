@@ -505,14 +505,9 @@ pub async fn security(
             ));
         }
     };
-    settings::upsert(
-        &state.db,
-        settings::CORS_ALLOWED_ORIGINS,
-        &origins.join(","),
-    )
-    .await?;
-    settings::upsert(
-        &state.db,
+    settings::upsert_security(&state, settings::CORS_ALLOWED_ORIGINS, &origins.join(",")).await?;
+    settings::upsert_security(
+        &state,
         settings::SECURE_COOKIES,
         if req.secure_cookies { "true" } else { "false" },
     )
