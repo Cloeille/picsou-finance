@@ -276,10 +276,12 @@ pub fn consent_valid_until(
     now: chrono::DateTime<chrono::Utc>,
     max_consent_seconds: Option<i64>,
 ) -> chrono::DateTime<chrono::Utc> {
-    let cap = chrono::Duration::days(MAX_CONSENT_DAYS);
+    // Capped in seconds before building a Duration: Duration::seconds panics past ~i64::MAX/1000,
+    // and the value comes from the bank catalog.
+    let cap_seconds = MAX_CONSENT_DAYS * 86_400;
     match max_consent_seconds.filter(|s| *s > CONSENT_MARGIN_MINUTES * 60) {
         Some(seconds) => {
-            now + chrono::Duration::seconds(seconds).min(cap)
+            now + chrono::Duration::seconds(seconds.min(cap_seconds))
                 - chrono::Duration::minutes(CONSENT_MARGIN_MINUTES)
         }
         None => now + chrono::Duration::days(DEFAULT_CONSENT_DAYS),
@@ -743,6 +745,11 @@ mod consent_tests {
     fn never_asks_more_than_180_days() {
         assert_eq!(
             consent_valid_until(now(), Some(400 * 86_400)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+        // A catalog value no Duration can hold is capped, never a panic.
+        assert_eq!(
+            consent_valid_until(now(), Some(i64::MAX)),
             now() + Duration::days(180) - Duration::minutes(10)
         );
     }
