@@ -151,15 +151,16 @@ pub async fn daily_snapshots(state: &AppState) -> AppResult<usize> {
                 Some(snap) => {
                     snapshots::update_amounts(&state.db, snap.id, val.live_eur, val.invested_eur)
                         .await
+                        .map(|_| ())
                 }
-                None => {
-                    snapshots::insert(
-                        &state.db,
-                        &NewSnapshot::derived(account.id, today, val.live_eur, val.invested_eur),
-                        now,
-                    )
-                    .await
-                }
+                // A sync may have written today's row while the valuation ran: keep it.
+                None => snapshots::insert_if_absent(
+                    &state.db,
+                    &NewSnapshot::derived(account.id, today, val.live_eur, val.invested_eur),
+                    now,
+                )
+                .await
+                .map(|_| ()),
             };
             match write {
                 Ok(_) => written += 1,
@@ -333,9 +334,13 @@ pub fn run_60s_cleanups(state: &AppState) {
     state.transfer.purge_expired();
     state.sync.finary.purge_expired(now);
     state.mcp.evict_idle_streamable(now);
+    crate::connectors::amex::evict_expired_pending_logins(state);
+    crate::connectors::bourso::evict_expired_pending_logins(state);
+    crate::connectors::bpce::evict_expired_pending_logins(state);
     crate::connectors::cic::evict_expired_pending_credentials(state);
     crate::connectors::lbp::evict_expired_pending_logins(state);
     crate::connectors::bnp::evict_expired_pending_logins(state);
+    crate::connectors::revolut::evict_expired_pending_logins(state);
     state.connectors.cmes_logins.evict_expired(now);
     state.connectors.natixis_logins.evict_expired(now);
 }

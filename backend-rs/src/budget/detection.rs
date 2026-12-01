@@ -6,6 +6,8 @@
 //! Java computes the ratios and the score in double; they are computed here in Decimal, which
 //! agrees except where a value lands within rounding noise of a threshold.
 
+use std::collections::HashMap;
+
 use chrono::{Days, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy};
 
@@ -318,17 +320,34 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let from = today
         .checked_sub_days(Days::new(LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
-    let transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    let mut transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
+    // The grouping and the analysis are CPU only: done before the write transaction, so
+    // SQLite's writer is held for the writes alone.
+    let candidates: Vec<(Candidate, Vec<Transaction>)> = group_by_identity(transactions)
+        .into_iter()
+        .filter_map(|group| analyse(&group).map(|candidate| (candidate, group)))
+        .filter(|(candidate, _)| !java_is_blank(&candidate.label))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(0);
+    }
     let mut upserted = 0;
     let mut conn = state.db.begin().await?;
-    for group in group_by_identity(transactions) {
-        let Some(candidate) = analyse(&group) else {
-            continue;
-        };
-        if java_is_blank(&candidate.label) {
-            continue;
-        }
-        if upsert(state, &mut conn.as_handle(), member_id, &candidate, &group).await? {
+    // Read once, then kept current as candidates are saved, so a later candidate with the
+    // same label sees the series an earlier one wrote, as a fresh read would.
+    let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
+    for (candidate, group) in &candidates {
+        if upsert(
+            state,
+            &mut conn.as_handle(),
+            &mut series,
+            member_id,
+            candidate,
+            group,
+        )
+        .await?
+        {
             upserted += 1;
         }
     }
@@ -339,11 +358,13 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
 async fn upsert(
     state: &AppState,
     conn: &mut DbHandle<'_>,
+    known: &mut HashMap<String, Series>,
     member_id: i64,
     c: &Candidate,
     group: &[Transaction],
 ) -> AppResult<bool> {
-    let existing = recurring::find_by_label(&mut *conn, member_id, &c.label).await?;
+    let key = recurring::label_key(&c.label);
+    let existing = known.get(&key).cloned();
     if existing
         .as_ref()
         .is_some_and(|s| s.status == RecurringStatus::Ignored)
@@ -395,6 +416,8 @@ async fn upsert(
         series.auto_confirmed = true;
     }
     let id = recurring::save(&mut *conn, member_id, &series, state.clock.now()).await?;
+    series.id = id;
+    known.insert(key, series);
     let to_link: Vec<i64> = group
         .iter()
         .filter(|t| t.recurring_series_id != Some(id))

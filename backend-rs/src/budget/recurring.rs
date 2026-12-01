@@ -2,6 +2,8 @@
 //! manual add and edit, delete), the "what changed" activity feed with its undo, and the
 //! upcoming-payments calendar. Detection is in [super::detection].
 
+use std::collections::HashMap;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Days, Months, NaiveDate, Utc};
@@ -133,23 +135,30 @@ pub async fn series_of_member<'e>(
     .map(|rows: Vec<Series>| rows.into_iter().map(with_column_scales).collect())
 }
 
-/// Matches in Rust via [`str::to_lowercase`] instead of SQL `upper()` because SQLite's built-in
-/// `upper()` is ASCII-only (which would treat `"Élodie"` and `"élodie"` as distinct series).
-pub async fn find_by_label<'e>(
+/// The member's series keyed by [`label_key`], the oldest series first when two labels match.
+/// One read for a whole detection pass instead of one per candidate.
+pub async fn by_label<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
-    label: &str,
-) -> sqlx::Result<Option<Series>> {
-    let target = label.to_lowercase();
+) -> sqlx::Result<HashMap<String, Series>> {
     let rows: Vec<Series> =
         crate::db::query_as::<Series>(&format!("{SELECT} WHERE s.member_id = $1 ORDER BY s.id"))
             .bind(member_id)
             .fetch_all(db)
             .await?;
-    Ok(rows
-        .into_iter()
-        .find(|s| s.label.to_lowercase() == target)
-        .map(with_column_scales))
+    let mut series = HashMap::with_capacity(rows.len());
+    for row in rows {
+        series
+            .entry(label_key(&row.label))
+            .or_insert_with(|| with_column_scales(row));
+    }
+    Ok(series)
+}
+
+/// Labels match in Rust via [`str::to_lowercase`] instead of SQL `upper()` because SQLite's
+/// built-in `upper()` is ASCII-only (which would treat `"Élodie"` and `"élodie"` as distinct).
+pub fn label_key(label: &str) -> String {
+    label.to_lowercase()
 }
 
 /// Restores the NUMERIC(20, 2) scale of zero amounts, as JDBC reads them.

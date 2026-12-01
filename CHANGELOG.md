@@ -27,6 +27,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CSV statement import no longer blocks the database on exchange rates.** The import of a
   statement into a non-EUR manual account asks the rates it needs before it opens its write
   transaction, so a slow rate provider no longer stalls every other write on SQLite.
+- **No more unique-key failures on concurrent price and balance snapshots.** Price refreshes,
+  history backfills, syncs and the daily snapshot job write the day's row with one atomic
+  statement, so two writers of the same day no longer abort each other (a failed sync on
+  PostgreSQL).
+- **OAuth2 connected-app revocation, username changes, and member deletion.** Revoking a connected
+  app in Settings → Connected apps now removes its stored OAuth2 consent so the client must obtain
+  interactive consent again to reconnect. Changing a username now moves the user's OAuth2
+  authorizations and consents to the new username in the same transaction, and deleting a family
+  member removes their OAuth2 authorizations and consents so another member cannot inherit them.
+- **Enable Banking: no immediate second call after a failed sync.** The automatic retry step leaves
+  a requisition alone for 30 minutes after it failed, so one sync run no longer calls the bank twice
+  for it and spends its daily PSD2 quota.
+- **BoursoBank (native): movement window on the app's day.** The native BoursoBank connector
+  computes "today" in `APP_TIMEZONE` instead of the container's time zone, so a sync just after
+  midnight in Paris no longer misses the day's movements on a UTC host.
+- **Admin forms keep unsaved edits across background refetches.** The Enable Banking and Security
+  sections on `/admin` no longer reset dirty inputs when `['admin', 'settings']` refetches (on
+  reconnect, 60 s staleness, keypair updates, or sibling saves); they now sync incoming settings
+  only when pristine and reset explicitly after a successful save or CORS reload from environment.
+- **Savings interest projection: current-quinzaine deposits and non-negative accrual.** Yearly
+  interest projections on French savings books (*livrets*) now include deposits dated on or before
+  the projection date in future quinzaines, exclude movements dated after the projection date, and
+  floor per-quinzaine interest-bearing capital at zero so same-quinzaine withdrawals never accrue
+  negative interest.
+- **Backend security hardening (AI test redirects, multi-header `X-Forwarded-For`, secret key file
+  permissions).** `POST /api/admin/settings/ai/test` now uses the non-redirecting AI HTTP client so
+  `x-api-key` and `Authorization` headers cannot be forwarded on `3xx` redirects; trusted-proxy
+  client IP resolution now walks all `X-Forwarded-For` header values right to left; and Enable
+  Banking private keys and setup-generated crypto keys are now created directly with mode `0600` on
+  Unix while surfacing permission errors instead of discarding them.
+- **Budget totals in euros for foreign-currency transactions.** Envelopes, cashflow, flow, spending,
+  allocation and recurring detection convert a USD (or any non-EUR) transaction to euros instead of
+  adding it 1:1 to euro amounts.
+- **Trade Republic: fail closed on partial sub-account failures and keep WebSocket fragments across Ping/Pong.**
+  Securities accounts with multiple `secAccNo` sub-portfolios no longer overwrite existing holdings
+  and balances with a partial snapshot when one sub-account errors or times out, and `TR Crypto` is
+  kept untouched unless every `default` sub-account answered cleanly. The Trade Republic WebSocket
+  client also handles `Ping`/`Pong` control frames inside the fragmentation loop per RFC 6455 §5.4
+  instead of dropping in-progress fragmented portfolio messages.
+- **Hardened MFA verification and credential-change throttling.** `mfa_challenge_token` now carries
+  the user's `token_version` and `POST /api/auth/mfa/verify` rejects challenges when the account is
+  deactivated or `token_version` has changed (e.g. after a password change or admin recovery).
+  `mfa/verify`, `mfa/enroll/init`, and `PUT /api/desktop/lock` now throttle per user (with an
+  additional per-IP cap on `mfa/verify`), and `mfa/enroll/verify`, `mfa/disable`,
+  `mfa/recovery-codes/regenerate`, and `POST /api/auth/change-password` are rate-limited per user.
+- **DEGIRO (Python sidecar): currencies and foreign cash.** The `degiro-auth` sidecar used when
+  native sidecars are off now reports each position's currency and every non-zero cash pocket, so
+  the backend converts USD, GBp or CHF holdings to euros instead of counting them 1:1, and it
+  refuses a portfolio whose position currency it cannot identify.
+- **Member deletion with a Revolut connection.** Deleting a family member who had connected Revolut
+  failed with a foreign-key error because `revolut_session.member_id` lacked `ON DELETE CASCADE`;
+  paired PostgreSQL (`V161`) and SQLite (`V8`) migrations now cascade the session on member deletion.
 - **Silent token refresh on bank connector logins and account security routes.** An expired access
   token during a bank connector sign-in (`/*/auth/*`) or an authenticated `/auth/*` call (2FA
   settings, active sessions, username change) now silently refreshes and retries instead of failing
@@ -75,6 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
   tokens, and the dividends carousel switches from smooth to instant scrolling when
   `prefers-reduced-motion` is enabled.
+- **Foreign-currency loans: EUR valuation.** A `LOAN` account kept in another currency (USD,
+  CHF, GBP…) is now converted to EUR in net worth, balance snapshots, the dashboard's monthly
+  payments and their total. Its repaid percentage is computed in the loan's own currency, so an
+  exchange rate no longer shows fake repayment on day one.
 - **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
   Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
   alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on

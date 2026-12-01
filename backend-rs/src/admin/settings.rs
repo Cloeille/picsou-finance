@@ -499,14 +499,9 @@ pub async fn update_security(
                 .into(),
         ));
     };
-    settings::upsert(
-        &state.db,
-        settings::CORS_ALLOWED_ORIGINS,
-        &origins.join(","),
-    )
-    .await?;
-    settings::upsert(
-        &state.db,
+    settings::upsert_security(&state, settings::CORS_ALLOWED_ORIGINS, &origins.join(",")).await?;
+    settings::upsert_security(
+        &state,
         settings::SECURE_COOKIES,
         if req.secure_cookies { "true" } else { "false" },
     )
@@ -616,7 +611,7 @@ pub async fn reload_cors_from_env(
             "Wildcard origins are not allowed with credentialed CORS.".into(),
         ));
     }
-    settings::upsert(&state.db, settings::CORS_ALLOWED_ORIGINS, &parsed.join(",")).await?;
+    settings::upsert_security(&state, settings::CORS_ALLOWED_ORIGINS, &parsed.join(",")).await?;
     tracing::info!(
         "setup.security.cors-reloaded-from-env origins={}",
         parsed.len()
