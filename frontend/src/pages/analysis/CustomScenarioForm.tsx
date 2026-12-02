@@ -27,8 +27,8 @@ function Field({
   onChange: (value: string) => void
 }) {
   return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id} className="text-sm text-foreground">{label}</Label>
+    <div className="flex flex-col justify-end gap-1.5">
+      <Label htmlFor={id} className="text-sm leading-snug text-foreground">{label}</Label>
       <NumericInput
         id={id}
         value={value}
@@ -56,7 +56,7 @@ export function CustomScenarioForm({
 
   return (
     <div className="space-y-4 rounded-xl border border-border/60 bg-muted/25 p-4">
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3 2xl:grid-cols-5">
         {SHOCK_CLASSES.map((cls) => (
           <Field
             key={cls}
@@ -71,7 +71,7 @@ export function CustomScenarioForm({
           />
         ))}
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid items-end gap-3 sm:grid-cols-3">
         <Field
           id="simulation-income-loss"
           label={t('analysis.simulation.custom.incomeLossMonths')}

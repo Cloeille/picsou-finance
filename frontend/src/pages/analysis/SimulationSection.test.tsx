@@ -210,4 +210,20 @@ describe('SimulationSection', () => {
       AMOUNT_MASK,
     )
   })
+
+  it('bottom-aligns custom scenario inputs on every row and waits until 2xl before 5 columns', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+
+    const shockGrid = screen
+      .getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.REAL_ESTATE')
+      .closest('.grid')
+    const assumptionsGrid = screen
+      .getByLabelText('analysis.simulation.custom.monthlyExpenses')
+      .closest('.grid')
+
+    expect(shockGrid).toHaveClass('items-end', '2xl:grid-cols-5')
+    expect(shockGrid).not.toHaveClass('lg:grid-cols-5')
+    expect(assumptionsGrid).toHaveClass('items-end')
+  })
 })
