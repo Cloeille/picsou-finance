@@ -2,7 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BudgetSettings } from '@/types/api'
 
 vi.stubGlobal('localStorage', {
   getItem: () => null,
@@ -41,8 +42,41 @@ vi.mock('@/stores/app-store', () => {
 vi.mock('@/hooks/use-money', () => ({
   useMoney: () => ({ format: (value: number) => String(value), amount: (value: number) => String(value) }),
 }))
+const budgetHooksState = {
+  settings: {
+    cycleStartDay: 5,
+    logoFetchEnabled: false,
+    aiAvailable: true,
+    aiMode: 'AUTO_HIGH_CONFIDENCE',
+    aiConfidenceThreshold: 80,
+    currentCycleStart: '2026-01-05',
+    currentCycleEnd: '2026-02-04',
+  } as BudgetSettings | undefined,
+  isError: false,
+  refetch: vi.fn(),
+  mutate: vi.fn(),
+  isPending: false,
+  mutateError: false,
+  queryCallCount: 0,
+}
+
 vi.mock('@/features/auth/hooks', () => ({
   useLogout: () => ({ mutate: vi.fn() }),
+}))
+vi.mock('@/features/budget/hooks', () => ({
+  useBudgetSettings: () => {
+    budgetHooksState.queryCallCount += 1
+    return {
+      data: budgetHooksState.settings,
+      isError: budgetHooksState.isError,
+      refetch: budgetHooksState.refetch,
+    }
+  },
+  useUpdateBudgetSettings: () => ({
+    mutate: budgetHooksState.mutate,
+    isPending: budgetHooksState.isPending,
+    isError: budgetHooksState.mutateError,
+  }),
 }))
 vi.mock('./security/SecuritySection', () => ({ SecuritySection: () => null }))
 vi.mock('./sections/AccessKeysSection', () => ({ AccessKeysSection: () => null }))
@@ -53,6 +87,24 @@ vi.mock('./sections/DeletedAccountsSection', () => ({ DeletedAccountsSection: ()
 const { SettingsPage } = await import('./SettingsPage')
 
 describe('SettingsPage', () => {
+  beforeEach(() => {
+    budgetHooksState.settings = {
+      cycleStartDay: 5,
+      logoFetchEnabled: false,
+      aiAvailable: true,
+      aiMode: 'AUTO_HIGH_CONFIDENCE',
+      aiConfidenceThreshold: 80,
+      currentCycleStart: '2026-01-05',
+      currentCycleEnd: '2026-02-04',
+    }
+    budgetHooksState.isError = false
+    budgetHooksState.refetch = vi.fn()
+    budgetHooksState.mutate = vi.fn()
+    budgetHooksState.isPending = false
+    budgetHooksState.mutateError = false
+    budgetHooksState.queryCallCount = 0
+  })
+
   afterEach(cleanup)
 
   it('links the About section to the canonical GitHub repository without a What\'s new button', () => {
@@ -141,5 +193,116 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('textbox', { name: 'settings.username' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common.save' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common.cancel' })).toBeInTheDocument()
+  })
+
+  it('toggles brand and bank logos on and off from Appearance while preserving other budget settings', () => {
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(budgetHooksState.queryCallCount).toBeGreaterThan(0)
+    const toggle = screen.getByRole('switch', { name: 'budget.settings.logoTitle' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle).toHaveAttribute('aria-describedby', 'appearance-brand-logos-hint')
+    expect(toggle).not.toBeDisabled()
+    expect(screen.getByText('budget.settings.logoHint')).toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(budgetHooksState.mutate).toHaveBeenCalledTimes(1)
+    expect(budgetHooksState.mutate).toHaveBeenCalledWith({
+      cycleStartDay: 5,
+      logoFetchEnabled: true,
+      aiMode: 'AUTO_HIGH_CONFIDENCE',
+      aiConfidenceThreshold: 80,
+    })
+
+    unmount()
+    budgetHooksState.mutate.mockClear()
+    budgetHooksState.settings = { ...budgetHooksState.settings!, logoFetchEnabled: true }
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const enabledToggle = screen.getByRole('switch', { name: 'budget.settings.logoTitle' })
+    expect(enabledToggle).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(enabledToggle)
+    expect(budgetHooksState.mutate).toHaveBeenCalledWith({
+      cycleStartDay: 5,
+      logoFetchEnabled: false,
+      aiMode: 'AUTO_HIGH_CONFIDENCE',
+      aiConfidenceThreshold: 80,
+    })
+  })
+
+  it('disables the brand logos switch while saving and surfaces mutation errors', () => {
+    budgetHooksState.isPending = true
+
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const pendingToggle = screen.getByRole('switch', { name: 'budget.settings.logoTitle' })
+    expect(pendingToggle).toBeDisabled()
+    fireEvent.click(pendingToggle)
+    expect(budgetHooksState.mutate).not.toHaveBeenCalled()
+
+    unmount()
+    budgetHooksState.isPending = false
+    budgetHooksState.mutateError = true
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent('common.error')
+    expect(screen.getByRole('switch', { name: 'budget.settings.logoTitle' })).not.toBeDisabled()
+  })
+
+  it('disables the switch and offers a retry button when budget settings fail to load', () => {
+    budgetHooksState.settings = undefined
+    budgetHooksState.isError = true
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const toggle = screen.getByRole('switch', { name: 'budget.settings.logoTitle' })
+    expect(toggle).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('budget.settings.error')
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(budgetHooksState.refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not fetch budget settings when another settings tab is active', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings?tab=system']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(budgetHooksState.queryCallCount).toBe(0)
   })
 })
