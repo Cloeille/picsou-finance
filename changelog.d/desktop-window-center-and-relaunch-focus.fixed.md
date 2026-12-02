@@ -1,1 +1,0 @@
-- **Desktop**: center the main window inside the display work area on launch and bring the updated macOS app back to the foreground after installing an update.
