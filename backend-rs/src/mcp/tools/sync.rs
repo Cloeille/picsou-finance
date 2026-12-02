@@ -32,6 +32,7 @@ const BROKER_SOURCES: &[&str] = &[
     "natixis",
     "lbp",
     "bnp",
+    "bricks",
     "fortuneo",
     "amex",
     "ibkr",
@@ -63,7 +64,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "trigger_broker_sync",
             description: concat!(
-                "Refresh the authenticated member's existing broker connections: Trade Republic, BoursoBank, Bourse Direct, Amundi, Crédit Mutuel / CIC Épargne Salariale, CORUM, Natixis Interépargne, La Banque Postale, BNP Paribas / Hello bank!, Fortuneo, American Express, IBKR, and DEGIRO when the session is still active. Does not connect a new source. BoursoBank, Crédit Mutuel / CIC Épargne Salariale and CORUM (when its credentials are remembered) log in again with their stored credentials when the session has expired; no source completes a new second factor. Returns one status line per source.",
+                "Refresh the authenticated member's existing broker connections: Trade Republic, BoursoBank, Bourse Direct, Amundi, Crédit Mutuel / CIC Épargne Salariale, CORUM, Natixis Interépargne, La Banque Postale, BNP Paribas / Hello bank!, Bricks, Fortuneo, American Express, IBKR, and DEGIRO when the session is still active. Does not connect a new source. BoursoBank, Crédit Mutuel / CIC Épargne Salariale and CORUM (when its credentials are remembered) log in again with their stored credentials when the session has expired; no source completes a new second factor. Returns one status line per source.",
                 " Cooldown is shared by all MCP trigger tools for this member: one sync every 15 minutes, and four per day."
             ),
             scope: "sync:trigger",

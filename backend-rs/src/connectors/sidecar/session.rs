@@ -280,6 +280,7 @@ impl SidecarSession {
             SidecarBank::CaisseEpargne
             | SidecarBank::BanquePopulaire
             | SidecarBank::Bnp
+            | SidecarBank::Bricks
             | SidecarBank::Lbp
             | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
             SidecarBank::Natixis | SidecarBank::Cic | SidecarBank::Cmes | SidecarBank::Corum => {
