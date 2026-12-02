@@ -41,7 +41,8 @@ A session lived 30 days on the account this was verified against (better-auth `e
 
 The routes follow the other sidecar connectors: `POST /api/bricks/auth/initiate` (`email`,
 `password`), `POST /api/bricks/auth/complete` (`processId`, `code`, 4 to 10 digits),
-`POST /api/bricks/sync`, `GET /api/bricks/status` and `DELETE /api/bricks/session`. The session
+`POST /api/bricks/sync`, `GET /api/bricks/status` and `DELETE /api/bricks/session`. Sign-ins are
+limited to 5 per 15 minutes per IP and codes to 10, so a mistyped code can be typed again. The session
 lives in `sidecar_session` (bank `BRICKS`, PostgreSQL V166, SQLite V13), encrypted, with no stored
 password: Bricks e-mails a code at every sign-in, so an expired session (`SESSION_EXPIRED`)
 deactivates the row and waits for the member to reconnect.
@@ -104,6 +105,8 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
   while the context blocks service workers: every sync then failed with `UPSTREAM_UNAVAILABLE`.
 - Amounts are integer cents; a refunded contract is worth 0 and the wallet is outside the portfolio
   total.
+- A contract missing from a complete answer drops to 0: Bricks lists refunded contracts, so one it
+  no longer lists (a resale, for example) is no longer held.
 - Picsou Desktop does not ship Camoufox sidecars, so `bricks-auth` is Docker/Kubernetes only.
 
 ## Tests

@@ -27,7 +27,7 @@ fn portfolio(contracts: Vec<Value>, total: &str, wallet: &str, state: &str) -> V
 
 async fn balances(app: &picsou::testing::TestApp) -> Vec<(String, String, Decimal)> {
     picsou::db::query_as(
-        "SELECT external_account_id, type, current_balance FROM account ORDER BY external_account_id",
+        "SELECT external_account_id, type::text, current_balance FROM account ORDER BY external_account_id",
     )
     .fetch_all(&app.state.db)
     .await
@@ -128,6 +128,50 @@ async fn a_contract_refunded_after_a_sync_drops_to_zero() {
 }
 
 #[tokio::test]
+async fn a_contract_bricks_no_longer_lists_drops_to_zero() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/portfolio"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(portfolio(
+            vec![
+                contract("p-1", false, "100.00"),
+                contract("p-2", false, "50.00"),
+            ],
+            "150.00",
+            "0",
+            "s1",
+        )))
+        .up_to_n_times(1)
+        .mount(&sidecar)
+        .await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        portfolio(vec![contract("p-1", false, "100.00")], "100.00", "0", "s2"),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(client.post("/api/bricks/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            (
+                "bricks_property_p-1".into(),
+                "CROWDFUNDING".into(),
+                d("100.00")
+            ),
+            ("bricks_property_p-2".into(), "CROWDFUNDING".into(), d("0")),
+            ("bricks_wallet".into(), "CHECKING".into(), d("0")),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn contracts_that_miss_the_total_write_nothing() {
     let sidecar = MockServer::start().await;
     answer(
@@ -209,4 +253,52 @@ async fn the_login_sends_the_email_then_the_code_and_maps_a_wrong_code() {
     assert_eq!(wrong.json()["code"], "INVALID_OTP");
     assert_eq!(malformed.status, 422);
     assert!(session_of(&app, BANK, member_id).await.is_none());
+}
+
+#[tokio::test]
+async fn codes_have_their_own_rate_limit_apart_from_sign_ins() {
+    let sidecar = MockServer::start().await;
+    fail(
+        &sidecar,
+        "/initiate",
+        401,
+        json!({ "detail": "INVALID_CREDENTIALS" }),
+    )
+    .await;
+    fail(
+        &sidecar,
+        "/complete",
+        400,
+        json!({ "detail": "INVALID_OTP" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let sign_in = json!({ "email": "member@example.test", "password": "secret" });
+    for _ in 0..5 {
+        client
+            .post("/api/bricks/auth/initiate")
+            .json(&sign_in)
+            .send()
+            .await;
+    }
+    let code = json!({ "processId": "p-1", "code": "000000" });
+
+    let limited = client
+        .post("/api/bricks/auth/initiate")
+        .json(&sign_in)
+        .send()
+        .await;
+    let wrong = client
+        .post("/api/bricks/auth/complete")
+        .json(&code)
+        .send()
+        .await;
+
+    assert_eq!(limited.status, 429);
+    assert_eq!(
+        wrong.json()["code"],
+        "INVALID_OTP",
+        "a code is still checked after five sign-ins"
+    );
 }

@@ -66,7 +66,7 @@ const LOGIN: Login = Login {
 
 static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4,10}$").expect("regex"));
 static PROPERTY_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]{1,80}$").expect("regex"));
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]{1,100}$").expect("regex"));
 
 pub fn register(routes: &mut Routes) {
     routes
@@ -143,7 +143,8 @@ async fn complete(
     ip: ClientIp,
     Json(req): Json<CompleteRequest>,
 ) -> AppResult<AxumJson<SessionStatusResponse>> {
-    consume(&state, &policies::BRICKS_AUTH, &ip, AUTH_RATE_LIMITED)?;
+    // A wrong e-mailed code can be typed again, so codes get a bucket of their own.
+    consume(&state, &policies::BRICKS_COMPLETE, &ip, AUTH_RATE_LIMITED)?;
     let body = json!({ "processId": req.process_id, "code": req.code });
     let session = flow::complete(
         &state,
@@ -381,6 +382,35 @@ impl SyncStrategy for Strategy {
             }
             portfolio::write(state, conn, job.member_id, &account, &[], synced_at).await?;
         }
+        // The snapshot is complete and reconciled, so a contract it no longer lists is no longer held.
+        let listed: HashSet<&str> = prepared
+            .contracts
+            .iter()
+            .map(|c| c.external_id.as_str())
+            .collect();
+        for gone in
+            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, PROVIDER).await?
+        {
+            let Some(external_id) = gone.external_account_id.clone() else {
+                continue;
+            };
+            if !external_id.starts_with(CONTRACT_ID_PREFIX) || listed.contains(external_id.as_str())
+            {
+                continue;
+            }
+            let name = gone.name.clone();
+            let account = PortfolioAccount {
+                external_id: &external_id,
+                name: &name,
+                account_type: AccountType::Crowdfunding,
+                provider: PROVIDER,
+                color: ACCOUNT_COLOR,
+                balance_eur: Decimal::ZERO,
+                cash_balance: None,
+                invested_eur: Decimal::ZERO,
+            };
+            portfolio::write(state, conn, job.member_id, &account, &[], synced_at).await?;
+        }
         let wallet = PortfolioAccount {
             external_id: WALLET_ID,
             name: WALLET_NAME,
@@ -516,6 +546,21 @@ mod tests {
         assert_eq!(
             code(prepare(portfolio)),
             SidecarErrorCode::InvalidData.as_str()
+        );
+    }
+
+    #[test]
+    fn a_property_id_up_to_the_sidecars_cap_is_accepted() {
+        let longest = "a".repeat(100);
+        let prepared = prepare(raw(json!([contract(&longest, false, "0")]), "0")).unwrap();
+        assert_eq!(
+            prepared.contracts[0].external_id,
+            format!("bricks_property_{longest}")
+        );
+        let too_long = "a".repeat(101);
+        assert_eq!(
+            code(prepare(raw(json!([contract(&too_long, false, "0")]), "0"))),
+            SidecarErrorCode::UpstreamFormatChanged.as_str()
         );
     }
 
