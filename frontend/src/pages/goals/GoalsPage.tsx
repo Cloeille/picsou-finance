@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGoals, useCreateGoal, useUpdateGoal, useDeleteGoal } from '@/features/goals/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
@@ -20,12 +20,13 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton'
-import { GoalDetailModal } from './GoalDetailModal'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NumericInput } from '@/components/shared/NumericInput'
 import { DateInput } from '@/components/shared/DateInput'
+import { buildBackState } from '@/lib/back-navigation'
+import { formatApiError } from '@/lib/errors'
 import { formatDate, formatPercent, parseAmount, toLocalIsoDate } from '@/lib/utils'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
@@ -41,9 +42,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
+  CalendarBlank,
   Target,
   Plus,
   PencilSimple,
@@ -73,6 +76,7 @@ const emptyForm = {
 export function GoalsPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const { data: goals, isLoading, isError, refetch } = useGoals()
@@ -85,6 +89,7 @@ export function GoalsPage() {
   const [showForm, setShowForm] = useState(() => parseRecurringGoalPrefill(searchParams).open)
   const [editingGoal, setEditingGoal] = useState<GoalProgress | null>(null)
   const [deleteId, setDeleteId] = useState<number | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [form, setForm] = useState(() => {
     const prefill = parseRecurringGoalPrefill(searchParams)
     if (!prefill.open) return emptyForm
@@ -95,10 +100,21 @@ export function GoalsPage() {
       accountIds: prefill.accountIds,
     }
   })
-  const [detailGoalId, setDetailGoalId] = useState<number | null>(null)
-  // `?edit=<id>`, from the projection pointing at a plan that stopped paying in: open that
-  // plan's form once the list has loaded, then forget the parameter.
+  // `?edit=<id>`, from the projection or goal detail page: open that goal's form once loaded.
   const [pendingEditId, setPendingEditId] = useState(() => parseGoalEditParam(searchParams))
+  // Captured once from navigation state when entering via `?edit=<id>`, cleared on any manual open
+  // or when the target goal is missing so stale navigation state never hijacks later forms.
+  const [editReturn, setEditReturn] = useState<{ to: string; state: unknown } | null>(() => {
+    if (parseGoalEditParam(searchParams) == null) return null
+    const navState = location.state as { returnTo?: unknown; returnState?: unknown } | null
+    if (
+      typeof navState?.returnTo === 'string' &&
+      /^\/goals\/\d+(?:\/calendar)?(?:\?tab=(?:overview|calendar))?$/.test(navState.returnTo)
+    ) {
+      return { to: navState.returnTo, state: navState.returnState }
+    }
+    return null
+  })
   // Lazy initializer, not a bare `new Date()` in render: the React Compiler's `purity` rule
   // forbids reading the clock while rendering, and a date that changed every render would
   // re-evaluate which plans are running on every keystroke.
@@ -112,12 +128,14 @@ export function GoalsPage() {
     : []
 
   const openCreate = () => {
+    setEditReturn(null)
     setEditingGoal(null)
     setForm(emptyForm)
     setShowForm(true)
   }
 
-  const openEdit = (goal: GoalProgress) => {
+  const openEdit = (goal: GoalProgress, preserveReturn = false) => {
+    if (!preserveReturn) setEditReturn(null)
     setEditingGoal(goal)
     setForm({
       name: goal.name,
@@ -137,12 +155,22 @@ export function GoalsPage() {
   if (pendingEditId != null && goals) {
     setPendingEditId(null)
     const target = goals.find((g) => g.id === pendingEditId)
-    if (target) openEdit(target)
+    if (target) {
+      openEdit(target, true)
+    } else {
+      setEditReturn(null)
+    }
   }
 
   const closeForm = () => {
+    const returnTarget = editReturn
+    setEditReturn(null)
     setShowForm(false)
     setEditingGoal(null)
+    if (returnTarget) {
+      navigate(returnTarget.to, { replace: true, state: returnTarget.state })
+      return
+    }
     const linkParams = ['create', 'amount', 'accountId', 'edit']
     if (linkParams.some((key) => searchParams.has(key))) {
       const next = new URLSearchParams(searchParams)
@@ -218,10 +246,14 @@ export function GoalsPage() {
     form.type === 'RECURRING_INVESTMENT' &&
     hasIncompleteAllocations(form.allocations)
 
-  const handleConfirmDelete = () => {
-    if (deleteId != null) {
-      deleteGoal.mutate(deleteId)
+  const handleConfirmDelete = async () => {
+    if (deleteId == null) return
+    setDeleteError(null)
+    try {
+      await deleteGoal.mutateAsync(deleteId)
       setDeleteId(null)
+    } catch (err) {
+      setDeleteError(formatApiError(err, t))
     }
   }
 
@@ -280,7 +312,14 @@ export function GoalsPage() {
                 <GoalCard
                   key={goal.id}
                   goal={goal}
-                  onOpenDetail={() => setDetailGoalId(goal.id)}
+                  detailTo={`/goals/${goal.id}`}
+                  detailState={buildBackState(location)}
+                  onCalendar={() => navigate(`/goals/${goal.id}/calendar`, { state: buildBackState(location) })}
+                  onEdit={() => openEdit(goal)}
+                  onDelete={() => {
+                    setDeleteError(null)
+                    setDeleteId(goal.id)
+                  }}
                 />
               ))}
             </section>
@@ -304,46 +343,16 @@ export function GoalsPage() {
                   status={status}
                   schedule={planSchedule(goal, today)}
                   onEdit={() => openEdit(goal)}
-                  onDelete={() => setDeleteId(goal.id)}
+                  onDelete={() => {
+                    setDeleteError(null)
+                    setDeleteId(goal.id)
+                  }}
                 />
               ))}
             </section>
           )}
         </div>
       )}
-
-      {/* Goal detail modal */}
-      <GoalDetailModal
-        goalId={detailGoalId}
-        onClose={() => setDetailGoalId(null)}
-        onEdit={
-          detailGoalId != null
-            ? () => {
-                const target = goalList.find((g) => g.id === detailGoalId)
-                setDetailGoalId(null)
-                if (target) openEdit(target)
-              }
-            : undefined
-        }
-        onCalendar={
-          detailGoalId != null
-            ? () => {
-                const id = detailGoalId
-                setDetailGoalId(null)
-                navigate(`/goals/${id}/calendar`)
-              }
-            : undefined
-        }
-        onDelete={
-          detailGoalId != null
-            ? () => {
-                const id = detailGoalId
-                setDetailGoalId(null)
-                setDeleteId(id)
-              }
-            : undefined
-        }
-      />
 
       {/* Create / Edit dialog */}
       <Dialog open={showForm} onOpenChange={(open) => { if (!open) closeForm() }}>
@@ -521,11 +530,17 @@ export function GoalsPage() {
       {/* Delete confirm dialog */}
       <ConfirmDialog
         open={deleteId != null}
-        onOpenChange={(open) => { if (!open) setDeleteId(null) }}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteId(null)
+            setDeleteError(null)
+          }
+        }}
         title={t('goals.deleteGoal')}
         description={t('goals.deleteGoalConfirm', {
           name: goals?.find((g) => g.id === deleteId)?.name ?? '',
         })}
+        error={deleteError ?? undefined}
         onConfirm={handleConfirmDelete}
         loading={deleteGoal.isPending}
         variant="destructive"
@@ -624,8 +639,9 @@ function RecurringPlanCard({
                   <PencilSimple className="size-4" aria-hidden="true" />
                   {t('common.edit')}
                 </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  className="text-destructive focus:text-destructive"
+                  variant="destructive"
                   onSelect={onDelete}
                 >
                   <Trash className="size-4" aria-hidden="true" />
@@ -694,31 +710,58 @@ function RecurringPlanCard({
 
 interface GoalCardProps {
   goal: GoalProgress
-  onOpenDetail: () => void
+  detailTo: string
+  detailState: unknown
+  onCalendar: () => void
+  onEdit: () => void
+  onDelete: () => void
 }
 
-function GoalCard({ goal, onOpenDetail }: GoalCardProps) {
+function GoalCard({ goal, detailTo, detailState, onCalendar, onEdit, onDelete }: GoalCardProps) {
   const { t } = useTranslation()
 
   return (
-    <Card
-      role="button"
-      tabIndex={0}
-      className="cursor-pointer py-4 transition-colors hover:border-foreground/20 hover:bg-muted/20"
-      onClick={onOpenDetail}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onOpenDetail()
-        }
-      }}
-    >
+    <Card className="relative py-4 transition-colors hover:border-foreground/20 hover:bg-muted/20">
       <CardContent>
-        {/* Header: goal name */}
+        {/* Header: stretched link on the goal name (no nested-interactive buttons) + actions menu above it */}
         <div className="mb-2.5 flex items-center justify-between gap-2">
-          <span className="cn-font-heading line-clamp-2 break-words text-sm font-semibold text-foreground">
+          <Link
+            to={detailTo}
+            state={detailState}
+            className="cn-font-heading line-clamp-2 break-words text-sm font-semibold text-foreground after:absolute after:inset-0 after:rounded-xl"
+          >
             {goal.name}
-          </span>
+          </Link>
+          <div className="relative z-10 -mt-1.5 -mr-2 shrink-0">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  aria-label={t('common.actions')}
+                >
+                  <DotsThree className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={onCalendar}>
+                  <CalendarBlank className="size-4" aria-hidden="true" />
+                  {t('goals.viewCalendar')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onEdit}>
+                  <PencilSimple className="size-4" aria-hidden="true" />
+                  {t('common.edit')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                  <Trash className="size-4" aria-hidden="true" />
+                  {t('common.delete')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
 
         {/* Current total */}

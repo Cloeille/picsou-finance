@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GoalProgress } from '@/types/api'
 
@@ -18,7 +18,7 @@ beforeAll(() => {
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: { name?: string }) => (opts?.name ? `${key}:${opts.name}` : key),
     i18n: { resolvedLanguage: 'en', language: 'en' },
   }),
 }))
@@ -88,10 +88,6 @@ const mutation = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }
 
 vi.mock('@/features/goals/hooks', () => ({
   useGoals: () => ({ data: goalsData(), isLoading: false, isError: false, refetch: vi.fn() }),
-  useGoal: (id: number) => ({
-    data: id === behindGoal.id ? behindGoal : undefined,
-    isLoading: false,
-  }),
   useCreateGoal: () => mutation,
   useUpdateGoal: () => mutation,
   useDeleteGoal: () => mutation,
@@ -100,8 +96,6 @@ vi.mock('@/features/accounts/hooks', () => ({
   useAccounts: () => useAccounts(),
 }))
 vi.mock('@/features/profile/hooks', () => ({ useMemberProfile: () => ({ data: undefined }) }))
-vi.mock('@/features/history/hooks', () => ({ useHistory: () => ({ data: [], isLoading: false }) }))
-vi.mock('@/components/shared/NetWorthChart', () => ({ NetWorthChart: () => null }))
 vi.mock('./SavingsRateSummary', () => ({ SavingsRateSummary: () => null }))
 vi.mock('./AllocationPicker', () => ({
   AllocationPicker: (props: { accountId: number | null }) => {
@@ -122,7 +116,8 @@ describe('GoalsPage goal cards', () => {
   it('shows the goal summary without pacing figures or an on-track/behind tag', () => {
     render(<MemoryRouter><GoalsPage /></MemoryRouter>)
 
-    const card = screen.getByRole('button', { name: /New car/ })
+    const link = screen.getByRole('link', { name: 'New car' })
+    const card = link.closest('[data-slot="card"]') as HTMLElement
     expect(within(card).getByText('New car')).toBeInTheDocument()
     expect(within(card).getByText(/1[,\s\u202f]000/)).toBeInTheDocument()
     expect(within(card).getByRole('progressbar')).toBeInTheDocument()
@@ -134,29 +129,62 @@ describe('GoalsPage goal cards', () => {
     expect(within(card).queryByText('goals.avgContribution')).not.toBeInTheDocument()
   })
 
-  it('shows the pacing figures in the detail dialog opened from the card', () => {
-    render(<MemoryRouter><GoalsPage /></MemoryRouter>)
+  it('links each savings goal card to /goals/:id without nesting interactive buttons', () => {
+    function LocationProbe() {
+      const loc = useLocation()
+      return <div data-testid="location-probe">{loc.pathname}</div>
+    }
+    render(
+      <MemoryRouter initialEntries={['/goals']}>
+        <Routes>
+          <Route path="/goals" element={<GoalsPage />} />
+          <Route path="/goals/:id" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
 
-    fireEvent.click(screen.getByRole('button', { name: /New car/ }))
-
-    const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText('goals.monthsLeft')).toBeInTheDocument()
-    expect(within(dialog).getByText('15')).toBeInTheDocument()
-    expect(within(dialog).getByText('goals.monthlyNeeded')).toBeInTheDocument()
-    expect(within(dialog).getByText(/600/)).toBeInTheDocument()
-    expect(within(dialog).getByText('goals.avgContribution')).toBeInTheDocument()
-    expect(within(dialog).getByText(/-.*3/)).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: 'New car' })
+    expect(link).toHaveAttribute('href', '/goals/1')
+    fireEvent.click(link)
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/goals/1')
   })
 
-  it('uses a distinct confirmation description when deleting a goal', () => {
+  it('exposes Calendar, Edit, and Delete in the GoalCard actions menu with a named delete confirmation', async () => {
     render(<MemoryRouter><GoalsPage /></MemoryRouter>)
 
-    fireEvent.click(screen.getByRole('button', { name: /New car/ }))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.delete' }))
+    const actionsBtn = screen.getByRole('button', { name: 'common.actions' })
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false })
+    fireEvent.click(actionsBtn)
+
+    expect(await screen.findByRole('menuitem', { name: 'goals.viewCalendar' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'common.edit' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
 
     const confirm = screen.getByRole('dialog')
     expect(within(confirm).getByText('goals.deleteGoal')).toBeInTheDocument()
-    expect(within(confirm).getByText('goals.deleteGoalConfirm')).toBeInTheDocument()
+    expect(within(confirm).getByText('goals.deleteGoalConfirm:New car')).toBeInTheDocument()
+  })
+
+  it('returns to the originating goal detail route when closing an edit opened with returnTo state', () => {
+    function LocationProbe() {
+      const loc = useLocation()
+      return <div data-testid="location-probe">{`${loc.pathname}${loc.search}`}</div>
+    }
+    render(
+      <MemoryRouter
+        initialEntries={[
+          { pathname: '/goals', search: '?edit=1', state: { returnTo: '/goals/1?tab=calendar' } },
+        ]}
+      >
+        <Routes>
+          <Route path="/goals" element={<GoalsPage />} />
+          <Route path="/goals/:id" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/goals/1?tab=calendar')
   })
 
   it('opens a prefilled recurring investment creation dialog from query parameters', () => {
