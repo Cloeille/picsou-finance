@@ -1,0 +1,1 @@
+- **Improved merchant brand matching, masked card cleanup, and avatar monograms.** Labels with parentheses or brackets (such as `Free (mobile)`) now match known brands and generate clean initials (`FM` instead of `F(`), and French bank `xxxx`-masked card numbers are stripped alongside `****` patterns.

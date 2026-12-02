@@ -270,16 +270,20 @@ export function firstGraphemes(value: string, count: number): string {
   return parts.slice(0, count).join('')
 }
 
-/** First character of up to two words, else the first two characters (user-perceived, not UTF-16 units). Always uppercase. At most two characters. */
+const EDGE_PUNCT = /^[\p{P}|<>~=`^]+|[\p{P}|<>~=`^]+$/gu
+
+/** First character of up to two words (ignoring surrounding punctuation), else the first two characters (user-perceived, not UTF-16 units). Always uppercase. At most two characters. */
 export function deriveMonogram(label: string | null | undefined): string {
   const clean = (label ?? '').trim()
   if (!clean) return '•'
-  const words = clean.split(/\s+/).filter(Boolean)
-  const letters =
-    words.length >= 2
-      ? firstGraphemes(words[0]!.toUpperCase(), 1) + firstGraphemes(words[1]!.toUpperCase(), 1)
-      : firstGraphemes(clean.toUpperCase(), 2)
-  return letters
+  const rawWords = clean.split(/\s+/).filter(Boolean)
+  const strippedWords = rawWords
+    .map((word) => word.replace(EDGE_PUNCT, ''))
+    .filter(Boolean)
+  const words = strippedWords.length > 0 ? strippedWords : rawWords
+  return words.length >= 2
+    ? firstGraphemes(words[0]!.toUpperCase(), 1) + firstGraphemes(words[1]!.toUpperCase(), 1)
+    : firstGraphemes(words[0]!.toUpperCase(), 2)
 }
 
 export function formatLocalDate(

@@ -99,6 +99,70 @@ fn ignores_masked_card_number_when_stripping_processor_prefix() {
 }
 
 #[test]
+fn strips_x_masked_card_numbers_and_parentheses() {
+    assert_eq!(
+        normalize(Some("ACME PARIS CARTE 1234XXXXXXXX5678"), None),
+        "Acme Paris"
+    );
+    assert_eq!(
+        normalize(Some("ACME CB NO. 1234********5678"), None),
+        "Acme"
+    );
+    assert_eq!(
+        normalize(Some("ACME CARTE NO 1234XXXXXXXX5678"), None),
+        "Acme"
+    );
+    assert_eq!(normalize(Some("ACME CB1234********5678"), None), "Acme");
+    assert_eq!(
+        normalize(Some("ACME LYON CARTE 1234xxxx"), None),
+        "Acme Lyon"
+    );
+    assert_eq!(normalize(Some("ACME 1234 xxxx xxxx 5678"), None), "Acme");
+    assert_eq!(normalize(Some("ACME 1234 xxxx1234"), None), "Acme");
+    assert_eq!(normalize(Some("ACME 1234 **** **** 5678"), None), "Acme");
+    assert_eq!(normalize(Some("ACME (1234 **** **** 5678)"), None), "Acme");
+    assert_eq!(normalize(Some("ACME [1234 xxxx xxxx 5678]"), None), "Acme");
+    assert_eq!(
+        normalize(Some("CB BOULANGERIE 1234 56xx xxxx 7890"), None),
+        "Boulangerie"
+    );
+    assert_eq!(
+        normalize(Some("1234xxxxxxxx5678 FRA 2,13EUR"), None),
+        "Fra 2,13eur"
+    );
+    // Single-token masked card still falls back rather than returning empty.
+    assert_eq!(
+        normalize(Some("1234xxxxxxxx5678"), None),
+        "1234xxxxxxxx5678"
+    );
+    // Guards against false positives on short XX codes, letters glued after xxxx, and 2-digit tokens.
+    assert_eq!(normalize(Some("STUDIO 20XX"), None), "Studio 20xx");
+    assert_eq!(normalize(Some("REF 12xxxxABC"), None), "Ref 12xxxxabc");
+    assert_eq!(
+        normalize(Some("CB CARREFOUR PARIS 12 XXXX1234"), None),
+        "Carrefour Paris 12 Xxxx1234"
+    );
+    assert_eq!(
+        normalize(Some("FACTURE CARTE DU 31/05/26 xxxx1234"), None),
+        "Du Xxxx1234"
+    );
+    assert_eq!(
+        normalize(Some("ACME 31/05/2026 xxxx1234"), None),
+        "Acme Xxxx1234"
+    );
+    assert_eq!(
+        normalize(Some("ACME 31.05.2026 xxxx1234"), None),
+        "Acme Xxxx1234"
+    );
+
+    // Parentheses and brackets are stripped cleanly for both display and brand lookup.
+    assert_eq!(normalize(Some("Free (mobile)"), None), "Free Mobile");
+    assert_eq!(normalize(Some("AMAZON [FR]"), None), "Amazon Fr");
+    assert_eq!(match_key("Free (mobile)"), "free mobile");
+    assert_eq!(match_key("(Spotify)"), "spotify");
+}
+
+#[test]
 fn strips_glued_lemonway_prefix_from_first_word_only() {
     let normalized = normalize(Some("CARTE 07/11/26 LMWSNCF CONNECT CB"), None);
     assert_eq!(normalized, "Sncf Connect Cb");
@@ -325,6 +389,15 @@ async fn loads_the_seeded_knowledge_base() {
     assert_eq!(
         resolve("PRLV SEPA NETFLIX.COM"),
         Some(("netflix".into(), "abonnements".into()))
+    );
+    assert_eq!(
+        resolve("Free (mobile)"),
+        Some(("free".into(), "factures".into()))
+    );
+    assert_eq!(
+        kb.find_match(&match_key("Free (mobile)"))
+            .map(|b| b.slug.as_str()),
+        Some("free")
     );
     assert_eq!(
         resolve("CARTE 07/11/26 LMWSNCF CONNECT CB"),
