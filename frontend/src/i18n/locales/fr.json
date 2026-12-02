@@ -543,7 +543,8 @@
         "risingRates": "Hausse des taux d’intérêt",
         "inflation": "Inflation de 6 % pendant 3 ans",
         "cryptoCrash": "Crypto en baisse de 75 %",
-        "incomeLoss": "6 mois sans revenus"
+        "incomeLoss": "6 mois sans revenus",
+        "custom": "Personnalisé"
       },
       "before": "Patrimoine aujourd'hui",
       "after": "Après le choc",
@@ -570,7 +571,15 @@
         "incomeLoss": "Dépenses sans revenus"
       },
       "expensesMissing": "Indiquez vos dépenses mensuelles essentielles pour simuler une perte de revenus.",
-      "configureExpenses": "Renseigner mes dépenses"
+      "configureExpenses": "Renseigner mes dépenses",
+      "custom": {
+        "shock": "{{label}} (%)",
+        "incomeLossMonths": "Mois sans revenus",
+        "monthlySavings": "Épargne mensuelle (€)",
+        "monthlyExpenses": "Dépenses mensuelles (€)",
+        "hint": "Un champ vide ne change rien. Un choc va de −100 % à +200 %, et les mois sans revenus sont un nombre entier de 0 à 120.",
+        "invalid": "Corrigez les champs signalés pour voir le résultat : un choc va de −100 % à +200 % et les mois sans revenus sont un nombre entier de 0 à 120."
+      }
     }
   },
   "accountTypes": {
