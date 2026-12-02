@@ -50,6 +50,15 @@ the holdings page, the dashboard, the daily snapshots and the account export all
 same `quotes_for`. Writers announce both the ISINs (on non-crypto accounts) and tickers they will
 value in `PriceNeeds`, so the lookups happen before the write transaction opens.
 
+A write announces the same lines through `PriceNeeds::line`, which the connectors (Trade
+Republic, Bourso, BNP, DEGIRO, IBKR) and `PriceNeeds::of` use: an ISIN line on a non-crypto
+account asks its ISIN, not its ticker, so a sync sends no Yahoo request for a ticker nothing reads.
+
+**Known limit.** `reconstruct::securities` (`backend-rs/src/ledger/reconstruct.rs`) rebuilds a
+manual ledger's daily snapshots from `price_snapshot` read by `tx.ticker`, because `transaction`
+has no `isin` column. A manual line's reconstructed history is therefore still priced through its
+ticker, even when its holding carries an ISIN.
+
 ### History (#702)
 
 `price_snapshot.ticker` holds the ISIN itself for a line priced by ISIN. The ISINs are the
@@ -171,7 +180,7 @@ done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker pr
 - `backend-rs/src/market/isin_prices.rs`: the `IsinPriceSource` trait, all three sources, the service.
 - `backend-rs/src/market/yahoo.rs`: `YahooFinance::listing_quote` (price in the listing's own currency).
 - `backend-rs/src/ledger/valuation.rs`: `price_key`, `quotes_for`.
-- `backend-rs/src/ledger/prices.rs`: `PriceRead::isin_quotes`, `PriceNeeds::isin`.
+- `backend-rs/src/ledger/prices.rs`: `PriceRead::isin_quotes`, `PriceNeeds::isin`, `PriceNeeds::line`.
 - `backend-rs/src/market/prices.rs`: `PriceService::isin_quotes`, `refresh_isin_prices`,
   `backfill_isin_history`.
 - `backend-rs/src/accounts/history.rs`: `get_intraday`, `get_pnl`.
