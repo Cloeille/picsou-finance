@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from 'react'
+import { useEffect, useState, useRef, useMemo } from 'react'
 import { toast } from 'sonner'
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
@@ -197,15 +197,22 @@ export function AccountDetailPage() {
   }
 
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null)
+  const activeAccountIdRef = useRef(accountId)
+  useEffect(() => {
+    activeAccountIdRef.current = accountId
+  }, [accountId])
 
   async function handleConfirmDelete() {
     if (!account) return
+    const targetAccountId = account.id
     setDeleteAccountError(null)
     try {
-      await deleteAccount.mutateAsync(account.id)
+      await deleteAccount.mutateAsync(targetAccountId)
+      if (!Object.is(activeAccountIdRef.current, targetAccountId)) return
       setShowDeleteConfirm(false)
       navigate('/accounts')
     } catch (err) {
+      if (!Object.is(activeAccountIdRef.current, targetAccountId)) return
       setDeleteAccountError(formatApiError(err, t))
     }
   }
