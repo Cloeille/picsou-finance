@@ -43,15 +43,19 @@ class AllowedUrlTest(unittest.TestCase):
 class Request:
     """Hashable by identity, like Playwright's Request (a SimpleNamespace is not)."""
 
-    def __init__(self, url, redirected_from, resource_type):
+    def __init__(self, url, redirected_from, resource_type, method="GET", navigation=False):
         self.url, self.redirected_from, self.resource_type = url, redirected_from, resource_type
+        self.method, self.navigation, self.post_data = method, navigation, None
+
+    def is_navigation_request(self):
+        return self.navigation
 
 
-def request(*urls, resource_type="fetch"):
+def request(*urls, resource_type="fetch", method="GET", navigation=False):
     """A request whose redirect chain went through `urls`, in order."""
     hop = None
     for url in urls:
-        hop = Request(url, hop, resource_type)
+        hop = Request(url, hop, resource_type, method, navigation)
     return hop
 
 
@@ -81,7 +85,26 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.guard.closing)
 
     async def test_a_redirect_that_left_bricks_closes_the_browser(self):
-        self.guard.observe(request("https://api.bricks.co/x", "https://evil.example/", "https://api.bricks.co/y"))
+        self.guard.observe(request(
+            "https://api.bricks.co/x", "https://evil.example/", "https://api.bricks.co/y", navigation=True,
+        ))
+        await self.guard.closing
+        self.context.close.assert_awaited_once()
+
+    async def test_a_write_that_slipped_past_the_route_closes_the_browser(self):
+        self.guard.observe(request("https://tracker.example/collect", method="POST"))
+        await self.guard.closing
+        self.context.close.assert_awaited_once()
+
+    async def test_a_passive_third_party_script_that_slipped_past_the_route_is_only_logged(self):
+        # Seen on a real login: Bricks' page loads static.cloudflareinsights.com/beacon.min.js.
+        self.guard.observe(request("https://static.cloudflareinsights.com/beacon.min.js", resource_type="script"))
+        self.assertIsNone(self.guard.closing)
+
+    async def test_an_unreadable_request_is_judged_strictly(self):
+        unreadable = Request("https://tracker.example/p.js", None, "script")
+        del unreadable.method  # reading it raises, as on a closed page
+        self.guard.observe(unreadable)
         await self.guard.closing
         self.context.close.assert_awaited_once()
 

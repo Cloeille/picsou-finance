@@ -230,13 +230,38 @@ def _refused(request: Request) -> bool:
     return len(hops) > MAX_REDIRECTS or not all(_is_allowed_url(hop.url) for hop in hops)
 
 
+def _could_carry_secrets(request: Request) -> bool:
+    """A navigation, a write verb or a body could carry the e-mail, the code or a cookie.
+
+    Unknown means yes: an unreadable request is judged by the strictest rule.
+    """
+    try:
+        return (
+            bool(request.is_navigation_request())
+            or str(request.method).upper() not in ("GET", "HEAD", "OPTIONS")
+            or request.post_data is not None
+        )
+    except Exception:
+        return True
+
+
+def _escaped(request: Request) -> bool:
+    """True when a hop that could carry secrets went out off the allowed hosts."""
+    hops = _redirect_hops(request)
+    return len(hops) > MAX_REDIRECTS or any(
+        not _is_allowed_url(hop.url) and _could_carry_secrets(hop) for hop in hops
+    )
+
+
 class _Guard:
     """Refuse every request that leaves the allowed hosts; media and fonts are dropped.
 
     Playwright's Firefox routing may not hand every redirect hop to the route
     handler, so each finished or failed request's redirect chain is checked again:
-    one hop that went out off the allowed hosts closes the whole context, which
-    fails the call in flight (as services/bnp-auth/bank.py does).
+    one off-list hop that could carry secrets (a navigation, a write verb or a
+    body) closes the whole context, which fails the call in flight. A passive
+    third-party GET that slipped past the route (Bricks' page loads analytics
+    scripts) is only logged, as services/bnp-auth/bank.py does.
     """
 
     def __init__(self, context: BrowserContext) -> None:
@@ -263,6 +288,9 @@ class _Guard:
             # Host name only: never the URL, its query or any page content.
             hop = next((h for h in _redirect_hops(request) if not _is_allowed_url(h.url)), request)
             host = (urlsplit(hop.url).hostname or "unparsable")[:100]
+            if not _escaped(request):
+                log.info("Bricks page third-party sub-resource went out: %s", host)
+                return
             log.warning("Bricks browser left the allowed hosts (%s): closing it", host)
             self.closing = asyncio.ensure_future(self.context.close())
 
