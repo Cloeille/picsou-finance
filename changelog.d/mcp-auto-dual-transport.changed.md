@@ -1,1 +1,0 @@
-- The embedded MCP server now serves both Streamable HTTP (`2025-11-25`) and legacy SSE simultaneously by default (`MCP_PROTOCOL=AUTO`), so modern clients (Claude Code, Codex, Antigravity, Gemini CLI, hosted connectors) work out of the box alongside existing `mcp-remote` and SSE clients.

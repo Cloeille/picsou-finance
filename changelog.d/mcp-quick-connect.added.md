@@ -1,1 +1,0 @@
-- **One-command MCP client setup:** Settings > API & apps now includes copy-ready one-command setup snippets for Claude Code, Codex, Antigravity, and Gemini CLI alongside the existing Claude Desktop (`mcp-remote`) JSON configuration, and pre-fills the newly created key right inside the one-time secret dialog.

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGoals, useCreateGoal, useUpdateGoal, useDeleteGoal } from '@/features/goals/hooks'
@@ -90,6 +90,8 @@ export function GoalsPage() {
   const [editingGoal, setEditingGoal] = useState<GoalProgress | null>(null)
   const [deleteId, setDeleteId] = useState<number | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const formSessionRef = useRef(0)
   const [form, setForm] = useState(() => {
     const prefill = parseRecurringGoalPrefill(searchParams)
     if (!prefill.open) return emptyForm
@@ -128,8 +130,10 @@ export function GoalsPage() {
     : []
 
   const openCreate = () => {
+    formSessionRef.current += 1
     setEditReturn(null)
     setEditingGoal(null)
+    setFormError(null)
     setForm(emptyForm)
     setShowForm(true)
   }
@@ -137,6 +141,7 @@ export function GoalsPage() {
   const openEdit = (goal: GoalProgress, preserveReturn = false) => {
     if (!preserveReturn) setEditReturn(null)
     setEditingGoal(goal)
+    setFormError(null)
     setForm({
       name: goal.name,
       type: goal.type,
@@ -163,10 +168,12 @@ export function GoalsPage() {
   }
 
   const closeForm = () => {
+    formSessionRef.current += 1
     const returnTarget = editReturn
     setEditReturn(null)
     setShowForm(false)
     setEditingGoal(null)
+    setFormError(null)
     if (returnTarget) {
       navigate(returnTarget.to, { replace: true, state: returnTarget.state })
       return
@@ -203,12 +210,20 @@ export function GoalsPage() {
         : [],
       accountIds: validAccountIds,
     }
-    if (editingGoal) {
-      await updateGoal.mutateAsync({ id: editingGoal.id, data })
-    } else {
-      await createGoal.mutateAsync(data)
+    const session = ++formSessionRef.current
+    setFormError(null)
+    try {
+      if (editingGoal) {
+        await updateGoal.mutateAsync({ id: editingGoal.id, data })
+      } else {
+        await createGoal.mutateAsync(data)
+      }
+      if (formSessionRef.current !== session) return
+      closeForm()
+    } catch (err) {
+      if (formSessionRef.current !== session) return
+      setFormError(formatApiError(err, t))
     }
-    closeForm()
   }
 
   const toggleAccount = (id: number) => {
@@ -500,6 +515,12 @@ export function GoalsPage() {
                 allocations={form.allocations}
                 onChange={(allocations) => setForm((f) => ({ ...f, allocations }))}
               />
+            )}
+
+            {formError && (
+              <p role="alert" className="text-sm text-destructive">
+                {formError}
+              </p>
             )}
 
             <DialogFooter>
