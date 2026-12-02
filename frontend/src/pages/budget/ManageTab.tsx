@@ -139,11 +139,16 @@ function BudgetPreferencesCard() {
               </div>
             </div>
 
-            {/* Brand logos */}
+            {/* Brand and bank logos */}
             <div className="flex items-center justify-between gap-4 py-4">
-              <Label htmlFor="logo-fetch" className="text-sm font-medium text-foreground">
-                {t('budget.settings.logoTitle')}
-              </Label>
+              <div className="space-y-0.5">
+                <Label htmlFor="logo-fetch" className="text-sm font-medium text-foreground">
+                  {t('budget.settings.logoTitle')}
+                </Label>
+                <p className="text-sm text-muted-foreground">
+                  {t('budget.settings.logoHint')}
+                </p>
+              </div>
               <Switch
                 id="logo-fetch"
                 className="shrink-0 dark:data-unchecked:bg-muted-foreground/50"
