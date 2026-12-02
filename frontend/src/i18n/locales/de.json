@@ -33,7 +33,8 @@
     "errorTitle": "Error",
     "skipToContent": "Skip to main content",
     "category": "Category",
-    "notFound": "Eintrag nicht gefunden."
+    "notFound": "Eintrag nicht gefunden.",
+    "actionsFor": "Aktionen für {{name}}"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -2392,7 +2393,9 @@
       "duplicateError": "Dieses Konto kann nicht wiederhergestellt werden: Ein aktives Konto mit derselben Kennung oder IBAN existiert bereits.",
       "walletRemovedError": "Die Wallet dieses Kontos wurde entfernt. Füge die Wallet stattdessen auf der Seite Synchronisierung erneut hinzu.",
       "restoreError": "Dieses Konto konnte nicht wiederhergestellt werden. Bitte versuchen Sie es erneut."
-    }
+    },
+    "sessionsRevokeAllOthersTitle": "Andere Geräte abmelden",
+    "sessionsRevokeAllOthersDesc": "Alle anderen aktiven Sitzungen werden abgemeldet und müssen sich erneut anmelden."
   },
   "accessKeys": {
     "sectionTitle": "Zugriffsschlüssel & MCP",
@@ -3622,7 +3625,7 @@
       "deleteTitle": "Delete envelope",
       "remaining": "{{amount}} übrig · {{percent}}",
       "overspent": "{{amount}} überzogen · {{percent}}",
-      "deleteDescription": "Delete the \"{{name}}\" envelope? Transactions are kept."
+      "deleteDescription": "Budget „{{name}}“ löschen? Die Transaktionen bleiben erhalten."
     },
     "recurring": {
       "detect": "Detect",
@@ -3681,7 +3684,10 @@
         "transferFrom": "Überweisung von {{name}}",
         "transferIncoming": "Eingehende Überweisung von {{name}}",
         "transferOutgoing": "Ausgehende Überweisung an {{name}}"
-      }
+      },
+      "ignoreAction": "Ignorieren",
+      "deleteTitle": "Wiederkehrende Zahlung löschen",
+      "deleteDescription": "„{{name}}“ löschen? Zugehörige Transaktionen bleiben erhalten."
     },
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
@@ -3728,7 +3734,9 @@
       "parentHint": "Attach this category to a parent to group it as a sub-category.",
       "parentLocked": "This category already has sub-categories, so it can't become one itself.",
       "formHint": "The kind sets whether the category counts as income, expense or transfer.",
-      "error": "Couldn't load categories."
+      "error": "Couldn't load categories.",
+      "archive": "Archivieren",
+      "unarchive": "Wiederherstellen"
     },
     "rule": {
       "title": "Categorization rules",
@@ -3757,7 +3765,9 @@
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
-      "ruleActive": "Rule: {{pattern}}"
+      "ruleActive": "Rule: {{pattern}}",
+      "deleteTitle": "Regel löschen",
+      "deleteDescription": "Regel „{{pattern}}“ löschen? Bereits kategorisierte Transaktionen bleiben unverändert."
     },
     "settings": {
       "cycleTitle": "Payday",

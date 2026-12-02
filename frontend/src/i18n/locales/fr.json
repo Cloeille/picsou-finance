@@ -33,7 +33,8 @@
     "category": "Catégorie",
     "done": "Terminé",
     "labelColon": "{{label}} :",
-    "notFound": "Élément introuvable."
+    "notFound": "Élément introuvable.",
+    "actionsFor": "Actions pour {{name}}"
   },
   "nav": {
     "dashboard": "Tableau de bord",
@@ -1247,7 +1248,10 @@
         "transferFrom": "Virement de {{name}}",
         "transferIncoming": "Virement entrant de {{name}}",
         "transferOutgoing": "Virement sortant vers {{name}}"
-      }
+      },
+      "ignoreAction": "Ignorer",
+      "deleteTitle": "Supprimer le paiement récurrent",
+      "deleteDescription": "Supprimer « {{name}} » ? Les transactions associées sont conservées."
     },
     "categorize": {
       "subtitle": "Affectez une catégorie aux transactions non classées.",
@@ -1294,7 +1298,9 @@
       "parentHint": "Rattachez cette catégorie à une parente pour la regrouper comme sous-catégorie.",
       "parentLocked": "Cette catégorie a déjà des sous-catégories : elle ne peut pas en devenir une.",
       "formHint": "Le genre détermine si la catégorie compte comme revenu, dépense ou virement.",
-      "error": "Impossible de charger les catégories."
+      "error": "Impossible de charger les catégories.",
+      "archive": "Archiver",
+      "unarchive": "Restaurer"
     },
     "rule": {
       "title": "Règles de catégorisation",
@@ -1323,7 +1329,9 @@
       "previewCount_other": "{{count}} transactions seront modifiées",
       "previewCapped": "Affichage des 200 premières correspondances sur {{count}}",
       "createRule": "Créer une règle",
-      "ruleActive": "Règle : {{pattern}}"
+      "ruleActive": "Règle : {{pattern}}",
+      "deleteTitle": "Supprimer la règle",
+      "deleteDescription": "Supprimer la règle « {{pattern}} » ? Les transactions déjà catégorisées ne sont pas modifiées."
     },
     "settings": {
       "cycleTitle": "Jour de paie",
@@ -2705,7 +2713,9 @@
       "duplicateError": "Impossible de restaurer ce compte : un compte actif avec le même identifiant ou IBAN existe déjà.",
       "walletRemovedError": "Le wallet de ce compte a été retiré. Ajoutez de nouveau le wallet depuis la page Synchronisation.",
       "restoreError": "Impossible de restaurer ce compte. Veuillez réessayer."
-    }
+    },
+    "sessionsRevokeAllOthersTitle": "Déconnecter les autres appareils",
+    "sessionsRevokeAllOthersDesc": "Toutes les autres sessions actives seront fermées et devront se reconnecter à Picsou."
   },
   "accessKeys": {
     "sectionTitle": "Clés d'accès et MCP",

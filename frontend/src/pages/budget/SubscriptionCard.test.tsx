@@ -1,20 +1,30 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { RecurringSeries } from '@/types/api'
 import { SubscriptionCard } from './SubscriptionCard'
+
+const mocks = vi.hoisted(() => ({
+  confirmMutate: vi.fn(),
+  ignoreMutate: vi.fn(),
+  deleteMutateAsync: vi.fn(),
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
-      opts && 'percent' in opts ? `${key}:${String(opts.percent)}` : key,
+      opts && 'percent' in opts
+        ? `${key}:${String(opts.percent)}`
+        : opts && 'name' in opts
+          ? `${key}:${String(opts.name)}`
+          : key,
     i18n: { resolvedLanguage: 'en', language: 'en' },
   }),
 }))
 vi.mock('@/features/budget/hooks', () => ({
-  useConfirmRecurring: () => ({ mutate: vi.fn(), isPending: false }),
-  useIgnoreRecurring: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteRecurring: () => ({ mutate: vi.fn(), isPending: false }),
+  useConfirmRecurring: () => ({ mutate: mocks.confirmMutate, isPending: false }),
+  useIgnoreRecurring: () => ({ mutate: mocks.ignoreMutate, isPending: false }),
+  useDeleteRecurring: () => ({ mutateAsync: mocks.deleteMutateAsync, isPending: false }),
 }))
 vi.mock('@/hooks/use-money', () => ({ useMoney: () => ({ amount: (v: number) => `${v} EUR` }) }))
 vi.mock('@/components/shared/CurrencyDisplay', () => ({
@@ -33,6 +43,12 @@ function series(overrides: Partial<RecurringSeries>): RecurringSeries {
 }
 
 describe('SubscriptionCard', () => {
+  beforeEach(() => {
+    mocks.confirmMutate.mockReset()
+    mocks.ignoreMutate.mockReset()
+    mocks.deleteMutateAsync.mockReset().mockResolvedValue(undefined)
+  })
+
   it('says a series was confirmed automatically, with the detector confidence', () => {
     render(<SubscriptionCard series={series({ autoConfirmed: true })} />)
     expect(screen.getByText(/^budget\.recurring\.autoConfirmedConfident:/)).toBeInTheDocument()
@@ -48,5 +64,39 @@ describe('SubscriptionCard', () => {
     const badge = screen.getByText('budget.recurring.runtime.dueSoon')
     expect(badge.className).toContain('bg-secondary')
     expect(badge.className).not.toContain('amber')
+  })
+
+  it('keeps one-click triage buttons for SUGGESTED rows and guards delete behind ConfirmDialog', async () => {
+    render(<SubscriptionCard series={series({ status: 'SUGGESTED' })} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'budget.a11y.confirm:Netflix' }))
+    expect(mocks.confirmMutate).toHaveBeenCalledWith(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'budget.a11y.ignore:Netflix' }))
+    expect(mocks.ignoreMutate).toHaveBeenCalledWith(1)
+
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'common.actionsFor:Netflix' }),
+      { button: 0, ctrlKey: false },
+    )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
+    expect(mocks.deleteMutateAsync).not.toHaveBeenCalled()
+    expect(screen.getByText('budget.recurring.deleteTitle')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
+    await waitFor(() => expect(mocks.deleteMutateAsync).toHaveBeenCalledWith(1))
+  })
+
+  it('consolidates CONFIRMED actions into the overflow menu and confirms deletion', async () => {
+    render(<SubscriptionCard series={series({ status: 'CONFIRMED' })} />)
+
+    expect(screen.queryByRole('button', { name: 'budget.a11y.ignore:Netflix' })).not.toBeInTheDocument()
+
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'common.actionsFor:Netflix' }),
+      { button: 0, ctrlKey: false },
+    )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'budget.recurring.ignoreAction' }))
+    expect(mocks.ignoreMutate).toHaveBeenCalledWith(1)
   })
 })

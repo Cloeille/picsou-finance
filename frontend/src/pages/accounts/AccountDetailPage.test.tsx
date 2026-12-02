@@ -771,4 +771,31 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     fireEvent.click(screen.getByRole('button', { name: 'delete-CW8' }))
     expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
   })
+
+  it('keeps Edit in the header and places Snapshots and Delete in the overflow menu for owners', () => {
+    hooks.useAccount.mockReturnValue({ data: PER_ACCOUNT, isLoading: false })
+    renderPath('/accounts/42')
+
+    expect(screen.getByRole('button', { name: 'common.edit' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument()
+
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'common.actions' }),
+      { button: 0, ctrlKey: false },
+    )
+    expect(screen.getByRole('menuitem', { name: 'accounts.snapshots' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
+    expect(screen.getByTestId('confirm-dialog')).toHaveTextContent('accounts.deleteAccount')
+  })
+
+  it('hides owner-only header Edit and overflow actions for co-owners', () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, isOwner: false },
+      isLoading: false,
+    })
+    renderPath('/accounts/42')
+
+    expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.actions' })).not.toBeInTheDocument()
+  })
 })

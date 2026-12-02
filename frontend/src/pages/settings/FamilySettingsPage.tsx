@@ -13,11 +13,18 @@ import {
 import { useAccounts } from '@/features/accounts/hooks'
 import { useGoals } from '@/features/goals/hooks'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { formatApiError } from '@/lib/errors'
-import { Plus, Trash, Link } from '@phosphor-icons/react'
+import { DotsThree, Plus, Trash, Link } from '@phosphor-icons/react'
 
 export function FamilySettingsPage() {
   const { t } = useTranslation()
@@ -70,14 +77,17 @@ function MemberManagement() {
           {members?.map((member) => {
             const isOwnProfile = member.id === user?.memberId
             const isIndependent = member.managed && member.hasLogin && member.activated
+            const canManageLogin = member.managed && !member.activated
+            const canDelete = !isOwnProfile && member.managed
+            const hasActions = canManageLogin || canDelete
 
             return (
-              <div key={member.id} className="flex items-center justify-between rounded-lg border p-3">
-                <div>
+              <div key={member.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <p className="font-medium">{member.displayName}</p>
+                    <p className="truncate font-medium">{member.displayName}</p>
                     {isOwnProfile && (
-                      <span className="text-xs text-muted-foreground">({t('family.settings.you')})</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">({t('family.settings.you')})</span>
                     )}
                   </div>
                   <p className="text-sm text-muted-foreground">
@@ -90,51 +100,54 @@ function MemberManagement() {
                         : t('family.settings.memberAdmin')}
                   </p>
                 </div>
-                <div className="flex gap-2">
-                  {!isIndependent && member.managed && !member.hasLogin && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        generateLink.mutate(member.id, {
-                          onSuccess: (data) => setActivationLink(data.activationLink),
-                        })
-                      }}
-                    >
-                      <Link className="size-3" />
-                      {t('family.settings.createLogin')}
-                    </Button>
-                  )}
-                  {!isIndependent && !member.activated && member.hasLogin && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        generateLink.mutate(member.id, {
-                          onSuccess: (data) => setActivationLink(data.activationLink),
-                        })
-                      }}
-                    >
-                      <Link className="size-3" />
-                      {t('family.settings.regenerateLink')}
-                    </Button>
-                  )}
-                  {!isOwnProfile && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        setMemberToDelete({
-                          id: member.id,
-                          displayName: member.displayName,
-                          independent: isIndependent,
-                        })
-                      }
-                    >
-                      <Trash className="size-4 text-destructive" />
-                    </Button>
-                  )}
-                </div>
+                {hasActions && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="shrink-0 text-muted-foreground hover:text-foreground"
+                        aria-label={t('common.actionsFor', { name: member.displayName })}
+                      >
+                        <DotsThree className="size-4" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {canManageLogin && (
+                        <DropdownMenuItem
+                          disabled={generateLink.isPending}
+                          onSelect={() => {
+                            generateLink.mutate(member.id, {
+                              onSuccess: (data) => setActivationLink(data.activationLink),
+                            })
+                          }}
+                        >
+                          <Link className="size-4" aria-hidden="true" />
+                          {member.hasLogin
+                            ? t('family.settings.regenerateLink')
+                            : t('family.settings.createLogin')}
+                        </DropdownMenuItem>
+                      )}
+                      {canManageLogin && canDelete && <DropdownMenuSeparator />}
+                      {canDelete && (
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={() =>
+                            setMemberToDelete({
+                              id: member.id,
+                              displayName: member.displayName,
+                              independent: member.activated,
+                            })
+                          }
+                        >
+                          <Trash className="size-4" aria-hidden="true" />
+                          {t('common.delete')}
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </div>
             )
           })}
@@ -177,9 +190,14 @@ function MemberManagement() {
 
         <ConfirmDialog
           open={memberToDelete !== null}
-          onOpenChange={(open) => { if (!open) { setMemberToDelete(null); deleteMember.reset() } }}
+          onOpenChange={(open) => {
+            if (!open && !deleteMember.isPending) {
+              setMemberToDelete(null)
+              deleteMember.reset()
+            }
+          }}
           title={t('family.settings.deleteMemberTitle')}
-          description={t('family.settings.deleteMemberWarning', { name: memberToDelete?.displayName })}
+          description={t('family.settings.deleteMemberWarning', { name: memberToDelete?.displayName ?? '' })}
           onConfirm={() => {
             if (memberToDelete) {
               // Close only on success — on error the dialog stays open and shows why.

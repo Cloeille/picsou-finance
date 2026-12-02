@@ -33,7 +33,8 @@
     "category": "Category",
     "done": "Done",
     "labelColon": "{{label}}:",
-    "notFound": "Item not found."
+    "notFound": "Item not found.",
+    "actionsFor": "Actions for {{name}}"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -1247,7 +1248,10 @@
         "transferFrom": "Transfer from {{name}}",
         "transferIncoming": "Incoming transfer from {{name}}",
         "transferOutgoing": "Outgoing transfer to {{name}}"
-      }
+      },
+      "ignoreAction": "Ignore",
+      "deleteTitle": "Delete recurring payment",
+      "deleteDescription": "Delete \"{{name}}\"? Associated transactions are kept."
     },
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
@@ -1294,7 +1298,9 @@
       "parentHint": "Attach this category to a parent to group it as a sub-category.",
       "parentLocked": "This category already has sub-categories, so it can't become one itself.",
       "formHint": "The kind sets whether the category counts as income, expense or transfer.",
-      "error": "Couldn't load categories."
+      "error": "Couldn't load categories.",
+      "archive": "Archive",
+      "unarchive": "Restore"
     },
     "rule": {
       "title": "Categorization rules",
@@ -1323,7 +1329,9 @@
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
-      "ruleActive": "Rule: {{pattern}}"
+      "ruleActive": "Rule: {{pattern}}",
+      "deleteTitle": "Delete rule",
+      "deleteDescription": "Delete rule \"{{pattern}}\"? Already categorized transactions are not changed."
     },
     "settings": {
       "cycleTitle": "Payday",
@@ -2705,7 +2713,9 @@
       "duplicateError": "Cannot restore this account: an active account with the same identifier or IBAN already exists.",
       "walletRemovedError": "The wallet behind this account was removed. Add the wallet again from the Sync page instead.",
       "restoreError": "Could not restore this account. Please try again."
-    }
+    },
+    "sessionsRevokeAllOthersTitle": "Sign out other devices",
+    "sessionsRevokeAllOthersDesc": "All other active sessions will be signed out and will need to sign in again."
   },
   "accessKeys": {
     "sectionTitle": "Access keys & MCP",
