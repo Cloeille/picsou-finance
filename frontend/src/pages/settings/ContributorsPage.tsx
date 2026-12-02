@@ -212,7 +212,7 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
               <span>{t('settings.contributors.columns.removed')}</span>
             </div>
           </div>
-          <ol aria-label={t('settings.contributors.ranking')} className="-my-2 divide-y divide-border/60">
+          <ol aria-label={t('settings.contributors.ranking')} className="-mb-2 -mt-2 divide-y divide-border/60 xl:mt-0">
             {data.contributors.slice(podium.length).map((contributor, offset) => {
               const index = podium.length + offset
               return (
