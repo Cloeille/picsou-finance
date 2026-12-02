@@ -49,6 +49,41 @@ export interface PortfolioLine {
   priceStale?: boolean
 }
 
+/** Maps a single account holding row into the PortfolioLine shape expected by HoldingDetailSheet. */
+export function holdingToPortfolioLine(
+  holding: HoldingResponse,
+  account: Pick<Account, 'id' | 'name' | 'type' | 'color'>,
+): PortfolioLine {
+  // Never multiply an unqualified non-EUR native quote as EUR (see docs/features/live-prices-holdings.md).
+  const valueEur = holding.currentValueEur ?? (
+    holding.currentPrice != null && holding.quoteCurrency === 'EUR'
+      ? holding.currentPrice * holding.quantity
+      : 0
+  )
+  return {
+    id: `${account.id}-${holding.ticker}`,
+    name: holding.name ?? holding.ticker,
+    ticker: holding.ticker,
+    isin: holding.isin ?? null,
+    logoUrl: holding.logoUrl,
+    logoUrlDark: holding.logoUrlDark ?? null,
+    quantity: holding.quantity,
+    accountId: account.id,
+    accountName: account.name,
+    accountType: account.type,
+    accountColor: account.color,
+    valueEur,
+    costBasisEur: holding.costBasisEur,
+    averageBuyIn: holding.averageBuyIn,
+    quoteCurrency: holding.quoteCurrency ?? null,
+    pnlEur: holding.pnlEur,
+    pnlPercent: holding.pnlPercent,
+    priceUpdatedAt: holding.priceUpdatedAt,
+    priceAsOf: holding.priceAsOf ?? null,
+    priceStale: holding.priceStale ?? false,
+  }
+}
+
 
 // Single source of truth: recompute the (value, cost, pnl, pct) trio from a live price.
 // Keeps all four derived numbers consistent with the same price snapshot.

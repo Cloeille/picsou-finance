@@ -865,6 +865,8 @@
   },
   "holdings": {
     "totalValue": "Valeur totale",
+    "deleteTitle": "Supprimer la position",
+    "deleteConfirm": "Supprimer « {{name}} » de ce compte ? Cette action est irréversible.",
     "ticker": "Ticker",
     "name": "Nom",
     "unitPrice": "Prix unitaire",

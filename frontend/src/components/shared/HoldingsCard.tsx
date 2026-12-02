@@ -27,7 +27,7 @@ import { cn, formatPercent, formatQuantity } from '@/lib/utils'
 import { HOLDINGS_CASH_ACCOUNT_TYPES, accountTypeLabelKey } from '@/lib/constants'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { formatApiError } from '@/lib/errors'
-import { HoldingDetailModal } from '@/components/shared/HoldingDetailModal'
+import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import type { Account } from '@/types/api'
 
@@ -242,7 +242,7 @@ export function HoldingsCard() {
       </CardContent>
 
       {selectedLine && (
-        <HoldingDetailModal line={selectedLine} onClose={() => setSelectedLine(null)} />
+        <HoldingDetailSheet line={selectedLine} onClose={() => setSelectedLine(null)} />
       )}
     </Card>
   )
