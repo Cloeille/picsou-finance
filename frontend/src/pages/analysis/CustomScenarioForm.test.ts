@@ -61,6 +61,20 @@ describe('field parsers', () => {
     expect(parseEuros('-10', 0)).toBeNull()
     expect(parseEuros('-', 0)).toBeNull()
   })
+
+  it('rejects repeated or doubled separators that no grouping explains', () => {
+    for (const raw of ['1,2,3', '1.2.3', '1..2', '1,,2', '12,50,5', '1.000,500.5', '1,23,456', '1.0000.000']) {
+      expect(parseEuros(raw, 0), raw).toBeNull()
+    }
+  })
+
+  it('keeps the decimal and thousands groupings parseAmount reads', () => {
+    expect(parseEuros('12.5', 0)).toBe(12.5)
+    expect(parseEuros('1.000.000', 0)).toBe(1000000)
+    expect(parseEuros('1,000,000', 0)).toBe(1000000)
+    expect(parseEuros('12,500.50', 0)).toBe(12500.5)
+    expect(parseEuros('12,', 0)).toBe(12)
+  })
 })
 
 describe('custom scenario messages', () => {

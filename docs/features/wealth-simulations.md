@@ -61,6 +61,12 @@ The Custom button opens a form: one shock per class (−100 % to +200 %), months
 and no result is shown, rather than a figure computed from half the input. The message states the
 bounds: shocks between −100 % and +200 %, months without income a whole number from 0 to 120.
 Amounts are strict: digits with `.` or `,` separators, so `100abc` is invalid rather than read as 100.
+The separators must also form a reading `parseAmount` does not have to guess: one decimal separator
+(`12,50`), one kind repeated between groups of three (`1.000.000`), or one kind grouping the digits
+before the other as decimal (`12.500,50`). `1,2,3`, `1..2` and `1,,2` are invalid rather than read as 1.23.
+An expenses field filled in with `0` states zero expenses and overrides the detected figure: the
+months without income then cost nothing. Only an empty field with no detected expenses, or a preset
+without expenses, shows the missing-expenses prompt.
 
 ### Key files
 

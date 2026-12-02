@@ -141,10 +141,17 @@ export const EMPTY_DRAFT: CustomDraft = {
   monthlyExpenses: '',
 }
 
+/**
+ * The amount syntaxes `parseAmount` reads without guessing, so "1,2,3" and "1..2" are not amounts:
+ * digits with at most one decimal separator ("12,50"), one separator kind repeated between groups
+ * of three ("1.000.000"), or one kind grouping the digits before the other as decimal ("12.500,50").
+ */
+const AMOUNT = /^(?:\d+(?:[.,]\d*)?|[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})+|[1-9]\d{0,2}(?:\.\d{3})+,\d*|[1-9]\d{0,2}(?:,\d{3})+\.\d*)$/
+
 export function parseEuros(raw: string, fallback: number): number | null {
   if (raw.trim() === '') return fallback
   const trimmed = raw.trim()
-  if (!/^\d+(?:[.,]\d*)*$/.test(trimmed)) return null
+  if (!AMOUNT.test(trimmed)) return null
   return parseAmount(trimmed)
 }
 

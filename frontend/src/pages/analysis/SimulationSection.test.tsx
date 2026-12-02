@@ -81,6 +81,28 @@ describe('SimulationSection', () => {
     expect(configure).toHaveBeenCalledOnce()
   })
 
+  it('treats an explicit custom expenses of zero as stated, not missing', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.incomeLossMonths'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.monthlyExpenses'), { target: { value: '0' } })
+
+    expect(screen.queryByText('analysis.simulation.expensesMissing')).not.toBeInTheDocument()
+    expect(screen.getByText('analysis.simulation.after')).toBeInTheDocument()
+    // Zero expenses, whatever was detected: the months without income cost nothing.
+    expect(screen.getByTestId('simulation-change')).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+
+  it('still asks for the expenses on a custom loss of income when the field is empty and none are detected', () => {
+    expenses.value = null
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.incomeLossMonths'), { target: { value: '3' } })
+
+    expect(screen.getByText('analysis.simulation.expensesMissing')).toBeInTheDocument()
+    expect(screen.queryByText('analysis.simulation.after')).not.toBeInTheDocument()
+  })
+
   it('shows the equity crash by account and the goal date it moves', () => {
     render(<SimulationSection pyramid={pyramid} />)
 

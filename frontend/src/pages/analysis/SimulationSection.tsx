@@ -191,8 +191,13 @@ export function SimulationSection({
   )
 
   // Without stated expenses a loss of income would read as "no impact": ask for them instead.
+  // A custom expenses field the member filled in, zero included, states the figure: it is not missing.
+  const expensesStated = presetId === CUSTOM && draft.monthlyExpenses.trim() !== ''
   const expensesMissing =
-    active != null && active.scenario.incomeLossMonths > 0 && active.assumptions.monthlyExpensesEur <= 0
+    active != null &&
+    active.scenario.incomeLossMonths > 0 &&
+    active.assumptions.monthlyExpensesEur <= 0 &&
+    !expensesStated
 
   return (
     <div className="space-y-6">
