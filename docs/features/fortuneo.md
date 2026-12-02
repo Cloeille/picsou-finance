@@ -272,12 +272,12 @@ was restarted and the account synced a second time. The backfill runs outside
 the commit transaction and a failure only shortens the curve: it never fails the
 import.
 
-The securities cash pocket is deliberately excluded from the reconstructed
-value. The legacy history page reports securities operations only, never a
-transfer funding the account, so past cash could only be extrapolated by
-assuming the account was never fed. Cash therefore enters value and basis
-identically on the live point and the P&L is unaffected, but the balance curve
-does step by the cash pocket on the day the live point takes over.
+The securities cash pocket is not walked back: the legacy history page reports
+securities operations only, never a transfer funding the account, so past cash
+could only be extrapolated by assuming the account was never fed. It is counted
+at today's balance on every reconstructed day instead (see above), in value and
+basis alike, so the P&L is unaffected and the curve does not step on the day the
+live point takes over.
 
 The normal snapshot scheduler may later replace the current day, but older
 reconstructed days remain available.

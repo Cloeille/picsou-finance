@@ -713,3 +713,92 @@ async fn lines_without_prices_and_the_cash_pocket_join_the_history_at_todays_val
         ]
     );
 }
+
+#[tokio::test]
+async fn a_line_without_prices_that_was_bought_is_not_also_a_position_to_price() {
+    // Bought through a trade, the unlisted line is also a replayed position; asking it for a price
+    // it has none of dropped every day after the purchase, the cash and the priced lines with it.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    picsou::db::query("UPDATE account SET cash_balance = $2 WHERE id = $1")
+        .bind(pea.id)
+        .bind(d("50"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let pea = accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap();
+    anchor(&app, pea.id, today(), "1350").await;
+    for day in 1..=3 {
+        price(&app, "KEPT", days_ago(day), "80").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Buy,
+        "UNLISTED",
+        "100",
+        "4",
+    )
+    .await;
+    for (ticker, quantity, value, buy_in) in [
+        ("KEPT", "10", "800", None),
+        ("UNLISTED", "100", "500", Some("4")),
+    ] {
+        picsou::ledger::holdings::insert(
+            &app.state.db,
+            pea.id,
+            &picsou::ledger::model::HoldingDraft {
+                ticker: ticker.to_owned(),
+                quantity: d(quantity),
+                provider_value_eur: Some(d(value)),
+                average_buy_in: buy_in.map(d),
+                ..Default::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        &pea,
+        &prices,
+        d("1350"),
+        today(),
+        now(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("850"), d("850")),
+            (days_ago(2).to_string(), d("1350"), d("1250")),
+            (days_ago(1).to_string(), d("1350"), d("1250")),
+            (today().to_string(), d("1350"), d("1350")),
+        ]
+    );
+}

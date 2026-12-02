@@ -364,6 +364,9 @@ async fn securities(
             .collect();
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
     let fixed = fixed_lines(account, &holdings, ledger, &prices_map, first_day);
+    // A line counted at its fixed value is not also a position to price: a trade of it would
+    // otherwise ask for a price it has none of and drop the whole day.
+    let fixed_tickers: HashSet<String> = fixed.iter().filter_map(|l| l.ticker.clone()).collect();
 
     let mut created = Vec::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
@@ -374,7 +377,13 @@ async fn securities(
             apply(&mut held, trades[next], prices).await?;
             next += 1;
         }
-        if let Some((value, invested)) = value_on(day, &held, fixed_on(&fixed, day), &prices_map) {
+        if let Some((value, invested)) = value_on(
+            day,
+            &held,
+            &fixed_tickers,
+            fixed_on(&fixed, day),
+            &prices_map,
+        ) {
             add_if_absent(&mut created, account, day, value, invested, &mut existing);
         }
         day = day + Days::new(1);
@@ -385,6 +394,8 @@ async fn securities(
 /// A value the replay cannot draw from prices, held at today's figure from `from` on.
 #[derive(Debug, Clone)]
 struct FixedLine {
+    /// The line's ticker; None for the cash pocket.
+    ticker: Option<String>,
     from: NaiveDate,
     value: Decimal,
     basis: Decimal,
@@ -432,10 +443,16 @@ fn fixed_lines(
         let basis = holding
             .average_buy_in
             .map_or(value, |unit| round8(unit * holding.quantity));
-        lines.push(FixedLine { from, value, basis });
+        lines.push(FixedLine {
+            ticker: Some(holding.ticker.clone()),
+            from,
+            value,
+            basis,
+        });
     }
     if let Some(cash) = account.cash_balance.filter(|c| *c > Decimal::ZERO) {
         lines.push(FixedLine {
+            ticker: None,
             from: first_day,
             value: cash,
             basis: cash,
@@ -507,13 +524,14 @@ fn basis_after_sale(current: &Position, remaining: Decimal) -> Option<Decimal> {
 fn value_on(
     date: NaiveDate,
     held: &BTreeMap<String, Position>,
+    fixed_tickers: &HashSet<String>,
     (fixed_value, fixed_basis): (Decimal, Decimal),
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
 ) -> Option<(Decimal, Decimal)> {
     let mut value = fixed_value;
     let mut basis = Some(fixed_basis);
     for (ticker, position) in held {
-        if position.quantity <= Decimal::ZERO {
+        if position.quantity <= Decimal::ZERO || fixed_tickers.contains(ticker) {
             continue;
         }
         let price = prices_map.get(&(ticker.clone(), date))?;
