@@ -317,6 +317,11 @@ struct Position {
 /// Values the securities held day by day: quantities and cost replayed from the BUY/SELL stream,
 /// prices from price_snapshot. A day where one held line has no price is skipped, and the cash
 /// pocket is left out since this ledger never records what funded the account.
+///
+/// The replay is anchored to the holdings the account reports today: shares the replay still
+/// counts but the account no longer holds left through a movement that is not a trade (a reverse
+/// split, a conversion, a delisting), and the trade stream cannot tell when. They are taken off
+/// every day, so the history never values more shares than were held.
 async fn securities(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -355,6 +360,7 @@ async fn securities(
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
+    let excess = unrecorded_exits(conn, account, &trades).await?;
 
     let mut created = Vec::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
@@ -370,12 +376,56 @@ async fn securities(
             account,
             day,
             &held,
+            &excess,
             &prices_map,
             &mut existing,
         );
         day = day + Days::new(1);
     }
     Ok(created)
+}
+
+/// Shares per ticker that replaying every trade leaves beyond what the account holds today.
+///
+/// A broker reports a reverse split or a conversion as two movements that are neither a purchase
+/// nor a sale (the old shares out, fewer new ones in), so the replay never sees the old shares
+/// leave and keeps valuing them at the new line's price: after a 1-for-10,000 reverse split, a
+/// position worth a few hundred euros is drawn as millions. Only an account that reports holdings is anchored; without any, there is nothing to
+/// compare with and the replay stands as it is. A line held beyond the replay (shares transferred
+/// in) is left alone: its date is unknown and adding it would invent value.
+async fn unrecorded_exits(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    trades: &[&Transaction],
+) -> AppResult<HashMap<String, Decimal>> {
+    let holdings = super::holdings::find_by_account(&mut *conn, account.id).await?;
+    if holdings.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut held_today: HashMap<&str, Decimal> = HashMap::new();
+    for holding in &holdings {
+        *held_today.entry(holding.ticker.as_str()).or_default() += holding.quantity;
+    }
+    let mut replayed: HashMap<&str, Decimal> = HashMap::new();
+    for tx in trades {
+        let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) else {
+            continue;
+        };
+        let quantity = quantity.abs();
+        let entry = replayed.entry(ticker).or_default();
+        if tx.tx_type == Some(TransactionType::Buy) {
+            *entry += quantity;
+        } else {
+            *entry -= quantity;
+        }
+    }
+    Ok(replayed
+        .into_iter()
+        .filter_map(|(ticker, quantity)| {
+            let excess = quantity - held_today.get(ticker).copied().unwrap_or_default();
+            (excess > Decimal::ZERO).then(|| (ticker.to_owned(), excess))
+        })
+        .collect())
 }
 
 /// A purchase adds what it cost, fees included; a sale removes cost at the position's average.
@@ -433,20 +483,30 @@ fn value_on(
     account: &Account,
     date: NaiveDate,
     held: &BTreeMap<String, Position>,
+    excess: &HashMap<String, Decimal>,
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
     existing: &mut HashSet<NaiveDate>,
 ) {
     let mut value = Decimal::ZERO;
     let mut basis = Some(Decimal::ZERO);
     for (ticker, position) in held {
-        if position.quantity <= Decimal::ZERO {
+        let quantity = position.quantity - excess.get(ticker).copied().unwrap_or_default();
+        if quantity <= Decimal::ZERO {
             continue;
         }
         let Some(price) = prices_map.get(&(ticker.clone(), date)) else {
             return;
         };
-        value += position.quantity * price;
-        basis = basis.zip(position.cost_basis).map(|(a, b)| a + b);
+        value += quantity * price;
+        // The basis follows the shares kept, at the position's average.
+        let cost = if quantity == position.quantity {
+            position.cost_basis
+        } else {
+            position
+                .cost_basis
+                .map(|cost| divide(cost * quantity, position.quantity, 8, HALF_UP))
+        };
+        basis = basis.zip(cost).map(|(a, b)| a + b);
     }
     let value = round8(value);
     if value > Decimal::ZERO {
