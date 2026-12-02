@@ -17,7 +17,7 @@ import { Separator } from '@/components/ui/separator'
 import { ArrowCounterClockwise, CircleNotch, Plus, X } from '@phosphor-icons/react'
 import { cn, formatPercent, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
-import type { GoalMonthEntry } from '@/types/api'
+import type { GoalMonthEntry, GoalProgress } from '@/types/api'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -516,22 +516,24 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
 }
 
 // ---------------------------------------------------------------------------
-// Goal Calendar Page
+// Goal Calendar Section (embedded in GoalDetailPage & GoalCalendarPage)
 // ---------------------------------------------------------------------------
 
-export function GoalCalendarPage() {
-  const { id } = useParams<{ id: string }>()
-  const goalId = Number(id)
+export function GoalCalendarSection({ goalId, goal }: { goalId: number; goal: GoalProgress }) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
 
-  const { data: goal, isLoading: goalLoading, error: goalError } = useGoal(goalId)
   const { data: months, isLoading: monthsLoading } = useGoalMonths(goalId)
   const extendHistory = useExtendGoalHistory()
   const extendHistoryByMonth = useExtendGoalHistoryByMonth()
 
   const [viewMode, setViewMode] = useState<'grid' | 'timeline' | 'calendar'>('grid')
   const [selectedYm, setSelectedYm] = useState<string | null>(null)
+  const [prevGoalId, setPrevGoalId] = useState(goalId)
+  if (!Object.is(goalId, prevGoalId)) {
+    setPrevGoalId(goalId)
+    setSelectedYm(null)
+  }
 
   // Track the `lg` breakpoint so the bottom sheet only opens on mobile/tablet —
   // on desktop the sticky side panel already shows the selected month.
@@ -552,10 +554,9 @@ export function GoalCalendarPage() {
     : new Date().getFullYear()
   const yearToAdd = earliestYear - 1
 
-  if (goalLoading || monthsLoading) {
+  if (monthsLoading) {
     return (
       <div className="space-y-6">
-        <PageHeader title={t('goals.calendar')} back={{ to: '/goals' }} />
         <Skeleton className="h-9 w-72" />
         <Card>
           <CardContent className="px-4">
@@ -574,15 +575,6 @@ export function GoalCalendarPage() {
     )
   }
 
-  if (goalError || !goal) {
-    return (
-      <div className="space-y-6">
-        <PageHeader title={t('goals.calendar')} back={{ to: '/goals' }} />
-        <ErrorState message={goalError?.message ?? t('common.notFound')} onRetry={() => window.location.reload()} />
-      </div>
-    )
-  }
-
   const pastMonths = (months ?? []).filter(e => isPastOrCurrent(e.yearMonth))
   const achievedCount = pastMonths.filter(
     e => e.effective != null && e.objective != null && e.effective >= e.objective
@@ -590,38 +582,33 @@ export function GoalCalendarPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        surtitle={t('goals.calendar')}
-        title={goal.name}
-        back={{ to: '/goals' }}
-      />
+      {/* Summary bar + compact view switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-muted-foreground">
+            {t('common.labelColon', { label: t('goals.monthlyObjective') })} <CurrencyDisplay value={goal.monthlyNeeded ?? 0} className="text-foreground" />
+          </span>
+          {pastMonths.length > 0 && (
+            <Badge variant="secondary">
+              {achievedCount}/{pastMonths.length} {t('goals.achieved')}
+            </Badge>
+          )}
+        </div>
 
-      {/* Summary bar */}
-      <div className="flex items-center gap-3 text-sm">
-        <span className="text-muted-foreground">
-          {t('common.labelColon', { label: t('goals.monthlyObjective') })} <CurrencyDisplay value={goal.monthlyNeeded ?? 0} className="text-foreground" />
-        </span>
-        {pastMonths.length > 0 && (
-          <Badge variant="secondary">
-            {achievedCount}/{pastMonths.length} {t('goals.achieved')}
-          </Badge>
-        )}
+        <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as typeof viewMode)}>
+          <TabsList>
+            <TabsTrigger value="grid">
+              {t('goals.viewGrid')}
+            </TabsTrigger>
+            <TabsTrigger value="timeline">
+              {t('goals.viewTimeline')}
+            </TabsTrigger>
+            <TabsTrigger value="calendar">
+              {t('goals.viewCalendar')}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
-
-      {/* View toggle with shadcn Tabs */}
-      <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as typeof viewMode)}>
-        <TabsList className="w-full">
-          <TabsTrigger value="grid">
-            {t('goals.viewGrid')}
-          </TabsTrigger>
-          <TabsTrigger value="timeline">
-            {t('goals.viewTimeline')}
-          </TabsTrigger>
-          <TabsTrigger value="calendar">
-            {t('goals.viewCalendar')}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
 
       {/* Backfill: extend history one year before the goal's creation */}
       <Card className="flex flex-row items-center justify-between gap-3 px-4 py-2.5">
@@ -695,6 +682,60 @@ export function GoalCalendarPage() {
           )}
         </SheetContent>
       </Sheet>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Goal Calendar Page (standalone wrapper kept for backwards compatibility)
+// ---------------------------------------------------------------------------
+
+export function GoalCalendarPage() {
+  const { id } = useParams<{ id: string }>()
+  const goalId = Number(id)
+  const { t } = useTranslation()
+
+  const { data: goal, isLoading: goalLoading, error: goalError } = useGoal(goalId)
+
+  if (goalLoading) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t('goals.calendar')} back={{ to: '/goals' }} />
+        <Skeleton className="h-9 w-72" />
+        <Card>
+          <CardContent className="px-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-3">
+              {Array.from({ length: 12 }).map((_, i) => (
+                <div key={i} className="flex flex-col items-center gap-[9px] rounded-xl border border-border px-2 py-3">
+                  <Skeleton className="h-2.5 w-8" />
+                  <Skeleton className="size-[80px] rounded-full" />
+                  <Skeleton className="h-2.5 w-14" />
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  if (goalError || !goal) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t('goals.calendar')} back={{ to: '/goals' }} />
+        <ErrorState message={goalError?.message ?? t('common.notFound')} onRetry={() => window.location.reload()} />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        surtitle={t('goals.calendar')}
+        title={goal.name}
+        back={{ to: '/goals' }}
+      />
+      <GoalCalendarSection goalId={goalId} goal={goal} />
     </div>
   )
 }

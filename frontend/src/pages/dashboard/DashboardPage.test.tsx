@@ -63,10 +63,6 @@ vi.mock('@/components/sync/SyncAllModal', () => ({
     )
   },
 }))
-vi.mock('@/pages/goals/GoalDetailModal', () => ({
-  GoalDetailModal: ({ goalId }: { goalId: number | null }) =>
-    goalId != null ? <div data-testid="goal-detail-modal">{goalId}</div> : null,
-}))
 vi.mock('@/components/ui/card', () => {
   const Part = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   return {
@@ -347,13 +343,11 @@ describe('DashboardPage goals card', () => {
     expect(screen.queryByTestId('card-footer')).not.toBeInTheDocument()
   })
 
-  it('opens a goal detail modal via keyboard Enter or Space', () => {
+  it('links each goal summary directly to its /goals/:id detail page', () => {
     renderDashboard()
 
-    const goalItem = screen.getByRole('button', { name: /Emergency fund/ })
-    expect(goalItem).toHaveAttribute('tabindex', '0')
-    fireEvent.keyDown(goalItem, { key: 'Enter' })
-    expect(screen.getByTestId('goal-detail-modal')).toHaveTextContent('1')
+    const goalLink = screen.getByRole('link', { name: /Emergency fund/ })
+    expect(goalLink).toHaveAttribute('href', '/goals/1')
   })
 })
 

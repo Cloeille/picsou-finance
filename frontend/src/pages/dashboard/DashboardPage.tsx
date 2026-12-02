@@ -1,6 +1,6 @@
 import { Suspense, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { useDashboard, useNetWorthIntraday, usePnl } from '@/features/dashboard/hooks'
 import { useHistory } from '@/features/history/hooks'
 import { useBankSyncStatus } from '@/features/sync/hooks'
@@ -38,8 +38,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { TrendUp, TrendDown, Plus, ArrowsClockwise, CaretDown, Warning } from '@phosphor-icons/react'
-import { GoalDetailModal } from '@/pages/goals/GoalDetailModal'
 import { FavouriteAccounts } from './FavouriteAccounts'
+import { buildBackState } from '@/lib/back-navigation'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
 import { cn, formatPercent, toLocalIsoDate } from '@/lib/utils'
 
@@ -64,13 +64,13 @@ const SyncAllModal = lazyWithRetry(() =>
 
 export function DashboardPage() {
   const { t } = useTranslation()
+  const location = useLocation()
   const [showSyncModal, setShowSyncModal] = useState(false)
   const [hasActiveSync, setHasActiveSync] = useState(false)
   const [showAddAccountModal, setShowAddAccountModal] = useState(false)
   const [addAccountMounted, setAddAccountMounted] = useState(false)
   const [range, setRange] = useState<TimeRange>('1Y')
   const [wealthMode, setWealthMode] = useState<WealthMode>('net')
-  const [detailGoalId, setDetailGoalId] = useState<number | null>(null)
   const mountSyncModal = showSyncModal || hasActiveSync
 
   const { data, isLoading, isError, refetch } = useDashboard(range)
@@ -404,37 +404,37 @@ export function DashboardPage() {
                 .sort((a, b) => (b.percentComplete ?? 0) - (a.percentComplete ?? 0))
                 .slice(0, 3)
                 .map((goal) => (
-                <Item
+                <Link
                   key={goal.id}
-                  variant="muted"
-                  role="button"
-                  tabIndex={0}
-                  className="flex-col items-stretch rounded-xl px-4 py-3 gap-4 cursor-pointer"
-                  onClick={() => setDetailGoalId(goal.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetailGoalId(goal.id) }
-                  }}
+                  to={`/goals/${goal.id}`}
+                  state={buildBackState(location)}
+                  className="block rounded-xl transition-colors hover:bg-muted/70"
                 >
-                  <ItemContent className="gap-3">
-                    <ItemDescription className="cn-font-heading text-sm font-semibold text-foreground">
-                      {goal.name}
-                    </ItemDescription>
-                    <CurrencyDisplay
-                      value={goal.currentTotal}
-                      className="text-3xl font-semibold tabular-nums"
-                    />
-                    <Progress value={goal.percentComplete ?? 0} />
-                  </ItemContent>
-                  <ItemFooter>
-                    <span className="text-sm text-muted-foreground">
-                      {formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })} {t('dashboard.achieved')}
-                    </span>
-                    <CurrencyDisplay
-                      value={goal.targetAmount ?? 0}
-                      className="text-sm font-medium tabular-nums"
-                    />
-                  </ItemFooter>
-                </Item>
+                  <Item
+                    variant="muted"
+                    className="flex-col items-stretch rounded-xl px-4 py-3 gap-4 cursor-pointer"
+                  >
+                    <ItemContent className="gap-3">
+                      <ItemDescription className="cn-font-heading text-sm font-semibold text-foreground">
+                        {goal.name}
+                      </ItemDescription>
+                      <CurrencyDisplay
+                        value={goal.currentTotal}
+                        className="text-3xl font-semibold tabular-nums"
+                      />
+                      <Progress value={goal.percentComplete ?? 0} />
+                    </ItemContent>
+                    <ItemFooter>
+                      <span className="text-sm text-muted-foreground">
+                        {formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })} {t('dashboard.achieved')}
+                      </span>
+                      <CurrencyDisplay
+                        value={goal.targetAmount ?? 0}
+                        className="text-sm font-medium tabular-nums"
+                      />
+                    </ItemFooter>
+                  </Item>
+                </Link>
               ))}
               {data.goalSummaries.length > 3 && (
                 <Button variant="ghost" size="sm" className="w-full" asChild>
@@ -476,9 +476,6 @@ export function DashboardPage() {
           <AddAccountModal open={showAddAccountModal} onOpenChange={setShowAddAccountModal} />
         </Suspense>
       )}
-
-      {/* Goal detail modal */}
-      <GoalDetailModal goalId={detailGoalId} onClose={() => setDetailGoalId(null)} />
     </div>
   )
 }
