@@ -56,9 +56,9 @@ function EbCallLogDialog() {
   const clear = useClearEbCallLog()
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-muted-foreground">
           {data ? `${data.length} ${data.length > 1 ? 'appels en mémoire' : 'appel en mémoire'}` : 'Aucun appel'}
         </span>
@@ -102,7 +102,7 @@ function EbCallLogDialog() {
       )}
 
       {!isLoading && !isError && data && data.length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full min-w-[560px] text-sm">
             <thead className="sticky top-0 bg-popover">
                 <tr className="border-b text-left text-xs font-medium text-muted-foreground">
@@ -195,9 +195,9 @@ export function EnableBankingDebugSection() {
           <SheetTrigger asChild>
             <Button variant="outline">Voir les appels</Button>
           </SheetTrigger>
-          <SheetContent side="right" size="wide" aria-describedby={undefined} className="p-0">
-            <div className="space-y-4 p-6">
-              <SheetHeader className="p-0 pr-8">
+          <SheetContent side="right" size="wide" aria-describedby={undefined} className="overflow-hidden p-0">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 p-6">
+              <SheetHeader className="shrink-0 p-0 pr-8">
                 <SheetTitle>Appels API Enable Banking</SheetTitle>
               </SheetHeader>
               {open && <EbCallLogDialog />}

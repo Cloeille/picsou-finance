@@ -59,9 +59,9 @@ function AiCallsDialog() {
   const to = Math.min(offset + LIMIT, total)
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       {/* Summary */}
-      <p className="text-sm text-muted-foreground">
+      <p className="shrink-0 text-sm text-muted-foreground">
         {t('admin.aiActivity.summary', {
           calls: data?.total ?? 0,
           tokens: data?.totalTokens ?? 0,
@@ -91,7 +91,7 @@ function AiCallsDialog() {
 
       {/* Table */}
       {!isLoading && !isError && data && data.items.length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full min-w-[600px] text-sm">
             <thead className="sticky top-0 bg-popover">
                 <tr className="border-b text-left text-xs font-medium text-muted-foreground">
@@ -183,7 +183,7 @@ function AiCallsDialog() {
 
       {/* Pagination */}
       {!isLoading && !isError && data && total > 0 && (
-        <div className="flex items-center justify-between gap-2 text-sm">
+        <div className="flex shrink-0 items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground text-xs">
             {from}–{to} / {total}
           </span>
@@ -234,9 +234,9 @@ export function AiActivitySection() {
           <SheetTrigger asChild>
             <Button variant="outline">{t('admin.aiActivity.view')}</Button>
           </SheetTrigger>
-          <SheetContent side="right" size="wide" aria-describedby={undefined} className="p-0">
-            <div className="space-y-4 p-6">
-              <SheetHeader className="p-0 pr-8">
+          <SheetContent side="right" size="wide" aria-describedby={undefined} className="overflow-hidden p-0">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 p-6">
+              <SheetHeader className="shrink-0 p-0 pr-8">
                 <SheetTitle>{t('admin.aiActivity.title')}</SheetTitle>
               </SheetHeader>
               {open && <AiCallsDialog />}
