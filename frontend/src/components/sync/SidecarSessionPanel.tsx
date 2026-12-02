@@ -19,6 +19,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { useProviderSession } from "@/features/sync/hooks"
 import { sidecarProviders } from "@/features/sync/providers"
 import type { Credentials, PanelProviderId, SecondFactor } from "@/features/sync/providers"
@@ -223,6 +224,7 @@ export function SidecarSessionPanel({
     setErrorCode(message ? (code ?? null) : null)
   }, [])
   const [lostConfirmationAt, setLostConfirmationAt] = useState<number | null>(null)
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const webviewSubmitting = useRef(false)
   const notifyConnectedOnSuccess = useRef(false)
   const autoReconnectHandled = useRef(false)
@@ -333,6 +335,9 @@ export function SidecarSessionPanel({
   }
 
   const connected = status.data?.isActive === true
+  if (confirmingDisconnect && !connected && !logout.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const webviewSupported = webview !== undefined && status.data?.webviewLoginSupported === true
   const sessionExpired = status.data?.lastSyncError === "SESSION_EXPIRED"
   const canReconnect = "reconnect" in sidecarProviders[provider] && status.data?.canReconnect === true
@@ -601,24 +606,42 @@ export function SidecarSessionPanel({
             {requestingSync ? t(key("syncing")) : t(key("sync"))}
           </Button>
           <Button
+            type="button"
             variant="destructive"
-            onClick={() => {
-              setError(null)
-              logout.mutate(undefined, {
-                onSuccess: () => {
-                  notifyConnectedOnSuccess.current = false
-                  resetAuth()
-                },
-                onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
-              })
-            }}
+            onClick={() => setConfirmingDisconnect(true)}
             disabled={logout.isPending}
           >
-            <SignOut />
+            <SignOut aria-hidden="true" />
             {t(key("clearSession"))}
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logout.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t(key("clearSession"))}
+        description={t("sync.disconnectSessionConfirm")}
+        confirmLabel={t(key("clearSession"))}
+        variant="destructive"
+        loading={logout.isPending}
+        onConfirm={() => {
+          setError(null)
+          logout.mutate(undefined, {
+            onSuccess: () => {
+              setConfirmingDisconnect(false)
+              notifyConnectedOnSuccess.current = false
+              resetAuth()
+            },
+            onError: (value) => {
+              setConfirmingDisconnect(false)
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
+          })
+        }}
+      />
 
       {!connected && webviewSupported && !webviewInProgress && (
         <Card size="sm">

@@ -2500,7 +2500,8 @@
       "investing": "Brokerage & Savings",
       "cryptoAndWealth": "Crypto & Wealth",
       "imports": "Imports & Visibility"
-    }
+    },
+    "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
   },
   "settings": {
     "title": "Settings",
@@ -3087,6 +3088,27 @@
       "quotaNote": "Banks commonly allow four automatic accesses a day per account. Picsou runs at most four automatic syncs a day, the startup sync included. Each sync also retries failed connections, which uses the same quota.",
       "invalid": "Fill in every time and use each one only once.",
       "saved": "Sync times saved"
+    },
+    "ebDebug": {
+      "title": "Enable Banking API diagnostics",
+      "description": "Log of HTTP calls exchanged with Enable Banking for diagnostic purposes.",
+      "viewCalls": "View calls",
+      "sheetTitle": "Enable Banking API calls",
+      "callCount_one": "{{count}} call in memory",
+      "callCount_other": "{{count}} calls in memory",
+      "noCallsShort": "No calls",
+      "refresh": "Refresh",
+      "exportTxt": "Export .txt",
+      "clear": "Clear",
+      "rawDataWarning": "These calls contain raw data: IBANs, account holders, balances, transactions, and session IDs in URLs and responses. Review and redact them before sharing the export publicly.",
+      "loadError": "Failed to load calls.",
+      "empty": "No calls captured yet. Run an Enable Banking sync to inspect requests and responses here.",
+      "colTime": "Time",
+      "colMethod": "Method",
+      "colEndpoint": "Endpoint",
+      "colStatus": "Status",
+      "requestBody": "Request body",
+      "responseBody": "Response body"
     }
   },
   "error": {

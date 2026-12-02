@@ -20,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { NativeSelect } from "@/components/shared/NativeSelect"
 import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
 import {
@@ -322,6 +323,9 @@ export function BpceSessionPanel({
   }, [api, key, lostCompletionAt, setError, startFirstSync, t])
 
   const connected = status.data?.isActive === true
+  if (confirmingDisconnect && !connected && !logout.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const useRememberedIdentifier = status.data?.remembered === true && !typingIdentifier
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
@@ -550,50 +554,16 @@ export function BpceSessionPanel({
               <ArrowsClockwise className={requestingSync ? "animate-spin" : undefined} />
               {requestingSync ? t(key("syncing")) : t(key("sync"))}
             </Button>
-            {!confirmingDisconnect && (
-              <Button
-                variant="destructive"
-                onClick={() => setConfirmingDisconnect(true)}
-                disabled={logout.isPending}
-              >
-                <SignOut />
-                {t(key("clearSession"))}
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => setConfirmingDisconnect(true)}
+              disabled={logout.isPending}
+            >
+              <SignOut aria-hidden="true" />
+              {t(key("clearSession"))}
+            </Button>
           </div>
-
-          {confirmingDisconnect && (
-            <Card size="sm" className="border-destructive/30">
-              <CardContent className="space-y-3">
-                <p className="text-sm">{t(key("disconnectConfirm"))}</p>
-                <div className="flex flex-wrap gap-3">
-                  <Button
-                    variant="destructive"
-                    disabled={logout.isPending}
-                    onClick={() => {
-                      setError(null)
-                      logout.mutate(undefined, {
-                        onSuccess: () => {
-                          setConfirmingDisconnect(false)
-                          setAuthState("IDLE")
-                        },
-                        onError: (value) => {
-                          setConfirmingDisconnect(false)
-                          setError(formatError(value), extractTypedErrorCode(value))
-                        },
-                      })
-                    }}
-                  >
-                    <SignOut />
-                    {t(key("disconnectConfirmAction"))}
-                  </Button>
-                  <Button variant="outline" onClick={() => setConfirmingDisconnect(false)}>
-                    {t("common.cancel")}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
 
           {unsupportedCount > 0 && (
             <Card size="sm">
@@ -810,6 +780,32 @@ export function BpceSessionPanel({
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logout.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t(key("clearSession"))}
+        description={t(key("disconnectConfirm"))}
+        confirmLabel={t(key("disconnectConfirmAction"))}
+        variant="destructive"
+        loading={logout.isPending}
+        onConfirm={() => {
+          setError(null)
+          logout.mutate(undefined, {
+            onSuccess: () => {
+              notifyConnectedOnSuccess.current = false
+              setConfirmingDisconnect(false)
+              setAuthState("IDLE")
+            },
+            onError: (value) => {
+              setConfirmingDisconnect(false)
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
+          })
+        }}
+      />
     </div>
   )
 }

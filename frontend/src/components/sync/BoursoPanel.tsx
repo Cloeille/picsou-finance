@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
 import {
   useProviderClear,
@@ -44,6 +45,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
   const [customerId, setCustomerId] = useState("")
   const [password, setPassword] = useState("")
   const { error, errorCode, setError } = useConnectorError()
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const notifyConnectedOnSuccess = useRef(false)
 
   const status = useProviderStatus("bourso")
@@ -121,6 +123,9 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
   }
 
   const connected = status.data?.isActive === true
+  if (confirmingDisconnect && !connected && !logout.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   // What the last sync left out, shown while the session is active and that sync succeeded.
   const skipped = connected && syncStatus === "SUCCESS" ? (status.data?.skipped ?? []) : []
@@ -259,24 +264,42 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
               : t("sync.bourso.sync")}
           </Button>
           <Button
+            type="button"
             variant="destructive"
-            onClick={() => {
-              setError(null)
-              logout.mutate(undefined, {
-                onSuccess: () => {
-                  notifyConnectedOnSuccess.current = false
-                  resetAuth()
-                },
-                onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
-              })
-            }}
+            onClick={() => setConfirmingDisconnect(true)}
             disabled={logout.isPending}
           >
-            <SignOut />
+            <SignOut aria-hidden="true" />
             {t("sync.bourso.clearSession")}
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logout.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t("sync.bourso.clearSession")}
+        description={t("sync.disconnectSessionConfirm")}
+        confirmLabel={t("sync.bourso.clearSession")}
+        variant="destructive"
+        loading={logout.isPending}
+        onConfirm={() => {
+          setError(null)
+          logout.mutate(undefined, {
+            onSuccess: () => {
+              setConfirmingDisconnect(false)
+              notifyConnectedOnSuccess.current = false
+              resetAuth()
+            },
+            onError: (value) => {
+              setConfirmingDisconnect(false)
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
+          })
+        }}
+      />
 
       {!connected && authState === "IDLE" && (
         <form
