@@ -28,5 +28,5 @@ Add `ProtocolMode::Auto` and make `MCP_PROTOCOL=AUTO` the default:
 ## Consequences
 
 - Every modern CLI/desktop MCP client works against Picsou (Docker and Desktop) with zero transport configuration.
-- Existing `mcp-remote` and legacy SSE clients keep working unchanged (`mcp-remote` automatically negotiates Streamable HTTP first and falls back to SSE if needed).
+- Existing `mcp-remote` and standard legacy SSE clients keep working unchanged (`mcp-remote` automatically negotiates Streamable HTTP first and falls back to SSE if needed). One narrow edge case: a legacy SSE client that sends `MCP-Protocol-Version` on `GET /mcp` without `Mcp-Session-Id` now receives `400 Missing Mcp-Session-Id header` in `AUTO` mode instead of opening an SSE stream; operators affected by such a client can set `MCP_PROTOCOL=SSE`.
 - Operators who want to lock down a single transport can still set `MCP_PROTOCOL=STREAMABLE` or `MCP_PROTOCOL=SSE`.

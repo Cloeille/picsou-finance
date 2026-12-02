@@ -25,9 +25,11 @@ member-scoped services, so member isolation is automatic.
 
 By default, `MCP_PROTOCOL=AUTO` runs both transports on the same `/mcp` URL:
 
-- **Streamable HTTP (`2025-11-25`)**: `POST /mcp`, `DELETE /mcp`, and `GET /mcp` with
-  `Mcp-Session-Id` (or `MCP-Protocol-Version`). Used automatically by Claude Code, Codex CLI,
-  Antigravity, Gemini CLI, hosted `claude.ai`, and modern `mcp-remote`.
+- **Streamable HTTP (`2025-11-25`)**: `POST /mcp`, `DELETE /mcp`, and `GET /mcp` with a valid
+  `Mcp-Session-Id` (sending `MCP-Protocol-Version` on `GET /mcp` also selects the Streamable
+  branch, which requires a valid `Mcp-Session-Id` to open the stream and returns `400` without
+  one). Used automatically by Claude Code, Codex CLI, Antigravity, Gemini CLI, hosted `claude.ai`,
+  and modern `mcp-remote`.
 - **Legacy SSE (`2024-11-05`)**: `GET /mcp` without `Mcp-Session-Id` / `MCP-Protocol-Version`
   followed by `POST /mcp/message?sessionId=<id>`. Preserved for older SSE-only clients.
 

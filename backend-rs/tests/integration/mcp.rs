@@ -1034,7 +1034,7 @@ async fn auto_mode_is_default_and_serves_streamable_http_and_legacy_sse_simultan
     let mut stream = sse.bytes_stream();
     let mut buf = String::new();
     timeout(Duration::from_secs(5), async {
-        while !buf.contains("sessionId=") {
+        while !(buf.contains("sessionId=") && (buf.contains("\n\n") || buf.contains("\r\n\r\n"))) {
             let chunk = stream.next().await.expect("stream").expect("chunk");
             buf.push_str(&String::from_utf8_lossy(&chunk));
         }
