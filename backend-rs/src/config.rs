@@ -465,7 +465,7 @@ pub struct Config {
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
     pub mcp_enabled: bool,
-    pub mcp_protocol: String,
+    pub mcp_protocol: crate::mcp::ProtocolMode,
     pub mcp_keep_alive_interval: String,
     pub telemetry_dsn: String,
     pub telemetry_environment: String,
@@ -936,7 +936,8 @@ impl Config {
             native_sidecars,
             sidecar_api_key: env.non_blank("APP_SIDECAR_API_KEY"),
             mcp_enabled: bool_or(env, "MCP_ENABLED", true)?,
-            mcp_protocol: env.or("MCP_PROTOCOL", "SSE").to_owned(),
+            mcp_protocol: crate::mcp::ProtocolMode::parse(env.or("MCP_PROTOCOL", "AUTO"))
+                .map_err(invalid)?,
             mcp_keep_alive_interval: env.or("MCP_KEEP_ALIVE_INTERVAL", "60s").to_owned(),
             telemetry_dsn: env.or("APP_TELEMETRY_DSN", "").to_owned(),
             telemetry_environment: env.or("APP_TELEMETRY_ENVIRONMENT", "production").to_owned(),
@@ -1341,5 +1342,39 @@ mod tests {
                 .private_key_path,
             ""
         );
+    }
+
+    #[test]
+    fn mcp_protocol_defaults_to_auto_and_rejects_unknown_values() {
+        use crate::mcp::ProtocolMode;
+
+        assert_eq!(
+            Config::load(&base_env()).unwrap().mcp_protocol,
+            ProtocolMode::Auto
+        );
+
+        for (raw, expected) in [
+            ("", ProtocolMode::Auto),
+            ("  ", ProtocolMode::Auto),
+            ("auto", ProtocolMode::Auto),
+            ("AUTO", ProtocolMode::Auto),
+            ("sse", ProtocolMode::Sse),
+            ("SSE", ProtocolMode::Sse),
+            ("streamable", ProtocolMode::Streamable),
+            ("STREAMABLE", ProtocolMode::Streamable),
+        ] {
+            let mut env = base_env();
+            env.set("MCP_PROTOCOL", raw);
+            assert_eq!(
+                Config::load(&env).unwrap().mcp_protocol,
+                expected,
+                "MCP_PROTOCOL={raw:?}"
+            );
+        }
+
+        let mut bad = base_env();
+        bad.set("MCP_PROTOCOL", "STREAM");
+        let err = Config::load(&bad).unwrap_err();
+        assert!(err.to_string().contains("MCP_PROTOCOL"), "{err}");
     }
 }

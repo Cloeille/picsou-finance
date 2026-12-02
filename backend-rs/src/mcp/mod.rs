@@ -37,17 +37,41 @@ pub fn register(routes: &mut Routes) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtocolMode {
+    /// Serve both Streamable HTTP (`/mcp`) and legacy SSE (`GET /mcp` + `/mcp/message`).
+    Auto,
+    Sse,
+    Streamable,
+}
+
+/// The concrete wire transport handling a single MCP request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportKind {
     Sse,
     Streamable,
 }
 
 impl ProtocolMode {
-    pub fn from_config(value: &str) -> Self {
-        if value.trim().eq_ignore_ascii_case("STREAMABLE") {
-            Self::Streamable
+    pub fn parse(value: &str) -> Result<Self, String> {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("AUTO") {
+            Ok(Self::Auto)
+        } else if trimmed.eq_ignore_ascii_case("SSE") {
+            Ok(Self::Sse)
+        } else if trimmed.eq_ignore_ascii_case("STREAMABLE") {
+            Ok(Self::Streamable)
         } else {
-            Self::Sse
+            Err(format!(
+                "MCP_PROTOCOL must be one of AUTO, SSE, or STREAMABLE (got '{trimmed}')"
+            ))
         }
+    }
+
+    pub fn allows_streamable(self) -> bool {
+        matches!(self, Self::Auto | Self::Streamable)
+    }
+
+    pub fn allows_sse(self) -> bool {
+        matches!(self, Self::Auto | Self::Sse)
     }
 }
 

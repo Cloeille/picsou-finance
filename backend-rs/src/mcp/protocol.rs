@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::Auth;
-use crate::mcp::ProtocolMode;
+use crate::mcp::TransportKind;
 use crate::mcp::tools::{self, ToolError};
 
 pub const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
@@ -116,15 +116,15 @@ pub fn parse_message(raw: &[u8]) -> Result<IncomingMessage, Box<JsonRpcResponse>
     }
 }
 
-pub fn negotiate_version(requested: Option<&str>, mode: ProtocolMode) -> &'static str {
+pub fn negotiate_version(requested: Option<&str>, transport: TransportKind) -> &'static str {
     if let Some(req) = requested
         && let Some(&matched) = SUPPORTED_PROTOCOL_VERSIONS.iter().find(|&&v| v == req)
     {
         return matched;
     }
-    match mode {
-        ProtocolMode::Streamable => LATEST_PROTOCOL_VERSION,
-        ProtocolMode::Sse => LEGACY_SSE_PROTOCOL_VERSION,
+    match transport {
+        TransportKind::Streamable => LATEST_PROTOCOL_VERSION,
+        TransportKind::Sse => LEGACY_SSE_PROTOCOL_VERSION,
     }
 }
 
@@ -132,10 +132,10 @@ pub fn handle_initialize(
     state: &AppState,
     id: Value,
     params: &Value,
-    mode: ProtocolMode,
+    transport: TransportKind,
 ) -> (JsonRpcResponse, &'static str) {
     let requested = params.get("protocolVersion").and_then(Value::as_str);
-    let version = negotiate_version(requested, mode);
+    let version = negotiate_version(requested, transport);
     let result = json!({
         "protocolVersion": version,
         "capabilities": {
@@ -158,10 +158,10 @@ pub async fn handle_request(
     id: Value,
     method: &str,
     params: Value,
-    mode: ProtocolMode,
+    transport: TransportKind,
 ) -> JsonRpcResponse {
     match method {
-        "initialize" => handle_initialize(state, id, &params, mode).0,
+        "initialize" => handle_initialize(state, id, &params, transport).0,
         "ping" => JsonRpcResponse::ok(id, json!({})),
         "tools/list" => JsonRpcResponse::ok(id, json!({ "tools": tools::list_json() })),
         "tools/call" => handle_tools_call(state, auth, id, params).await,
