@@ -1,0 +1,1 @@
+- **Contributors ranking spacing:** Removed the negative top margin below the desktop column header in "All contributors" so the first row (rank #4) has the same spacing below the header border as every subsequent row below its divider.
