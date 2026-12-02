@@ -216,10 +216,10 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
         ref={screenRef}
         role="group"
         aria-label={t('sync.remoteView.screen')}
-        className="w-full touch-none overflow-hidden rounded-lg bg-black"
+        className="w-full touch-none overflow-hidden bg-black"
         style={{ height: viewport.height }}
       />
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 px-3">
         <Input
           ref={inputRef}
           type="text"
@@ -263,9 +263,9 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
           </Button>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">{t('sync.remoteView.hint')}</p>
+      <p className="px-3 text-xs text-muted-foreground">{t('sync.remoteView.hint')}</p>
       {phase !== 'live' && (
-        <p className="text-xs text-muted-foreground" role="status">
+        <p className="px-3 text-xs text-muted-foreground" role="status">
           {phase === 'retrying' ? t('sync.remoteView.reconnecting') : t('sync.remoteView.connecting')}
         </p>
       )}

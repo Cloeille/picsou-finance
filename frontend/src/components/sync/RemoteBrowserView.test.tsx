@@ -118,8 +118,8 @@ describe('RemoteBrowserView', () => {
     fireEvent.click(screen.getByLabelText('sync.remoteView.scrollDown'))
     const calls = last()._sendMouse.mock.calls
     expect(calls).toHaveLength(2)
-    expect(calls[0]).toEqual([window.innerWidth / 2, Math.round((window.innerHeight - 110) / 2), 16])
-    expect(calls[1]).toEqual([window.innerWidth / 2, Math.round((window.innerHeight - 110) / 2), 0])
+    expect(calls[0]).toEqual([window.innerWidth / 2, Math.round((window.innerHeight - 56 - 110) / 2), 16])
+    expect(calls[1]).toEqual([window.innerWidth / 2, Math.round((window.innerHeight - 56 - 110) / 2), 0])
   })
 
   it('scrolls up with wheel button 4', () => {

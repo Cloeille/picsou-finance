@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { NativeSelect } from '@/components/shared/NativeSelect'
+import { Dialog as DialogPrimitive } from 'radix-ui'
 import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
+import { HEADER_PX } from '@/components/sync/remote-browser-viewport'
 import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
 import type { ReactNode } from "react"
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query"
@@ -626,17 +628,30 @@ export function SidecarSessionPanel({
       )}
 
       {!connected && webviewInProgress && showRemoteView && webviewProcessId && remoteViewPath && (
-        <Card size="sm">
-          <CardContent className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm">{t(key("webview.remoteWaiting"))}</p>
-              <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
-                {t("common.cancel")}
-              </Button>
-            </div>
-            <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
-          </CardContent>
-        </Card>
+        // Full window, not a card: the remote page is drawn at 1:1 on a phone and on a desktop.
+        // A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap.
+        <DialogPrimitive.Root open>
+          <DialogPrimitive.Portal>
+            <DialogPrimitive.Content
+              aria-describedby={undefined}
+              onEscapeKeyDown={(event) => event.preventDefault()}
+              className="fixed inset-0 z-50 flex flex-col bg-background outline-none"
+            >
+              <div
+                className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"
+                style={{ height: HEADER_PX }}
+              >
+                <DialogPrimitive.Title className="truncate text-sm font-medium">
+                  {t(key("webview.remoteWaiting"))}
+                </DialogPrimitive.Title>
+                <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
+                  {t("common.cancel")}
+                </Button>
+              </div>
+              <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
       )}
 
       {!connected && webviewInProgress && !showRemoteView && (

@@ -81,7 +81,7 @@ describe('AmexPanel', () => {
 
     fireEvent.click(connectBtn)
 
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amex/webview/start', { viewport: { width: 1024, height: 658 } }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/amex/webview/start', { viewport: { width: 1024, height: 602 } }))
     expect(await screen.findByText('sync.amex.webview.waiting')).toBeInTheDocument()
 
     fireEvent.click(screen.getByText('common.cancel'))
@@ -130,6 +130,7 @@ describe('AmexPanel', () => {
     fireEvent.click(await screen.findByText('sync.amex.webview.connect'))
 
     expect(await screen.findByLabelText('sync.remoteView.screen')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'sync.amex.webview.remoteWaiting' })).toHaveClass('fixed', 'inset-0')
     expect(screen.getByLabelText('sync.remoteView.input')).toBeInTheDocument()
     expect(screen.queryByText('sync.amex.webview.waiting')).toBeNull()
     expect(screen.getByText('common.cancel')).toBeInTheDocument()
