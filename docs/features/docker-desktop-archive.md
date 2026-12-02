@@ -90,18 +90,29 @@ docker compose stop app
 docker compose cp picsou.picsou-archive app:/data/
 read -rs -p "Archive passphrase: " PICSOU_ARCHIVE_PASSPHRASE; echo
 export PICSOU_ARCHIVE_PASSPHRASE
-docker compose run --rm -e PICSOU_ARCHIVE_PASSPHRASE app \
-  import-archive /data/picsou.picsou-archive --replace
+if docker compose run --rm -e PICSOU_ARCHIVE_PASSPHRASE app \
+  import-archive /data/picsou.picsou-archive; then
+  docker compose start app
+fi
 unset PICSOU_ARCHIVE_PASSPHRASE
-docker compose start app
 ```
 
-Start the app only once the import succeeded, or once a failed import is recovered (see the
-recovery notes below). `docker compose run` does not publish the service's ports, and the image's
-entrypoint is `picsou`, so the command is the subcommand alone.
+The app starts only when the import exits 0; the passphrase is unset either way. After a failed
+import the app stays stopped: read the error, and recover first when it reports an unknown commit
+result or an incomplete rollback (see the recovery notes below). `docker compose run` does not
+publish the service's ports, and the image's entrypoint is `picsou`, so the command is the
+subcommand alone.
 
-Without `--replace` the import is refused when the database has any user. The command runs
-Flyway on the target first, so an archive from a SQLite install (or an older Picsou) lands on the
+Without `--replace` the import is refused when the database has any user. To load an archive
+into a database that already holds data, add `--replace` to the `import-archive` command above.
+**`--replace` empties every application table (`TRUNCATE`) and keeps no copy of the old rows:
+take a `pg_dump` first and keep it until the imported data is checked.**
+
+```bash
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > picsou-before-import.sql
+```
+
+The import runs Flyway on the target first, so an archive from a SQLite install (or an older Picsou) lands on the
 current schema. `crypto_key` goes to `PICSOU_SECRETS_DIR/crypto_key` (required);
 the old key moves to `backups/<unix-seconds>-before-import/` beside `PICSOU_SECRETS_DIR`.
 `CRYPTO_ENCRYPTION_KEY`, when set and different, is refused, as for SQLite.
@@ -144,10 +155,11 @@ write picsou.db to a 0700 staging dir beside PICSOU_SECRETS_DIR
   -> take the session advisory lock ARCHIVE_IMPORT_LOCK, BEFORE the empty-target check
   -> refuse non-empty target (any app_user) unless --replace
   -> Flyway migrate + schema.tsv check on the target
-  -> place keys (old ones to backups/)
-  -> ONE transaction: TRUNCATE every schema.tsv table RESTART IDENTITY RESTRICT,
-     INSERT parents first, reset every sequence to max(id), counts == manifest == SQLite
-  -> commit: put the old keys back only when the rollback is confirmed;
+  -> ONE transaction: read the archived tables, TRUNCATE every schema.tsv table RESTART IDENTITY
+     RESTRICT, INSERT parents first, PostgreSQL counts == the migrated SQLite rows, then move
+     every sequence past max(id)
+  -> only then, right before COMMIT: place keys (old ones to backups/); a failure rolls back
+  -> COMMIT: put the old keys back only when the rollback is confirmed;
      an error from COMMIT itself (CommitUnknown) keeps both keys
   -> release the lock
 ```
@@ -195,7 +207,8 @@ row counts and `created_at`.
 | Passphrase from the environment | No new dependency and no prompt to script around | Interactive prompt (needs a terminal crate) |
 | `VACUUM INTO` for a SQLite source | A consistent snapshot of a live WAL database | Copying `picsou.db` and its `-wal` |
 | Insert parents first, self-references set afterwards | No foreign key is deferrable, and `session_replication_role = replica` needs a superuser the app role is not | `SET CONSTRAINTS ALL DEFERRED`; disabling triggers |
-| Place keys before the PostgreSQL commit, restore them after a confirmed rollback | A commit followed by a failed key write would leave data the key cannot decrypt. Restoring a key can still fail (for example a read-only secrets directory): the error then names the retained backup paths. An error from `COMMIT` itself leaves the result unknown, so both keys are kept | Place keys after the commit; a marker table (needs a migration) |
+| Place keys right before the PostgreSQL commit, restore them after a confirmed rollback | A commit followed by a failed key write would leave data the key cannot decrypt. Placing the keys last (after the rows are loaded and checked) means a load, constraint or count failure, and a kill during the long load, never touch them; only the key placement and the `COMMIT` round trip remain. Restoring a key can still fail (for example a read-only secrets directory): the error then names the retained backup paths. An error from `COMMIT` itself leaves the result unknown, so both keys are kept | Place keys before the load (a kill leaves the new key beside the old rows); place keys after the commit; a marker table (needs a migration) |
+| Count against the migrated SQLite rows, not the manifest | The manifest counts the archive before its SQLite migrations; a later migration that drops a table or changes a count would otherwise reject every older archive | Compare with `manifest.table_counts` |
 | No PostgreSQL backup copy | The transaction is the rollback; `pg_dump` is the operator's tool | Dump the old rows into the archive directory |
 | Refuse a newer format or migration before writing | An older binary must not open data it cannot read | Import then fail in `migrate` |
 | Stage and verify the database before touching the target | A failure leaves the target (including any uncheckpointed WAL) untouched, and the code never deletes a file it did not create | Place, verify, then roll back |
@@ -213,9 +226,29 @@ row counts and `created_at`.
   its old caches and key until restarted: stop it before the import and start it afterwards.
 - If the connection fails while PostgreSQL commits, the import cannot tell whether the rows are
   stored. It does not roll the keys back: the error says the commit result is unknown and names the
-  imported key in `PICSOU_SECRETS_DIR` and the previous key in `backups/`. Check which rows the
-  database holds (for example whether the archive's users exist), keep the matching key, and move
-  the other one aside before starting the app.
+  imported key in `PICSOU_SECRETS_DIR` and the previous key in `backups/`. The keys change right
+  before `COMMIT`, so a `SIGKILL` or an out-of-memory kill during that round trip leaves the same
+  state without any message (the import cannot report it): the imported key is in place and the
+  database holds either the old or the imported rows. A kill earlier (while the rows load) leaves
+  the keys and the rows as they were; a kill between the two key moves leaves no `crypto_key`, the
+  previous one being in `backups/`. The users do not tell the two states apart (the old database
+  and the archive may hold the same ones). What differs is the key: after a commit only the
+  imported key decrypts the stored encrypted values (for example `ibkr_connection.token` or
+  `wise_connection.api_token`), before it only the previous key
+  does. There is no CLI check: decrypt one stored value with each key (AES-GCM, the value is
+  `base64(iv (12) || ciphertext || tag (16))`, the key file holds base64; needs Python's
+  `cryptography`):
+
+  ```bash
+  docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "SELECT token FROM ibkr_connection LIMIT 1"' > value.txt
+  python3 -c 'import base64,sys; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; key,value=[base64.b64decode(open(f).read().strip()) for f in sys.argv[1:]]; AESGCM(key).decrypt(value[:12], value[12:], None); print("this key decrypts the value")' <key file> value.txt
+  ```
+
+  Run it with the imported key (`crypto_key` in `PICSOU_SECRETS_DIR`) and with the previous one
+  (in `backups/`): an `InvalidTag` error means that key does not match. Keep the key that
+  decrypts, and move the other one aside before starting the app. When the database holds no
+  encrypted value (table empty), nothing depends on the key: pick the one that goes with the
+  rows you want (the archive's counts, or your `pg_dump`).
 - The archive contains the encryption key: keep the file and the passphrase apart.
 - When `ENABLEBANKING_PRIVATE_KEY_PATH` is unset, the default is `.local/keys/enablebanking-private.pem`
   under `SPRING_PROFILES_ACTIVE=dev` and `/data/keys/enablebanking-private.pem` otherwise; on the
@@ -263,10 +296,13 @@ row counts and `created_at`.
   `a_stale_rollback_journal_is_moved_aside_on_replace`,
   `sqlite_export_succeeds_while_picsou_holds_shared_lock`,
   `empty_enablebanking_key_path_uses_inline_key_and_refuses_import_when_empty`,
-  `import_refuses_symlinked_key_destinations_before_moving_anything` (Unix).,
+  `import_refuses_symlinked_key_destinations_before_moving_anything` (Unix),
   `a_sqlite_instance_round_trips_into_an_empty_postgres`,
   `a_postgres_instance_replaces_another_one_only_with_replace`,
-  `a_failed_load_into_postgres_rolls_back_rows_and_key` (always on PostgreSQL).
+  `a_failed_load_leaves_the_keys_alone_and_rolls_back_rows_and_sequences`,
+  `a_row_count_that_differs_from_the_source_rolls_back_before_the_keys_move`,
+  `a_key_that_cannot_be_placed_rolls_back_rows_and_sequences`,
+  `a_postgres_import_waits_for_the_import_lock_and_releases_it` (always on PostgreSQL).
 
 ## Links
 
