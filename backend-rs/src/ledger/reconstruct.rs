@@ -342,7 +342,9 @@ async fn securities(
     let priced = super::prices::price_history(
         &mut *conn,
         &movement_tickers(ledger),
-        as_of - Days::new(366),
+        // The whole replay: a conversion and the new line's prices can both predate any recent
+        // window.
+        ledger.iter().map(|tx| tx.date).min().unwrap_or(as_of),
         as_of,
     )
     .await?

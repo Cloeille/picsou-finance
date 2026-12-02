@@ -715,3 +715,46 @@ async fn movements_that_are_not_an_unambiguous_conversion_change_nothing() {
         assert_eq!(history_after(&moves, true).await, unchanged, "{moves:?}");
     }
 }
+
+#[tokio::test]
+async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_then() {
+    // The new line's prices all predate the last year: the conversion still buys it.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    for day in 497..=500 {
+        price_on(&app, "OLD", days_ago(day), "10").await;
+        price_on(&app, "NEW", days_ago(day), "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(500),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    movement(&app, pea.id, days_ago(499), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(499), None, "NEW", "5").await;
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("100"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let history = snapshots_of(&app, pea.id).await;
+    assert_eq!(
+        &history[..4],
+        &[
+            (days_ago(500).to_string(), d("50"), d("50")),
+            (days_ago(499).to_string(), d("100"), d("100")),
+            (days_ago(498).to_string(), d("100"), d("100")),
+            (days_ago(497).to_string(), d("100"), d("100")),
+        ]
+    );
+}
