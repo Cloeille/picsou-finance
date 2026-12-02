@@ -64,6 +64,15 @@ class ParseSnapshotTest(unittest.TestCase):
     def test_a_missing_list_is_refused(self):
         self.assert_refused("UPSTREAM_FORMAT_CHANGED", properties={"ongoing": [], "total": {"value": 0}})
 
+    def test_a_missing_list_total_is_refused_rather_than_skipped(self):
+        properties = {key: value for key, value in PROPERTIES.items() if key != "total"}
+        self.assert_refused("UPSTREAM_FORMAT_CHANGED", properties=properties)
+
+    def test_a_long_name_is_capped_instead_of_failing_the_sync(self):
+        properties = copy.deepcopy(PROPERTIES)
+        properties["ongoing"][0]["propertyName"] = "x" * 230
+        self.assertEqual(len(snapshot(properties=properties)["contracts"][0]["name"]), 200)
+
     def test_an_amount_that_is_not_whole_non_negative_cents_is_refused(self):
         for bad in (True, -1, 12.5, "45000", None):
             with self.subTest(value=bad):

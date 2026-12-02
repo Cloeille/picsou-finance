@@ -1,0 +1,69 @@
+# Feature: Bricks.co sidecar (`bricks-auth`)
+
+> Last updated: 2026-12-02
+
+## Context
+
+Bricks.co sells fractional real-estate project bonds ("bricks"). It has no API for members, so a
+browser sidecar signs in as the member and reads the portfolio the web app shows. This note covers
+the sidecar only; the backend connector that writes `CROWDFUNDING` accounts from it comes in a later
+pull request (issue #902).
+
+## How it works
+
+Cloudflare answers a managed challenge to any non-browser client of `api.bricks.co`, and headless
+Chromium was challenged intermittently on the sign-in request. The sidecar therefore runs a headful
+Camoufox (Firefox) under the shared Xvfb entrypoint, on the `sidecar-camoufox` base, like `amex-auth`
+and `bnp-auth`.
+
+The login never drives the form. From `https://app.bricks.co/`, the page itself calls the better-auth
+endpoints the app calls, as same-origin-with-credentials `fetch`es:
+
+1. `POST /initiate` (e-mail, password) opens the browser, calls `POST /api/auth/sign-in/email`, then
+   `POST /api/auth/two-factor/send-otp` (Bricks e-mails a code), and parks the browser in the shared
+   `PendingStore` for five minutes. An account without 2FA gets its session at once; an
+   authenticator-app (TOTP) account gets `MFA_TYPE_UNSUPPORTED`.
+2. `POST /complete` (process id, code) calls `POST /api/auth/two-factor/verify-otp`. A wrong code
+   (400/401) leaves the attempt open (`INVALID_OTP`); a spent one (403) closes it
+   (`AUTH_ATTEMPT_EXPIRED`). It returns the browser storage state as `sessionState`.
+3. `POST /portfolio` (`sessionState`) replays that state and reads `/investor/portfolio/properties`,
+   one `/investor/portfolio/properties/{id}` per ongoing contract,
+   `/investor/portfolio/wealth/home-metrics` and `/customers/balances`. It answers every contract
+   (refunded ones at 0), the contracts' total and the wallet in euros, with the refreshed
+   `sessionState`.
+
+A session lived 30 days on the account this was verified against (better-auth `expiresAt`).
+
+### Key files
+
+- `services/bricks-auth/main.py` — endpoints, browser plumbing, request guard
+- `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
+- `backend-rs/src/sidecars.tsv`, `docker/*.yml`, `charts/picsou/values.yaml` — wiring (`BRICKS_AUTH_URL`,
+  Compose profile `bricks`)
+
+## Technical choices
+
+| Choice | Why | Rejected alternative |
+|--------|-----|----------------------|
+| Camoufox, headful | Headless Chromium's sign-in POST was intermittently answered with Cloudflare's challenge | Chromium with the `corum-auth` settings |
+| Calling better-auth from the page | Same TLS session and cookies as the app, no dependency on its markup | Filling the login form |
+| Reconcile to the cent | The contracts must add up to `portfolioCurrentValue` and to the list's `total.value`, or nothing is written (`PORTFOLIO_INCOMPLETE`) | Writing whatever the list holds |
+
+## Gotchas / Pitfalls
+
+- Cloudflare's challenge has no CORS header: the page only sees "Failed to fetch". `_call` watches the
+  response in Playwright and answers `CAPTCHA_BLOCKED` when it carries `cf-mitigated: challenge`.
+- Firefox's routing lets some sub-resource loads past the route handler. The route aborts every
+  off-list request; afterwards, an off-list request that could carry secrets (navigation, write verb,
+  body, or a query on anything but a script or stylesheet) closes the browser, while a passive script
+  load (Bricks loads `static.cloudflareinsights.com` and `cdp-eu.customer.io`) is only logged by host.
+- Amounts are integer cents; a refunded contract is worth 0 and the wallet is outside the portfolio
+  total.
+- Picsou Desktop does not ship Camoufox sidecars, so `bricks-auth` is Docker/Kubernetes only.
+
+## Tests
+
+- `services/bricks-auth/test_portfolio_parser.py` — reconciliation and amount checks on synthetic data
+- `services/bricks-auth/test_main.py` — URL allow-list, request guard, challenge detection, endpoint
+  status mapping
+- `services/bricks-auth/test_sidecar_auth.py` — shared sidecar-key contract

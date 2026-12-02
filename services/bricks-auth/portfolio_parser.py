@@ -10,6 +10,8 @@ refunded contract is worth 0. The wallet is separate from that total.
 from decimal import Decimal
 from typing import Any
 
+NAME_MAX_LENGTH = 200
+
 
 class PortfolioFormatError(Exception):
     """A payload this parser cannot trust; `code` is the sidecar error detail."""
@@ -34,6 +36,11 @@ def _text(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
     return value.strip()
+
+
+def _name(value: Any) -> str:
+    # One long project name must not fail every contract's sync: the payload caps it.
+    return _text(value)[:NAME_MAX_LENGTH]
 
 
 def contracts(properties: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -71,7 +78,9 @@ def parse_snapshot(
         raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
     declared = _cents(metrics.get("portfolioCurrentValue"))
     total = properties.get("total")
-    listed = _cents(total.get("value")) if isinstance(total, dict) else None
+    if not isinstance(total, dict):
+        raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
+    listed = _cents(total.get("value"))
 
     lines = []
     computed = 0
@@ -84,19 +93,19 @@ def parse_snapshot(
         computed += value
         lines.append({
             "propertyId": property_id,
-            "name": _text(entry.get("propertyName")),
+            "name": _name(entry.get("propertyName")),
             "refunded": False,
             "valueEur": _eur(value),
         })
     for entry in refunded:
         lines.append({
             "propertyId": entry["propertyId"].strip(),
-            "name": _text(entry.get("propertyName")),
+            "name": _name(entry.get("propertyName")),
             "refunded": True,
             "valueEur": Decimal("0.00"),
         })
 
-    if computed != declared or (listed is not None and listed != declared):
+    if computed != declared or listed != declared:
         raise PortfolioFormatError("PORTFOLIO_INCOMPLETE")
     return {
         "currency": "EUR",

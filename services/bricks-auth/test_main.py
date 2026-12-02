@@ -101,6 +101,15 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
         self.guard.observe(request("https://static.cloudflareinsights.com/beacon.min.js", resource_type="script"))
         self.assertIsNone(self.guard.closing)
 
+    async def test_a_beacon_with_a_query_that_slipped_past_the_route_closes_the_browser(self):
+        self.guard.observe(request("https://cdp-eu.customer.io/p?user=x", resource_type="image"))
+        await self.guard.closing
+        self.context.close.assert_awaited_once()
+
+    async def test_a_script_configured_by_its_query_is_only_logged(self):
+        self.guard.observe(request("https://www.googletagmanager.com/gtm.js?id=GTM-X", resource_type="script"))
+        self.assertIsNone(self.guard.closing)
+
     async def test_an_unreadable_request_is_judged_strictly(self):
         unreadable = Request("https://tracker.example/p.js", None, "script")
         del unreadable.method  # reading it raises, as on a closed page
@@ -144,6 +153,14 @@ class ChallengedCallTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(main.PlaywrightError):
             await main._call(page, "POST", main.SIGN_IN_PATH, {})
         self.assertEqual(page.listeners, [])
+
+
+class PastChallengeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_reload_that_ends_the_challenge_is_waited_out(self):
+        titles = AsyncMock(side_effect=["Just a moment...", main.PlaywrightError("context destroyed"), "Bricks"])
+        with patch.object(main.asyncio, "sleep", AsyncMock()):
+            self.assertTrue(await main._past_challenge(SimpleNamespace(title=titles)))
+        self.assertEqual(titles.await_count, 3)
 
 
 class SessionStateTest(unittest.TestCase):
@@ -206,6 +223,62 @@ class CompleteTest(unittest.TestCase):
         self.assertEqual((response.status_code, response.json()), (200, {"sessionState": '{"cookies":[]}'}))
         self.assertEqual(calls.await_args_list[0].args[1:], ("POST", main.VERIFY_OTP_PATH, {"code": "123456"}))
         self.assertNotIn("p", main._pending)
+
+
+class EndpointTest(unittest.TestCase):
+    """`/initiate` and `/portfolio` on a fake page: what Bricks answers becomes which detail."""
+
+    def setUp(self):
+        key = patch.dict(os.environ, {KEY_ENV: KEY})
+        key.start()
+        self.addCleanup(key.stop)
+        self.client = TestClient(main.app, headers={KEY_HEADER: KEY})
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+        self.addCleanup(self.client.portal.call, main._pending.close_all)
+        # No browser: closing these resources does nothing and frees no slot.
+        opened = patch.object(main, "_open", AsyncMock(return_value=(None, None, None, object())))
+        opened.start()
+        self.addCleanup(opened.stop)
+        state = patch.object(main, "_session_state", AsyncMock(return_value='{"cookies":[]}'))
+        state.start()
+        self.addCleanup(state.stop)
+
+    def initiate(self, *answers):
+        with patch.object(main, "_call", AsyncMock(side_effect=list(answers))):
+            return self.client.post("/initiate", json={"email": "member@example.com", "password": "pw"})
+
+    def test_a_wrong_password_is_invalid_credentials(self):
+        for status in (400, 401):
+            with self.subTest(status=status):
+                response = self.initiate((status, {"code": "INVALID_EMAIL_OR_PASSWORD"}))
+                self.assertEqual((response.status_code, response.json()), (401, {"detail": "INVALID_CREDENTIALS"}))
+
+    def test_an_authenticator_app_code_is_unsupported(self):
+        response = self.initiate((200, {"twoFactorRedirect": True, "twoFactorMethods": ["totp"]}))
+        self.assertEqual((response.status_code, response.json()), (400, {"detail": "MFA_TYPE_UNSUPPORTED"}))
+
+    def test_an_e_mailed_code_parks_the_browser(self):
+        response = self.initiate((200, {"twoFactorRedirect": True, "twoFactorMethods": ["otp"]}), (200, {"status": True}))
+        body = response.json()
+        self.assertEqual((response.status_code, body["mfaRequired"], body["mfaType"]), (200, True, "OTP"))
+        self.assertIn(body["processId"], main._pending)
+
+    def test_an_account_without_two_factor_returns_the_session_at_once(self):
+        response = self.initiate((200, {"redirect": False}), (200, {"session": {"id": "s"}}))
+        self.assertEqual(response.json()["sessionState"], '{"cookies":[]}')
+
+    def portfolio(self, read):
+        with patch.object(main, "_read_portfolio", read):
+            return self.client.post("/portfolio", json={"sessionState": '{"cookies":[]}'})
+
+    def test_a_portfolio_that_does_not_add_up_is_refused_with_its_code(self):
+        response = self.portfolio(AsyncMock(side_effect=main.PortfolioFormatError("PORTFOLIO_INCOMPLETE")))
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "PORTFOLIO_INCOMPLETE"}))
+
+    def test_a_snapshot_that_breaks_the_payload_is_invalid_data(self):
+        response = self.portfolio(AsyncMock(return_value={"currency": "EUR"}))
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "INVALID_DATA"}))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ import json
 import time
 import uuid
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from decimal import Decimal
 
 from camoufox.async_api import AsyncCamoufox
@@ -37,7 +37,7 @@ from playwright.async_api import (
     Route,
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from portfolio_parser import PortfolioFormatError, contracts, parse_snapshot
+from portfolio_parser import NAME_MAX_LENGTH, PortfolioFormatError, contracts, parse_snapshot
 
 log = configure_logging("bricks-auth")
 
@@ -57,6 +57,7 @@ CHALLENGE_TITLES = ("just a moment", "un instant")
 ALLOWED_HOSTS = ("bricks.co", "challenges.cloudflare.com")
 MAX_REDIRECTS = 5
 BLOCKED_RESOURCE_TYPES = ("media", "font")
+PASSIVE_RESOURCE_TYPES = ("script", "stylesheet")
 
 CHALLENGE_TIMEOUT_SECONDS = 30
 NAVIGATION_TIMEOUT_MS = 30_000
@@ -108,7 +109,7 @@ class ContractPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     propertyId: str = Field(min_length=1, max_length=100)
-    name: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
     refunded: bool
     valueEur: Decimal = Field(ge=0)
 
@@ -144,20 +145,22 @@ async def _close_resources(
     browser: Browser | None,
     camoufox: AsyncCamoufox | None,
 ) -> None:
-    """Also frees the browser slot, which `camoufox` being set means is held."""
-    if camoufox is not None:
-        await _release_browser_slot()
-    for resource, close in (
-        (context, lambda: context.close()),
-        (browser, lambda: browser.close()),
-        (camoufox, lambda: camoufox.__aexit__(None, None, None)),
-    ):
-        if resource is None:
-            continue
-        try:
-            await asyncio.wait_for(close(), timeout=RESOURCE_CLOSE_TIMEOUT_SECONDS)
-        except Exception:
-            log.warning("Bricks browser resource cleanup failed")
+    """Also frees the browser slot, which `camoufox` being set means is held, once closed."""
+    try:
+        for resource, close in (
+            (context, lambda: context.close()),
+            (browser, lambda: browser.close()),
+            (camoufox, lambda: camoufox.__aexit__(None, None, None)),
+        ):
+            if resource is None:
+                continue
+            try:
+                await asyncio.wait_for(close(), timeout=RESOURCE_CLOSE_TIMEOUT_SECONDS)
+            except Exception:
+                log.warning("Bricks browser resource cleanup failed")
+    finally:
+        if camoufox is not None:
+            await _release_browser_slot()
 
 
 async def _dispose_pending_state(state: dict[str, Any]) -> None:
@@ -231,8 +234,10 @@ def _refused(request: Request) -> bool:
 
 
 def _could_carry_secrets(request: Request) -> bool:
-    """A navigation, a write verb or a body could carry the e-mail, the code or a cookie.
+    """A navigation, a write verb, a body or a beacon's query could carry the e-mail, the code or a cookie.
 
+    A script or stylesheet load with a query (`gtm.js?id=...`) is a configuration
+    fetch, not a beacon; any other resource with a query (pixel, fetch, beacon) is not.
     Unknown means yes: an unreadable request is judged by the strictest rule.
     """
     try:
@@ -240,6 +245,7 @@ def _could_carry_secrets(request: Request) -> bool:
             bool(request.is_navigation_request())
             or str(request.method).upper() not in ("GET", "HEAD", "OPTIONS")
             or request.post_data is not None
+            or (bool(urlsplit(request.url).query) and request.resource_type not in PASSIVE_RESOURCE_TYPES)
         )
     except Exception:
         return True
@@ -304,7 +310,11 @@ async def _guard_requests(context: BrowserContext) -> None:
 
 async def _past_challenge(page: Page) -> bool:
     for _ in range(CHALLENGE_TIMEOUT_SECONDS * 2):
-        title = (await page.title()).lower()
+        try:
+            title = (await page.title()).lower()
+        except PlaywrightError:
+            # The challenge reloads the page once solved: the title is unreadable mid-navigation.
+            title = CHALLENGE_TITLES[0]
         if not any(marker in title for marker in CHALLENGE_TITLES):
             return True
         await asyncio.sleep(0.5)
@@ -502,7 +512,7 @@ async def _read_portfolio(page: Page) -> dict[str, Any]:
     details = {}
     for entry in ongoing:
         property_id = entry["propertyId"].strip()
-        details[property_id] = await _get(page, PROPERTY_PATH.format(id=property_id))
+        details[property_id] = await _get(page, PROPERTY_PATH.format(id=quote(property_id, safe="")))
     metrics = await _get(page, METRICS_PATH)
     balances = await _get(page, BALANCES_PATH)
     return parse_snapshot(properties, details, metrics, balances)
