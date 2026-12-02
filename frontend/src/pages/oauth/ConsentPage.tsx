@@ -27,6 +27,8 @@ function ScopeCheckbox({
 }) {
   const { t } = useTranslation()
   const k = scopeI18nKey(scope)
+  const label = t(`accessKeys.scopes.${k}.label`, { defaultValue: scope })
+  const desc = t(`accessKeys.scopes.${k}.desc`, { defaultValue: '' })
   return (
     <label
       className={cn(
@@ -53,11 +55,13 @@ function ScopeCheckbox({
       </span>
       <span className="min-w-0 flex-1 space-y-1">
         <span className="block text-sm font-medium leading-snug text-foreground">
-          {t(`accessKeys.scopes.${k}.label`)}
+          {label}
         </span>
-        <span className="block text-xs leading-relaxed text-muted-foreground">
-          {t(`accessKeys.scopes.${k}.desc`)}
-        </span>
+        {desc && (
+          <span className="block text-xs leading-relaxed text-muted-foreground">
+            {desc}
+          </span>
+        )}
       </span>
     </label>
   )
