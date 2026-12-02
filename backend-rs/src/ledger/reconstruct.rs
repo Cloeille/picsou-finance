@@ -317,6 +317,10 @@ struct Position {
 /// Values the securities held day by day: quantities and cost replayed from the BUY/SELL stream,
 /// prices from price_snapshot. A day where one held line has no price is skipped, and the cash
 /// pocket is left out since this ledger never records what funded the account.
+///
+/// A conversion the provider reports as untyped movements (the whole position out under one
+/// ticker, a new line in under another, the same day) is replayed as a sale of the old line and,
+/// when the new one has prices, a purchase of it: see [`conversions`].
 async fn securities(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -334,6 +338,20 @@ async fn securities(
         })
         .filter(|tx| tx.ticker.is_some() && tx.quantity.is_some() && tx.date <= as_of)
         .collect();
+    trades.sort_by_key(|tx| tx.date);
+    let priced = super::prices::price_history(
+        &mut *conn,
+        &movement_tickers(ledger),
+        as_of - Days::new(366),
+        as_of,
+    )
+    .await?
+    .into_iter()
+    .map(|p| p.ticker)
+    .collect::<HashSet<_>>();
+    let converted = conversions(ledger, &trades, as_of, &priced);
+    trades.extend(converted.iter());
+    // Stable: on a conversion day the trades come first, then the conversion.
     trades.sort_by_key(|tx| tx.date);
     let Some(first_day) = trades.first().map(|tx| tx.date) else {
         return Ok(Vec::new());
@@ -376,6 +394,114 @@ async fn securities(
         day = day + Days::new(1);
     }
     Ok(created)
+}
+
+/// The tickers named by untyped movements: the candidates for a conversion's new line.
+fn movement_tickers(ledger: &[Transaction]) -> Vec<String> {
+    ledger
+        .iter()
+        .filter(|tx| tx.tx_type.is_none())
+        .filter_map(|tx| tx.ticker.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Conversions read from untyped movements, as synthetic trades. A provider may report a
+/// conversion (old shares exchanged for a new line, e.g. shares turned into a loyalty-bonus line
+/// under its own ISIN) as two movements that are neither a purchase nor a sale, without amount:
+/// the old ticker out, the new one in. Ignored, the old line was valued until today, or (with the
+/// holdings anchor) never; read, it is held exactly until the conversion day.
+///
+/// Only the unambiguous shape is read: on one day, one untyped zero-amount movement whose
+/// quantity is exactly the position the trades hold in that ticker on that day (the whole line
+/// out), and at least one untyped zero-amount movement under another ticker (the new line in).
+/// A movement under the same ticker (a reverse split: old count out, new count in) is not a
+/// conversion and is left as it was, and so is an "out" that does not match the position (a
+/// restructuring the ledger only partly shows). The new line is bought only when it has prices:
+/// a line the replay cannot value would otherwise blank every later day. The purchase carries no
+/// execution price, so its basis is unknown and the day claims no gain on it.
+fn conversions(
+    ledger: &[Transaction],
+    trades: &[&Transaction],
+    as_of: NaiveDate,
+    priced: &HashSet<String>,
+) -> Vec<Transaction> {
+    let mut by_day: BTreeMap<NaiveDate, Vec<&Transaction>> = BTreeMap::new();
+    for tx in ledger {
+        if tx.tx_type.is_none()
+            && tx.amount.is_zero()
+            && tx.date <= as_of
+            && tx.ticker.is_some()
+            && tx.quantity.is_some_and(|q| q > Decimal::ZERO)
+        {
+            by_day.entry(tx.date).or_default().push(tx);
+        }
+    }
+    let mut synthetic = Vec::new();
+    let mut position: HashMap<&str, Decimal> = HashMap::new();
+    let mut next = 0;
+    for (day, movements) in by_day {
+        while next < trades.len() && trades[next].date <= day {
+            let tx = trades[next];
+            if let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) {
+                let signed = if tx.tx_type == Some(TransactionType::Buy) {
+                    quantity.abs()
+                } else {
+                    -quantity.abs()
+                };
+                *position.entry(ticker).or_default() += signed;
+            }
+            next += 1;
+        }
+        let held = |tx: &Transaction| {
+            let ticker = tx.ticker.as_deref().unwrap_or_default();
+            position.get(ticker).copied().unwrap_or_default()
+        };
+        let exits: Vec<&Transaction> = movements
+            .iter()
+            .copied()
+            .filter(|tx| {
+                tx.quantity
+                    .is_some_and(|q| q == held(tx) && q > Decimal::ZERO)
+            })
+            .collect();
+        let [exit] = exits.as_slice() else {
+            continue;
+        };
+        let entries: Vec<&Transaction> = movements
+            .iter()
+            .copied()
+            .filter(|tx| tx.ticker != exit.ticker)
+            .collect();
+        if entries.is_empty()
+            || movements
+                .iter()
+                .any(|tx| tx.id != exit.id && tx.ticker == exit.ticker)
+        {
+            continue;
+        }
+        let mut sale = (*exit).clone();
+        sale.tx_type = Some(TransactionType::Sell);
+        sale.price_per_unit = None;
+        if let Some(ticker) = exit.ticker.as_deref() {
+            position.insert(ticker, Decimal::ZERO);
+        }
+        synthetic.push(sale);
+        for entry in entries {
+            if !entry.ticker.as_ref().is_some_and(|t| priced.contains(t)) {
+                continue;
+            }
+            let mut purchase = entry.clone();
+            purchase.tx_type = Some(TransactionType::Buy);
+            purchase.price_per_unit = None;
+            if let (Some(ticker), Some(quantity)) = (entry.ticker.as_deref(), entry.quantity) {
+                *position.entry(ticker).or_default() += quantity;
+            }
+            synthetic.push(purchase);
+        }
+    }
+    synthetic
 }
 
 /// A purchase adds what it cost, fees included; a sale removes cost at the position's average.

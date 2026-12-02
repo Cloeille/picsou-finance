@@ -592,3 +592,126 @@ async fn member_sweep_uses_civil_today_from_app_timezone() {
         ]
     );
 }
+
+async fn price_on(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
+    )
+    .bind(ticker)
+    .bind(date)
+    .bind(d(eur))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+/// A synced row: a trade when `kind` is set, else an untyped zero-amount movement.
+async fn movement(
+    app: &TestApp,
+    account_id: i64,
+    date: NaiveDate,
+    kind: Option<TransactionType>,
+    ticker: &str,
+    quantity: &str,
+) {
+    let mut tx = NewTransaction::new(account_id, date, ticker, d("0"));
+    tx.is_manual = false;
+    tx.tx_type = kind;
+    tx.ticker = Some(ticker.to_owned());
+    tx.quantity = Some(d(quantity));
+    tx.price_per_unit = kind.map(|_| d("10"));
+    transactions::insert(&app.state.db, &tx, now())
+        .await
+        .unwrap();
+}
+
+/// A PEA holding 5 OLD bought four days ago (priced 10 every day), then the untyped movements
+/// `moves` two days ago; returns the reconstructed history.
+async fn history_after(
+    moves: &[(&str, &str)],
+    new_priced: bool,
+) -> Vec<(String, Decimal, Decimal)> {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    for day in 1..=4 {
+        price_on(&app, "OLD", days_ago(day), "10").await;
+        if new_priced {
+            price_on(&app, "NEW", days_ago(day), "20").await;
+        }
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    for (ticker, quantity) in moves {
+        movement(&app, pea.id, days_ago(2), None, ticker, quantity).await;
+    }
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("100"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    snapshots_of(&app, pea.id).await
+}
+
+#[tokio::test]
+async fn a_conversion_into_a_line_without_prices_ends_the_old_line_on_its_day() {
+    let history = history_after(&[("OLD", "5"), ("NEW", "5")], false).await;
+    // OLD until the day before the conversion; from then on nothing the replay can value.
+    assert_eq!(
+        history,
+        vec![
+            (days_ago(4).to_string(), d("50"), d("50")),
+            (days_ago(3).to_string(), d("50"), d("50")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_conversion_into_a_priced_line_carries_on_under_the_new_ticker() {
+    let history = history_after(&[("OLD", "5"), ("NEW", "5")], true).await;
+    assert_eq!(
+        history,
+        vec![
+            (days_ago(4).to_string(), d("50"), d("50")),
+            (days_ago(3).to_string(), d("50"), d("50")),
+            // No execution price on the new line: its basis is unknown, so no gain is claimed.
+            (days_ago(2).to_string(), d("100"), d("100")),
+            (days_ago(1).to_string(), d("100"), d("100")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn movements_that_are_not_an_unambiguous_conversion_change_nothing() {
+    let unchanged = vec![
+        (days_ago(4).to_string(), d("50"), d("50")),
+        (days_ago(3).to_string(), d("50"), d("50")),
+        (days_ago(2).to_string(), d("50"), d("50")),
+        (days_ago(1).to_string(), d("50"), d("50")),
+        (today().to_string(), d("100"), d("100")),
+    ];
+    for moves in [
+        // A reverse split: the same ticker out and in.
+        vec![("OLD", "5"), ("OLD", "1")],
+        // An "out" that is not the whole position: a restructuring the ledger only partly shows.
+        vec![("OLD", "4"), ("NEW", "4")],
+        // The whole position out, but nothing in: not a conversion.
+        vec![("OLD", "5")],
+    ] {
+        assert_eq!(history_after(&moves, true).await, unchanged, "{moves:?}");
+    }
+}

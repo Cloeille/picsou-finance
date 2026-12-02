@@ -233,6 +233,17 @@ the ledger and valued day by day against `price_snapshot`. A day where any held
 instrument has no price is skipped rather than valued at a stale one, so a gap
 in the curve means "not established", never "worth nothing".
 
+A conversion the provider reports as untyped, zero-amount movements (the old
+shares out under one ticker, a new line in under another, the same day: e.g.
+shares turned into a loyalty-bonus line under its own ISIN) is replayed as a sale
+of the old line on that day and, when the new line has prices, a purchase of it
+with no execution price (unknown basis, so no gain is claimed on it). Only the
+unambiguous shape is read: exactly one movement whose quantity is the whole
+position the trades hold in that ticker that day, and at least one movement under
+another ticker. The same ticker out and in (a reverse split) and an "out" that
+does not match the position (a restructuring the ledger only partly shows) are
+left as they were.
+
 Prices for every traded ticker and existing account snapshots are loaded in two
 range queries before the daily replay. The day loop performs no repository
 lookup, keeping long-lived accounts from generating a query per ticker and day
