@@ -577,15 +577,18 @@ fn value_on(
     (fixed_value, fixed_basis): (Decimal, Decimal),
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
 ) -> Option<(Decimal, Decimal)> {
-    let mut value = fixed_value;
-    let mut basis = Some(fixed_basis);
+    // The priced positions keep their rule (an unknown cost makes their basis their value, so no
+    // gain is claimed on them); the fixed lines' basis is known and added apart, so one unknown
+    // cost never discards it.
+    let mut priced_value = Decimal::ZERO;
+    let mut basis = Some(Decimal::ZERO);
     for (ticker, position) in held {
         let quantity = position.quantity - excess.get(ticker).copied().unwrap_or_default();
         if quantity <= Decimal::ZERO || fixed_tickers.contains(ticker) {
             continue;
         }
         let price = prices_map.get(&(ticker.clone(), date))?;
-        value += quantity * price;
+        priced_value += quantity * price;
         // The basis follows the shares kept, at the position's average.
         let cost = if quantity == position.quantity {
             position.cost_basis
@@ -596,8 +599,9 @@ fn value_on(
         };
         basis = basis.zip(cost).map(|(a, b)| a + b);
     }
-    let value = round8(value);
-    (value > Decimal::ZERO).then(|| (value, round8(basis.unwrap_or(value))))
+    let value = round8(priced_value + fixed_value);
+    let invested = basis.unwrap_or(priced_value) + fixed_basis;
+    (value > Decimal::ZERO).then(|| (value, round8(invested)))
 }
 
 async fn existing_dates(

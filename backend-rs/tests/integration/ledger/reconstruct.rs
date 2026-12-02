@@ -881,3 +881,77 @@ async fn a_line_without_prices_that_was_bought_is_not_also_a_position_to_price()
         ]
     );
 }
+
+#[tokio::test]
+async fn an_unknown_cost_on_a_priced_line_keeps_the_fixed_lines_known_basis() {
+    // KEPT was bought without an execution price: its basis is its value (no gain claimed on it),
+    // but the unlisted line's buy-in and the cash keep theirs.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    picsou::db::query("UPDATE account SET cash_balance = $2 WHERE id = $1")
+        .bind(pea.id)
+        .bind(d("50"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let pea = accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap();
+    anchor(&app, pea.id, today(), "1350").await;
+    price(&app, "KEPT", days_ago(1), "80").await;
+    let mut buy = NewTransaction::new(pea.id, days_ago(1), "KEPT", d("0"));
+    buy.is_manual = false;
+    buy.tx_type = Some(TransactionType::Buy);
+    buy.ticker = Some("KEPT".to_owned());
+    buy.quantity = Some(d("10"));
+    transactions::insert(&app.state.db, &buy, now())
+        .await
+        .unwrap();
+    for (ticker, quantity, value, buy_in) in [
+        ("KEPT", "10", "800", None),
+        ("UNLISTED", "100", "500", Some("4")),
+    ] {
+        picsou::ledger::holdings::insert(
+            &app.state.db,
+            pea.id,
+            &picsou::ledger::model::HoldingDraft {
+                ticker: ticker.to_owned(),
+                quantity: d(quantity),
+                provider_value_eur: Some(d(value)),
+                average_buy_in: buy_in.map(d),
+                ..Default::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        &pea,
+        &prices,
+        d("1350"),
+        today(),
+        now(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            // 800 (value, unknown cost) + 400 (100 x 4) + 50 (cash).
+            (days_ago(1).to_string(), d("1350"), d("1250")),
+            (today().to_string(), d("1350"), d("1350")),
+        ]
+    );
+}
