@@ -268,4 +268,26 @@ describe('GoalsPage recurring plans', () => {
     expect(within(dialog).getByLabelText('goals.title')).toHaveValue('Old PEA plan')
     expect(within(dialog).getByText('goals.endDatePast')).toBeInTheDocument()
   })
+
+  it('shows an error alert inside the form dialog when saving a goal fails', async () => {
+    const editableGoal: GoalProgress = {
+      ...behindGoal,
+      accounts: [{ id: 2, name: 'PEA Synthetic', type: 'PEA', color: '#6366f1', currentBalanceEur: 5000 } as GoalProgress['accounts'][number]],
+    }
+    goalsData.mockReturnValue([editableGoal])
+    mutation.mutateAsync.mockRejectedValueOnce(new Error('Goal update failed'))
+
+    render(
+      <MemoryRouter initialEntries={['/goals?edit=1']}>
+        <GoalsPage />
+      </MemoryRouter>,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Goal update failed')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
 })
