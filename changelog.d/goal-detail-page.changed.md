@@ -1,1 +1,0 @@
-- **Goals detail & actions**: replace the full-screen goal detail modal with a dedicated `/goals/:id` page combining Overview and Calendar tabs (with clickable linked accounts), harmonize savings goal cards with the `⋯` actions menu used by recurring plans, and link Dashboard goal summaries directly to `/goals/:id`.

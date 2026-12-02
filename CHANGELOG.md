@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.8] — 2026-12-02
+
+### Added
+
+- **Custom simulation scenario (#875).** Analysis → Simulations → Custom sets a shock per asset
+  class, months without income, and the monthly savings and expenses to test any combination.
+- **One-command MCP client setup:** Settings > API & apps now includes copy-ready one-command setup snippets for Claude Code, Codex, Antigravity, and Gemini CLI alongside the existing Claude Desktop (`mcp-remote`) JSON configuration, and pre-fills the newly created key right inside the one-time secret dialog.
+- Surface the opt-in brand and bank logos toggle in **Settings → Appearance** (in addition to Budget → Manage), keeping remote logo fetching off by default for privacy.
+
+### Changed
+
+- **Side drawers and sentence-case headings:** Transaction details, unclassified holdings breakdowns, and admin diagnostic logs now open in responsive side drawers instead of wide modals, manual transaction deletion asks for confirmation, and section headings and labels across the app use consistent sentence case instead of all-caps.
+- **Goals detail & actions**: replace the full-screen goal detail modal with a dedicated `/goals/:id` page combining Overview and Calendar tabs (with clickable linked accounts), harmonize savings goal cards with the `⋯` actions menu used by recurring plans, and link Dashboard goal summaries directly to `/goals/:id`.
+- **Harmonized action menus, rule rows, and delete confirmations across Budget, Accounts, Sessions, and Members.** Envelopes now open their category spending view on click with Edit and Delete in the `⋯` menu; categorization rule rows use a cleaner aligned layout without the redundant `Auto` badge; recurring payments, categories, rules, account headers, and member rows share the same overflow menu pattern; and deleting recurring payments, categorization rules, or revoking all other sessions now asks for confirmation before running.
+- **Uniform disconnect confirmation across all Sync connectors.** Disconnecting any browser-sidecar or brokerage/bank session (BoursoBank, DEGIRO, Fortuneo, Trade Republic, Revolut, BNP Paribas, Caisse d'Epargne, Banque Populaire, La Banque Postale, Amex, Amundi, Bourse Direct, CIC, CMES, CORUM, Natixis, Sofidy) now opens the same confirmation dialog, fixing one-click disconnects and reversed inline cards; also removes the duplicate exchange badge on Crypto exchanges and localizes the Enable Banking API diagnostics drawer in all four languages.
+- **Holdings detail & actions**: replace the full-screen holding modal with a responsive side drawer (right on desktop, bottom on mobile) accessible from both the Dashboard and account detail pages, harmonize holding table row actions into a `⋯` menu, and require confirmation before deleting a holding.
+- The embedded MCP server now serves both Streamable HTTP (`2025-11-25`) and legacy SSE simultaneously by default (`MCP_PROTOCOL=AUTO`), so modern clients (Claude Code, Codex, Antigravity, Gemini CLI, hosted connectors) work out of the box alongside existing `mcp-remote` and SSE clients.
+
+### Fixed
+
+- **Rule badge overflow in Budget > To categorize:** Long rule patterns now truncate cleanly inside the left column while keeping the `(+N)` match count visible, instead of overflowing over the amount, category selector, and action buttons.
+- **Contributors ranking spacing:** Removed the negative top margin below the desktop column header in "All contributors" so the first row (rank #4) has the same spacing below the header border as every subsequent row below its divider.
+- **Desktop**: center the main window inside the display work area on launch and bring the updated macOS app back to the foreground after installing an update.
+- **Improved merchant brand matching, masked card cleanup, and avatar monograms.** Labels with parentheses or brackets (such as `Free (mobile)`) now match known brands and generate clean initials (`FM` instead of `F(`), and French bank `xxxx`-masked card numbers are stripped alongside `****` patterns.
+- **Goal save errors, privacy-mode placeholders, and signed numeric inputs on iOS:** Saving a goal now displays an inline error alert if the request fails instead of failing silently; custom simulation placeholders mask detected savings and expenses when privacy mode is active; and signed numeric inputs (custom shocks and recurring amounts) allow entering minus signs on iOS keyboards.
+- **Securities history no longer counts shares that left without a trade.** A reverse split or a
+  conversion reaches the ledger as movements that are neither a purchase nor a sale, so the
+  rebuilt PEA/CTO history kept valuing the old shares at the new line's price: after a large
+  reverse split, a few hundred euros of shares were drawn as millions for every day since. The
+  replay is now anchored to the holdings the account reports today, and shares it counts beyond
+  them are left out of every past day.
+- **Charts, goal calendar and family account labels fixed.** Multi-month charts no longer repeat
+  the same month name on the X axis, and tooltips show the actual series label (unit price,
+  position value, goal total, account balance, or gross/financial wealth) instead of always saying
+  Net worth. Switching months in the goal calendar resets the side panel inputs to the selected
+  month, the family dashboard translates account types instead of showing raw codes, and the goal
+  deletion dialog names the goal being removed.
+
+### Security
+
+- **OAuth2 MCP rate limiting and SSO authorization check:** OAuth2 MCP bearer tokens now enforce the same `/mcp` request rate limit policy on a per-user budget (while API access keys keep separate per-key budgets), and `POST /oauth2/authorize` requests starting a new authorization enforce the same SSO session revalidation window as `GET`.
+
 ## [1.3.7] — 2026-12-01
 
 ### Added

@@ -1,7 +1,8 @@
-import { useId } from 'react'
+import { useId, type HTMLAttributes } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Label } from '@/components/ui/label'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { useMoney } from '@/hooks/use-money'
 import {
   MAX_INCOME_LOSS_MONTHS,
   SHOCK_CLASSES,
@@ -14,7 +15,7 @@ import {
 } from './simulation'
 
 function Field({
-  id, label, value, invalid, errorId, placeholder, onChange,
+  id, label, value, invalid, errorId, placeholder, inputMode, onChange,
 }: {
   id: string
   label: string
@@ -22,6 +23,7 @@ function Field({
   invalid: boolean
   errorId: string
   placeholder?: string
+  inputMode?: HTMLAttributes<HTMLInputElement>['inputMode']
   onChange: (value: string) => void
 }) {
   return (
@@ -31,6 +33,7 @@ function Field({
         id={id}
         value={value}
         placeholder={placeholder}
+        inputMode={inputMode}
         aria-invalid={invalid || undefined}
         aria-describedby={invalid ? errorId : undefined}
         onChange={(e) => onChange(e.target.value)}
@@ -47,6 +50,7 @@ export function CustomScenarioForm({
   onChange: (draft: CustomDraft) => void
 }) {
   const { t } = useTranslation()
+  const money = useMoney()
   const valid = parseDraft(draft, defaults) != null
   const errorId = useId()
 
@@ -60,6 +64,7 @@ export function CustomScenarioForm({
             label={t('analysis.simulation.custom.shock', { label: t(`analysis.simulation.classes.${cls}`) })}
             value={draft.shocks[cls]}
             placeholder="0"
+            inputMode="text"
             invalid={parseShock(draft.shocks[cls]) == null}
             errorId={errorId}
             onChange={(value) => onChange({ ...draft, shocks: { ...draft.shocks, [cls]: value } })}
@@ -72,6 +77,7 @@ export function CustomScenarioForm({
           label={t('analysis.simulation.custom.incomeLossMonths')}
           value={draft.incomeLossMonths}
           placeholder="0"
+          inputMode="numeric"
           invalid={parseWhole(draft.incomeLossMonths, MAX_INCOME_LOSS_MONTHS) == null}
           errorId={errorId}
           onChange={(incomeLossMonths) => onChange({ ...draft, incomeLossMonths })}
@@ -80,7 +86,7 @@ export function CustomScenarioForm({
           id="simulation-savings"
           label={t('analysis.simulation.custom.monthlySavings')}
           value={draft.monthlySavings}
-          placeholder={String(defaults.monthlySavingsEur)}
+          placeholder={money.quantity(defaults.monthlySavingsEur)}
           invalid={parseEuros(draft.monthlySavings, 0) == null}
           errorId={errorId}
           onChange={(monthlySavings) => onChange({ ...draft, monthlySavings })}
@@ -89,7 +95,7 @@ export function CustomScenarioForm({
           id="simulation-expenses"
           label={t('analysis.simulation.custom.monthlyExpenses')}
           value={draft.monthlyExpenses}
-          placeholder={String(defaults.monthlyExpensesEur)}
+          placeholder={money.quantity(defaults.monthlyExpensesEur)}
           invalid={parseEuros(draft.monthlyExpenses, 0) == null}
           errorId={errorId}
           onChange={(monthlyExpenses) => onChange({ ...draft, monthlyExpenses })}

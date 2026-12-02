@@ -335,7 +335,10 @@ async fn securities(
     ledger: &[Transaction],
     as_of: NaiveDate,
 ) -> AppResult<Vec<NewSnapshot>> {
-    let mut trades: Vec<&Transaction> = ledger
+    // Include trades up to `as_of` plus any settlement-dated SELL after `as_of` when comparing
+    // against live holdings: a pending T+2 sell whose shares already left holdings is not an
+    // unrecorded exit, while a pending T+2 buy not yet in holdings must not create a false excess.
+    let anchor_trades: Vec<&Transaction> = ledger
         .iter()
         .filter(|tx| {
             matches!(
@@ -343,7 +346,16 @@ async fn securities(
                 Some(TransactionType::Buy | TransactionType::Sell)
             )
         })
-        .filter(|tx| tx.ticker.is_some() && tx.quantity.is_some() && tx.date <= as_of)
+        .filter(|tx| {
+            tx.ticker.is_some()
+                && tx.quantity.is_some()
+                && (tx.date <= as_of || tx.tx_type == Some(TransactionType::Sell))
+        })
+        .collect();
+    let mut trades: Vec<&Transaction> = anchor_trades
+        .iter()
+        .copied()
+        .filter(|tx| tx.date <= as_of)
         .collect();
     trades.sort_by_key(|tx| tx.date);
     let Some(first_day) = trades.first().map(|tx| tx.date) else {
@@ -368,7 +380,7 @@ async fn securities(
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
-    let excess = unrecorded_exits(&holdings, &trades);
+    let excess = unrecorded_exits(&holdings, &anchor_trades);
     let fixed = fixed_lines(account, &holdings, ledger, &prices_map, first_day);
     // A line counted at its fixed value is not also a position to price: a trade of it would
     // otherwise ask for a price it has none of and drop the whole day.

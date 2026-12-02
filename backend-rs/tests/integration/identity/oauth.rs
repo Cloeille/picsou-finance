@@ -1118,3 +1118,56 @@ async fn a_new_login_never_inherits_oauth2_rows_orphaned_under_its_username() {
         "the new login must not inherit another login's grants"
     );
 }
+
+#[tokio::test]
+async fn oauth_mcp_bearer_tokens_are_rate_limited_like_access_keys() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let client_id = register(&app, "accounts:read").await;
+    let parked = authorize(&admin, &client_id, MCP_REDIRECT, "accounts:read").await;
+    let state = query(&location(&parked))["state"].clone();
+    let approved = admin
+        .post("/oauth2/authorize")
+        .body(
+            "application/x-www-form-urlencoded",
+            form(&[
+                ("client_id", &client_id),
+                ("state", &state),
+                ("scope", "accounts:read"),
+            ]),
+        )
+        .send()
+        .await;
+    let code = query(&location(&approved))["code"].clone();
+    let issued = exchange(&app, &code, &client_id, MCP_REDIRECT).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.text());
+    let mcp_token = issued.json()["access_token"].as_str().unwrap().to_owned();
+
+    let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+    for _ in 0..120 {
+        let res = app
+            .client()
+            .post("/mcp")
+            .allow_decimal_strings()
+            .bearer(&mcp_token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&ping)
+            .send()
+            .await;
+        assert_ne!(
+            res.status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "first 120 requests must stay within the MCP_KEY budget"
+        );
+    }
+    let limited = app
+        .client()
+        .post("/mcp")
+        .allow_decimal_strings()
+        .bearer(&mcp_token)
+        .header("accept", "application/json, text/event-stream")
+        .json(&ping)
+        .send()
+        .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+}

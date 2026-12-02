@@ -467,6 +467,30 @@ async fn the_sso_window_bounds_refresh_and_new_app_authorizations() {
     let stale_access = sso.app.state.jwt.access_token(&alice, Some(old));
     let expired = sso.authorize("picsou-ios", &stale_access).await;
     assert!(sso.path(&expired).starts_with("/login?redirect="));
+    // A POST authorization request carrying response_type=code must enforce the same SSO window.
+    let post_browser = sso.app.client();
+    post_browser.set_cookie("access_token", &stale_access);
+    let expired_post = post_browser
+        .post("/oauth2/authorize")
+        .body(
+            "application/x-www-form-urlencoded",
+            form(&[
+                ("response_type", "code"),
+                ("client_id", "picsou-ios"),
+                ("redirect_uri", "picsou://callback"),
+                ("scope", "read"),
+                ("state", "app-state"),
+                ("code_challenge", &s256(VERIFIER)),
+                ("code_challenge_method", "S256"),
+            ]),
+        )
+        .send()
+        .await;
+    assert!(
+        sso.path(&expired_post).starts_with("/login?redirect="),
+        "POST /oauth2/authorize with response_type=code must not bypass SSO revalidation: {:?}",
+        expired_post.header("location")
+    );
     let fresh = sso
         .authorize("picsou-ios", &sso.access("alice").await)
         .await;
