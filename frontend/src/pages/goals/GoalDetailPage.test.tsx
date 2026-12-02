@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GoalProgress } from '@/types/api'
 
@@ -207,5 +207,34 @@ describe('GoalDetailPage', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(screen.getByTestId('location-probe')).toHaveTextContent('/accounts/10')
+  })
+
+  it('replaces the history entry when opening edit so returning does not duplicate /goals/:id', () => {
+    function GoalsProbe() {
+      const loc = useLocation()
+      const nav = useNavigate()
+      return (
+        <div>
+          <div data-testid="edit-probe">{`${loc.pathname}${loc.search}`}</div>
+          <button type="button" onClick={() => void nav(-1)}>go-back</button>
+        </div>
+      )
+    }
+    render(
+      <MemoryRouter initialEntries={['/goals', '/goals/2']} initialIndex={1}>
+        <Routes>
+          <Route path="/goals/:id" element={<GoalDetailPage />} />
+          <Route path="/goals" element={<GoalsProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
+    expect(screen.getByTestId('edit-probe')).toHaveTextContent('/goals?edit=2')
+
+    // Replacing index 1 keeps the stack at ['/goals', '/goals?edit=2'], so going back returns
+    // to '/goals' rather than another '/goals/2' entry.
+    fireEvent.click(screen.getByRole('button', { name: 'go-back' }))
+    expect(screen.getByTestId('edit-probe')).toHaveTextContent(/^\/goals$/)
   })
 })
