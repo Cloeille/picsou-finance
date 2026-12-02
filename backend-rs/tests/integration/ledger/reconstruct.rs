@@ -593,6 +593,117 @@ async fn member_sweep_uses_civil_today_from_app_timezone() {
     );
 }
 
+async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
+    )
+    .bind(ticker)
+    .bind(date)
+    .bind(d(eur))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+async fn trade(
+    app: &TestApp,
+    account_id: i64,
+    date: NaiveDate,
+    kind: TransactionType,
+    ticker: &str,
+    quantity: &str,
+    unit_price: &str,
+) {
+    let mut tx = NewTransaction::new(account_id, date, ticker, d("0"));
+    tx.is_manual = false;
+    tx.tx_type = Some(kind);
+    tx.ticker = Some(ticker.to_owned());
+    tx.quantity = Some(d(quantity));
+    tx.price_per_unit = Some(d(unit_price));
+    transactions::insert(&app.state.db, &tx, now())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn shares_that_left_without_a_trade_are_not_valued() {
+    // A reverse split reaches the ledger as two movements that are neither a purchase nor a
+    // sale: the replay buys 1,000 old shares, never sees them leave, sells the 1 new share, and
+    // used to value the 999 left over at the new share's price for ever after.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "800").await;
+    for day in 1..=3 {
+        price(&app, "SPLIT", days_ago(day), "30").await;
+        price(&app, "KEPT", days_ago(day), "80").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "SPLIT",
+        "1000",
+        "0.004",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Sell,
+        "SPLIT",
+        "1",
+        "58",
+    )
+    .await;
+    // Today the account holds the kept line only.
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "KEPT".to_owned(),
+            quantity: d("10"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("800"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // Day 3 holds the 1 share that was sold the next day (basis 4 * 1/1000), never the 999.
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("830"), d("800.004")),
+            (days_ago(2).to_string(), d("800"), d("800")),
+            (days_ago(1).to_string(), d("800"), d("800")),
+            (today().to_string(), d("800"), d("800")),
+        ]
+    );
+}
+
 async fn price_on(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
     picsou::db::query(
         "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
@@ -755,6 +866,61 @@ async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_th
             (days_ago(499).to_string(), d("100"), d("100")),
             (days_ago(498).to_string(), d("100"), d("100")),
             (days_ago(497).to_string(), d("100"), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_new_line_priced_only_before_the_conversion_is_not_bought() {
+    // Bought, it would be held with no price on every later day and blank them all.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    for day in 1..=4 {
+        price_on(&app, "OLD", days_ago(day), "10").await;
+        price_on(&app, "KEPT", days_ago(day), "20").await;
+    }
+    price_on(&app, "NEW", days_ago(4), "20").await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "KEPT",
+        "1",
+    )
+    .await;
+    movement(&app, pea.id, days_ago(2), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(2), None, "NEW", "5").await;
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("100"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            // Both bought at 10 a share: 5 OLD + 1 KEPT cost 60.
+            (days_ago(4).to_string(), d("70"), d("60")),
+            (days_ago(3).to_string(), d("70"), d("60")),
+            // The old line ends; the other line keeps being drawn.
+            (days_ago(2).to_string(), d("20"), d("10")),
+            (days_ago(1).to_string(), d("20"), d("10")),
+            (today().to_string(), d("100"), d("100")),
         ]
     );
 }

@@ -318,9 +318,16 @@ struct Position {
 /// prices from price_snapshot. A day where one held line has no price is skipped, and the cash
 /// pocket is left out since this ledger never records what funded the account.
 ///
+/// The replay is anchored to the holdings the account reports today: shares the replay still
+/// counts but the account no longer holds left through a movement that is not a trade (a reverse
+/// split, a conversion, a delisting), and the trade stream cannot tell when. They are taken off
+/// every day, so the history never values more shares than were held.
+///
 /// A conversion the provider reports as untyped movements (the whole position out under one
 /// ticker, a new line in under another, the same day) is replayed as a sale of the old line and,
-/// when the new one has prices, a purchase of it: see [`conversions`].
+/// when the new one is priced from that day on, a purchase of it: see [`conversions`]. The
+/// holdings anchor is computed after those, so a converted line is not also taken off before its
+/// conversion day.
 async fn securities(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -349,8 +356,11 @@ async fn securities(
     )
     .await?
     .into_iter()
-    .map(|p| p.ticker)
-    .collect::<HashSet<_>>();
+    .fold(HashMap::new(), |mut last, p| {
+        let day = last.entry(p.ticker).or_insert(p.date);
+        *day = (*day).max(p.date);
+        last
+    });
     let converted = conversions(ledger, &trades, as_of, &priced);
     trades.extend(converted.iter());
     // Stable: on a conversion day the trades come first, then the conversion.
@@ -375,6 +385,7 @@ async fn securities(
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
+    let excess = unrecorded_exits(conn, account, &trades).await?;
 
     let mut created = Vec::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
@@ -390,12 +401,56 @@ async fn securities(
             account,
             day,
             &held,
+            &excess,
             &prices_map,
             &mut existing,
         );
         day = day + Days::new(1);
     }
     Ok(created)
+}
+
+/// Shares per ticker that replaying every trade leaves beyond what the account holds today.
+///
+/// A broker reports a reverse split or a conversion as two movements that are neither a purchase
+/// nor a sale (the old shares out, fewer new ones in), so the replay never sees the old shares
+/// leave and keeps valuing them at the new line's price: after a 1-for-10,000 reverse split, a
+/// position worth a few hundred euros is drawn as millions. Only an account that reports holdings is anchored; without any, there is nothing to
+/// compare with and the replay stands as it is. A line held beyond the replay (shares transferred
+/// in) is left alone: its date is unknown and adding it would invent value.
+async fn unrecorded_exits(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    trades: &[&Transaction],
+) -> AppResult<HashMap<String, Decimal>> {
+    let holdings = super::holdings::find_by_account(&mut *conn, account.id).await?;
+    if holdings.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut held_today: HashMap<&str, Decimal> = HashMap::new();
+    for holding in &holdings {
+        *held_today.entry(holding.ticker.as_str()).or_default() += holding.quantity;
+    }
+    let mut replayed: HashMap<&str, Decimal> = HashMap::new();
+    for tx in trades {
+        let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) else {
+            continue;
+        };
+        let quantity = quantity.abs();
+        let entry = replayed.entry(ticker).or_default();
+        if tx.tx_type == Some(TransactionType::Buy) {
+            *entry += quantity;
+        } else {
+            *entry -= quantity;
+        }
+    }
+    Ok(replayed
+        .into_iter()
+        .filter_map(|(ticker, quantity)| {
+            let excess = quantity - held_today.get(ticker).copied().unwrap_or_default();
+            (excess > Decimal::ZERO).then(|| (ticker.to_owned(), excess))
+        })
+        .collect())
 }
 
 /// The tickers named by untyped movements: the candidates for a conversion's new line.
@@ -420,14 +475,15 @@ fn movement_tickers(ledger: &[Transaction]) -> Vec<String> {
 /// out), and at least one untyped zero-amount movement under another ticker (the new line in).
 /// A movement under the same ticker (a reverse split: old count out, new count in) is not a
 /// conversion and is left as it was, and so is an "out" that does not match the position (a
-/// restructuring the ledger only partly shows). The new line is bought only when it has prices:
-/// a line the replay cannot value would otherwise blank every later day. The purchase carries no
+/// restructuring the ledger only partly shows). The new line is bought only when it is priced on
+/// or after the conversion day: a line the replay cannot value would otherwise blank every later
+/// day. The purchase carries no
 /// execution price, so its basis is unknown and the day claims no gain on it.
 fn conversions(
     ledger: &[Transaction],
     trades: &[&Transaction],
     as_of: NaiveDate,
-    priced: &HashSet<String>,
+    priced: &HashMap<String, NaiveDate>,
 ) -> Vec<Transaction> {
     let mut by_day: BTreeMap<NaiveDate, Vec<&Transaction>> = BTreeMap::new();
     for tx in ledger {
@@ -491,7 +547,14 @@ fn conversions(
         }
         synthetic.push(sale);
         for entry in entries {
-            if !entry.ticker.as_ref().is_some_and(|t| priced.contains(t)) {
+            // Priced from the conversion day on: a line whose prices all stop before it would
+            // be held with none and blank every later day.
+            if !entry
+                .ticker
+                .as_ref()
+                .and_then(|t| priced.get(t))
+                .is_some_and(|last| *last >= day)
+            {
                 continue;
             }
             let mut purchase = entry.clone();
@@ -561,20 +624,30 @@ fn value_on(
     account: &Account,
     date: NaiveDate,
     held: &BTreeMap<String, Position>,
+    excess: &HashMap<String, Decimal>,
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
     existing: &mut HashSet<NaiveDate>,
 ) {
     let mut value = Decimal::ZERO;
     let mut basis = Some(Decimal::ZERO);
     for (ticker, position) in held {
-        if position.quantity <= Decimal::ZERO {
+        let quantity = position.quantity - excess.get(ticker).copied().unwrap_or_default();
+        if quantity <= Decimal::ZERO {
             continue;
         }
         let Some(price) = prices_map.get(&(ticker.clone(), date)) else {
             return;
         };
-        value += position.quantity * price;
-        basis = basis.zip(position.cost_basis).map(|(a, b)| a + b);
+        value += quantity * price;
+        // The basis follows the shares kept, at the position's average.
+        let cost = if quantity == position.quantity {
+            position.cost_basis
+        } else {
+            position
+                .cost_basis
+                .map(|cost| divide(cost * quantity, position.quantity, 8, HALF_UP))
+        };
+        basis = basis.zip(cost).map(|(a, b)| a + b);
     }
     let value = round8(value);
     if value > Decimal::ZERO {

@@ -244,6 +244,17 @@ another ticker. The same ticker out and in (a reverse split) and an "out" that
 does not match the position (a restructuring the ledger only partly shows) are
 left as they were.
 
+The replay is anchored to the holdings the account reports today. A reverse
+split, a conversion or a delisting reaches the ledger as movements that are
+neither BUY nor SELL (the old shares out, new ones in), so a forward replay never
+sees the old shares leave and would value them at the new line's price for every
+later day. For each traded ticker, the shares the replay still counts beyond
+today's holding are taken off every day, and the day's cost basis follows at the
+position's average. The date of such a movement is unknown, so the history before
+it understates rather than invents value. Shares held beyond the replay (a
+transfer in) are left alone, and an account that reports no holdings is replayed
+as before.
+
 Prices for every traded ticker and existing account snapshots are loaded in two
 range queries before the daily replay. The day loop performs no repository
 lookup, keeping long-lived accounts from generating a query per ticker and day
