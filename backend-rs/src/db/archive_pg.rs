@@ -5,9 +5,9 @@
 //! Everything happens in ONE transaction: truncate every application table, insert in foreign-key
 //! order, compare the row counts with the SQLite source, then move every sequence past the highest
 //! id. The caller's `before_commit` step (the key files) runs last, right before `COMMIT`. Any
-//! failure drops the transaction, so the previous rows are untouched. No foreign key of the schema is deferrable and
-//! `session_replication_role` needs a superuser, so rows go in parents first; the two
-//! self-referencing columns (`account.parent_account_id`, `category.parent_id`) are inserted as
+//! failure drops the transaction, so the previous rows are untouched. No foreign key of the schema
+//! is deferrable and `session_replication_role` needs a superuser, so rows go in parents first; the
+//! two self-referencing columns (`account.parent_account_id`, `category.parent_id`) are inserted as
 //! NULL and set once the whole table is in.
 //!
 //! Messages carry table names and counts only, never a value.

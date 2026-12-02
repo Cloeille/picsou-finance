@@ -112,9 +112,9 @@ take a `pg_dump` first and keep it until the imported data is checked.**
 docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > picsou-before-import.sql
 ```
 
-The import runs Flyway on the target first, so an archive from a SQLite install (or an older Picsou) lands on the
-current schema. `crypto_key` goes to `PICSOU_SECRETS_DIR/crypto_key` (required);
-the old key moves to `backups/<unix-seconds>-before-import/` beside `PICSOU_SECRETS_DIR`.
+The import runs Flyway on the target first, so an archive from a SQLite install (or an older Picsou)
+lands on the current schema. `crypto_key` goes to `PICSOU_SECRETS_DIR/crypto_key` (required); the
+old key moves to `backups/<unix-seconds>-before-import/` beside `PICSOU_SECRETS_DIR`.
 `CRYPTO_ENCRYPTION_KEY`, when set and different, is refused, as for SQLite.
 
 ### Key files

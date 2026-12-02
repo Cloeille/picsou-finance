@@ -1418,8 +1418,9 @@ pub async fn import_archive(
 /// is confirmed rolled back, which avoids a commit followed by a failed key write (data the key
 /// cannot decrypt). Restoring the keys is attempted, not guaranteed: when it fails the error
 /// names the retained backup paths. When `COMMIT` itself fails the outcome is unknown and both
-/// keys are kept ([`ArchiveError::CommitUnknown`]). Imports on one database are serialized by a PostgreSQL
-/// advisory lock ([`ARCHIVE_IMPORT_LOCK`]). The PostgreSQL data itself has no backup copy.
+/// keys are kept ([`ArchiveError::CommitUnknown`]). Imports on one database are serialized by a
+/// PostgreSQL advisory lock ([`ARCHIVE_IMPORT_LOCK`]). The PostgreSQL data itself has no backup
+/// copy.
 pub async fn import_archive_into(
     archive: &Path,
     target: ImportTarget<'_>,
