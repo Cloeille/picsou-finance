@@ -49,7 +49,7 @@ function exportTxt(entries: EbCallEntry[]) {
 }
 
 function EbCallLogDialog() {
-  const { i18n } = useTranslation()
+  const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null)
   const { data, isLoading, isError, refetch } = useEbCallLog(true)
@@ -60,16 +60,20 @@ function EbCallLogDialog() {
       {/* Toolbar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-muted-foreground">
-          {data ? `${data.length} ${data.length > 1 ? 'appels en mémoire' : 'appel en mémoire'}` : 'Aucun appel'}
+          {data
+            ? t('admin.ebDebug.callCount', { count: data.length })
+            : !isLoading && !isError
+              ? t('admin.ebDebug.noCallsShort')
+              : null}
         </span>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => refetch()}>
-            Rafraîchir
+            {t('admin.ebDebug.refresh')}
           </Button>
           {data && data.length > 0 && (
             <Button variant="outline" size="sm" onClick={() => exportTxt(data)}>
-              <DownloadSimple className="size-3.5" />
-              Export .txt
+              <DownloadSimple className="size-3.5" aria-hidden="true" />
+              {t('admin.ebDebug.exportTxt')}
             </Button>
           )}
           <Button
@@ -78,26 +82,27 @@ function EbCallLogDialog() {
             disabled={clear.isPending || !data?.length}
             onClick={() => { clear.mutate(); setExpandedIdx(null) }}
           >
-            <Trash className="size-3.5" />
-            Vider
+            <Trash className="size-3.5" aria-hidden="true" />
+            {t('admin.ebDebug.clear')}
           </Button>
         </div>
       </div>
 
       <p role="note" className="text-xs text-foreground">
-        Ces appels sont bruts : IBAN, titulaires, soldes, transactions et identifiants de session dans
-        les URL et les réponses. Relisez et retirez-les avant de partager l’export publiquement.
+        {t('admin.ebDebug.rawDataWarning')}
       </p>
 
       {isLoading && (
-        <p className="py-8 text-center text-sm text-muted-foreground animate-pulse">Chargement…</p>
+        <p className="py-8 text-center text-sm text-muted-foreground animate-pulse">
+          {t('common.loading')}
+        </p>
       )}
       {isError && (
-        <p role="alert" className="text-sm text-destructive">Erreur lors du chargement.</p>
+        <p role="alert" className="text-sm text-destructive">{t('admin.ebDebug.loadError')}</p>
       )}
       {!isLoading && !isError && data?.length === 0 && (
         <p className="py-8 text-center text-sm text-muted-foreground">
-          Aucun appel capturé pour le moment. Lancez une synchronisation Enable Banking pour afficher les échanges ici.
+          {t('admin.ebDebug.empty')}
         </p>
       )}
 
@@ -106,10 +111,10 @@ function EbCallLogDialog() {
           <table className="w-full min-w-[560px] text-sm">
             <thead className="sticky top-0 bg-popover">
                 <tr className="border-b text-left text-xs font-medium text-muted-foreground">
-                  <th className="pb-2 pr-3 w-[140px]">Heure</th>
-                  <th className="pb-2 pr-3 w-[70px]">Méthode</th>
-                  <th className="pb-2 pr-3">Point de terminaison</th>
-                  <th className="pb-2 w-[70px] text-center">Statut</th>
+                  <th className="pb-2 pr-3 w-[140px]">{t('admin.ebDebug.colTime')}</th>
+                  <th className="pb-2 pr-3 w-[70px]">{t('admin.ebDebug.colMethod')}</th>
+                  <th className="pb-2 pr-3">{t('admin.ebDebug.colEndpoint')}</th>
+                  <th className="pb-2 w-[70px] text-center">{t('admin.ebDebug.colStatus')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -152,14 +157,18 @@ function EbCallLogDialog() {
                           </p>
                           {entry.requestBody && (
                             <div>
-                              <p className="mb-1 text-xs font-medium text-muted-foreground">Corps de la requête</p>
+                              <p className="mb-1 text-xs font-medium text-muted-foreground">
+                                {t('admin.ebDebug.requestBody')}
+                              </p>
                               <pre className="whitespace-pre-wrap break-all text-xs max-h-48 overflow-auto rounded-md bg-muted/40 p-2.5">
                                 {tryPretty(entry.requestBody)}
                               </pre>
                             </div>
                           )}
                           <div>
-                            <p className="mb-1 text-xs font-medium text-muted-foreground">Corps de la réponse</p>
+                            <p className="mb-1 text-xs font-medium text-muted-foreground">
+                              {t('admin.ebDebug.responseBody')}
+                            </p>
                             <pre className="whitespace-pre-wrap break-all text-xs max-h-96 overflow-auto rounded-md bg-muted/40 p-2.5">
                               {tryPretty(entry.responseBody)}
                             </pre>
@@ -178,27 +187,28 @@ function EbCallLogDialog() {
 }
 
 export function EnableBankingDebugSection() {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
 
   return (
     <Card className="rounded-xl bg-card">
       <CardHeader>
         <CardTitle className="text-base font-semibold">
-            Diagnostic API Enable Banking
+          {t('admin.ebDebug.title')}
         </CardTitle>
         <CardDescription>
-          Journal des appels HTTP échangés avec Enable Banking à des fins de diagnostic.
+          {t('admin.ebDebug.description')}
         </CardDescription>
       </CardHeader>
       <CardContent>
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>
-            <Button variant="outline">Voir les appels</Button>
+            <Button variant="outline">{t('admin.ebDebug.viewCalls')}</Button>
           </SheetTrigger>
           <SheetContent side="right" size="wide" aria-describedby={undefined} className="overflow-hidden p-0">
             <div className="flex min-h-0 flex-1 flex-col gap-4 p-6">
               <SheetHeader className="shrink-0 p-0 pr-8">
-                <SheetTitle>Appels API Enable Banking</SheetTitle>
+                <SheetTitle>{t('admin.ebDebug.sheetTitle')}</SheetTitle>
               </SheetHeader>
               {open && <EbCallLogDialog />}
             </div>

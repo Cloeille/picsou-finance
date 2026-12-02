@@ -221,11 +221,12 @@ describe('CryptoExchangeTab credential fields', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(expected)
   })
 
-  it('shows the stored region on the connection card', async () => {
+  it('shows the stored region on the connection card without duplicating the exchange name badge', async () => {
     apiGet.mockResolvedValue({ data: [{ id: 1, exchangeType: 'OKX', status: 'CONNECTED', region: 'EEA' }] })
     renderTab()
 
     expect(await screen.findByText(/sync\.exchanges\.regions\.EEA/)).toBeInTheDocument()
+    expect(screen.getAllByText('OKX')).toHaveLength(1)
   })
 
 })

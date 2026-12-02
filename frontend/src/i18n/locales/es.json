@@ -2188,7 +2188,8 @@
       "investing": "Bolsa y Ahorro",
       "cryptoAndWealth": "Cripto y Patrimonio",
       "imports": "Importaciones y Visibilidad"
-    }
+    },
+    "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente."
   },
   "settings": {
     "title": "Ajustes",
@@ -2753,6 +2754,27 @@
       "quotaNote": "Los bancos suelen permitir cuatro accesos automáticos al día por cuenta. Picsou realiza como máximo cuatro sincronizaciones automáticas al día, incluida la del arranque. Cada sincronización también reintenta las conexiones fallidas, lo que usa la misma cuota.",
       "invalid": "Rellena cada hora y usa cada una solo una vez.",
       "saved": "Horas de sincronización guardadas"
+    },
+    "ebDebug": {
+      "title": "Diagnóstico de la API Enable Banking",
+      "description": "Registro de llamadas HTTP intercambiadas con Enable Banking con fines de diagnóstico.",
+      "viewCalls": "Ver llamadas",
+      "sheetTitle": "Llamadas a la API Enable Banking",
+      "callCount_one": "{{count}} llamada en memoria",
+      "callCount_other": "{{count}} llamadas en memoria",
+      "noCallsShort": "Ninguna llamada",
+      "refresh": "Actualizar",
+      "exportTxt": "Exportar .txt",
+      "clear": "Vaciar",
+      "rawDataWarning": "Estas llamadas contienen datos sin procesar: IBAN, titulares, saldos, transacciones e identificadores de sesión en las URL y respuestas. Revísalos y elimínalos antes de compartir la exportación públicamente.",
+      "loadError": "Error al cargar.",
+      "empty": "Aún no se ha capturado ninguna llamada. Inicia una sincronización de Enable Banking para ver el intercambio aquí.",
+      "colTime": "Hora",
+      "colMethod": "Método",
+      "colEndpoint": "Endpoint",
+      "colStatus": "Estado",
+      "requestBody": "Cuerpo de la solicitud",
+      "responseBody": "Cuerpo de la respuesta"
     }
   },
   "error": {

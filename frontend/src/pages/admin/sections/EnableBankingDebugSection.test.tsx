@@ -4,10 +4,19 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { EnableBankingDebugSection } from './EnableBankingDebugSection'
 import { buildEbCallLogExport, RAW_DATA_WARNING } from './ebCallLogExport'
 import type { EbCallEntry } from '@/features/admin/api'
+import fr from '@/i18n/locales/fr.json'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: Record<string, unknown>) => {
+      const lookup = (k: string) =>
+        k.split('.').reduce<unknown>((acc, part) => (acc as Record<string, unknown> | undefined)?.[part], fr)
+      const count = typeof opts?.count === 'number' ? opts.count : undefined
+      const resolved =
+        (count !== undefined ? lookup(`${key}_${count === 1 ? 'one' : 'other'}`) : undefined) ?? lookup(key)
+      const str = typeof resolved === 'string' ? resolved : key
+      return Object.entries(opts ?? {}).reduce((acc, [k, v]) => acc.replace(`{{${k}}}`, String(v)), str)
+    },
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))

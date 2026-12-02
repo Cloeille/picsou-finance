@@ -2188,7 +2188,8 @@
       "investing": "Broker & Sparen",
       "cryptoAndWealth": "Krypto & Vermögen",
       "imports": "Importe & Sichtbarkeit"
-    }
+    },
+    "disconnectSessionConfirm": "Diese Sitzung trennen? Bereits importierte Konten bleiben erhalten, werden aber nicht mehr automatisch aktualisiert."
   },
   "settings": {
     "title": "Einstellungen",
@@ -2753,6 +2754,27 @@
       "quotaNote": "Banken erlauben meist vier automatische Zugriffe pro Tag und Konto. Picsou führt höchstens vier automatische Synchronisationen pro Tag aus, die beim Start eingeschlossen. Jede Synchronisation wiederholt auch fehlgeschlagene Verbindungen, was dasselbe Kontingent nutzt.",
       "invalid": "Fülle jede Uhrzeit aus und verwende jede nur einmal.",
       "saved": "Synchronisationszeiten gespeichert"
+    },
+    "ebDebug": {
+      "title": "Enable Banking API-Diagnose",
+      "description": "Protokoll der HTTP-Aufrufe an Enable Banking zu Diagnosezwecken.",
+      "viewCalls": "Aufrufe anzeigen",
+      "sheetTitle": "Enable Banking API-Aufrufe",
+      "callCount_one": "{{count}} Aufruf im Speicher",
+      "callCount_other": "{{count}} Aufrufe im Speicher",
+      "noCallsShort": "Keine Aufrufe",
+      "refresh": "Aktualisieren",
+      "exportTxt": "Export .txt",
+      "clear": "Leeren",
+      "rawDataWarning": "Diese Aufrufe enthalten Rohdaten: IBANs, Kontoinhaber, Salden, Transaktionen und Sitzungs-IDs in URLs und Antworten. Prüfe und schwärze sie, bevor du den Export öffentlich teilst.",
+      "loadError": "Fehler beim Laden.",
+      "empty": "Noch keine Aufrufe erfasst. Starte eine Enable-Banking-Synchronisierung, um den Datenverkehr hier anzuzeigen.",
+      "colTime": "Zeit",
+      "colMethod": "Methode",
+      "colEndpoint": "Endpunkt",
+      "colStatus": "Status",
+      "requestBody": "Anfragetext",
+      "responseBody": "Antworttext"
     }
   },
   "error": {
