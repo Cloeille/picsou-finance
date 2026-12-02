@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Account } from '@/types/api'
@@ -27,27 +27,31 @@ const hooks = vi.hoisted(() => ({
   useUpdateOwnership: vi.fn(),
 }))
 
-vi.mock('@/features/accounts/hooks', () => ({
-  useAccount: hooks.useAccount,
-  useAccounts: () => ({ data: [] }),
-  useAccountDeletionImpact: () => ({ data: undefined }),
-  useUpdateAccount: () => mutation(),
-  useDeleteAccount: () => mutation(),
-  useUpdateDebtMetadata: () => mutation(),
-  useAccountHistory: hooks.useAccountHistory,
-  useHoldingsWithLivePrices: hooks.useHoldingsWithLivePrices,
-  useAccountPositions: hooks.useAccountPositions,
-  useAccountTransactions: hooks.useAccountTransactions,
-  useAddTransaction: hooks.useAddTransaction,
-  useDeleteTransaction: hooks.useDeleteTransaction,
-  useUpdateTransaction: hooks.useUpdateTransaction,
-  useUpdateHolding: hooks.useUpdateHolding,
-  useDeleteHolding: hooks.useDeleteHolding,
-  useImportTRTransactions: hooks.useImportTRTransactions,
-  useLoanSummary: hooks.useLoanSummary,
-  useOwnership: hooks.useOwnership,
-  useUpdateOwnership: hooks.useUpdateOwnership,
-}))
+vi.mock('@/features/accounts/hooks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/accounts/hooks')>()
+  return {
+    holdingToPortfolioLine: actual.holdingToPortfolioLine,
+    useAccount: hooks.useAccount,
+    useAccounts: () => ({ data: [] }),
+    useAccountDeletionImpact: () => ({ data: undefined }),
+    useUpdateAccount: () => mutation(),
+    useDeleteAccount: () => mutation(),
+    useUpdateDebtMetadata: () => mutation(),
+    useAccountHistory: hooks.useAccountHistory,
+    useHoldingsWithLivePrices: hooks.useHoldingsWithLivePrices,
+    useAccountPositions: hooks.useAccountPositions,
+    useAccountTransactions: hooks.useAccountTransactions,
+    useAddTransaction: hooks.useAddTransaction,
+    useDeleteTransaction: hooks.useDeleteTransaction,
+    useUpdateTransaction: hooks.useUpdateTransaction,
+    useUpdateHolding: hooks.useUpdateHolding,
+    useDeleteHolding: hooks.useDeleteHolding,
+    useImportTRTransactions: hooks.useImportTRTransactions,
+    useLoanSummary: hooks.useLoanSummary,
+    useOwnership: hooks.useOwnership,
+    useUpdateOwnership: hooks.useUpdateOwnership,
+  }
+})
 
 vi.mock('@/features/history/hooks', () => ({ useHistory: hooks.useHistory }))
 vi.mock('@/features/family/hooks', () => ({
@@ -66,8 +70,8 @@ vi.mock('@/features/budget/hooks', () => ({
 }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: { label?: string }) =>
-      opts?.label ? `${opts.label}:` : key === 'accounts.perEuroFundBalance' ? 'Fonds euro' : key,
+    t: (key: string, opts?: { label?: string; name?: string }) =>
+      opts?.label ? `${opts.label}:` : opts?.name ? `${key}:${opts.name}` : key === 'accounts.perEuroFundBalance' ? 'Fonds euro' : key,
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
@@ -79,7 +83,31 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
 }))
 vi.mock('@/components/shared/BalanceHistoryChart', () => ({ BalanceHistoryChart: () => null }))
 vi.mock('@/components/shared/NetWorthChart', () => ({ NetWorthChart: () => null }))
-vi.mock('@/components/shared/HoldingsTable', () => ({ HoldingsTable: () => null }))
+vi.mock('@/components/shared/HoldingsTable', () => ({
+  HoldingsTable: ({
+    holdings,
+    onSelect,
+    onDelete,
+  }: {
+    holdings: Array<{ ticker: string; name: string | null }>
+    onSelect?: (h: { ticker: string; name: string | null }) => void
+    onDelete?: (h: { ticker: string; name: string | null }) => void
+  }) => (
+    <div data-testid="holdings-table">
+      {holdings.map((h) => (
+        <div key={h.ticker}>
+          <button type="button" onClick={() => onSelect?.(h)}>{`select-${h.ticker}`}</button>
+          <button type="button" onClick={() => onDelete?.(h)}>{`delete-${h.ticker}`}</button>
+        </div>
+      ))}
+    </div>
+  ),
+}))
+vi.mock('@/components/shared/HoldingDetailSheet', () => ({
+  HoldingDetailSheet: ({ line }: { line: { ticker: string | null; accountName: string } | null }) =>
+    line ? <div data-testid="holding-detail-sheet">{`${line.ticker}@${line.accountName}`}</div> : null,
+}))
+vi.mock('@/pages/analysis/HoldingClassificationModal', () => ({ HoldingClassificationModal: () => null }))
 vi.mock('@/components/shared/PositionsByProduct', () => ({ PositionsByProduct: () => null }))
 vi.mock('@/components/shared/RealizedPnlSection', () => ({ RealizedPnlSection: () => null }))
 const transactionsListProps = vi.hoisted(() => ({
@@ -99,7 +127,29 @@ vi.mock('@/components/shared/TransactionsList', () => ({
 }))
 vi.mock('@/components/shared/AddTransactionModal', () => ({ AddTransactionModal: () => null }))
 vi.mock('@/components/shared/AccountForm', () => ({ AccountForm: () => null }))
-vi.mock('@/components/shared/ConfirmDialog', () => ({ ConfirmDialog: () => null }))
+vi.mock('@/components/shared/ConfirmDialog', () => ({
+  ConfirmDialog: ({
+    open,
+    title,
+    description,
+    error,
+    onConfirm,
+  }: {
+    open: boolean
+    title: string
+    description: string
+    error?: string
+    onConfirm: () => void
+  }) =>
+    open ? (
+      <div data-testid="confirm-dialog">
+        <span>{title}</span>
+        <span>{description}</span>
+        {error && <span data-testid="confirm-error">{error}</span>}
+        <button type="button" onClick={() => void onConfirm()}>confirm-action</button>
+      </div>
+    ) : null,
+}))
 vi.mock('@/components/shared/ImportTransactionsModal', () => ({
   ImportTransactionsModal: ({ accountId }: { accountId: number }) => (
     <div data-testid={`import-transactions-modal-${accountId}`} />
@@ -614,5 +664,111 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     expect(hooks.useAccountPositions).toHaveBeenCalledWith(Number.NaN, false)
     expect(hooks.useHistory).toHaveBeenCalledWith([], 12)
     expect(screen.getByText('common.notFound')).toBeInTheDocument()
+  })
+
+  it('opens HoldingDetailSheet when selecting a holding row and confirms before deleting', async () => {
+    const mutateAsync = vi.fn().mockResolvedValue(undefined)
+    hooks.useDeleteHolding.mockReturnValue({ mutate: vi.fn(), mutateAsync, isPending: false })
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, id: 42, type: 'PEA', name: 'My PEA' },
+      isLoading: false,
+    })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({
+      data: [{
+        ticker: 'CW8',
+        name: 'Amundi MSCI World',
+        logoUrl: null,
+        quantity: 2,
+        averageBuyIn: 450,
+        currentPrice: 500,
+        quoteCurrency: 'EUR',
+        currentValueEur: 1000,
+        costBasisEur: 900,
+        pnlEur: 100,
+        pnlPercent: 11.1,
+        priceUpdatedAt: '2026-01-14T08:00:00Z',
+        priceAsOf: null,
+        priceStale: false,
+      }],
+    })
+
+    renderPath('/accounts/42')
+
+    fireEvent.click(screen.getByRole('button', { name: 'select-CW8' }))
+    expect(screen.getByTestId('holding-detail-sheet')).toHaveTextContent('CW8@My PEA')
+
+    fireEvent.click(screen.getByRole('button', { name: 'delete-CW8' }))
+    expect(mutateAsync).not.toHaveBeenCalled()
+    const dialog = screen.getByTestId('confirm-dialog')
+    expect(dialog).toHaveTextContent('holdings.deleteTitle')
+    expect(dialog).toHaveTextContent('holdings.deleteConfirm:Amundi MSCI World')
+
+    fireEvent.click(screen.getByRole('button', { name: 'confirm-action' }))
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith('CW8'))
+  })
+
+  it('surfaces delete holding errors inside ConfirmDialog instead of leaving an unhandled rejection', async () => {
+    const mutateAsync = vi.fn().mockRejectedValue(new Error('Forbidden'))
+    hooks.useDeleteHolding.mockReturnValue({ mutate: vi.fn(), mutateAsync, isPending: false })
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, id: 42, type: 'PEA', name: 'My PEA' },
+      isLoading: false,
+    })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({
+      data: [{
+        ticker: 'CW8',
+        name: 'Amundi MSCI World',
+        logoUrl: null,
+        quantity: 2,
+        averageBuyIn: 450,
+        currentPrice: 500,
+        quoteCurrency: 'EUR',
+        currentValueEur: 1000,
+        costBasisEur: 900,
+        pnlEur: 100,
+        pnlPercent: 11.1,
+        priceUpdatedAt: '2026-01-14T08:00:00Z',
+        priceAsOf: null,
+        priceStale: false,
+      }],
+    })
+
+    renderPath('/accounts/42')
+
+    fireEvent.click(screen.getByRole('button', { name: 'delete-CW8' }))
+    fireEvent.click(screen.getByRole('button', { name: 'confirm-action' }))
+    await waitFor(() => expect(screen.getByTestId('confirm-error')).toBeInTheDocument())
+  })
+
+  it('hides holding write actions for co-owners who do not own the account', () => {
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, id: 42, type: 'PEA', name: 'Shared PEA', isOwner: false },
+      isLoading: false,
+    })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({
+      data: [{
+        ticker: 'CW8',
+        name: 'Amundi MSCI World',
+        logoUrl: null,
+        quantity: 2,
+        averageBuyIn: 450,
+        currentPrice: 500,
+        quoteCurrency: 'EUR',
+        currentValueEur: 1000,
+        costBasisEur: 900,
+        pnlEur: 100,
+        pnlPercent: 11.1,
+        priceUpdatedAt: '2026-01-14T08:00:00Z',
+        priceAsOf: null,
+        priceStale: false,
+      }],
+    })
+
+    const mutateAsync = vi.fn()
+    hooks.useDeleteHolding.mockReturnValue({ mutate: vi.fn(), mutateAsync, isPending: false })
+    renderPath('/accounts/42')
+
+    fireEvent.click(screen.getByRole('button', { name: 'delete-CW8' }))
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
   })
 })

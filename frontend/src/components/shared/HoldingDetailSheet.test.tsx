@@ -1,14 +1,21 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import type { PortfolioLine } from '@/features/accounts/hooks'
+import type { HoldingResponse } from '@/types/api'
 import { POSITIVE_AMOUNT_CLASS } from '@/lib/money'
 
-const { priceHistory, priceIntraday } = vi.hoisted(() => ({
+const { priceHistory, priceIntraday, isMobileMock } = vi.hoisted(() => ({
   priceHistory: vi.fn(),
   priceIntraday: vi.fn(),
+  isMobileMock: vi.fn(() => false),
+}))
+
+vi.mock('@/hooks/use-mobile', () => ({
+  useIsMobile: () => isMobileMock(),
 }))
 
 vi.mock('@/features/accounts/api', () => ({
@@ -61,7 +68,8 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-const { HoldingDetailModal } = await import('./HoldingDetailModal')
+const { HoldingDetailSheet } = await import('./HoldingDetailSheet')
+const { holdingToPortfolioLine } = await import('@/features/accounts/hooks')
 
 function recentDate(daysAgo: number): string {
   const date = new Date(Date.now() - daysAgo * 86_400_000)
@@ -90,19 +98,25 @@ function makeLine(overrides: Partial<PortfolioLine> = {}): PortfolioLine {
   }
 }
 
-function renderModal(line: PortfolioLine) {
+function renderSheet(line: PortfolioLine, initialEntry = '/', onClose = vi.fn()) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={client}>
-      <HoldingDetailModal line={line} onClose={vi.fn()} />
-    </QueryClientProvider>,
-  )
+  return {
+    onClose,
+    ...render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <HoldingDetailSheet line={line} onClose={onClose} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  }
 }
 
-describe('HoldingDetailModal', () => {
+describe('HoldingDetailSheet', () => {
   beforeEach(() => {
+    isMobileMock.mockReturnValue(false)
     priceHistory.mockReset()
     priceIntraday.mockReset()
     priceHistory.mockResolvedValue([
@@ -112,18 +126,46 @@ describe('HoldingDetailModal', () => {
     priceIntraday.mockResolvedValue([])
   })
 
+  it('opens as a right-side large drawer on desktop and bottom sheet on mobile', async () => {
+    const first = renderSheet(makeLine())
+    const desktopContent = await waitFor(() => document.querySelector('[data-slot="sheet-content"]') as HTMLElement)
+    expect(desktopContent).toHaveAttribute('data-side', 'right')
+    expect(desktopContent.className).toContain('sm:max-w-2xl')
+    expect(desktopContent.className).not.toContain('95vw')
+    first.unmount()
+
+    isMobileMock.mockReturnValue(true)
+    renderSheet(makeLine())
+    const mobileContent = await waitFor(() => document.querySelector('[data-slot="sheet-content"]') as HTMLElement)
+    expect(mobileContent).toHaveAttribute('data-side', 'bottom')
+  })
+
+  it('links to the holding account from outside that account and shows plain text on the account page itself', async () => {
+    const onClose = vi.fn()
+    const fromDashboard = renderSheet(makeLine({ accountId: 1, accountName: 'PEA' }), '/', onClose)
+    const link = await screen.findByRole('link', { name: 'PEA' })
+    expect(link).toHaveAttribute('href', '/accounts/1')
+    fireEvent.click(link)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    fromDashboard.unmount()
+
+    renderSheet(makeLine({ accountId: 1, accountName: 'PEA' }), '/accounts/1/')
+    expect(screen.queryByRole('link', { name: 'PEA' })).not.toBeInTheDocument()
+    expect(screen.getByText('PEA')).toBeInTheDocument()
+  })
+
   it('requests price history by ISIN when present, and falls back to ticker otherwise', async () => {
-    const first = renderModal(makeLine({ isin: 'LU1829219390', ticker: 'MULYF' }))
+    const first = renderSheet(makeLine({ isin: 'LU1829219390', ticker: 'MULYF' }))
     await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('LU1829219390', 12))
     first.unmount()
 
     priceHistory.mockClear()
-    renderModal(makeLine({ id: '1-AAPL', name: 'Apple', isin: null, ticker: 'AAPL' }))
+    renderSheet(makeLine({ id: '1-AAPL', name: 'Apple', isin: null, ticker: 'AAPL' }))
     await waitFor(() => expect(priceHistory).toHaveBeenCalledWith('AAPL', 12))
   })
 
   it('keeps the time-range selector visible after switching to 24H with an empty series', async () => {
-    renderModal(makeLine())
+    renderSheet(makeLine())
 
     const range24H = await screen.findByRole('button', { name: 'dashboard.ranges.24H' })
     fireEvent.click(range24H)
@@ -135,7 +177,7 @@ describe('HoldingDetailModal', () => {
   })
 
   it('shows the signed colored PnL in position mode without the visible gain/loss label', async () => {
-    renderModal(makeLine({ pnlEur: 48 }))
+    renderSheet(makeLine({ pnlEur: 48 }))
 
     const positionButton = await screen.findByRole('button', { name: 'holdings.myPosition' })
     fireEvent.click(positionButton)
@@ -146,5 +188,49 @@ describe('HoldingDetailModal', () => {
       element?.tagName === 'SPAN' && element.textContent === '+48 EUR',
     )
     expect(pnlNode).toHaveClass(POSITIVE_AMOUNT_CLASS)
+  })
+
+  it('maps an account holding row to a PortfolioLine and never multiplies a non-EUR quote as EUR', () => {
+    const eurHolding: HoldingResponse = {
+      ticker: 'CW8',
+      isin: 'LU1681043599',
+      name: null,
+      logoUrl: null,
+      quantity: 3,
+      averageBuyIn: 450,
+      currentPrice: 500,
+      quoteCurrency: 'EUR',
+      currentValueEur: null,
+      costBasisEur: 1350,
+      pnlEur: 150,
+      pnlPercent: 11.1,
+      priceUpdatedAt: '2026-01-14T08:00:00Z',
+      priceAsOf: null,
+      priceStale: false,
+    }
+    const account = { id: 7, name: 'My PEA', type: 'PEA' as const, color: '#0B6B4F' }
+    expect(holdingToPortfolioLine(eurHolding, account)).toMatchObject({
+      id: '7-CW8',
+      name: 'CW8',
+      ticker: 'CW8',
+      isin: 'LU1681043599',
+      accountId: 7,
+      accountName: 'My PEA',
+      accountType: 'PEA',
+      valueEur: 1500,
+    })
+
+    const usdHolding: HoldingResponse = {
+      ...eurHolding,
+      ticker: 'AAPL',
+      quoteCurrency: 'USD',
+      currentValueEur: null,
+    }
+    expect(holdingToPortfolioLine(usdHolding, account).valueEur).toBe(0)
+  })
+
+  it('guards against zero quantity when computing unit price', async () => {
+    renderSheet(makeLine({ quantity: 0, valueEur: 100 }))
+    expect(await screen.findByText('0 EUR')).toBeInTheDocument()
   })
 })

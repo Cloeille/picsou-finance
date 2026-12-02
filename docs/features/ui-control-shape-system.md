@@ -58,8 +58,7 @@ code must not re-shape a control with a local `rounded-*` className.
   match controls; cards are deliberately rounder than controls.
 - **The rule is honoured by the primitives, not yet by every call site.** Roughly 19 hardcoded
   `rounded-xl`/`rounded-2xl` controls predate the 2026-07-12 revert and are still there:
-  `AccountForm`, `AddAccountModal` and `FinaryTab` selects, the `SettingsPage` /
-  `HoldingDetailModal` / `HoldingInsightSection` segmented controls, `AccessKeysSection` code
+  `AccountForm`, `AddAccountModal` and `FinaryTab` selects, `SettingsPage` controls, `AccessKeysSection` code
   rows, and the setup layout. So `rounded-xl` on a select is what most of the app currently
   *does*, while `rounded-md` is what the charter *says* — copying a neighbouring form is how a
   new screen inherits the deviation, which is exactly how the property flow got it. Judge a new
