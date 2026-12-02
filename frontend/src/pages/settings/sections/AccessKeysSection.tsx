@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Trash, Copy, Check, HardDrives } from '@phosphor-icons/react'
 import {
@@ -23,6 +23,7 @@ import { READ_SCOPES, WRITE_SCOPES, scopeI18nKey } from '@/features/accessKeys/s
 import { keyStatus, type KeyStatus } from '@/features/accessKeys/status'
 import type { AccessKeyCreated } from '@/features/accessKeys/api'
 import { useAppStore } from '@/stores/app-store'
+import { McpQuickConnect } from './McpQuickConnect'
 
 const STATUS_BADGE: Record<KeyStatus, { variant: 'secondary' | 'outline' | 'destructive'; key: string }> = {
   active: { variant: 'secondary', key: 'statusActive' },
@@ -88,26 +89,21 @@ export function AccessKeysSection() {
   const [created, setCreated] = useState<AccessKeyCreated | null>(null)
   const [secretCopied, setSecretCopied] = useState(false)
   const [endpointCopied, setEndpointCopied] = useState(false)
-  const [snippetCopied, setSnippetCopied] = useState(false)
   const [revokingId, setRevokingId] = useState<number | null>(null)
+  const copyTimersRef = useRef<{
+    secret?: ReturnType<typeof setTimeout>
+    endpoint?: ReturnType<typeof setTimeout>
+  }>({})
+
+  useEffect(() => {
+    const timers = copyTimersRef.current
+    return () => {
+      if (timers.secret) clearTimeout(timers.secret)
+      if (timers.endpoint) clearTimeout(timers.endpoint)
+    }
+  }, [])
 
   const endpoint = `${window.location.origin}/mcp`
-  const snippet = useMemo(
-    () =>
-      JSON.stringify(
-        {
-          mcpServers: {
-            picsou: {
-              command: 'npx',
-              args: ['mcp-remote', endpoint, '--header', 'Authorization: Bearer psk_YOUR_KEY'],
-            },
-          },
-        },
-        null,
-        2,
-      ),
-    [endpoint],
-  )
 
   // Earliest selectable expiry is tomorrow, so a date picked at UTC-midnight is
   // always strictly in the future and passes the backend's @Future check.
@@ -141,17 +137,41 @@ export function AccessKeysSection() {
         scopes: selectedScopes,
         expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
       },
-      { onSuccess: (result) => setCreated(result) },
+      {
+        onSuccess: (result) => {
+          setCreateOpen(false)
+          setSecretCopied(false)
+          setCreated(result)
+        },
+      },
     )
   }
 
-  async function handleCopy(text: string, setFlag: (v: boolean) => void) {
+  async function handleCopy(
+    text: string,
+    setFlag: (v: boolean) => void,
+    timerKey: 'secret' | 'endpoint',
+  ) {
     try {
       await navigator.clipboard.writeText(text)
       setFlag(true)
-      setTimeout(() => setFlag(false), 1500)
+      const prev = copyTimersRef.current[timerKey]
+      if (prev) clearTimeout(prev)
+      copyTimersRef.current[timerKey] = setTimeout(() => {
+        setFlag(false)
+        delete copyTimersRef.current[timerKey]
+      }, 1500)
     } catch {
       /* clipboard may be unavailable over plain HTTP; the user can select-copy */
+    }
+  }
+
+  function closeSecretDialog() {
+    setCreated(null)
+    setSecretCopied(false)
+    if (copyTimersRef.current.secret) {
+      clearTimeout(copyTimersRef.current.secret)
+      delete copyTimersRef.current.secret
     }
   }
 
@@ -253,7 +273,7 @@ export function AccessKeysSection() {
             <Button
               variant="outline"
               className="w-full shrink-0 sm:w-auto sm:min-w-36"
-              onClick={() => handleCopy(endpoint, setEndpointCopied)}
+              onClick={() => handleCopy(endpoint, setEndpointCopied, 'endpoint')}
             >
               {endpointCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
               {endpointCopied ? t('accessKeys.copied') : t('accessKeys.copy')}
@@ -261,35 +281,105 @@ export function AccessKeysSection() {
           </div>
         </div>
 
-        <div className="space-y-2">
-          <Label className="text-muted-foreground">{t('accessKeys.connectSnippetLabel')}</Label>
-          <div className="relative space-y-2 sm:space-y-0">
-            <pre className="min-h-10 overflow-x-auto rounded-xl bg-background p-4 font-mono text-sm leading-relaxed sm:pr-40">
-              {snippet}
-            </pre>
-            <Button
-              variant="outline"
-              className="w-full sm:absolute sm:right-3 sm:top-3 sm:w-auto sm:min-w-36"
-              onClick={() => handleCopy(snippet, setSnippetCopied)}
-            >
-              {snippetCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              {snippetCopied ? t('accessKeys.copied') : t('accessKeys.copy')}
-            </Button>
-          </div>
-        </div>
+        <McpQuickConnect endpoint={endpoint} />
 
       </div>
 
-      {/* Create / secret dialog --------------------------------------------- */}
+      {/* Create dialog ------------------------------------------------------ */}
       <Dialog open={createOpen} onOpenChange={(o) => { if (!o) setCreateOpen(false) }}>
         <DialogContent size="lg" className="flex flex-col gap-0 overflow-hidden p-0 text-sm">
-          {created ? (
+          <DialogHeader className="shrink-0 px-5 pt-5 pr-14">
+            <DialogTitle>{t('accessKeys.createTitle')}</DialogTitle>
+            <DialogDescription>{t('accessKeys.createDescription')}</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="ak-name">{t('accessKeys.nameLabel')}</Label>
+                <Input
+                  id="ak-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={t('accessKeys.namePlaceholder')}
+                  maxLength={100}
+                  autoFocus
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label>{t('accessKeys.permissionsLabel')}</Label>
+                <p className="text-sm font-medium text-muted-foreground">{t('accessKeys.groupRead')}</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {READ_SCOPES.map((s) => (
+                    <ScopeToggle
+                      key={s}
+                      scope={s}
+                      checked={selectedScopes.includes(s)}
+                      onToggle={() => toggleScope(s)}
+                    />
+                  ))}
+                </div>
+                <p className="pt-1 text-sm font-medium text-muted-foreground">{t('accessKeys.groupWrite')}</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {WRITE_SCOPES.map((s) => (
+                    <ScopeToggle
+                      key={s}
+                      scope={s}
+                      checked={selectedScopes.includes(s)}
+                      onToggle={() => toggleScope(s)}
+                    />
+                  ))}
+                </div>
+                {selectedScopes.length === 0 && (
+                  <p className="text-sm text-muted-foreground">{t('accessKeys.selectScopeHint')}</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ak-expiry">{t('accessKeys.expiryLabel')}</Label>
+                <DateInput
+                  id="ak-expiry"
+                  min={minExpiry}
+                  value={expiresAt}
+                  onChange={setExpiresAt}
+                  className="w-full sm:w-48"
+                />
+                <p className="text-sm text-muted-foreground">{t('accessKeys.expiryHint')}</p>
+              </div>
+
+              {createKey.isError && (
+                <AlertBanner variant="bordered" role="alert">
+                  {formatApiError(createKey.error, t, 'accessKeys.error')}
+                </AlertBanner>
+              )}
+            </div>
+          </div>
+          <DialogFooter className="shrink-0 px-5 pb-5">
+            <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={createKey.isPending}>
+              {t('accessKeys.cancel')}
+            </Button>
+            <Button onClick={handleCreate} disabled={!canSubmit}>
+              {createKey.isPending ? t('accessKeys.creating') : t('accessKeys.create')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* One-time secret reveal dialog -------------------------------------- */}
+      <Dialog
+        open={created !== null}
+        onOpenChange={(o) => {
+          if (!o) closeSecretDialog()
+        }}
+      >
+        <DialogContent size="lg" className="flex flex-col gap-0 overflow-hidden p-0 text-sm">
+          {created && (
             <>
               <DialogHeader className="shrink-0 px-5 pt-5 pr-14">
                 <DialogTitle>{t('accessKeys.secretTitle')}</DialogTitle>
                 <DialogDescription>{t('accessKeys.secretWarning')}</DialogDescription>
               </DialogHeader>
-              <div className="min-h-0 overflow-y-auto px-5 py-4">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
                 <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <code className="flex min-h-10 flex-1 items-center break-all rounded-xl bg-background px-4 py-2 font-mono text-sm">
@@ -298,93 +388,21 @@ export function AccessKeysSection() {
                     <Button
                       variant="outline"
                       className="w-full shrink-0 sm:w-auto sm:min-w-36"
-                      onClick={() => handleCopy(created.secret, setSecretCopied)}
+                      onClick={() => handleCopy(created.secret, setSecretCopied, 'secret')}
                     >
                       {secretCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                       {secretCopied ? t('accessKeys.copied') : t('accessKeys.copy')}
                     </Button>
                   </div>
                 </div>
-              </div>
-              <DialogFooter className="shrink-0 px-5 pb-5">
-                <Button onClick={() => setCreateOpen(false)}>{t('accessKeys.done')}</Button>
-              </DialogFooter>
-            </>
-          ) : (
-            <>
-              <DialogHeader className="shrink-0 px-5 pt-5 pr-14">
-                <DialogTitle>{t('accessKeys.createTitle')}</DialogTitle>
-                <DialogDescription>{t('accessKeys.createDescription')}</DialogDescription>
-              </DialogHeader>
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-                <div className="space-y-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="ak-name">{t('accessKeys.nameLabel')}</Label>
-                    <Input
-                      id="ak-name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder={t('accessKeys.namePlaceholder')}
-                      maxLength={100}
-                      autoFocus
-                    />
-                  </div>
 
-                  <div className="space-y-2">
-                    <Label>{t('accessKeys.permissionsLabel')}</Label>
-                    <p className="text-sm font-medium text-muted-foreground">{t('accessKeys.groupRead')}</p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {READ_SCOPES.map((s) => (
-                        <ScopeToggle
-                          key={s}
-                          scope={s}
-                          checked={selectedScopes.includes(s)}
-                          onToggle={() => toggleScope(s)}
-                        />
-                      ))}
-                    </div>
-                    <p className="pt-1 text-sm font-medium text-muted-foreground">{t('accessKeys.groupWrite')}</p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {WRITE_SCOPES.map((s) => (
-                        <ScopeToggle
-                          key={s}
-                          scope={s}
-                          checked={selectedScopes.includes(s)}
-                          onToggle={() => toggleScope(s)}
-                        />
-                      ))}
-                    </div>
-                    {selectedScopes.length === 0 && (
-                      <p className="text-sm text-muted-foreground">{t('accessKeys.selectScopeHint')}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="ak-expiry">{t('accessKeys.expiryLabel')}</Label>
-                    <DateInput
-                      id="ak-expiry"
-                      min={minExpiry}
-                      value={expiresAt}
-                      onChange={setExpiresAt}
-                      className="w-full sm:w-48"
-                    />
-                    <p className="text-sm text-muted-foreground">{t('accessKeys.expiryHint')}</p>
-                  </div>
-
-                  {createKey.isError && (
-                    <AlertBanner variant="bordered" role="alert">
-                      {formatApiError(createKey.error, t, 'accessKeys.error')}
-                    </AlertBanner>
-                  )}
+                <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-4">
+                  <p className="text-sm font-semibold text-foreground">{t('accessKeys.connectQuickTitle')}</p>
+                  <McpQuickConnect endpoint={endpoint} token={created.secret} showTokenStatusHint />
                 </div>
               </div>
               <DialogFooter className="shrink-0 px-5 pb-5">
-                <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={createKey.isPending}>
-                  {t('accessKeys.cancel')}
-                </Button>
-                <Button onClick={handleCreate} disabled={!canSubmit}>
-                  {createKey.isPending ? t('accessKeys.creating') : t('accessKeys.create')}
-                </Button>
+                <Button onClick={closeSecretDialog}>{t('accessKeys.done')}</Button>
               </DialogFooter>
             </>
           )}
