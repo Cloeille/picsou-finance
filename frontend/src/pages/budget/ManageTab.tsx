@@ -4,7 +4,6 @@ import { useLocation, useNavigate } from 'react-router'
 import {
   Archive,
   ArrowCounterClockwise,
-  CaretRight,
   ArrowElbowDownRight,
   DotsThree,
   PencilSimple,
@@ -553,7 +552,9 @@ function RulesCard() {
   const { t } = useTranslation()
   const { hash } = useLocation()
   const { data: rules, isLoading, isError, refetch } = useRules()
+  const { data: categories } = useCategories()
   const deleteRule = useDeleteRule()
+  const categoryColorById = new Map((categories ?? []).map((c) => [c.id, c.color]))
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<CategorizationRule | null>(null)
   const [deletingRule, setDeletingRule] = useState<CategorizationRule | null>(null)
@@ -609,58 +610,59 @@ function RulesCard() {
         )}
         {rules && rules.length > 0 && (
           <div className="divide-y divide-border/60">
-            {rules.map((r) => (
-              <div key={r.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                  <Badge variant="outline">{t(`budget.rule.match.${r.matchType.toLowerCase()}`)}</Badge>
-                  <span
-                    className="max-w-full truncate rounded-md bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground"
-                    title={r.pattern}
-                  >
-                    {r.pattern}
-                  </span>
-                  <CaretRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="truncate font-medium text-foreground">{r.categoryName}</span>
-                  {r.source === 'AUTO' && (
-                    <Badge variant="secondary" className="h-5 px-1.5 text-xs">
-                      {t('budget.rule.learned')}
+            {rules.map((r) => {
+              const categoryColor = categoryColorById.get(r.categoryId)
+              return (
+                <div key={r.id} className="flex items-center justify-between gap-4 py-3 text-sm">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="truncate text-sm font-medium text-foreground" title={r.pattern}>
+                      {r.pattern}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {t(`budget.rule.match.${r.matchType.toLowerCase()}`)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge variant="secondary" className="min-w-0 max-w-[10rem] gap-1.5 sm:max-w-[14rem]">
+                      {categoryColor && (
+                        <ColorDot color={categoryColor} className="size-2 shrink-0 rounded-full" />
+                      )}
+                      <span className="truncate">{r.categoryName}</span>
                     </Badge>
-                  )}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label={t('common.actionsFor', { name: r.pattern })}
+                        >
+                          <DotsThree className="size-4" aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => open(r)}>
+                          <PencilSimple className="size-4" aria-hidden="true" />
+                          {t('common.edit')}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={() => {
+                            setDeleteError(null)
+                            setDeletingRule(r)
+                          }}
+                        >
+                          <Trash className="size-4" aria-hidden="true" />
+                          {t('common.delete')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label={t('common.actionsFor', { name: r.pattern })}
-                      >
-                        <DotsThree className="size-4" aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => open(r)}>
-                        <PencilSimple className="size-4" aria-hidden="true" />
-                        {t('common.edit')}
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onSelect={() => {
-                          setDeleteError(null)
-                          setDeletingRule(r)
-                        }}
-                      >
-                        <Trash className="size-4" aria-hidden="true" />
-                        {t('common.delete')}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </CardContent>

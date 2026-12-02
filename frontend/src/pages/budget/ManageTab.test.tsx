@@ -167,6 +167,12 @@ describe('ManageTab — categorization rules', () => {
 
     renderTab()
 
+    // AUTO rules render cleanly without a noisy "Auto" badge, and truncate long patterns with a title tooltip.
+    expect(screen.queryByText('budget.rule.learned')).not.toBeInTheDocument()
+    const pattern = screen.getByText('METRO PASS')
+    expect(pattern.className).toContain('truncate')
+    expect(pattern).toHaveAttribute('title', 'METRO PASS')
+
     openMenuFor('METRO PASS')
     fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
 
