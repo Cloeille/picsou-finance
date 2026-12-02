@@ -800,7 +800,7 @@ export function AccountsPage() {
 
               {/* Pocket sub-accounts */}
               <div className="ml-3 pl-4 border-l-2 border-border/40 space-y-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <p className="text-xs font-medium text-muted-foreground">
                   {t('pockets.subAccountsCount', { count: walletPockets.length })}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">

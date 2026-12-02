@@ -177,7 +177,9 @@
     "allCategories": "All categories",
     "empty": "No transactions for this period.",
     "error": "Could not load transactions.",
-    "viewAll": "View all transactions"
+    "viewAll": "View all transactions",
+    "deleteTitle": "Delete transaction",
+    "deleteConfirm": "Delete this transaction? This action cannot be undone."
   },
   "accounts": {
     "corumLifeOperation": {

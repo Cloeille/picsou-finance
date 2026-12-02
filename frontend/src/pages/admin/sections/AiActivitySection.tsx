@@ -9,12 +9,12 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
 import { useAiCalls } from '@/features/admin/hooks'
 import { localeFromLanguage } from '@/lib/utils'
 
@@ -92,9 +92,8 @@ function AiCallsDialog() {
       {/* Table */}
       {!isLoading && !isError && data && data.items.length > 0 && (
         <div className="overflow-x-auto">
-          <div className="max-h-[60vh] overflow-y-auto">
-            <table className="w-full min-w-[600px] text-sm">
-              <thead className="sticky top-0 bg-background">
+          <table className="w-full min-w-[600px] text-sm">
+            <thead className="sticky top-0 bg-popover">
                 <tr className="border-b text-left text-xs font-medium text-muted-foreground">
                   <th className="pb-2 pr-3">{t('admin.aiActivity.colTime')}</th>
                   <th className="pb-2 pr-3">{t('admin.aiActivity.colMerchant')}</th>
@@ -154,7 +153,7 @@ function AiCallsDialog() {
                           )}
                           {call.prompt && (
                             <div className="mb-2">
-                              <p className="mb-1 text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                              <p className="mb-1 text-xs font-medium text-muted-foreground">
                                 {t('admin.aiActivity.prompt')}
                               </p>
                               <pre className="whitespace-pre-wrap break-all text-xs max-h-64 overflow-auto rounded bg-muted/40 p-2">
@@ -164,7 +163,7 @@ function AiCallsDialog() {
                           )}
                           {call.response && (
                             <div>
-                              <p className="mb-1 text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                              <p className="mb-1 text-xs font-medium text-muted-foreground">
                                 {t('admin.aiActivity.response')}
                               </p>
                               <pre className="whitespace-pre-wrap break-all text-xs max-h-64 overflow-auto rounded bg-muted/40 p-2">
@@ -179,7 +178,6 @@ function AiCallsDialog() {
                 ))}
               </tbody>
             </table>
-          </div>
         </div>
       )}
 
@@ -232,17 +230,19 @@ export function AiActivitySection() {
         <CardDescription>{t('admin.aiActivity.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
+        <Sheet open={open} onOpenChange={setOpen}>
+          <SheetTrigger asChild>
             <Button variant="outline">{t('admin.aiActivity.view')}</Button>
-          </DialogTrigger>
-          <DialogContent className="w-[95vw] sm:max-w-3xl" aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>{t('admin.aiActivity.title')}</DialogTitle>
-            </DialogHeader>
-            {open && <AiCallsDialog />}
-          </DialogContent>
-        </Dialog>
+          </SheetTrigger>
+          <SheetContent side="right" size="wide" aria-describedby={undefined} className="p-0">
+            <div className="space-y-4 p-6">
+              <SheetHeader className="p-0 pr-8">
+                <SheetTitle>{t('admin.aiActivity.title')}</SheetTitle>
+              </SheetHeader>
+              {open && <AiCallsDialog />}
+            </div>
+          </SheetContent>
+        </Sheet>
       </CardContent>
     </Card>
   )

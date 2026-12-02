@@ -13,7 +13,7 @@ import { transactionDescription } from '@/lib/transactions'
 
 interface TransactionsListProps {
   transactions: Transaction[]
-  onDelete?: (txId: number) => void
+  onDelete?: (txId: number) => void | Promise<unknown>
   onEdit?: (tx: Transaction) => void
   logoUrlFor?: (brandId: number | null | undefined) => string | null
   categories?: Category[]
@@ -102,7 +102,7 @@ export function TransactionsList({
           {sortedDates.map((date, dateIdx) => (
             <div key={date}>
               {dateIdx > 0 && <Separator className="my-3" />}
-              <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              <p className="mb-2 text-xs font-medium text-muted-foreground">
                 {formatTransactionDate(date, locale, showYear)}
               </p>
               <div className="space-y-0.5">

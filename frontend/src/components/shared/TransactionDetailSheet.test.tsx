@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Transaction } from '@/types/api'
 
@@ -154,5 +154,59 @@ describe('TransactionDetailSheet peer-loan link', () => {
     expect(screen.getByText('peerLoan.fromTransaction.action')).toBeInTheDocument()
     expect(screen.getByText('peerLoan.fromTransaction.assignAction')).toBeInTheDocument()
     expect(screen.queryByText('peerLoan.linkedTransaction')).not.toBeInTheDocument()
+  })
+})
+
+describe('TransactionDetailSheet drawer and delete confirmation', () => {
+  it('renders a right side sheet on desktop instead of a centered dialog', () => {
+    render(detail('2026-02-01'))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveAttribute('data-slot', 'sheet-content')
+    expect(dialog).toHaveAttribute('data-side', 'right')
+    expect(dialog).toHaveAttribute('data-size', 'sm')
+  })
+
+  it('requires confirmation before deleting a manual transaction and surfaces errors', async () => {
+    const onClose = vi.fn()
+    const onDelete = vi.fn()
+      .mockRejectedValueOnce(new Error('Network down'))
+      .mockResolvedValueOnce(undefined)
+
+    render(
+      <TransactionDetailSheet
+        transaction={{ ...transaction('2026-02-01'), id: 77, isManual: true }}
+        open
+        onClose={onClose}
+        onDelete={onDelete}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
+    expect(onDelete).not.toHaveBeenCalled()
+
+    const confirmDialog = await screen.findByRole('dialog')
+    expect(within(confirmDialog).getByText('transactions.deleteTitle')).toBeInTheDocument()
+
+    // First attempt fails -> keeps ConfirmDialog open with error alert
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'common.delete' }))
+    await waitFor(() => expect(within(confirmDialog).getByRole('alert')).toBeInTheDocument())
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Cancelling after an error reopens the Sheet without closing it and clears the error on retry
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'common.cancel' }))
+    await waitFor(() => {
+      const sheet = screen.getByRole('dialog')
+      expect(sheet).toHaveAttribute('data-slot', 'sheet-content')
+    })
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
+    const retryDialog = await screen.findByRole('dialog')
+    expect(within(retryDialog).queryByRole('alert')).not.toBeInTheDocument()
+
+    // Second attempt succeeds -> calls onClose
+    fireEvent.click(within(retryDialog).getByRole('button', { name: 'common.delete' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(onDelete).toHaveBeenCalledWith(77)
   })
 })

@@ -96,7 +96,7 @@ function Alerts({ alerts }: { alerts: WealthAlert[] }) {
 
   return (
     <div className="mt-5 border-t border-border/60 pt-4">
-      <p className="mb-2.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+      <p className="mb-2.5 text-xs font-medium text-muted-foreground">
         {t('analysis.alertsTitle')}
       </p>
       <ul className="space-y-2">
