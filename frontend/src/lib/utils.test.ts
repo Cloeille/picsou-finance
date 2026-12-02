@@ -417,6 +417,16 @@ describe('deriveMonogram', () => {
     expect(deriveMonogram('ßx')).toBe('SS')
   })
 
+  it('ignores surrounding punctuation and standalone punctuation separators', () => {
+    expect(deriveMonogram('Free (mobile)')).toBe('FM')
+    expect(deriveMonogram('(Spotify)')).toBe('SP')
+    expect(deriveMonogram('Café - Boulangerie')).toBe('CB')
+    expect(deriveMonogram('Café | Boulangerie')).toBe('CB')
+    expect(deriveMonogram('<SEPA> Loyer')).toBe('SL')
+    expect(deriveMonogram('[SEPA] Loyer')).toBe('SL')
+    expect(deriveMonogram('---')).toBe('--')
+  })
+
   it('never splits a surrogate pair even when Intl.Segmenter is missing', async () => {
     const savedSegmenter = Intl.Segmenter
     try {
