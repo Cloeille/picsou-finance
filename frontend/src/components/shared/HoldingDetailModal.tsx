@@ -188,6 +188,7 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
                     range={range}
                     onRangeChange={setRange}
                     showInvested={mode === 'holding'}
+                    totalLabel={mode === 'holding' ? t('holdings.totalValue') : t('holdings.unitPrice')}
                   />
                 ) : null}
               </div>

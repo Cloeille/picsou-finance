@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GoalMonthEntry, GoalProgress } from '@/types/api'
@@ -156,5 +156,23 @@ describe('GoalCalendarPage year grid', () => {
     renderPage()
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/goals')
     expect(screen.getByText('Not found')).toBeInTheDocument()
+  })
+
+  it('resets the side panel override input when switching to another month on desktop', () => {
+    hooks.useGoalMonths.mockReturnValue({
+      data: [
+        { yearMonth: '2026-08', objective: 1000, actual: 1000, manualActual: null, override: 500, effective: 1000 },
+        { yearMonth: '2026-09', objective: 1000, actual: 900, manualActual: null, override: 800, effective: 900 },
+      ],
+      isLoading: false,
+    })
+    renderPage()
+
+    fireEvent.click(monthButton('Août'))
+    expect(screen.getByDisplayValue('500')).toBeInTheDocument()
+
+    fireEvent.click(monthButton('Sept.'))
+    expect(screen.getByDisplayValue('800')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('500')).not.toBeInTheDocument()
   })
 })

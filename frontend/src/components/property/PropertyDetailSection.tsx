@@ -63,14 +63,8 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
             accountId={account.id}
             metadata={metadata}
             onSaved={() => setEditing(false)}
+            onCancel={metadata ? () => setEditing(false) : undefined}
           />
-          {metadata && (
-            <div className="mt-3 flex justify-end">
-              <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
-                {t('common.cancel')}
-              </Button>
-            </div>
-          )}
         </CardContent>
       </Card>
     )

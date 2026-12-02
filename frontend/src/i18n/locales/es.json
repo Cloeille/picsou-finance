@@ -953,6 +953,7 @@
     "addGoal": "Nuevo objetivo",
     "editGoal": "Editar objetivo",
     "deleteGoal": "Eliminar objetivo",
+    "deleteGoalConfirm": "¿Eliminar permanentemente «{{name}}»? Las cuentas vinculadas no se verán afectadas.",
     "targetAmount": "Importe objetivo",
     "deadline": "Fecha límite",
     "currentTotal": "Actual",

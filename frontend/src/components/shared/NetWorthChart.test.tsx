@@ -75,10 +75,11 @@ vi.mock('recharts', async (importOriginal) => {
     Legend,
     CartesianGrid: Empty,
     ReferenceLine: Empty,
-    XAxis: ({ tickFormatter }: { tickFormatter?: (v: string | number) => string }) => (
+    XAxis: ({ tickFormatter, ticks }: { tickFormatter?: (v: string | number) => string; ticks?: (string | number)[] }) => (
       <span
         data-testid="x-axis"
         data-tick-str={tickFormatter ? tickFormatter('2026-07-01') : ''}
+        data-ticks={ticks ? ticks.map(v => (tickFormatter ? tickFormatter(v) : String(v))).join(',') : ''}
       />
     ),
     YAxis: ({ width }: { width?: number }) => <span data-testid="y-axis" data-width={width} />,
@@ -322,5 +323,72 @@ describe('NetWorthChart dates west of UTC', () => {
     const janDate = new Date(Number(screen.getByTestId('chart-date-ms-0').textContent))
     expect([janDate.getMonth(), janDate.getDate()]).toEqual([0, 1])
     expect(screen.getByTestId('x-axis')).toHaveAttribute('data-tick-str', 'Jul')
+  })
+
+  it('emits at most one tick per month over a 1Y span so month labels never repeat', () => {
+    render(
+      <NetWorthChart
+        data={[
+          { date: '2025-12-01', total: 100 },
+          { date: '2026-06-01', total: 110 },
+          { date: '2026-11-30', total: 120 },
+        ]}
+        range="ALL"
+        onRangeChange={() => {}}
+      />,
+    )
+    const ticks = (screen.getByTestId('x-axis').getAttribute('data-ticks') ?? '').split(',').filter(Boolean)
+    expect(ticks.length).toBe(12)
+    expect(new Set(ticks).size).toBe(ticks.length)
+  })
+
+  it('adds 2-digit years on an exact 1Y span starting on the 1st so boundary months stay distinct', () => {
+    render(
+      <NetWorthChart
+        data={[
+          { date: '2025-12-01', total: 100 },
+          { date: '2026-06-01', total: 110 },
+          { date: '2026-12-01', total: 120 },
+        ]}
+        range="ALL"
+        onRangeChange={() => {}}
+      />,
+    )
+    const ticks = (screen.getByTestId('x-axis').getAttribute('data-ticks') ?? '').split(',').filter(Boolean)
+    expect(ticks.length).toBe(7)
+    expect(ticks[0]).toMatch(/25/)
+    expect(ticks[ticks.length - 1]).toMatch(/26/)
+    expect(new Set(ticks).size).toBe(ticks.length)
+  })
+
+  it('keeps day numbers on a 3M span (<= 95 days) and includes years beyond 12 months', () => {
+    const { rerender } = render(
+      <NetWorthChart
+        data={[
+          { date: '2026-03-15', total: 100 },
+          { date: '2026-06-10', total: 110 },
+        ]}
+        range="3M"
+        onRangeChange={() => {}}
+      />,
+    )
+    expect(screen.getByTestId('x-axis')).toHaveAttribute('data-ticks', '')
+    expect(screen.getByTestId('x-axis').getAttribute('data-tick-str')).toMatch(/1/)
+
+    rerender(
+      <NetWorthChart
+        data={[
+          { date: '2024-06-01', total: 100 },
+          { date: '2026-06-01', total: 150 },
+        ]}
+        range="ALL"
+        onRangeChange={() => {}}
+      />,
+    )
+    const ticks = (screen.getByTestId('x-axis').getAttribute('data-ticks') ?? '').split(',').filter(Boolean)
+    expect(ticks.length).toBeGreaterThan(0)
+    expect(ticks.length).toBeLessThanOrEqual(12)
+    expect(ticks[0]).toMatch(/24/)
+    expect(new Set(ticks).size).toBe(ticks.length)
   })
 })

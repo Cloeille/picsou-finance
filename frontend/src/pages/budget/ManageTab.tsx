@@ -261,7 +261,7 @@ function CategoryForm({ open, onOpenChange, editing }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" aria-describedby={undefined}>
+      <DialogContent size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             {editing ? t('budget.category.edit') : t('budget.category.add')}
@@ -474,7 +474,7 @@ function RuleForm({ open, onOpenChange, editing }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" aria-describedby={undefined}>
+      <DialogContent size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             {editing ? t('budget.rule.edit') : t('budget.rule.add')}

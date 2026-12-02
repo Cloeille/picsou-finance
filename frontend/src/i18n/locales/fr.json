@@ -964,6 +964,7 @@
     "addGoal": "Nouvel objectif",
     "editGoal": "Modifier l'objectif",
     "deleteGoal": "Supprimer l'objectif",
+    "deleteGoalConfirm": "Supprimer définitivement « {{name}} » ? Les comptes liés ne seront pas affectés.",
     "targetAmount": "Montant cible",
     "deadline": "Échéance",
     "currentTotal": "Solde actuel",

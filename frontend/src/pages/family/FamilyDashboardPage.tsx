@@ -7,6 +7,7 @@ import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton'
 import { useFamilyDashboard } from '@/features/family/hooks'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Wallet, Target, Users } from '@phosphor-icons/react'
+import { accountTypeLabelKey } from '@/lib/constants'
 
 export function FamilyDashboardPage() {
   const money = useMoney()
@@ -75,7 +76,7 @@ export function FamilyDashboardPage() {
                     <CardTitle>{account.name}</CardTitle>
                     <span className="text-xs text-muted-foreground">{account.ownerName}</span>
                   </div>
-                  <p className="text-xs text-muted-foreground">{t(`accounts.types.${account.type}`, { defaultValue: account.type })}</p>
+                  <p className="text-xs text-muted-foreground">{t(accountTypeLabelKey(account.type))}</p>
                 </CardHeader>
                 <CardContent>
                   <p className="text-lg font-bold">

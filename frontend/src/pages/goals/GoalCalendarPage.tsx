@@ -661,7 +661,7 @@ export function GoalCalendarPage() {
         {/* Desktop: sticky side panel (does not collapse → no layout shift) */}
         <div className="hidden lg:block lg:sticky lg:top-4">
           {selectedEntry ? (
-            <MonthDetailPanel goalId={goalId} entry={selectedEntry} onClose={() => setSelectedYm(null)} />
+            <MonthDetailPanel key={selectedEntry.yearMonth} goalId={goalId} entry={selectedEntry} onClose={() => setSelectedYm(null)} />
           ) : (
             <Card className="flex items-center justify-center p-6">
               <p className="text-center text-sm text-muted-foreground">{t('goals.clickMonthHint')}</p>
@@ -678,7 +678,7 @@ export function GoalCalendarPage() {
         <SheetContent
           side="bottom"
           showCloseButton={false}
-          className="max-h-[85vh] overflow-y-auto rounded-t-2xl p-4"
+          className="p-4"
         >
           <SheetHeader className="sr-only">
             <SheetTitle>{selectedEntry ? fullMonthName(selectedEntry.yearMonth, locale) : ''}</SheetTitle>
@@ -686,6 +686,7 @@ export function GoalCalendarPage() {
           </SheetHeader>
           {selectedEntry && (
             <MonthDetailPanel
+              key={selectedEntry.yearMonth}
               goalId={goalId}
               entry={selectedEntry}
               onClose={() => setSelectedYm(null)}

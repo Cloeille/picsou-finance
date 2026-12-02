@@ -953,6 +953,7 @@
     "addGoal": "Neues Ziel",
     "editGoal": "Ziel bearbeiten",
     "deleteGoal": "Ziel löschen",
+    "deleteGoalConfirm": "„{{name}}“ dauerhaft löschen? Verknüpfte Konten bleiben unberührt.",
     "targetAmount": "Zielbetrag",
     "deadline": "Zieldatum",
     "currentTotal": "Aktuell",

@@ -74,7 +74,7 @@ export const LIABILITY_ACCOUNT_TYPES: AccountType[] = ['LOAN', 'CREDIT_CARD']
 export const HOLDINGS_CASH_ACCOUNT_TYPES: AccountType[] = [...CASH_ACCOUNT_TYPES, 'OTHER']
 
 /** Translation key for an account type's display label. */
-export function accountTypeLabelKey(type: AccountType): string {
+export function accountTypeLabelKey(type: AccountType | string): string {
   return ACCOUNT_TYPES.find((t) => t.value === type)?.labelKey ?? 'accountTypes.other'
 }
 

@@ -116,6 +116,7 @@ export function GoalDetailModal({
                   range={range}
                   onRangeChange={setRange}
                   showInvested={false}
+                  totalLabel={t('goals.currentTotal')}
                   target={
                     goal.deadline != null && goal.targetAmount != null
                       ? {
