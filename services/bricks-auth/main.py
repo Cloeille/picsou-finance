@@ -203,9 +203,12 @@ async def _open(
     context: BrowserContext | None = None
     try:
         browser = await camoufox.__aenter__()
+        # Cookies only: restoring `origins` (localStorage) makes Playwright intercept a
+        # throwaway page with bypassServiceWorker, which Camoufox's Firefox refuses while
+        # service workers are blocked. Bricks keeps its session in cookies.
         context = await browser.new_context(
             timezone_id="Europe/Paris",
-            storage_state=storage_state,
+            storage_state={"cookies": storage_state["cookies"]} if storage_state else None,
             service_workers="block",
         )
         await _guard_requests(context)

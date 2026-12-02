@@ -163,6 +163,20 @@ class PastChallengeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(titles.await_count, 3)
 
 
+class OpenTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_stored_session_is_restored_from_its_cookies_only(self):
+        context = SimpleNamespace(new_page=AsyncMock(return_value=SimpleNamespace(goto=AsyncMock())))
+        browser = SimpleNamespace(new_context=AsyncMock(return_value=context))
+        camoufox = SimpleNamespace(__aenter__=AsyncMock(return_value=browser))
+        cookies = [{"name": "session", "value": "s", "domain": "api.bricks.co", "path": "/"}]
+        with patch.object(main, "AsyncCamoufox", return_value=camoufox), \
+                patch.object(main, "_guard_requests", AsyncMock()), \
+                patch.object(main, "_past_challenge", AsyncMock(return_value=True)), \
+                patch.object(main, "_acquire_browser_slot", AsyncMock()):
+            await main._open({"cookies": cookies, "origins": [{"origin": main.APP_URL, "localStorage": []}]})
+        self.assertEqual(browser.new_context.await_args.kwargs["storage_state"], {"cookies": cookies})
+
+
 class SessionStateTest(unittest.TestCase):
     def test_a_storage_state_is_required(self):
         for raw in ("not json", "[]", '{"origins": []}', '{"cookies": "x"}'):

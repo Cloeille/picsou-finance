@@ -57,6 +57,9 @@ A session lived 30 days on the account this was verified against (better-auth `e
   off-list request; afterwards, an off-list request that could carry secrets (navigation, write verb,
   body, or a query on anything but a script or stylesheet) closes the browser, while a passive script
   load (Bricks loads `static.cloudflareinsights.com` and `cdp-eu.customer.io`) is only logged by host.
+- A stored session is restored from its cookies only. Restoring its `origins` (localStorage) makes
+  Playwright intercept a throwaway page with `bypassServiceWorker`, which Camoufox's Firefox refuses
+  while the context blocks service workers: every sync then failed with `UPSTREAM_UNAVAILABLE`.
 - Amounts are integer cents; a refunded contract is worth 0 and the wallet is outside the portfolio
   total.
 - Picsou Desktop does not ship Camoufox sidecars, so `bricks-auth` is Docker/Kubernetes only.
