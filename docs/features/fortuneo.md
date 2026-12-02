@@ -233,6 +233,17 @@ the ledger and valued day by day against `price_snapshot`. A day where any held
 instrument has no price is skipped rather than valued at a stale one, so a gap
 in the curve means "not established", never "worth nothing".
 
+What the replay cannot price joins every day at today's figure, so the history
+meets today's live point instead of stepping up to it on the sync day. A line
+held today with no price on any day of the replay (an unlisted share, a
+loyalty-bonus line quoted under its own ISIN) is counted at the value the
+provider reports (else quantity x current price when quoted in euros), from the
+first ledger row naming it (the replay's first day when none does), with its
+average buy-in as basis when known. The cash pocket is counted at today's
+balance on every day: the ledger never records what funded the account, so its
+past balance cannot be walked back. Both are approximations of the past, chosen
+over a curve that is short of them every day before the sync.
+
 Prices for every traded ticker and existing account snapshots are loaded in two
 range queries before the daily replay. The day loop performs no repository
 lookup, keeping long-lived accounts from generating a query per ticker and day

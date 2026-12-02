@@ -592,3 +592,124 @@ async fn member_sweep_uses_civil_today_from_app_timezone() {
         ]
     );
 }
+
+async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
+    )
+    .bind(ticker)
+    .bind(date)
+    .bind(d(eur))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+async fn trade(
+    app: &TestApp,
+    account_id: i64,
+    date: NaiveDate,
+    kind: TransactionType,
+    ticker: &str,
+    quantity: &str,
+    unit_price: &str,
+) {
+    let mut tx = NewTransaction::new(account_id, date, ticker, d("0"));
+    tx.is_manual = false;
+    tx.tx_type = Some(kind);
+    tx.ticker = Some(ticker.to_owned());
+    tx.quantity = Some(d(quantity));
+    tx.price_per_unit = Some(d(unit_price));
+    transactions::insert(&app.state.db, &tx, now())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn lines_without_prices_and_the_cash_pocket_join_the_history_at_todays_value() {
+    // Without them the history stopped at the priced lines and the live point stepped up by the
+    // unlisted shares and the cash, on the day of the sync.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    picsou::db::query("UPDATE account SET cash_balance = $2 WHERE id = $1")
+        .bind(pea.id)
+        .bind(d("50"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let pea = accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap();
+    anchor(&app, pea.id, today(), "1350").await;
+    for day in 1..=3 {
+        price(&app, "KEPT", days_ago(day), "80").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    // An unlisted line the ledger first names two days ago (a conversion row: no type, no price).
+    let mut converted = NewTransaction::new(pea.id, days_ago(2), "UNLISTED", d("0"));
+    converted.is_manual = false;
+    converted.ticker = Some("UNLISTED".to_owned());
+    converted.quantity = Some(d("100"));
+    transactions::insert(&app.state.db, &converted, now())
+        .await
+        .unwrap();
+    for (ticker, quantity, value, buy_in) in [
+        ("KEPT", "10", Some("800"), None),
+        ("UNLISTED", "100", Some("500"), Some("4")),
+    ] {
+        picsou::ledger::holdings::insert(
+            &app.state.db,
+            pea.id,
+            &picsou::ledger::model::HoldingDraft {
+                ticker: ticker.to_owned(),
+                quantity: d(quantity),
+                provider_value_eur: value.map(d),
+                average_buy_in: buy_in.map(d),
+                ..Default::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        &pea,
+        &prices,
+        d("1350"),
+        today(),
+        now(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            // The priced line and the cash; the unlisted line is not named yet.
+            (days_ago(3).to_string(), d("850"), d("850")),
+            // From its first ledger row on, at its reported value and its buy-in basis.
+            (days_ago(2).to_string(), d("1350"), d("1250")),
+            (days_ago(1).to_string(), d("1350"), d("1250")),
+            (today().to_string(), d("1350"), d("1350")),
+        ]
+    );
+}
