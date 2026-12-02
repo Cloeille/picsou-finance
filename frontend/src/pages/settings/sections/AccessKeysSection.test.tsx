@@ -1,0 +1,149 @@
+import '@testing-library/jest-dom/vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AccessKeyCreated } from '@/features/accessKeys/api'
+
+const hooks = vi.hoisted(() => ({
+  useAccessKeys: vi.fn(),
+  useCreateAccessKey: vi.fn(),
+  useRevokeAccessKey: vi.fn(),
+}))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string) => key,
+    i18n: { resolvedLanguage: 'en', language: 'en' },
+  }),
+}))
+
+vi.mock('@/hooks/use-touch-device', () => ({
+  useIsTouchDevice: () => false,
+}))
+
+vi.mock('@/features/accessKeys/hooks', () => ({
+  useAccessKeys: hooks.useAccessKeys,
+  useCreateAccessKey: hooks.useCreateAccessKey,
+  useRevokeAccessKey: hooks.useRevokeAccessKey,
+}))
+
+vi.mock('@/stores/app-store', () => ({
+  useAppStore: (
+    selector: (s: { desktopMode: boolean; desktopLockEnabled: boolean; dateFormat: 'dmy' }) => unknown,
+  ) => selector({ desktopMode: false, desktopLockEnabled: false, dateFormat: 'dmy' }),
+}))
+
+const { AccessKeysSection } = await import('./AccessKeysSection')
+
+const createdResult: AccessKeyCreated = {
+  secret: 'psk_syntheticTestSecret0123456789AB',
+  key: {
+    id: 1,
+    name: 'Claude Code',
+    keyPrefix: 'psk_synt',
+    scopes: ['accounts:read'],
+    expiresAt: null,
+    lastUsedAt: null,
+    revokedAt: null,
+    createdAt: '2026-01-15T10:00:00Z',
+  },
+}
+
+describe('AccessKeysSection MCP quick-connect', () => {
+  beforeEach(() => {
+    hooks.useAccessKeys.mockReturnValue({ data: [], isLoading: false })
+    hooks.useCreateAccessKey.mockReturnValue({
+      mutate: vi.fn(),
+      reset: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+    hooks.useRevokeAccessKey.mockReturnValue({
+      mutate: vi.fn(),
+      reset: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+  })
+
+  it('wires accessible tabpanels and switches between CLI commands and Claude Desktop JSON', () => {
+    render(<AccessKeysSection />)
+
+    // Default tab: Claude Code one-liner inside an accessible tabpanel
+    const claudeTab = screen.getByRole('tab', { name: 'Claude Code' })
+    const panel = screen.getByRole('tabpanel')
+    expect(claudeTab).toHaveAttribute('aria-controls', panel.id)
+    expect(within(panel).getByText(/claude mcp add -s user --transport http picsou/)).toBeInTheDocument()
+
+    // Switch to Antigravity
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Antigravity' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Antigravity' }))
+    expect(screen.getByText(/agy mcp add --header "Authorization: Bearer psk_YOUR_KEY" picsou/)).toBeInTheDocument()
+
+    // Switch to Codex and show env-var guidance
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Codex' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Codex' }))
+    expect(screen.getByText(/codex mcp add picsou --url .* --bearer-token-env-var PICSOU_API_KEY/)).toBeInTheDocument()
+    expect(screen.getByText('accessKeys.connectCodexHint')).toBeInTheDocument()
+
+    // Switch to Gemini CLI
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Gemini CLI' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Gemini CLI' }))
+    expect(screen.getByText(/gemini mcp add -s user --transport http --header/)).toBeInTheDocument()
+
+    // Switch to Claude Desktop (existing mcp-remote JSON preserved)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Claude Desktop' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Desktop' }))
+    expect(screen.getByText(/"mcp-remote"/)).toBeInTheDocument()
+    expect(screen.getByText('accessKeys.connectDesktopHint')).toBeInTheDocument()
+  })
+
+  it('shows pre-filled commands and a Codex env-var hint in the secret dialog, and clears the secret on close', async () => {
+    const mutate = vi.fn((_payload, opts?: { onSuccess?: (res: AccessKeyCreated) => void }) => {
+      opts?.onSuccess?.(createdResult)
+    })
+    hooks.useCreateAccessKey.mockReturnValue({
+      mutate,
+      reset: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+
+    render(<AccessKeysSection />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'accessKeys.newKey' }))
+    const createDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(createDialog).getByLabelText('accessKeys.nameLabel'), {
+      target: { value: 'Claude Code' },
+    })
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accounts:read/ }))
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+
+    const secretDialog = await screen.findByRole('dialog')
+    expect(within(secretDialog).getByText('accessKeys.secretTitle')).toBeInTheDocument()
+    expect(within(secretDialog).getByText('accessKeys.connectQuickHint')).toBeInTheDocument()
+    expect(
+      within(secretDialog).getByText(
+        new RegExp(`claude mcp add -s user --transport http picsou .*Authorization: Bearer ${createdResult.secret}`),
+      ),
+    ).toBeInTheDocument()
+
+    // Switching to Codex updates the quick hint to explain PICSOU_API_KEY instead of claiming pre-fill
+    const codexTab = within(secretDialog).getByRole('tab', { name: 'Codex' })
+    fireEvent.mouseDown(codexTab)
+    fireEvent.click(codexTab)
+    expect(within(secretDialog).getByText('accessKeys.connectQuickEnvHint')).toBeInTheDocument()
+    const codexPanel = within(secretDialog).getByRole('tabpanel')
+    expect(codexPanel.textContent).not.toContain(createdResult.secret)
+    expect(codexPanel.textContent).toContain('--bearer-token-env-var PICSOU_API_KEY')
+
+    // Closing the secret dialog removes the one-time secret from the DOM
+    fireEvent.click(within(secretDialog).getByRole('button', { name: 'accessKeys.done' }))
+    await waitFor(() => {
+      expect(screen.queryByText('accessKeys.secretTitle')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByText(createdResult.secret)).not.toBeInTheDocument()
+  })
+})

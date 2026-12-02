@@ -78,8 +78,8 @@ Three security properties are guaranteed structurally (not by per-call checks):
 - `backend-rs/src/config.rs` — the MCP settings (`MCP_PROTOCOL`, default `AUTO` serving both Streamable HTTP and legacy SSE; explicit `STREAMABLE` or `SSE` lock to one transport; `MCP_KEEP_ALIVE_INTERVAL`, 60 s; `MCP_ENABLED` gate).
 
 **Frontend**
-- `frontend/src/features/accessKeys/{api,hooks,scopes,status}.ts` — TanStack Query layer + scope/status helpers.
-- `frontend/src/pages/settings/sections/AccessKeysSection.tsx` — the Settings UI (list, create dialog, one-time secret reveal, connect-your-client block, revoke).
+- `frontend/src/features/accessKeys/{api,hooks,scopes,snippets,status}.ts` — TanStack Query layer + scope/status/snippet helpers.
+- `frontend/src/pages/settings/sections/AccessKeysSection.tsx` + `McpQuickConnect.tsx` — the Settings UI (list, create dialog, one-time secret reveal, multi-client quick-connect block, revoke).
 - `i18n/locales/{en,fr}.json` — the `accessKeys.*` namespace.
 
 **Deployment — reverse proxy** (the public `https://<host>/mcp` path; see Gotchas)
@@ -91,9 +91,14 @@ primitive (`42rem` on desktop) because scope cards render in two columns. The
 dialog itself stays inside `100dvh - 2rem`; only the form body scrolls, while the
 title and action buttons remain visible.
 
-The "Connect your MCP client" block uses full-width code-copy rows: endpoint and
-snippet containers are `min-h-10`, rounded, and padded like app inputs, with copy
-buttons that become full-width on mobile and keep a stable desktop width.
+The "Connect your MCP client" block shows the MCP endpoint with a copy button and a client
+selector (`McpQuickConnect.tsx`, command builders in `features/accessKeys/snippets.ts`) with
+one-command Streamable HTTP setups for **Claude Code**, **Codex**, **Antigravity**, and
+**Gemini CLI** alongside the existing **Claude Desktop (`mcp-remote`)** JSON block. Immediately
+after creating a key, the one-time secret dialog renders the same selector with the newly issued
+secret pre-filled for inline clients (while Codex keeps its `PICSOU_API_KEY` env-var reference and
+guides the user to copy the key into their shell profile) and clears the secret from component state
+on close.
 
 ### Flow
 
@@ -393,6 +398,8 @@ Backend (H2, `make test-backend`):
 Frontend (`make test-frontend`):
 - `frontend/src/features/accessKeys/scopes.test.ts` — scope grouping, i18n-key mapping, a **vocabulary guard** asserting the frontend list equals backend `Scopes.ALL`, and a label guard so no scope reaches the consent screen as a raw key.
 - `frontend/src/features/accessKeys/status.test.ts` — `keyStatus` (revoked > expired > active, boundary at "now").
+- `frontend/src/features/accessKeys/snippets.test.ts` — one-command CLI snippets, flag ordering, IPv6 shell quoting, and Claude Desktop JSON preservation.
+- `frontend/src/pages/settings/sections/AccessKeysSection.test.tsx` — accessible client tabs, Codex env-var guidance, and one-time secret reveal/clear lifecycle.
 
 **Not covered by unit tests** (they run on a single thread, so they can't reproduce it): the
 cross-thread `SecurityContext` propagation. `SyncToolsSseTest` covers that hop for
