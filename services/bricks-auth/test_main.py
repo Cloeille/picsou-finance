@@ -1,5 +1,6 @@
 """The page stays on Bricks, and a wrong code keeps the login open while a spent one closes it."""
 
+import json
 import os
 import time
 import unittest
@@ -175,6 +176,24 @@ class OpenTest(unittest.IsolatedAsyncioTestCase):
                 patch.object(main, "_acquire_browser_slot", AsyncMock()):
             await main._open({"cookies": cookies, "origins": [{"origin": main.APP_URL, "localStorage": []}]})
         self.assertEqual(browser.new_context.await_args.kwargs["storage_state"], {"cookies": cookies})
+
+
+class SavedSessionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_cookies_are_saved(self):
+        cookies = [{"name": "session", "value": "s", "domain": "api.bricks.co", "path": "/"}]
+        context = SimpleNamespace(storage_state=AsyncMock(return_value={
+            "cookies": cookies, "origins": [{"origin": main.APP_URL, "localStorage": [{"name": "k", "value": "v"}]}],
+        }))
+        self.assertEqual(json.loads(await main._session_state(context)), {"cookies": cookies})
+
+
+class BrowserSlotTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_second_browser_is_refused_while_one_runs(self):
+        await main._acquire_browser_slot()
+        self.addAsyncCleanup(main._release_browser_slot)
+        with self.assertRaises(main.HTTPException) as caught:
+            await main._acquire_browser_slot()
+        self.assertEqual((caught.exception.status_code, caught.exception.detail), (503, "UPSTREAM_UNAVAILABLE"))
 
 
 class SessionStateTest(unittest.TestCase):

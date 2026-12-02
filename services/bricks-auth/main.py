@@ -9,7 +9,7 @@ same-origin-with-credentials `fetch`es from the page, which keeps it off the
 app's markup. Bricks always asks for a one-time code, so `/initiate` parks the
 browser until `/complete` brings the code.
 
-A session is the browser's storage state (the better-auth session cookie and
+A session is the browser's cookies (the better-auth session cookie and
 Cloudflare's clearance); it lived 30 days on the account this was verified
 against. `/portfolio` hands back the refreshed state so the backend keeps the
 latest cookie.
@@ -65,7 +65,9 @@ REQUEST_TIMEOUT_SECONDS = 20
 REQUEST_EVALUATE_GRACE_SECONDS = 5
 PENDING_TTL_SECONDS = 300
 RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
-MAX_CONCURRENT_BROWSERS = 4
+# One headful Camoufox read a portfolio at about 980 MiB of anonymous memory in the
+# 1 GiB container (measured 2026-12-02): a second browser would get it OOM-killed.
+MAX_CONCURRENT_BROWSERS = 1
 _browsers = 0
 _browser_lock = asyncio.Lock()
 
@@ -410,7 +412,9 @@ async def _signed_in(page: Page) -> bool:
 
 
 async def _session_state(context: BrowserContext) -> str:
-    return json.dumps(await context.storage_state(), separators=(",", ":"))
+    # The cookies only: `_open` restores nothing else.
+    state = await context.storage_state()
+    return json.dumps({"cookies": state["cookies"]}, separators=(",", ":"))
 
 
 def _decode_session(raw: str) -> dict[str, Any]:

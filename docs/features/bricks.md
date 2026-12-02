@@ -25,12 +25,14 @@ endpoints the app calls, as same-origin-with-credentials `fetch`es:
    authenticator-app (TOTP) account gets `MFA_TYPE_UNSUPPORTED`.
 2. `POST /complete` (process id, code) calls `POST /api/auth/two-factor/verify-otp`. A wrong code
    (400/401) leaves the attempt open (`INVALID_OTP`); a spent one (403) closes it
-   (`AUTH_ATTEMPT_EXPIRED`). It returns the browser storage state as `sessionState`.
-3. `POST /portfolio` (`sessionState`) replays that state and reads `/investor/portfolio/properties`,
+   (`AUTH_ATTEMPT_EXPIRED`). It returns the browser's cookies as `sessionState`.
+3. `POST /portfolio` (`sessionState`) restores those cookies and reads `/investor/portfolio/properties`,
    one `/investor/portfolio/properties/{id}` per ongoing contract,
    `/investor/portfolio/wealth/home-metrics` and `/customers/balances`. It answers every contract
    (refunded ones at 0), the contracts' total and the wallet in euros, with the refreshed
-   `sessionState`.
+   `sessionState`. One browser runs at a time: a portfolio read took about 980 MiB of the
+   container's 1 GiB, so a second call while one runs (a login waiting for its code included)
+   gets `UPSTREAM_UNAVAILABLE`.
 
 A session lived 30 days on the account this was verified against (better-auth `expiresAt`).
 
