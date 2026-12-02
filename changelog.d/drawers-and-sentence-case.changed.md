@@ -1,0 +1,1 @@
+- **Side drawers and sentence-case headings:** Transaction details, unclassified holdings breakdowns, and admin diagnostic logs now open in responsive side drawers instead of wide modals, manual transaction deletion asks for confirmation, and section headings and labels across the app use consistent sentence case instead of all-caps.

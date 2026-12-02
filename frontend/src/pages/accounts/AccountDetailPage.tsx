@@ -357,7 +357,7 @@ export function AccountDetailPage() {
             transactions={transactions}
             logoUrlFor={logoUrlFor}
             accountProvider={account?.provider}
-            onDelete={(txId) => deleteTxMutation.mutate(txId)}
+            onDelete={(txId) => deleteTxMutation.mutateAsync(txId)}
             onEdit={(tx) => setEditingTx(tx)}
             categories={categories}
             onCategorize={handleCategorize}

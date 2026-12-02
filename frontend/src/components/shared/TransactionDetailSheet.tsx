@@ -1,18 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { ArrowDownLeft, Coins, PencilSimple, Trash } from '@phosphor-icons/react'
 import type { Category, Transaction } from '@/types/api'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import {
   Sheet,
   SheetContent,
@@ -22,6 +17,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { buildBackState } from '@/lib/back-navigation'
+import { formatApiError } from '@/lib/errors'
 import { transactionDescription } from '@/lib/transactions'
 import { formatLocalDate, localeFromLanguage } from '@/lib/utils'
 
@@ -39,15 +35,15 @@ interface TransactionDetailSheetProps {
   /** Whether this row can repay a loan; defaults to "any incoming movement". */
   canAssignRepayment?: (tx: Transaction) => boolean
   onEdit?: (tx: Transaction) => void
-  onDelete?: (txId: number) => void
+  onDelete?: (txId: number) => void | Promise<unknown>
   /** The provider of the transaction's account, when the caller knows it. */
   accountProvider?: string | null
 }
 
 /**
- * One transaction in detail: a bottom sheet on mobile, a dialog elsewhere. Categorize applies to
- * synced rows only, edit and delete to manual rows only, and each shows only when the caller
- * passes its handler. The heading is the merchant label, else the displayed description.
+ * One transaction in detail: a bottom sheet on mobile, a right side drawer elsewhere. Categorize
+ * applies to synced rows only, edit and delete to manual rows only, and each shows only when the
+ * caller passes its handler. The heading is the merchant label, else the displayed description.
  */
 export function TransactionDetailSheet({
   transaction: tx,
@@ -70,21 +66,51 @@ export function TransactionDetailSheet({
   const isMobile = useIsMobile()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const [pendingCategoryId, setPendingCategoryId] = useState<number | ''>('')
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  // Re-derive the pending category whenever `tx`/`categories` change, without
-  // discarding an in-progress edit on every re-render: adjust state during
-  // rendering (React's recommended alternative to an effect here) by tracking
-  // the (tx, categories) pair we last derived from.
-  const [derivedFrom, setDerivedFrom] = useState<{ tx: typeof tx | undefined; categories: typeof categories }>({
-    tx: undefined,
+  const activeTxIdRef = useRef<number | null>(null)
+  useEffect(() => {
+    activeTxIdRef.current = open && tx ? tx.id : null
+    return () => {
+      activeTxIdRef.current = null
+    }
+  }, [open, tx])
+
+  // Re-derive the pending category and reset transient confirmation state whenever `tx`,
+  // `categories`, or `open` change, without discarding an in-progress edit on every re-render.
+  const [derivedFrom, setDerivedFrom] = useState<{
+    txId: number | null
+    categoryId: number | null | undefined
+    category: string | null | undefined
+    categories: typeof categories
+    open: boolean
+  }>({
+    txId: null,
+    categoryId: undefined,
+    category: undefined,
     categories: undefined,
+    open: false,
   })
-  if (tx !== derivedFrom.tx || categories !== derivedFrom.categories) {
-    setDerivedFrom({ tx, categories })
+  const txId = tx?.id ?? null
+  if (
+    txId !== derivedFrom.txId ||
+    tx?.categoryId !== derivedFrom.categoryId ||
+    tx?.category !== derivedFrom.category ||
+    categories !== derivedFrom.categories ||
+    open !== derivedFrom.open
+  ) {
+    setDerivedFrom({ txId, categoryId: tx?.categoryId, category: tx?.category, categories, open })
     const match = tx && categories
       ? categories.find(c => (tx.categoryId != null && c.id === tx.categoryId) || c.name === tx.category)
       : undefined
     setPendingCategoryId(match ? match.id : '')
+    if (!open || txId !== derivedFrom.txId) {
+      setShowDeleteConfirm(false)
+      setDeleting(false)
+      setDeleteError(null)
+    }
   }
 
   if (!tx) return null
@@ -239,7 +265,15 @@ export function TransactionDetailSheet({
               </Button>
             )}
             {onDelete && (
-              <Button variant="outline" size="sm" className="flex-1 text-destructive hover:text-destructive" onClick={() => { onDelete(tx.id); onClose() }}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1 text-destructive hover:text-destructive"
+                onClick={() => {
+                  setDeleteError(null)
+                  setShowDeleteConfirm(true)
+                }}
+              >
                 <Trash className="size-3.5" aria-hidden="true" />
                 {t('common.delete')}
               </Button>
@@ -250,27 +284,72 @@ export function TransactionDetailSheet({
     </div>
   )
 
-  if (isMobile) {
-    return (
-      <Sheet open={open} onOpenChange={(o) => { if (!o) onClose() }}>
-        <SheetContent side="bottom" className="px-4 pb-6 pt-4 max-h-[90dvh] overflow-y-auto">
-          <SheetHeader className="mb-4 p-0">
-            <SheetTitle>{t('transactions.detail')}</SheetTitle>
-          </SheetHeader>
-          {content}
+  return (
+    <>
+      <Sheet
+        open={open && !showDeleteConfirm}
+        onOpenChange={(o) => { if (!o && !showDeleteConfirm) onClose() }}
+      >
+        <SheetContent
+          side={isMobile ? 'bottom' : 'right'}
+          size="sm"
+          aria-describedby={undefined}
+          className={isMobile ? 'px-4 pb-6 pt-4' : 'p-0'}
+        >
+          {isMobile ? (
+            <>
+              <SheetHeader className="mb-4 p-0 pr-8">
+                <SheetTitle>{t('transactions.detail')}</SheetTitle>
+              </SheetHeader>
+              {content}
+            </>
+          ) : (
+            <div className="space-y-4 p-6">
+              <SheetHeader className="p-0 pr-8">
+                <SheetTitle>{t('transactions.detail')}</SheetTitle>
+              </SheetHeader>
+              {content}
+            </div>
+          )}
         </SheetContent>
       </Sheet>
-    )
-  }
 
-  return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent className="sm:max-w-sm max-h-[90vh] overflow-y-auto overflow-x-hidden" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{t('transactions.detail')}</DialogTitle>
-        </DialogHeader>
-        {content}
-      </DialogContent>
-    </Dialog>
+      {onDelete && (
+        <ConfirmDialog
+          open={open && showDeleteConfirm}
+          onOpenChange={(o) => {
+            if (!deleting) {
+              setShowDeleteConfirm(o)
+              if (!o) setDeleteError(null)
+            }
+          }}
+          title={t('transactions.deleteTitle')}
+          description={t('transactions.deleteConfirm')}
+          error={deleteError ?? undefined}
+          loading={deleting}
+          variant="destructive"
+          onConfirm={async () => {
+            const targetId = tx.id
+            setDeleteError(null)
+            setDeleting(true)
+            try {
+              await onDelete(targetId)
+              if (activeTxIdRef.current === targetId) {
+                setShowDeleteConfirm(false)
+                onClose()
+              }
+            } catch (err) {
+              if (activeTxIdRef.current === targetId) {
+                setDeleteError(formatApiError(err, t))
+              }
+            } finally {
+              if (activeTxIdRef.current === targetId) {
+                setDeleting(false)
+              }
+            }
+          }}
+        />
+      )}
+    </>
   )
 }

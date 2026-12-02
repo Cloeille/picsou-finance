@@ -122,7 +122,7 @@ export function SetupStepComplete() {
 
         {integrationList.length > 0 ? (
           <div className="rounded-xl border border-border/60 bg-card p-4 sm:p-5">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="mb-3 text-xs font-semibold text-muted-foreground">
               {t('setup.complete.summaryTitle')}
             </p>
             <ul className="space-y-2.5">
