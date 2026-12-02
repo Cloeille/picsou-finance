@@ -964,6 +964,7 @@
     "addGoal": "New goal",
     "editGoal": "Edit goal",
     "deleteGoal": "Delete goal",
+    "deleteGoalConfirm": "Permanently delete “{{name}}”? Linked accounts will not be affected.",
     "targetAmount": "Target amount",
     "deadline": "Deadline",
     "currentTotal": "Current",

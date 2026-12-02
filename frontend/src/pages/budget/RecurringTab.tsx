@@ -66,7 +66,7 @@ function RecurringForm({ open, onOpenChange }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" aria-describedby={undefined}>
+      <DialogContent size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('budget.recurring.add')}</DialogTitle>
         </DialogHeader>

@@ -458,4 +458,10 @@ describe('DashboardPage PnL range dates across time zones', () => {
       expect(hooks.usePnl.mock.calls.at(-1)?.[1], `${tz} ${range}`).toBe(expected[range])
     }
   })
+
+  it('passes a wealth-mode totalLabel to NetWorthChart', () => {
+    renderDashboard()
+    const lastProps = netWorthChartSpy.mock.calls.at(-1)?.[0] as { totalLabel?: string }
+    expect(lastProps.totalLabel).toBe('dashboard.netWorth')
+  })
 })

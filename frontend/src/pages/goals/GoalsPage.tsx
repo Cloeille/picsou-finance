@@ -523,7 +523,9 @@ export function GoalsPage() {
         open={deleteId != null}
         onOpenChange={(open) => { if (!open) setDeleteId(null) }}
         title={t('goals.deleteGoal')}
-        description={t('goals.deleteGoal')}
+        description={t('goals.deleteGoalConfirm', {
+          name: goals?.find((g) => g.id === deleteId)?.name ?? '',
+        })}
         onConfirm={handleConfirmDelete}
         loading={deleteGoal.isPending}
         variant="destructive"

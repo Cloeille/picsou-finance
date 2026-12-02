@@ -148,6 +148,17 @@ describe('GoalsPage goal cards', () => {
     expect(within(dialog).getByText(/-.*3/)).toBeInTheDocument()
   })
 
+  it('uses a distinct confirmation description when deleting a goal', () => {
+    render(<MemoryRouter><GoalsPage /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: /New car/ }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.delete' }))
+
+    const confirm = screen.getByRole('dialog')
+    expect(within(confirm).getByText('goals.deleteGoal')).toBeInTheDocument()
+    expect(within(confirm).getByText('goals.deleteGoalConfirm')).toBeInTheDocument()
+  })
+
   it('opens a prefilled recurring investment creation dialog from query parameters', () => {
     render(
       <MemoryRouter initialEntries={['/goals?create=recurring&amount=200&accountId=2']}>

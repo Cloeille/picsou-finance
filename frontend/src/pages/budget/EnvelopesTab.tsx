@@ -71,7 +71,7 @@ function EnvelopeForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" aria-describedby={undefined}>
+      <DialogContent size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             {editing ? t('budget.envelope.edit') : t('budget.envelope.add')}

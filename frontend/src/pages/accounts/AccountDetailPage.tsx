@@ -293,7 +293,7 @@ export function AccountDetailPage() {
             <CardTitle className="text-base">{t('accounts.valueAndInvested')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <NetWorthChart data={pnlData} range={range} onRangeChange={setRange} />
+            <NetWorthChart data={pnlData} range={range} onRangeChange={setRange} totalLabel={t('accounts.balance')} />
           </CardContent>
         </Card>
       ) : !hidesLedger && chartData.length > 1 ? (

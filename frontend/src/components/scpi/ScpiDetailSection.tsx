@@ -296,15 +296,15 @@ export function ScpiDetailSection({ account }: { account: Account }) {
             {updatePosition.error && (
               <p className="text-sm text-destructive">{formatApiError(updatePosition.error, t, 'common.error')}</p>
             )}
-            <div className="flex gap-2">
-              <Button type="button" onClick={save} disabled={!canSave || updatePosition.isPending}>
-                {t('scpi.save')}
-              </Button>
+            <div className="flex justify-end gap-2">
               {position && (
                 <Button type="button" variant="outline" onClick={() => setEditing(false)}>
                   {t('common.cancel')}
                 </Button>
               )}
+              <Button type="button" onClick={save} disabled={!canSave || updatePosition.isPending}>
+                {t('scpi.save')}
+              </Button>
             </div>
           </div>
         )}

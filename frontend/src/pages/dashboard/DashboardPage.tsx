@@ -353,7 +353,20 @@ export function DashboardPage() {
             <CardTitle>{t(`dashboard.evolution.${wealthMode}`)}</CardTitle>
           </CardHeader>
           <CardContent className="min-h-0 flex-1">
-            <NetWorthChart data={history ?? []} intraday={intraday ?? []} range={range} onRangeChange={setRange} loading={history === undefined && isHistoryFetching} />
+            <NetWorthChart
+              data={history ?? []}
+              intraday={intraday ?? []}
+              range={range}
+              onRangeChange={setRange}
+              totalLabel={t(
+                wealthMode === 'gross'
+                  ? 'dashboard.grossWorth'
+                  : wealthMode === 'financial'
+                    ? 'dashboard.financialWorth'
+                    : 'dashboard.netWorth',
+              )}
+              loading={history === undefined && isHistoryFetching}
+            />
           </CardContent>
         </Card>
 
