@@ -27,14 +27,15 @@ use super::sqlite::decimal;
 use super::sqlite::export_pg::ColKind;
 use super::sqlite::migrate::expected_schema_from_tsv;
 
-/// The statement that empties every application table. `RESTRICT` makes PostgreSQL refuse (and
-/// the transaction roll back) when a table outside `schema.tsv` references one of them, instead
-/// of silently clearing data the archive cannot restore. All listed tables go in one statement,
-/// so references among them are allowed.
+/// The statement that empties every application table. `ONLY` keeps a table that inherits from
+/// one of them (outside `schema.tsv`, so the archive cannot restore it) out of the truncation.
+/// `RESTRICT` makes PostgreSQL refuse (and the transaction roll back) when such a table
+/// references one of them, instead of silently clearing data the archive cannot restore. All
+/// listed tables go in one statement, so references among them are allowed.
 fn truncate_statement(tables: &BTreeSet<String>) -> String {
     let all = tables
         .iter()
-        .map(|t| format!("\"public\".{}", quote_ident(t)))
+        .map(|t| format!("ONLY \"public\".{}", quote_ident(t)))
         .collect::<Vec<_>>()
         .join(", ");
     format!("TRUNCATE TABLE {all} RESTART IDENTITY RESTRICT")
@@ -123,19 +124,29 @@ pub(super) async fn load(
     .await;
     match loaded {
         Ok(rows) => {
-            // An error from the commit itself may mean the commit went through and only its
-            // reply was lost: the caller must not treat it like a confirmed rollback.
-            if tx.commit().await.is_err() {
-                return Err(ArchiveError::CommitUnknown {
-                    keys: String::new(),
-                });
-            }
+            tx.commit().await.map_err(commit_error)?;
             Ok(rows)
         }
         Err(err) => {
             let _ = tx.rollback().await;
             Err(err)
         }
+    }
+}
+
+/// Classifies a failed `COMMIT`. An error the server reports (a deferred constraint, a
+/// serialization failure) is a confirmed rollback: PostgreSQL ends the transaction, so the caller
+/// restores the old keys. Anything else (a closed connection, an I/O or protocol failure) may
+/// mean the commit went through and only its reply was lost, so the outcome is unknown.
+fn commit_error(source: sqlx::Error) -> ArchiveError {
+    match source {
+        sqlx::Error::Database(_) => ArchiveError::Import {
+            table: "<commit>".to_owned(),
+            source,
+        },
+        _ => ArchiveError::CommitUnknown {
+            keys: String::new(),
+        },
     }
 }
 
@@ -453,7 +464,7 @@ async fn check_counts(conn: &mut PgConnection, tables: &[Table]) -> Result<u64, 
     let mut total = 0u64;
     for table in tables {
         let sql = format!(
-            "SELECT COUNT(*) FROM \"public\".{}",
+            "SELECT COUNT(*) FROM ONLY \"public\".{}",
             quote_ident(&table.name)
         );
         let actual: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
@@ -562,7 +573,7 @@ mod tests {
         let sql = truncate_statement(&names(&["account", "app_user"]));
         assert_eq!(
             sql,
-            "TRUNCATE TABLE \"public\".\"account\", \"public\".\"app_user\" RESTART IDENTITY RESTRICT"
+            "TRUNCATE TABLE ONLY \"public\".\"account\", ONLY \"public\".\"app_user\" RESTART IDENTITY RESTRICT"
         );
     }
 

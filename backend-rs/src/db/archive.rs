@@ -948,6 +948,28 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
+    copy_then_remove(from, to)
+}
+
+/// Moves a file like [`move_file`], but never replaces `to`: a destination that exists (a symlink
+/// included) fails with `AlreadyExists` and both files stay where they are. `rename` would
+/// replace it silently, so the file is linked into place first (atomic, fails when `to` exists),
+/// with a `create_new` copy where the filesystem has no hard links.
+fn move_file_no_clobber(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {
+            if let Err(e) = std::fs::remove_file(from) {
+                let _ = std::fs::remove_file(to);
+                return Err(e);
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => copy_then_remove(from, to),
+    }
+}
+
+fn copy_then_remove(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut src = std::fs::File::open(from)?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -1092,8 +1114,10 @@ impl Placement {
         )
     }
 
-    /// Undoes everything recorded in `placed` and `moved`. Returns human-readable descriptions
-    /// (including exact retained backup paths) for any step that could not be undone.
+    /// Undoes everything recorded in `placed` and `moved`. A key file this import did not place
+    /// is never replaced: when something sits at the original path, the backup stays where it is.
+    /// Returns human-readable descriptions (including exact retained backup paths) for any step
+    /// that could not be undone.
     fn rollback(&mut self) -> Vec<String> {
         let mut failures = Vec::new();
         for path in self.placed.drain(..).rev() {
@@ -1104,12 +1128,20 @@ impl Placement {
             }
         }
         for (original, backup) in self.moved.drain(..).rev() {
-            if let Err(e) = move_file(&backup, &original) {
-                failures.push(format!(
+            match move_file_no_clobber(&backup, &original) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    failures.push(format!(
+                        "did not restore {}: a file this import did not place is there, so the previous file stays in retained backup {}",
+                        original.display(),
+                        backup.display()
+                    ));
+                }
+                Err(e) => failures.push(format!(
                     "could not restore {} from retained backup {}: {e}",
                     original.display(),
                     backup.display()
-                ));
+                )),
             }
         }
         if failures.is_empty()
@@ -2136,6 +2168,52 @@ mod tests {
             KEY,
             "retained backup must remain intact"
         );
+    }
+
+    #[test]
+    fn rollback_never_replaces_a_file_it_did_not_place() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-noclobber").expect("dir");
+        let key_path = dir.0.join("secrets").join("crypto_key");
+        std::fs::create_dir_all(key_path.parent().expect("parent")).expect("secrets");
+        std::fs::write(&key_path, b"old").expect("old key");
+
+        let mut placement = Placement::new(dir.0.join("backups"), 1_790_000_000);
+        placement.move_aside(&key_path).expect("move aside");
+        let backup = placement.moved[0].1.clone();
+        // Someone else put a key at the destination after the import moved the old one aside.
+        std::fs::write(&key_path, b"theirs").expect("foreign key");
+
+        let failures = placement.rollback();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].contains(&backup.display().to_string()),
+            "{}",
+            failures[0]
+        );
+        assert!(
+            failures[0].contains(&key_path.display().to_string()),
+            "{}",
+            failures[0]
+        );
+        assert_eq!(std::fs::read(&key_path).expect("foreign key"), b"theirs");
+        assert_eq!(std::fs::read(&backup).expect("backup kept"), b"old");
+    }
+
+    #[test]
+    fn move_file_no_clobber_moves_to_a_free_path_and_refuses_an_existing_one() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-nc").expect("dir");
+        let (from, free, taken) = (dir.0.join("from"), dir.0.join("free"), dir.0.join("taken"));
+        std::fs::write(&from, b"payload").expect("from");
+        std::fs::write(&taken, b"other").expect("taken");
+
+        let err = move_file_no_clobber(&from, &taken).expect_err("an existing destination");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&from).expect("source kept"), b"payload");
+        assert_eq!(std::fs::read(&taken).expect("destination kept"), b"other");
+
+        move_file_no_clobber(&from, &free).expect("a free destination");
+        assert!(!from.exists());
+        assert_eq!(std::fs::read(&free).expect("moved"), b"payload");
     }
 
     #[test]

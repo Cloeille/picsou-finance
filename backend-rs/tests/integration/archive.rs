@@ -1320,7 +1320,13 @@ async fn a_key_that_cannot_be_placed_rolls_back_rows_and_sequences() {
     let err = import_pg(&good, &db, true, &target)
         .await
         .expect_err("the key cannot be moved aside");
-    assert!(!matches!(err, ArchiveError::CommitUnknown { .. }), "{err}");
+    assert!(
+        matches!(
+            &err,
+            ArchiveError::Io { context, .. } if *context == "cannot create the backup directory"
+        ),
+        "{err}"
+    );
     assert_eq!(pg_usernames(&pool).await, ["carol"]);
     assert_eq!(std::fs::read(target.crypto_key()).expect("key"), TARGET_KEY);
     assert_eq!(
@@ -1328,6 +1334,86 @@ async fn a_key_that_cannot_be_placed_rolls_back_rows_and_sequences() {
         2,
         "the sequences went back with the rows"
     );
+}
+
+#[tokio::test]
+async fn a_commit_the_server_rejects_is_a_known_rollback_that_restores_the_keys() {
+    let source = Instance::new("pg-commit-src");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    let good = source.root.join("good.picsou-archive");
+    export_sqlite(&source, &good).await;
+
+    let db = fresh_database().await;
+    let pool = connect(&db).await;
+    seed_pg_user(&pool, "carol").await;
+    // A deferred constraint trigger fires at COMMIT, after the keys were placed.
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_at_commit() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'rejected at commit'; END $$; \
+         CREATE CONSTRAINT TRIGGER reject_at_commit AFTER INSERT ON app_user \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_at_commit()",
+    )
+    .execute(&pool)
+    .await
+    .expect("install the deferred trigger");
+    let target = Instance::new("pg-commit-dst");
+    target.write_secrets(TARGET_KEY);
+
+    let err = import_pg(&good, &db, true, &target)
+        .await
+        .expect_err("the server rejects the commit");
+    assert!(
+        matches!(&err, ArchiveError::Import { table, .. } if table == "<commit>"),
+        "{err}"
+    );
+    assert_eq!(pg_usernames(&pool).await, ["carol"]);
+    assert_eq!(
+        std::fs::read(target.crypto_key()).expect("the old key is back"),
+        TARGET_KEY
+    );
+    assert!(backups(&target).is_empty());
+    assert_eq!(next_member_id(&pool).await, 2);
+}
+
+#[tokio::test]
+async fn a_table_outside_the_archive_that_inherits_from_one_keeps_its_rows() {
+    let source = Instance::new("pg-inherit-src");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    let good = source.root.join("good.picsou-archive");
+    export_sqlite(&source, &good).await;
+
+    let db = fresh_database().await;
+    let pool = connect(&db).await;
+    seed_pg_user(&pool, "carol").await;
+    sqlx::raw_sql(
+        "CREATE SCHEMA extra; \
+         CREATE TABLE extra.member_audit () INHERITS (public.family_member); \
+         INSERT INTO extra.member_audit (display_name) VALUES ('kept')",
+    )
+    .execute(&pool)
+    .await
+    .expect("a child table outside public");
+    let target = Instance::new("pg-inherit-dst");
+    target.write_secrets(TARGET_KEY);
+
+    import_pg(&good, &db, true, &target)
+        .await
+        .expect("the import succeeds");
+    assert_eq!(pg_usernames(&pool).await, ["alice"]);
+    let kept: Vec<String> =
+        sqlx::query_scalar("SELECT display_name FROM extra.member_audit ORDER BY 1")
+            .fetch_all(&pool)
+            .await
+            .expect("the child rows");
+    assert_eq!(kept, ["kept"]);
+    let members: Vec<String> =
+        sqlx::query_scalar("SELECT display_name FROM ONLY public.family_member ORDER BY 1")
+            .fetch_all(&pool)
+            .await
+            .expect("the parent rows");
+    assert_eq!(members, ["alice"]);
 }
 
 #[tokio::test]
