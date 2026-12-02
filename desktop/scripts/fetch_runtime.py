@@ -128,13 +128,32 @@ NSIS_TAURI_UTILS = ("https://github.com/tauri-apps/nsis-tauri-utils/releases/dow
                     "5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709")
 
 
+# What Tauri 2.12.4 (crates/tauri-bundler/.../nsis/mod.rs) checks in the cache before it builds: these
+# files exist, then NSIS.exe matches its hash, then the utility DLL does. Any miss and it wipes the
+# folder and downloads by itself, so the guard below asks for the same, with SHA-256.
+NSIS_EXE_SHA256 = "78e17de55fa013be7620487e85b6676c204c6c51d7ebabb74ee8a9cfce6252a0"
+NSIS_REQUIRED_FILES = (
+    "makensis.exe", "Bin/makensis.exe", "Stubs/lzma-x86-unicode", "Stubs/lzma_solid-x86-unicode",
+    "Plugins/x86-unicode/additional/nsis_tauri_utils.dll",
+    "Include/MUI2.nsh", "Include/FileFunc.nsh", "Include/x64.nsh", "Include/nsDialogs.nsh",
+    "Include/WinMessages.nsh", "Include/Win/COM.nsh", "Include/Win/Propkey.nsh",
+    "Include/Win/RestartManager.nsh",
+)
+
+
+def _has_sha256(path, sha256):
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256
+
+
 def nsis_toolset(tools):
     """Tauri's NSIS toolset in `tools` (its cache folder), unless already there."""
     nsis = tools / "NSIS"
-    utils = nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll"
-    # The pinned DLL's hash, not just its presence: a cut file left by an older run is replaced.
-    if (nsis / "makensis.exe").exists() and utils.is_file() \
-            and hashlib.sha256(utils.read_bytes()).hexdigest() == NSIS_TAURI_UTILS[1]:
+    utils = nsis / NSIS_REQUIRED_FILES[4]
+    # Same bar as Tauri's: an older NSIS (valid DLL, other NSIS.exe) or a cut file is replaced here,
+    # through the retrying download, instead of by Tauri's single try.
+    if all((nsis / name).is_file() for name in NSIS_REQUIRED_FILES) \
+            and _has_sha256(nsis / "NSIS.exe", NSIS_EXE_SHA256) \
+            and _has_sha256(utils, NSIS_TAURI_UTILS[1]):
         return
     # Both downloads first: a failed second one must not leave a wiped NSIS folder behind.
     zipped, dll = download(*NSIS_ZIP), download(*NSIS_TAURI_UTILS)

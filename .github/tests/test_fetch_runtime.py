@@ -117,30 +117,58 @@ class NsisToolsetTest(unittest.TestCase):
             self.assertEqual((nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").read_bytes(), b"dll")
 
     @staticmethod
-    def cache(nsis, dll):
-        (nsis / "Plugins/x86-unicode/additional").mkdir(parents=True)
-        (nsis / "makensis.exe").write_bytes(b"exe")
+    def cache(nsis, dll, exe=b"nsis"):
+        for name in (*fetch_runtime.NSIS_REQUIRED_FILES, "NSIS.exe"):
+            path = nsis / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        (nsis / "NSIS.exe").write_bytes(exe)
         (nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").write_bytes(dll)
 
+    @staticmethod
+    def pinned():
+        """Pin the test's own bytes: the real NSIS is 8 MB and not in the repo."""
+        return mock.patch.multiple(
+            fetch_runtime,
+            NSIS_EXE_SHA256=hashlib.sha256(b"nsis").hexdigest(),
+            NSIS_TAURI_UTILS=(fetch_runtime.NSIS_TAURI_UTILS[0], hashlib.sha256(b"dll").hexdigest()))
+
     def test_a_complete_toolset_is_not_downloaded_again(self):
-        pinned = (fetch_runtime.NSIS_TAURI_UTILS[0], hashlib.sha256(b"dll").hexdigest())
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(fetch_runtime, "NSIS_TAURI_UTILS", pinned), \
+        with tempfile.TemporaryDirectory() as tmp, self.pinned(), \
                 mock.patch.object(fetch_runtime, "download") as download:
             self.cache(Path(tmp) / "NSIS", b"dll")
             fetch_runtime.nsis_toolset(Path(tmp))
         download.assert_not_called()
 
     def test_a_cut_cached_dll_is_provisioned_again(self):
-        pinned = (fetch_runtime.NSIS_TAURI_UTILS[0], hashlib.sha256(b"dll").hexdigest())
-        bodies = {fetch_runtime.NSIS_ZIP[0]: self.nsis_zip(), pinned[0]: b"dll"}
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(fetch_runtime, "NSIS_TAURI_UTILS", pinned), \
+        bodies = {fetch_runtime.NSIS_ZIP[0]: self.nsis_zip(), fetch_runtime.NSIS_TAURI_UTILS[0]: b"dll"}
+        with tempfile.TemporaryDirectory() as tmp, self.pinned(), \
                 mock.patch.object(fetch_runtime, "download", side_effect=lambda url, sha: bodies[url]):
             self.cache(Path(tmp) / "NSIS", b"cu")
             fetch_runtime.nsis_toolset(Path(tmp))
             dll = Path(tmp) / "NSIS/Plugins/x86-unicode/additional/nsis_tauri_utils.dll"
             self.assertEqual(dll.read_bytes(), b"dll")
+
+    def test_an_older_nsis_with_the_current_dll_is_provisioned_again(self):
+        # Tauri CLI 2.11.0 left NSIS 3.11 with the same v0.5.3 DLL: Tauri 2.12.4 would reject its
+        # NSIS.exe and download alone, without the retry.
+        bodies = {fetch_runtime.NSIS_ZIP[0]: self.nsis_zip(), fetch_runtime.NSIS_TAURI_UTILS[0]: b"dll"}
+        with tempfile.TemporaryDirectory() as tmp, self.pinned(), \
+                mock.patch.object(fetch_runtime, "download", side_effect=lambda url, sha: bodies[url]) as download:
+            self.cache(Path(tmp) / "NSIS", b"dll", exe=b"nsis-3.11")
+            fetch_runtime.nsis_toolset(Path(tmp))
+            self.assertEqual(download.call_count, 2)
+            self.assertEqual((Path(tmp) / "NSIS/makensis.exe").read_bytes(), b"exe")
+
+    def test_a_cache_missing_a_file_tauri_requires_is_provisioned_again(self):
+        bodies = {fetch_runtime.NSIS_ZIP[0]: self.nsis_zip(), fetch_runtime.NSIS_TAURI_UTILS[0]: b"dll"}
+        for missing in fetch_runtime.NSIS_REQUIRED_FILES:
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp, self.pinned(), \
+                    mock.patch.object(fetch_runtime, "download", side_effect=lambda url, sha: bodies[url]) as download:
+                self.cache(Path(tmp) / "NSIS", b"dll")
+                (Path(tmp) / "NSIS" / missing).unlink()
+                fetch_runtime.nsis_toolset(Path(tmp))
+                self.assertEqual(download.call_count, 2)
 
     def test_a_failed_second_download_keeps_the_existing_toolset(self):
         def fake_download(url, sha):
@@ -148,16 +176,12 @@ class NsisToolsetTest(unittest.TestCase):
                 return self.nsis_zip()
             raise SystemExit("checksum mismatch")
 
-        with tempfile.TemporaryDirectory() as tmp, \
+        with tempfile.TemporaryDirectory() as tmp, self.pinned(), \
                 mock.patch.object(fetch_runtime, "download", side_effect=fake_download):
             self.cache(Path(tmp) / "NSIS", b"old")
             with self.assertRaises(SystemExit):
                 fetch_runtime.nsis_toolset(Path(tmp))
             nsis = Path(tmp) / "NSIS"
-            self.assertEqual((nsis / "makensis.exe").read_bytes(), b"exe")
+            self.assertEqual((nsis / "makensis.exe").read_bytes(), b"x")
             self.assertEqual((nsis / "Plugins/x86-unicode/additional/nsis_tauri_utils.dll").read_bytes(), b"old")
-            self.assertFalse((nsis / "Include").exists())
-
-
-if __name__ == "__main__":
-    unittest.main()
+            self.assertEqual((nsis / "Include/MUI2.nsh").read_bytes(), b"x")

@@ -128,8 +128,10 @@ no external database process, and no bundled PostgreSQL server.
   its own single-try download, whose cut body failed the build with "hash mismatch of downloaded
   file". The pinned files are the ones `@tauri-apps/cli` 2.12.4 checks; another CLI version that
   wants a different NSIS downloads it itself. Both files are downloaded before the existing
-  `NSIS` folder is replaced, and a cached `nsis_tauri_utils.dll` whose SHA-256 differs from the
-  pinned one is fetched again.
+  `NSIS` folder is replaced. An existing cache is kept only if it passes the checks Tauri runs:
+  every file it requires is present, and `NSIS.exe` and `nsis_tauri_utils.dll` match the pinned
+  SHA-256. An older NSIS (for example the 3.11 that Tauri CLI 2.11.0 leaves) or a cut DLL is
+  fetched again here, not by Tauri.
 - Install per user (`%LOCALAPPDATA%\Picsou`, no admin prompt). Data in
   `%LOCALAPPDATA%\com.picsou.desktop` (local: a roaming profile never syncs the SQLite database).
   WebView2 ships with Windows 10 and 11.
