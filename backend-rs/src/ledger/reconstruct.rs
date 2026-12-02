@@ -98,13 +98,7 @@ pub async fn rebuild_securities_history(
             let ledger =
                 transactions::find_synced_by_account(&mut savepoint.as_handle(), account.id, None)
                     .await?;
-            let replayable = ledger.iter().any(|tx| {
-                matches!(
-                    tx.tx_type,
-                    Some(TransactionType::Buy | TransactionType::Sell)
-                )
-            });
-            if !holds || !replayable {
+            if !holds {
                 return Ok(None);
             }
             let Some(anchor) = snapshots::find_latest_on_or_before(
@@ -117,6 +111,19 @@ pub async fn rebuild_securities_history(
             else {
                 return Ok(None);
             };
+            // Only what the replay itself accepts: a trade with a ticker and a quantity, dated
+            // before the anchor. Without one, deleting would leave nothing redrawn.
+            let replayable = ledger.iter().any(|tx| {
+                matches!(
+                    tx.tx_type,
+                    Some(TransactionType::Buy | TransactionType::Sell)
+                ) && tx.ticker.is_some()
+                    && tx.quantity.is_some()
+                    && tx.date < anchor.date
+            });
+            if !replayable {
+                return Ok(None);
+            }
             crate::db::query(
                 "DELETE FROM balance_snapshot WHERE account_id = $1 AND source = 'DERIVED' \
                  AND date < $2",

@@ -713,3 +713,54 @@ async fn setting_an_alias_rebuilds_the_derived_days_already_drawn_and_keeps_manu
         ]
     );
 }
+
+#[tokio::test]
+async fn a_rebuild_without_a_trade_the_replay_accepts_leaves_the_history_alone() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    snapshots::insert(
+        &app.state.db,
+        &NewSnapshot::derived(pea.id, days_ago(2), d("90"), d("90")),
+        now(),
+    )
+    .await
+    .unwrap();
+    // A synced purchase without a quantity: the replay skips it, so nothing could be redrawn.
+    let mut buy = NewTransaction::new(pea.id, days_ago(3), "BUY LINE", d("-80"));
+    buy.is_manual = false;
+    buy.tx_type = Some(TransactionType::Buy);
+    buy.ticker = Some("LINE".to_owned());
+    transactions::insert(&app.state.db, &buy, now())
+        .await
+        .unwrap();
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "LINE".to_owned(),
+            quantity: d("2"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+
+    assert_eq!(written, 0);
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(2).to_string(), d("90"), d("90")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}

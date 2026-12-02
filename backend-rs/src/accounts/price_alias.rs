@@ -66,12 +66,14 @@ async fn find<'e>(
 }
 
 /// The alias in force for a line; `target` is absent when the line follows its own price.
+/// `editable` says whether the caller may change it (the account's owner).
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PriceAliasResponse {
     ticker: String,
     target: Option<String>,
+    editable: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -101,19 +103,21 @@ impl Validate for PriceAliasRequest {
     }
 }
 
-/// Readable, not owner-gated: looking at which price a shared line follows is not a write.
+/// Readable, not owner-gated: looking at which price a shared line follows is not a write. The
+/// alias read is the owner's, since the owner's aliases are the ones that value the account.
 async fn view(
     State(state): State<AppState>,
     auth: Auth,
     Path((id, ticker)): Path<(i64, String)>,
 ) -> AppResult<axum::Json<PriceAliasResponse>> {
     let mut conn = state.db.pool_handle();
-    access::require_readable(&mut conn, id, auth.member_id).await?;
+    let account = access::require_readable(&mut conn, id, auth.member_id).await?;
     let upper = java_trim(&ticker).to_uppercase();
-    let found = find(&mut conn, auth.member_id, &upper).await?;
+    let found = find(&mut conn, account.member_id, &upper).await?;
     Ok(axum::Json(PriceAliasResponse {
         ticker: upper,
         target: found.map(|a| a.target),
+        editable: account.member_id == auth.member_id,
     }))
 }
 
@@ -146,6 +150,7 @@ async fn set(
         return Ok(axum::Json(PriceAliasResponse {
             ticker: upper,
             target: None,
+            editable: true,
         }));
     };
     if target == upper {
@@ -181,6 +186,7 @@ async fn set(
     Ok(axum::Json(PriceAliasResponse {
         ticker: upper,
         target: Some(target),
+        editable: true,
     }))
 }
 

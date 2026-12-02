@@ -575,7 +575,7 @@ async fn a_price_alias_is_stored_uppercased_and_a_blank_target_clears_it() {
     let path = format!("/api/accounts/{pea}/holdings/fr0000000001/price-alias");
     assert_eq!(
         get_json(&client, &path).await,
-        json!({"ticker": "FR0000000001"})
+        json!({"ticker": "FR0000000001", "editable": true})
     );
     let saved = client
         .put(&path)
@@ -585,14 +585,17 @@ async fn a_price_alias_is_stored_uppercased_and_a_blank_target_clears_it() {
     assert_eq!(saved.status, 200, "{}", saved.text());
     assert_eq!(
         saved.json(),
-        json!({"ticker": "FR0000000001", "target": "FR0000000002"})
+        json!({"ticker": "FR0000000001", "target": "FR0000000002", "editable": true})
     );
     assert_eq!(
         get_json(&client, &path).await,
-        json!({"ticker": "FR0000000001", "target": "FR0000000002"})
+        json!({"ticker": "FR0000000001", "target": "FR0000000002", "editable": true})
     );
     let cleared = client.put(&path).json(&json!({"target": " "})).send().await;
-    assert_eq!(cleared.json(), json!({"ticker": "FR0000000001"}));
+    assert_eq!(
+        cleared.json(),
+        json!({"ticker": "FR0000000001", "editable": true})
+    );
     let rows: i64 = picsou::db::query_scalar("SELECT count(*) FROM price_alias")
         .fetch_one(&app.state.db)
         .await
@@ -623,19 +626,29 @@ async fn a_line_cannot_follow_itself_nor_a_malformed_instrument() {
 }
 
 #[tokio::test]
-async fn a_co_owner_reads_the_price_alias_but_cannot_set_it() {
+async fn a_co_owner_reads_the_owners_price_alias_but_cannot_set_it() {
     let app = TestApp::with_admin().await;
-    let (alice, _) = signed_in(&app, "alice").await;
+    let (alice, alice_client) = signed_in(&app, "alice").await;
     let (bob, bob_client) = signed_in(&app, "bob").await;
     let (_, carol_client) = signed_in(&app, "carol").await;
     let pea = simple(&app, alice, "PEA", "0").await;
     share(&app, pea, alice, "60").await;
     share(&app, pea, bob, "40").await;
     let path = format!("/api/accounts/{pea}/holdings/PSX/price-alias");
-    assert_eq!(bob_client.get(&path).send().await.status, 200);
-    let write = bob_client
+    let saved = alice_client
         .put(&path)
         .json(&json!({"target": "PSY"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    // Bob sees the alias that values the account, the owner's, and that he cannot change it.
+    assert_eq!(
+        get_json(&bob_client, &path).await,
+        json!({"ticker": "PSX", "target": "PSY", "editable": false})
+    );
+    let write = bob_client
+        .put(&path)
+        .json(&json!({"target": "PSZ"}))
         .send()
         .await;
     assert_eq!(write.status, 403);

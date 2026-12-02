@@ -9,16 +9,20 @@ vi.mock('react-i18next', () => ({
 
 const mutate = vi.fn()
 let target: string | null = null
+let editable = true
+let isPending = false
 
 vi.mock('@/features/analysis/hooks', () => ({
-  usePriceAlias: () => ({ data: { ticker: 'FR0000000001', target } }),
-  useSetPriceAlias: () => ({ mutate, isPending: false, isError: false }),
+  usePriceAlias: () => ({ data: { ticker: 'FR0000000001', target, editable } }),
+  useSetPriceAlias: () => ({ mutate, isPending, isError: false }),
 }))
 
 describe('HoldingPriceAliasField', () => {
   beforeEach(() => {
     mutate.mockReset()
     target = null
+    editable = true
+    isPending = false
   })
 
   it('saves the instrument typed, trimmed, and only once something changed', () => {
@@ -48,5 +52,20 @@ describe('HoldingPriceAliasField', () => {
       { accountId: 7, ticker: 'FR0000000001', target: null },
       expect.anything(),
     )
+  })
+
+  it('is read-only for a co-owner, who sees the owner\'s choice', () => {
+    target = 'FR0000000002'
+    editable = false
+    render(<HoldingPriceAliasField accountId={7} ticker="FR0000000001" open />)
+    expect(screen.getByText('FR0000000002')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('cannot be edited while a save is pending', () => {
+    isPending = true
+    render(<HoldingPriceAliasField accountId={7} ticker="FR0000000001" open />)
+    expect(screen.getByLabelText('holdings.priceAlias.label')).toBeDisabled()
   })
 })

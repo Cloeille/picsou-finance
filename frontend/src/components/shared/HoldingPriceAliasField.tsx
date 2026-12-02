@@ -23,6 +23,7 @@ export function HoldingPriceAliasField({ accountId, ticker, open }: HoldingPrice
   const { data } = usePriceAlias(accountId, ticker, open)
   const save = useSetPriceAlias()
   const current = data?.target ?? ''
+  const editable = data?.editable ?? false
   const [draft, setDraft] = useState<string | null>(null)
   const value = draft ?? current
   const dirty = value.trim().toUpperCase() !== current
@@ -31,6 +32,16 @@ export function HoldingPriceAliasField({ accountId, ticker, open }: HoldingPrice
     save.mutate(
       { accountId, ticker, target },
       { onSuccess: () => setDraft(null) },
+    )
+  }
+
+  // A co-owner sees which price the account follows (the owner's choice) but cannot change it.
+  if (data && !editable) {
+    return (
+      <div className="space-y-1">
+        <p className="text-xs text-muted-foreground">{t('holdings.priceAlias.label')}</p>
+        <p className="text-sm font-semibold">{current || '\u2013'}</p>
+      </div>
     )
   }
 
@@ -53,6 +64,8 @@ export function HoldingPriceAliasField({ accountId, ticker, open }: HoldingPrice
           aria-invalid={save.isError || undefined}
           autoComplete="off"
           spellCheck={false}
+          // Typing during a save would be wiped when it completes.
+          disabled={save.isPending || !data}
         />
         <Button type="submit" variant="outline" disabled={!dirty || save.isPending}>
           {t('holdings.priceAlias.save')}

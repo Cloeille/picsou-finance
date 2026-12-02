@@ -2646,6 +2646,8 @@ export interface HoldingClassificationRequest {
 export interface PriceAliasResponse {
   ticker: string
   target?: string | null
+  /** Whether the caller may change it: the account's owner. */
+  editable: boolean
 }
 
 export interface HoldingClassificationResponse {
