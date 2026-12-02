@@ -74,14 +74,14 @@ fn single<'a>(params: &'a HashMap<String, Vec<String>>, name: &str) -> Option<&'
 }
 
 /// The cookie bridge: only the access_token cookie authenticates the authorization endpoint,
-/// and a GET with an SSO session past its revalidation window stays anonymous.
+/// and a new authorization request with an SSO session past its revalidation window stays anonymous.
 async fn cookie_principal(
     state: &AppState,
     headers: &HeaderMap,
-    method: &Method,
+    enforce_sso_window: bool,
 ) -> Option<AppUser> {
     let token = cookies::read(headers, cookies::ACCESS)?;
-    if *method == Method::GET
+    if enforce_sso_window
         && let Ok(claims) = state.jwt.parse(&token)
         && let Some(sso_at) = claims.sso_authenticated_at()
     {
@@ -375,7 +375,7 @@ pub async fn authorize(
             state_param,
         ));
     }
-    let Some(user) = cookie_principal(&state, &headers, &method).await else {
+    let Some(user) = cookie_principal(&state, &headers, true).await else {
         return Ok(login_redirect(&origin, &uri));
     };
     let request = AuthorizationRequest {
@@ -445,7 +445,7 @@ async fn consent(
     params: &HashMap<String, Vec<String>>,
 ) -> AppResult<Response> {
     let unauthorized = || raw::response(StatusCode::UNAUTHORIZED, raw::UNAUTHORIZED);
-    let Some(user) = cookie_principal(state, headers, &Method::POST).await else {
+    let Some(user) = cookie_principal(state, headers, false).await else {
         return Ok(unauthorized());
     };
     let (Some(client_id), Some(consent_state)) =
@@ -823,7 +823,7 @@ pub async fn device_verification(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    match cookie_principal(&state, &headers, &Method::GET).await {
+    match cookie_principal(&state, &headers, true).await {
         Some(_) => crate::http::not_found(uri.path()),
         None => login_redirect(&origin, &uri),
     }

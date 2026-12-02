@@ -1,0 +1,1 @@
+- **OAuth2 MCP rate limiting and SSO authorization check:** OAuth2 MCP bearer tokens now share the same per-user request rate limit on `/mcp` as API access keys, and `POST /oauth2/authorize` requests starting a new authorization enforce the same SSO session revalidation window as `GET`.

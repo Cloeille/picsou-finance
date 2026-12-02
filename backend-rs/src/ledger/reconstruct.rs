@@ -329,7 +329,7 @@ async fn securities(
     ledger: &[Transaction],
     as_of: NaiveDate,
 ) -> AppResult<Vec<NewSnapshot>> {
-    let mut trades: Vec<&Transaction> = ledger
+    let all_trades: Vec<&Transaction> = ledger
         .iter()
         .filter(|tx| {
             matches!(
@@ -337,7 +337,12 @@ async fn securities(
                 Some(TransactionType::Buy | TransactionType::Sell)
             )
         })
-        .filter(|tx| tx.ticker.is_some() && tx.quantity.is_some() && tx.date <= as_of)
+        .filter(|tx| tx.ticker.is_some() && tx.quantity.is_some())
+        .collect();
+    let mut trades: Vec<&Transaction> = all_trades
+        .iter()
+        .copied()
+        .filter(|tx| tx.date <= as_of)
         .collect();
     trades.sort_by_key(|tx| tx.date);
     let Some(first_day) = trades.first().map(|tx| tx.date) else {
@@ -360,7 +365,10 @@ async fn securities(
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
-    let excess = unrecorded_exits(conn, account, &trades).await?;
+    // Compare all synced trades (including settlement-dated trades after `as_of`) against live
+    // holdings so a pending T+2 sell whose shares already left holdings is not treated as an
+    // unrecorded exit and erased from every past day.
+    let excess = unrecorded_exits(conn, account, &all_trades).await?;
 
     let mut created = Vec::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
