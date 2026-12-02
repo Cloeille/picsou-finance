@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGoals, useCreateGoal, useUpdateGoal, useDeleteGoal } from '@/features/goals/hooks'
@@ -91,6 +91,7 @@ export function GoalsPage() {
   const [deleteId, setDeleteId] = useState<number | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const formSessionRef = useRef(0)
   const [form, setForm] = useState(() => {
     const prefill = parseRecurringGoalPrefill(searchParams)
     if (!prefill.open) return emptyForm
@@ -129,6 +130,7 @@ export function GoalsPage() {
     : []
 
   const openCreate = () => {
+    formSessionRef.current += 1
     setEditReturn(null)
     setEditingGoal(null)
     setFormError(null)
@@ -166,6 +168,7 @@ export function GoalsPage() {
   }
 
   const closeForm = () => {
+    formSessionRef.current += 1
     const returnTarget = editReturn
     setEditReturn(null)
     setShowForm(false)
@@ -207,6 +210,7 @@ export function GoalsPage() {
         : [],
       accountIds: validAccountIds,
     }
+    const session = ++formSessionRef.current
     setFormError(null)
     try {
       if (editingGoal) {
@@ -214,8 +218,10 @@ export function GoalsPage() {
       } else {
         await createGoal.mutateAsync(data)
       }
+      if (formSessionRef.current !== session) return
       closeForm()
     } catch (err) {
+      if (formSessionRef.current !== session) return
       setFormError(formatApiError(err, t))
     }
   }

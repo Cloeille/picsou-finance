@@ -290,4 +290,37 @@ describe('GoalsPage recurring plans', () => {
     expect(alert).toHaveTextContent('Goal update failed')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
+
+  it('ignores a late failure from a dismissed form when another form is opened', async () => {
+    const editableGoal: GoalProgress = {
+      ...behindGoal,
+      accounts: [{ id: 2, name: 'PEA Synthetic', type: 'PEA', color: '#6366f1', currentBalanceEur: 5000 } as GoalProgress['accounts'][number]],
+    }
+    goalsData.mockReturnValue([editableGoal])
+    let rejectSave: ((err: Error) => void) | undefined
+    mutation.mutateAsync.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => {
+        rejectSave = reject
+      }),
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/goals?edit=1']}>
+        <GoalsPage />
+      </MemoryRouter>,
+    )
+
+    const editDialog = screen.getByRole('dialog')
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'common.save' }))
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'common.cancel' }))
+
+    // Open a new create dialog before the dismissed submission rejects.
+    fireEvent.click(screen.getByRole('button', { name: 'goals.addGoal' }))
+    const createDialog = screen.getByRole('dialog')
+
+    rejectSave?.(new Error('Stale failure'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(within(createDialog).queryByRole('alert')).not.toBeInTheDocument()
+  })
 })
