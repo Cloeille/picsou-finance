@@ -179,4 +179,33 @@ describe('GoalDetailPage', () => {
     expect(screen.queryByText('goals.monthsLeft')).not.toBeInTheDocument()
     expect(screen.queryByText('goals.monthlyNeeded')).not.toBeInTheDocument()
   })
+
+  it('does not redirect back to /goals when the user navigates away during deletion', async () => {
+    let resolveDelete: (() => void) | undefined
+    const mutateAsync = vi.fn().mockImplementation(
+      () => new Promise<void>((resolve) => {
+        resolveDelete = resolve
+      }),
+    )
+    hooks.useDeleteGoal.mockReturnValue({ mutateAsync, isPending: false })
+
+    renderRoute('/goals/2')
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'common.actions' }))
+    const deleteItem = await screen.findByRole('menuitem', { name: 'common.delete' })
+    fireEvent.click(deleteItem)
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.delete' }))
+    expect(mutateAsync).toHaveBeenCalledWith(2)
+
+    // Navigate away to another page before deletion resolves
+    fireEvent.click(screen.getByRole('link', { name: /Livret A/, hidden: true }))
+    await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent('/accounts/10'))
+
+    resolveDelete?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/accounts/10')
+  })
 })

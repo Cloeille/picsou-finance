@@ -109,7 +109,7 @@ export function GoalsPage() {
     const navState = location.state as { returnTo?: unknown; returnState?: unknown } | null
     if (
       typeof navState?.returnTo === 'string' &&
-      /^\/goals\/\d+(?:\/calendar|\?tab=(?:overview|calendar))?$/.test(navState.returnTo)
+      /^\/goals\/\d+(?:\/calendar)?(?:\?tab=(?:overview|calendar))?$/.test(navState.returnTo)
     ) {
       return { to: navState.returnTo, state: navState.returnState }
     }

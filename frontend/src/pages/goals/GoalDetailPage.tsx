@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useDeleteGoal, useGoal } from '@/features/goals/hooks'
@@ -51,6 +51,14 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
     setShowDeleteConfirm(false)
     setDeleteError(null)
   }
+
+  const activeGoalIdRef = useRef<number | null>(null)
+  useEffect(() => {
+    activeGoalIdRef.current = hasValidGoalId ? goalId : null
+    return () => {
+      activeGoalIdRef.current = null
+    }
+  }, [goalId, hasValidGoalId])
 
   const { data: goal, isLoading: goalLoading, isError, error: goalError, refetch } = useGoal(
     hasValidGoalId ? goalId : 0,
@@ -333,13 +341,18 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
         description={t('goals.deleteGoalConfirm', { name: goal.name })}
         error={deleteError ?? undefined}
         onConfirm={async () => {
+          const deletedId = goal.id
           setDeleteError(null)
           try {
-            await deleteGoal.mutateAsync(goal.id)
-            setShowDeleteConfirm(false)
-            navigate('/goals', { replace: true })
+            await deleteGoal.mutateAsync(deletedId)
+            if (activeGoalIdRef.current === deletedId) {
+              setShowDeleteConfirm(false)
+              navigate('/goals', { replace: true })
+            }
           } catch (err) {
-            setDeleteError(formatApiError(err, t))
+            if (activeGoalIdRef.current === deletedId) {
+              setDeleteError(formatApiError(err, t))
+            }
           }
         }}
         loading={deleteGoal.isPending}
