@@ -90,7 +90,7 @@ pub async fn rebuild_securities_history(
         !a.is_manual && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
     }) {
         let mut savepoint = tx.begin().await?;
-        let outcome: AppResult<Option<usize>> = async {
+        let outcome: AppResult<Rebuilt> = async {
             let holds = super::holdings::find_by_account(&mut savepoint.as_handle(), account.id)
                 .await?
                 .iter()
@@ -99,7 +99,7 @@ pub async fn rebuild_securities_history(
                 transactions::find_synced_by_account(&mut savepoint.as_handle(), account.id, None)
                     .await?;
             if !holds {
-                return Ok(None);
+                return Ok(Rebuilt::Skipped);
             }
             let Some(anchor) = snapshots::find_latest_on_or_before(
                 &mut savepoint.as_handle(),
@@ -109,7 +109,7 @@ pub async fn rebuild_securities_history(
             )
             .await?
             else {
-                return Ok(None);
+                return Ok(Rebuilt::Skipped);
             };
             // Only what the replay itself accepts: a trade with a ticker and a quantity, dated
             // before the anchor. Without one, deleting would leave nothing redrawn.
@@ -122,8 +122,24 @@ pub async fn rebuild_securities_history(
                     && tx.date < anchor.date
             });
             if !replayable {
-                return Ok(None);
+                return Ok(Rebuilt::Skipped);
             }
+            let derived_days = |rows: Vec<super::model::BalanceSnapshot>| -> HashSet<NaiveDate> {
+                rows.into_iter()
+                    .filter(|s| s.source == super::model::SnapshotSource::Derived)
+                    .map(|s| s.date)
+                    .collect()
+            };
+            let before = anchor.date - Days::new(1);
+            let deleted = derived_days(
+                snapshots::find_by_account_between(
+                    &mut savepoint.as_handle(),
+                    account.id,
+                    EARLIEST_DAY,
+                    before,
+                )
+                .await?,
+            );
             crate::db::query(
                 "DELETE FROM balance_snapshot WHERE account_id = $1 AND source = 'DERIVED' \
                  AND date < $2",
@@ -132,7 +148,7 @@ pub async fn rebuild_securities_history(
             .bind(anchor.date)
             .execute(&mut savepoint.as_handle())
             .await?;
-            reconstruct(
+            let written = reconstruct(
                 &mut savepoint.as_handle(),
                 account,
                 &prices,
@@ -140,16 +156,39 @@ pub async fn rebuild_securities_history(
                 anchor.date,
                 now,
             )
-            .await
-            .map(Some)
+            .await?;
+            // Every day deleted must have been drawn again (e.g. the followed instrument may have
+            // no stored prices yet): otherwise the rebuild would lose history, so it is undone.
+            let redrawn = derived_days(
+                snapshots::find_by_account_between(
+                    &mut savepoint.as_handle(),
+                    account.id,
+                    EARLIEST_DAY,
+                    before,
+                )
+                .await?,
+            );
+            let missing = deleted.difference(&redrawn).count();
+            Ok(if missing == 0 {
+                Rebuilt::Done(written)
+            } else {
+                Rebuilt::Incomplete(missing)
+            })
         }
         .await;
         match outcome {
-            Ok(Some(n)) => {
+            Ok(Rebuilt::Done(n)) => {
                 total += n;
                 savepoint.commit().await?;
             }
-            Ok(None) => savepoint.commit().await?,
+            Ok(Rebuilt::Skipped) => savepoint.commit().await?,
+            Ok(Rebuilt::Incomplete(missing)) => {
+                tracing::warn!(
+                    "History rebuild for account {} (member={member_id}) could not redraw {missing} day(s) -- leaving its stored history as it was",
+                    account.id
+                );
+                savepoint.rollback().await?;
+            }
             Err(e) => {
                 tracing::warn!(
                     "History rebuild failed for account {} (member={member_id}) -- leaving its stored history as it was: {e}",
@@ -161,6 +200,19 @@ pub async fn rebuild_securities_history(
     }
     tx.commit().await?;
     Ok(total)
+}
+
+/// Older than any ledger row: the lower bound of an account's whole snapshot history.
+const EARLIEST_DAY: NaiveDate = NaiveDate::from_ymd_opt(1900, 1, 1).expect("valid date");
+
+/// What rebuilding one account came to.
+enum Rebuilt {
+    /// Not an account the replay can rebuild: left as it was.
+    Skipped,
+    /// Rebuilt; how many snapshots were written.
+    Done(usize),
+    /// The replay could not redraw this many of the deleted days: undone.
+    Incomplete(usize),
 }
 
 /// A PriceRead that answers only from rates resolved up front: lookups made while the sweep's

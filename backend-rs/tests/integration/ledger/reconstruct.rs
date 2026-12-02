@@ -1021,3 +1021,35 @@ async fn a_rebuild_without_a_trade_the_replay_accepts_leaves_the_history_alone()
         ]
     );
 }
+
+#[tokio::test]
+async fn a_rebuild_that_cannot_redraw_every_day_is_undone() {
+    // The followed instrument has no stored prices yet: replaying would draw nothing, so the
+    // days already drawn must stay rather than be deleted.
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    for day in [3, 2] {
+        snapshots::insert(
+            &app.state.db,
+            &NewSnapshot::derived(pea.id, days_ago(day), d("95"), d("80")),
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    follow(&app, member, "LINE", "NOPRICES").await;
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+
+    assert_eq!(written, 0);
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("95"), d("80")),
+            (days_ago(2).to_string(), d("95"), d("80")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
