@@ -867,6 +867,14 @@
     "value": "Value"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Follows the price of",
+      "placeholder": "ISIN or ticker, e.g. FR0000120073",
+      "help": "For a line without a price of its own (loyalty-bonus shares, an unquoted fund class): it takes this instrument's price, one to one, and the account's history is rebuilt.",
+      "save": "Save",
+      "clear": "Remove",
+      "error": "Could not save: check the ISIN or ticker."
+    },
     "totalValue": "Total value",
     "deleteTitle": "Delete holding",
     "deleteConfirm": "Delete \"{{name}}\" from this account? This action cannot be undone.",

@@ -7,6 +7,7 @@ import { usePriceHistory, type PortfolioLine } from '@/features/accounts/hooks'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { HoldingInsightSection } from '@/components/shared/HoldingInsightSection'
+import { HoldingPriceAliasField } from '@/components/shared/HoldingPriceAliasField'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -274,6 +275,12 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
 
               {/* Asset-type & ETF composition insight */}
               <HoldingInsightSection ticker={line.ticker} name={line.name} open={open} />
+
+              {line.ticker && line.accountId != null && (
+                <div className="border-t border-border/60 pt-4">
+                  <HoldingPriceAliasField accountId={line.accountId} ticker={line.ticker} open={open} />
+                </div>
+              )}
 
               {/* The second way into the editor: correct a security where you are already
                   looking at it, rather than only from the coverage list on the Analysis page. */}

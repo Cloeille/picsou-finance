@@ -566,3 +566,78 @@ async fn a_line_with_an_isin_reads_its_justetf_price_not_the_one_recorded_for_it
     assert_eq!(lines[0]["priceAsOf"], "2026-01-14");
     assert_eq!(lines[0]["priceStale"], false);
 }
+
+#[tokio::test]
+async fn a_price_alias_is_stored_uppercased_and_a_blank_target_clears_it() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    let path = format!("/api/accounts/{pea}/holdings/fr0000000001/price-alias");
+    assert_eq!(
+        get_json(&client, &path).await,
+        json!({"ticker": "FR0000000001"})
+    );
+    let saved = client
+        .put(&path)
+        .json(&json!({"target": " fr0000000002 "}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    assert_eq!(
+        saved.json(),
+        json!({"ticker": "FR0000000001", "target": "FR0000000002"})
+    );
+    assert_eq!(
+        get_json(&client, &path).await,
+        json!({"ticker": "FR0000000001", "target": "FR0000000002"})
+    );
+    let cleared = client.put(&path).json(&json!({"target": " "})).send().await;
+    assert_eq!(cleared.json(), json!({"ticker": "FR0000000001"}));
+    let rows: i64 = picsou::db::query_scalar("SELECT count(*) FROM price_alias")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[tokio::test]
+async fn a_line_cannot_follow_itself_nor_a_malformed_instrument() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    let path = format!("/api/accounts/{pea}/holdings/AI.PA/price-alias");
+    let itself = client
+        .put(&path)
+        .json(&json!({"target": "ai.pa"}))
+        .send()
+        .await;
+    assert_eq!(itself.status, 400);
+    for target in ["not an instrument", "X123456789012345678901234567890"] {
+        let refused = client
+            .put(&path)
+            .json(&json!({ "target": target }))
+            .send()
+            .await;
+        assert_eq!(refused.status, 422, "{target}");
+    }
+}
+
+#[tokio::test]
+async fn a_co_owner_reads_the_price_alias_but_cannot_set_it() {
+    let app = TestApp::with_admin().await;
+    let (alice, _) = signed_in(&app, "alice").await;
+    let (bob, bob_client) = signed_in(&app, "bob").await;
+    let (_, carol_client) = signed_in(&app, "carol").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    share(&app, pea, alice, "60").await;
+    share(&app, pea, bob, "40").await;
+    let path = format!("/api/accounts/{pea}/holdings/PSX/price-alias");
+    assert_eq!(bob_client.get(&path).send().await.status, 200);
+    let write = bob_client
+        .put(&path)
+        .json(&json!({"target": "PSY"}))
+        .send()
+        .await;
+    assert_eq!(write.status, 403);
+    assert_eq!(carol_client.get(&path).send().await.status, 404);
+}

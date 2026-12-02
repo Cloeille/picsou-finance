@@ -854,6 +854,14 @@
     "value": "Valor"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Sigue la cotización de",
+      "placeholder": "ISIN o ticker, por ejemplo FR0000120073",
+      "help": "Para una línea sin cotización propia (acciones con prima de fidelidad, clase de fondo no cotizada): toma la cotización de este título, uno a uno, y se recalcula el histórico de la cuenta.",
+      "save": "Guardar",
+      "clear": "Quitar",
+      "error": "No se pudo guardar: revisa el ISIN o el ticker."
+    },
     "totalValue": "Valor total",
     "deleteTitle": "Eliminar posición",
     "deleteConfirm": "¿Eliminar «{{name}}» de esta cuenta? Esta acción no se puede deshacer.",

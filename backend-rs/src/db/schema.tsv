@@ -448,6 +448,12 @@ column	persistent_session	token_hash	text
 column	persistent_session	trusted_for_2fa	bool
 column	persistent_session	user_agent	varchar
 column	persistent_session	user_id	int8
+column	price_alias	created_at	timestamptz
+column	price_alias	id	int8
+column	price_alias	member_id	int8
+column	price_alias	target	varchar
+column	price_alias	ticker	varchar
+column	price_alias	updated_at	timestamptz
 column	price_snapshot	created_at	timestamptz
 column	price_snapshot	date	date
 column	price_snapshot	id	int8
