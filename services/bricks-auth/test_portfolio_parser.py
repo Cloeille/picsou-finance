@@ -48,7 +48,12 @@ class ParseSnapshotTest(unittest.TestCase):
         self.assertTrue(result["snapshotComplete"])
 
     def test_contracts_that_miss_the_declared_total_by_a_cent_are_refused(self):
-        self.assert_refused("PORTFOLIO_INCOMPLETE", metrics={**METRICS, "portfolioCurrentValue": 61_235})
+        # Both declared totals agree, so only the sum of the contract details can miss them.
+        self.assert_refused(
+            "PORTFOLIO_INCOMPLETE",
+            metrics={**METRICS, "portfolioCurrentValue": 61_235},
+            properties={**PROPERTIES, "total": {**PROPERTIES["total"], "value": 61_235}},
+        )
 
     def test_a_list_total_that_disagrees_is_refused(self):
         self.assert_refused("PORTFOLIO_INCOMPLETE", properties={**PROPERTIES, "total": {"value": 61_000}})

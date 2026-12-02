@@ -55,6 +55,11 @@ A session lived 30 days on the account this was verified against (better-auth `e
 
 - Cloudflare's challenge has no CORS header: the page only sees "Failed to fetch". `_call` watches the
   response in Playwright and answers `CAPTCHA_BLOCKED` when it carries `cf-mitigated: challenge`.
+- Only Bricks saying there is no session expires one: `get-session` answering 200 `null` or 401 is
+  `SESSION_EXPIRED`, any other answer is `UPSTREAM_FORMAT_CHANGED`, so the member is not sent back to
+  the e-mailed code by a hiccup. `_call` refuses redirects (`redirect: 'error'`), a body that stalls
+  past the timeout stays `UPSTREAM_UNAVAILABLE`, and a page that closes during the challenge wait is a
+  browser failure, not `CAPTCHA_BLOCKED`.
 - Firefox's routing lets some sub-resource loads past the route handler. The route aborts every
   off-list request; afterwards, an off-list request that could carry secrets (navigation, write verb,
   body, or a query on anything but a script or stylesheet) closes the browser, while a passive script

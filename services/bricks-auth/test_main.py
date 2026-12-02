@@ -70,6 +70,8 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
     async def routed(self, req):
         route = SimpleNamespace(request=req, abort=AsyncMock(), continue_=AsyncMock())
         await self.guard.route(route)
+        # Exactly one of the two: a route that does neither stalls the browser's request.
+        self.assertEqual(route.abort.await_count + route.continue_.await_count, 1)
         return "aborted" if route.abort.await_count else "continued"
 
     async def test_the_route_lets_bricks_through_and_drops_the_rest(self):
@@ -80,8 +82,9 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.routed(request(*hops)), "aborted")
 
     async def test_a_request_the_guard_refused_does_not_close_the_browser(self):
-        req = request("https://tracker.example/p.js")
-        await self.routed(req)
+        # A write that would close the browser had it gone out.
+        req = request("https://tracker.example/collect", method="POST")
+        self.assertEqual(await self.routed(req), "aborted")
         self.guard.observe(req)
         self.assertIsNone(self.guard.closing)
 
@@ -149,6 +152,20 @@ class ChallengedCallTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((caught.exception.status_code, caught.exception.detail), (403, "CAPTCHA_BLOCKED"))
         self.assertEqual(page.listeners, [])
 
+    async def test_the_fetch_refuses_redirects_and_a_stalled_body_stays_a_timeout(self):
+        scripts = []
+
+        class Page(self.Page):
+            async def evaluate(self, script, args):
+                scripts.append(script)
+                return {"timedOut": True}
+
+        with self.assertRaises(main.HTTPException) as caught:
+            await main._call(Page(challenged=False), "GET", main.SESSION_PATH)
+        self.assertEqual(caught.exception.detail, "UPSTREAM_UNAVAILABLE")
+        self.assertIn("redirect: 'error'", scripts[0])
+        self.assertIn("if (controller.signal.aborted) throw e;", scripts[0])
+
     async def test_any_other_failed_fetch_stays_a_browser_error(self):
         page = self.Page(challenged=False)
         with self.assertRaises(main.PlaywrightError):
@@ -160,8 +177,51 @@ class PastChallengeTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_reload_that_ends_the_challenge_is_waited_out(self):
         titles = AsyncMock(side_effect=["Just a moment...", main.PlaywrightError("context destroyed"), "Bricks"])
         with patch.object(main.asyncio, "sleep", AsyncMock()):
-            self.assertTrue(await main._past_challenge(SimpleNamespace(title=titles)))
+            self.assertTrue(await main._past_challenge(SimpleNamespace(title=titles, is_closed=lambda: False)))
         self.assertEqual(titles.await_count, 3)
+
+    async def test_a_closed_page_is_a_browser_failure_not_a_challenge(self):
+        titles = AsyncMock(side_effect=main.PlaywrightError("Target closed"))
+        with self.assertRaises(main.PlaywrightError):
+            await main._past_challenge(SimpleNamespace(title=titles, is_closed=lambda: True))
+        self.assertEqual(titles.await_count, 1)
+
+
+class SignedInTest(unittest.IsolatedAsyncioTestCase):
+    """Only Bricks saying there is no session expires it: the member must then sign in again."""
+
+    async def signed_in(self, status, body):
+        with patch.object(main, "_call", AsyncMock(return_value=(status, body))):
+            return await main._signed_in(object())
+
+    async def test_a_live_session_is_signed_in(self):
+        self.assertTrue(await self.signed_in(200, {"session": {"id": "s"}}))
+
+    async def test_no_session_or_a_rejected_cookie_is_signed_out(self):
+        for status, body in ((200, None), (200, {"session": None}), (401, None)):
+            with self.subTest(status=status, body=body):
+                self.assertFalse(await self.signed_in(status, body))
+
+    async def test_a_non_json_page_is_not_an_expired_session(self):
+        class Page(ChallengedCallTest.Page):
+            def __init__(self, parsed):
+                super().__init__(challenged=False)
+                self.parsed = parsed
+
+            async def evaluate(self, _script, _args):
+                return {"status": 200, "body": None, "parsed": self.parsed}
+
+        self.assertFalse(await main._signed_in(Page(parsed=True)))  # a JSON `null`
+        with self.assertRaises(main.HTTPException) as caught:
+            await main._signed_in(Page(parsed=False))  # an HTML page
+        self.assertEqual(caught.exception.detail, "UPSTREAM_FORMAT_CHANGED")
+
+    async def test_any_other_answer_is_not_an_expired_session(self):
+        for status, body in ((404, None), (200, {"unexpected": True}), (403, {})):
+            with self.subTest(status=status, body=body):
+                with self.assertRaises(main.HTTPException) as caught:
+                    await self.signed_in(status, body)
+                self.assertEqual(caught.exception.detail, "UPSTREAM_FORMAT_CHANGED")
 
 
 class OpenTest(unittest.IsolatedAsyncioTestCase):

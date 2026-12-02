@@ -318,6 +318,8 @@ async def _past_challenge(page: Page) -> bool:
         try:
             title = (await page.title()).lower()
         except PlaywrightError:
+            if page.is_closed():
+                raise  # a browser failure, not a challenge
             # The challenge reloads the page once solved: the title is unreadable mid-navigation.
             title = CHALLENGE_TITLES[0]
         if not any(marker in title for marker in CHALLENGE_TITLES):
@@ -326,7 +328,9 @@ async def _past_challenge(page: Page) -> bool:
     return False
 
 
-async def _call(page: Page, method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
+async def _call(
+    page: Page, method: str, path: str, body: dict[str, Any] | None = None, *, require_json: bool = False,
+) -> tuple[int, Any]:
     """One API call made by the page itself: same TLS session and cookies as the app.
 
     Returns the status and the JSON body (None when there is none). A request
@@ -350,16 +354,20 @@ async def _call(page: Page, method: str, path: str, body: dict[str, Any] | None 
                     const controller = new AbortController();
                     const timer = setTimeout(() => controller.abort(), timeoutMs);
                     try {
-                        const init = {method, credentials: 'include', signal: controller.signal,
+                        // A direct API call never needs a redirect: refuse one rather than follow it off Bricks.
+                        const init = {method, credentials: 'include', redirect: 'error', signal: controller.signal,
                                       headers: {Accept: 'application/json'}};
                         if (body !== null) {
                             init.headers['Content-Type'] = 'application/json';
                             init.body = JSON.stringify(body);
                         }
                         const response = await fetch(url, init);
-                        let json = null;
-                        try { json = await response.json(); } catch (e) { json = null; }
-                        return {status: response.status, body: json,
+                        let json = null, parsed = false;
+                        try { json = await response.json(); parsed = true; } catch (e) {
+                            if (controller.signal.aborted) throw e;  // a stalled body is a timeout
+                            json = null;
+                        }
+                        return {status: response.status, body: json, parsed,
                                 challenged: response.headers.get('cf-mitigated') === 'challenge'};
                     } catch (e) {
                         if (controller.signal.aborted) return {timedOut: true};
@@ -392,6 +400,10 @@ async def _call(page: Page, method: str, path: str, body: dict[str, Any] | None 
     if not isinstance(status, int) or status >= 500:
         log.warning("Bricks request failed (status=%s)", status)
         raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+    if require_json and 200 <= status < 300 and not result.get("parsed"):
+        # A JSON `null` and a body that is not JSON both read as None: only the first means something.
+        log.warning("Bricks answered a non-JSON body (status=%s)", status)
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
     return status, result.get("body")
 
 
@@ -407,8 +419,15 @@ async def _get(page: Page, path: str) -> Any:
 
 
 async def _signed_in(page: Page) -> bool:
-    status, body = await _call(page, "GET", SESSION_PATH)
-    return status == 200 and isinstance(body, dict) and isinstance(body.get("session"), dict)
+    """False only when Bricks answers that there is no session: any other answer is not an expiry."""
+    status, body = await _call(page, "GET", SESSION_PATH, require_json=True)
+    if status == 200 and isinstance(body, dict) and isinstance(body.get("session"), dict):
+        return True
+    # better-auth answers 200 `null` without a session; 401 is a rejected cookie.
+    if status == 401 or (status == 200 and (body is None or (isinstance(body, dict) and "session" in body and body["session"] is None))):
+        return False
+    log.warning("Bricks session check failed (status=%s)", status)
+    raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
 
 
 async def _session_state(context: BrowserContext) -> str:
