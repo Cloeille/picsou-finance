@@ -54,9 +54,17 @@ import { PinToDashboardButton } from '@/components/accounts/PinToDashboardButton
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   CalendarBlank,
+  DotsThree,
   PencilSimple,
   Trash,
   TrendUp,
@@ -164,31 +172,42 @@ export function AccountDetailPage() {
       institutionId: data.institutionId,
       openedAt: data.openedAt || undefined,
     }
-    await updateAccount.mutateAsync({ id: account.id, data: request })
-    if (data.type === 'LOAN' && data.borrowedAmount && data.borrowedAmount > 0) {
-      await updateDebt.mutateAsync({
-        id: account.id,
-        data: {
-          borrowedAmount: data.borrowedAmount,
-          interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
-          monthlyPayment: data.monthlyPayment,
-          insuranceMonthly: data.insuranceMonthly,
-          fileFees: data.fileFees,
-          lenderName: data.provider || undefined,
-          startDate: data.startDate || undefined,
-          endDate: data.endDate || undefined,
-          linkedAccountId: data.linkedAccountId ?? null,
-        },
-      })
+    try {
+      await updateAccount.mutateAsync({ id: account.id, data: request })
+      if (data.type === 'LOAN' && data.borrowedAmount && data.borrowedAmount > 0) {
+        await updateDebt.mutateAsync({
+          id: account.id,
+          data: {
+            borrowedAmount: data.borrowedAmount,
+            interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
+            monthlyPayment: data.monthlyPayment,
+            insuranceMonthly: data.insuranceMonthly,
+            fileFees: data.fileFees,
+            lenderName: data.provider || undefined,
+            startDate: data.startDate || undefined,
+            endDate: data.endDate || undefined,
+            linkedAccountId: data.linkedAccountId ?? null,
+          },
+        })
+      }
+      setShowEditForm(false)
+    } catch (err) {
+      toast.error(formatApiError(err, t))
     }
-    setShowEditForm(false)
   }
+
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null)
 
   async function handleConfirmDelete() {
     if (!account) return
-    await deleteAccount.mutateAsync(account.id)
-    setShowDeleteConfirm(false)
-    navigate('/accounts')
+    setDeleteAccountError(null)
+    try {
+      await deleteAccount.mutateAsync(account.id)
+      setShowDeleteConfirm(false)
+      navigate('/accounts')
+    } catch (err) {
+      setDeleteAccountError(formatApiError(err, t))
+    }
   }
   const [showImport, setShowImport] = useState(false)
   const [editingTx, setEditingTx] = useState<Transaction | null>(null)
@@ -197,10 +216,14 @@ export function AccountDetailPage() {
   const [classifyingHolding, setClassifyingHolding] = useState<HoldingResponse | null>(null)
   const [deletingHolding, setDeletingHolding] = useState<HoldingResponse | null>(null)
   const [deleteHoldingError, setDeleteHoldingError] = useState<string | null>(null)
-  // AccountDetailPage is reused across /accounts/:id changes: clear holding overlays when switching accounts.
+  // AccountDetailPage is reused across /accounts/:id changes: clear overlays when switching accounts.
   const [prevAccountId, setPrevAccountId] = useState(accountId)
   if (!Object.is(accountId, prevAccountId)) {
     setPrevAccountId(accountId)
+    setShowHistory(false)
+    setShowEditForm(false)
+    setShowDeleteConfirm(false)
+    setDeleteAccountError(null)
     setSelectedTicker(null)
     setEditingHolding(null)
     setClassifyingHolding(null)
@@ -409,6 +432,7 @@ export function AccountDetailPage() {
             {account && account.isOwner !== false && (
               <>
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => setShowEditForm(true)}
@@ -416,24 +440,41 @@ export function AccountDetailPage() {
                   <PencilSimple className="size-3.5" aria-hidden="true" />
                   {t('common.edit')}
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-destructive hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive"
-                  onClick={() => setShowDeleteConfirm(true)}
-                >
-                  <Trash className="size-3.5" aria-hidden="true" />
-                  {t('common.delete')}
-                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      aria-label={t('common.actions')}
+                    >
+                      <DotsThree className="size-4" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {!isPeerLoan && (
+                      <>
+                        <DropdownMenuItem onSelect={() => setShowHistory(true)}>
+                          <CalendarBlank className="size-4" aria-hidden="true" />
+                          {t('accounts.snapshots')}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onSelect={() => {
+                        setDeleteAccountError(null)
+                        setShowDeleteConfirm(true)
+                      }}
+                    >
+                      <Trash className="size-4" aria-hidden="true" />
+                      {t('common.delete')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </>
             )}
-            <Button
-              size="sm"
-              onClick={() => setShowHistory(true)}
-            >
-              <CalendarBlank className="size-3.5" aria-hidden="true" />
-              {t('accounts.snapshots')}
-            </Button>
           </div>
         }
       />
@@ -785,15 +826,21 @@ export function AccountDetailPage() {
 
       <ConfirmDialog
         open={showDeleteConfirm}
-        onOpenChange={setShowDeleteConfirm}
+        onOpenChange={(open) => {
+          if (!open && !deleteAccount.isPending) {
+            setShowDeleteConfirm(false)
+            setDeleteAccountError(null)
+          }
+        }}
         title={t('accounts.deleteAccount')}
         description={
           deletionImpact?.removesConnection
             ? `${t('accounts.deleteConfirm')} ${t('accounts.deleteRemovesConnection', { connection: deletionImpact.connectionLabel })}`
             : t('accounts.deleteConfirm')
         }
-        onConfirm={handleConfirmDelete}
+        onConfirm={() => void handleConfirmDelete()}
         loading={deleteAccount.isPending}
+        error={deleteAccountError ?? undefined}
         variant="destructive"
       />
     </div>

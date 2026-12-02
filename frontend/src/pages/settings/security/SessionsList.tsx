@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CircleNotch, Trash, DeviceMobile, Monitor, ShieldCheck } from '@phosphor-icons/react'
 import {
   useSessions,
@@ -7,6 +9,7 @@ import {
   useRevokeAllSessionsExceptCurrent,
 } from '@/features/mfa/hooks'
 import type { SessionItem } from '@/features/mfa/api'
+import { formatApiError } from '@/lib/errors'
 import { resolveLocale } from '@/i18n/locales'
 
 export function SessionsList() {
@@ -14,6 +17,18 @@ export function SessionsList() {
   const { data: sessions, isLoading } = useSessions()
   const revoke = useRevokeSession()
   const revokeOthers = useRevokeAllSessionsExceptCurrent()
+  const [confirmRevokeAll, setConfirmRevokeAll] = useState(false)
+  const [revokeAllError, setRevokeAllError] = useState<string | null>(null)
+
+  async function handleConfirmRevokeOthers() {
+    setRevokeAllError(null)
+    try {
+      await revokeOthers.mutateAsync()
+      setConfirmRevokeAll(false)
+    } catch (err) {
+      setRevokeAllError(formatApiError(err, t))
+    }
+  }
 
   if (isLoading) {
     return (
@@ -48,16 +63,36 @@ export function SessionsList() {
       {otherCount > 0 && (
         <div className="flex justify-end">
           <Button
+            type="button"
             variant="outline"
             size="sm"
-            onClick={() => revokeOthers.mutate()}
+            onClick={() => {
+              setRevokeAllError(null)
+              setConfirmRevokeAll(true)
+            }}
             disabled={revokeOthers.isPending}
           >
-            {revokeOthers.isPending && <CircleNotch size={14} className="animate-spin" />}
+            {revokeOthers.isPending && <CircleNotch size={14} className="animate-spin" aria-hidden="true" />}
             {t('settings.sessionsRevokeAllOthers')}
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmRevokeAll}
+        onOpenChange={(open) => {
+          if (!open && revokeOthers.isPending) return
+          setConfirmRevokeAll(open)
+          if (!open) setRevokeAllError(null)
+        }}
+        title={t('settings.sessionsRevokeAllOthersTitle')}
+        description={t('settings.sessionsRevokeAllOthersDesc')}
+        confirmLabel={t('settings.sessionsRevokeAllOthers')}
+        variant="destructive"
+        loading={revokeOthers.isPending}
+        error={revokeAllError ?? undefined}
+        onConfirm={() => void handleConfirmRevokeOthers()}
+      />
     </div>
   )
 }
@@ -105,6 +140,7 @@ function SessionRow({
       </div>
       {!session.current && (
         <Button
+          type="button"
           variant="ghost"
           size="sm"
           onClick={onRevoke}
@@ -112,9 +148,9 @@ function SessionRow({
           className="self-end sm:self-auto"
         >
           {disabled ? (
-            <CircleNotch size={14} className="animate-spin" />
+            <CircleNotch size={14} className="animate-spin" aria-hidden="true" />
           ) : (
-            <Trash size={14} />
+            <Trash size={14} aria-hidden="true" />
           )}
           {t('settings.sessionsRevoke')}
         </Button>

@@ -85,8 +85,18 @@ async function signInMethods(name: string) {
   return [en.admin.members.signInPassword, en.admin.members.signInSso].filter(badge => memberRow.queryByText(badge))
 }
 
+async function openActionsMenu(name: string) {
+  const memberRow = await row(name)
+  const trigger = memberRow.queryByRole('button', { name: `Actions for ${name}` })
+  if (!trigger) return false
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+  return true
+}
+
 async function openUnlink(name: string) {
-  fireEvent.click((await row(name)).getByRole('button', { name: en.admin.members.unlinkSso }))
+  const opened = await openActionsMenu(name)
+  if (!opened) throw new Error(`no actions menu for ${name}`)
+  fireEvent.click(screen.getByRole('menuitem', { name: en.admin.members.unlinkSso }))
   return screen.findByRole('dialog')
 }
 
@@ -113,9 +123,17 @@ describe('MembersSection sign-in methods', () => {
   it('offers Unlink SSO only for other members with a linked identity', async () => {
     renderSection()
 
-    const unlinkable = await Promise.all(
-      MEMBERS.map(async m => (await row(m.displayName)).queryByRole('button', { name: en.admin.members.unlinkSso }) !== null),
-    )
+    const unlinkable: boolean[] = []
+    for (const m of MEMBERS) {
+      const opened = await openActionsMenu(m.displayName)
+      if (!opened) {
+        unlinkable.push(false)
+        continue
+      }
+      const hasUnlink = screen.queryByRole('menuitem', { name: en.admin.members.unlinkSso }) !== null
+      unlinkable.push(hasUnlink)
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    }
     expect(unlinkable).toEqual([false, true, false, true])
   })
 

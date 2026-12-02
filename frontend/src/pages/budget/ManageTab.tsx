@@ -6,6 +6,7 @@ import {
   ArrowCounterClockwise,
   CaretRight,
   ArrowElbowDownRight,
+  DotsThree,
   PencilSimple,
   Plus,
   GearSix,
@@ -13,12 +14,21 @@ import {
 } from '@phosphor-icons/react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { ColorPicker } from '@/components/shared/ColorPicker'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { buildBackState } from '@/lib/back-navigation'
+import { formatApiError } from '@/lib/errors'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -374,36 +384,43 @@ function CategoriesCard() {
             </Badge>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => open(c)}
-            aria-label={t('budget.a11y.edit', { name: c.name })}
-          >
-            <PencilSimple className="size-4" />
-          </Button>
-          {c.archived ? (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t('budget.a11y.unarchive', { name: c.name })}
-              disabled={unarchive.isPending}
-              onClick={() => unarchive.mutate(c.id)}
-            >
-              <ArrowCounterClockwise className="size-4" />
-            </Button>
-          ) : (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t('budget.a11y.archive', { name: c.name })}
-              disabled={archive.isPending}
-              onClick={() => archive.mutate(c.id)}
-            >
-              <Archive className="size-4" />
-            </Button>
-          )}
+        <div className="flex shrink-0 items-center">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                className="text-muted-foreground hover:text-foreground"
+                aria-label={t('common.actionsFor', { name: c.name })}
+              >
+                <DotsThree className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => open(c)}>
+                <PencilSimple className="size-4" aria-hidden="true" />
+                {t('common.edit')}
+              </DropdownMenuItem>
+              {c.archived ? (
+                <DropdownMenuItem
+                  disabled={unarchive.isPending}
+                  onSelect={() => unarchive.mutate(c.id)}
+                >
+                  <ArrowCounterClockwise className="size-4" aria-hidden="true" />
+                  {t('budget.category.unarchive')}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={archive.isPending}
+                  onSelect={() => archive.mutate(c.id)}
+                >
+                  <Archive className="size-4" aria-hidden="true" />
+                  {t('budget.category.archive')}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     )
@@ -539,6 +556,8 @@ function RulesCard() {
   const deleteRule = useDeleteRule()
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<CategorizationRule | null>(null)
+  const [deletingRule, setDeletingRule] = useState<CategorizationRule | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [formKey, setFormKey] = useState(0)
   const cardRef = useRef<HTMLDivElement>(null)
 
@@ -552,6 +571,17 @@ function RulesCard() {
     setEditing(rule)
     setFormKey((k) => k + 1)
     setFormOpen(true)
+  }
+
+  async function handleConfirmDeleteRule() {
+    if (!deletingRule) return
+    setDeleteError(null)
+    try {
+      await deleteRule.mutateAsync(deletingRule.id)
+      setDeletingRule(null)
+    } catch (err) {
+      setDeleteError(formatApiError(err, t))
+    }
   }
 
   return (
@@ -597,24 +627,37 @@ function RulesCard() {
                     </Badge>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    onClick={() => open(r)}
-                    aria-label={t('budget.a11y.edit', { name: r.pattern })}
-                  >
-                    <PencilSimple className="size-4" />
-                  </Button>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t('budget.a11y.delete', { name: r.pattern })}
-                    disabled={deleteRule.isPending}
-                    onClick={() => deleteRule.mutate(r.id)}
-                  >
-                    <Trash className="size-4" />
-                  </Button>
+                <div className="flex shrink-0 items-center">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={t('common.actionsFor', { name: r.pattern })}
+                      >
+                        <DotsThree className="size-4" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => open(r)}>
+                        <PencilSimple className="size-4" aria-hidden="true" />
+                        {t('common.edit')}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => {
+                          setDeleteError(null)
+                          setDeletingRule(r)
+                        }}
+                      >
+                        <Trash className="size-4" aria-hidden="true" />
+                        {t('common.delete')}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               </div>
             ))}
@@ -622,6 +665,21 @@ function RulesCard() {
         )}
       </CardContent>
       <RuleForm key={formKey} open={formOpen} onOpenChange={setFormOpen} editing={editing} />
+      <ConfirmDialog
+        open={deletingRule !== null}
+        onOpenChange={(openState) => {
+          if (!openState && !deleteRule.isPending) {
+            setDeletingRule(null)
+            setDeleteError(null)
+          }
+        }}
+        title={t('budget.rule.deleteTitle')}
+        description={t('budget.rule.deleteDescription', { pattern: deletingRule?.pattern ?? '' })}
+        variant="destructive"
+        loading={deleteRule.isPending}
+        error={deleteError ?? undefined}
+        onConfirm={() => void handleConfirmDeleteRule()}
+      />
     </Card>
   )
 }

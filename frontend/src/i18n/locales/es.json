@@ -33,7 +33,8 @@
     "errorTitle": "Error",
     "skipToContent": "Skip to main content",
     "category": "Category",
-    "notFound": "Elemento no encontrado."
+    "notFound": "Elemento no encontrado.",
+    "actionsFor": "Acciones para {{name}}"
   },
   "nav": {
     "dashboard": "Panel",
@@ -2392,7 +2393,9 @@
       "duplicateError": "No se puede restaurar esta cuenta: ya existe una cuenta activa con el mismo identificador o IBAN.",
       "walletRemovedError": "La wallet de esta cuenta se eliminó. Vuelve a añadir la wallet desde la página Sincronización.",
       "restoreError": "No se pudo restaurar esta cuenta. Inténtelo de nuevo."
-    }
+    },
+    "sessionsRevokeAllOthersTitle": "Cerrar sesión en otros dispositivos",
+    "sessionsRevokeAllOthersDesc": "Todas las demás sesiones activas se cerrarán y deberán iniciar sesión de nuevo."
   },
   "accessKeys": {
     "sectionTitle": "Claves de acceso y MCP",
@@ -3616,7 +3619,7 @@
       "deleteTitle": "Delete envelope",
       "remaining": "{{amount}} restantes · {{percent}}",
       "overspent": "{{amount}} de exceso · {{percent}}",
-      "deleteDescription": "Delete the \"{{name}}\" envelope? Transactions are kept."
+      "deleteDescription": "¿Eliminar el presupuesto «{{name}}»? Las transacciones se conservan."
     },
     "recurring": {
       "detect": "Detect",
@@ -3675,7 +3678,10 @@
         "transferFrom": "Transferencia de {{name}}",
         "transferIncoming": "Transferencia entrante de {{name}}",
         "transferOutgoing": "Transferencia saliente a {{name}}"
-      }
+      },
+      "ignoreAction": "Ignorar",
+      "deleteTitle": "Eliminar pago recurrente",
+      "deleteDescription": "¿Eliminar «{{name}}»? Las transacciones asociadas se conservan."
     },
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
@@ -3722,7 +3728,9 @@
       "parentHint": "Attach this category to a parent to group it as a sub-category.",
       "parentLocked": "This category already has sub-categories, so it can't become one itself.",
       "formHint": "The kind sets whether the category counts as income, expense or transfer.",
-      "error": "Couldn't load categories."
+      "error": "Couldn't load categories.",
+      "archive": "Archivar",
+      "unarchive": "Restaurar"
     },
     "rule": {
       "title": "Categorization rules",
@@ -3751,7 +3759,9 @@
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
-      "ruleActive": "Rule: {{pattern}}"
+      "ruleActive": "Rule: {{pattern}}",
+      "deleteTitle": "Eliminar regla",
+      "deleteDescription": "¿Eliminar la regla «{{pattern}}»? Las transacciones ya categorizadas no se modifican."
     },
     "settings": {
       "cycleTitle": "Payday",

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { ManageTab } from './ManageTab'
 import { chooseSelectOption } from '@/test/radix-select'
@@ -11,7 +11,8 @@ import type { BudgetSettings, CategorizationRule, Category } from '@/types/api'
 const mocks = vi.hoisted(() => ({
   createRuleMutate: vi.fn(),
   updateRuleMutate: vi.fn(),
-  deleteRuleMutate: vi.fn(),
+  deleteRuleMutateAsync: vi.fn(),
+  archiveCategoryMutate: vi.fn(),
 }))
 
 const state = vi.hoisted(() => ({
@@ -33,12 +34,12 @@ vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: state.categories, isLoading: false, isError: false, refetch: vi.fn() }),
   useCreateCategory: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateCategory: () => ({ mutate: vi.fn(), isPending: false }),
-  useArchiveCategory: () => ({ mutate: vi.fn(), isPending: false }),
+  useArchiveCategory: () => ({ mutate: mocks.archiveCategoryMutate, isPending: false }),
   useUnarchiveCategory: () => ({ mutate: vi.fn(), isPending: false }),
   useRules: () => ({ data: state.rules, isLoading: false, isError: false, refetch: vi.fn() }),
   useCreateRule: () => ({ mutate: mocks.createRuleMutate, isPending: false }),
   useUpdateRule: () => ({ mutate: mocks.updateRuleMutate, isPending: false }),
-  useDeleteRule: () => ({ mutate: mocks.deleteRuleMutate, isPending: false }),
+  useDeleteRule: () => ({ mutateAsync: mocks.deleteRuleMutateAsync, isPending: false }),
 }))
 
 const GROCERIES: Category = {
@@ -80,18 +81,27 @@ describe('ManageTab — categorization rules', () => {
     state.rules = [SAMPLE_RULE]
     mocks.createRuleMutate.mockReset()
     mocks.updateRuleMutate.mockReset()
-    mocks.deleteRuleMutate.mockReset()
+    mocks.deleteRuleMutateAsync.mockReset().mockResolvedValue(undefined)
+    mocks.archiveCategoryMutate.mockReset()
     Element.prototype.scrollIntoView = vi.fn()
   })
 
-  it('pre-fills the rule form from the edit button and saves the edited values with the rule id', () => {
+  function openMenuFor(name: string) {
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: `common.actionsFor:${name}` }),
+      { button: 0, ctrlKey: false },
+    )
+  }
+
+  it('pre-fills the rule form from the actions menu and saves the edited values with the rule id', () => {
     mocks.updateRuleMutate.mockImplementation((_args, opts?: { onSuccess?: () => void }) => {
       opts?.onSuccess?.()
     })
 
     renderTab()
 
-    fireEvent.click(screen.getByRole('button', { name: 'budget.a11y.edit:ACME MARKET' }))
+    openMenuFor('ACME MARKET')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
 
     expect(screen.getByRole('heading', { name: 'budget.rule.edit' })).toBeInTheDocument()
     const matchTrigger = screen.getByLabelText('budget.rule.matchType')
@@ -127,7 +137,8 @@ describe('ManageTab — categorization rules', () => {
   it('restores the empty create form after cancelling an edit', () => {
     renderTab()
 
-    fireEvent.click(screen.getByRole('button', { name: 'budget.a11y.edit:ACME MARKET' }))
+    openMenuFor('ACME MARKET')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
     expect(screen.getByLabelText('budget.rule.pattern')).toHaveValue('ACME MARKET')
 
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
@@ -156,11 +167,28 @@ describe('ManageTab — categorization rules', () => {
 
     renderTab()
 
-    fireEvent.click(screen.getByRole('button', { name: 'budget.a11y.edit:METRO PASS' }))
+    openMenuFor('METRO PASS')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
 
     expect(screen.getByLabelText('budget.rule.matchType')).toHaveAttribute('data-value', 'KEYWORDS_ALL')
     expect(screen.getByLabelText('budget.rule.pattern')).toHaveValue('METRO PASS')
     expect(screen.getByLabelText('budget.rule.category')).toHaveAttribute('data-value', '4')
+  })
+
+  it('requires confirmation before deleting a rule from the actions menu and supports archiving categories', async () => {
+    renderTab()
+
+    openMenuFor('ACME MARKET')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
+    expect(mocks.deleteRuleMutateAsync).not.toHaveBeenCalled()
+    expect(screen.getByText('budget.rule.deleteTitle')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
+    await waitFor(() => expect(mocks.deleteRuleMutateAsync).toHaveBeenCalledWith(17))
+
+    openMenuFor('Groceries')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'budget.category.archive' }))
+    expect(mocks.archiveCategoryMutate).toHaveBeenCalledWith(2)
   })
 
   it('scrolls the rules card into view when arriving with the #rules hash', () => {
