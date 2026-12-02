@@ -118,6 +118,7 @@ fn strips_x_masked_card_numbers_and_parentheses() {
         "Acme Lyon"
     );
     assert_eq!(normalize(Some("ACME 1234 xxxx xxxx 5678"), None), "Acme");
+    assert_eq!(normalize(Some("ACME 1234 xxxx1234"), None), "Acme");
     assert_eq!(normalize(Some("ACME 1234 **** **** 5678"), None), "Acme");
     assert_eq!(
         normalize(Some("CB BOULANGERIE 1234 56xx xxxx 7890"), None),
@@ -142,6 +143,14 @@ fn strips_x_masked_card_numbers_and_parentheses() {
     assert_eq!(
         normalize(Some("FACTURE CARTE DU 31/05/26 xxxx1234"), None),
         "Du Xxxx1234"
+    );
+    assert_eq!(
+        normalize(Some("ACME 31/05/2026 xxxx1234"), None),
+        "Acme Xxxx1234"
+    );
+    assert_eq!(
+        normalize(Some("ACME 31.05.2026 xxxx1234"), None),
+        "Acme Xxxx1234"
     );
 
     // Parentheses and brackets are stripped cleanly for both display and brand lookup.
