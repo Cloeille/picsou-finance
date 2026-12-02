@@ -200,6 +200,8 @@ describe('GoalCalendarPage year grid', () => {
     expect(october).toHaveTextContent(/1\s490,00\s/)
     expect(october).toHaveTextContent('goals.objectiveShort')
     expect(october).toHaveTextContent(/1\s373,33\s/)
+    const track = october.querySelector('.h-2.w-full.shrink-0')
+    expect(track).not.toBeNull()
   })
 
   it('links back to /goals with common.back in loaded, loading, and error states', () => {

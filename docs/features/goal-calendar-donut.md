@@ -65,7 +65,7 @@ A legend below the cards shows two 16px `ProgressRing`s: `goals.legendProgress` 
 
 ### Selection state
 
-- Selected: `border-primary bg-accent`
+- Selected: `border-primary bg-primary/5`
 - Unselected: `border-border hover:bg-accent/50`
 
 ### Page layout — edit panel placement (responsive)

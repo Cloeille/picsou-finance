@@ -199,7 +199,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                     onClick={() => onSelect(entry.yearMonth)}
                     className={cn(
                       'flex flex-col items-center justify-between gap-2.5 rounded-xl border px-3 py-3.5 transition-colors cursor-pointer scroll-mb-28',
-                      isSelected ? 'border-primary bg-accent' : 'border-border hover:bg-accent/50',
+                      isSelected ? 'border-primary bg-primary/5' : 'border-border hover:bg-accent/50',
                     )}
                   >
                     <span className={cn('text-sm font-semibold leading-none', isCurrent ? 'text-primary' : 'text-foreground')}>
@@ -289,7 +289,7 @@ function TimelineView({ months, selectedYm, onSelect }: {
               onClick={() => onSelect(entry.yearMonth)}
               className={cn(
                 'w-full flex flex-col gap-2 rounded-lg px-3 py-2.5 text-left transition-colors cursor-pointer @xl:flex-row @xl:items-center @xl:gap-3',
-                isSelected ? 'bg-accent' : 'hover:bg-accent/50',
+                isSelected ? 'bg-primary/5' : 'hover:bg-accent/50',
               )}
             >
               <div className="flex items-center justify-between gap-2 @xl:w-36 @xl:shrink-0">
@@ -304,7 +304,7 @@ function TimelineView({ months, selectedYm, onSelect }: {
                 </span>
               </div>
 
-              <div className="h-2 w-full flex-1 rounded-full bg-muted overflow-hidden">
+              <div className="h-2 w-full shrink-0 rounded-full bg-muted overflow-hidden @xl:flex-1">
                 {entry.effective != null && pct > 0 && (
                   <div
                     className="h-full rounded-full transition-[width]"
@@ -388,7 +388,7 @@ function CalendarGridView({ months, selectedYm, onSelect }: {
                     className={cn(
                       'flex h-full min-w-0 flex-col justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer',
                       isSelected
-                        ? 'border-primary bg-accent'
+                        ? 'border-primary bg-primary/5'
                         : isPast
                           ? 'border-border hover:bg-accent/50'
                           : 'border-border/70 bg-muted/25 hover:bg-accent/50',
