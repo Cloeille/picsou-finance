@@ -3796,8 +3796,8 @@
       "cycleHint": "Your budget cycle starts on this day each month, not the 1st.",
       "cycleStartDay": "Cycle start day",
       "currentCycle": "Current cycle: {{start}} – {{end}}",
-      "logoTitle": "Brand logos",
-      "logoHint": "Fetch brand logos online to show instead of monograms. Off by default and purely cosmetic — it never influences categorization.",
+      "logoTitle": "Marken- und Banklogos",
+      "logoHint": "Lädt Marken- und Banklogos online über deinen Picsou-Server anstelle von Monogrammen. Standardmäßig aus und rein optisch.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
       "aiAvailableHint": "Starten Sie sie über „Automatisieren“ im Tab Zu kategorisieren. Sie bearbeitet nur Umsätze, die Ihre Regeln nicht erkannt haben.",
@@ -3817,7 +3817,7 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "Couldn't load settings."
+      "error": "Einstellungen konnten nicht geladen werden."
     }
   },
   "oauthConsent": {

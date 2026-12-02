@@ -2259,17 +2259,20 @@ for (const b of mockBudgets) {
   handlers.set(key('DELETE', `/budgets/${b.id}`), () => ({}))
 }
 
-// Settings (payday cycle)
-handlers.set(key('GET', '/budget/settings'), () => mockBudgetSettings)
+// Settings (payday cycle, logos, AI mode). Held in a mutable copy so the invalidation refetch
+// triggered by useUpdateBudgetSettings does not silently revert the toggle in demo mode.
+let demoBudgetSettings = { ...mockBudgetSettings }
+handlers.set(key('GET', '/budget/settings'), () => demoBudgetSettings)
 handlers.set(key('PUT', '/budget/settings'), (config) => {
   const body = JSON.parse(config.data || '{}')
-  return {
-    ...mockBudgetSettings,
-    cycleStartDay: body.cycleStartDay ?? mockBudgetSettings.cycleStartDay,
-    logoFetchEnabled: body.logoFetchEnabled ?? mockBudgetSettings.logoFetchEnabled,
-    aiMode: body.aiMode ?? mockBudgetSettings.aiMode,
-    aiConfidenceThreshold: body.aiConfidenceThreshold ?? mockBudgetSettings.aiConfidenceThreshold,
+  demoBudgetSettings = {
+    ...demoBudgetSettings,
+    cycleStartDay: body.cycleStartDay ?? demoBudgetSettings.cycleStartDay,
+    logoFetchEnabled: body.logoFetchEnabled ?? demoBudgetSettings.logoFetchEnabled,
+    aiMode: body.aiMode ?? demoBudgetSettings.aiMode,
+    aiConfidenceThreshold: body.aiConfidenceThreshold ?? demoBudgetSettings.aiConfidenceThreshold,
   }
+  return demoBudgetSettings
 })
 
 // Cashflow & allocation (period comes from the query string)

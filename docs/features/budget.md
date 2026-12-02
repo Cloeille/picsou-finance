@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-11-29
+> Last updated: 2026-12-02
 
 ## Context
 
@@ -370,9 +370,12 @@ silently**, with a safety net so silent ≠ unexplained.
 
 ### Opt-in brand logos (M5)
 
-Logos are a purely cosmetic, **off-by-default** layer over the offline `MerchantAvatar` monogram —
-they **never feed categorization** (ADR [2026-06-09](../decisions/2026-06-09-merchant-kb-and-budget-ia.md)).
-When a member flips `budget_settings.logo_fetch_enabled`, `MerchantAvatar` points its `<img>` at the
+Logos are a purely cosmetic, **off-by-default** layer over the offline `MerchantAvatar` monogram and
+bank institution icons — they **never feed categorization** (ADR
+[2026-06-09](../decisions/2026-06-09-merchant-kb-and-budget-ia.md)). The switch is surfaced in both
+**Settings → Appearance** and **Budget → Manage** because the same `budget_settings.logo_fetch_enabled`
+flag governs both merchant logos and bank/institution logos. When a member flips
+`budget_settings.logo_fetch_enabled`, `MerchantAvatar` points its `<img>` at the
 proxy and still falls back to the monogram on any load error, so a disabled or broken proxy is
 visually indistinguishable from "this brand has no logo".
 
@@ -442,6 +445,7 @@ overlap guard added in M4): `Budget.java` + `BudgetService` + `BudgetController`
 `budget-meta.ts` (runtime/activity lookups); `lib/bank-label.ts` (display-only label cleanup);
 `features/budget/{api,hooks}.ts` (TanStack Query, cascade invalidations rooted at `['budget']`);
 `components/shared/{MerchantAvatar,CashflowSankey,FlowBars,flow-utils}.ts(x)`;
+`pages/settings/SettingsPage.tsx` (Appearance brand & bank logos switch);
 `types/api.ts`; demo mocks in `demo/data/budget.ts` + `demo/index.ts`.
 
 ### Flow
