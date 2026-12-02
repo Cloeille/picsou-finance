@@ -530,7 +530,8 @@
         "risingRates": "Subida de los tipos de interés",
         "inflation": "Inflación del 6 % durante 3 años",
         "cryptoCrash": "Las criptomonedas caen un 75 %",
-        "incomeLoss": "6 meses sin ingresos"
+        "incomeLoss": "6 meses sin ingresos",
+        "custom": "Personalizado"
       },
       "before": "Patrimonio hoy",
       "after": "Tras el choque",
@@ -557,7 +558,15 @@
         "incomeLoss": "Gastos sin ingresos"
       },
       "expensesMissing": "Indique sus gastos mensuales esenciales para simular una pérdida de ingresos.",
-      "configureExpenses": "Indicar mis gastos"
+      "configureExpenses": "Indicar mis gastos",
+      "custom": {
+        "shock": "{{label}} (%)",
+        "incomeLossMonths": "Meses sin ingresos",
+        "monthlySavings": "Ahorro mensual (€)",
+        "monthlyExpenses": "Gastos mensuales (€)",
+        "hint": "Un campo vacío no cambia nada. Un choque va de −100 % a +200 %, y los meses sin ingresos son un número entero de 0 a 120.",
+        "invalid": "Corrija los campos señalados para ver el resultado: un choque va de −100 % a +200 % y los meses sin ingresos son un número entero de 0 a 120."
+      }
     }
   },
   "accountTypes": {

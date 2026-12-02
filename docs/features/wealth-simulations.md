@@ -52,10 +52,27 @@ The labels say the shock in plain words (French: "Bourse en baisse de 20 %", "Cr
 | Crypto down 75% | crypto −75 % |
 | 6 months without income | 6 months without income |
 
+### Custom scenario
+
+The Custom button opens a form: one shock per class (−100 % to +200 %), months without income
+(0 to 120), and the monthly savings and expenses, empty by default so the detected figures apply.
+`parseDraft()` turns the typed text into a scenario; while any field is invalid the form says so
+(in the destructive colour, with each invalid field pointing at the message through `aria-describedby`)
+and no result is shown, rather than a figure computed from half the input. The message states the
+bounds: shocks between −100 % and +200 %, months without income a whole number from 0 to 120.
+Amounts are strict: digits with `.` or `,` separators, so `100abc` is invalid rather than read as 100.
+The separators must also form a reading `parseAmount` does not have to guess: one decimal separator
+(`12,50`), one kind repeated between groups of three (`1.000.000`), or one kind grouping the digits
+before the other as decimal (`12.500,50`). `1,2,3`, `1..2` and `1,,2` are invalid rather than read as 1.23.
+An expenses field filled in with `0` states zero expenses and overrides the detected figure: the
+months without income then cost nothing. Only an empty field with no detected expenses, or a preset
+without expenses, shows the missing-expenses prompt.
+
 ### Key files
 
 - `frontend/src/pages/analysis/simulation.ts`: the engine and the presets
 - `frontend/src/pages/analysis/SimulationSection.tsx`: the tab
+- `frontend/src/pages/analysis/CustomScenarioForm.tsx`: the custom scenario form
 - `frontend/src/pages/analysis/AnalysisPage.tsx`: tab registration
 
 ## Technical choices
@@ -89,6 +106,7 @@ The labels say the shock in plain words (French: "Bourse en baisse de 20 %", "Cr
 
 - `simulation.test.ts`: preset crash by class and account, a custom multi-shock scenario with
   expected figures on synthetic holdings, goal slips, unreachable goals, inputs left unchanged.
+- `CustomScenarioForm.test.ts`: field parsing, fallbacks, invalid input.
 - `SimulationSection.test.tsx`: rendering, preset switch, the coloured change and moved lines,
-  error with retry.
+  error with retry, custom scenario and its invalid state.
 - `AnalysisPage.test.tsx`: the page opens for a property its mortgage cancels.

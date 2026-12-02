@@ -626,6 +626,85 @@ async fn trade(
 }
 
 #[tokio::test]
+async fn shares_that_left_without_a_trade_are_not_valued() {
+    // A reverse split reaches the ledger as two movements that are neither a purchase nor a
+    // sale: the replay buys 1,000 old shares, never sees them leave, sells the 1 new share, and
+    // used to value the 999 left over at the new share's price for ever after.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "800").await;
+    for day in 1..=3 {
+        price(&app, "SPLIT", days_ago(day), "30").await;
+        price(&app, "KEPT", days_ago(day), "80").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "SPLIT",
+        "1000",
+        "0.004",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Sell,
+        "SPLIT",
+        "1",
+        "58",
+    )
+    .await;
+    // Today the account holds the kept line only.
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "KEPT".to_owned(),
+            quantity: d("10"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("800"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // Day 3 holds the 1 share that was sold the next day (basis 4 * 1/1000), never the 999.
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("830"), d("800.004")),
+            (days_ago(2).to_string(), d("800"), d("800")),
+            (days_ago(1).to_string(), d("800"), d("800")),
+            (today().to_string(), d("800"), d("800")),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn lines_without_prices_and_the_cash_pocket_join_the_history_at_todays_value() {
     // Without them the history stopped at the priced lines and the live point stepped up by the
     // unlisted shares and the cash, on the day of the sync.

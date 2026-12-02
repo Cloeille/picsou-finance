@@ -11,7 +11,19 @@ import { useGoals } from '@/features/goals/hooks'
 import { cn, formatPercent, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
 import { signedAmountClass } from '@/lib/money'
 import type { WealthPyramid } from '@/types/api'
-import { PRESETS, simulate, type AccountImpact, type Assumptions, type SimulationResult } from './simulation'
+import {
+  EMPTY_DRAFT,
+  PRESETS,
+  parseDraft,
+  simulate,
+  type AccountImpact,
+  type Assumptions,
+  type CustomDraft,
+  type SimulationResult,
+} from './simulation'
+import { CustomScenarioForm } from './CustomScenarioForm'
+
+const CUSTOM = 'custom'
 
 /** Cents, so a difference smaller than what the amounts show never colours a figure. */
 function changeEur(before: number, after: number): number {
@@ -152,6 +164,7 @@ export function SimulationSection({
 }) {
   const { t } = useTranslation()
   const [presetId, setPresetId] = useState(PRESETS[0].id)
+  const [draft, setDraft] = useState<CustomDraft>(EMPTY_DRAFT)
   const goals = useGoals()
   const projection = useProjection(20)
   const targets = useAllocationTargets()
@@ -166,18 +179,25 @@ export function SimulationSection({
     monthlyExpensesEur: targets.data?.monthlyEssentialExpenses ?? 0,
   }), [projection.data, targets.data])
 
-  const active = useMemo(
-    () => ({ scenario: (PRESETS.find((p) => p.id === presetId) ?? PRESETS[0]).scenario, assumptions: defaults }),
-    [presetId, defaults],
-  )
+  // An invalid custom field shows no result rather than a figure computed from half the input.
+  const active = useMemo(() => {
+    if (presetId === CUSTOM) return parseDraft(draft, defaults)
+    return { scenario: (PRESETS.find((p) => p.id === presetId) ?? PRESETS[0]).scenario, assumptions: defaults }
+  }, [presetId, draft, defaults])
 
   const result = useMemo(
-    () => simulate(pyramid, goals.data ?? [], active.scenario, active.assumptions, toLocalIsoDate()),
+    () => active && simulate(pyramid, goals.data ?? [], active.scenario, active.assumptions, toLocalIsoDate()),
     [pyramid, goals.data, active],
   )
 
   // Without stated expenses a loss of income would read as "no impact": ask for them instead.
-  const expensesMissing = active.scenario.incomeLossMonths > 0 && active.assumptions.monthlyExpensesEur <= 0
+  // A custom expenses field the member filled in, zero included, states the figure: it is not missing.
+  const expensesStated = presetId === CUSTOM && draft.monthlyExpenses.trim() !== ''
+  const expensesMissing =
+    active != null &&
+    active.scenario.incomeLossMonths > 0 &&
+    active.assumptions.monthlyExpensesEur <= 0 &&
+    !expensesStated
 
   return (
     <div className="space-y-6">
@@ -187,7 +207,7 @@ export function SimulationSection({
         </CardHeader>
         <CardContent className="space-y-5">
           <div className="flex flex-wrap gap-2" role="group" aria-label={t('analysis.simulation.presetsLabel')}>
-            {PRESETS.map(({ id }) => (
+            {[...PRESETS.map((p) => p.id), CUSTOM].map((id) => (
               <button
                 key={id}
                 type="button"
@@ -204,6 +224,10 @@ export function SimulationSection({
               </button>
             ))}
           </div>
+
+          {presetId === CUSTOM && (
+            <CustomScenarioForm draft={draft} defaults={defaults} onChange={setDraft} />
+          )}
 
           {expensesMissing && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border/60 bg-muted/25 px-4 py-3 text-sm text-muted-foreground">
@@ -223,7 +247,7 @@ export function SimulationSection({
       ) : failed.length > 0 ? (
         <ErrorState title={t('analysis.error')} onRetry={() => failed.forEach((q) => void q.refetch())} />
       ) : (
-        !expensesMissing && <Result result={result} />
+        active && result && !expensesMissing && <Result result={result} />
       )}
     </div>
   )
