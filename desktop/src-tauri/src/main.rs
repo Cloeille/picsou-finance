@@ -23,7 +23,7 @@ use tauri::{Manager, RunEvent, Url, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 /// The argument the login item passes: start in the tray, window closed.
-const HIDDEN: &str = "--hidden";
+pub(crate) const HIDDEN: &str = "--hidden";
 
 /// False when no tray could be made: closing the window then quits, or Picsou would run unseen.
 static TRAY_OK: AtomicBool = AtomicBool::new(false);
@@ -434,6 +434,8 @@ mod tests {
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0]["label"], "main");
         assert_eq!(windows[0]["create"], false);
+        assert_eq!(windows[0]["center"], true);
+        assert_eq!(windows[0]["preventOverflow"], true);
     }
 
     #[test]

@@ -293,8 +293,15 @@ every 6 h, and offers "Install Picsou x.y.z" in the tray **and** inside the main
 - Windows: Picsou stops its stack, writes the verified installer to `%TEMP%`, starts it detached
   with `/P /UPDATE /R` (progress bar, no question, restarts Picsou) and exits. The plugin's own
   Windows install hung on CI between its exit hook and the installer start, so it is not used.
-- Linux: only the AppImage updates itself (the plugin rewrites the file, then Picsou restarts).
-  A `.deb` install never offers an update: the package manager owns it.
+- macOS: the plugin replaces the `.app` bundle in place, then `restart_after_update` cleans up
+  before relaunching the bundle with `/usr/bin/open -n` **without** `-g` whenever the main window
+  was open (or the app was not started with `--hidden`), so LaunchServices hands foreground focus
+  directly to the updated app instead of launching it behind other windows as Tauri's default
+  `open -n -g` does. One-shot `--install-update`, LaunchServices `-psn_*`, and `--hidden` (for
+  foreground relaunches) are stripped from the relaunched arguments.
+- Linux: only the AppImage updates itself (the plugin rewrites the file, then `restart_after_update`
+  restarts it with the same argument filtering). A `.deb` install never offers an update: the
+  package manager owns it.
 - Each step goes to `logs/update.log` in the data folder; a release build has no console.
 - The new version's first start copies the data before migrating it (#588), as for any update.
 - A prerelease is attached like any release, but `releases/latest` skips prereleases, so
