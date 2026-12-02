@@ -177,7 +177,9 @@
     "allCategories": "Toutes les catégories",
     "empty": "Aucune transaction sur cette période.",
     "error": "Impossible de charger les transactions.",
-    "viewAll": "Voir toutes les transactions"
+    "viewAll": "Voir toutes les transactions",
+    "deleteTitle": "Supprimer la transaction",
+    "deleteConfirm": "Supprimer cette transaction ? Cette action est irréversible."
   },
   "accounts": {
     "corumLifeOperation": {

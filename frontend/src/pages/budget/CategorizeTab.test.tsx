@@ -384,4 +384,31 @@ describe('CategorizeTab — RuleWordPicker integration', () => {
       expect.any(Object),
     )
   })
+
+  it('truncates long rule patterns inside the active-rule badge without hiding the match count', async () => {
+    const longLabel = 'Very Long Synthetic Merchant Statement Reference Number Alpha Beta Gamma Delta'
+    state.txs = [tx({ id: 9003, merchantLabel: longLabel })]
+    mocks.usePreviewRule.mockReturnValue({
+      data: {
+        matchCount: 2,
+        transactions: [
+          { id: 9003, label: longLabel, date: '2026-06-20', amount: -50, currentCategoryName: null },
+          { id: 9004, label: longLabel, date: '2026-05-20', amount: -50, currentCategoryName: null },
+        ],
+      },
+      isPending: false,
+      isFetching: false,
+      isError: false,
+    })
+
+    renderTab()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.createRule' }))
+    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.createRule' }))
+
+    const badge = (await screen.findByText('budget.rule.ruleActive')).closest('[data-slot="badge"]')
+    expect(badge).not.toBeNull()
+    expect(badge).toHaveClass('max-w-full', 'min-w-0', 'shrink')
+    expect(screen.getByText('budget.rule.ruleActive')).toHaveClass('truncate')
+    expect(screen.getByText('(+2)')).toHaveClass('shrink-0')
+  })
 })

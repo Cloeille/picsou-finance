@@ -76,7 +76,7 @@ function ProfileGroup({
 }) {
   return (
     <div className="space-y-4 border-t border-border/60 pt-5 first:border-t-0 first:pt-0">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <h3 className="text-sm font-semibold text-foreground">
         {title}
       </h3>
       {children}

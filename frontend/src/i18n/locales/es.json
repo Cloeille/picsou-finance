@@ -3484,7 +3484,9 @@
     "allCategories": "All categories",
     "empty": "No transactions for this period.",
     "error": "Could not load transactions.",
-    "viewAll": "View all transactions"
+    "viewAll": "View all transactions",
+    "deleteTitle": "Eliminar transacción",
+    "deleteConfirm": "¿Eliminar esta transacción? Esta acción no se puede deshacer."
   },
   "budget": {
     "surtitle": "FINANCES",

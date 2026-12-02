@@ -10,12 +10,12 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
 import { useEbCallLog, useClearEbCallLog } from '@/features/admin/hooks'
 import { localeFromLanguage } from '@/lib/utils'
 import type { EbCallEntry } from '@/features/admin/api'
@@ -56,13 +56,13 @@ function EbCallLogDialog() {
   const clear = useClearEbCallLog()
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       {/* Toolbar */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-muted-foreground">
           {data ? `${data.length} ${data.length > 1 ? 'appels en mémoire' : 'appel en mémoire'}` : 'Aucun appel'}
         </span>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => refetch()}>
             Rafraîchir
           </Button>
@@ -102,10 +102,9 @@ function EbCallLogDialog() {
       )}
 
       {!isLoading && !isError && data && data.length > 0 && (
-        <div className="overflow-x-auto">
-          <div className="max-h-[60vh] overflow-y-auto">
-            <table className="w-full min-w-[560px] text-sm">
-              <thead className="sticky top-0 bg-background">
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="w-full min-w-[560px] text-sm">
+            <thead className="sticky top-0 bg-popover">
                 <tr className="border-b text-left text-xs font-medium text-muted-foreground">
                   <th className="pb-2 pr-3 w-[140px]">Heure</th>
                   <th className="pb-2 pr-3 w-[70px]">Méthode</th>
@@ -172,7 +171,6 @@ function EbCallLogDialog() {
                 ))}
               </tbody>
             </table>
-          </div>
         </div>
       )}
     </div>
@@ -193,17 +191,19 @@ export function EnableBankingDebugSection() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
+        <Sheet open={open} onOpenChange={setOpen}>
+          <SheetTrigger asChild>
             <Button variant="outline">Voir les appels</Button>
-          </DialogTrigger>
-          <DialogContent className="w-[95vw] sm:max-w-4xl" aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>Appels API Enable Banking</DialogTitle>
-            </DialogHeader>
-            {open && <EbCallLogDialog />}
-          </DialogContent>
-        </Dialog>
+          </SheetTrigger>
+          <SheetContent side="right" size="wide" aria-describedby={undefined} className="overflow-hidden p-0">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 p-6">
+              <SheetHeader className="shrink-0 p-0 pr-8">
+                <SheetTitle>Appels API Enable Banking</SheetTitle>
+              </SheetHeader>
+              {open && <EbCallLogDialog />}
+            </div>
+          </SheetContent>
+        </Sheet>
       </CardContent>
     </Card>
   )

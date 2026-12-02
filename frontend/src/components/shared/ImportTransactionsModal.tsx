@@ -54,7 +54,7 @@ export function ImportTransactionsModal({ open, onOpenChange, accountId }: Impor
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl" aria-describedby={undefined}>
+      <DialogContent size="lg" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('import.title')}</DialogTitle>
         </DialogHeader>

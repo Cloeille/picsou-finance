@@ -239,7 +239,7 @@ function InboxRow({ tx, categories }: {
           <p className="truncate text-sm font-medium text-foreground" title={rawLabel}>
             {title}
           </p>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
             <span className="tabular-nums">{formatDate(tx.date, getLocale())}</span>
             <span>{tx.amount >= 0 ? t('budget.categorize.incoming') : t('budget.categorize.outgoing')}</span>
             {detail && (
@@ -248,9 +248,21 @@ function InboxRow({ tx, categories }: {
               </span>
             )}
             {rulePayload != null && (
-              <Badge variant="outline" className="h-5 px-1.5 text-xs">
-                {t('budget.rule.ruleActive', { pattern: rulePayload.pattern })}
-                {rulePayload.applyToIds.length > 0 && ` (+${rulePayload.applyToIds.length})`}
+              <Badge
+                variant="outline"
+                className="h-5 max-w-full min-w-0 shrink justify-start gap-1 px-1.5 text-xs"
+                title={
+                  rulePayload.applyToIds.length > 0
+                    ? `${t('budget.rule.ruleActive', { pattern: rulePayload.pattern })} (+${rulePayload.applyToIds.length})`
+                    : t('budget.rule.ruleActive', { pattern: rulePayload.pattern })
+                }
+              >
+                <span className="truncate">
+                  {t('budget.rule.ruleActive', { pattern: rulePayload.pattern })}
+                </span>
+                {rulePayload.applyToIds.length > 0 && (
+                  <span className="shrink-0 tabular-nums">{`(+${rulePayload.applyToIds.length})`}</span>
+                )}
               </Badge>
             )}
           </div>

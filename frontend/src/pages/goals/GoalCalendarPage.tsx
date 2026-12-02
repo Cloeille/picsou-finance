@@ -166,7 +166,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                   {isAddingMonth
                     ? <CircleNotch className="size-5 animate-spin" />
                     : <Plus className="size-5" />}
-                  <span className="text-xs font-semibold uppercase tracking-[0.1em] leading-tight text-center">
+                  <span className="text-xs font-semibold leading-tight text-center">
                     {t('goals.addPreviousMonth')}
                   </span>
                 </button>
@@ -194,7 +194,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                       isSelected ? 'border-primary bg-accent' : 'border-border hover:bg-accent/50'
                     }`}
                   >
-                    <span className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground leading-none">
+                    <span className="text-xs font-semibold text-muted-foreground leading-none">
                       {monthAbbr(entry.yearMonth, locale)}
                     </span>
                     <div className="relative">
