@@ -3,7 +3,8 @@ import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { SimulationSection } from './SimulationSection'
 import type { GoalProgress, WealthPyramid } from '@/types/api'
-import { NEGATIVE_AMOUNT_CLASS } from '@/lib/money'
+import { AMOUNT_MASK, NEGATIVE_AMOUNT_CLASS } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 
 const expenses = vi.hoisted(() => ({ value: 2000 as number | null }))
 vi.mock('@/features/analysis/hooks', () => ({
@@ -55,6 +56,7 @@ describe('SimulationSection', () => {
   beforeEach(() => {
     expenses.value = 2000
     goalsQuery.isError = false
+    useAppStore.setState({ hideAmounts: false })
   })
 
   it('offers a retry instead of reporting no goals when the goals fail to load', () => {
@@ -185,5 +187,27 @@ describe('SimulationSection', () => {
     const alert = screen.getByRole('alert')
     expect(alert).toHaveClass('text-destructive')
     expect(alert).not.toHaveClass('text-muted-foreground')
+  })
+
+  it('uses text inputMode on signed shock fields and masks detected placeholders in privacy mode', () => {
+    useAppStore.setState({ hideAmounts: true })
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+
+    expect(
+      screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY'),
+    ).toHaveAttribute('inputmode', 'text')
+    expect(screen.getByLabelText('analysis.simulation.custom.incomeLossMonths')).toHaveAttribute(
+      'inputmode',
+      'numeric',
+    )
+    expect(screen.getByLabelText('analysis.simulation.custom.monthlySavings')).toHaveAttribute(
+      'placeholder',
+      AMOUNT_MASK,
+    )
+    expect(screen.getByLabelText('analysis.simulation.custom.monthlyExpenses')).toHaveAttribute(
+      'placeholder',
+      AMOUNT_MASK,
+    )
   })
 })

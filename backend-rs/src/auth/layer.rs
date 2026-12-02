@@ -196,6 +196,15 @@ async fn authenticate(state: &AppState, request: &mut Request, cookies: &mut Coo
                     Err(e) => tracing::warn!("Access key validation failed: {e}"),
                 }
             } else if let Some(mcp) = authenticate_mcp_token(state, &token).await {
+                if !state
+                    .limits
+                    .try_consume(&policies::MCP_KEY, &format!("oauth:{}", mcp.user.id))
+                {
+                    return Outcome::Respond(raw::response(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        raw::ACCESS_KEY_RATE_LIMITED,
+                    ));
+                }
                 principal = Some(mcp);
             }
         }

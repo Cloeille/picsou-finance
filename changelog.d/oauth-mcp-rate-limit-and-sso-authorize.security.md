@@ -1,0 +1,1 @@
+- **OAuth2 MCP rate limiting and SSO authorization check:** OAuth2 MCP bearer tokens now enforce the same `/mcp` request rate limit policy on a per-user budget (while API access keys keep separate per-key budgets), and `POST /oauth2/authorize` requests starting a new authorization enforce the same SSO session revalidation window as `GET`.

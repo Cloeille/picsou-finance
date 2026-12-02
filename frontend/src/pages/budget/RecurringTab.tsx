@@ -84,7 +84,7 @@ function RecurringForm({ open, onOpenChange }: {
           <div className="grid grid-cols-2 items-end gap-4">
             <div className="space-y-2">
               <Label htmlFor="rec-amount">{t('budget.recurring.amount')}</Label>
-              <NumericInput id="rec-amount" value={amount}
+              <NumericInput id="rec-amount" inputMode="text" value={amount}
                 onChange={(e) => setAmount(e.target.value)} placeholder="-13.49" />
             </div>
             <div className="space-y-2">

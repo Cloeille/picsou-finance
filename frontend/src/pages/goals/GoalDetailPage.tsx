@@ -276,6 +276,7 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
               size="sm"
               onClick={() =>
                 navigate(`/goals?edit=${goal.id}`, {
+                  replace: true,
                   state: {
                     returnTo: `${location.pathname}${location.search}`,
                     returnState: location.state,
