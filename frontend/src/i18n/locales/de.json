@@ -530,7 +530,8 @@
         "risingRates": "Steigende Zinsen",
         "inflation": "6 % Inflation über 3 Jahre",
         "cryptoCrash": "Krypto fällt um 75 %",
-        "incomeLoss": "6 Monate ohne Einkommen"
+        "incomeLoss": "6 Monate ohne Einkommen",
+        "custom": "Eigenes"
       },
       "before": "Vermögen heute",
       "after": "Nach dem Schock",
@@ -557,7 +558,15 @@
         "incomeLoss": "Ausgaben ohne Einkommen"
       },
       "expensesMissing": "Geben Sie Ihre monatlichen Grundausgaben an, um einen Einkommensverlust zu simulieren.",
-      "configureExpenses": "Ausgaben angeben"
+      "configureExpenses": "Ausgaben angeben",
+      "custom": {
+        "shock": "{{label}} (%)",
+        "incomeLossMonths": "Monate ohne Einkommen",
+        "monthlySavings": "Monatliche Sparrate (€)",
+        "monthlyExpenses": "Monatliche Ausgaben (€)",
+        "hint": "Ein leeres Feld ändert nichts. Ein Schock reicht von −100 % bis +200 %, die Monate ohne Einkommen sind eine ganze Zahl von 0 bis 120.",
+        "invalid": "Korrigieren Sie die markierten Felder, um das Ergebnis zu sehen: Ein Schock liegt zwischen −100 % und +200 %, die Monate ohne Einkommen sind eine ganze Zahl von 0 bis 120."
+      }
     }
   },
   "accountTypes": {

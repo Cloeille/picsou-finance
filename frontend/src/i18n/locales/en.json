@@ -543,7 +543,8 @@
         "risingRates": "Interest rates rise",
         "inflation": "6% inflation for 3 years",
         "cryptoCrash": "Crypto down 75%",
-        "incomeLoss": "6 months without income"
+        "incomeLoss": "6 months without income",
+        "custom": "Custom"
       },
       "before": "Net worth today",
       "after": "After the shock",
@@ -570,7 +571,15 @@
         "incomeLoss": "Expenses with no income"
       },
       "expensesMissing": "State your essential monthly expenses to simulate a loss of income.",
-      "configureExpenses": "Set my expenses"
+      "configureExpenses": "Set my expenses",
+      "custom": {
+        "shock": "{{label}} (%)",
+        "incomeLossMonths": "Months without income",
+        "monthlySavings": "Monthly savings (€)",
+        "monthlyExpenses": "Monthly expenses (€)",
+        "hint": "An empty field changes nothing. A shock goes from −100% to +200%, and months without income are a whole number from 0 to 120.",
+        "invalid": "Fix the highlighted fields to see the result: a shock is between −100% and +200%, and months without income are a whole number from 0 to 120."
+      }
     }
   },
   "accountTypes": {

@@ -81,6 +81,28 @@ describe('SimulationSection', () => {
     expect(configure).toHaveBeenCalledOnce()
   })
 
+  it('treats an explicit custom expenses of zero as stated, not missing', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.incomeLossMonths'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.monthlyExpenses'), { target: { value: '0' } })
+
+    expect(screen.queryByText('analysis.simulation.expensesMissing')).not.toBeInTheDocument()
+    expect(screen.getByText('analysis.simulation.after')).toBeInTheDocument()
+    // Zero expenses, whatever was detected: the months without income cost nothing.
+    expect(screen.getByTestId('simulation-change')).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+
+  it('still asks for the expenses on a custom loss of income when the field is empty and none are detected', () => {
+    expenses.value = null
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.incomeLossMonths'), { target: { value: '3' } })
+
+    expect(screen.getByText('analysis.simulation.expensesMissing')).toBeInTheDocument()
+    expect(screen.queryByText('analysis.simulation.after')).not.toBeInTheDocument()
+  })
+
   it('shows the equity crash by account and the goal date it moves', () => {
     render(<SimulationSection pyramid={pyramid} />)
 
@@ -118,5 +140,50 @@ describe('SimulationSection', () => {
 
     // Once by class, once by account: both breakdowns add up to the same total.
     expect(screen.getAllByText('analysis.simulation.rows.incomeLoss')).toHaveLength(2)
+  })
+
+  it('runs a custom scenario and hides the result while a field is invalid', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    const equity = screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY')
+
+    fireEvent.change(equity, { target: { value: '-50' } })
+    const pea = screen.getAllByText('PEA')[0].closest('div')!
+    expect(within(pea).getByText(/50,000/)).toBeInTheDocument()
+
+    fireEvent.change(equity, { target: { value: '-150' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('analysis.simulation.custom.invalid')
+    expect(screen.queryByText('PEA')).not.toBeInTheDocument()
+  })
+
+  it('ties each invalid custom field to the alert that explains it', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    const equity = screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY')
+    const months = screen.getByLabelText('analysis.simulation.custom.incomeLossMonths')
+
+    expect(equity).not.toHaveAttribute('aria-describedby')
+
+    fireEvent.change(equity, { target: { value: '-150' } })
+    const alert = screen.getByRole('alert')
+    expect(alert.id).not.toBe('')
+    expect(equity).toHaveAttribute('aria-invalid', 'true')
+    expect(equity).toHaveAttribute('aria-describedby', alert.id)
+    expect(months).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('reads the custom hint in ink and the invalid alert in the destructive colour', () => {
+    render(<SimulationSection pyramid={pyramid} />)
+    fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
+    const hint = screen.getByText('analysis.simulation.custom.hint')
+    expect(hint).toHaveClass('text-muted-foreground')
+    expect(hint).not.toHaveClass('text-destructive')
+
+    fireEvent.change(screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY'), {
+      target: { value: '-150' },
+    })
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveClass('text-destructive')
+    expect(alert).not.toHaveClass('text-muted-foreground')
   })
 })
