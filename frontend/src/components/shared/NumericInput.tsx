@@ -26,14 +26,20 @@ function sanitizeNumeric(raw: string): string {
  * react-hook-form `register(name, { setValueAs: parseAmount })` (which also
  * reads the sanitized `e.target.value`).
  */
-function NumericInput({ onChange, ...props }: React.ComponentProps<"input">) {
-  // `type="text"` / `inputMode="decimal"` are placed AFTER the spread so they
-  // always win, even if a caller accidentally passes `type`.
+function NumericInput({
+  onChange,
+  inputMode = "decimal",
+  ...props
+}: React.ComponentProps<"input">) {
+  // `type="text"` is placed AFTER the spread so it always wins, even if a caller
+  // accidentally passes `type`. `inputMode` defaults to `"decimal"` and can be
+  // overridden (e.g. `"text"` for signed fields on iOS, where the decimal keypad
+  // has no minus key).
   return (
     <Input
       {...props}
       type="text"
-      inputMode="decimal"
+      inputMode={inputMode}
       onChange={(e) => {
         const sanitized = sanitizeNumeric(e.target.value)
         if (sanitized !== e.target.value) {
