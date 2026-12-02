@@ -118,7 +118,7 @@ describe('AccessKeysSection MCP quick-connect', () => {
     fireEvent.change(within(createDialog).getByLabelText('accessKeys.nameLabel'), {
       target: { value: 'Claude Code' },
     })
-    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accounts:read/ }))
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accessKeys\.scopes\.accounts_read\.label/ }))
     fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
 
     const secretDialog = await screen.findByRole('dialog')
@@ -145,5 +145,59 @@ describe('AccessKeysSection MCP quick-connect', () => {
       expect(screen.queryByText('accessKeys.secretTitle')).not.toBeInTheDocument()
     })
     expect(screen.queryByText(createdResult.secret)).not.toBeInTheDocument()
+  })
+
+  it('hides raw technical scope identifiers in the create dialog and supports group select-all / clear', async () => {
+    const mutate = vi.fn()
+    hooks.useCreateAccessKey.mockReturnValue({
+      mutate,
+      reset: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+
+    render(<AccessKeysSection />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'accessKeys.newKey' }))
+    const createDialog = await screen.findByRole('dialog')
+
+    // Raw technical slugs must not appear in permission tiles
+    expect(within(createDialog).queryByText('accounts:read')).not.toBeInTheDocument()
+    expect(within(createDialog).queryByText('sync:read')).not.toBeInTheDocument()
+    expect(within(createDialog).queryByText('budget:rules-read')).not.toBeInTheDocument()
+
+    // Selecting all read scopes in one click updates the group action to clear selection
+    const selectAllButtons = within(createDialog).getAllByRole('button', { name: 'accessKeys.selectAll' })
+    expect(selectAllButtons).toHaveLength(2)
+    fireEvent.click(selectAllButtons[0])
+
+    expect(within(createDialog).getByRole('button', { name: 'accessKeys.selectNone' })).toBeInTheDocument()
+    fireEvent.change(within(createDialog).getByLabelText('accessKeys.nameLabel'), {
+      target: { value: 'Read-only key' },
+    })
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+
+    expect(mutate).toHaveBeenCalledTimes(1)
+    const payload = mutate.mock.calls[0][0] as { name: string; scopes: string[] }
+    expect(payload.name).toBe('Read-only key')
+    expect(payload.scopes).toContain('accounts:read')
+    expect(payload.scopes).toContain('budget:rules-read')
+    expect(payload.scopes).not.toContain('accounts:write')
+
+    // Clearing the read group deselects all read scopes again
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.selectNone' }))
+    expect(within(createDialog).getByRole('button', { name: 'accessKeys.create' })).toBeDisabled()
+
+    // Partial Read + one Write: toggling Read all/none preserves the Write selection
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accessKeys\.scopes\.accounts_read\.label/ }))
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accessKeys\.scopes\.accounts_write\.label/ }))
+    fireEvent.click(within(createDialog).getAllByRole('button', { name: 'accessKeys.selectAll' })[0])
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.selectNone' }))
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+
+    expect(mutate).toHaveBeenCalledTimes(2)
+    const secondPayload = mutate.mock.calls[1][0] as { scopes: string[] }
+    expect(secondPayload.scopes).toEqual(['accounts:write'])
   })
 })

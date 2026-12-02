@@ -2428,6 +2428,8 @@
     "permissionsLabel": "Berechtigungen",
     "groupRead": "Lesen",
     "groupWrite": "Schreiben & Aktionen",
+    "selectAll": "Alle auswählen",
+    "selectNone": "Auswahl aufheben",
     "selectScopeHint": "Wähle mindestens eine Berechtigung aus.",
     "expiryLabel": "Ablaufdatum (optional)",
     "expiryHint": "Leer lassen für einen Schlüssel, der nie abläuft.",

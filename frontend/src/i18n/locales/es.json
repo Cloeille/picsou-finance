@@ -2428,6 +2428,8 @@
     "permissionsLabel": "Permisos",
     "groupRead": "Lectura",
     "groupWrite": "Escritura y acciones",
+    "selectAll": "Seleccionar todo",
+    "selectNone": "Borrar selección",
     "selectScopeHint": "Selecciona al menos un permiso.",
     "expiryLabel": "Caducidad (opcional)",
     "expiryHint": "Déjalo vacío para una clave que no caduque nunca.",

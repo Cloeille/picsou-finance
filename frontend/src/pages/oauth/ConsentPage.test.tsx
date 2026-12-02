@@ -75,6 +75,8 @@ describe('ConsentPage', () => {
     expect(
       screen.getByText(`accessKeys.scopes.${scopeI18nKey('transactions:write')}.label`),
     ).toBeInTheDocument()
+    expect(screen.queryByText('accounts:read')).not.toBeInTheDocument()
+    expect(screen.queryByText('transactions:write')).not.toBeInTheDocument()
 
     // Every requested scope starts pre-approved.
     const readCheckbox = document.querySelector<HTMLInputElement>('input[value="accounts:read"]')
