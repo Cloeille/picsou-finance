@@ -40,6 +40,56 @@ class AllowedUrlTest(unittest.TestCase):
                 self.assertFalse(main._is_allowed_url(url))
 
 
+class Request:
+    """Hashable by identity, like Playwright's Request (a SimpleNamespace is not)."""
+
+    def __init__(self, url, redirected_from, resource_type):
+        self.url, self.redirected_from, self.resource_type = url, redirected_from, resource_type
+
+
+def request(*urls, resource_type="fetch"):
+    """A request whose redirect chain went through `urls`, in order."""
+    hop = None
+    for url in urls:
+        hop = Request(url, hop, resource_type)
+    return hop
+
+
+class GuardTest(unittest.IsolatedAsyncioTestCase):
+    """Firefox may not route every redirect hop: what went out is checked again afterwards."""
+
+    def setUp(self):
+        self.context = SimpleNamespace(close=AsyncMock())
+        self.guard = main._Guard(self.context)
+
+    async def routed(self, req):
+        route = SimpleNamespace(request=req, abort=AsyncMock(), continue_=AsyncMock())
+        await self.guard.route(route)
+        return "aborted" if route.abort.await_count else "continued"
+
+    async def test_the_route_lets_bricks_through_and_drops_the_rest(self):
+        self.assertEqual(await self.routed(request("https://api.bricks.co/x")), "continued")
+        self.assertEqual(await self.routed(request("https://tracker.example/p.js")), "aborted")
+        self.assertEqual(await self.routed(request("https://app.bricks.co/f.woff2", resource_type="font")), "aborted")
+        hops = ["https://app.bricks.co/%d" % i for i in range(main.MAX_REDIRECTS + 2)]
+        self.assertEqual(await self.routed(request(*hops)), "aborted")
+
+    async def test_a_request_the_guard_refused_does_not_close_the_browser(self):
+        req = request("https://tracker.example/p.js")
+        await self.routed(req)
+        self.guard.observe(req)
+        self.assertIsNone(self.guard.closing)
+
+    async def test_a_redirect_that_left_bricks_closes_the_browser(self):
+        self.guard.observe(request("https://api.bricks.co/x", "https://evil.example/", "https://api.bricks.co/y"))
+        await self.guard.closing
+        self.context.close.assert_awaited_once()
+
+    async def test_a_chain_that_stayed_on_bricks_is_fine(self):
+        self.guard.observe(request("https://app.bricks.co/", "https://api.bricks.co/x"))
+        self.assertIsNone(self.guard.closing)
+
+
 class ChallengedCallTest(unittest.IsolatedAsyncioTestCase):
     """Cloudflare's challenge has no CORS header: the page sees a failed fetch, Playwright the 403."""
 
