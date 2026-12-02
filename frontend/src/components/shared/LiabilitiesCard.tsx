@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { formatLocalDate, formatPercent } from '@/lib/utils'
+import { formatLocalDate, formatPercent, toLocalIsoDate } from '@/lib/utils'
 import type { DashboardLiability } from '@/types/api'
 
 interface Props {
@@ -111,19 +111,21 @@ function CardStatement({ liability }: { liability: DashboardLiability }) {
   const { paymentDueAmountEur, paymentDueDate } = liability
 
   if (paymentDueAmountEur == null && !paymentDueDate) return null
+  // A due date already behind us is the last statement, already debited: say so, not "due".
+  const settled = paymentDueDate != null && paymentDueDate < toLocalIsoDate()
 
   return (
     <p className="text-xs text-muted-foreground">
       {paymentDueAmountEur != null && (
         <>
-          {t('dashboard.amountDue')}{' '}
+          {t(settled ? 'dashboard.lastStatement' : 'dashboard.amountDue')}{' '}
           <span className="font-medium text-foreground">
             <CurrencyDisplay value={paymentDueAmountEur} />
           </span>
         </>
       )}
       {paymentDueAmountEur != null && paymentDueDate && ' · '}
-      {paymentDueDate && t('dashboard.dueOn', { date: formatLocalDate(paymentDueDate) })}
+      {paymentDueDate && t(settled ? 'dashboard.debitedOn' : 'dashboard.dueOn', { date: formatLocalDate(paymentDueDate) })}
     </p>
   )
 }

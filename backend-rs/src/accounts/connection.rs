@@ -373,7 +373,7 @@ pub async fn delete_account_with_impact(
 }
 
 /// AccountService.delete: soft-deletes the row after detaching what still points at it.
-async fn soft_delete(
+pub(crate) async fn soft_delete(
     conn: &mut DbHandle<'_>,
     account: &Account,
     member_id: i64,

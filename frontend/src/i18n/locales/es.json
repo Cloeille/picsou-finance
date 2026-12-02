@@ -157,6 +157,8 @@
     "loanParamsUnconfigured": "Parámetros no configurados",
     "amountDue": "Importe a pagar",
     "dueOn": "Vence el {{date}}",
+    "lastStatement": "Último extracto",
+    "debitedOn": "Cargado el {{date}}",
     "viewAllHistory": "Ver todo el historial",
     "rangeTitles": {
       "24H": "Últimas 24 horas",
@@ -345,6 +347,8 @@
     "amex": {
       "amountDue": "Importe a pagar",
       "dueDate": "Fecha de domiciliación",
+      "lastStatement": "Último extracto",
+      "debitedOn": "Cargado el",
       "miles": "Millas ganadas este ciclo"
     },
     "colorSwatch": "Color {{index}}"

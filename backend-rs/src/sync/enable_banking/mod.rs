@@ -8,6 +8,7 @@ mod handlers;
 pub mod hooks;
 pub mod requisitions;
 pub mod service;
+mod statements;
 mod wire;
 
 pub use balances::AccountData;

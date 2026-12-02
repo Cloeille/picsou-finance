@@ -8,6 +8,7 @@ use super::balances::AccountData;
 use super::connector::{self, FetchedBalances, InstitutionData};
 use super::error::{self, EbError};
 use super::requisitions::{self, NewRequisition, Requisition, RequisitionStatus};
+use super::statements;
 use super::wire::fingerprint;
 use crate::AppState;
 use crate::error::{AppError, AppResult};
@@ -215,7 +216,7 @@ async fn link_session(
     };
     let asked = ask_first(state, &data, requisition.member_id, session_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &requisition, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &requisition, asked).await?;
     let now = state.clock.now();
     requisition.requisition_id = session_id.to_owned();
     requisition.oauth_state = None;
@@ -308,7 +309,7 @@ async fn retry_sync_inner(
     };
     let asked = ask_first(state, &data, member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, asked).await?;
     let now = state.clock.now();
     req.status = RequisitionStatus::Linked;
     req.error_code = None;
@@ -490,7 +491,7 @@ async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<(),
     };
     let asked = ask_first(state, &data, req.member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    upsert_all(state, &mut tx.as_handle(), &data, req, &asked).await?;
+    upsert_all(state, &mut tx.as_handle(), &data, req, asked).await?;
     let now = state.clock.now();
     req.error_code = None;
     req.last_synced_at = Some(now);
@@ -612,7 +613,7 @@ async fn resync_latest(
     };
     let asked = ask_first(state, &data, member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, asked).await?;
     let now = state.clock.now();
     req.error_code = None;
     req.last_synced_at = Some(now);
@@ -787,10 +788,10 @@ fn find_institution<'a>(
 }
 
 /// The transactions of one bank entry, asked of the bank before the write transaction opens.
-struct AskedTransactions {
+pub(super) struct AskedTransactions {
     /// The day they were asked from.
-    since: NaiveDate,
-    rows: Vec<TransactionData>,
+    pub(super) since: NaiveDate,
+    pub(super) rows: Vec<TransactionData>,
 }
 
 /// Everything the write needs from outside, asked before its transaction opens: each entry's
@@ -862,14 +863,34 @@ async fn upsert_all(
     conn: &mut DbHandle<'_>,
     data: &[AccountData],
     req: &Requisition,
-    asked: &[Option<AskedTransactions>],
+    asked: Vec<Option<AskedTransactions>>,
 ) -> Result<Vec<serde_json::Value>, EbError> {
+    let now = state.clock.now();
+    // A card published statement by statement becomes one entry (statements.rs).
+    let folded = statements::fold(data, asked, state.clock.today());
+    let cards = statements::card_by_uid(&folded.cards);
     let mut responses = Vec::new();
-    for (d, transactions) in data.iter().zip(asked) {
+    for (d, transactions) in folded.data.iter().zip(&folded.asked) {
+        if let Some(card) = cards.get(d.external_id.as_str()) {
+            let adopted =
+                statements::adopt(conn, card, req.member_id, now, state.clock.zone()).await?;
+            if adopted == statements::Adopted::Deleted {
+                tracing::info!(
+                    "Skipping resurrection of soft-deleted card externalId={} member={}",
+                    fingerprint(Some(&d.external_id)),
+                    req.member_id
+                );
+                continue;
+            }
+        }
         if let Some(response) = upsert_account(state, conn, d, req, transactions.as_ref()).await? {
             responses.push(response);
         }
+        if let Some(card) = cards.get(d.external_id.as_str()) {
+            statements::finish(conn, card, req.member_id, now).await?;
+        }
     }
+    statements::tag_settlements(conn, &folded.cards, req.id, req.member_id, now).await?;
     Ok(responses)
 }
 

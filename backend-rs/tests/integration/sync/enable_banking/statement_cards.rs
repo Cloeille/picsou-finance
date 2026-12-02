@@ -1,0 +1,357 @@
+//! Deferred-debit cards published statement by statement (La Banque Postale through Enable
+//! Banking): one CARD resource per monthly statement, `details` ending with the debit date, the
+//! same identification hash for every statement of one card. They fold into one card account.
+//! Synthetic data only; the TestApp clock is fixed at 2026-01-15.
+
+use picsou::ledger::sidecar::SyncStatus;
+use picsou::sync::enable_banking::requisitions::RequisitionStatus;
+use picsou::sync::enable_banking::resync_all_reporting;
+use rust_decimal::Decimal;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+use super::support::{Bank, bank, empty_catalog, requisition};
+
+const SESSION: &str = "sess-statements";
+const CURRENT: &str = "uid-current";
+/// Card A: December statement (already debited on 2025-12-31) and January one (still to come).
+const A_DEC: &str = "uid-a-dec";
+const A_JAN: &str = "uid-a-jan";
+/// Card B: one December statement, settled.
+const B_DEC: &str = "uid-b-dec";
+const PRODUCT_A: &str = "CARTE VISA SYNTHETIC DEBIT DIFF";
+const PRODUCT_B: &str = "CARTE VISA SYNTHETIC 1ER DEBIT DIFFERE";
+
+fn statement(product: &str, hash: &str, debit_date: &str) -> Value {
+    json!({
+        "account_id": {"iban": null, "other": {"identification": "SYNTHETIC", "scheme_name": "CPAN"}},
+        "name": "SYNTHETIC HOLDER", "details": format!("HOLDER/SYNTHETIC.MR-{debit_date}T00:00:00"),
+        "usage": "PRIV", "cash_account_type": "CARD", "product": product, "currency": "EUR",
+        "identification_hash": hash
+    })
+}
+
+fn owed(amount: &str) -> Value {
+    json!([{"name": "L'encours de votre carte", "balance_type": "OTHR",
+            "balance_amount": {"currency": "EUR", "amount": amount}}])
+}
+
+fn debit(reference: &str, amount: &str, date: &str, label: &str) -> Value {
+    json!({"entry_reference": reference, "transaction_amount": {"amount": amount, "currency": "EUR"},
+           "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": date,
+           "remittance_information": [label]})
+}
+
+/// Mounts the session and syncs it once.
+async fn sync(b: &Bank) {
+    let accounts: Vec<(&str, Value, Value, Vec<Value>)> = vec![
+        (
+            CURRENT,
+            json!({"account_id": {"iban": "FR00SYNTHETICCURRENT"}, "name": "SYNTHETIC HOLDER",
+                   "details": "MR SYNTHETIC", "cash_account_type": "CACC", "currency": "EUR"}),
+            json!([{"name": "Avoir disponible", "balance_type": "XPCD",
+                    "balance_amount": {"currency": "EUR", "amount": "1000.00"}}]),
+            vec![debit(
+                "C1",
+                "-120.00",
+                "2025-12-31",
+                "DEBIT CARTE BANCAIRE DIFFERE",
+            )],
+        ),
+        (
+            A_DEC,
+            statement(PRODUCT_A, "hash-card-a", "2025-12-31"),
+            owed("-120.00"),
+            vec![
+                debit("A1", "-70.00", "2025-12-31", "ACHAT CB SYNTHETIC SHOP"),
+                debit("A2", "-50.00", "2025-12-31", "ACHAT CB SYNTHETIC CAFE"),
+            ],
+        ),
+        (
+            A_JAN,
+            statement(PRODUCT_A, "hash-card-a", "2026-01-31"),
+            owed("-80.00"),
+            vec![debit(
+                "A3",
+                "-80.00",
+                "2026-01-10",
+                "ACHAT CB SYNTHETIC MARKET",
+            )],
+        ),
+        (
+            B_DEC,
+            statement(PRODUCT_B, "hash-card-b", "2025-12-31"),
+            owed("-50.00"),
+            vec![debit(
+                "B1",
+                "-50.00",
+                "2025-12-31",
+                "ACHAT CB SYNTHETIC BOOKS",
+            )],
+        ),
+    ];
+    let uids: Vec<&str> = accounts.iter().map(|(uid, ..)| *uid).collect();
+    let session =
+        json!({"accounts": uids, "aspsp": {"name": "Synthetic Postal Bank", "country": "FR"}});
+    let mut routes = vec![(format!("/sessions/{SESSION}"), session)];
+    for (uid, details, balances, transactions) in accounts {
+        routes.push((format!("/accounts/{uid}/details"), details));
+        routes.push((
+            format!("/accounts/{uid}/balances"),
+            json!({ "balances": balances }),
+        ));
+        routes.push((
+            format!("/accounts/{uid}/transactions"),
+            json!({ "transactions": transactions }),
+        ));
+    }
+    b.server.reset().await;
+    for (route, body) in routes {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&b.server)
+            .await;
+    }
+    empty_catalog(&b.server).await;
+    let result = resync_all_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+}
+
+async fn linked(b: &Bank) -> i64 {
+    requisition(
+        &b.app,
+        b.member_id,
+        SESSION,
+        "Synthetic Postal Bank::FR::personal",
+        RequisitionStatus::Linked,
+        None,
+    )
+    .await
+}
+
+/// An account an earlier release stored for one statement: a current account named "Account".
+async fn stored_statement(b: &Bank, uid: &str, balance: &str, requisition_id: i64) -> i64 {
+    picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, is_manual, \
+         color, external_account_id, requisition_id, created_at, updated_at) \
+         VALUES ($1, 'Account', 'CHECKING', 'Synthetic Postal Bank', 'EUR', $2, false, '#123456', $3, $4, \
+         now(), now()) RETURNING id",
+    )
+    .bind(b.member_id)
+    .bind(balance.parse::<Decimal>().unwrap())
+    .bind(uid)
+    .bind(requisition_id)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// A synced operation already stored on an account.
+async fn stored_operation(b: &Bank, account_id: i64, external_id: &str, amount: &str) {
+    picsou::db::query(
+        "INSERT INTO transaction (account_id, date, description, amount, native_currency, is_manual, \
+         external_transaction_id, created_at) VALUES ($1, '2025-12-31', 'ACHAT CB SYNTHETIC SHOP', $2, 'EUR', false, $3, now())",
+    )
+    .bind(account_id)
+    .bind(amount.parse::<Decimal>().unwrap())
+    .bind(external_id)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+}
+
+/// id, type, card nature, name, balance, payment due amount and date of the live account holding
+/// `uid`.
+type Card = (
+    i64,
+    String,
+    Option<String>,
+    String,
+    Decimal,
+    Option<Decimal>,
+    Option<String>,
+);
+
+async fn card(b: &Bank, uid: &str) -> Card {
+    picsou::db::query_as(
+        "SELECT id, type::text, card_nature, name, current_balance, payment_due_amount, \
+         payment_due_date::text FROM account WHERE external_account_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(uid)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+async fn live_accounts(b: &Bank) -> i64 {
+    picsou::db::query_scalar("SELECT count(*) FROM account WHERE deleted_at IS NULL")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap()
+}
+
+async fn operations(b: &Bank, account_id: i64) -> Vec<String> {
+    picsou::db::query_scalar(
+        "SELECT external_transaction_id FROM transaction WHERE account_id = $1 ORDER BY 1",
+    )
+    .bind(account_id)
+    .fetch_all(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+async fn settlement_category(b: &Bank) -> Option<String> {
+    picsou::db::query_scalar(
+        "SELECT c.slug FROM transaction t JOIN account a ON a.id = t.account_id \
+         LEFT JOIN category c ON c.id = t.category_id \
+         WHERE a.external_account_id = $1 AND t.external_transaction_id = 'C1'",
+    )
+    .bind(CURRENT)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+async fn all_operations(b: &Bank) -> i64 {
+    picsou::db::query_scalar("SELECT count(*) FROM transaction")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap()
+}
+
+fn d(text: &str) -> Decimal {
+    text.parse().unwrap()
+}
+
+#[tokio::test]
+async fn the_statements_of_one_card_become_one_card_owing_only_what_is_still_to_be_debited() {
+    let b = bank().await;
+    linked(&b).await;
+    sync(&b).await;
+
+    // One current account and one account per card, not one per statement.
+    assert_eq!(live_accounts(&b).await, 3);
+    let (a, kind, nature, name, balance, due, due_date) = card(&b, A_JAN).await;
+    assert_eq!(kind, "CREDIT_CARD");
+    assert_eq!(nature.as_deref(), Some("DEFERRED_DEBIT"));
+    assert_eq!(name, PRODUCT_A);
+    // December was debited on the 31st; January is still to come.
+    assert_eq!(balance, d("-80.00"));
+    assert_eq!(due, Some(d("80.00")));
+    assert_eq!(due_date.as_deref(), Some("2026-01-31"));
+    assert_eq!(operations(&b, a).await, ["A1", "A2", "A3"]);
+
+    let (b_id, _, _, name, balance, due, due_date) = card(&b, B_DEC).await;
+    assert_eq!(name, PRODUCT_B);
+    // A settled statement owes nothing; the last one stays readable as the payment due.
+    assert_eq!(balance, Decimal::ZERO);
+    assert_eq!(due, Some(d("50.00")));
+    assert_eq!(due_date.as_deref(), Some("2025-12-31"));
+    assert_eq!(operations(&b, b_id).await, ["B1"]);
+
+    // The December debit of card A on the current account is the card being paid, not spending.
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+#[tokio::test]
+async fn statement_accounts_an_earlier_release_stored_are_merged_into_the_oldest() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let first = stored_statement(&b, A_DEC, "-120.00", req).await;
+    stored_operation(&b, first, "A1", "-70.00").await;
+    let second = stored_statement(&b, A_JAN, "-80.00", req).await;
+    // The same operation stored on both: kept once.
+    stored_operation(&b, second, "A1", "-70.00").await;
+    stored_operation(&b, second, "A9", "-5.00").await;
+
+    sync(&b).await;
+
+    let (a, kind, _, name, balance, ..) = card(&b, A_JAN).await;
+    assert_eq!(a, first, "the oldest account keeps the member's settings");
+    assert_eq!(kind, "CREDIT_CARD");
+    assert_eq!(name, PRODUCT_A);
+    assert_eq!(balance, d("-80.00"));
+    assert_eq!(operations(&b, a).await, ["A1", "A2", "A3", "A9"]);
+    assert_eq!(live_accounts(&b).await, 3);
+    // The merged account is gone without reading as a card the member deleted.
+    let removed: (Option<String>, bool) = picsou::db::query_as(
+        "SELECT external_account_id, deleted_at IS NOT NULL FROM account WHERE id = $1",
+    )
+    .bind(second)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(removed, (None, true));
+}
+
+#[tokio::test]
+async fn a_second_sync_changes_nothing() {
+    let b = bank().await;
+    linked(&b).await;
+    sync(&b).await;
+    let before = (
+        card(&b, A_JAN).await,
+        card(&b, B_DEC).await,
+        live_accounts(&b).await,
+    );
+    let operations_before = all_operations(&b).await;
+
+    sync(&b).await;
+
+    assert_eq!(
+        (
+            card(&b, A_JAN).await,
+            card(&b, B_DEC).await,
+            live_accounts(&b).await
+        ),
+        before
+    );
+    assert_eq!(all_operations(&b).await, operations_before);
+}
+
+#[tokio::test]
+async fn a_card_the_member_deleted_is_not_brought_back_by_its_next_statement() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let deleted = stored_statement(&b, A_DEC, "-120.00", req).await;
+    picsou::db::query("UPDATE account SET deleted_at = now() WHERE id = $1")
+        .bind(deleted)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+
+    sync(&b).await;
+
+    let card_a: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM account WHERE deleted_at IS NULL AND name = $1",
+    )
+    .bind(PRODUCT_A)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(card_a, 0);
+    // The other card and the current account still sync.
+    assert_eq!(live_accounts(&b).await, 2);
+}
+
+#[tokio::test]
+async fn a_name_the_member_typed_is_kept() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let id = stored_statement(&b, A_DEC, "-120.00", req).await;
+    picsou::db::query("UPDATE account SET name = 'Ma Visa' WHERE id = $1")
+        .bind(id)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+
+    sync(&b).await;
+
+    let (_, _, _, name, ..) = card(&b, A_JAN).await;
+    assert_eq!(name, "Ma Visa");
+}

@@ -18,6 +18,8 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
 vi.mock('@/lib/utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/utils')>()),
   formatLocalDate: (date: string) => `formatted(${date})`,
+  // A fixed "today": the statements below are due after it unless a test says otherwise.
+  toLocalIsoDate: () => '2026-11-01',
 }))
 
 const baseLoan = {
@@ -107,6 +109,16 @@ describe('LiabilitiesCard', () => {
     expect(container).not.toHaveTextContent('NaN')
     expect(screen.queryByText('dashboard.loanParamsUnconfigured')).toBeNull()
     expect(document.querySelector('[role="progressbar"]')).toBeNull()
+  })
+
+  it('shows a statement already debited as the last statement, not as an amount due', () => {
+    const { container } = render(
+      <LiabilitiesCard
+        liabilities={[{ ...baseCard, paymentDueAmountEur: 120, paymentDueDate: '2026-10-31' }]}
+      />
+    )
+    expect(container).toHaveTextContent('dashboard.lastStatement 120 · dashboard.debitedOn formatted(2026-10-31)')
+    expect(container).not.toHaveTextContent('dashboard.amountDue')
   })
 
   it('shows only the known half of a credit card statement', () => {

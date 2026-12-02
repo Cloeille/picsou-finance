@@ -152,6 +152,8 @@
     "loanParamsUnconfigured": "Paramètres non renseignés",
     "amountDue": "Montant à régler",
     "dueOn": "Prélevé le {{date}}",
+    "lastStatement": "Dernier relevé",
+    "debitedOn": "Prélevé le {{date}}",
     "evolution": {
       "net": "Évolution du patrimoine net",
       "gross": "Évolution du patrimoine brut",
@@ -358,6 +360,8 @@
     "amex": {
       "amountDue": "Montant à payer",
       "dueDate": "Date de prélèvement",
+      "lastStatement": "Dernier relevé",
+      "debitedOn": "Prélevé le",
       "miles": "Miles gagnés ce cycle"
     },
     "colorSwatch": "Couleur {{index}}"

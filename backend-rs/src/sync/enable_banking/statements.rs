@@ -1,0 +1,365 @@
+//! Deferred-debit cards an ASPSP publishes statement by statement (La Banque Postale through
+//! Enable Banking): one card resource, with its own uid, per monthly statement, holding that
+//! statement's operations and its amount as a negative balance. Imported as they come, every
+//! statement became an account of its own whose balance stayed a debt after the current account
+//! paid it, and a new pair of accounts appeared every month.
+//!
+//! The statements of one card (same identification hash) are folded into one card account:
+//! - the account follows the uid of the latest statement, and an account an earlier sync stored
+//!   for another statement of the same card is merged into it (operations moved, duplicate
+//!   removed);
+//! - its balance is what is still to be debited: the statements whose debit date is after today;
+//! - the latest statement's amount and debit date are its payment due amount and date;
+//! - the debit of a statement already settled is tagged on the current account as an internal
+//!   transfer, since the card operations already count as expenses.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, NaiveDate, Utc};
+use rust_decimal::Decimal;
+
+use super::balances::{AccountData, CardStatement};
+use super::error::EbError;
+use super::service::AskedTransactions;
+use super::wire::fingerprint;
+use crate::db::{self, DbHandle};
+use crate::ledger::accounts;
+use crate::ledger::categorize::{self, TRANSFER_SLUG};
+use crate::ledger::model::{Account, AccountType, CardNature, CategoryKind};
+
+/// What a sync writes once the statements of each card are folded together.
+pub(super) struct Folded {
+    pub data: Vec<AccountData>,
+    pub asked: Vec<Option<AskedTransactions>>,
+    pub cards: Vec<Card>,
+}
+
+/// One card published statement by statement, as this session lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Card {
+    /// Every statement uid of the card, latest statement first.
+    pub uids: Vec<String>,
+    /// The product name the account takes.
+    pub name: Option<String>,
+    /// Names an earlier sync gave the statements: a stored name equal to one was never typed.
+    pub generated_names: Vec<String>,
+    /// The latest statement: its amount (positive) and debit date.
+    pub due: Option<(Decimal, NaiveDate)>,
+    /// Statements debited on or before today: debit date and the (negative) amount debited.
+    pub settled: Vec<(NaiveDate, Decimal)>,
+}
+
+impl Card {
+    fn latest_uid(&self) -> &str {
+        &self.uids[0]
+    }
+}
+
+/// One statement of a card, with the operations asked for it.
+type Member = (AccountData, CardStatement, Option<AskedTransactions>);
+
+/// Folds the statements of each card into one entry, keeping every other entry as it is. The
+/// folded entry is the latest statement's, with the operations of all of them and, as its
+/// balance, what is still to be debited.
+pub(super) fn fold(
+    data: &[AccountData],
+    asked: Vec<Option<AskedTransactions>>,
+    today: NaiveDate,
+) -> Folded {
+    let mut folded = Folded {
+        data: Vec::with_capacity(data.len()),
+        asked: Vec::with_capacity(data.len()),
+        cards: Vec::new(),
+    };
+    let mut groups: Vec<(String, Vec<Member>)> = Vec::new();
+    for (d, a) in data.iter().zip(asked) {
+        match &d.statement {
+            Some(statement) => {
+                let entry = (d.clone(), statement.clone(), a);
+                match groups
+                    .iter_mut()
+                    .find(|(key, _)| *key == statement.card_key)
+                {
+                    Some((_, members)) => members.push(entry),
+                    None => groups.push((statement.card_key.clone(), vec![entry])),
+                }
+            }
+            None => {
+                folded.data.push(d.clone());
+                folded.asked.push(a);
+            }
+        }
+    }
+    for (_, mut members) in groups {
+        // Latest debit date first; the uid breaks a tie so the choice never depends on order.
+        members.sort_by(|(a, sa, _), (b, sb, _)| {
+            sb.debit_date
+                .cmp(&sa.debit_date)
+                .then_with(|| a.external_id.cmp(&b.external_id))
+        });
+        let mut owed = Some(Decimal::ZERO);
+        let mut settled = Vec::new();
+        let mut generated_names = Vec::new();
+        let mut since: Option<NaiveDate> = None;
+        let mut rows = Vec::new();
+        let mut any_asked = false;
+        for (d, statement, a) in &members {
+            if statement.debit_date > today {
+                // A pending statement without a readable balance leaves the stored one as is.
+                owed = owed.zip(d.balance).map(|(sum, b)| sum + b);
+            } else if let Some(amount) = d.balance.filter(|b| *b < Decimal::ZERO) {
+                settled.push((statement.debit_date, amount));
+            }
+            if let Some(name) = &d.legacy_name {
+                generated_names.push(name.clone());
+            }
+            if let Some(a) = a {
+                any_asked = true;
+                since = Some(since.map_or(a.since, |s| s.min(a.since)));
+                rows.extend(a.rows.iter().cloned());
+            }
+        }
+        let (latest, latest_statement, _) = &members[0];
+        let card = Card {
+            uids: members
+                .iter()
+                .map(|(d, _, _)| d.external_id.clone())
+                .collect(),
+            name: latest.name.clone(),
+            generated_names,
+            due: latest
+                .balance
+                .map(|b| (b.abs(), latest_statement.debit_date)),
+            settled,
+        };
+        let mut entry = latest.clone();
+        entry.balance = owed;
+        // The folded entry renames through `Card::name`, not the single-statement legacy rule.
+        entry.legacy_name = None;
+        entry.card_nature = Some(entry.card_nature.unwrap_or(CardNature::DeferredDebit));
+        folded.data.push(entry);
+        folded.asked.push(any_asked.then(|| AskedTransactions {
+            since: since.unwrap_or(today),
+            rows,
+        }));
+        folded.cards.push(card);
+    }
+    folded
+}
+
+/// Whether the folded entry of a card may be written.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Adopted {
+    /// The card account to write into now carries the latest statement's uid (or there is none
+    /// yet and the upsert creates it).
+    Ready,
+    /// The member deleted this card: a statement uid coming back is no consent to resurrect it.
+    Deleted,
+}
+
+/// Before the upsert: the accounts an earlier sync stored for statements of this card become one,
+/// the oldest (so the member's settings on it survive), now holding the latest statement's uid so
+/// the upsert matches it.
+pub(super) async fn adopt(
+    conn: &mut DbHandle<'_>,
+    card: &Card,
+    member_id: i64,
+    now: DateTime<Utc>,
+    zone: chrono_tz::Tz,
+) -> Result<Adopted, EbError> {
+    let mut live: Vec<Account> = Vec::new();
+    let mut deleted = false;
+    for uid in &card.uids {
+        match accounts::find_by_external_id_and_member(&mut *conn, uid, member_id).await? {
+            Some(account) if !live.iter().any(|a| a.id == account.id) => live.push(account),
+            Some(_) => {}
+            None => {
+                deleted |= accounts::exists_soft_deleted_by_external_id(&mut *conn, uid, member_id)
+                    .await?;
+            }
+        }
+    }
+    if live.is_empty() {
+        return Ok(if deleted {
+            Adopted::Deleted
+        } else {
+            Adopted::Ready
+        });
+    }
+    live.sort_by_key(|a| a.id);
+    let mut kept = live.remove(0);
+    for duplicate in &live {
+        merge_into(&mut *conn, duplicate, &kept, member_id, now, zone).await?;
+    }
+    if kept.external_account_id.as_deref() != Some(card.latest_uid()) {
+        kept.external_account_id = Some(card.latest_uid().to_owned());
+        kept = accounts::update(&mut *conn, &kept, now).await?;
+    }
+    if !live.is_empty() {
+        tracing::info!(
+            "Enable Banking card {}: merged {} statement account(s) into account {}",
+            fingerprint(Some(card.latest_uid())),
+            live.len(),
+            kept.id
+        );
+    }
+    Ok(Adopted::Ready)
+}
+
+/// Moves a statement account's operations onto the card account and removes it. An operation the
+/// card account already holds (same bank id) is dropped rather than duplicated, and the
+/// statement's balance history goes with it: it only ever showed that one statement's debt.
+async fn merge_into(
+    conn: &mut DbHandle<'_>,
+    duplicate: &Account,
+    kept: &Account,
+    member_id: i64,
+    now: DateTime<Utc>,
+    zone: chrono_tz::Tz,
+) -> Result<(), EbError> {
+    // The bank import keys an operation by `external_transaction_id`; older rows by
+    // `external_id`, which a unique index also guards per account.
+    for column in ["external_transaction_id", "external_id"] {
+        db::query(&format!(
+            "DELETE FROM transaction WHERE account_id = $1 AND {column} IS NOT NULL \
+             AND {column} IN (SELECT {column} FROM transaction \
+             WHERE account_id = $2 AND {column} IS NOT NULL)"
+        ))
+        .bind(duplicate.id)
+        .bind(kept.id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    db::query("UPDATE transaction SET account_id = $2 WHERE account_id = $1")
+        .bind(duplicate.id)
+        .bind(kept.id)
+        .execute(&mut *conn)
+        .await?;
+    db::query("DELETE FROM balance_snapshot WHERE account_id = $1")
+        .bind(duplicate.id)
+        .execute(&mut *conn)
+        .await?;
+    // Without its uid, the removed row never reads as a card the member deleted.
+    db::query("UPDATE account SET external_account_id = NULL WHERE id = $1")
+        .bind(duplicate.id)
+        .execute(&mut *conn)
+        .await?;
+    crate::accounts::connection::soft_delete(&mut *conn, duplicate, member_id, now, zone).await?;
+    Ok(())
+}
+
+/// After the upsert: the card's name (unless the member typed one), its nature, and the latest
+/// statement as its payment due.
+pub(super) async fn finish(
+    conn: &mut DbHandle<'_>,
+    card: &Card,
+    member_id: i64,
+    now: DateTime<Utc>,
+) -> Result<(), EbError> {
+    let Some(mut account) =
+        accounts::find_by_external_id_and_member(&mut *conn, card.latest_uid(), member_id).await?
+    else {
+        return Ok(());
+    };
+    if account.account_type != AccountType::CreditCard {
+        return Ok(());
+    }
+    if let Some(name) = &card.name
+        && (account.name == GENERIC_NAME || card.generated_names.contains(&account.name))
+    {
+        account.name = name.clone();
+    }
+    if account.card_nature.is_none() {
+        account.card_nature = Some(CardNature::DeferredDebit);
+    }
+    if let Some((amount, date)) = card.due {
+        account.payment_due_amount = Some(amount);
+        account.payment_due_date = Some(date);
+    }
+    accounts::update(&mut *conn, &account, now).await?;
+    Ok(())
+}
+
+/// The name a release that could not read the account details gave every account.
+const GENERIC_NAME: &str = "Account";
+
+/// Tags the current-account debit of each settled statement as an internal transfer: the debit
+/// day, exactly the statement's amount, on a non-card account of the same connection, still
+/// uncategorised and synced. All the candidates must be one operation (one account, one label):
+/// the same debit imported twice is still that debit, two different ones are left alone.
+pub(super) async fn tag_settlements(
+    conn: &mut DbHandle<'_>,
+    cards: &[Card],
+    requisition_id: i64,
+    member_id: i64,
+    now: DateTime<Utc>,
+) -> Result<(), EbError> {
+    if cards.iter().all(|c| c.settled.is_empty()) {
+        return Ok(());
+    }
+    let transfer = categorize::categories_by_slug_on(&mut *conn, member_id, now)
+        .await?
+        .remove(TRANSFER_SLUG)
+        .filter(|c| c.kind == CategoryKind::Transfer);
+    let Some(transfer) = transfer else {
+        tracing::warn!(
+            "Enable Banking card settlement tagging skipped: no transfer category (member={member_id})"
+        );
+        return Ok(());
+    };
+    let (mut tagged, mut left) = (0, 0);
+    for (date, amount) in cards.iter().flat_map(|c| c.settled.iter()) {
+        // Amounts compare in Rust: SQLite stores them as text, where `-120.00` and
+        // `-120.00000000` differ.
+        let rows: Vec<(i64, i64, String, Option<i64>, Decimal)> = db::query_as(
+            "SELECT t.id, t.account_id, t.description, t.category_id, t.amount FROM transaction t \
+             JOIN account a ON a.id = t.account_id \
+             WHERE a.requisition_id = $1 AND a.member_id = $2 AND a.deleted_at IS NULL \
+             AND a.type <> 'CREDIT_CARD' AND t.is_manual = false AND t.date = $3",
+        )
+        .bind(requisition_id)
+        .bind(member_id)
+        .bind(*date)
+        .fetch_all(&mut *conn)
+        .await?;
+        let candidates: Vec<(i64, i64, String, Option<i64>)> = rows
+            .into_iter()
+            .filter(|(.., value)| value == amount)
+            .map(|(id, account, label, category, _)| (id, account, label, category))
+            .collect();
+        let one_operation = candidates.first().is_some_and(|(_, account, label, _)| {
+            candidates
+                .iter()
+                .all(|(_, a, l, _)| a == account && l == label)
+        });
+        if !one_operation {
+            left += 1;
+            continue;
+        }
+        let mut changed = false;
+        for (id, _, _, category) in &candidates {
+            if category.is_none() {
+                db::query(
+                    "UPDATE transaction SET category_id = $2 WHERE id = $1 AND category_id IS NULL",
+                )
+                .bind(*id)
+                .bind(transfer.id)
+                .execute(&mut *conn)
+                .await?;
+                changed = true;
+            }
+        }
+        if changed {
+            tagged += 1;
+        }
+    }
+    tracing::info!(
+        "Enable Banking card settlements: tagged={tagged}, left alone={left} (member={member_id})"
+    );
+    Ok(())
+}
+
+/// The statement uids of every folded card, to tell a card entry apart in the upsert loop.
+pub(super) fn card_by_uid(cards: &[Card]) -> HashMap<&str, &Card> {
+    cards.iter().map(|c| (c.latest_uid(), c)).collect()
+}

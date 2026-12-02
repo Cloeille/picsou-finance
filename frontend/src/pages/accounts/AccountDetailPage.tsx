@@ -73,7 +73,7 @@ import {
 } from '@phosphor-icons/react'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
 import { useMoney } from '@/hooks/use-money'
-import { cn, formatLocalDate, formatNumber, formatPercent, localeFromLanguage } from '@/lib/utils'
+import { cn, formatLocalDate, formatNumber, formatPercent, localeFromLanguage, toLocalIsoDate } from '@/lib/utils'
 import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
 import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
@@ -327,6 +327,8 @@ export function AccountDetailPage() {
 
   // The backend owns EUR valuation and falls back atomically to the broker snapshot.
   const displayBalance = account?.currentBalanceEur ?? 0
+  // A due date already behind us is the last statement, already debited (deferred-debit cards).
+  const statementSettled = account?.paymentDueDate != null && account.paymentDueDate < toLocalIsoDate()
 
   // PnL from unified history endpoint (pre-computed by backend)
   const pnlLatest = pnlData && pnlData.length > 0 ? pnlData[pnlData.length - 1] : null
@@ -522,11 +524,11 @@ export function AccountDetailPage() {
                 <CurrencyDisplay value={displayBalance} className="text-3xl font-bold tabular-nums" />
               </div>
               {account.paymentDueAmount != null && <div>
-                <p className="mb-1 text-xs text-muted-foreground">{t('accounts.amex.amountDue')}</p>
+                <p className="mb-1 text-xs text-muted-foreground">{t(statementSettled ? 'accounts.amex.lastStatement' : 'accounts.amex.amountDue')}</p>
                 <CurrencyDisplay value={account.paymentDueAmount} className="text-xl font-semibold tabular-nums" />
               </div>}
               {account.paymentDueDate && <div>
-                <p className="mb-1 text-xs text-muted-foreground">{t('accounts.amex.dueDate')}</p>
+                <p className="mb-1 text-xs text-muted-foreground">{t(statementSettled ? 'accounts.amex.debitedOn' : 'accounts.amex.dueDate')}</p>
                 <p className="text-base font-medium">{formatLocalDate(account.paymentDueDate)}</p>
               </div>}
               <CardNatureField nature={account.cardNature} />

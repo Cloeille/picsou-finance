@@ -19,7 +19,7 @@ This feature addresses both issues (GitHub issue #18):
 - Dashboard data is enriched server-side (Approach 2) rather than N+1 per-loan calls, to keep the dashboard a single round-trip.
 - The Liabilities card is shown only when at least one liability (`LOAN` or `CREDIT_CARD`) exists.
 - Loans without a `Debt` row (e.g., Finary-imported loans that have only a balance) display their balance with a subtle "parameters not configured" hint — no CTA button.
-- A credit card has no amortisation, so it never shows the repayment line or the hint. It shows its next statement instead (amount due, payment date) when the provider reports it, and nothing extra otherwise (issue #197).
+- A credit card has no amortisation, so it never shows the repayment line or the hint. It shows its next statement instead (amount due, payment date) when the provider reports it, and nothing extra otherwise (issue #197). When the payment date is already past (a deferred-debit card between two statements), the same line reads as the last statement already debited ("Dernier relevé · Prélevé le …").
 
 ## Changes
 

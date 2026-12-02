@@ -157,6 +157,8 @@
     "loanParamsUnconfigured": "Parameter nicht konfiguriert",
     "amountDue": "Fälliger Betrag",
     "dueOn": "Fällig am {{date}}",
+    "lastStatement": "Letzte Abrechnung",
+    "debitedOn": "Abgebucht am {{date}}",
     "viewAllHistory": "Gesamten Zeitraum anzeigen",
     "rangeTitles": {
       "24H": "Letzte 24 Stunden",
@@ -345,6 +347,8 @@
     "amex": {
       "amountDue": "Zu zahlender Betrag",
       "dueDate": "Lastschriftdatum",
+      "lastStatement": "Letzte Abrechnung",
+      "debitedOn": "Abgebucht am",
       "miles": "In diesem Zeitraum gesammelte Meilen"
     },
     "colorSwatch": "Farbe {{index}}"

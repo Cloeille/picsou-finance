@@ -379,13 +379,60 @@ Known gaps:
   every sync even after the user sets it back to `CHECKING`; its debits then leave the expense
   analysis, which reads `CHECKING` accounts only. Setting another type (e.g. `OTHER`) sticks.
 
+### Deferred-debit cards published statement by statement
+
+Some ASPSPs publish a deferred-debit card through Enable Banking as one `CARD` resource per monthly
+statement, each with its own uid. Observed at La Banque Postale; nothing below depends on the bank,
+only on these signals: `details` ends with the statement's debit date as an ISO
+local date-time (`HOLDER/NAME-2026-11-30T00:00:00`), `product` names the card (`CARTE VISA ...
+DEBIT DIFF`), the balance (`OTHR`, "L'encours de votre carte") is that statement's amount, and
+`identification_hash` is the same for every statement of one card. Only closed statements are
+published (about three months), never the running outstanding, and a statement that leaves the list
+answers `ASPSP_ACCOUNT_NOT_ACCESSIBLE`. Imported as they came, every statement became an account,
+its debt counted after the current account had paid it, and two accounts appeared each month.
+
+`balances::statement_of` recognises such a resource (a `CARD` with an identification hash whose
+`details` ends with a parseable date-time) and records `AccountData.statement`: the card key (the
+hash) and the debit date. For it, a product containing `DEBIT DIFF` (La Banque Postale's wording) gives
+the `DEFERRED_DEBIT` nature, and the product is the name; a card published statement by statement
+is debited later by construction, so the fold does not depend on that nature. `statements.rs` then folds the statements of one card before
+the upsert:
+
+- **One account per card.** The folded entry is the latest statement's (latest debit date, uid as
+  tie-break) and the account follows its uid. Accounts an earlier sync stored for other statements
+  of the card (found by any of their uids) are merged into the oldest one, which keeps the user's
+  settings: operations are moved (one the card already holds, by `external_transaction_id` or
+  `external_id`, is dropped), the duplicate's snapshots are deleted, its uid cleared, and it is
+  soft-deleted, so it never reads as a card the user deleted. If every stored account of the card
+  was deleted by the user, the statements are skipped, as any deleted uid is.
+- **Balance = what is still to be debited**: the sum of the statements whose debit date is after
+  today; a settled statement owes nothing. A pending statement without a readable balance leaves the
+  stored balance as is.
+- **Payment due = the latest statement**: its amount and debit date. When that date is already past,
+  the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
+  Prélevé le …") rather than an amount due.
+- **Operations** of every statement are imported into the card account.
+- **Settlement tagging.** For each settled statement, the current-account debit on the debit day for
+  exactly the statement's amount (any non-card account of the same requisition, synced, still
+  uncategorised) is tagged with the `virement-interne` transfer category, as the BPCE connector
+  does: the card operations already count as expenses. All candidates must be one operation (one
+  account, one label): the same debit imported twice is tagged twice, two different debits are left
+  alone.
+- **The name** is replaced only while the stored one was generated (`Account`, or the statement's
+  `details`); a name the user typed is kept. A known nature is never overwritten.
+
+Known gaps: statements that left the list before this fold existed (already
+`ASPSP_ACCOUNT_NOT_ACCESSIBLE`) cannot be tied to their card and stay as they were; the user deletes
+them. The running outstanding of the current month is not published, so the card owes nothing
+between two statements.
+
 Known gaps (#664 follow-ups):
 - **Immediate-debit purchases count twice in the budget.** Boursorama lists each purchase both on
   the immediate-debit card and on the current account (observed: 177 of 178 rows). This predates
   #664; typing the account as a card does not change it (#667).
 - **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
   account and no settlement tagging: Enable Banking says neither which account a card is debited
-  from nor when (#668). The card's balance is its `XPCD` balance (the real-time amount still owed).
+  from nor when (#668). Cards published statement by statement are the exception (see above). The card's balance is its `XPCD` balance (the real-time amount still owed).
 - **A card never stores or matches an IBAN**: a card may carry its current account's IBAN, and
   matching on it would turn that account into the card, while storing it would leave two accounts
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN
