@@ -1,0 +1,1 @@
+- **Holdings detail & actions**: replace the full-screen holding modal with a responsive side drawer (right on desktop, bottom on mobile) accessible from both the Dashboard and account detail pages, harmonize holding table row actions into a `⋯` menu, and require confirmation before deleting a holding.

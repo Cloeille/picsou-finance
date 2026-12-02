@@ -854,6 +854,8 @@
   },
   "holdings": {
     "totalValue": "Valor total",
+    "deleteTitle": "Eliminar posición",
+    "deleteConfirm": "¿Eliminar «{{name}}» de esta cuenta? Esta acción no se puede deshacer.",
     "ticker": "Ticker",
     "name": "Nombre",
     "unitPrice": "Precio unitario",

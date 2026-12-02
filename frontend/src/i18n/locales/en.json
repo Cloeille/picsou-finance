@@ -865,6 +865,8 @@
   },
   "holdings": {
     "totalValue": "Total value",
+    "deleteTitle": "Delete holding",
+    "deleteConfirm": "Delete \"{{name}}\" from this account? This action cannot be undone.",
     "ticker": "Ticker",
     "name": "Name",
     "unitPrice": "Unit price",

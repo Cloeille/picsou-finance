@@ -1,5 +1,7 @@
 import { useState, useMemo } from 'react'
+import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useMoney } from '@/hooks/use-money'
 import { usePriceHistory, type PortfolioLine } from '@/features/accounts/hooks'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
@@ -8,32 +10,43 @@ import { HoldingInsightSection } from '@/components/shared/HoldingInsightSection
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { Badge } from '@/components/ui/badge'
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { TrendUp, TrendDown, CircleNotch, Tag } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificationModal'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
+import { buildBackState } from '@/lib/back-navigation'
 import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, formatQuantity } from '@/lib/utils'
 import { accountTypeLabelKey } from '@/lib/constants'
 
 type ChartMode = 'holding' | 'price'
 
-interface HoldingDetailModalProps {
+interface HoldingDetailSheetProps {
   line: PortfolioLine | null
   onClose: () => void
 }
 
-export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
+export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
+  const isMobile = useIsMobile()
+  const location = useLocation()
   const money = useMoney()
   const { t } = useTranslation()
   const [range, setRange] = useState<TimeRange>('1Y')
   const [mode, setMode] = useState<ChartMode>('price')
   const [classifying, setClassifying] = useState(false)
+  const lineId = line?.id ?? null
+  const [prevLineId, setPrevLineId] = useState(lineId)
+  if (lineId !== prevLineId) {
+    setPrevLineId(lineId)
+    setRange('1Y')
+    setMode('price')
+    setClassifying(false)
+  }
 
   const months = range === 'ALL' ? 1200 : range === '3M' ? 3 : range === '1M' || range === '7D' ? 1 : range === 'YTD' ? new Date().getMonth() + 1 : 12
   const { data: rawHistory, isLoading } = usePriceHistory(line?.isin ?? line?.ticker ?? null, months, range)
@@ -87,57 +100,62 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
   }, [rawHistory])
 
   const open = line != null
+  const accountPath = line?.accountId != null ? `/accounts/${line.accountId}` : null
+  const normalizedPathname = location.pathname.replace(/\/+$/, '') || '/'
+  const canNavigateToAccount = accountPath != null && normalizedPathname !== accountPath
+  const unitPrice = line && line.quantity > 0 ? line.valueEur / line.quantity : 0
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <DialogContent className="sm:max-w-[95vw] max-h-[90vh] overflow-y-auto" aria-describedby={undefined}>
-        {isLoading || !line ? (
-          <div className="flex items-center justify-center py-12">
-            <CircleNotch className="size-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <>
-            <DialogHeader>
-              <div className="flex items-center gap-3">
-                {/* Only with a mark: the header has never carried an empty disc, unlike a table row. */}
-                {line.ticker && line.logoUrl && (
-                  <HoldingLogo logoUrl={line.logoUrl} logoUrlDark={line.logoUrlDark} ticker={line.ticker} className="size-8" />
-                )}
-                <DialogTitle className="text-lg">{line.name}</DialogTitle>
-                {line.ticker && line.accountId !== null && (
-                  <Badge variant="outline" className="font-mono text-xs">
-                    {line.ticker}
-                  </Badge>
-                )}
-                {line.pnlPercent != null && (
-                  <Badge
-                    className={cn(
-                      'gap-1',
-                      line.pnlPercent > 0
-                        ? cn('bg-emerald-500/10', POSITIVE_AMOUNT_CLASS)
-                        : line.pnlPercent < 0
-                          ? cn('bg-destructive/10', NEGATIVE_AMOUNT_CLASS)
-                          : 'bg-muted text-muted-foreground',
-                    )}
-                  >
-                    {line.pnlPercent >= 0 ? <TrendUp className="size-3" /> : <TrendDown className="size-3" />}
-                    {formatPercent(line.pnlPercent, { signed: true })}
-                  </Badge>
-                )}
-              </div>
-            </DialogHeader>
+      {/* Close the sheet while the classification dialog is open so two Radix modal overlays never fight over focus trap / Escape. */}
+      <Sheet open={open && !classifying} onOpenChange={(isOpen) => { if (!isOpen && !classifying) onClose() }}>
+        <SheetContent
+          side={isMobile ? 'bottom' : 'right'}
+          size="lg"
+          aria-describedby={undefined}
+          className="p-0"
+        >
+          {line ? (
+            <div className="space-y-6 p-6">
+              <SheetHeader className="p-0 pr-8">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Only with a mark: the header has never carried an empty disc, unlike a table row. */}
+                  {line.ticker && line.logoUrl && (
+                    <HoldingLogo logoUrl={line.logoUrl} logoUrlDark={line.logoUrlDark} ticker={line.ticker} className="size-8" />
+                  )}
+                  <SheetTitle className="text-lg">{line.name}</SheetTitle>
+                  {line.ticker && line.accountId !== null && (
+                    <Badge variant="outline" className="font-mono text-xs">
+                      {line.ticker}
+                    </Badge>
+                  )}
+                  {line.pnlPercent != null && (
+                    <Badge
+                      className={cn(
+                        'gap-1',
+                        line.pnlPercent > 0
+                          ? cn('bg-emerald-500/10', POSITIVE_AMOUNT_CLASS)
+                          : line.pnlPercent < 0
+                            ? cn('bg-destructive/10', NEGATIVE_AMOUNT_CLASS)
+                            : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {line.pnlPercent >= 0 ? <TrendUp className="size-3" /> : <TrendDown className="size-3" />}
+                      {formatPercent(line.pnlPercent, { signed: true })}
+                    </Badge>
+                  )}
+                </div>
+              </SheetHeader>
 
-            <div className="space-y-6 mt-2">
               {/* Price summary */}
-              <div className="flex items-end justify-between">
+              <div className="flex items-end justify-between gap-4">
                 <div>
                   <p className="text-xs text-muted-foreground mb-1">
                     {mode === 'holding' ? t('holdings.totalValue') : t('holdings.unitPrice')}
                   </p>
                   <CurrencyDisplay
-                    value={mode === 'holding' ? line.valueEur : (line.valueEur / line.quantity)}
-                    className="text-4xl font-semibold tabular-nums"
+                    value={mode === 'holding' ? line.valueEur : unitPrice}
+                    className="text-3xl sm:text-4xl font-semibold tabular-nums"
                   />
                 </div>
                 {mode === 'holding' && line.pnlEur != null ? (
@@ -162,26 +180,37 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
 
               {/* Chart with mode toggle */}
               <div className="space-y-3">
-                <div className="inline-flex items-center rounded-lg bg-muted p-1">
+                <div
+                  role="group"
+                  aria-label={t('holdings.assetPrice')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
+                >
                   {([
                     { value: 'price' as ChartMode, label: t('holdings.assetPrice') },
                     { value: 'holding' as ChartMode, label: t('holdings.myPosition') },
                   ]).map(opt => (
                     <button
                       key={opt.value}
+                      type="button"
+                      aria-pressed={mode === opt.value}
                       onClick={() => setMode(opt.value)}
-                      className={`inline-flex h-10 min-w-32 items-center justify-center rounded-xl px-6 text-sm font-medium transition-[background-color,color] ${
+                      className={cn(
+                        'inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-[background-color,color]',
                         mode === opt.value
-                          ? 'bg-background text-foreground'
-                          : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
                     >
                       {opt.label}
                     </button>
                   ))}
                 </div>
 
-                {(history.length > 0 || intraday.length > 0 || is24H) ? (
+                {isLoading ? (
+                  <div className="flex items-center justify-center py-12">
+                    <CircleNotch className="size-6 animate-spin text-muted-foreground" />
+                  </div>
+                ) : (history.length > 0 || intraday.length > 0 || is24H) ? (
                   <NetWorthChart
                     data={history}
                     intraday={intraday}
@@ -193,8 +222,8 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
                 ) : null}
               </div>
 
-              {/* Stats grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 pt-4 border-t">
+              {/* Stats grid — 2 cols mobile, 3 cols desktop so the 672px drawer never crushes columns */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-4 border-t">
                 <div>
                   <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.quantity')}</p>
                   <p className="text-sm font-semibold tabular-nums">{money.quantity(formatQuantity(line.quantity))}</p>
@@ -206,7 +235,7 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
                       <CurrencyDisplay value={line.costBasisEur} className="text-sm font-semibold tabular-nums" />
                       {line.averageBuyIn != null && (
                         <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
-                          <span className="text-foreground">{money.amount(line.averageBuyIn, line.quoteCurrency ?? undefined)}</span> {t('holdings.perShare')}
+                          <span className="text-foreground">{money.amount(line.averageBuyIn)}</span> {t('holdings.perShare')}
                         </p>
                       )}
                     </>
@@ -216,7 +245,18 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.account')}</p>
-                  <p className="text-sm font-semibold truncate">{line.accountName}</p>
+                  {canNavigateToAccount && accountPath ? (
+                    <Link
+                      to={accountPath}
+                      state={buildBackState(location)}
+                      onClick={onClose}
+                      className="block truncate text-sm font-semibold text-primary hover:underline"
+                    >
+                      {line.accountName}
+                    </Link>
+                  ) : (
+                    <p className="text-sm font-semibold truncate">{line.accountName}</p>
+                  )}
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground mb-0.5">{t('holdings.lastUpdated')}</p>
@@ -237,8 +277,8 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
 
               {/* The second way into the editor: correct a security where you are already
                   looking at it, rather than only from the coverage list on the Analysis page. */}
-              {line.ticker && (
-                <div className="flex justify-end">
+              {line.ticker && line.accountId != null && (
+                <div className="flex justify-end border-t border-border/60 pt-4">
                   <Button
                     type="button"
                     variant="outline"
@@ -251,14 +291,13 @@ export function HoldingDetailModal({ line, onClose }: HoldingDetailModalProps) {
                 </div>
               )}
             </div>
-          </>
-        )}
-      </DialogContent>
-      </Dialog>
+          ) : null}
+        </SheetContent>
+      </Sheet>
 
-      {/* Sibling, not nested: two Dialogs in one subtree fight over the focus trap. */}
+      {/* Sibling, not nested: two overlays in one subtree fight over the focus trap. */}
       <HoldingClassificationModal
-        open={classifying}
+        open={open && classifying}
         accountId={line?.accountId ?? null}
         ticker={line?.ticker ?? null}
         name={line?.name}

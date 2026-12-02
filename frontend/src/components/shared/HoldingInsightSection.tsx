@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { CircleNotch, Columns, List } from '@phosphor-icons/react'
+import { CircleNotch } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import PartitionBar, {
   PartitionBarSegment,
@@ -88,29 +88,31 @@ interface CompositionViewToggleProps {
   t: TFunction
 }
 
-// Segmented control mirroring the chart-mode toggle in HoldingDetailModal.
+// Segmented control aligned with DESIGN.md §5 (bordered bar + Emerald active pill, text-only).
 function CompositionViewToggle({ view, onChange, t }: CompositionViewToggleProps) {
   const options = [
-    { value: 'block' as const, label: t('holdings.insight.viewBlock'), Icon: Columns },
-    { value: 'line' as const, label: t('holdings.insight.viewLine'), Icon: List },
+    { value: 'block' as const, label: t('holdings.insight.viewBlock') },
+    { value: 'line' as const, label: t('holdings.insight.viewLine') },
   ]
   return (
-    <div className="inline-flex items-center rounded-lg bg-muted p-1">
-      {options.map(({ value, label, Icon }) => (
+    <div
+      role="group"
+      aria-label={t('holdings.insight.title')}
+      className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
+    >
+      {options.map(({ value, label }) => (
         <button
           key={value}
           type="button"
           onClick={() => onChange(value)}
           aria-pressed={view === value}
-          title={label}
           className={cn(
-            'inline-flex h-10 min-w-32 items-center justify-center gap-2 rounded-xl px-6 text-sm font-medium transition-[background-color,color]',
+            'inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-[background-color,color]',
             view === value
-              ? 'bg-background text-foreground'
-              : 'text-muted-foreground hover:text-foreground'
+              ? 'bg-primary text-primary-foreground'
+              : 'text-muted-foreground hover:text-foreground',
           )}
         >
-          <Icon className="size-4" />
           <span>{label}</span>
         </button>
       ))}

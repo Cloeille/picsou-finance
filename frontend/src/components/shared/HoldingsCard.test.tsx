@@ -29,8 +29,8 @@ vi.mock('@/lib/utils', async (importOriginal) => ({
   formatDate: (value: string) => value,
   formatTimeAgo: (value: string) => value,
 }))
-vi.mock('@/components/shared/HoldingDetailModal', () => ({
-  HoldingDetailModal: ({ line }: { line: PortfolioLine | null }) => {
+vi.mock('@/components/shared/HoldingDetailSheet', () => ({
+  HoldingDetailSheet: ({ line }: { line: PortfolioLine | null }) => {
     modalRender(line)
     return line ? <div data-testid="holding-detail-modal">{line.ticker}</div> : null
   },

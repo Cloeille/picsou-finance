@@ -7,7 +7,7 @@ import {
   useAccount, useAccounts, useAccountDeletionImpact, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
   useAccountTransactions, useAddTransaction, useDeleteTransaction,
   useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
-  useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata
+  useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, holdingToPortfolioLine,
 } from '@/features/accounts/hooks'
 import { euroFundLabelKey, hasSyncedEuroFund } from '@/features/accounts/euro-fund'
 import { useCategories, useCategorize, useMerchantLogoUrl } from '@/features/budget/hooks'
@@ -15,6 +15,8 @@ import { useHistory } from '@/features/history/hooks'
 import { BalanceHistoryChart } from '@/components/shared/BalanceHistoryChart'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
 import { HoldingsTable } from '@/components/shared/HoldingsTable'
+import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
+import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificationModal'
 import { PositionsByProduct } from '@/components/shared/PositionsByProduct'
 import { RealizedPnlSection } from '@/components/shared/RealizedPnlSection'
 import { TransactionsList } from '@/components/shared/TransactionsList'
@@ -40,7 +42,7 @@ import {
   useCreatePeerLoanFromTransaction,
   useOpenPeerLoans,
 } from '@/features/peer-loans/hooks'
-import { extractErrorMessage } from '@/lib/errors'
+import { extractErrorMessage, formatApiError } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
 import { SavingsConfigSection } from '@/features/savings/SavingsConfigSection'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
@@ -190,7 +192,23 @@ export function AccountDetailPage() {
   }
   const [showImport, setShowImport] = useState(false)
   const [editingTx, setEditingTx] = useState<Transaction | null>(null)
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(null)
   const [editingHolding, setEditingHolding] = useState<HoldingResponse | null>(null)
+  const [classifyingHolding, setClassifyingHolding] = useState<HoldingResponse | null>(null)
+  const [deletingHolding, setDeletingHolding] = useState<HoldingResponse | null>(null)
+  const [deleteHoldingError, setDeleteHoldingError] = useState<string | null>(null)
+  // AccountDetailPage is reused across /accounts/:id changes: clear holding overlays when switching accounts.
+  const [prevAccountId, setPrevAccountId] = useState(accountId)
+  if (!Object.is(accountId, prevAccountId)) {
+    setPrevAccountId(accountId)
+    setSelectedTicker(null)
+    setEditingHolding(null)
+    setClassifyingHolding(null)
+    setDeletingHolding(null)
+    setDeleteHoldingError(null)
+  }
+  const selectedHolding = selectedTicker ? (holdings?.find((h) => h.ticker === selectedTicker) ?? null) : null
+  const canManageHoldings = account?.isOwner !== false
   const [peerLoanTx, setPeerLoanTx] = useState<Transaction | null>(null)
   const [repaymentTx, setRepaymentTx] = useState<Transaction | null>(null)
   const [range, setRange] = useState<TimeRange>('1Y')
@@ -547,8 +565,13 @@ export function AccountDetailPage() {
             <HoldingsTable
               key={`holdings-${accountId}`}
               holdings={holdings}
-              onEdit={setEditingHolding}
-              onDelete={(h) => deleteHoldingMutation.mutate(h.ticker)}
+              onSelect={(h) => setSelectedTicker(h.ticker)}
+              onEdit={canManageHoldings ? setEditingHolding : undefined}
+              onClassify={canManageHoldings ? setClassifyingHolding : undefined}
+              onDelete={canManageHoldings ? (h) => {
+                setDeleteHoldingError(null)
+                setDeletingHolding(h)
+              } : undefined}
             />
           )
         ) : (
@@ -637,6 +660,53 @@ export function AccountDetailPage() {
           isLoading={updateTxMutation.isPending}
         />
       )}
+
+      {/* Holding detail drawer — same sheet as Dashboard */}
+      {selectedHolding && account && (
+        <HoldingDetailSheet
+          line={holdingToPortfolioLine(selectedHolding, account)}
+          onClose={() => setSelectedTicker(null)}
+        />
+      )}
+
+      {/* Classify holding modal */}
+      {classifyingHolding && (
+        <HoldingClassificationModal
+          open
+          accountId={account?.id ?? null}
+          ticker={classifyingHolding.ticker}
+          name={classifyingHolding.name ?? classifyingHolding.ticker}
+          onClose={() => setClassifyingHolding(null)}
+        />
+      )}
+
+      {/* Delete holding confirmation */}
+      <ConfirmDialog
+        open={!!deletingHolding}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletingHolding(null)
+            setDeleteHoldingError(null)
+          }
+        }}
+        title={t('holdings.deleteTitle')}
+        description={t('holdings.deleteConfirm', {
+          name: deletingHolding?.name ?? deletingHolding?.ticker ?? '',
+        })}
+        error={deleteHoldingError ?? undefined}
+        onConfirm={async () => {
+          if (!deletingHolding) return
+          setDeleteHoldingError(null)
+          try {
+            await deleteHoldingMutation.mutateAsync(deletingHolding.ticker)
+            setDeletingHolding(null)
+          } catch (err) {
+            setDeleteHoldingError(formatApiError(err, t))
+          }
+        }}
+        loading={deleteHoldingMutation.isPending}
+        variant="destructive"
+      />
 
       {/* Edit Holding modal */}
       <EditHoldingModal

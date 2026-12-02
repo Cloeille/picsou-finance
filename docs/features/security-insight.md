@@ -4,13 +4,13 @@
 
 ## Context
 
-The holding detail modal shows an **Insight** section: the asset type of a security
+The holding detail drawer (`HoldingDetailSheet`) shows an **Insight** section: the asset type of a security
 (ETF / stock / crypto) and, for ETFs, its composition by companies, countries, and
-sectors. It answers "what am I actually holding?" without leaving the dashboard.
+sectors. It answers "what am I actually holding?" without leaving the dashboard or account page.
 
 ## How it works
 
-The frontend opens the modal and calls `GET /api/securities/{ticker}/insight?name=…`.
+The frontend opens the drawer and calls `GET /api/securities/{ticker}/insight?name=…`.
 The endpoint also looks up any stored `security_profile.isin` for `ticker` and forwards it to
 `get_insight`. The backend classifies the asset type, and for ETFs resolves the composition from
 Boursorama + justETF, then caches the result in memory for a few days.
@@ -92,8 +92,8 @@ Frontend:
   - **block** — labelled segments *inside* one proportional bar (variant-cycled colours; rich on a wide screen).
   - **line** — a slim colour-only bar above a **wrapping legend** (swatch + label + %); labels are *not* inside the segments, so it stays readable on a phone regardless of slice count.
 
-  Both share the `Others` remainder; both translate country/sector keys (`labelNs`) and render company names verbatim. A `source · asOf` footnote sits below. View state is component-local (resets when the modal closes).
-- `frontend/src/components/shared/HoldingDetailModal.tsx` — renders `<HoldingInsightSection>` after the stats grid; gated on the modal being open.
+  Both share the `Others` remainder; both translate country/sector keys (`labelNs`) and render company names verbatim. A `source · asOf` footnote sits below. View state is component-local (resets when the drawer closes).
+- `frontend/src/components/shared/HoldingDetailSheet.tsx` — renders `<HoldingInsightSection>` after the stats grid; gated on the drawer being open.
 - `frontend/src/features/accounts/api.ts` (`securityInsight`) and `frontend/src/features/accounts/hooks.ts` (`useSecurityInsight`).
 - `frontend/src/i18n/locales/{en,fr}.json` — `holdings.insight.sectorNames` + `holdings.insight.countryNames` key maps.
 - `frontend/src/demo/index.ts` — mock handlers for the demo holdings (stocks, crypto, and two ETFs whose countries/sectors use the same keys, `source: 'Boursorama'`).
@@ -101,7 +101,7 @@ Frontend:
 ### Flow
 
 ```
-HoldingDetailModal (open)
+HoldingDetailSheet (open)
   → useSecurityInsight(ticker, name)
     → GET /api/securities/{ticker}/insight?name=…
        → SecurityInsightService.getInsight()
