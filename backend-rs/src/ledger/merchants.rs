@@ -37,15 +37,15 @@ static CARD_REF: LazyLock<Regex> = LazyLock::new(|| {
 /// `456******9`, `56** ****`, `1234 **** **** 5678`) or digits followed by `x`/`X` masking
 /// (`1234xxxxxxxx5678`, `1234xxxx`, `1234 xxxx xxxx 5678`, `1234 56xx xxxx 7890`), optionally
 /// preceded by a card marker (`carte`, `cb`, `card`). Spaced mask forms require 4+ leading digits
-/// at a whitespace/start boundary so date years or 2-digit tokens (`31/05/2026 xxxx1234`,
-/// `31/05/26 xxxx1234`, `PARIS 12`) are never swallowed.
+/// at a whitespace/start/opening-bracket boundary so date years or 2-digit tokens
+/// (`31/05/2026 xxxx1234`, `31/05/26 xxxx1234`, `PARIS 12`) are never swallowed.
 /// Stripped before `strip_processor_prefix` so a masked card number's last `*` is never mistaken
 /// for a payment-processor separator (`SUMUP *MERCHANT`).
 static MASKED_CARD: LazyLock<Regex> = LazyLock::new(|| {
     ascii_regex(concat!(
         r"(?i-u)(?:",
         r"\b(?:(?:carte|cb|card)[ \t]*n?o?\.?[ \t]*)?[0-9]{2,}(?:\*{2,}(?:[ \t]+\*{2,})*(?:[0-9]+\b)?|(?:x{4,}(?:[ \t]+x{2,})*|x{2,}[ \t]+x{2,}(?:[ \t]+x{2,})*)(?:[0-9]+)?\b)",
-        r"|(?:^|[ \t\n\x0B\f\r])(?:(?:carte|cb|card)[ \t]*n?o?\.?[ \t]*)?[0-9]{4,}[ \t]+(?:\*{2,}(?:[ \t]+\*{2,})*(?:[0-9]+\b)?|x{4,}(?:[ \t]+x{2,})*(?:[0-9]+)?\b)",
+        r"|(?:^|[ \t\n\x0B\f\r(\[{])(?:(?:carte|cb|card)[ \t]*n?o?\.?[ \t]*)?[0-9]{4,}[ \t]+(?:\*{2,}(?:[ \t]+\*{2,})*(?:[0-9]+\b)?|x{4,}(?:[ \t]+x{2,})*(?:[0-9]+)?\b)",
         r")",
     ))
 });

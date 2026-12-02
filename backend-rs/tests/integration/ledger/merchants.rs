@@ -120,6 +120,8 @@ fn strips_x_masked_card_numbers_and_parentheses() {
     assert_eq!(normalize(Some("ACME 1234 xxxx xxxx 5678"), None), "Acme");
     assert_eq!(normalize(Some("ACME 1234 xxxx1234"), None), "Acme");
     assert_eq!(normalize(Some("ACME 1234 **** **** 5678"), None), "Acme");
+    assert_eq!(normalize(Some("ACME (1234 **** **** 5678)"), None), "Acme");
+    assert_eq!(normalize(Some("ACME [1234 xxxx xxxx 5678]"), None), "Acme");
     assert_eq!(
         normalize(Some("CB BOULANGERIE 1234 56xx xxxx 7890"), None),
         "Boulangerie"
