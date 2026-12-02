@@ -387,6 +387,40 @@ async fn sync_maps_positions_onto_one_account_with_converted_cost_basis() {
 }
 
 #[tokio::test]
+async fn an_isin_line_without_an_isin_quote_keeps_its_statement_value() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    // A price recorded under the ticker is never read for a line carrying an ISIN (#706): the
+    // statement mark is the only value left. 10 x 200 USD x 0.92 = 1840 EUR; PLTR has no ISIN
+    // and no quote, so it stays unpriced.
+    f.price("AAPL", "999").await;
+    f.flex(&[&statement("", MIXED)]).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let account = &body[0];
+    // IWDA: 5 x 90 EUR = 450.
+    assert_eq!(dec(&account["currentBalance"].to_string()), dec("2290"));
+    let id = account["id"].as_i64().unwrap();
+    let values: Vec<(String, Option<Decimal>)> = picsou::db::query_as(
+        "SELECT ticker, provider_value_eur FROM account_holding WHERE account_id = $1 \
+         ORDER BY ticker",
+    )
+    .bind(id)
+    .fetch_all(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        values,
+        vec![
+            ("AAPL".into(), Some(dec("1840"))),
+            ("IWDA".into(), Some(dec("450"))),
+            ("PLTR".into(), None),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_resync_replaces_holdings_and_an_emptied_account_is_worth_zero() {
     let f = Fixture::new().await;
     f.connect().await;

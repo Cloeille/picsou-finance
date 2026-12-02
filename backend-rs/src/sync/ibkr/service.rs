@@ -14,6 +14,7 @@ use super::{SOURCE, masked_account, sync_error, sync_error_message};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
+use crate::ledger::decimal::jmul;
 use crate::ledger::holding_dedup::{HoldingAgg, vwap_merge};
 use crate::ledger::instrument::{TickerResult, is_isin};
 use crate::ledger::model::{Account, AccountType, HoldingDraft, normalize_isin};
@@ -356,9 +357,16 @@ async fn upsert_account(
             .iter()
             .find(|(t, _)| *t == ticker)
             .map(|(_, isin)| isin.clone());
+        // A line with an ISIN is never priced through its ticker (#706): with no ISIN quote the
+        // statement's own value (quantity x mark, already in EUR) is the one that remains.
+        let provider_value_eur = isin
+            .as_ref()
+            .and(aggregate.current_price)
+            .map(|mark| jmul(aggregate.quantity, mark));
         let draft = HoldingDraft {
             isin,
             ticker,
+            provider_value_eur,
             name: aggregate.name.map(|name| clip(&name, MAX_NAME_LEN)),
             quantity: aggregate.quantity,
             average_buy_in: aggregate.average_buy_in,

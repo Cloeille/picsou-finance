@@ -42,7 +42,8 @@ sources return nothing: it may name a wrong listing like `MULYF`.
 
 1. The ISIN quote: `PriceRead::isin_quotes`, which asks `IsinPriceService` and then falls back to
    a price recorded under the ISIN itself within the usual 7 days (stale).
-2. Else the bank's own line value (`provider_value_eur`), as for any unpriced line.
+2. Else the bank's own line value (`provider_value_eur`), as for any unpriced line. A synced IBKR
+   line carries its statement value there (quantity x mark, in EUR) when it has an ISIN.
 3. Else the line is unpriced: left out of the value and the cost basis.
 
 Lines without an ISIN, and every line of a crypto account, keep their ticker. The account value,
@@ -104,7 +105,8 @@ V156 (`flyway_schema_history.installed_on`, read in the session zone) or SQLite 
 history has no row for it, the day of the first run is used. So an instance that ran 1.3.1 or 1.3.2
 keeps every day it valued by ISIN before it got this rewrite, and the day of that upgrade itself
 is not examined. Days written since are never moved, even on an account that is never flagged
-done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker price otherwise.
+done: they are valued by ISIN (#701) when an ISIN price exists. With none, the line takes the bank's
+value, or is left unpriced (#706), never the ticker price.
 
 - Only the balance and `invested_amount` come from that day. The lines and their quantities are
   today's, so cash paid in or withdrawn since does not sway the test, but a line added since does.

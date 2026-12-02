@@ -206,7 +206,8 @@ it decides which listing is *preferred among those that work*.
   The converter is left as is, since some US OTC picks are the live ones (see
   above). The guard sits in the valuation instead: on a provider-valued account
   a quote more than a factor of two from the bank's line value is dropped. See
-  `price-service.md`. A holding outside those accounts still takes the quote.
+  `price-service.md`. A holding with an ISIN, on any non-crypto account, is priced by that ISIN and
+  never takes the `MULYF` quote (#706): with no ISIN price it shows the bank's value, or is unpriced.
 - **A missing price costs the line, not the account.** `ledger::valuation` prices a line with
   an ISIN on a non-crypto account by that ISIN only (`quotes_for`, #706), and a line without one
   by its ticker. A line with no quote takes the bank's own value (`provider_value_eur`); with
