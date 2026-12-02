@@ -1,6 +1,6 @@
 # Feature: Remote-MCP OAuth for third-party clients (claude.ai)
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-02
 
 ## Context
 
@@ -36,9 +36,9 @@ feature is that design. See the ADR [2026-07-12 remote-MCP OAuth](../decisions/2
      - user ticks scopes, Approve → auth code → redirect to https://claude.ai/api/mcp/auth_callback
 6. POST /oauth2/token (code + PKCE verifier)   → { access_token: <MCP JWT>, refresh_token }
 7. Authorization: Bearer <MCP JWT> on every /mcp request  → scoped MCP session; tools run under the granted scopes
-     - SSE (default): GET /mcp opens the session stream
-     - MCP_PROTOCOL=STREAMABLE: POST /mcp `initialize` starts the session, then JSON-RPC is POSTed to /mcp
-       (GET /mcp is only the optional server stream)
+     - Streamable HTTP (`MCP_PROTOCOL=AUTO` default, or `STREAMABLE`): POST /mcp `initialize` starts the session, then JSON-RPC is POSTed to /mcp
+       (GET /mcp with `Mcp-Session-Id` is the optional server stream)
+     - Legacy SSE (`MCP_PROTOCOL=AUTO` default, or `SSE`): GET /mcp without `Mcp-Session-Id` or `MCP-Protocol-Version` opens the session stream
 ```
 
 ### Token model — the load-bearing security decision
@@ -147,11 +147,9 @@ For `mcp-picsou.patato.es` (→ `192.168.1.149`) the front reverse-proxy on the 
 
 ### Manual e2e check (once up + exposed)
 
-For clients requesting protocol `2025-11-25`, first set `MCP_PROTOCOL=STREAMABLE` in the app
-environment and recreate it. With production Compose, set it in `docker/.env` and run
-`docker compose up -d --force-recreate app` from `docker/`. Update other MCP clients to
-Streamable HTTP at the same `/mcp` URL. See [transport selection](./mcp-server.md#use-protocol-2025-11-25-with-a-hosted-connector)
-for the HTTP client config and rollback. SSE remains the default for existing installations.
+`MCP_PROTOCOL=AUTO` is now the default and serves Streamable HTTP (`2025-11-25`) alongside legacy
+SSE at `/mcp`. Operators who previously set `MCP_PROTOCOL=STREAMABLE` can keep it or remove it. See
+[transport selection](./mcp-server.md#transport-selection-mcp_protocol) for details.
 
 1. `curl -i https://<host>/mcp` → 401 + `WWW-Authenticate … resource_metadata=…`.
 2. `curl https://<host>/.well-known/oauth-protected-resource` and `…/oauth-authorization-server` → JSON.

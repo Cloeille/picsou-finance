@@ -761,7 +761,7 @@ async fn streamable_http_get_sse_receives_keep_alive_ping_and_closes_on_delete()
     assert!(ended.is_ok(), "GET SSE stream should end on DELETE /mcp");
 }
 
-// ─── 4. SSE Transport (Default Mode + Keep-Alive + Auth) ────────────────────
+// ─── 4. SSE Transport (Explicit SSE Mode + Keep-Alive + Auth) ───────────────
 
 #[tokio::test]
 async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
@@ -940,6 +940,198 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
             ));
         }
     }
+}
+
+#[tokio::test]
+async fn auto_mode_is_default_and_serves_streamable_http_and_legacy_sse_simultaneously() {
+    // Deliberately omit MCP_PROTOCOL so this exercises the default AUTO mode.
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_KEEP_ALIVE_INTERVAL", "0s")
+        .spawn()
+        .await;
+    let (alice_uid, alice_mid) = app.create_member("auto-alice", "pass12345678").await;
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Auto Dual Account', 'CHECKING', 'EUR', 1234, true, '#111111')",
+    )
+    .bind(alice_mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let alice_key = app.create_access_key(alice_uid, &["accounts:read"]).await;
+    let http = reqwest::Client::new();
+
+    // 1. Streamable HTTP client connects on POST /mcp without setting MCP_PROTOCOL.
+    let (streamable, init) = StreamableClient::connect(&app, &alice_key, "2025-11-25").await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    let streamable_accounts = streamable
+        .rpc(json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": { "name": "list_accounts", "arguments": {} }
+        }))
+        .await;
+    assert!(
+        streamable_accounts["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Auto Dual Account")
+    );
+
+    // Streamable GET /mcp with MCP-Protocol-Version and no Mcp-Session-Id returns 400 (not legacy SSE).
+    let missing_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("MCP-Protocol-Version", "2025-11-25")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_session.status(), StatusCode::BAD_REQUEST);
+
+    // Blank Mcp-Session-Id header also routes to Streamable and returns 400 (never silently opens legacy SSE).
+    let blank_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", "   ")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blank_session.status(), StatusCode::BAD_REQUEST);
+
+    // Unknown Mcp-Session-Id on GET /mcp returns 404.
+    let unknown_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", "non-existent-session")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown_session.status(), StatusCode::NOT_FOUND);
+
+    // Valid Streamable GET /mcp with Mcp-Session-Id opens the Streamable SSE stream (200).
+    let streamable_sse = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &streamable.session_id)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(streamable_sse.status(), StatusCode::OK);
+    drop(streamable_sse);
+
+    // 2. Simultaneously, a legacy SSE client connects via GET /mcp (no Mcp-Session-Id) + /mcp/message.
+    let sse = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse.status(), StatusCode::OK);
+    let mut stream = sse.bytes_stream();
+    let mut buf = String::new();
+    timeout(Duration::from_secs(5), async {
+        while !(buf.contains("sessionId=") && (buf.contains("\n\n") || buf.contains("\r\n\r\n"))) {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("endpoint event");
+    let endpoint = buf
+        .lines()
+        .filter_map(|l| l.strip_prefix("data:"))
+        .map(str::trim)
+        .find(|l| l.contains("sessionId="))
+        .expect("endpoint path")
+        .to_owned();
+    let sse_session_id = endpoint
+        .split("sessionId=")
+        .nth(1)
+        .expect("sse session id")
+        .to_owned();
+    let message_url = format!("{}{endpoint}", app.base_url);
+
+    // Cross-transport isolation: Streamable session ID rejected on /mcp/message, SSE session ID rejected on /mcp.
+    let wrong_sse = http
+        .post(format!(
+            "{}/mcp/message?sessionId={}",
+            app.base_url, streamable.session_id
+        ))
+        .bearer_auth(&alice_key)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_sse.status(), StatusCode::NOT_FOUND);
+
+    let wrong_streamable = http
+        .post(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &sse_session_id)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_streamable.status(), StatusCode::NOT_FOUND);
+
+    // Legacy SSE initialize + tool call succeed on the same server instance.
+    let init_post = http
+        .post(&message_url)
+        .bearer_auth(&alice_key)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(init_post.status(), StatusCode::OK);
+    timeout(Duration::from_secs(5), async {
+        while !buf.contains("\"protocolVersion\":\"2024-11-05\"") {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("SSE initialize response");
+
+    let call_post = http
+        .post(&message_url)
+        .bearer_auth(&alice_key)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "list_accounts", "arguments": {} }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(call_post.status(), StatusCode::OK);
+    timeout(Duration::from_secs(5), async {
+        while !buf.contains("Auto Dual Account") {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("SSE list_accounts response");
+
+    // Streamable DELETE /mcp closes the Streamable session cleanly.
+    let del = http
+        .delete(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &streamable.session_id)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status(), StatusCode::OK);
 }
 
 // ─── 5. Tool Behavior Tests Across All 10 Tool Groups ───────────────────────

@@ -1,5 +1,6 @@
-//! HTTP transports for `/mcp` and `/mcp/message`: legacy SSE (`MCP_PROTOCOL=SSE`, default) and
-//! Streamable HTTP (`MCP_PROTOCOL=STREAMABLE`, protocol 2025-11-25).
+//! HTTP transports for `/mcp` and `/mcp/message`: dual-transport (`MCP_PROTOCOL=AUTO`, default),
+//! Streamable HTTP only (`MCP_PROTOCOL=STREAMABLE`, protocol 2025-11-25), or legacy SSE only
+//! (`MCP_PROTOCOL=SSE`, protocol 2024-11-05).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -19,16 +20,12 @@ use crate::auth::Auth;
 use crate::error::Problem;
 use crate::http::not_found;
 use crate::mcp::protocol::{self, ERR_INVALID_REQUEST, IncomingMessage, JsonRpcResponse};
-use crate::mcp::{ProtocolMode, parse_keep_alive};
+use crate::mcp::{ProtocolMode, TransportKind, parse_keep_alive};
 
 const HEADER_SESSION_ID: &str = "mcp-session-id";
 const HEADER_PROTOCOL_VERSION: &str = "mcp-protocol-version";
 
 static PING_COUNTER: AtomicU64 = AtomicU64::new(1);
-
-fn protocol_mode(state: &AppState) -> ProtocolMode {
-    ProtocolMode::from_config(&state.config.mcp_protocol)
-}
 
 fn json_response(status: StatusCode, payload: &JsonRpcResponse) -> Response {
     let body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
@@ -182,16 +179,31 @@ fn with_sse_headers(mut response: Response) -> Response {
 }
 
 /// GET /mcp:
-/// - In SSE mode: opens a new MCP SSE session and immediately emits the `endpoint` event.
+/// - In SSE mode: opens a new legacy MCP SSE session and immediately emits the `endpoint` event.
 /// - In Streamable HTTP mode: opens the optional server-to-client SSE stream for an existing
 ///   `Mcp-Session-Id`.
+/// - In Auto mode: routes to Streamable HTTP when `Mcp-Session-Id` or `MCP-Protocol-Version` is
+///   present, and opens a legacy SSE session otherwise.
 pub async fn get_mcp(State(state): State<AppState>, auth: Auth, headers: HeaderMap) -> Response {
     if !state.config.mcp_enabled {
         return not_found("/mcp");
     }
     let keep_alive = parse_keep_alive(&state.config.mcp_keep_alive_interval);
-    match protocol_mode(&state) {
-        ProtocolMode::Sse => {
+    let transport = match state.config.mcp_protocol {
+        ProtocolMode::Sse => TransportKind::Sse,
+        ProtocolMode::Streamable => TransportKind::Streamable,
+        ProtocolMode::Auto => {
+            if headers.contains_key(HEADER_SESSION_ID)
+                || headers.contains_key(HEADER_PROTOCOL_VERSION)
+            {
+                TransportKind::Streamable
+            } else {
+                TransportKind::Sse
+            }
+        }
+    };
+    match transport {
+        TransportKind::Sse => {
             let session_id = Uuid::new_v4().to_string();
             let (tx, rx) = mpsc::channel(crate::mcp::SSE_CHANNEL_CAPACITY);
             state.mcp.insert_sse(session_id.clone(), auth.user.id, tx);
@@ -209,7 +221,7 @@ pub async fn get_mcp(State(state): State<AppState>, auth: Auth, headers: HeaderM
             );
             with_sse_headers(Sse::new(stream).into_response())
         }
-        ProtocolMode::Streamable => {
+        TransportKind::Streamable => {
             let Some(session_id) = session_id_header(&headers) else {
                 return json_response(
                     StatusCode::BAD_REQUEST,
@@ -243,7 +255,7 @@ pub async fn get_mcp(State(state): State<AppState>, auth: Auth, headers: HeaderM
     }
 }
 
-/// POST /mcp: Streamable HTTP JSON-RPC endpoint (405 in SSE mode).
+/// POST /mcp: Streamable HTTP JSON-RPC endpoint (405 in SSE-only mode).
 pub async fn post_mcp(
     State(state): State<AppState>,
     auth: Auth,
@@ -253,7 +265,7 @@ pub async fn post_mcp(
     if !state.config.mcp_enabled {
         return not_found("/mcp");
     }
-    if protocol_mode(&state) != ProtocolMode::Streamable {
+    if !state.config.mcp_protocol.allows_streamable() {
         return method_not_allowed("POST");
     }
     let message = match protocol::parse_message(&body) {
@@ -264,7 +276,7 @@ pub async fn post_mcp(
     match message {
         IncomingMessage::Request { id, method, params } if method == "initialize" => {
             let (resp, version) =
-                protocol::handle_initialize(&state, id, &params, ProtocolMode::Streamable);
+                protocol::handle_initialize(&state, id, &params, TransportKind::Streamable);
             let session_id = Uuid::new_v4().to_string();
             state
                 .mcp
@@ -334,7 +346,7 @@ pub async fn post_mcp(
                 id,
                 &method,
                 params,
-                ProtocolMode::Streamable,
+                TransportKind::Streamable,
             )
             .await;
             let mut http_resp = if is_tool_call && accepts_sse(&headers) {
@@ -350,12 +362,12 @@ pub async fn post_mcp(
     }
 }
 
-/// DELETE /mcp: closes a Streamable HTTP session (405 in SSE mode).
+/// DELETE /mcp: closes a Streamable HTTP session (405 in SSE-only mode).
 pub async fn delete_mcp(State(state): State<AppState>, auth: Auth, headers: HeaderMap) -> Response {
     if !state.config.mcp_enabled {
         return not_found("/mcp");
     }
-    if protocol_mode(&state) != ProtocolMode::Streamable {
+    if !state.config.mcp_protocol.allows_streamable() {
         return method_not_allowed("DELETE");
     }
     let Some(session_id) = session_id_header(&headers) else {
@@ -375,14 +387,14 @@ pub async fn delete_mcp(State(state): State<AppState>, auth: Auth, headers: Head
 }
 
 /// POST /mcp/message?sessionId=<uuid>: SSE transport JSON-RPC message endpoint (404 in Streamable
-/// HTTP mode).
+/// HTTP-only mode).
 pub async fn post_message(
     State(state): State<AppState>,
     auth: Auth,
     Query(query): Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
-    if !state.config.mcp_enabled || protocol_mode(&state) != ProtocolMode::Sse {
+    if !state.config.mcp_enabled || !state.config.mcp_protocol.allows_sse() {
         return not_found("/mcp/message");
     }
     let Some(session_id) = query
@@ -412,7 +424,7 @@ pub async fn post_message(
         }
         IncomingMessage::Request { id, method, params } => {
             let resp =
-                protocol::handle_request(&state, &auth, id, &method, params, ProtocolMode::Sse)
+                protocol::handle_request(&state, &auth, id, &method, params, TransportKind::Sse)
                     .await;
             if let Ok(serialized) = serde_json::to_string(&resp) {
                 match tx.try_send(serialized) {

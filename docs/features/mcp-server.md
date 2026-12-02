@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-11-24
+> Last updated: 2026-12-02
 
 ## Context
 
@@ -13,45 +13,32 @@ hard-bound to its owner's data and can only ever reach a small, curated, audited
 
 ## How it works
 
-The MCP server is **embedded in the Spring backend** (Spring AI MCP, HTTP+SSE by default, with
-opt-in Streamable HTTP). A bearer **access-key** (`psk_…`) provides a second authentication
-principal alongside the cookie.
+The MCP server is **embedded in the Rust backend** (`backend-rs/src/mcp/`) and serves **both**
+Streamable HTTP (`2025-11-25`, `POST /mcp`) and legacy HTTP+SSE (`2024-11-05`, `GET /mcp` +
+`POST /mcp/message`) simultaneously by default (`MCP_PROTOCOL=AUTO`). A bearer **access-key**
+(`psk_…`) provides a second authentication principal alongside the cookie.
 An app points an MCP client at `https://<host>/mcp` with `Authorization: Bearer psk_…`; the
-`@Tool` methods resolve the key owner's member and delegate to the existing, already
+tools resolve the key owner's member and delegate to the existing, already
 member-scoped services, so member isolation is automatic.
 
-### Use protocol 2025-11-25 with a hosted connector
+### Transport selection (`MCP_PROTOCOL`)
 
-Set `MCP_PROTOCOL=STREAMABLE` in the app's environment and recreate the app container; a plain
-`docker compose restart` keeps the old environment. With the production Compose stack, set it in
-`docker/.env` and run, from `docker/`:
+By default, `MCP_PROTOCOL=AUTO` runs both transports on the same `/mcp` URL:
 
-```bash
-docker compose up -d --force-recreate app
-```
+- **Streamable HTTP (`2025-11-25`)**: `POST /mcp`, `DELETE /mcp`, and `GET /mcp` with a valid
+  `Mcp-Session-Id` (sending `MCP-Protocol-Version` on `GET /mcp` also selects the Streamable
+  branch, which requires a valid `Mcp-Session-Id` to open the stream and returns `400` without
+  one). Used automatically by Claude Code, Codex CLI, Antigravity, Gemini CLI, hosted `claude.ai`,
+  and modern `mcp-remote`.
+- **Legacy SSE (`2024-11-05`)**: `GET /mcp` without `Mcp-Session-Id` / `MCP-Protocol-Version`
+  followed by `POST /mcp/message?sessionId=<id>`. Preserved for older SSE-only clients.
 
-Configure the connector URL as `https://<host>/mcp`. Streamable HTTP sends JSON-RPC requests to
-`POST /mcp` and supports protocol `2025-11-25` with the existing Spring AI 1.1.8 and Boot 3.5.16.
-Keep the OAuth discovery, registration, login, and consent configuration described in
-[Remote-MCP OAuth](./mcp-oauth-remote.md).
-
-The two transports are alternatives for the whole instance. In Streamable mode, `/mcp/message`
-is absent and SSE-only client configurations must change. For Claude Code, use an HTTP config:
-
-```json
-{"mcpServers":{"picsou":{"type":"http","url":"https://<host>/mcp","headers":{"Authorization":"Bearer <access-key>"}}}}
-```
-
-The Settings SSE snippet applies only to the default SSE mode. To roll back, set
-`MCP_PROTOCOL=SSE`, recreate the app container, and restore SSE client configurations.
-`MCP_KEEP_ALIVE_INTERVAL` defaults to `60s` for either mode. Both transports use the same
-authentication, scopes, curated tools, and member isolation.
-
-The legacy SSE provider advertises only `2024-11-05`, even though SDK 0.18.3 implements newer
-versions in its Streamable provider. An OAuth success alone does not prove tool discovery works.
-Check that `initialize` returns `2025-11-25`, then that `tools/list` contains `list_accounts`.
-The hosted claude.ai flow still requires a live public-instance check. See
-[the transport decision](../decisions/2026-10-31-opt-in-streamable-mcp.md) for source evidence.
+Operators who want to restrict the server to a single transport can set `MCP_PROTOCOL=STREAMABLE`
+or `MCP_PROTOCOL=SSE` and recreate the app container (`docker compose up -d --force-recreate app`).
+Unknown `MCP_PROTOCOL` values are rejected at startup.
+`MCP_KEEP_ALIVE_INTERVAL` defaults to `60s` for both transports. Both transports share the same
+authentication, scopes, curated tools, and member isolation. See
+[the dual-transport decision](../decisions/2026-12-02-mcp-auto-dual-transport.md).
 
 ### Security properties
 
@@ -88,7 +75,7 @@ Three security properties are guaranteed structurally (not by per-call checks):
 - `RequiresScope.java` + `ScopeEnforcementAspect.java` + `MissingScopeException.java` — scope enforcement (AOP) and its clean error.
 - `backend-rs/src/identity/access_keys.rs` + `dto/AccessKey{CreateRequest,Response,CreatedResponse}.java` — self-service management REST API under `/api/access-keys`.
 - `backend-rs/src/http/rate_limit.rs` — `mcpKeyBuckets`, `accessKeyCreateBuckets`, and the bucket factories.
-- `backend-rs/src/config.rs` — the MCP settings (`MCP_PROTOCOL`, default `SSE`; `STREAMABLE` at `/mcp`; `SYNC`; keep-alive (`MCP_KEEP_ALIVE_INTERVAL`, 60 s); `MCP_ENABLED` gate; instructions string).
+- `backend-rs/src/config.rs` — the MCP settings (`MCP_PROTOCOL`, default `AUTO` serving both Streamable HTTP and legacy SSE; explicit `STREAMABLE` or `SSE` lock to one transport; `MCP_KEEP_ALIVE_INTERVAL`, 60 s; `MCP_ENABLED` gate).
 
 **Frontend**
 - `frontend/src/features/accessKeys/{api,hooks,scopes,status}.ts` — TanStack Query layer + scope/status helpers.
@@ -231,7 +218,7 @@ sessions/credentials as the documented side effect of deleting a connection's la
 | MCP server **embedded** in the backend | Tools call existing member-scoped services in-process; one deployable; smallest new attack surface | Standalone MCP sidecar proxying the REST API (extra hop, duplicated auth, more to secure) |
 | **Access-key** principal, separate from the JWT cookie | A distinct `Authentication` type is the seam for Properties B/C; keys are revocable and scope-limited without touching the login | Reuse cookie/JWT for MCP (no scoping, full surface, no per-app revoke) |
 | **SHA-256 + constant-time compare** for key hashes | The secret is high-entropy (~190 bits), so a fast hash is safe; enables O(1) prefix lookup then `MessageDigest.isEqual` | bcrypt (needed for low-entropy passwords; here it only adds latency to the hot auth path) |
-| **HTTP+SSE by default**, opt-in Streamable HTTP (`MCP_PROTOCOL=STREAMABLE`) | Preserve existing SSE clients while allowing hosted connectors to negotiate `2025-11-25` at `/mcp` | Changing every installation's transport at once; maintaining a custom protocol implementation |
+| **Dual-transport `AUTO` default** (`MCP_PROTOCOL=AUTO`) | Serves Streamable HTTP (`2025-11-25`) and legacy SSE (`2024-11-05`) on `/mcp` simultaneously so modern CLIs and hosted connectors work out of the box without breaking SSE-only clients | Single-transport default (breaks either modern Streamable HTTP clients or legacy SSE clients) |
 | **Server keep-alive** on the SSE stream (`keep-alive-interval: 60s`) | The SDK pings every open session, so an idle stream is never silent long enough for a client to drop it | No keep-alive (Bun's fetch drops the stream after ~6 min, the Python client after 300 s, and the next call times out) |
 | **Reactor automatic context propagation** to carry the security context to the tool thread | Spring AI runs tools off the servlet thread; this restores the `SecurityContext` there so the existing thread-local check works unchanged | `MODE_INHERITABLETHREADLOCAL` (misses pooled scheduler threads) · making the aspect read auth some other way (leaks the thread concern into every tool) |
 | **Curated** write surface (record maintenance, manual account creation, resync, and account deletion with idle-connection cleanup) | No credential submission/retrieval or new authentication flow; deleting the last synced account can remove its stored session/credentials | Expose the full REST surface as tools (uncontrolled blast radius) |
@@ -329,9 +316,11 @@ sessions/credentials as the documented side effect of deleting a connection's la
   `ToolCallbackConverterAutoConfiguration` already defines a bean named `syncTools` (the SYNC server's tool-spec
   list). A `@Component` defaulting to `syncTools` collides with it and aborts the context
   (bean-definition overriding is disabled). The other tool components use unreserved default names.
-- **Transport selection requires recreating the app container.** SSE uses `GET /mcp` and `POST /mcp/message`.
-  Streamable HTTP uses `POST`, `GET`, and `DELETE /mcp`. Switching modes requires updating SSE-only
-  clients. Both stay under `/mcp/**` so Property A's prefix check covers them.
+- **Transport mode changes require recreating the app container.** `MCP_PROTOCOL=AUTO` (default)
+  serves both transports on `/mcp`: Streamable HTTP (`POST`, `DELETE`, and `GET` with
+  `Mcp-Session-Id` or `MCP-Protocol-Version`) and legacy SSE (`GET /mcp` without those headers +
+  `POST /mcp/message`). Explicit `STREAMABLE` or `SSE` restricts the instance to one transport. Both
+  stay under `/mcp/**` so Property A's prefix check covers them.
 - **`/mcp` must stay a backend path.** Spring serves `index.html` for unmatched paths, except the
   prefixes in `SpaPaths.isBackend`. Dropping `/mcp` from that list would give clients
   `index.html` (HTTP 200 HTML) instead of the MCP transport. Tomcat streams `/mcp` itself; an
@@ -412,5 +401,5 @@ verified by driving the same exchange against the public origin.
 
 ## Links
 
-- ADR: [Access-key auth + embedded MCP server](../decisions/2026-06-05-access-key-auth-and-embedded-mcp.md)
+- ADR: [Access-key auth + embedded MCP server](../decisions/2026-06-05-access-key-auth-and-embedded-mcp.md), [Dual-transport MCP (`AUTO`) by default](../decisions/2026-12-02-mcp-auto-dual-transport.md)
 - Related: [Multi-account family system](./multi-account-family.md), [2FA (TOTP) and Remember Me](./mfa-and-remember-me.md), [CORS & cookie security](./security-cors-cookies.md)
