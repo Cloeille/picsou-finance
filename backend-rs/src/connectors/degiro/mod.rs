@@ -765,17 +765,13 @@ async fn resolve_portfolio(
     let mut needs =
         valuation::needs_of_external(&mut state.db.pool_handle(), member_id, EXTERNAL_ACCOUNT_ID)
             .await?;
-    needs.account(
-        AccountType::CompteTitres,
-        "EUR",
-        None,
-        deduped
-            .iter()
-            .filter(|(_, agg)| !agg.quantity.is_zero())
-            .map(|(ticker, _)| ticker.as_str()),
-    );
-    for isin in isin_by_ticker.values() {
-        needs.isin(Some(isin));
+    needs.account(AccountType::CompteTitres, "EUR", None, [""; 0]);
+    for (ticker, _) in deduped.iter().filter(|(_, agg)| !agg.quantity.is_zero()) {
+        needs.line(
+            AccountType::CompteTitres,
+            ticker,
+            isin_by_ticker.get(ticker).map(String::as_str),
+        );
     }
     state.ledger.prices.prefetch(&needs, today).await;
     Ok(ResolvedPortfolio {

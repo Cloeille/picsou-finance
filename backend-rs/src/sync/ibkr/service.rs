@@ -208,17 +208,11 @@ async fn do_sync(
         } else {
             Vec::new()
         };
-        needs.account(
-            AccountType::CompteTitres,
-            "EUR",
-            None,
-            tickers
-                .iter()
-                .flatten()
-                .filter_map(|position| position.ticker.as_deref()),
-        );
-        for position in &data.positions {
-            needs.isin(position.isin.as_deref());
+        needs.account(AccountType::CompteTitres, "EUR", None, [""; 0]);
+        for (position, resolved) in data.positions.iter().zip(&tickers) {
+            if let Some(ticker) = resolved.as_ref().and_then(|r| r.ticker.as_deref()) {
+                needs.line(AccountType::CompteTitres, ticker, position.isin.as_deref());
+            }
         }
         needs.merge(
             valuation::needs_of_external(
