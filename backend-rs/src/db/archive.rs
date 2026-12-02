@@ -145,6 +145,13 @@ pub enum ArchiveError {
     Convert { table: String, column: String },
     /// `COMMIT` itself returned an error: the rows may or may not be in the database. `keys`
     /// names the key files (filled in by the caller, which knows the paths).
+    ///
+    /// The keys change right before `COMMIT`, so this is also the state a `SIGKILL` or an OOM kill
+    /// during the `COMMIT` round trip leaves behind, without an error message: the imported key is
+    /// in place and PostgreSQL holds either the old or the imported rows. The only kill windows
+    /// are that round trip and the key placement just before it (a kill between the two moves
+    /// leaves no key file; the old key is in `backups/`). A kill at any earlier point leaves the
+    /// keys and the rows as they were.
     #[error(
         "the PostgreSQL commit result is unknown (the connection failed while committing), so the imported rows may or may not be stored; the archived key was kept in place and was NOT rolled back{keys}: check which rows the database holds, then keep the key that matches them"
     )]
@@ -1406,12 +1413,12 @@ pub async fn import_archive(
 /// back.
 ///
 /// PostgreSQL: the target is migrated with Flyway, then every table is reloaded in one
-/// transaction. The keys are placed first (the old ones go to `backups/` beside
-/// `PICSOU_SECRETS_DIR`) and put back when the transaction is confirmed rolled back, which
-/// avoids a commit followed by a failed key write (data the key cannot decrypt). Restoring the
-/// keys is attempted, not guaranteed: when it fails the error names the retained backup paths.
-/// When `COMMIT` itself fails the outcome is unknown and both keys are kept
-/// ([`ArchiveError::CommitUnknown`]). Imports on one database are serialized by a PostgreSQL
+/// transaction. The keys are placed after the rows are loaded and checked, right before `COMMIT`
+/// (the old ones go to `backups/` beside `PICSOU_SECRETS_DIR`), and put back when the transaction
+/// is confirmed rolled back, which avoids a commit followed by a failed key write (data the key
+/// cannot decrypt). Restoring the keys is attempted, not guaranteed: when it fails the error
+/// names the retained backup paths. When `COMMIT` itself fails the outcome is unknown and both
+/// keys are kept ([`ArchiveError::CommitUnknown`]). Imports on one database are serialized by a PostgreSQL
 /// advisory lock ([`ARCHIVE_IMPORT_LOCK`]). The PostgreSQL data itself has no backup copy.
 pub async fn import_archive_into(
     archive: &Path,
@@ -1547,11 +1554,12 @@ async fn load_postgres_locked(
     prepared.reject_symlinks()?;
 
     let mut placement = Placement::new(home.join("backups"), SystemClock.now().timestamp());
-    let outcome = async {
+    // The keys change only once the rows are loaded and checked, right before `COMMIT`: a load or
+    // constraint failure (or a kill during the long load) never touches them.
+    let outcome = archive_pg::load(conn, staged, || {
         prepared.move_keys_aside(&mut placement)?;
-        prepared.place_keys(&mut placement)?;
-        archive_pg::load(conn, staged, &prepared.contents.manifest).await
-    }
+        prepared.place_keys(&mut placement)
+    })
     .await;
     match outcome {
         Ok(rows) => Ok(prepared.report(rows, &placement)),

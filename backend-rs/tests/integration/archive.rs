@@ -1153,8 +1153,56 @@ async fn a_postgres_instance_replaces_another_one_only_with_replace() {
     assert!(no_scratch_left(&target));
 }
 
+/// Whether a session is queued for the advisory lock `key` in the current database.
+async fn waiting_for_advisory_lock(pool: &PgPool, key: i64) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+           AND ((classid::bigint << 32) | objid::bigint) = $1)",
+    )
+    .bind(key)
+    .fetch_one(pool)
+    .await
+    .expect("read pg_locks")
+}
+
+async fn wait_for_advisory_waiter(pool: &PgPool, key: i64) {
+    for _ in 0..200 {
+        if waiting_for_advisory_lock(pool, key).await {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("nobody queued for the advisory lock {key}");
+}
+
+/// The key a test trigger waits on, so a test can look at the world while the load is mid-flight.
+const PAUSE_KEY: i64 = 868_001;
+
+/// A trigger on `app_user` that waits for `PAUSE_KEY` (held by the test) and then runs `action`
+/// for the rows it names.
+async fn install_app_user_trigger(pool: &PgPool, username: &str, action: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION pause_app_user() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_advisory_xact_lock({PAUSE_KEY}); \
+            IF NEW.username = '{username}' THEN {action} END IF; RETURN NEW; END $$; \
+         CREATE TRIGGER pause_app_user BEFORE INSERT ON app_user \
+         FOR EACH ROW EXECUTE FUNCTION pause_app_user()"
+    )))
+    .execute(pool)
+    .await
+    .expect("install the trigger");
+}
+
+async fn next_member_id(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("INSERT INTO family_member (display_name) VALUES ('probe') RETURNING id")
+        .fetch_one(pool)
+        .await
+        .expect("a new member")
+}
+
 #[tokio::test]
-async fn a_failed_load_into_postgres_rolls_back_rows_and_key() {
+async fn a_failed_load_leaves_the_keys_alone_and_rolls_back_rows_and_sequences() {
     let source = Instance::new("pg-bad-src");
     source.write_secrets(CRYPTO_KEY);
     source.seed_sqlite(&["alice"]);
@@ -1165,42 +1213,160 @@ async fn a_failed_load_into_postgres_rolls_back_rows_and_key() {
     let pool = connect(&db).await;
     seed_pg_user(&pool, "carol").await;
     // The archive stays valid (it passes staged SQLite verification); PostgreSQL itself rejects
-    // the imported row, after the target was truncated and the keys were moved.
-    sqlx::raw_sql(
-        "CREATE FUNCTION reject_alice() RETURNS trigger LANGUAGE plpgsql AS \
-         $$ BEGIN IF NEW.username = 'alice' THEN RAISE EXCEPTION 'rejected'; END IF; RETURN NEW; END $$; \
-         CREATE TRIGGER reject_alice BEFORE INSERT ON app_user \
-         FOR EACH ROW EXECUTE FUNCTION reject_alice()",
-    )
-    .execute(&pool)
-    .await
-    .expect("install the rejecting trigger");
-    let member_before: i64 = sqlx::query_scalar("SELECT MAX(id) FROM family_member")
-        .fetch_one(&pool)
-        .await
-        .expect("max id");
+    // the imported row, after the target was truncated. The trigger first waits for a lock the
+    // test holds, so the test can look at the key files while the load is in flight.
+    install_app_user_trigger(&pool, "alice", "RAISE EXCEPTION 'rejected';").await;
     let target = Instance::new("pg-bad-dst");
     target.write_secrets(TARGET_KEY);
 
-    let err = import_pg(&good, &db, true, &target)
+    let mut holder = pool.acquire().await.expect("a connection");
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(PAUSE_KEY)
+        .execute(&mut *holder)
         .await
-        .expect_err("PostgreSQL rejects the row");
+        .expect("hold the pause lock");
+    let inspect = async {
+        wait_for_advisory_waiter(&pool, PAUSE_KEY).await;
+        assert_eq!(
+            std::fs::read(target.crypto_key()).expect("key"),
+            TARGET_KEY,
+            "the key must not change while the rows are loading"
+        );
+        assert!(
+            backups(&target).is_empty(),
+            "nothing is moved before the load succeeded"
+        );
+        sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(PAUSE_KEY)
+            .execute(&mut *holder)
+            .await
+            .expect("release the pause lock");
+    };
+    let (outcome, ()) = tokio::join!(import_pg(&good, &db, true, &target), inspect);
+
+    let err = outcome.expect_err("PostgreSQL rejects the row");
     assert!(
         matches!(&err, ArchiveError::Import { table, .. } if table == "app_user"),
         "{err}"
     );
     assert_eq!(pg_usernames(&pool).await, ["carol"]);
-    let member_after: i64 = sqlx::query_scalar("SELECT MAX(id) FROM family_member")
-        .fetch_one(&pool)
-        .await
-        .expect("max id");
-    assert_eq!(member_after, member_before);
     assert_eq!(
-        std::fs::read(target.crypto_key()).expect("the old key is back"),
+        std::fs::read(target.crypto_key()).expect("the key is unchanged"),
         TARGET_KEY
     );
     assert!(backups(&target).is_empty());
     assert!(no_scratch_left(&target));
+    assert_eq!(
+        next_member_id(&pool).await,
+        2,
+        "the sequences went back with the rows"
+    );
+}
+
+#[tokio::test]
+async fn a_row_count_that_differs_from_the_source_rolls_back_before_the_keys_move() {
+    let source = Instance::new("pg-count-src");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice", "bob"]);
+    let good = source.root.join("good.picsou-archive");
+    export_sqlite(&source, &good).await;
+
+    let db = fresh_database().await;
+    let pool = connect(&db).await;
+    seed_pg_user(&pool, "carol").await;
+    // PostgreSQL silently drops bob's row: it has one `app_user` row, the source has two.
+    sqlx::raw_sql(
+        "CREATE FUNCTION drop_bob() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN IF NEW.username = 'bob' THEN RETURN NULL; END IF; RETURN NEW; END $$; \
+         CREATE TRIGGER drop_bob BEFORE INSERT ON app_user \
+         FOR EACH ROW EXECUTE FUNCTION drop_bob()",
+    )
+    .execute(&pool)
+    .await
+    .expect("install the dropping trigger");
+    let target = Instance::new("pg-count-dst");
+    target.write_secrets(TARGET_KEY);
+
+    let err = import_pg(&good, &db, true, &target)
+        .await
+        .expect_err("a count mismatch");
+    assert!(
+        matches!(&err, ArchiveError::Verification(m) if m.contains("app_user")),
+        "{err}"
+    );
+    assert_eq!(pg_usernames(&pool).await, ["carol"]);
+    assert_eq!(std::fs::read(target.crypto_key()).expect("key"), TARGET_KEY);
+    assert!(backups(&target).is_empty());
+    assert_eq!(next_member_id(&pool).await, 2);
+}
+
+#[tokio::test]
+async fn a_key_that_cannot_be_placed_rolls_back_rows_and_sequences() {
+    let source = Instance::new("pg-place-src");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice", "bob", "dave"]);
+    let good = source.root.join("good.picsou-archive");
+    export_sqlite(&source, &good).await;
+
+    let db = fresh_database().await;
+    let pool = connect(&db).await;
+    seed_pg_user(&pool, "carol").await;
+    let target = Instance::new("pg-place-dst");
+    target.write_secrets(TARGET_KEY);
+    // A file where the backup directory must go: the old key cannot be moved aside, which
+    // happens after every row was loaded, checked, and the sequences were moved.
+    std::fs::write(target.root.join("backups"), b"in the way").expect("block backups");
+
+    let err = import_pg(&good, &db, true, &target)
+        .await
+        .expect_err("the key cannot be moved aside");
+    assert!(!matches!(err, ArchiveError::CommitUnknown { .. }), "{err}");
+    assert_eq!(pg_usernames(&pool).await, ["carol"]);
+    assert_eq!(std::fs::read(target.crypto_key()).expect("key"), TARGET_KEY);
+    assert_eq!(
+        next_member_id(&pool).await,
+        2,
+        "the sequences went back with the rows"
+    );
+}
+
+#[tokio::test]
+async fn a_look_alike_schema_on_the_search_path_does_not_capture_the_load() {
+    let source = Instance::new("pg-path-src");
+    source.write_secrets(CRYPTO_KEY);
+    source.seed_sqlite(&["alice"]);
+    SqliteDb::open(&source.db())
+        .expect("open")
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO account (name, member_id, is_manual, created_at) \
+                 VALUES ('main', 1, 1, '2026-01-02T03:04:05.000000Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("seed an account");
+    let out = source.root.join("out.picsou-archive");
+    export_sqlite(&source, &out).await;
+
+    let db = fresh_database().await;
+    let pool = connect(&db).await;
+    // The default `search_path` is `"$user", public` and the user is `picsou`: this schema comes
+    // first, with an enum of the same name as the column's type of `account.type`.
+    sqlx::raw_sql("CREATE SCHEMA picsou; CREATE TYPE picsou.account_type AS ENUM ('LOOK_ALIKE')")
+        .execute(&pool)
+        .await
+        .expect("create the look-alike");
+    let target = Instance::new("pg-path-dst");
+
+    import_pg(&out, &db, false, &target)
+        .await
+        .expect("the load casts to the public enum");
+    let kind: String = sqlx::query_scalar("SELECT type::text FROM account")
+        .fetch_one(&pool)
+        .await
+        .expect("account type");
+    assert_ne!(kind, "LOOK_ALIKE");
 }
 
 #[tokio::test]
@@ -1225,9 +1391,14 @@ async fn a_postgres_import_waits_for_the_import_lock_and_releases_it() {
 
     let import = import_pg(&good, &db, false, &target);
     tokio::pin!(import);
-    let waiting = tokio::time::timeout(std::time::Duration::from_millis(1500), &mut import).await;
-    assert!(waiting.is_err(), "the import must wait for the held lock");
-    assert_eq!(pg_usernames(&pool).await, Vec::<String>::new());
+    let queued = async {
+        wait_for_advisory_waiter(&pool, archive::ARCHIVE_IMPORT_LOCK).await;
+        assert_eq!(pg_usernames(&pool).await, Vec::<String>::new());
+    };
+    tokio::select! {
+        done = &mut import => panic!("the import must wait for the held lock: {done:?}"),
+        () = queued => {}
+    }
 
     sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(archive::ARCHIVE_IMPORT_LOCK)

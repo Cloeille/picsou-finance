@@ -3,8 +3,9 @@
 //! `ColKind` mapping and `schema.tsv` as the contract.
 //!
 //! Everything happens in ONE transaction: truncate every application table, insert in foreign-key
-//! order, move every sequence past the highest id, compare row counts. Any failure drops the
-//! transaction, so the previous rows are untouched. No foreign key of the schema is deferrable and
+//! order, compare the row counts with the SQLite source, then move every sequence past the highest
+//! id. The caller's `before_commit` step (the key files) runs last, right before `COMMIT`. Any
+//! failure drops the transaction, so the previous rows are untouched. No foreign key of the schema is deferrable and
 //! `session_replication_role` needs a superuser, so rows go in parents first; the two
 //! self-referencing columns (`account.parent_account_id`, `category.parent_id`) are inserted as
 //! NULL and set once the whole table is in.
@@ -21,7 +22,7 @@ use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use super::archive::{ArchiveError, Manifest, pg_err, quote_ident};
+use super::archive::{ArchiveError, pg_err, quote_ident};
 use super::sqlite::decimal;
 use super::sqlite::export_pg::ColKind;
 use super::sqlite::migrate::expected_schema_from_tsv;
@@ -81,11 +82,15 @@ pub(super) async fn holds_data(conn: &mut PgConnection) -> Result<bool, ArchiveE
 }
 
 /// Loads `database` (a verified SQLite file at this binary's schema) into the migrated target and
-/// returns the number of rows loaded. Commits only when every count matches.
+/// returns the number of rows loaded. Commits only when every PostgreSQL count equals the rows
+/// read from `database`.
+///
+/// `before_commit` runs once the rows are loaded and checked, and right before `COMMIT`: when it
+/// fails the transaction is rolled back. Only the `COMMIT` round trip comes after it.
 pub(super) async fn load(
     conn: &mut PgConnection,
     database: &Path,
-    manifest: &Manifest,
+    before_commit: impl FnOnce() -> Result<(), ArchiveError>,
 ) -> Result<u64, ArchiveError> {
     let path = database.to_path_buf();
     let tables = tokio::task::spawn_blocking(move || read_tables(&path))
@@ -95,11 +100,6 @@ pub(super) async fn load(
             source: std::io::Error::other(e.to_string()),
         })??;
     let names: BTreeSet<String> = tables.iter().map(|t| t.name.clone()).collect();
-    if let Some(unknown) = manifest.table_counts.keys().find(|t| !names.contains(*t)) {
-        return Err(verification(format!(
-            "the archive lists table [{unknown}], which this schema does not have"
-        )));
-    }
     let keys = foreign_keys(conn, &names).await?;
     let order = insertion_order(&names, &keys.edges)?;
     let by_name: BTreeMap<&str, &Table> = tables.iter().map(|t| (t.name.as_str(), t)).collect();
@@ -114,8 +114,11 @@ pub(super) async fn load(
             let table = by_name[name.as_str()];
             insert_table(&mut tx, table, keys.self_refs.get(name)).await?;
         }
+        // Before the sequences: a mismatch must not touch them.
+        let rows = check_counts(&mut tx, &tables).await?;
         reset_sequences(&mut tx, &names).await?;
-        check_counts(&mut tx, &tables, manifest).await
+        before_commit()?;
+        Ok(rows)
     }
     .await;
     match loaded {
@@ -192,7 +195,8 @@ async fn foreign_keys(
          JOIN pg_class pl ON pl.oid = k.confrelid \
          JOIN pg_attribute ca ON ca.attrelid = k.conrelid AND ca.attnum = k.conkey[1] \
          JOIN pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = k.confkey[1] \
-         WHERE k.contype = 'f' AND cl.relnamespace = 'public'::regnamespace",
+         WHERE k.contype = 'f' AND cl.relnamespace = 'public'::regnamespace \
+           AND pl.relnamespace = 'public'::regnamespace",
     )
     .fetch_all(&mut *conn)
     .await
@@ -358,8 +362,20 @@ fn push_value(
         ColKind::TextOrEnum => query.push_bind(parse(value, &bad, |s| Some(s.to_owned()))?),
     };
     query.push("::");
-    query.push(quote_ident(&column.udt));
+    query.push(type_name(column));
     Ok(())
+}
+
+/// The cast target of a column: a custom enum is qualified, so a `search_path` that lists another
+/// schema first cannot resolve it to a look-alike. Built-in types stay unqualified (they live in
+/// `pg_catalog`, which `"public".` would not find).
+fn type_name(column: &Column) -> String {
+    let builtin = matches!(column.udt.as_str(), "varchar" | "text" | "jsonb" | "json");
+    if matches!(column.kind, ColKind::TextOrEnum) && !builtin {
+        format!("\"public\".{}", quote_ident(&column.udt))
+    } else {
+        quote_ident(&column.udt)
+    }
 }
 
 /// A `date` column: the whole value first, so an expanded year such as `+10000-12-31` parses,
@@ -395,7 +411,9 @@ fn parse_instant(text: &str) -> Option<NaiveDateTime> {
 }
 
 /// Moves every serial or identity sequence of the schema to its table's highest id, so the next
-/// insert gets a fresh one.
+/// insert gets a fresh one. The `TRUNCATE ... RESTART IDENTITY` of the same transaction gave each
+/// sequence new storage, so a rollback (including one from the step that runs just before
+/// `COMMIT`) puts them back with the rows.
 async fn reset_sequences(
     conn: &mut PgConnection,
     names: &BTreeSet<String>,
@@ -428,12 +446,10 @@ async fn reset_sequences(
     Ok(())
 }
 
-/// Every table must hold what the manifest and the SQLite source say, or the load is rolled back.
-async fn check_counts(
-    conn: &mut PgConnection,
-    tables: &[Table],
-    manifest: &Manifest,
-) -> Result<u64, ArchiveError> {
+/// Every table must hold the rows read from the (migrated) SQLite source, or the load is rolled
+/// back. The manifest is not consulted: it counts the archive before its migrations, and a later
+/// migration may drop a table or change a count.
+async fn check_counts(conn: &mut PgConnection, tables: &[Table]) -> Result<u64, ArchiveError> {
     let mut total = 0u64;
     for table in tables {
         let sql = format!(
@@ -446,14 +462,9 @@ async fn check_counts(
             .map_err(pg_err(&table.name))?;
         let actual = u64::try_from(actual).unwrap_or(0);
         let source = u64::try_from(table.rows.len()).unwrap_or(u64::MAX);
-        let expected = manifest
-            .table_counts
-            .get(&table.name)
-            .copied()
-            .unwrap_or(source);
-        if actual != expected || actual != source {
+        if actual != source {
             return Err(verification(format!(
-                "row count mismatch on table [{}]: archive had {expected}, SQLite had {source}, PostgreSQL has {actual}",
+                "row count mismatch on table [{}]: SQLite had {source}, PostgreSQL has {actual}",
                 table.name
             )));
         }
@@ -475,6 +486,51 @@ mod tests {
             .iter()
             .map(|(c, p)| ((*c).to_owned(), (*p).to_owned()))
             .collect()
+    }
+
+    fn counted(name: &str, rows: usize) -> Table {
+        Table {
+            name: name.to_owned(),
+            columns: Vec::new(),
+            rows: vec![Vec::new(); rows],
+        }
+    }
+
+    #[tokio::test]
+    async fn counts_are_checked_against_the_source_rows_not_the_manifest() {
+        let db = crate::testing::fresh_database().await;
+        let mut conn = PgConnection::connect(&db.url()).await.expect("connect");
+        sqlx::query("INSERT INTO family_member (display_name) VALUES ('a'), ('b')")
+            .execute(&mut conn)
+            .await
+            .expect("two members");
+
+        let total = check_counts(&mut conn, &[counted("family_member", 2)])
+            .await
+            .expect("the source has the rows PostgreSQL holds");
+        assert_eq!(total, 2);
+        let err = check_counts(&mut conn, &[counted("family_member", 3)])
+            .await
+            .expect_err("the source has one more");
+        assert!(
+            matches!(&err, ArchiveError::Verification(m) if m.contains("family_member")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn custom_types_are_schema_qualified_and_built_in_ones_are_not() {
+        let column = |udt: &str, kind| Column {
+            name: "c".into(),
+            udt: udt.into(),
+            kind,
+        };
+        assert_eq!(
+            type_name(&column("account_type", ColKind::TextOrEnum)),
+            "\"public\".\"account_type\""
+        );
+        assert_eq!(type_name(&column("text", ColKind::TextOrEnum)), "\"text\"");
+        assert_eq!(type_name(&column("int8", ColKind::Int64)), "\"int8\"");
     }
 
     #[test]
