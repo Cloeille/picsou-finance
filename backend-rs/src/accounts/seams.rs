@@ -177,16 +177,55 @@ impl RemovedConnection {
     }
 }
 
+/// Opaque guard holding any in-process connector write lock required by [`ConnectionRemoval::remove`].
+/// Acquired BEFORE `state.db.begin()` so account deletion follows the same global lock order
+/// (connector write lock -> DB transaction) as connector login/disconnect handlers and cannot
+/// AB-BA deadlock on SQLite's process-wide `writer_gate`.
+#[derive(Default)]
+pub struct RemovalLock {
+    kind: Option<ConnectionKind>,
+    _guard: Option<Box<dyn std::any::Any + Send + Sync>>,
+}
+
+impl RemovalLock {
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    pub fn new<G: Send + Sync + 'static>(kind: ConnectionKind, guard: G) -> Self {
+        Self {
+            kind: Some(kind),
+            _guard: Some(Box::new(guard)),
+        }
+    }
+
+    pub fn covers(&self, kind: ConnectionKind) -> bool {
+        self.kind == Some(kind)
+    }
+}
+
 /// AccountConnectionService.removeConnection for the connections the sync tracks own (T5/T6):
 /// clearSession, deleteConnection, removeWallet, removeExchange.
 /// Enable Banking requisitions are removed by T2 itself (a repository delete).
 #[async_trait]
 pub trait ConnectionRemoval: Send + Sync {
+    /// Whether removing `kind` requires holding a [`RemovalLock`] acquired before `db.begin()`.
+    fn requires_lock(&self, _kind: ConnectionKind) -> bool {
+        false
+    }
+
+    /// Acquires any in-process connector write lock needed for `kind` before opening a DB write
+    /// transaction. Keep the returned [`RemovalLock`] alive until after `tx.commit()`.
+    async fn lock_for_removal(&self, _kind: ConnectionKind) -> RemovalLock {
+        RemovalLock::none()
+    }
+
     async fn remove(
         &self,
         conn: &mut DbHandle<'_>,
         connection: &ConnectionRef,
         member_id: i64,
+        lock: &RemovalLock,
     ) -> AppResult<RemovedConnection>;
 }
 
@@ -200,6 +239,7 @@ impl ConnectionRemoval for NoSyncConnections {
         _conn: &mut DbHandle<'_>,
         _connection: &ConnectionRef,
         _member_id: i64,
+        _lock: &RemovalLock,
     ) -> AppResult<RemovedConnection> {
         Ok(RemovedConnection::simple(false))
     }
