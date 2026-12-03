@@ -242,4 +242,40 @@ describe('startBootPrefetch', () => {
     expect(user).toEqual({ username: 'camille', role: 'ADMIN' })
     expect(desktopAutologin).toHaveBeenCalledTimes(1)
   })
+
+  it('does not evict transient boot-prefetch errors while a mounted observer is subscribed', async () => {
+    const { QueryObserver } = await import('@tanstack/react-query')
+    let rejectStatus!: (err: unknown) => void
+    let rejectRefresh!: (err: unknown) => void
+    getStatus.mockImplementation(() => new Promise((_, reject) => { rejectStatus = reject }))
+    refresh.mockImplementation(() => new Promise((_, reject) => { rejectRefresh = reject }))
+
+    startBootPrefetch(queryClient, { pathname: '/', search: '' }, vi.fn().mockResolvedValue({}))
+
+    const statusUnsub = new QueryObserver(queryClient, {
+      queryKey: SETUP_STATUS_KEY,
+      enabled: false,
+    }).subscribe(() => undefined)
+    const probeUnsub = new QueryObserver(queryClient, {
+      queryKey: authKeys.sessionProbe,
+      enabled: false,
+    }).subscribe(() => undefined)
+
+    try {
+      rejectStatus(new Error('Network Error'))
+      rejectRefresh({ response: { status: 502 } })
+
+      await vi.waitFor(() => {
+        expect(queryClient.getQueryState(SETUP_STATUS_KEY)?.status).toBe('error')
+        expect(queryClient.getQueryState(authKeys.sessionProbe)?.status).toBe('error')
+      })
+      // Allow the prefetchQuery().then(...) microtask to settle and confirm entries stay intact.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(queryClient.getQueryState(SETUP_STATUS_KEY)?.status).toBe('error')
+      expect(queryClient.getQueryState(authKeys.sessionProbe)?.status).toBe('error')
+    } finally {
+      statusUnsub()
+      probeUnsub()
+    }
+  })
 })

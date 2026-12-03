@@ -377,22 +377,39 @@ async fn apply_repair(
     resolved: &TickerResult,
 ) -> AppResult<usize> {
     let mut tx = state.db.begin().await?;
+    // Scope both the affected-account lookup and the UPDATE to the original `(id, is_manual, isin)`
+    // set inside one transaction so a user editing a manual transaction over HTTP while the
+    // background OpenFIGI lookup is in flight is never overwritten.
     let account_ids: Vec<i64> = crate::db::query_scalar::<i64>(
-        "SELECT DISTINCT account_id FROM \"transaction\" WHERE is_manual = true AND ticker = $1",
+        "SELECT DISTINCT account_id FROM \"transaction\" \
+         WHERE id = ANY($1) AND is_manual = true AND ticker = $2",
     )
+    .bind(tx_ids)
     .bind(isin)
     .fetch_all(&mut tx)
     .await?;
 
+    if account_ids.is_empty() {
+        tx.commit().await?;
+        return Ok(0);
+    }
+
     let updated = crate::db::query(
-        "UPDATE \"transaction\" SET ticker = $2, name = COALESCE(name, $3) WHERE id = ANY($1)",
+        "UPDATE \"transaction\" SET ticker = $2, name = COALESCE(name, $3) \
+         WHERE id = ANY($1) AND is_manual = true AND ticker = $4",
     )
     .bind(tx_ids)
     .bind(&resolved.ticker)
     .bind(&resolved.name)
+    .bind(isin)
     .execute(&mut tx)
     .await?
     .rows_affected();
+
+    if updated == 0 {
+        tx.commit().await?;
+        return Ok(0);
+    }
 
     tracing::info!(
         "Repaired {updated} transaction(s): ISIN {isin} -> {}",
