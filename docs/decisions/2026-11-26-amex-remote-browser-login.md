@@ -58,7 +58,7 @@ Detecting the login from files, not through an automation protocol, is what keep
 - The AMEX session lasts about 6 hours. A scheduled sync after that cannot renew it alone: the member logs in again.
 - The profile on the volume holds live session cookies. It is `0700`, per member, and deleted when the member removes the connection.
 - The VNC socket has no VNC-level password (`SecurityTypes None`). It is a unix socket reachable only through the key-protected WebSocket; the sidecar's network must stay private.
-- The image no longer ships Camoufox, but still pins Firefox ESR from Debian, which follows the distribution's releases.
+- The image no longer ships Camoufox. It installs Mozilla's own Firefox release, keyed by Mozilla's signing-key fingerprint: Debian's ESR build left Akamai's sensor unvalidated (`_abck ~-1~`) and the login click was ignored, while the current release passed. The trade-off taken: it follows Mozilla's release channel, so a future release can change the fingerprint again.
 
 ## Consequences
 
