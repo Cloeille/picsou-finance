@@ -37,7 +37,7 @@ trusted for EUR valuation.
   shifted to `V59` when merged into `1.1.0`, which already had `V57`/`V58` published)
 - Reuses: `OpenFigiIsinConverter` (ISIN→ticker), `HoldingDedup` (VWAP), `CryptoEncryption`,
   `AccountService.liveBalanceEur` (net-worth valuation), `SchedulerService` (daily auto-sync)
-- `frontend/src/components/sync/IbkrFlexGuide.tsx` — collapsible Flex Query setup guide shown under the panel, connected or not (`sync.ibkr.guide.*`): the sections and fields the sync reads, the Last Business Day period without day-by-day breakout, and the Account ID warning (Open Positions without it are filed under an `ibkr_` account with no number, and the real `ibkr_<accountId>` account, still declared by its FlexStatement, is emptied).
+- `frontend/src/components/sync/IbkrFlexGuide.tsx` — collapsible Flex Query setup guide shown under the panel, connected or not (`sync.ibkr.guide.*`): the sections and fields the sync reads, the Last Business Day period without day-by-day breakout.
 - `frontend/src/components/sync/IbkrPanel.tsx` — **source of truth** for the IBKR connection UI (token + query id form → connect, status card, sync/disconnect, ConfirmDialog); `sync.ibkr.*` i18n keys in all four locales. Accepts optional `onConnected?: () => void` called on successful connect.
 - `frontend/src/pages/sync/IbkrTab.tsx` — one-line re-export: `export { IbkrPanel as IbkrTab }`. `SyncPage` imports unchanged; `onConnected` is left `undefined` on the Sync tab (no-op).
 - `frontend/src/components/shared/AddAccountModal.tsx` — imports `IbkrPanel`, exposes it via `ADD_ACCOUNT_SOURCES` (derived from `frontend/src/features/sync/connector-catalog.ts`) between DEGIRO and Amundi; `IbkrPanel onConnected={handleDone}` closes the modal on successful connect.

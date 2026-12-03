@@ -1,29 +1,17 @@
-import { useState } from "react"
-import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent } from "@/components/ui/card"
-import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
-import { IbkrFlexGuide } from "@/components/sync/IbkrFlexGuide"
-import {
-  ArrowsClockwise,
-  SignOut,
-  Key,
-  Hash,
-  Warning,
-  CircleNotch,
-} from "@phosphor-icons/react"
-import {
-  useIbkrStatus,
-  useConnectIbkr,
-  useSyncIbkr,
-  useDisconnectIbkr,
-} from "@/features/sync/hooks"
-import { extractErrorMessage } from "@/lib/errors"
-import { formatDateTime } from "@/lib/utils"
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { IbkrFlexGuide } from '@/components/sync/IbkrFlexGuide'
+import { ArrowsClockwise, SignOut, Key, Hash, Warning, CircleNotch } from '@phosphor-icons/react'
+import { useIbkrStatus, useConnectIbkr, useSyncIbkr, useDisconnectIbkr } from '@/features/sync/hooks'
+import { extractErrorMessage } from '@/lib/errors'
+import { formatDateTime } from '@/lib/utils'
 
 interface IbkrPanelProps {
   onConnected?: () => void
@@ -32,15 +20,15 @@ interface IbkrPanelProps {
 export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
   const { t } = useTranslation()
 
-  const [token, setToken] = useState("")
-  const [queryId, setQueryId] = useState("")
+  const [token, setToken] = useState('')
+  const [queryId, setQueryId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false)
 
   const { data: status, isLoading: statusLoading } = useIbkrStatus()
 
   const isConnected = status?.connected ?? false
-  const isError = status?.status === "ERROR"
+  const isError = status?.status === 'ERROR'
 
   const connectMutation = useConnectIbkr()
   const syncMutation = useSyncIbkr()
@@ -53,23 +41,18 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
       { token: token.trim(), queryId: queryId.trim() },
       {
         onSuccess: () => {
-          setToken("")
-          setQueryId("")
+          setToken('')
+          setQueryId('')
           setError(null)
           onConnected?.()
         },
-        onError: (err: unknown) =>
-          setError(
-            extractErrorMessage(err, t("sync.ibkr.errors.connectFailed"))
-          ),
-      }
+        onError: (err: unknown) => setError(extractErrorMessage(err, t('sync.ibkr.errors.connectFailed'))),
+      },
     )
   }
 
   if (statusLoading) {
-    return (
-      <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-    )
+    return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
   }
 
   return (
@@ -80,28 +63,21 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
           <CardContent className="flex items-center justify-between">
             <div className="flex flex-wrap items-center gap-3">
               {isError ? (
-                <Badge className="bg-destructive/10 text-destructive">
-                  {t("sync.ibkr.statusError")}
-                </Badge>
+                <Badge className="bg-destructive/10 text-destructive">{t('sync.ibkr.statusError')}</Badge>
               ) : (
                 <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                  {t("sync.ibkr.connected")}
+                  {t('sync.ibkr.connected')}
                 </Badge>
               )}
               {status.maskedToken && (
-                <span className="text-sm text-muted-foreground">
-                  {status.maskedToken}
-                </span>
+                <span className="text-sm text-muted-foreground">{status.maskedToken}</span>
               )}
               {status.lastSyncedAt ? (
                 <span className="text-xs text-muted-foreground">
-                  {t("common.labelColon", { label: t("sync.ibkr.lastSync") })}{" "}
-                  {formatDateTime(status.lastSyncedAt)}
+                  {t('common.labelColon', { label: t('sync.ibkr.lastSync') })} {formatDateTime(status.lastSyncedAt)}
                 </span>
               ) : (
-                <span className="text-xs text-muted-foreground">
-                  {t("sync.ibkr.neverSynced")}
-                </span>
+                <span className="text-xs text-muted-foreground">{t('sync.ibkr.neverSynced')}</span>
               )}
             </div>
           </CardContent>
@@ -122,31 +98,24 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
         /* Connected: sync + disconnect */
         <div className="flex flex-wrap gap-3">
           <Button
-            onClick={() =>
-              syncMutation.mutate(undefined, {
-                onSuccess: (accounts) => {
-                  setError(null)
-                  toast.success(
-                    t("sync.ibkr.syncedToast", { count: accounts.length })
-                  )
-                },
-                onError: (err: unknown) =>
-                  setError(
-                    extractErrorMessage(err, t("sync.ibkr.errors.syncFailed"))
-                  ),
-              })
-            }
+            onClick={() => syncMutation.mutate(undefined, {
+              onSuccess: (accounts) => {
+                setError(null)
+                toast.success(t('sync.ibkr.syncedToast', { count: accounts.length }))
+              },
+              onError: (err: unknown) => setError(extractErrorMessage(err, t('sync.ibkr.errors.syncFailed'))),
+            })}
             disabled={syncMutation.isPending}
           >
             {syncMutation.isPending ? (
               <>
                 <CircleNotch className="size-4 animate-spin" />
-                {t("sync.ibkr.syncing")}
+                {t('sync.ibkr.syncing')}
               </>
             ) : (
               <>
                 <ArrowsClockwise className="size-4" />
-                {t("sync.ibkr.sync")}
+                {t('sync.ibkr.sync')}
               </>
             )}
           </Button>
@@ -156,27 +125,25 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
             disabled={disconnectMutation.isPending}
           >
             <SignOut className="size-4" />
-            {t("sync.ibkr.disconnect")}
+            {t('sync.ibkr.disconnect')}
           </Button>
         </div>
       ) : (
         /* Not connected: token + query id form */
         <form onSubmit={handleConnect} className="mx-auto max-w-lg space-y-4">
-          <p className="text-sm text-muted-foreground">
-            {t("sync.ibkr.setupHint")}
-          </p>
+          <p className="text-sm text-muted-foreground">{t('sync.ibkr.setupHint')}</p>
           <Card size="sm">
             <CardContent className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="ibkr-token">
                   <Key className="mr-1 inline-block size-4" />
-                  {t("sync.ibkr.token")}
+                  {t('sync.ibkr.token')}
                 </Label>
                 <Input
                   id="ibkr-token"
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
-                  placeholder={t("sync.ibkr.tokenPlaceholder")}
+                  placeholder={t('sync.ibkr.tokenPlaceholder')}
                   autoComplete="off"
                   required
                 />
@@ -184,55 +151,47 @@ export function IbkrPanel({ onConnected }: IbkrPanelProps = {}) {
               <div className="space-y-2">
                 <Label htmlFor="ibkr-query">
                   <Hash className="mr-1 inline-block size-4" />
-                  {t("sync.ibkr.queryId")}
+                  {t('sync.ibkr.queryId')}
                 </Label>
                 <Input
                   id="ibkr-query"
                   value={queryId}
                   onChange={(e) => setQueryId(e.target.value)}
-                  placeholder={t("sync.ibkr.queryIdPlaceholder")}
+                  placeholder={t('sync.ibkr.queryIdPlaceholder')}
                   autoComplete="off"
                   required
                 />
               </div>
               <Button
                 type="submit"
-                disabled={
-                  connectMutation.isPending || !token.trim() || !queryId.trim()
-                }
+                disabled={connectMutation.isPending || !token.trim() || !queryId.trim()}
                 className="w-full"
               >
-                {connectMutation.isPending && (
-                  <CircleNotch className="size-4 animate-spin" />
-                )}
-                {t("sync.ibkr.connect")}
+                {connectMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
+                {t('sync.ibkr.connect')}
               </Button>
             </CardContent>
           </Card>
         </form>
       )}
 
-      <IbkrFlexGuide className={isConnected ? undefined : "mx-auto max-w-lg"} />
+      <IbkrFlexGuide className={isConnected ? undefined : 'mx-auto max-w-lg'} />
 
       <ConfirmDialog
         open={showDisconnectConfirm}
         onOpenChange={setShowDisconnectConfirm}
-        title={t("sync.ibkr.disconnect")}
-        description={t("sync.ibkr.disconnectConfirm")}
-        onConfirm={() =>
-          disconnectMutation.mutate(undefined, {
-            onSuccess: () => {
-              setShowDisconnectConfirm(false)
-              setError(null)
-            },
-            onError: (err: unknown) => {
-              setShowDisconnectConfirm(false)
-              setError(
-                extractErrorMessage(err, t("sync.ibkr.errors.disconnectFailed"))
-              )
-            },
-          })
-        }
+        title={t('sync.ibkr.disconnect')}
+        description={t('sync.ibkr.disconnectConfirm')}
+        onConfirm={() => disconnectMutation.mutate(undefined, {
+          onSuccess: () => {
+            setShowDisconnectConfirm(false)
+            setError(null)
+          },
+          onError: (err: unknown) => {
+            setShowDisconnectConfirm(false)
+            setError(extractErrorMessage(err, t('sync.ibkr.errors.disconnectFailed')))
+          },
+        })}
         loading={disconnectMutation.isPending}
       />
     </div>

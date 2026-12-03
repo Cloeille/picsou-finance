@@ -1577,8 +1577,7 @@
         "openPositions": "In the Open Positions section, choose the Summary option and tick at least these fields: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price and Level Of Detail.",
         "accountInformation": "In the Account Information section, tick Account ID and Currency. The account's base currency must be the euro.",
         "delivery": "At the bottom of the page, choose the XML format and the Last Business Day period, with no day-by-day breakout (Breakout by Day set to No). Save, then note the query's identifier (Query ID) shown in the list.",
-        "token": "On the same page, under Flex Web Service Configuration, enable the service and generate a token. Then paste the token and the Flex Query ID into the Picsou form.",
-        "accountIdWarning": "Without Account ID in Open Positions, the sync succeeds but empties the real account and files every position under an \"IBKR\" account with no number."
+        "token": "On the same page, under Flex Web Service Configuration, enable the service and generate a token. Then paste the token and the Flex Query ID into the Picsou form."
       }
     },
     "simplefin": {
