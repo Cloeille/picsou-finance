@@ -65,8 +65,13 @@ pub struct EnableBankingCallLog(Mutex<CallBuffer>);
 
 #[derive(Default)]
 struct CallBuffer {
-    entries: VecDeque<CallEntry>,
+    entries: VecDeque<RecordedCall>,
     body_chars: usize,
+}
+
+struct RecordedCall {
+    member_id: Option<i64>,
+    entry: CallEntry,
 }
 
 fn body_chars(entry: &CallEntry) -> usize {
@@ -97,38 +102,69 @@ impl EnableBankingCallLog {
         response_status: u16,
         response_body: &str,
     ) {
-        self.log(CallEntry {
-            timestamp,
-            method: method.to_owned(),
-            url: url.to_owned(),
-            request_body: Some(String::new()),
-            response_status,
-            response_body: Some(cap_body(response_body)),
-        });
+        self.record_for(None, timestamp, method, url, response_status, response_body);
+    }
+
+    pub fn record_for(
+        &self,
+        member_id: Option<i64>,
+        timestamp: DateTime<Utc>,
+        method: &str,
+        url: &str,
+        response_status: u16,
+        response_body: &str,
+    ) {
+        self.log_for(
+            member_id,
+            CallEntry {
+                timestamp,
+                method: method.to_owned(),
+                url: url.to_owned(),
+                request_body: Some(String::new()),
+                response_status,
+                response_body: Some(cap_body(response_body)),
+            },
+        );
     }
 
     pub fn log(&self, entry: CallEntry) {
+        self.log_for(None, entry);
+    }
+
+    pub fn log_for(&self, member_id: Option<i64>, entry: CallEntry) {
         let mut buffer = self.0.lock().unwrap_or_else(|e| e.into_inner());
         buffer.body_chars += body_chars(&entry);
-        buffer.entries.push_back(entry);
+        buffer.entries.push_back(RecordedCall { member_id, entry });
         while buffer.entries.len() > MAX_CALL_LOG_ENTRIES
             || (buffer.body_chars > MAX_CALL_LOG_TOTAL_BODY_CHARS && buffer.entries.len() > 1)
         {
             if let Some(oldest) = buffer.entries.pop_front() {
-                buffer.body_chars -= body_chars(&oldest);
+                buffer.body_chars -= body_chars(&oldest.entry);
             }
         }
     }
 
     /// Newest first.
     pub fn entries(&self) -> Vec<CallEntry> {
+        self.entries_excluding(&std::collections::HashSet::new())
+    }
+
+    /// Newest first, excluding entries attributed to any member in `excluded_members`.
+    pub fn entries_excluding(
+        &self,
+        excluded_members: &std::collections::HashSet<i64>,
+    ) -> Vec<CallEntry> {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entries
             .iter()
             .rev()
-            .cloned()
+            .filter(|rec| {
+                rec.member_id
+                    .is_none_or(|id| !excluded_members.contains(&id))
+            })
+            .map(|rec| rec.entry.clone())
             .collect()
     }
 
@@ -137,8 +173,24 @@ impl EnableBankingCallLog {
     }
 }
 
-async fn eb_call_log(State(state): State<AppState>) -> axum::Json<Vec<CallEntry>> {
-    axum::Json(state.admin.eb_calls.entries())
+async fn eb_call_log(
+    State(state): State<AppState>,
+    auth: crate::auth::Auth,
+) -> crate::error::AppResult<axum::Json<Vec<CallEntry>>> {
+    let excluded: std::collections::HashSet<i64> = crate::db::query_scalar::<i64>(
+        "SELECT u.member_id FROM app_user u \
+         JOIN family_member m ON m.id = u.member_id \
+         WHERE u.member_id <> $1 \
+           AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '' OR m.is_managed = false)",
+    )
+    .bind(auth.user.member_id)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .collect();
+    Ok(axum::Json(
+        state.admin.eb_calls.entries_excluding(&excluded),
+    ))
 }
 
 async fn clear_eb_call_log(State(state): State<AppState>) -> StatusCode {

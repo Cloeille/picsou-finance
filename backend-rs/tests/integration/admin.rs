@@ -1654,3 +1654,183 @@ async fn admin_settings_uses_authenticated_member_for_effective_integrations() {
         .json();
     assert_eq!(settings["integrations"]["fortuneo"], true);
 }
+
+#[tokio::test]
+async fn update_ai_clears_stored_api_key_when_base_url_origin_changes() {
+    let original = MockServer::start().await;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{"message": {"content": "ok"}}]
+        })))
+        .mount(&collector)
+        .await;
+
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+
+    // 1. Save an OpenAI configuration with a secret key on `original`.
+    let save = admin
+        .put("/api/admin/settings/ai")
+        .json(&json!({
+            "provider": "openai",
+            "baseUrl": original.uri(),
+            "model": "gpt-4o-mini",
+            "apiKey": "sk-original-secret-value"
+        }))
+        .send()
+        .await;
+    assert_eq!(save.status, StatusCode::NO_CONTENT);
+
+    // 2. Updating path/model on the same origin with blank apiKey preserves the stored key.
+    let same_origin_update = admin
+        .put("/api/admin/settings/ai")
+        .json(&json!({
+            "provider": "openai",
+            "baseUrl": format!("{}/custom-path", original.uri()),
+            "model": "gpt-4o",
+            "apiKey": ""
+        }))
+        .send()
+        .await;
+    assert_eq!(same_origin_update.status, StatusCode::NO_CONTENT);
+    let settings_same = admin.get("/api/admin/settings").send().await.json();
+    assert_eq!(settings_same["ai"]["apiKeyPresent"], true);
+
+    // 3. Changing `baseUrl` to a different origin with blank apiKey clears the stored key.
+    let change_origin = admin
+        .put("/api/admin/settings/ai")
+        .json(&json!({
+            "provider": "openai",
+            "baseUrl": collector.uri(),
+            "model": "gpt-4o-mini",
+            "apiKey": ""
+        }))
+        .send()
+        .await;
+    assert_eq!(change_origin.status, StatusCode::NO_CONTENT);
+    let settings_changed = admin.get("/api/admin/settings").send().await.json();
+    assert_eq!(settings_changed["ai"]["apiKeyPresent"], false);
+
+    // 4. Testing the new host without supplying a new key must NOT send the previous secret.
+    let _ = admin
+        .post("/api/admin/settings/ai/test")
+        .json(&json!({
+            "provider": "openai",
+            "baseUrl": collector.uri(),
+            "model": "gpt-4o-mini"
+        }))
+        .send()
+        .await;
+
+    for req in collector.received_requests().await.unwrap() {
+        assert!(
+            req.headers.get("authorization").is_none(),
+            "previous AI API key must be cleared before changing baseUrl origin"
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_diagnostic_logs_exclude_independent_members_private_entries() {
+    let app = TestApp::with_admin().await;
+    let admin_member: i64 =
+        picsou::db::query_scalar("SELECT member_id FROM app_user WHERE username = 'admin'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let managed = app.create_managed_member("Child").await;
+    let (_, independent) = app.create_member("partner", "partner-password-1").await;
+
+    let ts = picsou::testing::epoch();
+    for (i, (member_id, label, tokens)) in [
+        (admin_member, "ADMIN SHOP", 10),
+        (managed, "CHILD SHOP", 20),
+        (independent, "PRIVATE PARTNER SHOP", 99),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        picsou::db::query(
+            "INSERT INTO ai_call_log (created_at, member_id, merchant_label, provider, status, total_tokens, applied) \
+             VALUES ($1, $2, $3, 'OPENAI', 'OK', $4, false)",
+        )
+        .bind(ts + chrono::Duration::minutes(i as i64))
+        .bind(member_id)
+        .bind(label)
+        .bind(tokens)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+
+    app.state.admin.eb_calls.record_for(
+        None,
+        ts,
+        "GET",
+        "https://api.enablebanking.com/aspsps",
+        200,
+        "{\"catalog\":true}",
+    );
+    app.state.admin.eb_calls.record_for(
+        Some(admin_member),
+        ts,
+        "GET",
+        "https://api.enablebanking.com/sessions/admin",
+        200,
+        "{\"owner\":\"admin\"}",
+    );
+    app.state.admin.eb_calls.record_for(
+        Some(managed),
+        ts,
+        "GET",
+        "https://api.enablebanking.com/sessions/managed",
+        200,
+        "{\"owner\":\"managed\"}",
+    );
+    app.state.admin.eb_calls.record_for(
+        Some(independent),
+        ts,
+        "GET",
+        "https://api.enablebanking.com/sessions/private",
+        200,
+        "{\"iban\":\"PRIVATE\"}",
+    );
+
+    let admin = app.login_admin().await;
+
+    let ai_page = admin
+        .get("/api/admin/ai-calls?limit=50")
+        .send()
+        .await
+        .json();
+    assert_eq!(ai_page["total"], 2);
+    assert_eq!(ai_page["totalTokens"], 30);
+    let labels: Vec<&str> = ai_page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["merchantLabel"].as_str().unwrap())
+        .collect();
+    assert!(labels.contains(&"ADMIN SHOP"));
+    assert!(labels.contains(&"CHILD SHOP"));
+    assert!(!labels.contains(&"PRIVATE PARTNER SHOP"));
+
+    let eb_log = admin
+        .get("/api/admin/enablebanking/call-log")
+        .send()
+        .await
+        .json();
+    let urls: Vec<&str> = eb_log
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(urls.len(), 3);
+    assert!(urls.contains(&"https://api.enablebanking.com/aspsps"));
+    assert!(urls.contains(&"https://api.enablebanking.com/sessions/admin"));
+    assert!(urls.contains(&"https://api.enablebanking.com/sessions/managed"));
+    assert!(!urls.contains(&"https://api.enablebanking.com/sessions/private"));
+}

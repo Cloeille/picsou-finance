@@ -55,7 +55,7 @@ fn models_err(message: impl Into<String>) -> axum::Json<AiModelsResponse> {
     })
 }
 
-fn same_origin(a: &str, b: &str) -> bool {
+pub(crate) fn same_origin(a: &str, b: &str) -> bool {
     matches!(
         (reqwest::Url::parse(a), reqwest::Url::parse(b)),
         (Ok(a), Ok(b)) if a.origin() == b.origin()
@@ -279,23 +279,44 @@ fn int_param(query: &HashMap<String, String>, name: &str, default: i32) -> AppRe
 
 pub async fn calls(
     State(state): State<AppState>,
+    auth: crate::auth::Auth,
     Query(query): Query<HashMap<String, String>>,
 ) -> AppResult<axum::Json<AiCallLogPage>> {
     let limit = int_param(&query, "limit", 50)?.clamp(1, 200);
     let offset = int_param(&query, "offset", 0)?.max(0);
     let page = offset / limit;
+    let viewer_member_id = auth.user.member_id;
+    // Exclude independent family members (other than the admin caller) so the diagnostic log
+    // never exposes unshared transaction labels, amounts, or categorization prompts.
     let items: Vec<AiCallLogResponse> = crate::db::query_as(
         "SELECT id, created_at, member_id, transaction_id, merchant_label, batch_id::text AS batch_id, provider, model, prompt, \
          response, prompt_tokens, completion_tokens, total_tokens, latency_ms, status, error, chosen_slug, \
-         confidence, applied FROM ai_call_log ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+         confidence, applied FROM ai_call_log \
+         WHERE NOT EXISTS ( \
+             SELECT 1 FROM app_user u \
+             JOIN family_member m ON m.id = u.member_id \
+             WHERE u.member_id = ai_call_log.member_id \
+               AND u.member_id <> $1 \
+               AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '' OR m.is_managed = false) \
+         ) \
+         ORDER BY created_at DESC LIMIT $2 OFFSET $3",
     )
+    .bind(viewer_member_id)
     .bind(i64::from(limit))
     .bind(i64::from(page) * i64::from(limit))
     .fetch_all(&state.db)
     .await?;
     let (total, total_tokens): (i64, i64) = crate::db::query_as(
-        "SELECT count(*), COALESCE(sum(total_tokens), 0)::bigint FROM ai_call_log",
+        "SELECT count(*), COALESCE(sum(total_tokens), 0)::bigint FROM ai_call_log \
+         WHERE NOT EXISTS ( \
+             SELECT 1 FROM app_user u \
+             JOIN family_member m ON m.id = u.member_id \
+             WHERE u.member_id = ai_call_log.member_id \
+               AND u.member_id <> $1 \
+               AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '' OR m.is_managed = false) \
+         )",
     )
+    .bind(viewer_member_id)
     .fetch_one(&state.db)
     .await?;
     Ok(axum::Json(AiCallLogPage {

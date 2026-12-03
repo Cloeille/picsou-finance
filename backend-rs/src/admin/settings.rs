@@ -796,18 +796,40 @@ pub async fn update_ai(
     let next_provider = AiProvider::from_key(Some(&provider));
     let saved_provider =
         AiProvider::from_key(settings::read(&state, AI_PROVIDER).await?.as_deref());
+    let saved_base_url = settings::read(&state, AI_BASE_URL)
+        .await?
+        .unwrap_or_default();
+    let saved_effective_base = {
+        let trimmed = saved_base_url.trim();
+        if !trimmed.is_empty() {
+            trimmed
+        } else {
+            saved_provider
+                .and_then(|p| p.default_base_url())
+                .unwrap_or_default()
+        }
+    };
+    let next_effective_base = req
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .or_else(|| next_provider.and_then(|p| p.default_base_url()))
+        .unwrap_or_default();
+    let host_changed = saved_provider != next_provider
+        || !super::ai::same_origin(saved_effective_base, next_effective_base);
     let key = if next_provider.is_none() {
         Some(String::new())
     } else {
         match req.api_key.as_deref().filter(|k| !k.trim().is_empty()) {
             Some(raw) => Some(encrypt(&state.crypto, raw)?),
-            None if saved_provider != next_provider => Some(String::new()),
+            None if host_changed => Some(String::new()),
             None => None,
         }
     };
-    // The key is cleared before the provider is written: a failed or concurrent write must never
-    // leave the old key paired with the host of the new provider.
-    if saved_provider != next_provider {
+    // The key is cleared before the provider or base URL is written: a failed or concurrent write
+    // must never leave the old key paired with a different provider or host origin.
+    if host_changed {
         settings::upsert(&state.db, AI_API_KEY, "").await?;
     }
     settings::upsert(&state.db, AI_PROVIDER, &provider).await?;
