@@ -14,9 +14,9 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.0",
-    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
-    "@hookform/resolvers": "^7.0.8",
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "@fontsource-variable/libre-franklin": "^5.3.0",
+    "@hookform/resolvers": "^7.0.9",
     "@novnc/novnc": "1.7.0",
     "@phosphor-icons/react": "^2.1.10",
     "@sentry/react": "^11.20.0",

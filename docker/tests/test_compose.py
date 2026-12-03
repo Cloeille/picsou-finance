@@ -142,7 +142,7 @@ class ComposeHardeningTest(unittest.TestCase):
                     if name.endswith("-auth")
                     and "SIDECAR_BASE: sidecar-camoufox" in service_block(name, compose_file)
                 ]
-                self.assertEqual(sorted(camoufox_services), ["amex-auth", "bnp-auth", "revolut-auth"])
+                self.assertEqual(sorted(camoufox_services), ["bnp-auth", "revolut-auth"])
                 for name in camoufox_services:
                     with self.subTest(service=name):
                         self.assertRegex(service_block(name, compose_file), r"(?m)^    init: true$")
@@ -159,7 +159,9 @@ class ComposeHardeningTest(unittest.TestCase):
                 self.assertGreaterEqual(len(sidecars), 11)
                 for name in sidecars:
                     block = service_block(name, compose_file)
-                    expected_mem = "256m" if "SIDECAR_BASE: sidecar-python" in block else "1g"
+                    # amex-auth is on the python base but runs a whole Firefox and Xvnc.
+                    browserless = "SIDECAR_BASE: sidecar-python" in block and name != "amex-auth"
+                    expected_mem = "256m" if browserless else "1g"
                     with self.subTest(service=name):
                         self.assertRegex(block, rf"(?m)^    mem_limit: {expected_mem}$")
                         self.assertRegex(block, r'(?m)^    cap_drop: \["ALL"\]$')
