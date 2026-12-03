@@ -224,6 +224,7 @@ pub async fn initiate_auth(
             Pending {
                 login: login.to_owned(),
                 password: password.to_owned(),
+                site: None,
                 expires_at: now + chrono::Duration::seconds(PENDING_CREDENTIALS_SECONDS),
                 member_id,
                 generation,

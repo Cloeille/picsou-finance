@@ -1,6 +1,6 @@
-# Feature: CIC online-banking sync (livrets)
+# Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-11-01
+> Last updated: 2026-12-03
 
 ## Context
 
@@ -128,6 +128,43 @@ balance.
   since axum drops a handler whose client left. A
   completion lost without an answer (network error, 502/504) keeps the waiting card and polls the
   session status for up to 150 s instead of reporting a failure.
+
+## Crédit Mutuel
+
+Crédit Mutuel's customer site (`www.creditmutuel.fr`) is the same platform as CIC's on another
+host: same login form, same second factor, same accounts page. The connector serves both, and the
+login says which site it is for.
+
+- **Login**: `POST /api/cic/auth/initiate` takes an optional `bank`, `CIC` (the default) or
+  `CREDIT_MUTUEL`, by its exact name; another value is refused (422) before the login budget and
+  the sidecar. `CicPanel` adds the choice to the login form (`sync.cic.bank`).
+- **Stored with the credentials**: the encrypted credentials are `{login, password}` for CIC, as
+  before, and `{login, password, bank: "CREDIT_MUTUEL"}` for Crédit Mutuel. No schema change. A
+  reconnection and the unattended re-login of a sync read the site there, so stored credentials
+  only ever go back to the site they were typed for; credentials naming another site are
+  unreadable: nothing is sent, and a sync of that session fails with `SESSION_EXPIRED`. A session
+  without stored credentials reads as CIC. A login at one site does not replay the session stored
+  for the other.
+- **Sidecar**: every body the backend sends for a Crédit Mutuel login carries
+  `bank: "CREDIT_MUTUEL"` (`/initiate`, `/complete`, `/accounts/listing`). A CIC body carries no
+  `bank`, so it is what it was. The in-process connector (`native_sidecars/cic.rs`) keeps one
+  client per site, each with its own pending second factors: a confirmation started at one site
+  cannot be completed at the other. `CREDIT_MUTUEL_BASE_URL` overrides the host, for tests.
+- **In-process connector only**: the deprecated Python `cic-auth` container refuses the unknown
+  `bank` field, so a Crédit Mutuel login needs `APP_NATIVE_SIDECARS=true` or
+  `CIC_AUTH_URL=native://cic-auth`. Without it the login fails with `UPSTREAM_UNAVAILABLE`.
+- **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
+  `account.provider` is `Crédit Mutuel`, which also names the connection
+  (`connectionLabel`); the external id keeps the connector's `cic_` prefix. A sync only closes unlisted accounts of its own site: accounts imported from the
+  other site by an earlier connection are left as they were.
+- **Going back to an older version**: a version that predates this ignores the stored `bank` and
+  would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
+  connected to Crédit Mutuel disconnects before the downgrade.
+- **One connection per member**: a member is connected to CIC or to Crédit Mutuel, not both, as a
+  Banque Populaire member is connected to one regional bank.
+- **Not covered**: the federations whose customer space lives under a sub-path of
+  `www.creditmutuel.fr` instead of `/fr/banque/`, and Crédit Mutuel Arkéa (Bretagne, Sud-Ouest),
+  which runs another platform.
 
 ## Connection lifecycle
 

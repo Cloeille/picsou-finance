@@ -21,6 +21,7 @@ use crate::http::json::Path;
 use crate::ledger::accounts;
 use crate::ledger::locks::LockedConnection;
 use crate::ledger::model::{Account, AccountType, CORUM_LIFE_EXTERNAL_ID_PREFIX};
+use crate::ledger::providers;
 
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -186,7 +187,11 @@ async fn label(
         K::Exchange => connection.discriminator.clone(),
         K::Amundi => "Amundi".to_owned(),
         K::Cmes => "Crédit Mutuel / CIC Épargne Salariale".to_owned(),
-        K::Cic => "CIC".to_owned(),
+        // One connector for two banks: the connection is named after the one it logged in to.
+        K::Cic if account.provider.as_deref() == Some(providers::CREDIT_MUTUEL) => {
+            providers::CREDIT_MUTUEL.to_owned()
+        }
+        K::Cic => providers::CIC.to_owned(),
         K::Natixis => "Natixis Interépargne".to_owned(),
         K::TradeRepublic => "Trade Republic".to_owned(),
         K::BourseDirect => "Bourse Direct".to_owned(),
