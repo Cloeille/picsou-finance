@@ -1,5 +1,6 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
+import { useProfileStore } from '@/stores/profile-store'
 import { familyApi } from './api'
 
 /**
@@ -57,8 +58,15 @@ export function useCreateUserWithLogin() {
 }
 
 export function useDeleteMember() {
+  const queryClient = useQueryClient()
   return useInvalidatingMutation({
     mutationFn: (id: number) => familyApi.deleteMember(id),
+    onSuccess: (_, id) => {
+      if (useProfileStore.getState().activeMemberId === id) {
+        useProfileStore.getState().reset()
+        void queryClient.invalidateQueries()
+      }
+    },
     invalidates: [['family', 'members'], ['family', 'dashboard']],
     awaitRefresh: true,
   })

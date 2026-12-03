@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAppStore } from '@/stores/app-store'
 import type { Account } from '@/types/api'
 
 const hooks = vi.hoisted(() => ({
@@ -797,5 +798,30 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
 
     expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'common.actions' })).not.toBeInTheDocument()
+  })
+
+  it('masks credit card reward points when privacy mode hides amounts', () => {
+    try {
+      useAppStore.getState().setHideAmounts(true)
+      hooks.useAccount.mockReturnValue({
+        data: {
+          ...PER_ACCOUNT,
+          type: 'CREDIT_CARD',
+          name: 'Gold Card',
+          rewardPoints: 14500,
+          rewardUnit: 'POINTS',
+        },
+        isLoading: false,
+      })
+      renderPath('/accounts/42')
+
+      const label = screen.getByText('accounts.amex.miles')
+      const valueEl = label.nextElementSibling
+      expect(valueEl).toHaveTextContent('*****')
+      expect(valueEl?.textContent).not.toMatch(/\d/)
+    } finally {
+      cleanup()
+      useAppStore.getState().setHideAmounts(false)
+    }
   })
 })
