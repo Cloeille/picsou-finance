@@ -33,6 +33,8 @@ const MAX_TICKER_LEN: usize = 30;
 const MAX_NAME_LEN: usize = 100;
 /// transaction.description is VARCHAR(255).
 const MAX_DESCRIPTION_LEN: usize = 255;
+/// No real position holds this many units; above it, quantity × a daily quote may not fit a decimal.
+const MAX_PLAUSIBLE_QUANTITY: Decimal = Decimal::from_parts(0, 0x0001_0000, 0, false, 0);
 /// Prefix of the external id of an imported trade, followed by IBKR's tradeID.
 const TRADE_ID_PREFIX: &str = "ibkr_trade_";
 /// Days asked again before the day the history was last fetched through: a trade IBKR reports
@@ -837,6 +839,16 @@ fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> Option<N
             }
         }
     };
+    // The rebuild multiplies the stored quantity by the price and by every day's quote: refuse a
+    // row whose products would not fit, so a malformed one cannot stop the replay later.
+    if let Some(price) = price {
+        price
+            .checked_mul(trade.quantity)?
+            .checked_add(fees.unwrap_or_default())?;
+    }
+    if trade.quantity > MAX_PLAUSIBLE_QUANTITY {
+        return None;
+    }
     let side = if trade.is_buy { "Buy" } else { "Sell" };
     let description = format!("{side} {} {}", trade.quantity.normalize(), line.ticker);
     let mut row = NewTransaction::new(
@@ -1199,6 +1211,15 @@ mod tests {
         let mut absurd = trade("USD", Some("2"), None);
         absurd.trade.trade_price = Some(Decimal::MAX);
         assert!(trade_row(7, &absurd, "x".into()).is_none());
+        // With netCash set, the gross is not computed: quantity × price is still checked.
+        let mut product = trade("EUR", Some("1"), None);
+        product.trade.net_cash = Some(d("-1"));
+        product.trade.trade_price = Some(Decimal::MAX / d("2"));
+        product.trade.quantity = d("4");
+        assert!(trade_row(7, &product, "x".into()).is_none());
+        let mut huge = trade("EUR", Some("1"), None);
+        huge.trade.quantity = MAX_PLAUSIBLE_QUANTITY + Decimal::ONE;
+        assert!(trade_row(7, &huge, "x".into()).is_none());
     }
 
     #[test]

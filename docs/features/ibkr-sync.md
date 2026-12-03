@@ -113,8 +113,10 @@ sync, and sold lines stay visible.
   `ibCommissionCurrency` is neither the trade currency nor EUR (a EUR commission on a foreign
   trade is taken out of `netCash`). Without a rate a non-EUR trade stays in its own currency,
   prefetched before the write transaction. The ticker is resolved like the holding's (ISIN,
-  then symbol), so the replay and the holdings agree. A row whose amounts overflow a decimal
-  (a malformed price or rate) is skipped with a warning rather than stopping the import.
+  then symbol), so the replay and the holdings agree. A row whose amounts would overflow a
+  decimal, here or in the replay (a malformed price, rate or quantity), is skipped with a
+  warning rather than stopping the import; the account's progress still moves past it, so it is
+  not asked again before a reconnection.
 - **History.** The prices of every traded line are backfilled from the oldest trade, then
   `ledger/reconstruct.rs` replays the trades into the holes of the balance history, anchored
   on today's holdings, on every import (not only when the ledger changed, so a failed rebuild

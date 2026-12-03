@@ -1222,3 +1222,85 @@ async fn an_account_without_opening_date_does_not_block_the_others() {
     .unwrap();
     assert_eq!(other_progress, 0, "U7654321 waits for its opening date");
 }
+
+#[tokio::test]
+async fn an_import_overtaken_by_a_reconnection_writes_nothing() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    // The history answers slowly enough for a reconnection to land meanwhile.
+    Mock::given(method("GET"))
+        .and(path("/SendRequest"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(k, _)| k == "fd"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            "<FlexStatementResponse><Status>Success</Status>\
+             <ReferenceCode>5550002</ReferenceCode></FlexStatementResponse>",
+        ))
+        .with_priority(2)
+        .mount(&f.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/GetStatement"))
+        .and(query_param("q", "5550002"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(TRADES)
+                .set_delay(std::time::Duration::from_secs(2)),
+        )
+        .mount(&f.server)
+        .await;
+
+    let response = f.admin.post("/api/ibkr/sync").send().await;
+    assert_eq!(response.status, StatusCode::OK);
+    let id = response.json()[0]["id"].as_i64().unwrap();
+    f.connect().await;
+    // Now wait for the import the first sync started.
+    let connection_id: i64 = picsou::db::query_scalar("SELECT id FROM ibkr_connection")
+        .fetch_one(&f.app.state.db)
+        .await
+        .unwrap();
+    for _ in 0..600 {
+        if !ibkr::trade_history_running(&f.app.state, connection_id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        f.trades(id).await.is_empty(),
+        "no trade from the previous credentials"
+    );
+    assert_eq!(f.trades_fetched_through().await, None);
+}
+
+#[tokio::test]
+async fn the_past_is_drawn_again_when_a_price_arrives_later() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    f.flex_history(TRADES).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    let drawn_on = |day: &'static str| {
+        let db = f.app.state.db.clone();
+        async move {
+            picsou::db::query_scalar::<i64>(
+                "SELECT count(*) FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+            )
+            .bind(id)
+            .bind(chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap())
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(drawn_on("2025-03-05").await, 0, "no price that day yet");
+
+    // The price arrives; the next sync has no new trade, yet draws the day.
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(drawn_on("2025-03-05").await, 1);
+}
