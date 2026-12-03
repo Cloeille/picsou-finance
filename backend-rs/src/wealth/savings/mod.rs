@@ -48,6 +48,24 @@ pub trait AccountResponses: Send + Sync {
     ) -> AppResult<serde_json::Value> {
         self.to_response(state, account).await
     }
+
+    async fn to_responses_on(
+        &self,
+        state: &AppState,
+        conn: &mut crate::db::DbHandle<'_>,
+        accounts: &[Account],
+        _preloaded_batch: Option<&crate::ledger::valuation::ValuationBatch>,
+    ) -> AppResult<std::collections::HashMap<i64, serde_json::Value>> {
+        let mut out = std::collections::HashMap::with_capacity(accounts.len());
+        for account in accounts {
+            if out.contains_key(&account.id) {
+                continue;
+            }
+            let value = self.to_response_on(state, &mut *conn, account).await?;
+            out.insert(account.id, value);
+        }
+        Ok(out)
+    }
 }
 
 /// The savings domain's state: the AccountResponses seam, wired once at start (until then the

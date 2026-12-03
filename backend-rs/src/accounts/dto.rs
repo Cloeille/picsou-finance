@@ -742,37 +742,49 @@ pub async fn to_response(
     Ok(response)
 }
 
-/// The viewer's responses over readable accounts, with their shares and display prefs.
-pub async fn responses_for_viewer(
+/// Batched counterpart of [`to_response`] (viewer-less, no share/display-pref overlays), keyed by
+/// account id. Reuses `preloaded_batch` when the caller already loaded one covering `accounts`.
+pub async fn to_responses_batch(
     conn: &mut DbHandle<'_>,
     prices: &dyn PriceRead,
     accounts: &[Account],
-    shares: &HashMap<i64, Decimal>,
-    prefs: &HashMap<i64, AccountDisplayPref>,
-    viewer_id: i64,
+    preloaded_batch: Option<&valuation::ValuationBatch>,
     today: NaiveDate,
-) -> AppResult<Vec<AccountResponse>> {
+) -> AppResult<HashMap<i64, AccountResponse>> {
     if accounts.is_empty() {
-        return Ok(Vec::new());
+        return Ok(HashMap::new());
     }
-    let all_ids: Vec<i64> = accounts.iter().map(|a| a.id).collect();
-    let real_estate_ids: Vec<i64> = accounts
+    let mut seen = std::collections::HashSet::with_capacity(accounts.len());
+    let unique: Vec<Account> = accounts
+        .iter()
+        .filter(|a| seen.insert(a.id))
+        .map(|a| super::scale::fixed(a.clone()))
+        .collect();
+    let all_ids: Vec<i64> = unique.iter().map(|a| a.id).collect();
+    let real_estate_ids: Vec<i64> = unique
         .iter()
         .filter(|a| a.account_type == AccountType::RealEstate)
         .map(|a| a.id)
         .collect();
-    let scpi_ids: Vec<i64> = accounts
+    let scpi_ids: Vec<i64> = unique
         .iter()
         .filter(|a| a.account_type == AccountType::Scpi)
         .map(|a| a.id)
         .collect();
 
-    let batch = valuation::ValuationBatch::load(&mut *conn, accounts).await?;
+    let owned_batch;
+    let batch = match preloaded_batch {
+        Some(b) => b,
+        None => {
+            owned_batch = valuation::ValuationBatch::load(&mut *conn, &unique).await?;
+            &owned_batch
+        }
+    };
     let real_estate = real_estate_of_accounts(&mut *conn, &real_estate_ids).await?;
     let valued_ids: Vec<i64> = real_estate.keys().copied().collect();
     let last_valued = last_valued_at_of_accounts(&mut *conn, &valued_ids).await?;
     let scpi = scpi_positions_of(&mut *conn, &scpi_ids).await?;
-    let linked_ids: Vec<i64> = accounts
+    let linked_ids: Vec<i64> = unique
         .iter()
         .filter(|a| a.account_type == AccountType::Loan)
         .filter_map(|a| batch.debts.get(&a.id).and_then(|d| d.linked_account_id))
@@ -787,25 +799,15 @@ pub async fn responses_for_viewer(
             .collect()
     };
     let mut savings_configs = savings_configs_of_accounts(&mut *conn, &all_ids).await?;
-    let account_refs: Vec<&Account> = accounts.iter().collect();
+    let account_refs: Vec<&Account> = unique.iter().collect();
     let mut tracked_tickers = tracked_fund::tracked_tickers(&mut *conn, &account_refs).await?;
 
-    let mut out = Vec::with_capacity(accounts.len());
-    for account in accounts {
-        let balance_eur = valuation::valuation_from_batch(prices, account, &batch, today)
+    let mut out = HashMap::with_capacity(unique.len());
+    for account in &unique {
+        let balance_eur = valuation::valuation_from_batch(prices, account, batch, today)
             .await
             .live_eur;
         let mut response = AccountResponse::from_account(account, balance_eur);
-        response.share_percent = shares
-            .get(&account.id)
-            .copied()
-            .filter(|s| *s != FULL_SHARE);
-        response.is_owner = Some(viewer_id == account.member_id);
-        if response.is_owner == Some(false)
-            && let Some(institution) = response.institution.as_mut()
-        {
-            institution.has_logo = false;
-        }
         match account.account_type {
             AccountType::RealEstate => {
                 if let Some(meta) = real_estate.get(&account.id) {
@@ -831,6 +833,40 @@ pub async fn responses_for_viewer(
         }
         response.savings_config = savings_configs.remove(&account.id);
         response.tracked_ticker = tracked_tickers.remove(&account.id);
+        out.insert(account.id, response);
+    }
+    Ok(out)
+}
+
+/// The viewer's responses over readable accounts, with their shares and display prefs.
+pub async fn responses_for_viewer(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    accounts: &[Account],
+    shares: &HashMap<i64, Decimal>,
+    prefs: &HashMap<i64, AccountDisplayPref>,
+    viewer_id: i64,
+    today: NaiveDate,
+) -> AppResult<Vec<AccountResponse>> {
+    if accounts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut base = to_responses_batch(conn, prices, accounts, None, today).await?;
+    let mut out = Vec::with_capacity(accounts.len());
+    for account in accounts {
+        let Some(mut response) = base.remove(&account.id) else {
+            continue;
+        };
+        response.share_percent = shares
+            .get(&account.id)
+            .copied()
+            .filter(|s| *s != FULL_SHARE);
+        response.is_owner = Some(viewer_id == account.member_id);
+        if response.is_owner == Some(false)
+            && let Some(institution) = response.institution.as_mut()
+        {
+            institution.has_logo = false;
+        }
         out.push(response.with_display_prefs(prefs.get(&account.id)));
     }
     Ok(out)
