@@ -1210,12 +1210,12 @@
       },
       "guide": {
         "title": "Configurar la consulta Flex",
-        "open": "En el Client Portal de IBKR: Performance & Reports, Flex Queries, y crea una Activity Flex Query (botón +).",
-        "openPositions": "Sección Open Positions, opción Summary: marca al menos Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price y Level Of Detail.",
-        "accountInformation": "Sección Account Information: marca Account ID y Currency (la divisa base de la cuenta debe ser el euro).",
-        "delivery": "Al final de la página: formato XML, periodo Last Business Day, formato de fecha yyyyMMdd. Guarda y anota el identificador de la consulta (Query ID).",
-        "token": "En la misma página, en Flex Web Service Configuration: activa el servicio y genera un token. Pega el token y el Query ID en Picsou.",
-        "accountIdWarning": "Sin Account ID en Open Positions, la sincronización funciona pero guarda las posiciones en una cuenta sin número, junto a la cuenta real."
+        "open": "En el Client Portal de IBKR, abre el menú Performance & Reports y luego Flex Queries, y crea una Activity Flex Query con el botón +.",
+        "openPositions": "En la sección Open Positions, elige la opción Summary y marca al menos estos campos: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price y Level Of Detail.",
+        "accountInformation": "En la sección Account Information, marca Account ID y Currency. La divisa base de la cuenta debe ser el euro.",
+        "delivery": "Al final de la página, elige el formato XML y el periodo Last Business Day, sin desglose por día (Breakout by Day en No). Guarda y anota el identificador de la consulta (Query ID) que aparece en la lista.",
+        "token": "En la misma página, en Flex Web Service Configuration, activa el servicio y genera un token. Después pega el token y el ID de la consulta Flex en el formulario de Picsou.",
+        "accountIdWarning": "Sin Account ID en Open Positions, la sincronización funciona pero vacía la cuenta real y guarda todas las posiciones en una cuenta «IBKR» sin número."
       }
     },
     "simplefin": {
