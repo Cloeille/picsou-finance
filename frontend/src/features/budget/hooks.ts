@@ -272,6 +272,7 @@ export function useCategoryDetail(categoryId: number, period: CashflowPeriod, an
     queryFn: () => budgetApi.getCategoryDetail(categoryId, period, anchor),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
+    enabled: Number.isFinite(categoryId) && categoryId > 0,
   })
 }
 

@@ -6,10 +6,11 @@ import type { SavingsProduct, RateBasis, SavingsConfig } from '@/types/api'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { Input } from '@/components/ui/input'
+import { NumericInput } from '@/components/shared/NumericInput'
 import { Info, CircleNotch } from '@phosphor-icons/react'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { formatLocalDate } from '@/lib/utils'
+import { formatApiError } from '@/lib/errors'
+import { formatLocalDate, parseAmount } from '@/lib/utils'
 
 const REGULATED: SavingsProduct[] = ['LIVRET_A', 'LDDS', 'LEP']
 
@@ -49,6 +50,7 @@ export function SavingsConfigSection({
     initialConfig?.ceiling != null ? String(initialConfig.ceiling) : ''
   )
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [validationError, setValidationError] = useState<string | null>(null)
 
   const isRegulated = REGULATED.includes(product)
 
@@ -68,16 +70,38 @@ export function SavingsConfigSection({
   )
 
   const handleSave = () => {
-    const rate = parseFloat(annualRate)
-    if (isNaN(rate) || rate <= 0) return
+    const rate = parseAmount(annualRate)
+    if (!Number.isFinite(rate) || rate <= 0 || rate > 20) {
+      setValidationError(t('common.error'))
+      return
+    }
+    let resolvedTaxRate: number | null = null
+    if (!isRegulated && rateBasis === 'GROSS') {
+      const parsedTax = taxRatePct.trim() === '' ? 30 : parseAmount(taxRatePct)
+      if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 100) {
+        setValidationError(t('common.error'))
+        return
+      }
+      resolvedTaxRate = parsedTax
+    }
+    let resolvedCeiling: number | null = null
+    if (ceiling.trim() !== '') {
+      const parsedCeiling = parseAmount(ceiling)
+      if (!Number.isFinite(parsedCeiling) || parsedCeiling <= 0) {
+        setValidationError(t('common.error'))
+        return
+      }
+      resolvedCeiling = parsedCeiling
+    }
+    setValidationError(null)
     setConfig.mutate({
       accountId,
       data: {
         product,
         annualRate: rate,
         rateBasis: isRegulated ? 'NET' : rateBasis,
-        taxRatePct: !isRegulated && rateBasis === 'GROSS' ? (parseFloat(taxRatePct) || 30) : null,
-        ceiling: ceiling ? parseFloat(ceiling) || null : null,
+        taxRatePct: resolvedTaxRate,
+        ceiling: resolvedCeiling,
       },
     })
   }
@@ -115,12 +139,9 @@ export function SavingsConfigSection({
 
           {/* Annual rate */}
           <div className="space-y-1.5">
-            <Label>{t('savings.annualRate')}</Label>
-            <Input
-              type="number"
-              step="0.01"
-              min="0"
-              max="20"
+            <Label htmlFor="savings-annual-rate">{t('savings.annualRate')}</Label>
+            <NumericInput
+              id="savings-annual-rate"
               value={annualRate}
               onChange={(e) => setAnnualRate(e.target.value)}
               className="w-full sm:w-32"
@@ -153,15 +174,12 @@ export function SavingsConfigSection({
           {/* Tax rate — only for COMMERCIAL + GROSS */}
           {!isRegulated && rateBasis === 'GROSS' && (
             <div className="space-y-1.5">
-              <Label>
+              <Label htmlFor="savings-tax-rate">
                 {t('savings.taxRate')}
                 <span className="ml-1.5 text-xs text-muted-foreground">{t('savings.taxRateHint')}</span>
               </Label>
-              <Input
-                type="number"
-                step="0.1"
-                min="0"
-                max="100"
+              <NumericInput
+                id="savings-tax-rate"
                 value={taxRatePct}
                 onChange={(e) => setTaxRatePct(e.target.value)}
                 className="w-full sm:w-32"
@@ -179,19 +197,23 @@ export function SavingsConfigSection({
 
           {/* Ceiling — optional */}
           <div className="space-y-1.5">
-            <Label>
+            <Label htmlFor="savings-ceiling">
               {t('savings.ceiling')}
               <span className="ml-1.5 text-xs text-muted-foreground">{t('savings.ceilingOptional')}</span>
             </Label>
-            <Input
-              type="number"
-              step="1"
-              min="0"
+            <NumericInput
+              id="savings-ceiling"
               value={ceiling}
               onChange={(e) => setCeiling(e.target.value)}
               className="w-full sm:w-48"
             />
           </div>
+
+          {(validationError || setConfig.error || deleteConfig.error) && (
+            <p role="alert" className="text-sm text-destructive">
+              {validationError ?? formatApiError(setConfig.error ?? deleteConfig.error, t, 'common.error')}
+            </p>
+          )}
 
           {/* Actions */}
           <div className="flex flex-wrap gap-2 pt-2">

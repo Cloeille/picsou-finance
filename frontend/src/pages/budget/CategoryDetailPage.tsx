@@ -69,7 +69,7 @@ export function CategoryDetailPage() {
 
   const backLink = <BackLink to="/budget/spending" />
 
-  if (!Number.isFinite(id)) {
+  if (!Number.isSafeInteger(id) || id <= 0) {
     return (
       <div className="space-y-4">
         {backLink}

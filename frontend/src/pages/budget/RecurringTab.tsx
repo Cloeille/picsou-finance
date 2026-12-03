@@ -27,6 +27,7 @@ import {
   useRecurringCalendar,
 } from '@/features/budget/hooks'
 import { signedAmountClass } from '@/lib/money'
+import { formatApiError } from '@/lib/errors'
 import { useMoney } from '@/hooks/use-money'
 import { cn, formatNumber, getLocale, parseAmount, capitalizeFirst } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
@@ -53,12 +54,15 @@ function RecurringForm({ open, onOpenChange }: {
   const [nextDueDate, setNextDueDate] = useState('')
   const [categoryId, setCategoryId] = useState<number | ''>('')
 
+  const parsedAmount = parseAmount(amount)
+  const amountValid = amount.trim() !== '' && Number.isFinite(parsedAmount) && parsedAmount !== 0
+
   function submit() {
-    if (label.trim() === '' || amount.trim() === '') return
+    if (label.trim() === '' || !amountValid) return
     createRecurring.mutate({
       label: label.trim(),
       counterparty: counterparty.trim() || undefined,
-      expectedAmount: parseAmount(amount),
+      expectedAmount: parsedAmount,
       cadence,
       nextDueDate: nextDueDate || undefined,
       categoryId: categoryId === '' ? undefined : Number(categoryId),
@@ -116,6 +120,11 @@ function RecurringForm({ open, onOpenChange }: {
               </NativeSelect>
             </div>
           </div>
+          {createRecurring.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {formatApiError(createRecurring.error, t, 'common.error')}
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}
@@ -123,7 +132,7 @@ function RecurringForm({ open, onOpenChange }: {
             {t('common.cancel')}
           </Button>
           <Button onClick={submit}
-            disabled={createRecurring.isPending || label.trim() === '' || amount.trim() === ''}>
+            disabled={createRecurring.isPending || label.trim() === '' || !amountValid}>
             {createRecurring.isPending ? t('common.loading') : t('common.save')}
           </Button>
         </DialogFooter>
@@ -341,7 +350,7 @@ export function RecurringTab() {
       {/* Recent automatic detections & price changes (placed unobtrusively below main content) */}
       <ActivityFeed />
 
-      <RecurringForm open={formOpen} onOpenChange={setFormOpen} />
+      <RecurringForm key={formOpen ? 'open' : 'closed'} open={formOpen} onOpenChange={setFormOpen} />
     </div>
   )
 }

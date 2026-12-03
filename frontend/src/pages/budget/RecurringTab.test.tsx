@@ -1,15 +1,31 @@
 import '@testing-library/jest-dom/vitest'
-import { afterEach, it, expect, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, beforeAll, it, expect, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useAppStore } from '@/stores/app-store'
 import { RecurringTab } from './RecurringTab'
 
+beforeAll(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: false, media: query, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {},
+      addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    }),
+  })
+})
+
+const recurringMocks = vi.hoisted(() => ({
+  createState: { mutate: vi.fn(), isPending: false, error: null as unknown },
+}))
+
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: () => 'Miles gagnés ce cycle', i18n: { resolvedLanguage: 'fr' } }),
+  useTranslation: () => ({ t: (key: string) => (key === 'accounts.amex.miles' ? 'Miles gagnés ce cycle' : key), i18n: { resolvedLanguage: 'fr' } }),
 }))
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: [] }),
-  useCreateRecurring: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateRecurring: () => recurringMocks.createState,
   useDetectRecurring: () => ({ mutate: vi.fn(), isPending: false }),
   useRecurring: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
   useRecurringCalendar: () => ({
@@ -26,6 +42,7 @@ afterEach(() => {
   cleanup()
   document.documentElement.lang = ''
   useAppStore.getState().setHideAmounts(false)
+  recurringMocks.createState = { mutate: vi.fn(), isPending: false, error: null }
 })
 
 it('exposes the complete AMEX reward label despite visual truncation', () => {
@@ -47,4 +64,24 @@ it('masks AMEX reward points when privacy mode hides amounts', () => {
   expect(label).toHaveAttribute('title', expected)
   expect(label).toHaveAttribute('aria-label', expected)
   expect(label).not.toHaveTextContent('1 365')
+})
+
+it('blocks invalid recurring amounts and displays create mutation errors', () => {
+  recurringMocks.createState = { mutate: vi.fn(), isPending: false, error: new Error('Server error') }
+  render(<RecurringTab />)
+  fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.add' }))
+
+  fireEvent.change(screen.getByLabelText('budget.recurring.label'), { target: { value: 'Netflix' } })
+  const amountInput = screen.getByLabelText('budget.recurring.amount')
+  const save = screen.getByRole('button', { name: 'common.save' })
+
+  fireEvent.change(amountInput, { target: { value: '-' } })
+  expect(save).toBeDisabled()
+
+  fireEvent.change(amountInput, { target: { value: '0' } })
+  expect(save).toBeDisabled()
+
+  fireEvent.change(amountInput, { target: { value: '-13,49' } })
+  expect(save).toBeEnabled()
+  expect(screen.getByRole('alert')).toBeInTheDocument()
 })
