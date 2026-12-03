@@ -577,7 +577,6 @@
         "incomeLossMonths": "Mois sans revenus",
         "monthlySavings": "Épargne mensuelle (€)",
         "monthlyExpenses": "Dépenses mensuelles (€)",
-        "hint": "Un champ vide ne change rien. Un choc va de −100 % à +200 %, et les mois sans revenus sont un nombre entier de 0 à 120.",
         "invalid": "Corrigez les champs signalés pour voir le résultat : un choc va de −100 % à +200 % et les mois sans revenus sont un nombre entier de 0 à 120."
       }
     }

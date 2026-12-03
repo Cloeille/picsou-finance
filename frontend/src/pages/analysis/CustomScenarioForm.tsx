@@ -101,13 +101,11 @@ export function CustomScenarioForm({
           onChange={(monthlyExpenses) => onChange({ ...draft, monthlyExpenses })}
         />
       </div>
-      <p
-        id={errorId}
-        className={valid ? 'text-sm text-muted-foreground' : 'text-sm text-destructive'}
-        role={valid ? undefined : 'alert'}
-      >
-        {valid ? t('analysis.simulation.custom.hint') : t('analysis.simulation.custom.invalid')}
-      </p>
+      {!valid && (
+        <p id={errorId} className="text-sm text-destructive" role="alert">
+          {t('analysis.simulation.custom.invalid')}
+        </p>
+      )}
     </div>
   )
 }

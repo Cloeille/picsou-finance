@@ -174,12 +174,11 @@ describe('SimulationSection', () => {
     expect(months).not.toHaveAttribute('aria-describedby')
   })
 
-  it('reads the custom hint in ink and the invalid alert in the destructive colour', () => {
+  it('hides validation text while valid and shows the invalid alert in the destructive colour', () => {
     render(<SimulationSection pyramid={pyramid} />)
     fireEvent.click(screen.getByRole('button', { name: 'analysis.simulation.presets.custom' }))
-    const hint = screen.getByText('analysis.simulation.custom.hint')
-    expect(hint).toHaveClass('text-muted-foreground')
-    expect(hint).not.toHaveClass('text-destructive')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('analysis.simulation.custom.hint')).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('analysis.simulation.custom.shock:analysis.simulation.classes.EQUITY'), {
       target: { value: '-150' },

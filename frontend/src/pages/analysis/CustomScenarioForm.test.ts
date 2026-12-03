@@ -79,13 +79,11 @@ describe('field parsers', () => {
 
 describe('custom scenario messages', () => {
   it.each([['de', de], ['en', en], ['es', es], ['fr', fr]])(
-    'the %s hint and invalid text state the months-without-income bounds',
+    'the %s invalid text states the months-without-income bounds',
     (_lang, locale) => {
-      const { hint, invalid } = locale.analysis.simulation.custom
-      for (const text of [hint, invalid]) {
-        expect(text).toContain('120')
-        expect(text).toMatch(/\b0\b/)
-      }
+      const { invalid } = locale.analysis.simulation.custom
+      expect(invalid).toContain('120')
+      expect(invalid).toMatch(/\b0\b/)
     },
   )
 })
