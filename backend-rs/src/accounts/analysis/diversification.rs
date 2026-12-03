@@ -324,6 +324,17 @@ pub async fn diversification(
     let shares = access::shares_for(&mut *conn, &accounts, member_id).await?;
     let batch = ValuationBatch::load(&mut *conn, &accounts).await?;
     let overrides = overrides_of(&mut *conn, member_id).await?;
+    let tracked = tracked_fund::keys(&mut *conn, &accounts.iter().collect::<Vec<_>>()).await?;
+    let prefetch_accounts: Vec<_> = accounts
+        .iter()
+        .filter(|a| {
+            (WealthTier::of(a.account_type) == WealthTier::Equity
+                && batch.holdings.get(&a.id).is_some_and(|l| !l.is_empty()))
+                || tracked.contains_key(&a.id)
+        })
+        .cloned()
+        .collect();
+    valuation::prefetch_batch(prices, &prefetch_accounts, &batch, today).await;
     let all_line_tickers: BTreeSet<String> = accounts
         .iter()
         .filter(|a| WealthTier::of(a.account_type) == WealthTier::Equity)
@@ -387,7 +398,6 @@ pub async fn diversification(
     }
     // An account holding one declared fund, without lines, is one line of that fund, after the
     // held lines so that a held line of the same ticker names it.
-    let tracked = tracked_fund::keys(&mut *conn, &accounts.iter().collect::<Vec<_>>()).await?;
     for account in accounts.iter().filter(|a| tracked.contains_key(&a.id)) {
         let ticker = tracked[&account.id].clone();
         if !is_equity_line(overrides.get(&ticker), None, false) {
