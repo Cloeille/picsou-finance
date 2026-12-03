@@ -135,6 +135,35 @@ describe('SavingsConfigSection — COMMERCIAL product (Gross/Net toggle)', () =>
     // Tax field should disappear
     expect(screen.queryByText('savings.taxRate')).not.toBeInTheDocument()
   })
+
+  it('preserves 0% tax rate, parses French decimal commas, and surfaces mutation errors', () => {
+    const mutate = vi.fn()
+    mockUseSetSavingsConfig.mockReturnValue({ mutate, isPending: false, error: new Error('Save failed') })
+    const commercialConfig: SavingsConfig = {
+      product: 'COMMERCIAL',
+      annualRate: 2.0,
+      rateBasis: 'GROSS',
+      taxRatePct: 30,
+      ceiling: null,
+    }
+    render(<SavingsConfigSection accountId={5} initialConfig={commercialConfig} />)
+
+    fireEvent.change(screen.getByLabelText('savings.annualRate'), { target: { value: '2,5' } })
+    fireEvent.change(screen.getByLabelText(/savings\.taxRate/), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'savings.saveConfig' }))
+
+    expect(mutate).toHaveBeenCalledWith({
+      accountId: 5,
+      data: {
+        product: 'COMMERCIAL',
+        annualRate: 2.5,
+        rateBasis: 'GROSS',
+        taxRatePct: 0,
+        ceiling: null,
+      },
+    })
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
 })
 
 // ─── Test 2: Projection card rendering ───────────────────────────────────────
