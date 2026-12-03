@@ -144,29 +144,3 @@ export function useRefreshSecurityProfiles() {
     mutationFn: () => analysisApi.refreshSecurityProfiles(),
   })
 }
-
-export function usePriceAlias(accountId: number | null, ticker: string | null, enabled: boolean) {
-  return useQuery({
-    queryKey: ['analysis', 'price-alias', accountId, ticker],
-    queryFn: () => analysisApi.priceAlias(accountId!, ticker!),
-    enabled: enabled && accountId != null && !!ticker,
-    staleTime: QUERY_STALE_TIMES.analysis,
-  })
-}
-
-export function useSetPriceAlias() {
-  return useInvalidatingMutation({
-    mutationFn: ({
-      accountId,
-      ticker,
-      target,
-    }: {
-      accountId: number
-      ticker: string
-      target: string | null
-    }) => analysisApi.setPriceAlias(accountId, ticker, target),
-    // The account's history is rebuilt server-side: every chart reading it is stale.
-    invalidates: [['analysis'], ['accounts'], ['dashboard']],
-    awaitRefresh: true,
-  })
-}

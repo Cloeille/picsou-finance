@@ -235,20 +235,6 @@ handlers.set(key('POST', '/analysis/security-profiles/refresh'), () => ({
   alreadyRunning: false,
 }))
 
-// Price aliases (#1034): kept in memory like the classifications, until reload.
-const demoPriceAliases = new Map<string, string>()
-handlers.set(key('GET', '/accounts/:id/holdings/:ticker/price-alias'), (_config, { ticker }) => ({
-  ticker: ticker.toUpperCase(),
-  target: demoPriceAliases.get(ticker.toUpperCase()) ?? null,
-  editable: true,
-}))
-handlers.set(key('PUT', '/accounts/:id/holdings/:ticker/price-alias'), (config, { ticker }) => {
-  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
-  const target = typeof body.target === 'string' ? body.target.trim().toUpperCase() : ''
-  if (target) demoPriceAliases.set(ticker.toUpperCase(), target)
-  else demoPriceAliases.delete(ticker.toUpperCase())
-  return { ticker: ticker.toUpperCase(), target: target || null, editable: true }
-})
 handlers.set(key('GET', '/accounts/:id/holdings/:ticker/classification'), (_config, { ticker }) => {
   const saved = demoClassifications.get(ticker.toUpperCase())
   return {
