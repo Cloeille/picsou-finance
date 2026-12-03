@@ -204,40 +204,42 @@ export function usePortfolio() {
       })
       const lines: PortfolioLine[] = []
 
-      // Accounts with holdings — expand each holding as a line
+      // Accounts with holdings — expand each holding as a line in one batched request.
       const holdingAccounts = accounts.filter(a => HOLDING_ACCOUNT_TYPES.includes(a.type))
-      // No per-account catch: dropping a failed account's holdings silently understated
+      // No partial fallback: dropping a failed account's holdings silently understated
       // every total built from these lines (portfolio value, allocation, P&L) with nothing
-      // on screen saying so. A failure now rejects the query and the surfaces render their
+      // on screen saying so. A failure rejects the query and the surfaces render their
       // error state instead of a plausible-looking wrong number.
-      const holdingResults = await Promise.all(
-        holdingAccounts.map(async (account): Promise<PortfolioLine[]> => {
-          const holdings = await accountsApi.holdings(account.id)
-          return holdings.map(h => ({
-            id: `${account.id}-${h.ticker}`,
-            name: h.name ?? h.ticker,
-            ticker: h.ticker,
-            isin: h.isin ?? null,
-            logoUrl: h.logoUrl,
-            logoUrlDark: h.logoUrlDark,
-            quantity: h.quantity,
-            accountId: account.id,
-            accountName: account.name,
-            accountType: account.type,
-            accountColor: account.color,
-            valueEur: h.currentValueEur ?? 0,
-            costBasisEur: h.costBasisEur,
-            averageBuyIn: h.averageBuyIn,
-            quoteCurrency: h.quoteCurrency ?? null,
-            pnlEur: h.pnlEur,
-            pnlPercent: h.pnlPercent,
-            priceUpdatedAt: h.priceUpdatedAt,
-            priceAsOf: h.priceAsOf ?? null,
-            priceStale: h.priceStale ?? false,
-          }))
-        }),
-      )
-      lines.push(...holdingResults.flat())
+      if (holdingAccounts.length > 0) {
+        const holdingsByAccount = await accountsApi.holdingsBatch(holdingAccounts.map(a => a.id))
+        for (const account of holdingAccounts) {
+          const holdings = holdingsByAccount[String(account.id)] ?? []
+          for (const h of holdings) {
+            lines.push({
+              id: `${account.id}-${h.ticker}`,
+              name: h.name ?? h.ticker,
+              ticker: h.ticker,
+              isin: h.isin ?? null,
+              logoUrl: h.logoUrl,
+              logoUrlDark: h.logoUrlDark,
+              quantity: h.quantity,
+              accountId: account.id,
+              accountName: account.name,
+              accountType: account.type,
+              accountColor: account.color,
+              valueEur: h.currentValueEur ?? 0,
+              costBasisEur: h.costBasisEur,
+              averageBuyIn: h.averageBuyIn,
+              quoteCurrency: h.quoteCurrency ?? null,
+              pnlEur: h.pnlEur,
+              pnlPercent: h.pnlPercent,
+              priceUpdatedAt: h.priceUpdatedAt,
+              priceAsOf: h.priceAsOf ?? null,
+              priceStale: h.priceStale ?? false,
+            })
+          }
+        }
+      }
 
       // PER accounts, and synced BPCE insurer assurance vie contracts, keep the euro-fund
       // balance separately from their account total. Do not use currentBalanceEur here: it
