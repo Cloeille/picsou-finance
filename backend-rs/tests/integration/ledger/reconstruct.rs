@@ -1101,3 +1101,216 @@ async fn an_unknown_cost_on_a_priced_line_keeps_the_fixed_lines_known_basis() {
         ]
     );
 }
+
+/// A holding: ticker, quantity, provider value, buy-in, P&L, current price, quote currency.
+type Line<'a> = (
+    &'a str,
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+);
+
+/// A synced PEA with `cash`, the given holdings (ticker, quantity, provider value, buy-in, P&L,
+/// current price, quote currency) and a priced KEPT line bought three days ago (80 every day).
+async fn pea_with_lines(app: &TestApp, member: i64, cash: &str, lines: &[Line<'_>]) -> Account {
+    let pea = insert_account(app, &synced_account(member, "PEA", AccountType::Pea, "EUR")).await;
+    picsou::db::query("UPDATE account SET cash_balance = $2 WHERE id = $1")
+        .bind(pea.id)
+        .bind(d(cash))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    for day in 1..=3 {
+        price(app, "KEPT", days_ago(day), "80").await;
+    }
+    trade(
+        app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    for (ticker, quantity, value, buy_in, pnl, current, currency) in lines {
+        picsou::ledger::holdings::insert(
+            &app.state.db,
+            pea.id,
+            &picsou::ledger::model::HoldingDraft {
+                ticker: (*ticker).to_owned(),
+                quantity: d(quantity),
+                provider_value_eur: value.map(d),
+                average_buy_in: buy_in.map(d),
+                provider_pnl_eur: pnl.map(d),
+                current_price: current.map(d),
+                quote_currency: currency.map(str::to_owned),
+                ..Default::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn rebuilt(app: &TestApp, pea: &Account) -> Vec<(String, Decimal, Decimal)> {
+    anchor(app, pea.id, today(), "1000").await;
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), pea, &prices, d("1000"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    snapshots_of(app, pea.id).await
+}
+
+#[tokio::test]
+async fn a_fixed_lines_basis_falls_back_to_value_minus_reported_pnl_and_zero_cash_is_left_out() {
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[
+            ("KEPT", "10", Some("800"), None, None, None, None),
+            // No buy-in, but the provider reports a 100 gain: basis 400, as the live valuation.
+            (
+                "UNLISTED",
+                "100",
+                Some("500"),
+                None,
+                Some("100"),
+                None,
+                None,
+            ),
+        ],
+    )
+    .await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(3).to_string(), d("1300"), d("1200")));
+}
+
+#[tokio::test]
+async fn a_fixed_line_without_a_provider_value_uses_its_price_in_euros_only() {
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[
+            ("KEPT", "10", Some("800"), None, None, None, None),
+            (
+                "UNLISTED_EUR",
+                "10",
+                None,
+                None,
+                None,
+                Some("5"),
+                Some("EUR"),
+            ),
+            // Quoted in dollars with no EUR value: no figure to count, left out.
+            (
+                "UNLISTED_USD",
+                "10",
+                None,
+                None,
+                None,
+                Some("7"),
+                Some("USD"),
+            ),
+        ],
+    )
+    .await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(3).to_string(), d("850"), d("850")));
+}
+
+#[tokio::test]
+async fn a_listed_line_priced_only_today_is_not_frozen_at_its_value() {
+    // LISTED has a live quote for today but none over the replay window: it is a priced line
+    // whose history is missing, not an unlisted one, so its days stay holes for a later sync.
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[
+            ("KEPT", "10", Some("800"), None, None, None, None),
+            ("LISTED", "5", Some("500"), None, None, None, None),
+        ],
+    )
+    .await;
+    price(&app, "LISTED", today(), "100").await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Buy,
+        "LISTED",
+        "5",
+        "90",
+    )
+    .await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(
+        history,
+        vec![
+            (days_ago(3).to_string(), d("800"), d("800")),
+            (today().to_string(), d("1000"), d("1000")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn no_price_at_all_over_the_replay_draws_nothing_rather_than_flat_days() {
+    // A failed backfill: drawing the unlisted line and the cash alone would write days a later
+    // sync could never correct.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    picsou::db::query("UPDATE account SET cash_balance = 50 WHERE id = $1")
+        .bind(pea.id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "UNLISTED".to_owned(),
+            quantity: d("100"),
+            provider_value_eur: Some(d("500")),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    let pea = accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history, vec![(today().to_string(), d("1000"), d("1000"))]);
+}

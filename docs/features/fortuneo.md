@@ -249,14 +249,19 @@ meets today's live point instead of stepping up to it on the sync day. A line
 held today with no price on any day of the replay (an unlisted share, a
 loyalty-bonus line quoted under its own ISIN) is counted at the value the
 provider reports (else quantity x current price when quoted in euros), from the
-first ledger row naming it (the replay's first day when none does), with its
-average buy-in as basis when known. The cash pocket is counted at today's
+first ledger row naming it (the replay's first day when none does). Its basis is
+its average buy-in, else the provider's value minus its reported P&L (as the live
+valuation computes it), else its value. "No price" means none at any date: a
+listed line priced only today, or missing from a partial backfill, is not frozen
+at its value. When the replay finds no price at all for an account that has
+trades (most likely a failed backfill), it draws nothing, so the next sync can
+fill the days instead of keeping flat ones. The cash pocket is counted at today's
 balance on every day: the ledger never records what funded the account, so its
 past balance cannot be walked back. Both are approximations of the past, chosen
 over a curve that is short of them every day before the sync.
 
-Prices for every traded ticker and existing account snapshots are loaded in two
-range queries before the daily replay. The day loop performs no repository
+Prices for every traded or held ticker and existing account snapshots are loaded in
+two range queries before the daily replay. The day loop performs no repository
 lookup, keeping long-lived accounts from generating a query per ticker and day
 while preserving the import transaction's atomicity.
 

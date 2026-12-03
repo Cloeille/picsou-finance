@@ -315,8 +315,7 @@ struct Position {
 }
 
 /// Values the securities held day by day: quantities and cost replayed from the BUY/SELL stream,
-/// prices from price_snapshot. A day where one held line has no price is skipped, and the cash
-/// pocket is left out since this ledger never records what funded the account.
+/// prices from price_snapshot. A day where one held line has no price is skipped.
 ///
 /// The replay is anchored to the holdings the account reports today: shares the replay still
 /// counts but the account no longer holds left through a movement that is not a trade (a reverse
@@ -379,9 +378,28 @@ async fn securities(
             .into_iter()
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
+    // No price at all over the replay while the account has trades: the backfill most likely
+    // failed. Drawing now would write days from the fixed lines alone, which a later sync could
+    // never correct (existing rows are kept), so the holes are left for it to fill.
+    if prices_map.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
     let excess = unrecorded_exits(&holdings, &anchor_trades);
-    let fixed = fixed_lines(account, &holdings, ledger, &prices_map, first_day);
+    // "Without a price" means never priced, at any date: a listed line priced only today, or
+    // missing from a partial backfill of the window, must not be frozen at its value.
+    let ever_priced: HashSet<String> = super::prices::priced_tickers(
+        &mut *conn,
+        &holdings
+            .iter()
+            .map(|h| h.ticker.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await?
+    .into_iter()
+    .map(|t| t.to_uppercase())
+    .collect();
+    let fixed = fixed_lines(account, &holdings, ledger, &ever_priced, first_day);
     // A line counted at its fixed value is not also a position to price: a trade of it would
     // otherwise ask for a price it has none of and drop the whole day.
     let fixed_tickers: HashSet<String> = fixed.iter().filter_map(|l| l.ticker.clone()).collect();
@@ -461,7 +479,7 @@ struct FixedLine {
     basis: Decimal,
 }
 
-/// The lines held today that have no price on any day of the replay, and the cash pocket. A line
+/// The lines held today that have never had a price, and the cash pocket. A line
 /// is valued as the provider reports it (else quantity x current price, when quoted in euros) and
 /// counted from the first ledger row naming it, the replay's first day when none does; its basis
 /// is its average buy-in when known, else its value (no invented gain). A line that has prices but
@@ -470,13 +488,13 @@ fn fixed_lines(
     account: &Account,
     holdings: &[AccountHolding],
     ledger: &[Transaction],
-    prices_map: &HashMap<(String, NaiveDate), Decimal>,
+    ever_priced: &HashSet<String>,
     first_day: NaiveDate,
 ) -> Vec<FixedLine> {
-    let priced: HashSet<&str> = prices_map.keys().map(|(t, _)| t.as_str()).collect();
     let mut lines = Vec::new();
     for holding in holdings {
-        if holding.quantity <= Decimal::ZERO || priced.contains(holding.ticker.as_str()) {
+        if holding.quantity <= Decimal::ZERO || ever_priced.contains(&holding.ticker.to_uppercase())
+        {
             continue;
         }
         let in_euros = holding
@@ -500,9 +518,13 @@ fn fixed_lines(
             .map(|tx| tx.date)
             .min()
             .unwrap_or(first_day);
+        // As the live valuation does: the average buy-in, else what the provider says it cost
+        // (value minus reported P&L), else the value itself (no invented gain).
         let basis = holding
             .average_buy_in
-            .map_or(value, |unit| round8(unit * holding.quantity));
+            .map(|unit| round8(unit * holding.quantity))
+            .or_else(|| super::valuation::provider_cost_basis_eur(holding))
+            .unwrap_or(value);
         lines.push(FixedLine {
             ticker: Some(holding.ticker.clone()),
             from,
