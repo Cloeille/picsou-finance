@@ -26,6 +26,8 @@ use crate::ledger::{holdings, members};
 /// account_holding.ticker is VARCHAR(30), name VARCHAR(100).
 const MAX_TICKER_LEN: usize = 30;
 const MAX_NAME_LEN: usize = 100;
+/// The external id an Open Positions export without Account ID used to produce.
+const NUMBERLESS_EXTERNAL_ID: &str = "ibkr_";
 /// The asset categories priced and cost-based correctly; derivatives ignore the contract
 /// multiplier in their per-share cost basis and rarely price.
 const REPORTABLE_ASSET_CATEGORIES: [&str; 4] = ["STK", "FUND", "BOND", "CRYPTO"];
@@ -255,7 +257,44 @@ async fn do_sync(
         "IBKR sync complete for member {member_id}: {} account(s) updated",
         responses.len()
     );
+    if !responses.is_empty() && statement.iter().all(|data| !data.account_id.is_empty()) {
+        retire_numberless_account(state, member_id).await;
+    }
     Ok(responses)
+}
+
+/// Deletes the `ibkr_` account an older parser created when the query exported Open Positions
+/// without Account ID: those positions now go to their statement's account, so it would keep its
+/// last holdings for good and count them twice. No IBKR account has an empty id. Deleted the way a
+/// user deletes an account (restorable), after the sync committed; a failure is only logged.
+async fn retire_numberless_account(state: &AppState, member_id: i64) {
+    let found = accounts::find_by_external_id_and_member(
+        &mut state.db.pool_handle(),
+        NUMBERLESS_EXTERNAL_ID,
+        member_id,
+    )
+    .await;
+    let account = match found {
+        Ok(Some(account)) => account,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!("IBKR: could not look for the account without a number: {e}");
+            return;
+        }
+    };
+    match crate::accounts::connection::delete_account_with_impact(state, member_id, account.id)
+        .await
+    {
+        Ok(_) => tracing::info!(
+            "IBKR: deleted account {} (no account number, its positions now sync to their own \
+             account) for member {member_id}",
+            account.id
+        ),
+        Err(e) => tracing::warn!(
+            "IBKR: could not delete account {} without an account number: {e}",
+            account.id
+        ),
+    }
 }
 
 /// `tickers` is resolve_tickers' answer for `data`.

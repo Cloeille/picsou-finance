@@ -791,3 +791,51 @@ async fn duplicate_ticker_merge_keeps_the_first_valid_isin() {
         )]
     );
 }
+
+#[tokio::test]
+async fn positions_without_account_id_sync_to_their_account_and_retire_the_numberless_one() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    // What the parser used to create from an Open Positions export without Account ID.
+    let numberless: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, external_account_id, \
+         is_manual, color, hidden, created_at, updated_at) VALUES ($1, 'IBKR ', 'COMPTE_TITRES', \
+         'EUR', 450, 'ibkr_', false, '#d81222', false, now(), now()) RETURNING id",
+    )
+    .bind(f.member_id)
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    f.flex(&[&statement(
+        "",
+        r#"<OpenPosition currency="EUR" fxRateToBase="1" assetCategory="STK" symbol="IWDA"
+            isin="IE00B4L5Y983" position="5" markPrice="90" costBasisPrice="80"
+            levelOfDetail="SUMMARY" />"#,
+    )])
+    .await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let accounts = body.as_array().unwrap();
+    assert_eq!(accounts.len(), 1);
+    let id = accounts[0]["id"].as_i64().unwrap();
+    assert_ne!(id, numberless);
+    assert_eq!(
+        f.holdings(id).await.len(),
+        1,
+        "the position lands on U1234567"
+    );
+    let deleted: bool =
+        picsou::db::query_scalar("SELECT deleted_at IS NOT NULL FROM account WHERE id = $1")
+            .bind(numberless)
+            .fetch_one(&f.app.state.db)
+            .await
+            .unwrap();
+    assert!(deleted, "the account without a number is deleted");
+    assert_eq!(
+        f.status().await["connected"],
+        json!(true),
+        "the connection stays"
+    );
+}
