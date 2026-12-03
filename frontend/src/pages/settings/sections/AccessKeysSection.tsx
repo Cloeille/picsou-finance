@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Trash, Copy, Check, HardDrives } from '@phosphor-icons/react'
 import {
@@ -12,8 +12,14 @@ import {
 import { Button } from '@/components/ui/button'
 import { AlertBanner } from '@/components/shared/AlertBanner'
 import { Input } from '@/components/ui/input'
-import { DateInput } from '@/components/shared/DateInput'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { formatApiError } from '@/lib/errors'
@@ -29,6 +35,16 @@ const STATUS_BADGE: Record<KeyStatus, { variant: 'secondary' | 'outline' | 'dest
   active: { variant: 'secondary', key: 'statusActive' },
   expired: { variant: 'outline', key: 'statusExpired' },
   revoked: { variant: 'destructive', key: 'statusRevoked' },
+}
+
+const EXPIRY_PRESET_DAYS = [7, 30, 60, 90] as const
+type ExpiryPreset = `${(typeof EXPIRY_PRESET_DAYS)[number]}` | 'never'
+const DEFAULT_EXPIRY_PRESET: ExpiryPreset = '90'
+const MS_PER_DAY = 24 * 60 * 60 * 1000
+
+function resolveExpiryIso(preset: ExpiryPreset, nowMs = Date.now()): string | null {
+  if (preset === 'never') return null
+  return new Date(nowMs + Number(preset) * MS_PER_DAY).toISOString()
 }
 
 // One accessible, checkbox-like toggle for a single scope. No native checkbox
@@ -88,7 +104,7 @@ export function AccessKeysSection() {
   const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState('')
   const [selectedScopes, setSelectedScopes] = useState<string[]>([])
-  const [expiresAt, setExpiresAt] = useState('')
+  const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>(DEFAULT_EXPIRY_PRESET)
   const [created, setCreated] = useState<AccessKeyCreated | null>(null)
   const [secretCopied, setSecretCopied] = useState(false)
   const [endpointCopied, setEndpointCopied] = useState(false)
@@ -108,18 +124,10 @@ export function AccessKeysSection() {
 
   const endpoint = `${window.location.origin}/mcp`
 
-  // Earliest selectable expiry is tomorrow, so a date picked at UTC-midnight is
-  // always strictly in the future and passes the backend's @Future check.
-  const minExpiry = useMemo(() => {
-    const d = new Date()
-    d.setDate(d.getDate() + 1)
-    return d.toISOString().slice(0, 10)
-  }, [])
-
   function openCreate() {
     setName('')
     setSelectedScopes([])
-    setExpiresAt('')
+    setExpiryPreset(DEFAULT_EXPIRY_PRESET)
     setCreated(null)
     createKey.reset()
     setCreateOpen(true)
@@ -150,7 +158,7 @@ export function AccessKeysSection() {
       {
         name: trimmed,
         scopes: selectedScopes,
-        expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
+        expiresAt: resolveExpiryIso(expiryPreset),
       },
       {
         onSuccess: (result) => {
@@ -313,7 +321,7 @@ export function AccessKeysSection() {
           </DialogHeader>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5">
             <div className="space-y-6">
-              <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-[minmax(0,1fr)_13rem]">
+              <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
                 <div className="space-y-1.5">
                   <Label htmlFor="ak-name">{t('accessKeys.nameLabel')}</Label>
                   <Input
@@ -328,14 +336,19 @@ export function AccessKeysSection() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="ak-expiry">{t('accessKeys.expiryLabel')}</Label>
-                  <DateInput
-                    id="ak-expiry"
-                    min={minExpiry}
-                    value={expiresAt}
-                    onChange={setExpiresAt}
-                    className="w-full"
-                  />
-                  <p className="text-xs text-muted-foreground">{t('accessKeys.expiryHint')}</p>
+                  <Select value={expiryPreset} onValueChange={(v) => setExpiryPreset(v as ExpiryPreset)}>
+                    <SelectTrigger id="ak-expiry" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {EXPIRY_PRESET_DAYS.map((days) => (
+                        <SelectItem key={days} value={String(days)}>
+                          {t('accessKeys.expiryDays', { count: days })}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value="never">{t('accessKeys.expiryNever')}</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 

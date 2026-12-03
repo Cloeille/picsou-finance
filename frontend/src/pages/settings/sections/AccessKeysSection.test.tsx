@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccessKeyCreated } from '@/features/accessKeys/api'
 
 const hooks = vi.hoisted(() => ({
@@ -11,7 +11,8 @@ const hooks = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts && 'count' in opts ? `${key}:${String(opts.count)}` : key,
     i18n: { resolvedLanguage: 'en', language: 'en' },
   }),
 }))
@@ -50,6 +51,7 @@ const createdResult: AccessKeyCreated = {
 
 describe('AccessKeysSection MCP quick-connect', () => {
   beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn()
     hooks.useAccessKeys.mockReturnValue({ data: [], isLoading: false })
     hooks.useCreateAccessKey.mockReturnValue({
       mutate: vi.fn(),
@@ -199,5 +201,58 @@ describe('AccessKeysSection MCP quick-connect', () => {
     expect(mutate).toHaveBeenCalledTimes(2)
     const secondPayload = mutate.mock.calls[1][0] as { scopes: string[] }
     expect(secondPayload.scopes).toEqual(['accounts:write'])
+  })
+
+  it('uses preset expiration durations (7, 30, 60, 90 days, or never) instead of an optional date field', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-01T12:00:00.000Z'))
+
+    const mutate = vi.fn()
+    hooks.useCreateAccessKey.mockReturnValue({
+      mutate,
+      reset: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+
+    render(<AccessKeysSection />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'accessKeys.newKey' }))
+    const createDialog = await screen.findByRole('dialog')
+
+    expect(within(createDialog).queryByText('accessKeys.expiryHint')).not.toBeInTheDocument()
+    const expiryTrigger = within(createDialog).getByRole('combobox', { name: 'accessKeys.expiryLabel' })
+    expect(expiryTrigger).toHaveTextContent('accessKeys.expiryDays:90')
+
+    fireEvent.change(within(createDialog).getByLabelText('accessKeys.nameLabel'), {
+      target: { value: 'MCP Key' },
+    })
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accessKeys\.scopes\.accounts_read\.label/ }))
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect((mutate.mock.calls[0][0] as { expiresAt: string | null }).expiresAt).toBe('2026-08-30T12:00:00.000Z')
+
+    // Open Select and verify all 5 presets exist, then pick 30 days
+    fireEvent.keyDown(expiryTrigger, { key: 'ArrowDown' })
+    expect(await screen.findByRole('option', { name: 'accessKeys.expiryDays:7' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'accessKeys.expiryDays:60' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'accessKeys.expiryDays:90' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'accessKeys.expiryNever' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: 'accessKeys.expiryDays:30' }))
+
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+    expect((mutate.mock.calls[1][0] as { expiresAt: string | null }).expiresAt).toBe('2026-07-01T12:00:00.000Z')
+
+    // Switch to Never -> expiresAt: null
+    fireEvent.keyDown(expiryTrigger, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'accessKeys.expiryNever' }))
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+    expect((mutate.mock.calls[2][0] as { expiresAt: string | null }).expiresAt).toBeNull()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 })
