@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
@@ -65,7 +65,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { buildBackState } from '@/lib/back-navigation'
 import { signedAmountClass } from '@/lib/money'
-import { cn, formatDate, getLocale } from '@/lib/utils'
+import { cn, formatDate, localeFromLanguage } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
 import { toast } from 'sonner'
 import type { Category, RuleMatchType, UncategorizedTransaction } from '@/types/api'
@@ -146,35 +146,39 @@ function useIsMobile() {
   return isMobile
 }
 
-function InboxRow({ tx, categories }: {
+interface InboxRowProps {
   tx: UncategorizedTransaction
-  categories: Category[]
-}) {
-  const { t, i18n } = useTranslation()
+  lang: string
+  dateLocale: string
+  logoUrl: string | null
+  activeCategories: Category[]
+  incomeCategories: Category[]
+  expenseCategories: Category[]
+  rulePayload: RulePayload | undefined
+  onOpenRulePicker: (txId: number, rawLabel: string) => void
+  onClearRulePayload: (txId: number) => void
+}
+
+const InboxRow = memo(function InboxRow({
+  tx,
+  lang,
+  dateLocale,
+  logoUrl,
+  activeCategories,
+  incomeCategories,
+  expenseCategories,
+  rulePayload,
+  onOpenRulePicker,
+  onClearRulePayload,
+}: InboxRowProps) {
+  const { t } = useTranslation()
   const categorize = useCategorize()
   const qc = useQueryClient()
-  const logoUrlFor = useMerchantLogoUrl()
-  const isMobile = useIsMobile()
 
   const [categoryId, setCategoryId] = useState<string>('')
-  const [rulePickerOpen, setRulePickerOpen] = useState(false)
-  const [rulePayload, setRulePayload] = useState<RulePayload | null>(null)
 
   const rawLabel = tx.merchantLabel || tx.counterparty || tx.description
-  const { title, detail } = formatTransactionDisplay(rawLabel, i18n?.resolvedLanguage ?? i18n?.language ?? 'fr')
-
-  const activeCategories = useMemo(
-    () => categories.filter((c) => !c.archived),
-    [categories],
-  )
-  const incomeCategories = useMemo(
-    () => activeCategories.filter((c) => c.kind === 'INCOME'),
-    [activeCategories],
-  )
-  const expenseCategories = useMemo(
-    () => activeCategories.filter((c) => c.kind !== 'INCOME'),
-    [activeCategories],
-  )
+  const { title, detail } = useMemo(() => formatTransactionDisplay(rawLabel, lang), [rawLabel, lang])
 
   function assign() {
     if (categoryId === '') return
@@ -191,26 +195,12 @@ function InboxRow({ tx, categories }: {
       },
       {
         onSuccess: () => {
-          setRulePickerOpen(false)
-          setRulePayload(null)
+          onClearRulePayload(tx.id)
           void qc.invalidateQueries({ queryKey: ['budget', 'rules'] })
         },
       }
     )
   }
-
-  function handlePickerConfirm(payload: RulePayload) {
-    setRulePayload(payload)
-    setRulePickerOpen(false)
-  }
-
-  const pickerContent = (
-    <RuleWordPicker
-      label={rawLabel}
-      onConfirm={handlePickerConfirm}
-      onClose={() => setRulePickerOpen(false)}
-    />
-  )
 
   const renderCategoryItem = (c: Category) => (
     <SelectItem key={c.id} value={String(c.id)}>
@@ -233,14 +223,14 @@ function InboxRow({ tx, categories }: {
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <MerchantAvatar
           label={title}
-          logoUrl={logoUrlFor(tx.merchantBrandId)}
+          logoUrl={logoUrl}
         />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-foreground" title={rawLabel}>
             {title}
           </p>
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-            <span className="tabular-nums">{formatDate(tx.date, getLocale())}</span>
+            <span className="tabular-nums">{formatDate(tx.date, dateLocale)}</span>
             <span>{tx.amount >= 0 ? t('budget.categorize.incoming') : t('budget.categorize.outgoing')}</span>
             {detail && (
               <span className="max-w-xs truncate opacity-80" title={rawLabel}>
@@ -327,7 +317,7 @@ function InboxRow({ tx, categories }: {
           type="button"
           size="sm"
           variant={rulePayload != null ? 'secondary' : 'outline'}
-          onClick={() => setRulePickerOpen(true)}
+          onClick={() => onOpenRulePicker(tx.id, rawLabel)}
           title={rulePayload != null ? t('budget.categorize.editRule') : t('budget.categorize.createRule')}
         >
           <SlidersHorizontal className="size-3.5" aria-hidden="true" />
@@ -346,30 +336,9 @@ function InboxRow({ tx, categories }: {
           {t('budget.categorize.assign')}
         </Button>
       </div>
-
-      {/* Rule picker */}
-      {isMobile ? (
-        <Sheet open={rulePickerOpen} onOpenChange={setRulePickerOpen}>
-          <SheetContent side="bottom" className="max-h-[90dvh] overflow-x-hidden overflow-y-auto px-4 pt-4 pb-6">
-            <SheetHeader className="mb-4 p-0">
-              <SheetTitle>{t('budget.categorize.createRule')}</SheetTitle>
-            </SheetHeader>
-            {rulePickerOpen && pickerContent}
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <Dialog open={rulePickerOpen} onOpenChange={setRulePickerOpen}>
-          <DialogContent className="sm:max-w-xl" aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>{t('budget.categorize.createRule')}</DialogTitle>
-            </DialogHeader>
-            {rulePickerOpen && pickerContent}
-          </DialogContent>
-        </Dialog>
-      )}
     </div>
   )
-}
+})
 
 export function CategorizeTab() {
   const { t, i18n } = useTranslation()
@@ -382,6 +351,8 @@ export function CategorizeTab() {
   const { data: categories } = useCategories()
   const { data: settings } = useBudgetSettings()
   const recategorize = useRecategorize()
+  const logoUrlFor = useMerchantLogoUrl()
+  const isMobile = useIsMobile()
   // No switch: configuring a provider is what makes the action available, and the job only runs
   // when the member picks it from this menu.
   const canRunAi = settings?.aiAvailable === true
@@ -390,7 +361,57 @@ export function CategorizeTab() {
   const qc = useQueryClient()
 
   const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
+  const [rulePayloads, setRulePayloads] = useState<Record<number, RulePayload>>({})
+  const [pickerTarget, setPickerTarget] = useState<{ txId: number; rawLabel: string } | null>(null)
   const prevRunningRef = useRef<boolean | undefined>(undefined)
+
+  const lang = i18n?.resolvedLanguage ?? i18n?.language ?? 'fr'
+  const dateLocale = localeFromLanguage(lang)
+
+  const activeCategories = useMemo(
+    () => (categories ?? []).filter((c) => !c.archived),
+    [categories],
+  )
+  const incomeCategories = useMemo(
+    () => activeCategories.filter((c) => c.kind === 'INCOME'),
+    [activeCategories],
+  )
+  const expenseCategories = useMemo(
+    () => activeCategories.filter((c) => c.kind !== 'INCOME'),
+    [activeCategories],
+  )
+
+  const handleOpenRulePicker = useCallback((txId: number, rawLabel: string) => {
+    setPickerTarget({ txId, rawLabel })
+  }, [])
+
+  const handleClearRulePayload = useCallback((txId: number) => {
+    setRulePayloads((prev) => {
+      if (!(txId in prev)) return prev
+      const next = { ...prev }
+      delete next[txId]
+      return next
+    })
+    setPickerTarget((prev) => (prev?.txId === txId ? null : prev))
+  }, [])
+
+  const handlePickerConfirm = useCallback(
+    (payload: RulePayload) => {
+      if (pickerTarget) {
+        const { txId } = pickerTarget
+        setRulePayloads((prev) => ({ ...prev, [txId]: payload }))
+      }
+      setPickerTarget(null)
+    },
+    [pickerTarget],
+  )
+
+  const handlePickerOpenChange = useCallback((open: boolean) => {
+    if (!open) setPickerTarget(null)
+  }, [])
+
+  const handlePickerClose = useCallback(() => setPickerTarget(null), [])
 
   useEffect(() => {
     const running = aiStatus.data?.running
@@ -404,15 +425,14 @@ export function CategorizeTab() {
 
   const filteredTxs = useMemo(() => {
     if (!txs) return []
-    const q = query.trim().toLowerCase()
+    const q = deferredQuery.trim().toLowerCase()
     if (!q) return txs
-    const lang = i18n?.resolvedLanguage ?? i18n?.language ?? 'fr'
     return txs.filter((tx) => {
       const raw = tx.merchantLabel || tx.counterparty || tx.description
       const { title } = formatTransactionDisplay(raw, lang)
       return raw.toLowerCase().includes(q) || title.toLowerCase().includes(q)
     })
-  }, [txs, query, i18n?.resolvedLanguage, i18n?.language])
+  }, [txs, deferredQuery, lang])
 
   const showSearch = !isLoading && !isError && (txs?.length ?? 0) > 3
 
@@ -569,7 +589,19 @@ export function CategorizeTab() {
           <Card className="overflow-hidden py-0">
             <div className="divide-y divide-border/60">
               {filteredTxs.map((tx) => (
-                <InboxRow key={tx.id} tx={tx} categories={categories ?? []} />
+                <InboxRow
+                  key={tx.id}
+                  tx={tx}
+                  lang={lang}
+                  dateLocale={dateLocale}
+                  logoUrl={logoUrlFor(tx.merchantBrandId)}
+                  activeCategories={activeCategories}
+                  incomeCategories={incomeCategories}
+                  expenseCategories={expenseCategories}
+                  rulePayload={rulePayloads[tx.id]}
+                  onOpenRulePicker={handleOpenRulePicker}
+                  onClearRulePayload={handleClearRulePayload}
+                />
               ))}
             </div>
           </Card>
@@ -584,6 +616,41 @@ export function CategorizeTab() {
             </CardContent>
           </Card>
         )
+      )}
+
+      {/* Single shared rule picker hoisted out of InboxRow */}
+      {isMobile ? (
+        <Sheet open={pickerTarget != null} onOpenChange={handlePickerOpenChange}>
+          <SheetContent side="bottom" className="max-h-[90dvh] overflow-x-hidden overflow-y-auto px-4 pt-4 pb-6">
+            <SheetHeader className="mb-4 p-0">
+              <SheetTitle>{t('budget.categorize.createRule')}</SheetTitle>
+            </SheetHeader>
+            {pickerTarget && (
+              <RuleWordPicker
+                key={pickerTarget.txId}
+                label={pickerTarget.rawLabel}
+                onConfirm={handlePickerConfirm}
+                onClose={handlePickerClose}
+              />
+            )}
+          </SheetContent>
+        </Sheet>
+      ) : (
+        <Dialog open={pickerTarget != null} onOpenChange={handlePickerOpenChange}>
+          <DialogContent className="sm:max-w-xl" aria-describedby={undefined}>
+            <DialogHeader>
+              <DialogTitle>{t('budget.categorize.createRule')}</DialogTitle>
+            </DialogHeader>
+            {pickerTarget && (
+              <RuleWordPicker
+                key={pickerTarget.txId}
+                label={pickerTarget.rawLabel}
+                onConfirm={handlePickerConfirm}
+                onClose={handlePickerClose}
+              />
+            )}
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   )
