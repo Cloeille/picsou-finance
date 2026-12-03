@@ -479,3 +479,53 @@ PRODUCTS = {'items': [{'id': 'TklFLTEtTklF',
                                                            'afterTaxesContributions': {'value': 3616.9464,
                                                                                        'currencyCode': 'EUR'}}},
  'page': {'totalElements': 2, 'totalPages': 1, 'pageSize': 50, 'pageNumber': 1}}
+
+# A PER an insurer manages, in managed allocation ("gestion pilotée"): `savings` lists it
+# with the other plans, `products` totals it apart from Natixis' own. Fund 1001 is held
+# both on its own and through the allocation. Only the keys the parser reads are kept.
+EUR = 'EUR'
+
+
+def _fund(fund_id: dict, label: str, unit_value: float, units: float) -> dict:
+    return {**fund_id,
+            'type': 'FUND',
+            'label': label,
+            'lastValue': {'date': '2024-06-14', 'amount': {'value': unit_value, 'currencyCode': EUR}},
+            'units': units,
+            'amount': {'value': units * unit_value, 'currencyCode': EUR},
+            'gainsOrLossesAmount': {'value': 0.0, 'currencyCode': EUR}}
+
+
+INSURER_PER = {'id': 'PERO-4242',
+ 'accountManagerCompany': {'id': '2', 'code': 'INS', 'label': 'ASSUREUR EXEMPLE'},
+ 'family': 'PER',
+ 'code': 'PERO',
+ 'conventionDenomination': 'UES ACME',
+ 'displayableProductCode': 'PERO',
+ 'displayableProductLabel': 'PER Obligatoire',
+ 'partnerContractId': 'CONTRACT-0001',
+ 'amount': {'value': 2000.0, 'currencyCode': EUR},
+ 'gainsOrLossesAmount': {'value': 0.0, 'currencyCode': EUR},
+ 'compartments': [{'type': 'COMPULSORY_CONTRIBUTIONS',
+                   'label': 'COMPULSORY_CONTRIBUTIONS',
+                   'amount': {'value': 2000.0, 'currencyCode': EUR},
+                   'investmentOptions': [
+                       _fund({'id': 'FUND--1001', 'fundId': 1001}, 'FONDS ACTIONS EUROPE ISR R', 10.0, 20.0),
+                       {'id': 'DIRECTED_SCHEME--EQUILIBRE-2040',
+                        'directedSchemeId': 'EQUILIBRE-2040',
+                        'type': 'DIRECTED_SCHEME',
+                        'label': 'GESTION PILOTEE EQUILIBRE',
+                        'subscribed': True,
+                        'units': 90.0,
+                        'amount': {'value': 1800.0, 'currencyCode': EUR},
+                        'gainsOrLossesAmount': {'value': 0.0, 'currencyCode': EUR},
+                        'adhesionFundList': [
+                            _fund({'id': '1001'}, 'FONDS ACTIONS EUROPE ISR R', 10.0, 30.0),
+                            _fund({'id': '2001'}, 'FONDS OBLIGATIONS EURO A', 25.0, 60.0)]}]}]}
+
+INSURER_PER_PRODUCT = {'id': 'SU5TLTktSU5T',
+ 'code': 'PERO',
+ 'accountManagerCompany': {'code': 'INS', 'label': 'ASSUREUR EXEMPLE'},
+ 'internalAccount': True,
+ 'partnerContractId': 'CONTRACT-0001',
+ 'amounts': {'total': {'value': 2000.0, 'currencyCode': EUR}}}
