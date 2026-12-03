@@ -205,8 +205,16 @@ async fn do_sync(
 
     let now = state.clock.now();
     let today = state.clock.today();
-    let trades =
-        fetch_trade_history(state, &token, &query_id, &statement, member_id, today).await?;
+    let history = fetch_trade_history(
+        state,
+        connection,
+        (&token, &query_id),
+        &statement,
+        member_id,
+        today,
+    )
+    .await;
+    let trades = &history.lines;
     // Asked before the transaction opens: OpenFIGI for the ticker of each position, then the
     // quotes of those tickers, which the valuation written below reads. Inside the transaction
     // these calls would keep SQLite's only writer for as long as the providers take to answer.
@@ -238,6 +246,12 @@ async fn do_sync(
             .filter(|t| t.trade.account_id == data.account_id)
         {
             needs.isin(trade.trade.isin.as_deref());
+            // Kept in its own currency without a rate: the reconstruction converts it.
+            if trade.trade.fx_rate_to_base.is_none()
+                && let Some(currency) = trade.trade.currency.as_deref()
+            {
+                needs.currency(currency);
+            }
         }
         needs.merge(
             valuation::needs_of_external(
@@ -250,7 +264,7 @@ async fn do_sync(
         resolved.push(tickers);
     }
     state.ledger.prices.prefetch(&needs, today).await;
-    backfill_trade_prices(state, &trades).await;
+    backfill_trade_prices(state, trades).await;
 
     let mut tx = state.db.begin().await?;
     let mut responses = Vec::with_capacity(statement.len());
@@ -260,7 +274,7 @@ async fn do_sync(
             &mut tx.as_handle(),
             data,
             tickers,
-            &trades,
+            &history,
             member_id,
             now,
             today,
@@ -271,6 +285,9 @@ async fn do_sync(
         }
     }
     connection::mark_synced(&mut tx, connection.id, now).await?;
+    if history.complete {
+        connection::mark_trades_fetched(&mut tx, connection.id, today).await?;
+    }
     tx.commit().await?;
     tracing::info!(
         "IBKR sync complete for member {member_id}: {} account(s) updated",
@@ -286,7 +303,7 @@ async fn upsert_account(
     conn: &mut DbHandle<'_>,
     data: &IbkrAccountData,
     tickers: Vec<Option<Resolved>>,
-    trades: &[TradeLine],
+    history: &TradeHistory,
     member_id: i64,
     now: DateTime<Utc>,
     today: NaiveDate,
@@ -413,14 +430,16 @@ async fn upsert_account(
     account.current_balance = live_eur;
     let ctx = SnapshotContext { prices, today, now };
     valuation::upsert_snapshot(&mut *conn, &ctx, &account, live_eur, today).await?;
-    let account_trades: Vec<&TradeLine> = trades
-        .iter()
-        .filter(|line| line.trade.account_id == data.account_id)
-        .collect();
-    if !account_trades.is_empty() {
-        insert_new_trades(&mut *conn, &account, &account_trades, now).await?;
-        // A sync writes one point dated today; the trades establish the days before.
-        reconstruct::reconstruct(&mut *conn, &account, prices, live_eur, today, now).await?;
+    if history.accounts.contains(&data.account_id) {
+        let changed = apply_trades(&mut *conn, &account, history, now).await?;
+        // A sync writes one point dated today; the trades establish the days before. Never fatal:
+        // the history is drawn from the trades, it is not the import.
+        if changed
+            && let Err(e) =
+                reconstruct::reconstruct(&mut *conn, &account, prices, live_eur, today, now).await
+        {
+            tracing::warn!("IBKR: could not rebuild the balance history: {e}");
+        }
     }
 
     let response = state
@@ -439,44 +458,81 @@ struct TradeLine {
     name: Option<String>,
 }
 
-/// The trades of every account whose query carries the Trades section, from the account's
-/// opening (first import) or a few days before its newest imported trade, to today. Asked before
-/// any transaction opens, like the tickers they resolve to. Trades of a non-EUR account, of a
+/// What the trade-history fetch brought back.
+#[derive(Default)]
+struct TradeHistory {
+    lines: Vec<TradeLine>,
+    /// tradeIDs IBKR cancelled: dropped from `lines` and from the stored history.
+    cancelled: HashSet<String>,
+    /// The IBKR accounts the fetch covered.
+    accounts: HashSet<String>,
+    /// Every window answered: the connection may record that it fetched through today.
+    complete: bool,
+}
+
+/// The trades of every account whose query carries the Trades section, from a week before the
+/// day the history was last fetched through, or from the account's opening the first time, to
+/// today. Asked before any transaction opens, like the tickers they resolve to. Never fatal: a
+/// failure is logged and the positions still sync. Trades of a non-EUR or deleted account, of a
 /// derivative or without a usable ticker are left out, as their positions are.
 async fn fetch_trade_history(
     state: &AppState,
-    token: &str,
-    query_id: &str,
+    connection: &IbkrConnection,
+    (token, query_id): (&str, &str),
     statement: &[IbkrAccountData],
     member_id: i64,
     today: NaiveDate,
-) -> AppResult<Vec<TradeLine>> {
+) -> TradeHistory {
+    let mut history = TradeHistory::default();
     let mut from: Option<NaiveDate> = None;
-    let mut accounts = HashSet::new();
     for data in statement {
         if !data.reports_trades || require_eur_base_currency(data).is_err() {
             continue;
         }
-        let start = match newest_imported_trade(state, data, member_id).await? {
-            Some(newest) => newest - Days::new(TRADE_OVERLAP_DAYS),
-            None => data.date_opened.unwrap_or_else(|| {
+        let external_id = format!("ibkr_{}", data.account_id);
+        let deleted = accounts::exists_soft_deleted_by_external_id(
+            &mut state.db.pool_handle(),
+            &external_id,
+            member_id,
+        )
+        .await;
+        if !matches!(deleted, Ok(false)) {
+            continue;
+        }
+        let start = match (connection.trades_fetched_through, data.date_opened) {
+            (Some(through), _) => through - Days::new(TRADE_OVERLAP_DAYS),
+            (None, Some(opened)) => opened,
+            (None, None) => {
+                // A partial history would draw the past far too low, and drawn days are kept.
                 tracing::warn!(
-                    "IBKR: account {} reports no dateOpened; importing one year of trades",
+                    "IBKR: account {} reports no dateOpened; enable it in the Flex Query's \
+                     Account Information section to import the trade history",
                     masked_account(&data.account_id)
                 );
-                today - Days::new(364)
-            }),
+                continue;
+            }
         };
         from = Some(from.map_or(start, |from| from.min(start)));
-        accounts.insert(data.account_id.as_str());
+        history.accounts.insert(data.account_id.clone());
     }
     let Some(from) = from.filter(|from| *from <= today) else {
-        return Ok(Vec::new());
+        history.accounts.clear();
+        return history;
     };
-    let trades = flex::fetch_trades(state, token, query_id, from, today).await?;
-    let mut lines = Vec::new();
-    for trade in trades {
-        if !accounts.contains(trade.account_id.as_str()) || !is_reportable_trade(&trade) {
+    let trades = match flex::fetch_trades(state, token, query_id, from, today).await {
+        Ok(trades) => trades,
+        Err(e) => {
+            tracing::warn!("IBKR: trade history not fetched, positions still synced: {e}");
+            history.accounts.clear();
+            return history;
+        }
+    };
+    history.cancelled = trades.cancelled.into_iter().collect();
+    for trade in trades.executions {
+        if !history.accounts.contains(&trade.account_id)
+            || history.cancelled.contains(&trade.trade_id)
+            || !is_reportable_trade(&trade)
+        {
             continue;
         }
         let security = Security {
@@ -491,7 +547,7 @@ async fn fetch_trade_history(
         else {
             continue;
         };
-        lines.push(TradeLine {
+        history.lines.push(TradeLine {
             trade,
             ticker,
             name: resolved.name.map(|name| clip(&name, MAX_NAME_LEN)),
@@ -499,31 +555,10 @@ async fn fetch_trade_history(
     }
     tracing::info!(
         "IBKR: {} trade(s) reported since {from} for member {member_id}",
-        lines.len()
+        history.lines.len()
     );
-    Ok(lines)
-}
-
-/// The date of the newest trade imported into the account, None before the first import.
-async fn newest_imported_trade(
-    state: &AppState,
-    data: &IbkrAccountData,
-    member_id: i64,
-) -> AppResult<Option<NaiveDate>> {
-    let external_id = format!("ibkr_{}", data.account_id);
-    let mut conn = state.db.pool_handle();
-    let Some(account) =
-        accounts::find_by_external_id_and_member(&mut conn, &external_id, member_id).await?
-    else {
-        return Ok(None);
-    };
-    Ok(crate::db::query_scalar(
-        "SELECT MAX(date) FROM \"transaction\" WHERE account_id = $1 AND is_manual = false \
-         AND external_id LIKE 'ibkr_trade_%'",
-    )
-    .bind(account.id)
-    .fetch_one(&mut conn)
-    .await?)
+    history.complete = true;
+    history
 }
 
 /// The asset categories of is_reportable: a stock, a fund, a bond or a crypto, never cash.
@@ -557,22 +592,37 @@ async fn backfill_trade_prices(state: &AppState, trades: &[TradeLine]) {
     }
 }
 
-/// Inserts the trades the account does not hold yet, keyed on IBKR's tradeID; a stored trade is
-/// never rewritten nor deleted, since a dated request only covers part of the history.
-async fn insert_new_trades(
+/// Inserts the trades the account does not hold yet, keyed on IBKR's tradeID, and deletes the
+/// ones IBKR cancelled. Any other stored trade is kept as it is: a dated request only covers part
+/// of the history. Whether the ledger changed.
+async fn apply_trades(
     conn: &mut DbHandle<'_>,
     account: &Account,
-    trades: &[&TradeLine],
+    history: &TradeHistory,
     now: DateTime<Utc>,
-) -> AppResult<()> {
-    let mut known: HashSet<String> =
-        transactions::find_synced_by_account(&mut *conn, account.id, None)
-            .await?
-            .into_iter()
-            .filter_map(|row| row.external_id)
-            .collect();
+) -> AppResult<bool> {
+    let mut known = HashSet::new();
+    let mut deleted = 0;
+    for row in transactions::find_synced_by_account(&mut *conn, account.id, None).await? {
+        let Some(external_id) = row.external_id else {
+            continue;
+        };
+        let cancelled = external_id
+            .strip_prefix(TRADE_ID_PREFIX)
+            .is_some_and(|id| history.cancelled.contains(id));
+        if cancelled {
+            transactions::delete(&mut *conn, row.id).await?;
+            deleted += 1;
+        } else {
+            known.insert(external_id);
+        }
+    }
     let mut inserted = 0;
-    for line in trades {
+    for line in history
+        .lines
+        .iter()
+        .filter(|line| line.trade.account_id == account_ibkr_id(account))
+    {
         let external_id = format!("{TRADE_ID_PREFIX}{}", line.trade.trade_id);
         if !known.insert(external_id.clone()) {
             continue;
@@ -581,8 +631,20 @@ async fn insert_new_trades(
         transactions::insert(&mut *conn, &row, now).await?;
         inserted += 1;
     }
-    tracing::info!("IBKR: {inserted} new trade(s) for account {}", account.id);
-    Ok(())
+    tracing::info!(
+        "IBKR: {inserted} new and {deleted} cancelled trade(s) for account {}",
+        account.id
+    );
+    Ok(inserted + deleted > 0)
+}
+
+/// The IBKR account id behind `ibkr_<accountId>`.
+fn account_ibkr_id(account: &Account) -> &str {
+    account
+        .external_account_id
+        .as_deref()
+        .and_then(|id| id.strip_prefix("ibkr_"))
+        .unwrap_or_default()
 }
 
 /// The ledger row of a trade, in EUR through fxRateToBase (the base currency is EUR); without a
@@ -599,7 +661,15 @@ fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> NewTrans
         (None, None) => (Decimal::ONE, "EUR".to_owned()),
     };
     let price = trade.trade_price.map(|p| p * rate);
-    let fees = trade.commission.map(|c| c * rate);
+    // The commission can be charged in another currency than the trade's.
+    let fees = trade
+        .commission
+        .and_then(|commission| match trade.commission_currency.as_deref() {
+            None => Some(commission * rate),
+            Some(c) if Some(c) == trade.currency.as_deref() => Some(commission * rate),
+            Some(c) if c.eq_ignore_ascii_case("EUR") && currency == "EUR" => Some(commission),
+            Some(_) => None,
+        });
     let amount = match trade.net_cash {
         Some(cash) => cash * rate,
         None => {

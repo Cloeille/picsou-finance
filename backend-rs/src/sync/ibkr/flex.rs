@@ -27,7 +27,7 @@ const WINDOW_DAYS: u64 = 365;
 /// Too many requests from this token (about ten a minute); the trade history takes several.
 const RATE_LIMITED: &str = "1018";
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
-const RATE_LIMIT_WAIT: Duration = Duration::from_secs(20);
+const RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
 /// "Statement is not available": nothing to report for the requested dates.
 const NOT_AVAILABLE: &str = "1003";
 
@@ -77,8 +77,9 @@ pub struct IbkrTrade {
     /// Always positive; the side says which way the shares moved.
     pub quantity: Decimal,
     pub trade_price: Option<Decimal>,
-    /// IBKR's commission, as the positive amount paid.
+    /// IBKR's commission, as the positive amount paid, in commission_currency.
     pub commission: Option<Decimal>,
+    pub commission_currency: Option<String>,
     /// What the trade moved in cash, commission included: negative for a purchase.
     pub net_cash: Option<Decimal>,
     pub fx_rate_to_base: Option<Decimal>,
@@ -106,9 +107,9 @@ pub async fn fetch_trades(
     query_id: &str,
     from: NaiveDate,
     to: NaiveDate,
-) -> AppResult<Vec<IbkrTrade>> {
+) -> AppResult<IbkrTrades> {
     let base = state.config.sync_url("ibkr-flex");
-    let mut trades = Vec::new();
+    let mut trades = IbkrTrades::default();
     for (start, end) in windows(from, to) {
         // Error 1003: no statement for these dates, e.g. before the account opened.
         let Some(reference_code) =
@@ -117,7 +118,9 @@ pub async fn fetch_trades(
             continue;
         };
         let statement = poll_statement(state, base, token, &reference_code).await?;
-        trades.extend(parse_trades(&statement)?);
+        let parsed = parse_trades(&statement)?;
+        trades.executions.extend(parsed.executions);
+        trades.cancelled.extend(parsed.cancelled);
     }
     Ok(trades)
 }
@@ -497,19 +500,40 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
     Ok(result)
 }
 
+/// The trades of a statement: the executions, and the ids of the executions IBKR cancelled.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IbkrTrades {
+    pub executions: Vec<IbkrTrade>,
+    /// origTradeID of every cancellation row ("BUY (Ca.)"): the execution it reverses.
+    pub cancelled: Vec<String>,
+}
+
 /// The executed purchases and sales of a statement, in document order. Order and summary rows
-/// (another levelOfDetail than EXECUTION), cancellations and corrections ("BUY (Ca.)") and rows
-/// missing an id, a date or a quantity are left out: they are not one execution each.
-pub fn parse_trades(statement: &str) -> AppResult<Vec<IbkrTrade>> {
+/// (another levelOfDetail than EXECUTION) and rows missing an id, a date or a quantity are left
+/// out; a cancellation ("BUY (Ca.)", "SELL (Ca.)") names the execution it reverses, which the
+/// caller drops. A correction is a cancellation followed by a new execution.
+pub fn parse_trades(statement: &str) -> AppResult<IbkrTrades> {
     let root = parse(statement)?;
     let mut trades = Vec::new();
+    let mut cancelled = Vec::new();
     for row in root.self_and_descendants("Trade") {
         if non_blank(row, "levelOfDetail")
             .is_some_and(|level| !level.eq_ignore_ascii_case("EXECUTION"))
         {
             continue;
         }
-        let is_buy = match non_blank(row, "buySell").as_deref() {
+        let side = non_blank(row, "buySell").unwrap_or_default();
+        if side.to_uppercase().contains("(CA.)") {
+            match non_blank(row, "origTradeID") {
+                Some(original) => cancelled.push(original),
+                None => tracing::warn!(
+                    "IBKR: a cancelled trade has no origTradeID; enable the 'Orig Trade ID' \
+                     column on the Flex Query so the cancelled execution is not imported"
+                ),
+            }
+            continue;
+        }
+        let is_buy = match Some(side.as_str()).filter(|s| !s.is_empty()) {
             Some(side) if side.eq_ignore_ascii_case("BUY") => true,
             Some(side) if side.eq_ignore_ascii_case("SELL") => false,
             other => {
@@ -542,11 +566,15 @@ pub fn parse_trades(statement: &str) -> AppResult<Vec<IbkrTrade>> {
             quantity: quantity.abs(),
             trade_price: decimal(row, "tradePrice"),
             commission: decimal(row, "ibCommission").map(|c| c.abs()),
+            commission_currency: non_blank(row, "ibCommissionCurrency"),
             net_cash: decimal(row, "netCash"),
             fx_rate_to_base: decimal(row, "fxRateToBase"),
         });
     }
-    Ok(trades)
+    Ok(IbkrTrades {
+        executions: trades,
+        cancelled,
+    })
 }
 
 /// A Flex date: yyyyMMdd (IBKR's default) or yyyy-MM-dd; a time after ';' is ignored. The
@@ -757,11 +785,13 @@ mod tests {
               <Trade accountId="U1" tradeDate="20250303" buySell="SELL" quantity="-3"
                   levelOfDetail="ORDER"/>
               <Trade accountId="U1" tradeID="2" tradeDate="20250304" buySell="BUY (Ca.)"
-                  quantity="1"/>
+                  quantity="-1" origTradeID="5"/>
               <Trade accountId="U1" tradeID="3" tradeDate="03/05/2025" buySell="BUY" quantity="1"/>
               <Trade accountId="U1" tradeID="4" tradeDate="2025-03-06" buySell="buy" quantity="1"/>
             </Trades></FlexStatement></FlexStatements></FlexQueryResponse>"#;
-        let trades = parse_trades(xml).expect("parsed");
+        let parsed = parse_trades(xml).expect("parsed");
+        assert_eq!(parsed.cancelled, vec!["5".to_owned()]);
+        let trades = parsed.executions;
         assert_eq!(trades.len(), 2);
         let sale = &trades[0];
         assert_eq!(sale.trade_id, "1");

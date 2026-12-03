@@ -1,7 +1,7 @@
 //! IbkrConnection and IbkrConnectionRepository: one row per member holding the encrypted Flex
 //! token and query id, the last sync outcome and instant.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::db::{self, DbExec, DbFromRow};
 
@@ -16,12 +16,14 @@ pub struct IbkrConnection {
     /// "CONNECTED" or "ERROR" (the last sync outcome).
     pub status: String,
     pub last_synced_at: Option<DateTime<Utc>>,
+    /// The last day the trade history was fetched through; None before a first complete fetch.
+    pub trades_fetched_through: Option<NaiveDate>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-const COLUMNS: &str =
-    "id, member_id, token, query_id, status, last_synced_at, created_at, updated_at";
+const COLUMNS: &str = "id, member_id, token, query_id, status, last_synced_at, trades_fetched_through, created_at, \
+     updated_at";
 
 pub async fn find_by_member<'e>(
     db: impl DbExec<'e>,
@@ -69,6 +71,20 @@ pub async fn mark_synced<'e>(db: impl DbExec<'e>, id: i64, now: DateTime<Utc>) -
     .bind(now)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Records that the trade history was fetched through `date`.
+pub async fn mark_trades_fetched<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    date: NaiveDate,
+) -> sqlx::Result<()> {
+    db::query("UPDATE ibkr_connection SET trades_fetched_through = $2 WHERE id = $1")
+        .bind(id)
+        .bind(date)
+        .execute(db)
+        .await?;
     Ok(())
 }
 

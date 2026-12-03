@@ -843,7 +843,7 @@ impl Fixture {
                 "<FlexStatementResponse><Status>Success</Status>\
                  <ReferenceCode>5550002</ReferenceCode></FlexStatementResponse>",
             ))
-            .with_priority(1)
+            .with_priority(2)
             .mount(&self.server)
             .await;
         Mock::given(method("GET"))
@@ -916,12 +916,7 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     f.price("IWDA", "90").await;
     f.price_on("IWDA", "2025-03-05", "85").await;
     f.price_on("IWDA", "2025-07-01", "95").await;
-    f.flex(&[&statement_with_trades(
-        r#"<OpenPosition accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK"
-            symbol="IWDA" isin="IE00B4L5Y983" position="5" markPrice="90" costBasisPrice="80"
-            levelOfDetail="SUMMARY" />"#,
-    )])
-    .await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.flex_history(TRADES).await;
 
     let (status, body) = f.sync().await;
@@ -992,14 +987,141 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     assert_eq!(on("2025-03-05"), Some(dec("680")));
     assert_eq!(on("2025-07-01"), Some(dec("475")));
 
-    // The next sync asks again from a week before the newest trade, and imports nothing twice.
+    // The next sync asks again from a week before the day it fetched through, and imports
+    // nothing twice.
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         f.history_ranges().await.last().cloned(),
-        Some(("20250526".into(), "20260115".into()))
+        Some(("20260108".into(), "20260115".into()))
     );
     assert_eq!(f.trades(id).await, expected);
+
+    // A later statement cancels the IWDA sale: the stored trade goes.
+    f.server.reset().await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    f.flex_history(
+        r#"<FlexQueryResponse><FlexStatements count="1"><FlexStatement accountId="U1234567">
+        <Trades><Trade accountId="U1234567" currency="EUR" assetCategory="STK" symbol="IWDA"
+            tradeID="1007" origTradeID="1006" tradeDate="20260112" buySell="SELL (Ca.)"
+            quantity="3" levelOfDetail="EXECUTION" /></Trades>
+        </FlexStatement></FlexStatements></FlexQueryResponse>"#,
+    )
+    .await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(f.trades(id).await, expected[..3].to_vec());
+}
+
+const IWDA_5: &str = r#"<OpenPosition accountId="U1234567" currency="EUR" fxRateToBase="1"
+    assetCategory="STK" symbol="IWDA" isin="IE00B4L5Y983" position="5" markPrice="90"
+    costBasisPrice="80" levelOfDetail="SUMMARY" />"#;
+
+impl Fixture {
+    async fn trades_fetched_through(&self) -> Option<chrono::NaiveDate> {
+        picsou::db::query_scalar("SELECT trades_fetched_through FROM ibkr_connection")
+            .fetch_one(&self.app.state.db)
+            .await
+            .unwrap()
+    }
+
+    /// The dated SendRequest for `fd` answers `body` (`times` times, every time when None),
+    /// ahead of flex_history's success.
+    async fn dated_answer(&self, fd: &str, body: &str, times: Option<u64>) {
+        let mock = Mock::given(method("GET"))
+            .and(path("/SendRequest"))
+            .and(query_param("fd", fd))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .with_priority(1);
+        let mock = match times {
+            Some(n) => mock.up_to_n_times(n),
+            None => mock,
+        };
+        mock.mount(&self.server).await;
+    }
+}
+
+const FAIL_1003: &str = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1003</ErrorCode>\
+    <ErrorMessage>Statement is not available.</ErrorMessage></FlexStatementResponse>";
+
+#[tokio::test]
+async fn a_window_without_statement_is_skipped_and_a_rate_limit_is_waited_out() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    f.flex_history(TRADES).await;
+    f.dated_answer("20241201", FAIL_1003, None).await;
+    f.dated_answer(
+        "20251201",
+        "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1018</ErrorCode>\
+         <ErrorMessage>Too many requests have been made from this token.</ErrorMessage>\
+         </FlexStatementResponse>",
+        Some(1),
+    )
+    .await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The first window had nothing; the second was asked again after the wait.
+    assert_eq!(f.history_ranges().await.len(), 3);
+    assert_eq!(f.trades(body[0]["id"].as_i64().unwrap()).await.len(), 4);
+    assert_eq!(
+        f.trades_fetched_through().await,
+        Some(f.app.state.clock.today())
+    );
+}
+
+#[tokio::test]
+async fn a_failed_history_still_syncs_the_positions() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    f.flex_history(TRADES).await;
+    f.dated_answer(
+        "20251201",
+        "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1020</ErrorCode>\
+         <ErrorMessage>Invalid request or unable to validate request.</ErrorMessage>\
+         </FlexStatementResponse>",
+        None,
+    )
+    .await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    assert_eq!(f.holdings(id).await.len(), 1);
+    assert!(f.trades(id).await.is_empty());
+    // Not recorded as fetched: the next sync starts again from the opening.
+    assert_eq!(f.trades_fetched_through().await, None);
+    assert_eq!(f.status().await["status"], json!("CONNECTED"));
+}
+
+#[tokio::test]
+async fn no_history_without_the_opening_date_or_for_a_deleted_account() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    let without_opening = statement_with_trades(IWDA_5).replace(" dateOpened=\"20241201\"", "");
+    f.flex(&[&without_opening]).await;
+    f.flex_history(TRADES).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(f.history_ranges().await.is_empty());
+
+    picsou::db::query(
+        "UPDATE account SET deleted_at = now() WHERE external_account_id = 'ibkr_U1234567'",
+    )
+    .execute(&f.app.state.db)
+    .await
+    .unwrap();
+    f.server.reset().await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    f.flex_history(TRADES).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(f.history_ranges().await.is_empty());
 }
 
 #[tokio::test]

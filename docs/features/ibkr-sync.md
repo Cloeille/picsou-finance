@@ -72,22 +72,35 @@ at the account's opening rather than at the first sync, and sold lines stay visi
 - **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`).
   IBKR refuses a range longer than 366 days (error 1023), so it is asked a year at a time; a
   range before the account opened answers error 1003 ("Statement is not available"), read as
-  no trade. The first import starts at `AccountInformation.dateOpened` (one year back when the
-  query does not export it); later syncs start seven days before the newest imported trade,
-  so a missed sync or a late trade is caught up. Validated against a live account on
+  no trade. The first import starts at `AccountInformation.dateOpened`; without it the
+  history is not imported at all (a partial history would draw the past far too low, and
+  drawn days are never redrawn). `ibkr_connection.trades_fetched_through` records the last
+  day fetched; later syncs start seven days before it, so a missed sync or a late trade is
+  caught up while an account that has not traded for years costs one request a day. An
+  account opened later under the same token starts at that date too: its older trades are
+  not fetched. Validated against a live account on
   2026-12-03: past calendar years answered with their trades, an 18-month range answered 1023.
+- **Best effort.** A failed history (rate limit, statement still generating, oversized) is
+  logged and the positions sync anyway; `trades_fetched_through` is not moved, so the next
+  sync asks the same range again. A soft-deleted account is not fetched.
 - **Rate limit.** IBKR allows about ten requests a minute per token; a `SendRequest` answered
   1018 waits and retries (up to three times), `GetStatement` already treats it as "try again".
 - **Rows.** One `transaction` per `EXECUTION` row, `external_id = ibkr_trade_<tradeID>`, never
-  rewritten nor deleted: a dated request only covers part of the history. Order and summary
-  rows, cancellations (`BUY (Ca.)`), forex conversions (`CASH`) and derivatives are skipped,
-  like their positions. Amounts are converted with the trade's `fxRateToBase` (the base
-  currency is EUR); `netCash` is the amount (commission included), `ibCommission` the fees.
+  rewritten: a dated request only covers part of the history. A cancellation (`BUY (Ca.)`,
+  `SELL (Ca.)`) names the execution it reverses in `origTradeID`, which is dropped, or deleted
+  when already stored (a correction is a cancellation plus a new execution); without the
+  `Orig Trade ID` column the cancelled execution stays. Order and summary rows, forex
+  conversions (`CASH`) and derivatives are skipped, like their positions. Amounts are converted with the trade's `fxRateToBase` (the base
+  currency is EUR); `netCash` is the amount (commission included), `ibCommission` the fees,
+  left unknown when `ibCommissionCurrency` is neither the trade currency nor EUR. Without a
+  rate a non-EUR trade stays in its own currency, prefetched before the write transaction.
   The ticker is resolved like the holding's (ISIN, then symbol), so the replay and the
   holdings agree.
 - **History.** The prices of every traded line are backfilled from the oldest trade, then
   `ledger/reconstruct.rs` replays the trades into the holes of the balance history, anchored
-  on today's holdings. Dividends and other cash movements are not imported yet.
+  on today's holdings, when the ledger changed; a failed reconstruction is logged, never
+  fatal. Shares transferred in from another broker have no trade, so the days before the
+  transfer undervalue the account. Dividends and other cash movements are not imported yet.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
 
