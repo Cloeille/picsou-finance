@@ -1,0 +1,228 @@
+"""The export becomes one balance per loan, checked against LPB's own instalment schedule.
+
+Synthetic workbooks only, shaped like LPB's export: a note line, a header line, then rows.
+"""
+
+import io
+import unittest
+import zipfile
+from datetime import date
+from decimal import Decimal
+
+from export_parser import (
+    OPERATION_SHEET,
+    RENTAL_SHEET,
+    SCHEDULE_SHEET,
+    PortfolioFormatError,
+    parse_portfolio_export,
+    parse_wallet_balance,
+)
+from xlsx import XlsxError, read_sheets
+from xlsx_fixture import workbook
+
+TODAY = date(2026, 6, 15)
+NOTE = "Ces informations sont susceptibles d'évoluer."
+OPERATION_HEADER = [
+    "Date de collecte (JJ/MM/AAAA)", "Nom du projet", "Statut", "Montant investi (€)",
+    "Taux annuel total (%)", "Date de signature (JJ/MM/AAAA)",
+    "Date de remboursement minimale (JJ/MM/AAAA)", "Date de remboursement maximale (JJ/MM/AAAA)",
+    "Remboursement total brut à ce jour (€)", "Dont capital (€)", "Dont intérêts (€)",
+]
+RENTAL_HEADER = [
+    "Date de collecte (JJ/MM/AAAA)", "Nom du projet", "Statut", "Montant investi (€)",
+    "Rendement cible annuel (%)", "Rendement réalisé à ce jour (%)", "Date de signature (JJ/MM/AAAA)",
+    "Date de fin prévisionnelle (JJ/MM/AAAA)", "Revenu total brut à ce jour (€)", "Dont coupon (€)",
+    "Dont capital remboursé (€)",
+]
+SCHEDULE_HEADER = [
+    "Type de projet", "Projet", "Échéance", "Statut", "Montant à payer (€)",
+    "Capital restant dû avant paiement (€)", "Part des intérêts / coupon (€)", "Part du capital (€)",
+    "Part du bonus (€)", "Part de la pénalité (€)", "Intérêts échus (début de période) (€)",
+    "Intérêts échus (fin de période) (€)", "Intérêts / coupons remboursés cumulés (€)",
+    "Bonus versé cumulé (€)", "Capital remboursé cumulé (€)", "Prolongation ?",
+    "Date d'échéance (JJ/MM/AAAA)", "Date de paiement (JJ/MM/AAAA)",
+]
+
+
+def loan(name, status, invested, capital, collected="01/02/2025", rate=10.5, end="01/02/2027"):
+    total = capital + 12.5 if isinstance(capital, float) else ""
+    return [collected, name, status, invested, rate, "15/02/2025", "01/08/2026", end, total, capital, 12.5]
+
+
+def instalment(project, status, owed, due):
+    return ["Opération", project, 1, status, 50.0, owed, 50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            "Non", due, ""]
+
+
+def export(loans, schedule, rentals=()):
+    return workbook({
+        OPERATION_SHEET: [[NOTE], OPERATION_HEADER, *loans],
+        RENTAL_SHEET: [[NOTE], RENTAL_HEADER, *rentals],
+        SCHEDULE_SHEET: [SCHEDULE_HEADER, *schedule],
+    })
+
+
+class PortfolioExportTest(unittest.TestCase):
+    def test_a_running_loan_is_worth_its_capital_still_owed(self):
+        data = export(
+            [loan("Projet Alpha", "Finalisée", 1000.0, 250.0)],
+            [instalment("Projet Alpha", "Payée", 1000.0, "01/03/2026"),
+             instalment("Projet Alpha", "Programmée", 750.0, "01/07/2026"),
+             instalment("Projet Alpha", "Programmée", 500.0, "01/10/2026")],
+        )
+        snapshot = parse_portfolio_export(data, TODAY)
+        [only] = snapshot["loans"]
+        self.assertEqual(only["valueEur"], Decimal("750.00"))
+        self.assertEqual(only["investedEur"], Decimal("1000.00"))
+        self.assertEqual(only["collectedOn"], date(2025, 2, 1))
+        self.assertEqual(only["maturityOn"], date(2027, 2, 1))
+        self.assertEqual(only["ratePercent"], Decimal("10.50"))
+        self.assertEqual((only["kind"], only["repaid"], only["late"]), ("OPERATION", False, False))
+        self.assertEqual(snapshot["loansTotalEur"], Decimal("750.00"))
+        self.assertTrue(snapshot["scheduleMatches"])
+
+    def test_a_repaid_loan_is_kept_at_zero(self):
+        data = export([loan("Projet Beta", "Remboursée", 500.0, 500.0)], [])
+        [only] = parse_portfolio_export(data, TODAY)["loans"]
+        self.assertEqual((only["valueEur"], only["repaid"]), (Decimal("0.00"), True))
+
+    def test_a_loan_disagreeing_with_its_schedule_is_flagged(self):
+        data = export(
+            [loan("Projet Alpha", "Finalisée", 1000.0, 250.0)],
+            [instalment("Projet Alpha", "Programmée", 900.0, "01/07/2026")],
+        )
+        self.assertFalse(parse_portfolio_export(data, TODAY)["scheduleMatches"])
+
+    def test_an_overdue_instalment_marks_the_loan_late_and_out_of_the_check(self):
+        # LPB keeps "Finalisée" on a project that missed a payment; its schedule drifts.
+        data = export(
+            [loan("Projet Gamma", "Finalisée", 1000.0, 0.0)],
+            [instalment("Projet Gamma", "Programmée", 2400.0, "01/06/2026")],
+        )
+        snapshot = parse_portfolio_export(data, TODAY)
+        [only] = snapshot["loans"]
+        self.assertTrue(only["late"])
+        self.assertEqual(only["valueEur"], Decimal("1000.00"))
+        self.assertTrue(snapshot["scheduleMatches"])
+
+    def test_a_status_saying_late_marks_the_loan_late(self):
+        data = export([loan("Projet Delta", "En retard", 800.0, 0.0)], [])
+        [only] = parse_portfolio_export(data, TODAY)["loans"]
+        self.assertTrue(only["late"])
+
+    def test_the_due_date_decides_against_the_day_given(self):
+        data = export(
+            [loan("Projet Gamma", "Finalisée", 1000.0, 0.0)],
+            [instalment("Projet Gamma", "Programmée", 1000.0, "01/07/2026")],
+        )
+        self.assertFalse(parse_portfolio_export(data, date(2026, 7, 1))["loans"][0]["late"])
+        self.assertTrue(parse_portfolio_export(data, date(2026, 7, 2))["loans"][0]["late"])
+
+    def test_two_subscriptions_to_one_project_on_one_day_are_one_loan(self):
+        data = export(
+            [loan("Projet Alpha", "Finalisée", 100.0, 0.0), loan("Projet Alpha", "Finalisée", 50.0, 0.0)],
+            [instalment("Projet Alpha", "Programmée", 150.0, "01/07/2026")],
+        )
+        snapshot = parse_portfolio_export(data, TODAY)
+        [only] = snapshot["loans"]
+        self.assertEqual(only["valueEur"], Decimal("150.00"))
+        self.assertTrue(snapshot["scheduleMatches"])
+
+    def test_two_loans_on_one_project_on_different_days_keep_their_own_ids(self):
+        data = export(
+            [loan("Projet Alpha", "Finalisée", 100.0, 0.0, collected="01/02/2025"),
+             loan("Projet Alpha", "Finalisée", 50.0, 0.0, collected="03/02/2025")],
+            [instalment("Projet Alpha", "Programmée", 150.0, "01/07/2026")],
+        )
+        snapshot = parse_portfolio_export(data, TODAY)
+        self.assertEqual(len({entry["loanId"] for entry in snapshot["loans"]}), 2)
+        self.assertTrue(snapshot["scheduleMatches"])
+
+    def test_a_loan_id_is_stable_across_exports(self):
+        first = parse_portfolio_export(export([loan("Projet Alpha", "Finalisée", 100.0, 0.0)], []), TODAY)
+        second = parse_portfolio_export(export([loan("Projet Alpha", "Finalisée", 100.0, 40.0)], []), TODAY)
+        self.assertEqual(first["loans"][0]["loanId"], second["loans"][0]["loanId"])
+
+    def test_rental_loans_are_read_from_their_own_sheet(self):
+        rental = ["01/01/2025", "Résidence Epsilon", "En cours", 300.0, 6.0, 5.5, "05/01/2025",
+                  "01/01/2030", 40.0, 30.0, 10.0]
+        snapshot = parse_portfolio_export(export([], [], rentals=[rental]), TODAY)
+        [only] = snapshot["loans"]
+        self.assertEqual((only["kind"], only["valueEur"]), ("RENTAL", Decimal("290.00")))
+
+    def test_columns_are_found_by_header_not_position(self):
+        header = list(reversed(OPERATION_HEADER))
+        row = list(reversed(loan("Projet Alpha", "Finalisée", 1000.0, 250.0)))
+        data = workbook({
+            OPERATION_SHEET: [[NOTE], header, row],
+            SCHEDULE_SHEET: [SCHEDULE_HEADER],
+        })
+        self.assertEqual(parse_portfolio_export(data, TODAY)["loans"][0]["valueEur"], Decimal("750.00"))
+
+    def test_french_formatted_amounts_are_read(self):
+        row = loan("Projet Alpha", "Finalisée", "1 000,00 €", "250,50")
+        [only] = parse_portfolio_export(export([row], []), TODAY)["loans"]
+        self.assertEqual(only["valueEur"], Decimal("749.50"))
+
+    def test_a_missing_column_or_sheet_is_a_format_change(self):
+        broken = workbook({OPERATION_SHEET: [[NOTE], OPERATION_HEADER[:3]], SCHEDULE_SHEET: [SCHEDULE_HEADER]})
+        for data in (broken, workbook({OPERATION_SHEET: [[NOTE], OPERATION_HEADER]})):
+            with self.subTest(), self.assertRaises(PortfolioFormatError) as caught:
+                parse_portfolio_export(data, TODAY)
+            self.assertEqual(caught.exception.code, "UPSTREAM_FORMAT_CHANGED")
+
+    def test_an_unreadable_amount_or_date_is_a_format_change(self):
+        for row in (loan("Projet Alpha", "Finalisée", "beaucoup", 0.0),
+                    loan("Projet Alpha", "Finalisée", 10.0, 0.0, collected="2025-02-01")):
+            with self.subTest(row=row), self.assertRaises(PortfolioFormatError):
+                parse_portfolio_export(export([row], []), TODAY)
+
+    def test_a_negative_amount_is_invalid(self):
+        with self.assertRaises(PortfolioFormatError) as caught:
+            parse_portfolio_export(export([loan("Projet Alpha", "Finalisée", -5.0, 0.0)], []), TODAY)
+        self.assertEqual(caught.exception.code, "INVALID_DATA")
+
+    def test_bytes_that_are_not_a_workbook_are_a_format_change(self):
+        with self.assertRaises(PortfolioFormatError):
+            parse_portfolio_export(b"<html>not a file</html>", TODAY)
+
+
+class XlsxReaderTest(unittest.TestCase):
+    def test_skipped_empty_cells_keep_the_columns_in_place(self):
+        data = workbook({"S": [["a", "", "c"]]}, skip_empty=True)
+        self.assertEqual(read_sheets(data)["S"], [["a", "", "c"]])
+
+    def test_a_document_type_declaration_is_refused(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(workbook({"S": [["a"]]}))) as source, zipfile.ZipFile(buffer, "w") as out:
+            for name in source.namelist():
+                content = source.read(name)
+                if name == "xl/sharedStrings.xml":
+                    content = b'<!DOCTYPE x [<!ENTITY a "aaaa">]>' + content
+                out.writestr(name, content)
+        with self.assertRaises(XlsxError):
+            read_sheets(buffer.getvalue())
+
+    def test_an_oversized_file_is_refused(self):
+        with self.assertRaises(XlsxError):
+            read_sheets(b"0" * (11 * 1024 * 1024))
+
+
+class WalletBalanceTest(unittest.TestCase):
+    def test_the_dashboard_balance_is_read(self):
+        for text, expected in (
+            ("Solde\n1 234,56 €", Decimal("1234.56")),
+            ("Solde\n1 234,56 €", Decimal("1234.56")),
+            ("Voir mon porte-monnaie. Le solde actuel est : Solde 0,00 €", Decimal("0.00")),
+            ("Solde 12 €", Decimal("12.00")),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_wallet_balance(text), expected)
+
+    def test_no_amount_is_a_format_change(self):
+        with self.assertRaises(PortfolioFormatError):
+            parse_wallet_balance("Solde")
+
+
+if __name__ == "__main__":
+    unittest.main()

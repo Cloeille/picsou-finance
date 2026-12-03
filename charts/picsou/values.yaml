@@ -380,6 +380,12 @@ sidecars:
     enabled: true
     urlEnv: CORUM_AUTH_URL
     port: 8001
+  premiere-brique-auth:
+    enabled: true
+    urlEnv: PREMIERE_BRIQUE_AUTH_URL
+    port: 8001
+    # Camoufox, like amex-auth: the pause container as PID 1 reaps orphaned browser processes.
+    shareProcessNamespace: true
   sofidy-auth:
     enabled: true
     urlEnv: SOFIDY_AUTH_URL

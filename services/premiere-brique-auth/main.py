@@ -1,0 +1,543 @@
+"""Read-only La Première Brique (LPB) authentication and portfolio sidecar.
+
+LPB's app is server-rendered Rails (Devise sign-in, Hotwire Turbo) behind Cloudflare,
+with no JSON API. Its sign-in form carries a reCAPTCHA v3 token, which a headless
+Chromium does not get past, so everything runs in Camoufox (stealth Firefox, headful
+under the shared Xvfb entrypoint). Nothing evades the reCAPTCHA beyond being a real
+browser driven at human speed: a refused token is reported as CAPTCHA_BLOCKED.
+
+- `/initiate` fills the form with the e-mail and password, ticks "Se souvenir de moi"
+  and returns the browser's cookies as `sessionState`. LPB asks for no second factor.
+- `/portfolio` replays the cookies, reads the wallet balance on the dashboard, then asks
+  the app for its own portfolio export (the "Télécharger au format .xls" button). LPB
+  answers the click with 204 and later pushes a short-lived signed S3 URL over
+  ActionCable (`ExportChannel`); the sidecar reads that frame, downloads the `.xlsx`
+  outside the browser and hands it to `export_parser`.
+
+Credentials, session cookies, export URLs and financial data are never logged.
+"""
+
+import asyncio
+import json
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Literal
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+from camoufox.async_api import AsyncCamoufox
+from export_parser import (
+    NAME_MAX_LENGTH,
+    STATUS_MAX_LENGTH,
+    PortfolioFormatError,
+    parse_portfolio_export,
+    parse_wallet_balance,
+)
+from fastapi import HTTPException
+from picsou_sidecar import configure_logging, create_app
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Error as PlaywrightError,
+    Page,
+    Request,
+    Route,
+    WebSocket,
+)
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from xlsx import MAX_FILE_BYTES
+
+log = configure_logging("premiere-brique-auth")
+
+APP_URL = "https://app.lapremierebrique.fr"
+SIGN_IN_URL = APP_URL + "/fr/users/sign_in"
+DASHBOARD_URL = APP_URL + "/?locale=fr"
+INVESTMENTS_URL = APP_URL + "/fr/investissements"
+EXPORT_HOST = "la-premiere-brique-production.s3.eu-west-1.amazonaws.com"
+EXPORT_PATH_PREFIX = "/store/export/"
+PARIS = ZoneInfo("Europe/Paris")
+
+# The hosts the page may reach: the app, its reCAPTCHA and Cloudflare's challenge.
+ALLOWED_HOSTS = ("lapremierebrique.fr", "recaptcha.net", "challenges.cloudflare.com")
+ALLOWED_EXACT_HOSTS = ("www.gstatic.com",)  # reCAPTCHA's own scripts
+# The app's scripts and styles come from a CloudFront distribution: passive loads only.
+ASSET_HOST_SUFFIX = "cloudfront.net"
+MAX_REDIRECTS = 5
+BLOCKED_RESOURCE_TYPES = ("media", "font")
+PASSIVE_RESOURCE_TYPES = ("script", "stylesheet")
+ASSET_RESOURCE_TYPES = ("script", "stylesheet", "image")
+
+SIGN_IN_TIMEOUT_MS = 30_000
+NAVIGATION_TIMEOUT_MS = 30_000
+TOKEN_TIMEOUT_MS = 15_000
+EXPORT_TIMEOUT_SECONDS = 90
+DOWNLOAD_TIMEOUT_MS = 30_000
+RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
+TYPING_DELAY_MS = 90
+# One headful Camoufox uses most of a 1 GiB container (bricks-auth measured ~980 MiB).
+MAX_CONCURRENT_BROWSERS = 1
+_browsers = 0
+_browser_lock = asyncio.Lock()
+
+RECAPTCHA_MARKER = "recaptcha"
+CHALLENGE_TITLES = ("just a moment", "un instant")
+
+
+class InitiateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class SessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sessionState: str = Field(min_length=2, max_length=2_000_000)
+
+
+class InitiateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    processId: None
+    mfaRequired: bool
+    mfaType: None
+    sessionState: str
+
+
+class LoanPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    loanId: str = Field(min_length=1, max_length=64)
+    kind: Literal["OPERATION", "RENTAL"]
+    name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
+    status: str = Field(min_length=1, max_length=STATUS_MAX_LENGTH)
+    collectedOn: date | None
+    maturityOn: date | None
+    ratePercent: Decimal | None
+    investedEur: Decimal = Field(ge=0)
+    capitalRepaidEur: Decimal = Field(ge=0)
+    valueEur: Decimal = Field(ge=0)
+    repaid: bool
+    late: bool
+
+
+class PortfolioPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    currency: Literal["EUR"]
+    loans: list[LoanPayload]
+    loansTotalEur: Decimal = Field(ge=0)
+    walletEur: Decimal = Field(ge=0)
+    snapshotComplete: bool
+    sessionState: str
+
+
+async def _acquire_browser_slot() -> None:
+    global _browsers
+    async with _browser_lock:
+        if _browsers >= MAX_CONCURRENT_BROWSERS:
+            log.warning("LPB browser capacity reached (%d)", _browsers)
+            raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE")
+        _browsers += 1
+
+
+async def _release_browser_slot() -> None:
+    global _browsers
+    async with _browser_lock:
+        _browsers = max(0, _browsers - 1)
+
+
+async def _close_resources(
+    context: BrowserContext | None,
+    browser: Browser | None,
+    camoufox: AsyncCamoufox | None,
+) -> None:
+    """Also frees the browser slot, which `camoufox` being set means is held, once closed."""
+    try:
+        for resource, close in (
+            (context, lambda: context.close()),
+            (browser, lambda: browser.close()),
+            (camoufox, lambda: camoufox.__aexit__(None, None, None)),
+        ):
+            if resource is None:
+                continue
+            try:
+                await asyncio.wait_for(close(), timeout=RESOURCE_CLOSE_TIMEOUT_SECONDS)
+            except Exception:
+                log.warning("LPB browser resource cleanup failed")
+    finally:
+        if camoufox is not None:
+            await _release_browser_slot()
+
+
+app = create_app(request_log=(log, "LPB"), validation_detail="INVALID_DATA")
+
+
+def _https_host(url: str) -> str | None:
+    """The lowercase host of an https URL on the default port without credentials, else None."""
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or parsed.port not in (None, 443) or parsed.username or parsed.password:
+            return None
+        return (parsed.hostname or "").lower() or None
+    except ValueError:
+        return None
+
+
+def _is_allowed_url(url: str) -> bool:
+    """An https URL on LPB, its reCAPTCHA or Cloudflare's challenge host."""
+    host = _https_host(url)
+    return host is not None and (
+        host in ALLOWED_EXACT_HOSTS
+        or any(host == allowed or host.endswith("." + allowed) for allowed in ALLOWED_HOSTS)
+    )
+
+
+def _is_asset_url(url: str) -> bool:
+    host = _https_host(url)
+    return host is not None and host.endswith("." + ASSET_HOST_SUFFIX)
+
+
+def _redirect_hops(request: Request) -> list[Request]:
+    hops = []
+    hop: Request | None = request
+    while hop is not None and len(hops) <= MAX_REDIRECTS:
+        hops.append(hop)
+        hop = hop.redirected_from
+    return hops
+
+
+def _hop_allowed(hop: Request) -> bool:
+    if _is_allowed_url(hop.url):
+        return True
+    try:
+        return (
+            _is_asset_url(hop.url)
+            and hop.resource_type in ASSET_RESOURCE_TYPES
+            and str(hop.method).upper() == "GET"
+            and not hop.is_navigation_request()
+        )
+    except Exception:
+        return False
+
+
+def _refused(request: Request) -> bool:
+    hops = _redirect_hops(request)
+    return len(hops) > MAX_REDIRECTS or not all(_hop_allowed(hop) for hop in hops)
+
+
+def _could_carry_secrets(request: Request) -> bool:
+    """A navigation, a write verb, a body or a beacon's query could carry the e-mail or a cookie.
+
+    A script or stylesheet load with a query (`gtm.js?id=...`) is a configuration fetch,
+    not a beacon. Unknown means yes: an unreadable request is judged by the strictest rule.
+    """
+    try:
+        return (
+            bool(request.is_navigation_request())
+            or str(request.method).upper() not in ("GET", "HEAD", "OPTIONS")
+            or request.post_data is not None
+            or (bool(urlsplit(request.url).query) and request.resource_type not in PASSIVE_RESOURCE_TYPES)
+        )
+    except Exception:
+        return True
+
+
+def _escaped(request: Request) -> bool:
+    """True when a hop that could carry secrets went out off the allowed hosts."""
+    hops = _redirect_hops(request)
+    return len(hops) > MAX_REDIRECTS or any(
+        not _hop_allowed(hop) and _could_carry_secrets(hop) for hop in hops
+    )
+
+
+class _Guard:
+    """Refuse every request that leaves the allowed hosts; media and fonts are dropped.
+
+    The same guard as bricks-auth: Playwright's Firefox routing may not hand every
+    redirect hop to the route handler, so each finished or failed request is checked
+    again. One off-list hop that could carry secrets closes the whole context, which
+    fails the call in flight; a passive third-party load that slipped past is logged.
+    """
+
+    def __init__(self, context: BrowserContext) -> None:
+        self.context = context
+        self.aborted: set[Request] = set()
+        self.closing: asyncio.Task | None = None
+
+    async def route(self, route: Route) -> None:
+        request = route.request
+        try:
+            if _refused(request) or request.resource_type in BLOCKED_RESOURCE_TYPES:
+                self.aborted.add(request)
+                await route.abort("blockedbyclient")
+            else:
+                await route.continue_()
+        except PlaywrightError:
+            pass  # the page closed under the request
+
+    def observe(self, request: Request) -> None:
+        if request in self.aborted:
+            self.aborted.discard(request)  # refused before it left the browser
+            return
+        if self.closing is None and _refused(request):
+            # Host name only: never the URL, its query or any page content.
+            hop = next((h for h in _redirect_hops(request) if not _hop_allowed(h)), request)
+            host = (urlsplit(hop.url).hostname or "unparsable")[:100]
+            if not _escaped(request):
+                log.info("LPB page third-party sub-resource went out: %s", host)
+                return
+            log.warning("LPB browser left the allowed hosts (%s): closing it", host)
+            self.closing = asyncio.ensure_future(self.context.close())
+
+
+async def _guard_requests(context: BrowserContext) -> None:
+    guard = _Guard(context)
+    await context.route("**/*", guard.route)
+    context.on("requestfinished", guard.observe)
+    context.on("requestfailed", guard.observe)
+
+
+async def _open(
+    storage_state: dict[str, Any] | None = None,
+) -> tuple[AsyncCamoufox, Browser, BrowserContext, Page]:
+    """A guarded browser with an empty page, or raises having released it."""
+    await _acquire_browser_slot()
+    camoufox = AsyncCamoufox(headless=False, humanize=True, os="linux", locale="fr-FR", block_webrtc=True)
+    browser: Browser | None = None
+    context: BrowserContext | None = None
+    try:
+        browser = await camoufox.__aenter__()
+        # Cookies only, as bricks-auth: LPB keeps its session in cookies.
+        context = await browser.new_context(
+            timezone_id="Europe/Paris",
+            storage_state={"cookies": storage_state["cookies"]} if storage_state else None,
+            service_workers="block",
+        )
+        await _guard_requests(context)
+        page = await context.new_page()
+    except BaseException:
+        await _close_resources(context, browser, camoufox)
+        raise
+    return camoufox, browser, context, page
+
+
+def _on_sign_in(url: str) -> bool:
+    return urlsplit(url).path.rstrip("/").endswith("/users/sign_in")
+
+
+async def _goto(page: Page, url: str) -> None:
+    response = await page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+    if response is not None and response.status in (403, 503) and (
+        response.headers.get("cf-mitigated") == "challenge"
+    ):
+        raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
+    if response is not None and response.status == 429:
+        raise HTTPException(status_code=429, detail="RATE_LIMITED")
+    if response is not None and response.status >= 500:
+        log.warning("LPB page failed (status=%s)", response.status)
+        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+
+
+async def _flash_messages(page: Page) -> str:
+    texts = await page.locator(".alert, .flash, [role=alert], .notice, .invalid-feedback").all_inner_texts()
+    return " ".join(" ".join(text.split()) for text in texts)
+
+
+async def _sign_in(page: Page, email: str, password: str) -> None:
+    """Fill and send the sign-in form like a person would; raises on any refusal."""
+    await _goto(page, SIGN_IN_URL)
+    email_field = page.locator('input[name="user[email]"]')
+    password_field = page.locator('input[name="user[password]"]')
+    try:
+        # Cloudflare may show its challenge first; the form appears once it clears.
+        await email_field.wait_for(state="visible", timeout=NAVIGATION_TIMEOUT_MS)
+    except PlaywrightError as exc:
+        title = (await page.title()).casefold()
+        if any(marker in title for marker in CHALLENGE_TITLES):
+            raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED") from exc
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED") from exc
+    if not await password_field.count():
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    await page.wait_for_timeout(2_500)
+    await email_field.click()
+    await page.keyboard.type(email, delay=TYPING_DELAY_MS)
+    await password_field.click()
+    await page.keyboard.type(password, delay=TYPING_DELAY_MS)
+    remember = page.locator('input[type="checkbox"][name="user[remember_me]"]')
+    if await remember.count():
+        # Hidden on narrow screens (`d-none d-lg-block`): set it without a click then.
+        await remember.first.evaluate("box => { box.checked = true; }")
+    try:
+        # The page posts a reCAPTCHA v3 token with the form; it fetches it on load.
+        await page.wait_for_function(
+            "() => (document.getElementById('g-recaptcha-response-data-login') || {}).value",
+            timeout=TOKEN_TIMEOUT_MS,
+        )
+    except PlaywrightError as exc:
+        raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED") from exc
+    await password_field.press("Enter")
+    try:
+        await page.wait_for_url(lambda url: not _on_sign_in(url), timeout=SIGN_IN_TIMEOUT_MS)
+    except PlaywrightError:
+        pass
+    if _on_sign_in(page.url):
+        messages = (await _flash_messages(page)).casefold()
+        if RECAPTCHA_MARKER in messages:
+            raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
+        if messages:
+            raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+
+
+async def _session_state(context: BrowserContext) -> str:
+    state = await context.storage_state()
+    return json.dumps({"cookies": state["cookies"]}, separators=(",", ":"))
+
+
+def _decode_session(raw: str) -> dict[str, Any]:
+    try:
+        state = json.loads(raw)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="INVALID_SESSION_STATE") from exc
+    if not isinstance(state, dict) or not isinstance(state.get("cookies"), list):
+        raise HTTPException(status_code=400, detail="INVALID_SESSION_STATE")
+    return state
+
+
+def _browser_failure(exc: Exception, step: str) -> HTTPException:
+    if isinstance(exc, PlaywrightError):
+        log.warning("LPB %s: browser failed", step)
+        return HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+    log.error("LPB %s: unexpected failure (error_type=%s)", step, type(exc).__name__)
+    return HTTPException(status_code=500, detail="INTERNAL_ERROR")
+
+
+@app.post("/initiate", response_model=InitiateResponse)
+async def initiate(req: InitiateRequest) -> dict:
+    """Sign in with the e-mail and password; LPB asks for no second factor."""
+    camoufox: AsyncCamoufox | None = None
+    browser: Browser | None = None
+    context: BrowserContext | None = None
+    try:
+        camoufox, browser, context, page = await _open()
+        await _sign_in(page, req.email, req.password)
+        return {"processId": None, "mfaRequired": False, "mfaType": None,
+                "sessionState": await _session_state(context)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _browser_failure(exc, "authentication") from exc
+    finally:
+        await _close_resources(context, browser, camoufox)
+
+
+def export_url_from_frame(payload: str | bytes) -> str | None:
+    """The signed export URL in an ActionCable `ExportChannel` frame, else None."""
+    try:
+        frame = json.loads(payload)
+        identifier = json.loads(frame.get("identifier") or "{}")
+        message = frame.get("message")
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if not isinstance(identifier, dict) or identifier.get("channel") != "ExportChannel":
+        return None
+    url = message.get("export_url") if isinstance(message, dict) else None
+    return url if isinstance(url, str) and _is_export_url(url) else None
+
+
+def _is_export_url(url: str) -> bool:
+    parsed = urlsplit(url)
+    return (
+        _https_host(url) == EXPORT_HOST
+        and parsed.path.startswith(EXPORT_PATH_PREFIX)
+        and parsed.path.endswith(".xlsx")
+    )
+
+
+class _ExportWatch:
+    """Collects the export URL LPB pushes over the page's ActionCable socket."""
+
+    def __init__(self) -> None:
+        self.url: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+    def attach(self, socket: WebSocket) -> None:
+        socket.on("framereceived", self.frame)
+
+    def frame(self, payload: str | bytes) -> None:
+        url = export_url_from_frame(payload)
+        if url and not self.url.done():
+            self.url.set_result(url)
+
+
+async def _download_export(page: Page, context: BrowserContext) -> bytes:
+    watch = _ExportWatch()
+    page.on("websocket", watch.attach)
+    await _goto(page, INVESTMENTS_URL)
+    if _on_sign_in(page.url):
+        raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
+    button = page.locator("#export-button")
+    if not await button.count():
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    # The socket subscribes to ExportChannel on load; give it a moment before asking.
+    await page.wait_for_timeout(2_000)
+    await button.first.click()
+    try:
+        url = await asyncio.wait_for(watch.url, timeout=EXPORT_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        log.warning("LPB export never arrived")
+        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
+    # Outside the page (the guard keeps S3 off its hosts) and without redirects: the
+    # signed URL needs no cookie, and LPB's cookies are not scoped to S3 anyway.
+    response = await context.request.get(url, max_redirects=0, timeout=DOWNLOAD_TIMEOUT_MS)
+    if response.status != 200:
+        log.warning("LPB export download failed (status=%s)", response.status)
+        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+    length = response.headers.get("content-length")
+    if length and length.isdigit() and int(length) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    return await response.body()
+
+
+async def _wallet_balance(page: Page) -> Decimal:
+    await _goto(page, DASHBOARD_URL)
+    if _on_sign_in(page.url):
+        raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
+    link = page.locator('a[href$="/mon-compte/portefeuille"]').filter(has_text="Solde")
+    if not await link.count():
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    return parse_wallet_balance(await link.first.inner_text())
+
+
+def _today() -> date:
+    """The day in Paris, LPB's own calendar for due instalments."""
+    return datetime.now(PARIS).date()
+
+
+@app.post("/portfolio", response_model=PortfolioPayload)
+async def portfolio(req: SessionRequest) -> dict:
+    """Every loan and the wallet, read in one browser session, with the refreshed session."""
+    storage_state = _decode_session(req.sessionState)
+    camoufox: AsyncCamoufox | None = None
+    browser: Browser | None = None
+    context: BrowserContext | None = None
+    try:
+        camoufox, browser, context, page = await _open(storage_state)
+        wallet = await _wallet_balance(page)
+        snapshot = parse_portfolio_export(await _download_export(page, context), _today())
+        if not snapshot.pop("scheduleMatches"):
+            raise PortfolioFormatError("PORTFOLIO_INCOMPLETE")
+        snapshot.update(walletEur=wallet, snapshotComplete=True, sessionState=await _session_state(context))
+        return PortfolioPayload.model_validate(snapshot).model_dump()
+    except PortfolioFormatError as exc:
+        log.warning("LPB export rejected (code=%s)", exc.code)
+        raise HTTPException(status_code=502, detail=exc.code) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=502, detail="INVALID_DATA") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _browser_failure(exc, "portfolio read") from exc
+    finally:
+        await _close_resources(context, browser, camoufox)

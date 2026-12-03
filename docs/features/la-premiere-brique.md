@@ -1,0 +1,83 @@
+# Feature: La Première Brique sidecar (`premiere-brique-auth`)
+
+> Last updated: 2026-12-03
+
+## Context
+
+La Première Brique (LPB) is a French real-estate crowdlending platform: members lend to property
+operations (and a few rental products) through many small loans, each repaid on its own schedule.
+It has no API for members, so a browser sidecar signs in as the member and downloads the portfolio
+export the web app offers. This note covers the sidecar only; the backend connector that writes
+`CROWDFUNDING` accounts from it comes in a later pull request (issue #1045).
+
+## How it works
+
+`app.lapremierebrique.fr` is server-rendered Rails (Devise sign-in, Hotwire Turbo) behind Cloudflare.
+Its sign-in form posts a reCAPTCHA v3 token (action `login`); with a low score LPB answers "La
+vérification ReCaptcha a échoué" and shows a v2 checkbox. Headless Chromium was refused, so the sidecar
+runs a headful Camoufox (Firefox, `humanize=True`) under the shared Xvfb entrypoint, on the
+`sidecar-camoufox` base, like `amex-auth` and `bnp-auth`. Nothing else is done about the reCAPTCHA.
+
+1. `POST /initiate` (e-mail, password) opens `/fr/users/sign_in`, types both fields at human speed,
+   ticks "Se souvenir de moi", waits for the page's reCAPTCHA token and sends the form. Leaving the
+   sign-in page is success: the browser's cookies come back as `sessionState`. LPB asks for no second
+   factor, so there is no `/complete`. Staying on the page with the reCAPTCHA message is
+   `CAPTCHA_BLOCKED`; with any other message, `INVALID_CREDENTIALS`.
+2. `POST /portfolio` (`sessionState`) restores the cookies, reads the wallet balance ("Solde") on the
+   dashboard, then clicks the export button on `/fr/investissements` (`#export-button`). LPB answers
+   that `POST /fr/investissements/exports` with 204, builds the `.xlsx` and pushes a short-lived signed
+   S3 URL over ActionCable (`/cable`, `ExportChannel`, `message.export_url`). The sidecar reads that
+   frame from the page's WebSocket, downloads the file outside the page (no redirect, only from LPB's
+   bucket under `/store/export/`) and parses it. A redirect back to the sign-in page is
+   `SESSION_EXPIRED`.
+
+The export has three sheets, each a note line, a header line, then rows; columns are found by header:
+
+- **Mes prêts - Opération** and **Mes prêts - Locatif**: one row per loan. A loan's balance is the
+  capital still owed, `Montant investi` less the capital repaid, and 0 once LPB marks it repaid.
+- **Mes revenus**: every instalment, paid or scheduled. A loan whose project has a scheduled instalment
+  already past due is late (LPB keeps the status "Finalisée" on such a project). For every other
+  running loan, the capital owed must equal the "Capital restant dû avant paiement" of its project's
+  next scheduled instalment, or nothing is returned (`PORTFOLIO_INCOMPLETE`).
+
+The export carries no loan id: `loanId` is a hash of the product, the project name and the collection
+date, so it is stable from one export to the next. Two subscriptions to one project on one day are one
+loan. One browser runs at a time.
+
+### Key files
+
+- `services/premiere-brique-auth/main.py` — endpoints, browser plumbing, request guard, export socket
+- `services/premiere-brique-auth/export_parser.py` — loans, late detection, schedule check, wallet text
+- `services/premiere-brique-auth/xlsx.py` — bounded, standard-library `.xlsx` reader
+- `backend-rs/src/sidecars.tsv`, `docker/*.yml`, `charts/picsou/values.yaml` — wiring
+  (`PREMIERE_BRIQUE_AUTH_URL`, Compose profile `premiere-brique`)
+
+## Technical choices
+
+| Choice | Why | Rejected alternative |
+|--------|-----|----------------------|
+| Camoufox, headful, `humanize` | Headless Chromium's sign-in was refused by the reCAPTCHA | Chromium; solving or bypassing the reCAPTCHA |
+| The app's own `.xlsx` export | Complete (every loan and instalment), stable columns, no pagination | Parsing the HTML and Turbo Stream cards |
+| Export URL read from the socket | Does not depend on how the page triggers the download | Waiting for a browser download |
+| Standard-library `.xlsx` reader | No new dependency in the shared base image | `openpyxl` |
+| Capital owed, checked against the schedule | The figure the member gets back; two of LPB's sheets must agree | Invested amount, or capital plus accrued interest |
+
+## Gotchas / Pitfalls
+
+- The service is `premiere-brique-auth`, not `lpb-auth`: `lbp-auth` is La Banque Postale.
+- The reCAPTCHA score varies between attempts from the same address: a sign-in may need a retry later.
+  The sidecar never retries on its own.
+- LPB withholds CSG/CRDS and the income-tax advance on every interest payment: the wallet only ever
+  receives the net amount. The portfolio export holds gross figures only; that does not change balances.
+- The cookie banner (Cookiebot) is not on the allowed hosts, so it never covers the form.
+- The app's scripts come from a CloudFront distribution: `*.cloudfront.net` is allowed for passive
+  script, stylesheet and image loads only.
+- Picsou Desktop does not ship Camoufox sidecars, so `premiere-brique-auth` is Docker/Kubernetes only.
+
+## Tests
+
+- `services/premiere-brique-auth/test_export_parser.py` — balances, late loans, schedule check, ids,
+  `.xlsx` limits, wallet text, on synthetic workbooks (`xlsx_fixture.py`)
+- `services/premiere-brique-auth/test_main.py` — allowed hosts, request guard, export frame, endpoint
+  status mapping
+- `services/premiere-brique-auth/test_sidecar_auth.py` — shared sidecar-key contract

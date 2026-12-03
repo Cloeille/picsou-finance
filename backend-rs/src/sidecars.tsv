@@ -17,4 +17,5 @@ bnp-auth	BNP_AUTH_URL	http://bnp-auth:8001	http://127.0.0.1:8017
 amex-auth	AMEX_AUTH_URL	http://amex-auth:8001	http://127.0.0.1:8013
 fortuneo-auth	FORTUNEO_AUTH_URL	http://fortuneo-auth:8001	http://127.0.0.1:8005
 corum-auth	CORUM_AUTH_URL	http://corum-auth:8001	http://127.0.0.1:8006
+premiere-brique-auth	PREMIERE_BRIQUE_AUTH_URL	http://premiere-brique-auth:8001	http://127.0.0.1:8019
 sofidy-auth	SOFIDY_AUTH_URL	http://sofidy-auth:8001	http://127.0.0.1:8007
