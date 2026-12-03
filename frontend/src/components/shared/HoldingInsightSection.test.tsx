@@ -69,16 +69,62 @@ describe('HoldingInsightSection', () => {
     mockInsight(etfComposition)
     const { container } = render(<HoldingInsightSection ticker="IWDA" name="iShares Core MSCI World" open />)
 
-    // Default is the "line" view: three bars, labels in the legend.
+    // Default is the "line" view: three bars with CSS palette colors on segments & swatches.
     expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(3)
+    expect(container.querySelectorAll('[data-slot="composition-blocks"]')).toHaveLength(0)
     expect(screen.getByText('United States')).toBeInTheDocument()
+    const firstSegment = container.querySelector('[data-slot="partition-bar-segment"]') as HTMLElement | null
+    expect(firstSegment?.style.backgroundColor).toBe('var(--slice-1)')
+    const usLegendSwatch = screen.getByText('United States').closest('li')!.querySelector('span[aria-hidden]') as HTMLElement | null
+    expect(usLegendSwatch?.style.backgroundColor).toBe('var(--slice-1)')
 
-    // Switch to the "block" view — still three bars, labels now inside the segments.
+    // Switch to the "block" view — three wrapping card grids instead of crushed single-row bars.
     fireEvent.click(screen.getByText('holdings.insight.viewBlock'))
-    expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(3)
+    expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(0)
+    expect(container.querySelectorAll('[data-slot="composition-blocks"]')).toHaveLength(3)
     expect(screen.getByText('United States')).toBeInTheDocument()
     expect(screen.getByText('Apple')).toBeInTheDocument()
     expect(screen.getByText('Technology')).toBeInTheDocument()
+
+    // Each block shows a proportional fill matching its percentage and CSS palette color.
+    const usCard = screen.getByText('United States').closest('li')!
+    const fill = usCard.querySelector('[style*="width"]') as HTMLElement | null
+    expect(fill?.style.width).toBe('70.8%')
+    expect(fill?.style.backgroundColor).toBe('var(--slice-1)')
+
+    // Toggling back returns to the line view.
+    fireEvent.click(screen.getByText('holdings.insight.viewLine'))
+    expect(container.querySelectorAll('[data-slot="partition-bar"]')).toHaveLength(3)
+    expect(container.querySelectorAll('[data-slot="composition-blocks"]')).toHaveLength(0)
+  })
+
+  it('clamps out-of-range block percentages and omits fill bars for non-positive slices and tiny remainders', () => {
+    mockInsight({
+      ticker: 'EDGE',
+      assetType: 'ETF',
+      composition: {
+        companies: [
+          { label: 'Overweight', percent: 120 },
+          { label: 'ZeroSlice', percent: 0 },
+        ],
+        countries: [{ label: 'US', percent: 99.6 }],
+        sectors: [],
+        source: null,
+        asOf: null,
+      },
+    })
+    render(<HoldingInsightSection ticker="EDGE" name="Edge ETF" open />)
+    fireEvent.click(screen.getByText('holdings.insight.viewBlock'))
+
+    const overCard = screen.getByText('Overweight').closest('li')!
+    const overFill = overCard.querySelector('[style*="width"]') as HTMLElement | null
+    expect(overFill?.style.width).toBe('100%')
+
+    const zeroCard = screen.getByText('ZeroSlice').closest('li')!
+    expect(zeroCard.querySelector('[style*="width"]')).toBeNull()
+
+    // 99.6% leaves 0.4% (<= 0.5%) so no "Others" card should be added.
+    expect(screen.queryByText('holdings.insight.others')).not.toBeInTheDocument()
   })
 
   it('shows only the type badge (no bars) for a stock', () => {
