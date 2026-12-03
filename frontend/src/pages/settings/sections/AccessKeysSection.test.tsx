@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccessKeyCreated } from '@/features/accessKeys/api'
 
 const hooks = vi.hoisted(() => ({
@@ -11,7 +11,8 @@ const hooks = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts && 'count' in opts ? `${key}:${String(opts.count)}` : key,
     i18n: { resolvedLanguage: 'en', language: 'en' },
   }),
 }))
@@ -50,6 +51,7 @@ const createdResult: AccessKeyCreated = {
 
 describe('AccessKeysSection MCP quick-connect', () => {
   beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn()
     hooks.useAccessKeys.mockReturnValue({ data: [], isLoading: false })
     hooks.useCreateAccessKey.mockReturnValue({
       mutate: vi.fn(),
@@ -118,7 +120,7 @@ describe('AccessKeysSection MCP quick-connect', () => {
     fireEvent.change(within(createDialog).getByLabelText('accessKeys.nameLabel'), {
       target: { value: 'Claude Code' },
     })
-    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accounts:read/ }))
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accessKeys\.scopes\.accounts_read\.label/ }))
     fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
 
     const secretDialog = await screen.findByRole('dialog')
@@ -145,5 +147,112 @@ describe('AccessKeysSection MCP quick-connect', () => {
       expect(screen.queryByText('accessKeys.secretTitle')).not.toBeInTheDocument()
     })
     expect(screen.queryByText(createdResult.secret)).not.toBeInTheDocument()
+  })
+
+  it('hides raw technical scope identifiers in the create dialog and supports group select-all / clear', async () => {
+    const mutate = vi.fn()
+    hooks.useCreateAccessKey.mockReturnValue({
+      mutate,
+      reset: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+
+    render(<AccessKeysSection />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'accessKeys.newKey' }))
+    const createDialog = await screen.findByRole('dialog')
+
+    // Raw technical slugs must not appear in permission tiles
+    expect(within(createDialog).queryByText('accounts:read')).not.toBeInTheDocument()
+    expect(within(createDialog).queryByText('sync:read')).not.toBeInTheDocument()
+    expect(within(createDialog).queryByText('budget:rules-read')).not.toBeInTheDocument()
+
+    // Selecting all read scopes in one click updates the group action to clear selection
+    const selectAllButtons = within(createDialog).getAllByRole('button', { name: 'accessKeys.selectAll' })
+    expect(selectAllButtons).toHaveLength(2)
+    fireEvent.click(selectAllButtons[0])
+
+    expect(within(createDialog).getByRole('button', { name: 'accessKeys.selectNone' })).toBeInTheDocument()
+    fireEvent.change(within(createDialog).getByLabelText('accessKeys.nameLabel'), {
+      target: { value: 'Read-only key' },
+    })
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+
+    expect(mutate).toHaveBeenCalledTimes(1)
+    const payload = mutate.mock.calls[0][0] as { name: string; scopes: string[] }
+    expect(payload.name).toBe('Read-only key')
+    expect(payload.scopes).toContain('accounts:read')
+    expect(payload.scopes).toContain('budget:rules-read')
+    expect(payload.scopes).not.toContain('accounts:write')
+
+    // Clearing the read group deselects all read scopes again
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.selectNone' }))
+    expect(within(createDialog).getByRole('button', { name: 'accessKeys.create' })).toBeDisabled()
+
+    // Partial Read + one Write: toggling Read all/none preserves the Write selection
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accessKeys\.scopes\.accounts_read\.label/ }))
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accessKeys\.scopes\.accounts_write\.label/ }))
+    fireEvent.click(within(createDialog).getAllByRole('button', { name: 'accessKeys.selectAll' })[0])
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.selectNone' }))
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+
+    expect(mutate).toHaveBeenCalledTimes(2)
+    const secondPayload = mutate.mock.calls[1][0] as { scopes: string[] }
+    expect(secondPayload.scopes).toEqual(['accounts:write'])
+  })
+
+  it('uses preset expiration durations (7, 30, 60, 90 days, or never) instead of an optional date field', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-01T12:00:00.000Z'))
+
+    const mutate = vi.fn()
+    hooks.useCreateAccessKey.mockReturnValue({
+      mutate,
+      reset: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+
+    render(<AccessKeysSection />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'accessKeys.newKey' }))
+    const createDialog = await screen.findByRole('dialog')
+
+    expect(within(createDialog).queryByText('accessKeys.expiryHint')).not.toBeInTheDocument()
+    const expiryTrigger = within(createDialog).getByRole('combobox', { name: 'accessKeys.expiryLabel' })
+    expect(expiryTrigger).toHaveTextContent('accessKeys.expiryDays:90')
+
+    fireEvent.change(within(createDialog).getByLabelText('accessKeys.nameLabel'), {
+      target: { value: 'MCP Key' },
+    })
+    fireEvent.click(within(createDialog).getByRole('checkbox', { name: /accessKeys\.scopes\.accounts_read\.label/ }))
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect((mutate.mock.calls[0][0] as { expiresAt: string | null }).expiresAt).toBe('2026-08-30T12:00:00.000Z')
+
+    // Open Select and verify all 5 presets exist, then pick 30 days
+    fireEvent.keyDown(expiryTrigger, { key: 'ArrowDown' })
+    expect(await screen.findByRole('option', { name: 'accessKeys.expiryDays:7' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'accessKeys.expiryDays:60' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'accessKeys.expiryDays:90' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'accessKeys.expiryNever' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: 'accessKeys.expiryDays:30' }))
+
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+    expect((mutate.mock.calls[1][0] as { expiresAt: string | null }).expiresAt).toBe('2026-07-01T12:00:00.000Z')
+
+    // Switch to Never -> expiresAt: null
+    fireEvent.keyDown(expiryTrigger, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'accessKeys.expiryNever' }))
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'accessKeys.create' }))
+    expect((mutate.mock.calls[2][0] as { expiresAt: string | null }).expiresAt).toBeNull()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 })
