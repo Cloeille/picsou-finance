@@ -1,0 +1,1 @@
+- Immediately invalidate OAuth2 and MCP access tokens upon connected-app revocation or authorization-code replay.
