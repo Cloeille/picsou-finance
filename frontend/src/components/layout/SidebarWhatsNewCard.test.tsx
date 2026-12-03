@@ -39,14 +39,14 @@ describe('SidebarWhatsNewCard', () => {
     expect(screen.queryByRole('link', { name: 'whatsNew.starGithub' })).not.toBeInTheDocument()
   })
 
-  it('opens the changelog modal and marks the latest version as seen', () => {
+  it('opens the changelog modal and marks the latest version as seen', async () => {
     const latest = getLatestWhatsNew()
     renderCard()
 
     fireEvent.click(screen.getByRole('button', { name: /whatsNew\.cardTitle/ }))
 
     expect(useAppStore.getState().lastSeenWhatsNewVersion).toBe(latest.version)
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByText(latest.highlights.fr[0])).toBeInTheDocument()
   })
 })

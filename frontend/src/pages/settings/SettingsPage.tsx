@@ -43,7 +43,7 @@ import {
 } from '@phosphor-icons/react'
 import { api } from '@/lib/api-client'
 import { APP_VERSION } from '@/lib/app-version'
-import { PICSOU_GITHUB_URL } from '@/lib/whats-new'
+import { PICSOU_GITHUB_URL } from '@/lib/whats-new-latest'
 import { useInstanceStatus } from '@/features/admin/hooks'
 import { useBudgetSettings, useUpdateBudgetSettings } from '@/features/budget/hooks'
 import { SecuritySection } from './security/SecuritySection'

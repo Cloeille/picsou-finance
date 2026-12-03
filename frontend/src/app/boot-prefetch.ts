@@ -5,11 +5,13 @@ import {
   SETUP_STATUS_STALE_TIME,
   fetchSetupStatus,
 } from '@/features/setup/hooks'
+import { runSpeculativePrefetch } from '@/lib/chunk-reload'
 import { SESSION_PROBE_GC_TIME } from '@/lib/constants'
 import { getErrorStatus } from '@/lib/errors'
 import { isOAuthAuthorizeRedirect, safeRedirect } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
+import { prefetchRoute } from './route-prefetch'
 
 export interface BootLocation {
   pathname: string
@@ -48,7 +50,7 @@ export function shouldPrefetchSession({ pathname, search }: BootLocation): boole
 
 /**
  * Collapses the cold-start waterfall by firing `/api/setup/status`, the cookie
- * session probe, and the landing Dashboard chunk in parallel with `i18nReady`
+ * session probe, and the landing route chunk(s) in parallel with `i18nReady`
  * and `ConnectionGuard`'s `/actuator/health` check.
  *
  * All guards (`ConnectionGuard`, `RequireSetup`, `RequireAuth`) stay fail-closed;
@@ -60,6 +62,7 @@ export function startBootPrefetch(
   queryClient: QueryClient,
   location: BootLocation,
   preloadDashboard: () => Promise<unknown> = () => import('@/pages/dashboard/DashboardPage'),
+  prefetchRoutePath: (pathname: string) => void = prefetchRoute,
 ): void {
   if (useAppStore.getState().demoMode) return
 
@@ -96,6 +99,8 @@ export function startBootPrefetch(
   }
 
   if (location.pathname === '/') {
-    void preloadDashboard().catch(() => undefined)
+    void runSpeculativePrefetch(preloadDashboard).catch(() => undefined)
+  } else {
+    prefetchRoutePath(location.pathname)
   }
 }

@@ -1,0 +1,1 @@
+- Preload route JS chunks on navigation intent and lazy-load the What's New dialog with archived release notes to trim the initial frontend bundle.

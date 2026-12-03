@@ -102,12 +102,46 @@ describe('startBootPrefetch', () => {
   it('does nothing in demo mode', () => {
     useAppStore.setState({ demoMode: true })
     const preloadDashboard = vi.fn().mockResolvedValue({})
+    const prefetchRoutePath = vi.fn()
 
-    startBootPrefetch(queryClient, { pathname: '/', search: '' }, preloadDashboard)
+    startBootPrefetch(queryClient, { pathname: '/', search: '' }, preloadDashboard, prefetchRoutePath)
+    startBootPrefetch(
+      queryClient,
+      { pathname: '/budget/spending', search: '' },
+      preloadDashboard,
+      prefetchRoutePath,
+    )
 
     expect(getStatus).not.toHaveBeenCalled()
     expect(refresh).not.toHaveBeenCalled()
     expect(preloadDashboard).not.toHaveBeenCalled()
+    expect(prefetchRoutePath).not.toHaveBeenCalled()
+  })
+
+  it('prefetches deep-link route chunks on cold boot outside /', async () => {
+    getStatus.mockResolvedValue({
+      state: 'COMPLETE',
+      needsSetup: false,
+      integrations: {},
+      sso: { enabled: false, providerName: '', adminBootstrap: false },
+      referenceCurrency: 'EUR',
+    })
+    refresh.mockResolvedValue({ username: 'camille', role: 'ADMIN' })
+    const preloadDashboard = vi.fn().mockResolvedValue({})
+    const prefetchRoutePath = vi.fn()
+
+    startBootPrefetch(
+      queryClient,
+      { pathname: '/budget/spending', search: '' },
+      preloadDashboard,
+      prefetchRoutePath,
+    )
+
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryData(SETUP_STATUS_KEY)).toBeDefined()
+    })
+    expect(preloadDashboard).not.toHaveBeenCalled()
+    expect(prefetchRoutePath).toHaveBeenCalledWith('/budget/spending')
   })
 
   it('evicts cached transient errors on both setup/status and sessionProbe, without calling desktopAutologin on 503', async () => {
