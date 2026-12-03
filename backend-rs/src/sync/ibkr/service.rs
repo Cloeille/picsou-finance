@@ -6,6 +6,7 @@ use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde_json::Value;
+use std::collections::HashMap;
 
 use super::connection::{self, IbkrConnection};
 use super::flex::{self, IbkrAccountData, IbkrPosition};
@@ -307,6 +308,10 @@ async fn upsert_account(
 
     let mut merged: Vec<(String, HoldingAgg)> = Vec::new();
     let mut isin_by_ticker: Vec<(String, String)> = Vec::new();
+    // Each leg's own quantity x mark, summed per ticker: the merged display price keeps the
+    // first mark, so merged quantity x merged price would depend on the statement order. One leg
+    // without a mark leaves the sum unknown (None).
+    let mut statement_values: HashMap<String, Option<Decimal>> = HashMap::new();
     for (position, resolved) in data.positions.iter().zip(tickers) {
         // None for a position that is not reportable.
         let Some(resolved) = resolved else {
@@ -335,6 +340,11 @@ async fn upsert_account(
             current_price: in_base_currency(position, position.mark_price)?,
             name: resolved.name,
         };
+        let leg_value = next.current_price.map(|mark| jmul(next.quantity, mark));
+        statement_values
+            .entry(ticker.clone())
+            .and_modify(|sum| *sum = sum.zip(leg_value).map(|(a, b)| a + b))
+            .or_insert(leg_value);
         match merged.iter_mut().find(|(t, _)| *t == ticker) {
             Some((_, aggregate)) => *aggregate = vwap_merge(aggregate, &next),
             None => merged.push((ticker, next)),
@@ -361,8 +371,7 @@ async fn upsert_account(
         // statement's own value (quantity x mark, already in EUR) is the one that remains.
         let provider_value_eur = isin
             .as_ref()
-            .and(aggregate.current_price)
-            .map(|mark| jmul(aggregate.quantity, mark));
+            .and(statement_values.get(&ticker).copied().flatten());
         let draft = HoldingDraft {
             isin,
             ticker,

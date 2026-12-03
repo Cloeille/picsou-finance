@@ -825,3 +825,43 @@ async fn duplicate_ticker_merge_keeps_the_first_valid_isin() {
         )]
     );
 }
+
+/// Two legs of one ticker with different marks: the stored statement value is the sum of each
+/// leg's quantity x mark, whichever leg the statement lists first.
+#[tokio::test]
+async fn merged_legs_keep_the_sum_of_their_own_marks_as_statement_value() {
+    let leg = |isin: &str, mark: &str| {
+        format!(
+            r#"<OpenPosition accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK"
+                symbol="AAPL" description="APPLE INC" isin="{isin}" position="5" markPrice="{mark}"
+                costBasisPrice="90" levelOfDetail="SUMMARY" />"#
+        )
+    };
+    for (first, second) in [("100", "200"), ("200", "100")] {
+        let f = Fixture::new().await;
+        f.connect().await;
+        let legs = format!(
+            "{}{}",
+            leg("US0378331005", first),
+            leg("US037833100A", second)
+        );
+        f.flex(&[&statement("", &legs)]).await;
+
+        let (status, body) = f.sync().await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let id = body[0]["id"].as_i64().unwrap();
+        let rows: Vec<(String, Decimal, Option<Decimal>)> = picsou::db::query_as(
+            "SELECT ticker, quantity, provider_value_eur FROM account_holding \
+             WHERE account_id = $1",
+        )
+        .bind(id)
+        .fetch_all(&f.app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![("AAPL".to_owned(), dec("10"), Some(dec("1500")))],
+            "marks {first} then {second}"
+        );
+    }
+}
