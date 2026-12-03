@@ -500,6 +500,23 @@ export function useRecoverAmexHistory() {
   })
 }
 
+export function useEnableAmexAutoReconnect() {
+  return useInvalidatingMutation({
+    mutationFn: ({ login, password }: { login: string; password: string }) =>
+      amexApi.enableAutoReconnect(login, password),
+    writesTo: sidecarProviders.amex.queryKey,
+    invalidates: [sidecarProviders.amex.queryKey],
+  })
+}
+
+export function useDisableAmexAutoReconnect() {
+  return useInvalidatingMutation({
+    mutationFn: () => amexApi.disableAutoReconnect(),
+    writesTo: sidecarProviders.amex.queryKey,
+    invalidates: [sidecarProviders.amex.queryKey],
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Interactive Brokers
 // ---------------------------------------------------------------------------

@@ -1884,6 +1884,19 @@
         "invalidCode": "Código SMS incorrecto. Compruébalo y vuelve a escribirlo."
       }
     },
+    "remoteView": {
+      "screen": "Navegador remoto",
+      "input": "Entrada de teclado",
+      "placeholder": "Toca aquí para escribir",
+      "scrollUp": "Desplazar hacia arriba",
+      "scrollDown": "Desplazar hacia abajo",
+      "backspace": "Retroceso",
+      "tab": "Tabulador",
+      "enter": "Intro",
+      "hint": "¿Buscas tu código en otra aplicación? Vuelve aquí, el inicio de sesión espera.",
+      "connecting": "Conectando con la pantalla remota…",
+      "reconnecting": "Conexión perdida. Nuevo intento en breve…"
+    },
     "amex": {
       "title": "American Express",
       "login": "Identificador",
@@ -1916,9 +1929,19 @@
         "serverError": "No se pudo conectar con American Express. Inténtelo de nuevo."
       },
       "historyLimit": "AMEX limita el historial a las transacciones que expone su API; puede que las más antiguas no estén disponibles.",
+      "autoReconnect": {
+        "label": "Reconexión automática",
+        "login": "Identificador de American Express",
+        "password": "Contraseña de American Express",
+        "notice": "Cifrada en este servidor. Picsou la escribe en la página de American Express cuando la sesión ha caducado. Se borra si American Express la rechaza. El código de un solo uso siempre se le pedirá a usted.",
+        "save": "Guardar",
+        "saving": "Guardando…",
+        "error": "No se pudo cambiar la reconexión automática. Inténtelo de nuevo."
+      },
       "recoverHistory": "Recuperar historial disponible",
       "recoveringHistory": "Recuperando historial…",
       "webview": {
+        "remoteWaiting": "Inicia sesión en el navegador de abajo.",
         "hint": "Inicia sesión directamente en el portal oficial de American Express en una ventana dedicada. Picsou nunca ve tus credenciales.",
         "connect": "Conectar con American Express",
         "reconnect": "Reconectar American Express",

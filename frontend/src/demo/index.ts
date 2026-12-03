@@ -1778,6 +1778,8 @@ const demoIdleSidecar = {
 }
 handlers.set(key('GET', '/bourse-direct/status'), () => ({ ...demoIdleSidecar, expiresAt: null }))
 handlers.set(key('GET', '/amex/status'), () => demoIdleSidecar)
+handlers.set(key('PUT', '/amex/auto-reconnect'), () => demoIdleSidecar)
+handlers.set(key('DELETE', '/amex/auto-reconnect'), () => demoIdleSidecar)
 handlers.set(key('POST', '/amex/webview/start'), () => ({
   processId: 'demo',
   status: 'WAITING_LOGIN',

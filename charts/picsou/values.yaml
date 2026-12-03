@@ -392,6 +392,18 @@ sidecars:
     # reaped. Sharing the process namespace makes the pause container PID 1,
     # which does the same.
     shareProcessNamespace: true
+    podSecurityContext:
+      # The PVC hides the image's chown; Kubernetes grants this supplemental group write access.
+      fsGroup: 1000
+    # Firefox profiles: they keep AMEX's trusted-device cookie between logins.
+    persistence:
+      enabled: true
+      mountPath: /data
+      existingClaim: ""
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+      size: 1Gi
   degiro-auth:
     enabled: true
     urlEnv: DEGIRO_AUTH_URL

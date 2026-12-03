@@ -87,9 +87,14 @@ async fn status_without_a_session_is_inactive_and_idle() {
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, _) = admin(&app).await;
 
+    // A configured sidecar offers the remote-browser login and the automatic reconnection, so
+    // the status advertises both (the latter off until the member opts in).
     assert_eq!(
         status(&client).await,
-        json!({ "isActive": false, "syncStatus": "IDLE" })
+        json!({
+            "isActive": false, "syncStatus": "IDLE", "webviewLoginSupported": true,
+            "autoReconnect": false
+        })
     );
 }
 
@@ -689,21 +694,12 @@ async fn the_scheduler_entry_reports_queued_or_not_connected() {
 }
 
 #[tokio::test]
-async fn webview_endpoints_are_desktop_only_and_drive_full_sync_on_desktop() {
-    // Web/Docker mode (PICSOU_DESKTOP unset): status omits webviewLoginSupported and routes 404.
+async fn desktop_webview_keeps_the_bridge_paths_and_drives_full_sync() {
+    // Docker mode (PICSOU_DESKTOP unset) also advertises the login: see amex_remote.rs.
     let sidecar = MockServer::start().await;
     let web_app = app_with_sidecar(URL, &sidecar).await;
     let (web_client, _) = admin(&web_app).await;
-    let web_st = status(&web_client).await;
-    assert!(web_st.get("webviewLoginSupported").is_none());
-    assert_eq!(
-        web_client
-            .post("/api/amex/webview/start")
-            .send()
-            .await
-            .status,
-        404
-    );
+    assert_eq!(status(&web_client).await["webviewLoginSupported"], true);
 
     // Desktop mode (PICSOU_DESKTOP=true): status advertises webviewLoginSupported = true.
     let desktop_app = picsou::testing::TestApp::builder()
@@ -726,6 +722,7 @@ async fn webview_endpoints_are_desktop_only_and_drive_full_sync_on_desktop() {
     assert_eq!(started.status, 200, "{}", started.text());
     assert_eq!(started.header("cache-control"), Some("no-store"));
     assert_eq!(started.json()["processId"], "wv-amex-1");
+    assert!(started.json().get("remoteView").is_none());
 
     // Another member cannot poll or cancel the attempt.
     assert_eq!(

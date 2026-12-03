@@ -1,6 +1,6 @@
 # Feature: American Express France sidecar
 
-> Last updated: 2026-11-21
+> Last updated: 2026-11-26
 
 ## Context
 
@@ -8,54 +8,40 @@ Picsou imports French American Express credit-card balances and transactions thr
 
 ## How it works
 
-Authenticated requests with invalid JSON body fields return HTTP 400 with
-`{"detail": "INVALID_DATA"}`. Pending SafeKey attempts pin at most 16 browsers.
-If `/initiate` cannot park an attempt because that pool is full, it returns
-HTTP 503 `UPSTREAM_UNAVAILABLE` and closes its context, browser and Camoufox
-manager. A wrong OTP returns HTTP 401 `INVALID_OTP` and keeps the attempt for
-retry when capacity allows; if other logins have filled the pool during
-completion, re-parking returns HTTP 503 `UPSTREAM_UNAVAILABLE`, releases those
-same resources, and removes the attempt.
+### Login: a Firefox the card member drives
 
-The login form is not in the server HTML: a module from `aexp-static.com`
-(`one-identity-login`) renders it on the client, measured at 1.6 s to 16 s, and
-that request sometimes fails (#482). `/initiate` waits up to 20 s for the user,
-password and submit fields. If the module request fails, or the wait runs out,
-it reloads the page once, also when the module loaded but the form was not
-drawn in time (seen live). A form still missing after that returns HTTP 503
-`UPSTREAM_UNAVAILABLE` (retryable, "Impossible de joindre American Express")
-when the module did not load, and HTTP 502 `UPSTREAM_FORMAT_CHANGED` only when
-the module loaded both times and the fields are still absent. The
-warning `AMEX login form missing attempts=… module_loaded=… module_failed=…`
-says which. Only the module's own files (`one-identity-login.*` under that
-path) count, and a request aborted by the reload itself is ignored. Trade-off:
-if AMEX renames or moves the module, `module_loaded` stays false and the error
-reads as an outage (503) rather than a format change; the warning line, with
-`module_loaded=False module_failed=False`, is the tell. The backend waits up to
-90 s for `/initiate` to cover two form waits and the login outcome.
+Akamai Bot Manager refuses the login POST of any automated browser, Camoufox and Playwright included (#604). The sidecar therefore no longer logs in: the card member does, in a plain Firefox running in the sidecar, shown through VNC. No automation protocol is attached to that Firefox (no Marionette, no remote debugging, no Playwright), which is what Akamai keys on. See [the decision](../decisions/2026-11-26-amex-remote-browser-login.md).
 
-The consent banner can appear after the form, and its overlay then swallows the
-submit click until the login times out (#568). `_open_login_form` registers a
-Playwright locator handler that declines it before any action, whenever it shows.
+All routes sit behind `X-Picsou-Sidecar-Key`. Authenticated requests with an invalid body return HTTP 400 `{"detail": "INVALID_DATA"}`.
 
-After the submit, the sidecar watches AMEX's own login request
-(`/myca/logon/emea/action/login`). Akamai Bot Manager refuses a login it scores
-as a bot by answering that request 403; the page retries it and shows nothing.
-Two 403s in a row end the login at once with HTTP 503 `UPSTREAM_UNAVAILABLE`
-and the warning `AMEX login blocked by anti-bot login_post_403=… akamai_edge=…`
-(`akamai_edge` is true when the 403 carries Akamai's `Server` header). The
-password never reached the credential check, so this is never
-`INVALID_CREDENTIALS`. Retrying from the same host feeds the bot score: wait
-before the next login. A plain `outcome=timeout` warning carries
-`login_post_responses=…`; 0 means the request never got an answer.
+| Route | What it does |
+|-------|--------------|
+| `POST /remote/start` `{profileKey, viewport?}` | Starts one `Xvnc` display and `firefox --kiosk` on AMEX's login page, with the profile `/data/profiles/<profileKey>`. `profileKey` matches `^[a-z0-9-]{1,64}$` (the backend sends `member-<id>`). `viewport` is clamped to 320..1920 x 480..1200, default 412x860 (a phone). Answers `{processId, status: "WAITING_LOGIN"}`. A start for a profile that already has a live attempt cancels the old one first. At most 2 live attempts, else HTTP 503 `UPSTREAM_UNAVAILABLE`. |
+| `GET /remote/status/{processId}` | `WAITING_LOGIN`, `FETCHING`, `DONE` (with `sessionState`, delivered once, then the attempt is forgotten), `FAILED` (with `errorCode`) or `CANCELLED`. Unknown id: 404. |
+| `POST /remote/relogin` `{profileKey, login, password}` | Docker installs, opt-in by the member. Starts an attempt like `/remote/start` (viewport 1280x900) on an accessible display (private dbus session and AT-SPI bus, Firefox with `GNOME_ACCESSIBILITY=1`), then types the login and password into AMEX's form over the VNC protocol (trusted key events, 90 to 130 ms apart). Field positions come from Firefox's accessibility tree, read by `a11y_scan.py` under Debian's `/usr/bin/python3`. `login` 1..100, `password` 1..200 characters, extra fields refused. Answers like `/remote/start`; status and cancel are the same routes. Dashboard reached: `DONE` with `sessionState`. New alert with the form still shown: `FAILED` `INVALID_CREDENTIALS`. Code page (one-time-code input, `channel_*` radios, `two-step-verification` URL): `FAILED` `SESSION_EXPIRED`. Nothing in 40 s (form) or 60 s (outcome): `FAILED` `UPSTREAM_UNAVAILABLE`. The credentials are never logged and not kept after typing. `AMEX_LOGIN_URL` (a `file:` URL only) replaces the login page, for tests. |
+| `POST /remote/cancel/{processId}` | `{cancelled: bool}`. Stops Firefox, then Xvnc. |
+| `POST /remote/forget` `{profileKey}` | 204. Cancels a live attempt and deletes the profile directory (called when the member removes the connection). |
+| WebSocket `/remote/view/{processId}` | Byte-for-byte proxy between the client (noVNC, subprotocol `binary`) and the Xvnc unix socket. |
 
-The user selects SMS (default) or e-mail for AMEX's one-time code. On AMEX's verify page the channels are radio inputs labelled with the masked phone number and masked e-mail address; the sidecar picks the e-mail channel when the label contains `@`, otherwise the phone (SMS) channel, then clicks **Continuer**. The older option-button markup is still handled. Logs never include labels, ids, phone numbers or e-mail addresses.
+The WebSocket does not go through the HTTP middleware that checks the key (Starlette runs it for HTTP scopes only), so the endpoint checks `X-Picsou-Sidecar-Key` itself and refuses with close code 1008 on a missing or wrong key, an unknown `processId`, or an attempt that has ended. Before the handshake completes, uvicorn answers that refusal as HTTP 403.
 
-Some accounts get no channel to pick: AMEX pushes an approval request to the AMEX app ("oui, c'est moi") and the verify page offers no SMS or e-mail option (reported live on 2026-11-21, `UPSTREAM_FORMAT_CHANGED` before this change). `/initiate` polls the verify page for up to `VERIFY_OPTION_TIMEOUT_MS`, even late in the call, so a slow channel picker is never mistaken for an app approval: channel options mean the one-time-code flow above; otherwise it waits for the card member to accept the request in the app. Approval needs a positive sign: a path starting with `/dashboard` or `/overview` on `global.americanexpress.com` (read from the path, never the query; any segment starting with logon, logoff, logout, login, signin or signout excluded), or an API call carrying the account token (the browser starts empty on every login, so no earlier session can send one). An error, denial or logout page after a refused or expired request is not taken as approved, and the trusted-device interstitial is continued before the approval is checked. Once approved, `/initiate` finishes the session itself, as `/complete` would, and answers `mfaRequired: false`; no `/complete` call follows and the chosen `method` is ignored.
+**Login detection.** A task per attempt reads, every second, the profile's `sessionstore-backups/recovery.jsonlz4` (Firefox writes it every second, `browser.sessionstore.interval=1000`). It is `mozlz4`: an 8-byte magic, a 4-byte little-endian size, one LZ4 block, decoded by a small pure-Python decompressor (`firefox_profile.lz4_block_decompress`). When the selected tab's URL is on `global.americanexpress.com` with a path starting `/dashboard` or `/overview` (the path only, never the query), the status becomes `FETCHING`. A store older than the attempt is ignored: the profile outlives the attempt, and the previous login's dashboard must not count.
 
-Everything fits in the Rust backend's 90 s `/initiate` budget (`AUTH_TIMEOUT` in `backend-rs/src/connectors/amex/sync.rs`), counted from the start of the call: the session finish ends by `INITIATE_BUDGET_SECONDS` (72 s), which leaves room for the three browser closes (`RESOURCE_CLOSE_TIMEOUT_SECONDS` each), and the approval wait ends `APP_APPROVAL_FINISH_RESERVE_SECONDS` (12 s) earlier, at 60 s. The card member therefore has from the moment the verify page appears until 60 s after the login started; an approval seen after that is not taken, since its session could not be returned in time. This window is the main limit of the design: a slow login page leaves less of it. An approval not accepted in time answers `408 AUTH_ATTEMPT_EXPIRED`. During the finish, the account token waits are cut to fit, and the reward points capture shares what is left (at most `LOYALTY_CAPTURE_TIMEOUT_MS` per wait); it is skipped below `LOYALTY_CAPTURE_MIN_SECONDS`, and `rewardPoints` then stays null for that login (the backend keeps the last known value). The trusted-device "Continuer" click is tried at most `TRUST_DEVICE_CLICK_ATTEMPTS` times, each bounded by `TRUST_DEVICE_CLICK_TIMEOUT_MS` and the caller's deadline (it used Playwright's 30 s default before), and never after the approval window has closed; after a one-time code, a page outside the verify flow is only taken as logged in once that interstitial is out of the way, as before. One loop (`_wait_for_second_factor`) watches the picker, the approval and the trusted-device interstitial that can follow an approval, so an approval given while the picker is still being looked for is taken at once. A verify page without any recognised channel picker is now taken as an app approval: a future markup change of the picker therefore shows as `408 AUTH_ATTEMPT_EXPIRED` after the wait instead of an immediate `502 UPSTREAM_FORMAT_CHANGED`; the verify page diagnostic in the log tells them apart. The UI shows its usual wait during `/initiate`, without a dedicated "approve in the app" message: the shared panel's `APP_PUSH` state would give one, but needs a `/complete` round-trip, a timeout increase in `backend-rs/src/connectors/amex/sync.rs` (`VALIDATION_TIMEOUT` is 40 s) and UI strings, left for a follow-up.
+**Fetching.** The cookies come from a copy of `cookies.sqlite` (and its `-wal`) merged with the session store's `cookies` (session cookies live only there), keeping `*.americanexpress.com`. The sidecar calls `GET /api/servicing/v1/member` with them. 200 and an account token: `DONE`, then Firefox gets SIGTERM (up to 5 s, then SIGKILL) so the profile is flushed, then Xvnc. 401 or 403: the member is not fully logged in yet, the attempt keeps waiting and tries again 3 s later. The `sessionState` format is unchanged (`{"cookies": [...], "accountToken": "..."}`), so `/accounts` and the Desktop bridge share it.
 
-The verify page diagnostic (bounded to `VERIFY_DIAGNOSTIC_TIMEOUT_SECONDS`) logs the path (digits masked), and for the visible headings, buttons and inputs only which `VERIFY_PAGE_KEYWORDS` their text contains (for example `vérification+sécurité+appareil+confiance`), never the text itself, which can carry the card member's name; buttons and inputs add tag, type and `data-testid` (replaced by `<masked>` when it contains `@` or `*`, as AMEX channel ids do). Never an input value or an element id.
+**Lifetime.** An attempt lives 600 s (the member may leave for a mail or SMS app and come back). After that: `FAILED` `AUTH_ATTEMPT_EXPIRED` and the processes are killed. A Firefox or Xvnc that dies ends the attempt as `FAILED` `UPSTREAM_UNAVAILABLE`. Shutting the sidecar down stops every attempt.
+
+**Firefox preferences.** `user.js` is rewritten before each launch: translations off, password manager off (`signon.rememberSignons=false`), no first-run, welcome or default-browser prompts, no update checks, `browser.sessionstore.resume_from_crash=false`. `--kiosk` shows only the AMEX page.
+
+Cookie values, account tokens, URL query strings and payloads are never logged. A cookie value appears nowhere but in the `sessionState` handed to the backend.
+
+### Known limits
+
+- **One live attempt per member.** A second start for the same profile cancels the first. At most 2 attempts at once across the sidecar, because each one is an Xvnc plus a Firefox (about 500 MB).
+- **About 6 hours of AMEX session.** The cookies stop working after roughly that long. A scheduled sync after the expiry cannot log in by itself and needs the member to log in again from the Sync page.
+- **The profile volume holds the trusted-device cookie.** Keep `/data` on a volume (`amex-profiles` in Compose, a PVC in the chart): AMEX then usually skips the second factor on the next login. The profile holds live session cookies, so it is created `0700`, and `POST /remote/forget` deletes it.
+- **The member types the password in the sidecar's Firefox.** The sidecar never sees it as a value: it only reads the session store and cookies once logged in.
+- **Desktop does not use this sidecar.** It serves AMEX natively through its WebView bridge; the desktop manifest excludes `amex-auth` explicitly.
 
 The current card balance is inferred from the servicing balances. When `remaining_statement_balance_amount` is present: balance = remaining + total debits - unapplied credits, where unapplied credits = `max(0, total_payments_credits_amount - (statement_balance_amount - remaining))`. Credits already absorbed into `remaining` are not subtracted twice (e.g. a direct debit not counted in `total_payments_credits_amount`). If the statement balance is absent, no credit is treated as absorbed. When `remaining_statement_balance_amount` is absent, the legacy fallback applies: statement balance + total debits - payments/credits. Known limits: a refund posted after the statement date while `remaining` is already 0 is treated as absorbed by the statement; and when `remaining` exceeds the statement balance (fees/interest added), the formula equals the legacy one. Posted and pending transaction lists are merged, with posted transactions taking precedence when an identifier overlaps.
 
@@ -63,19 +49,9 @@ The current card balance is inferred from the servicing balances. When `remainin
 
 Backend sync persists these optional fields on `account`, exposes them through account responses (`paymentDueAmount`, `paymentDueDate`, `rewardPoints`), and produces a one-off negative budget occurrence when amount is positive and due date is in range. Missing values preserve the latest known enrichment.
 
-### Shared browser image
+### Image
 
-AMEX and Revolut inherit the same `camoufox` target from `services/base`, passed
-by immutable digest when published. It provides the common FastAPI/uvicorn pins,
-Playwright 1.64.1, Camoufox 0.4.11, pinned Firefox 152.0.4-beta.30, GeoIP, addons
-and Xvfb. The shared installer selects the x86_64 or arm64 release for the target
-CPU. Browser assets are read from `/opt/camoufox-cache/camoufox` by the existing
-non-root `amex` user, without a second download in the service layer.
-
-`services/base/entrypoint.sh` retains port 8001, display :98 and screen
-1366x768x24. It removes stale display locks and fails before starting the API if
-Xvfb does not become ready. Login and OTP code are unchanged. See
-[docker-deployment.md](./docker-deployment.md#shared-sidecar-bases--servicesbasedockerfile).
+`amex-auth` builds on the shared `python` base like the browserless sidecars (`ARG SIDECAR_BASE=picsou-sidecar-python`), and adds Mozilla's current `firefox` release (from `packages.mozilla.org`, key fingerprint checked at build time), `tigervnc-standalone-server` and fonts with apt. Not Debian's `firefox-esr`: on a real login Akamai never validated its sensor and the submit did nothing. It runs as the non-root `amex` user and starts uvicorn directly: no Xvfb entrypoint. Compose keeps `init: true` to reap Firefox's child processes (the chart sets `shareProcessNamespace`). `/data` is a volume owned by `amex`; the profiles are `/data/profiles/<profileKey>` (`AMEX_PROFILES_DIR`). uvicorn serves the WebSocket through the `websockets` package, pinned in `services/amex-auth/requirements.txt` and installed in this image only, not in the shared base. See [docker-deployment.md](./docker-deployment.md#shared-sidecar-bases--servicesbasedockerfile).
 
 ### History recovery
 
@@ -91,7 +67,11 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 
 ### Key files
 
-- `services/amex-auth/main.py` — login, OTP, API capture and accounts contract
+- `services/amex-auth/main.py` — the `/accounts` contract and parsers
+- `services/amex-auth/remote.py` — attempts, login detection and the `/remote/*` routes, VNC WebSocket proxy
+- `services/amex-auth/display.py` — Xvnc and Firefox processes, graceful stop
+- `services/amex-auth/firefox_profile.py` — mozlz4, session store, cookies, `user.js`
+- `services/amex-auth/session.py` — the `sessionState` and the httpx client
 - `AmexSyncService.java` — account, transaction and history-recovery persistence
 - `backend-rs/src/budget/recurring.rs` — budget calendar occurrence
 - `backend-rs/migrations/V102__amex_payment_details.sql` — nullable account fields
@@ -106,7 +86,7 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 | Missing enrichment remains null and latest non-null persisted value wins | Upstream discovery is not guaranteed on every response | Clearing a known value on a sparse sync |
 | Account due amount is stored as plaintext NUMERIC(20,8), date and points are ordinary account data | These values are not credentials | Encrypting non-secret amounts |
 | Connect runs the provider-maximum history import once | A fresh connection is already the heavy operation (browser login + OTP); routine syncs stay cheap and the daily scheduler keeps the session warm | Fetching full history on **every** sync |
-| Pinned Camoufox 152.0.4-beta.30 | 156.0.1-beta.33 breaks login (UnknownProperty); verified build works | Pin deliberately after real login test |
+| Login in a Firefox the member drives, no automation | Akamai refuses scripted logins (#604); a plain Firefox passes, 2FA included | Camoufox/Playwright, cookie import, TLS-impersonating HTTP (see the ADR) |
 | Sidecar requires `X-Picsou-Sidecar-Key` (= `APP_SIDECAR_API_KEY`) on every path except `/health`, refuses to start without it | Only the backend may drive bank logins; a 401 `WWW-Authenticate: Picsou-Sidecar-Key` is mapped to a key-mismatch error by `SidecarWebClientFactory` | Relying on network isolation alone (other sidecars: #169) |
 
 ## Gotchas / Pitfalls
@@ -129,18 +109,13 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 
 ## Tests
 
-- `services/base/test_pin_camoufox.py` covers release pinning, both CPU architectures,
-  architecture aliases, unsupported architectures and direct GeoIP downloads.
-- `services/base/test_entrypoint.py` checks both Dockerfile configurations against fixed
-  values, stale-lock restart and explicit display-start failures using synthetic subprocesses.
-- `services/base/smoke_camoufox.py` launches headless and headful Firefox against
-  offline HTML, resolving a fixed IP through the installed GeoIP database. CI runs it in both
-  non-root service images on native ARM64 and on AMD64.
-
+- `test_remote.py`: profile key validation, viewport clamping, URL-based login detection (dashboard, `FETCHING`, `DONE`, 401 keeps waiting, a store left by an earlier login ignored), session state shape, status consumed once, 600 s expiry, cancel, 2-attempt cap, forget, SIGTERM then SIGKILL, WebSocket key and process checks and byte relay. Firefox is never started: a fake launcher stands in.
+- `test_firefox_profile.py`: the LZ4 block decoder on hand-built blocks, mozlz4, session store, cookie reading from a copy, `user.js`.
+- `test_parsers.py`, `test_sidecar_auth.py` inside the built container.
+- Real smoke (by hand, not in CI): in the built image, `POST /remote/start`, an `Xvnc` socket and a `firefox` process exist, the WebSocket returns `RFB 003.008`, `POST /remote/cancel` leaves no process.
 - `AmexSyncServiceTest`, `AmexAdapterTest`, `AmexControllerTest`
 - `RecurringSeriesServiceTest`, `HistoryServiceTest`, `AccountServiceTest` (card sign)
 - `TransactionsList.test.tsx` (header actions), `AccountForm.test.tsx` and `MonthEndBalanceModal.test.tsx` (card amount owed), `features/accounts/hooks.test.tsx` (debts out of the cash line), `money-axis.test.tsx` (chart axis masking)
-- `test_parsers.py`, `test_sidecar_auth.py`, `test_login_form.py` (reload and 502/503 classification of a missing login form) and `test_login_blocked.py` (anti-bot 403 on the login request) inside the built container
 
 ## Links
 

@@ -2359,6 +2359,19 @@
         "originNotSecure": "Louve Invest exige que Picsou soit ouvert en HTTPS. Ouvrez Picsou par son adresse HTTPS et reconnectez-vous."
       }
     },
+    "remoteView": {
+      "screen": "Navigateur distant",
+      "input": "Saisie au clavier",
+      "placeholder": "Touchez ici pour taper",
+      "scrollUp": "Défiler vers le haut",
+      "scrollDown": "Défiler vers le bas",
+      "backspace": "Effacer",
+      "tab": "Tabulation",
+      "enter": "Entrée",
+      "hint": "Vous cherchez votre code dans une autre appli ? Revenez ici, la connexion vous attend.",
+      "connecting": "Connexion à l’écran distant…",
+      "reconnecting": "Connexion perdue. Nouvel essai bientôt…"
+    },
     "amex": {
       "title": "American Express",
       "login": "Identifiant",
@@ -2391,9 +2404,19 @@
         "serverError": "Impossible de joindre American Express. Veuillez réessayer."
       },
       "historyLimit": "AMEX limite l'historique aux transactions exposées par son API ; les plus anciennes peuvent être indisponibles.",
+      "autoReconnect": {
+        "label": "Reconnexion automatique",
+        "login": "Identifiant American Express",
+        "password": "Mot de passe American Express",
+        "notice": "Chiffré sur ce serveur. Picsou le tape dans la page American Express quand la session a expiré. Effacé si American Express le refuse. Un code SMS vous sera toujours demandé à vous.",
+        "save": "Enregistrer",
+        "saving": "Enregistrement…",
+        "error": "Impossible de modifier la reconnexion automatique. Réessayez."
+      },
       "recoverHistory": "Récupérer l’historique disponible",
       "recoveringHistory": "Récupération de l’historique…",
       "webview": {
+        "remoteWaiting": "Connectez-vous dans le navigateur ci-dessous.",
         "hint": "Connectez-vous directement sur le portail officiel American Express dans une fenêtre dédiée. Picsou ne voit jamais vos identifiants.",
         "connect": "Se connecter sur American Express",
         "reconnect": "Reconnecter American Express",

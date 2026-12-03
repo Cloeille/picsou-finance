@@ -1884,6 +1884,19 @@
         "invalidCode": "Falscher SMS-Code. Bitte prüfen Sie ihn und geben Sie ihn erneut ein."
       }
     },
+    "remoteView": {
+      "screen": "Remote-Browser",
+      "input": "Tastatureingabe",
+      "placeholder": "Hier tippen, um zu schreiben",
+      "scrollUp": "Nach oben scrollen",
+      "scrollDown": "Nach unten scrollen",
+      "backspace": "Rücktaste",
+      "tab": "Tabulator",
+      "enter": "Eingabe",
+      "hint": "Du holst deinen Code in einer anderen App? Komm hierher zurück, die Anmeldung wartet.",
+      "connecting": "Verbindung zum Remote-Bildschirm wird hergestellt…",
+      "reconnecting": "Verbindung unterbrochen. Neuer Versuch gleich…"
+    },
     "amex": {
       "title": "American Express",
       "login": "Benutzer-ID",
@@ -1916,9 +1929,19 @@
         "serverError": "American Express ist nicht erreichbar. Bitte versuchen Sie es erneut."
       },
       "historyLimit": "AMEX begrenzt den Verlauf auf die von der Transaktions-API bereitgestellten Daten; ältere Transaktionen sind möglicherweise nicht verfügbar.",
+      "autoReconnect": {
+        "label": "Automatische Wiederverbindung",
+        "login": "American-Express-Benutzerkennung",
+        "password": "American-Express-Passwort",
+        "notice": "Auf diesem Server verschlüsselt. Picsou gibt es auf der American-Express-Seite ein, wenn die Sitzung abgelaufen ist. Gelöscht, wenn American Express es ablehnt. Einen Einmalcode müssen weiterhin Sie selbst eingeben.",
+        "save": "Speichern",
+        "saving": "Wird gespeichert…",
+        "error": "Die automatische Wiederverbindung konnte nicht geändert werden. Bitte erneut versuchen."
+      },
       "recoverHistory": "Verfügbaren Verlauf abrufen",
       "recoveringHistory": "Verlauf wird abgerufen…",
       "webview": {
+        "remoteWaiting": "Melde dich im Browser unten an.",
         "hint": "Melde dich direkt im offiziellen American Express Portal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
         "connect": "Bei American Express anmelden",
         "reconnect": "American Express erneut verbinden",

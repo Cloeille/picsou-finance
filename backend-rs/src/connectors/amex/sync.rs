@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 
 use super::history::{self, PreparedTransaction};
 use crate::AppState;
+use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
     AuthInitResponse, JobResult, SessionStatusResponse, SidecarClient, SidecarHttp,
@@ -23,12 +24,14 @@ use crate::connectors::sidecar::{
     SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
+use crate::http::rate_limit::policies;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::members;
 use crate::ledger::model::AccountType;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{clean, limit};
 use crate::ledger::valuation::{self, SnapshotContext};
+use crate::native_sidecars::is_native_url;
 
 const BANK: SidecarBank = SidecarBank::Amex;
 const PROVIDER: &str = "American Express";
@@ -41,11 +44,57 @@ const VALIDATION_TIMEOUT: Duration = Duration::from_secs(40);
 const ACCOUNTS_TIMEOUT: Duration = Duration::from_secs(90);
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(4 * 90);
 const WEBVIEW_TIMEOUT: Duration = Duration::from_secs(30);
+/// The Desktop WebView closes after 5 minutes.
 const WEBVIEW_ATTEMPT_SECONDS: i64 = 360;
+/// The sidecar keeps a remote-browser attempt 10 minutes (the member may leave to read a code).
+const REMOTE_ATTEMPT_SECONDS: i64 = 660;
 const NO_SESSION: &str = "American Express did not return a session";
+/// How often the sync reads a relogin attempt's status, and how long it waits for its outcome.
+const RELOGIN_POLL: Duration = Duration::from_secs(2);
+const RELOGIN_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+
+/// Picsou Desktop: the interactive login runs in the app's own WebView, through the Tauri bridge.
+fn is_desktop(state: &AppState) -> bool {
+    state.config.desktop.eq_ignore_ascii_case("true")
+}
+
+/// Server and Docker installs: the sidecar runs a real Firefox on a VNC display the browser views.
+fn remote_browser_available(state: &AppState) -> bool {
+    let base = state.connectors.base_url(BANK.service_name());
+    !base.is_empty() && !is_native_url(base)
+}
 
 pub fn webview_supported(state: &AppState) -> bool {
-    state.config.desktop.eq_ignore_ascii_case("true")
+    is_desktop(state) || remote_browser_available(state)
+}
+
+/// The automatic reconnection types the member's login into the sidecar's Firefox, so it exists
+/// only where that browser does; the Desktop WebView is incognito.
+fn auto_reconnect_available(state: &AppState) -> bool {
+    !is_desktop(state) && remote_browser_available(state)
+}
+
+/// The status a session row shows: the feature flag is on only where the feature exists.
+fn status_of(state: &AppState, session: &SidecarSession) -> SessionStatusResponse {
+    SessionStatusResponse::of(session)
+        .with_webview_supported(webview_supported(state))
+        .with_auto_reconnect(
+            auto_reconnect_available(state).then_some(session.encrypted_credentials.is_some()),
+        )
+}
+
+/// The sidecar path prefix of the interactive login: the Tauri bridge or the remote browser.
+fn webview_prefix(state: &AppState) -> &'static str {
+    if is_desktop(state) {
+        "/webview"
+    } else {
+        "/remote"
+    }
+}
+
+/// The sidecar keeps one Firefox profile per member, so the trusted-device cookie survives logins.
+fn profile_key(member_id: i64) -> String {
+    format!("member-{member_id}")
 }
 
 #[derive(Debug, Clone)]
@@ -140,16 +189,33 @@ fn webview_logins(state: &AppState) -> Arc<WebviewLogins> {
     state.connectors.jobs.local::<WebviewLogins>("amex-webview")
 }
 
-/// The scheduled sweep of abandoned American Express WebView logins.
+/// The scheduled sweep of abandoned American Express logins.
 pub fn evict_expired_pending_logins(state: &AppState) -> usize {
     webview_logins(state).evict_expired(state.clock.now())
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebviewStartResponse {
     pub process_id: String,
     pub status: String,
+    /// True when the login runs in the sidecar's browser, which the client views over the
+    /// WebSocket; absent on Desktop.
+    pub remote_view: Option<bool>,
+}
+
+/// The size of the client's screen, for the sidecar's virtual display (the sidecar clamps it).
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+pub struct Viewport {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The optional body of the start request.
+#[derive(Debug, Default, Deserialize)]
+pub struct WebviewStartRequest {
+    pub viewport: Option<Viewport>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -187,7 +253,7 @@ fn require_webview(state: &AppState) -> AppResult<()> {
         Ok(())
     } else {
         Err(AppError::NotFound(
-            "American Express interactive WebView login is only available in Picsou Desktop"
+            "American Express interactive login is not available: no sidecar is configured"
                 .to_owned(),
         ))
     }
@@ -259,34 +325,17 @@ pub struct Strategy;
 impl SyncStrategy for Strategy {
     type Prepared = Vec<PreparedAccount>;
 
+    /// Reads the accounts; a session the sidecar reports expired is logged in again once, with the
+    /// member's stored login, when they opted in.
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Vec<PreparedAccount>> {
-        let mut body = Map::new();
-        body.insert(
-            "sessionState".into(),
-            Value::String(job.plain_state.clone()),
-        );
-        if job.history {
-            body.insert("history".into(), Value::Bool(true));
+        match fetch_accounts(state, &job.plain_state, job.history).await {
+            Ok(prepared) => Ok(prepared),
+            Err(e) if template().code_of(&e) == SidecarErrorCode::SessionExpired => {
+                // One relogin per run, never a loop: the second read's failure ends the run.
+                relogin_and_fetch(state, job, e).await
+            }
+            Err(e) => Err(e.into()),
         }
-        let (timeout, message) = if job.history {
-            (
-                HISTORY_TIMEOUT,
-                "Could not recover Amex transaction history",
-            )
-        } else {
-            (ACCOUNTS_TIMEOUT, "Could not fetch Amex accounts")
-        };
-        let fetched: Vec<Option<AccountData>> = client(state)
-            .post_for_list(
-                "/accounts",
-                &Value::Object(body),
-                timeout,
-                message,
-                SidecarErrorCode::InvalidData,
-                "Amex returned no account",
-            )
-            .await?;
-        Ok(prepare_accounts(fetched)?)
     }
 
     async fn commit(
@@ -313,6 +362,332 @@ impl SyncStrategy for Strategy {
     fn describe(&self, prepared: &Vec<PreparedAccount>) -> String {
         format!("accounts={}", prepared.len())
     }
+}
+
+async fn fetch_accounts(
+    state: &AppState,
+    plain_state: &str,
+    history: bool,
+) -> Result<Vec<PreparedAccount>, SyncError> {
+    let mut body = Map::new();
+    body.insert("sessionState".into(), Value::String(plain_state.to_owned()));
+    if history {
+        body.insert("history".into(), Value::Bool(true));
+    }
+    let (timeout, message) = if history {
+        (
+            HISTORY_TIMEOUT,
+            "Could not recover Amex transaction history",
+        )
+    } else {
+        (ACCOUNTS_TIMEOUT, "Could not fetch Amex accounts")
+    };
+    let fetched: Vec<Option<AccountData>> = client(state)
+        .post_for_list(
+            "/accounts",
+            &Value::Object(body),
+            timeout,
+            message,
+            SidecarErrorCode::InvalidData,
+            "Amex returned no account",
+        )
+        .await?;
+    prepare_accounts(fetched)
+}
+
+/// What the sidecar said about a relogin attempt.
+enum Relogin {
+    Pending,
+    Done(String),
+    /// AMEX refused the stored login, with the code the sidecar gave.
+    Failed(Option<SidecarErrorCode>),
+    /// The attempt vanished or answered something unusable.
+    Lost,
+}
+
+/// A damaged value (malformed, blank login or password) is refused, never replayed as empty.
+fn parse_credentials(plain: &str) -> Option<(String, String)> {
+    let node: Value = serde_json::from_str(plain).ok()?;
+    let text = |key: &str| node.get(key).and_then(Value::as_str).map(str::to_owned);
+    let (login, password) = (text("login")?, text("password")?);
+    (!login.trim().is_empty() && !password.trim().is_empty()).then_some((login, password))
+}
+
+/// The session expired mid-sync: with a stored login the sidecar types it into the member's
+/// Firefox profile (a trusted device, so no code), then the accounts are read once more with the
+/// session it returns. Without a stored login, or when AMEX asks for a code or the sidecar cannot
+/// finish, the run ends as `expired` (SESSION_EXPIRED) and the credentials stay; a login AMEX
+/// refuses, or one that no longer decrypts, is wiped.
+async fn relogin_and_fetch(
+    state: &AppState,
+    job: &SyncJob,
+    expired: SyncError,
+) -> JobResult<Vec<PreparedAccount>> {
+    if !auto_reconnect_available(state) {
+        return Err(expired.into());
+    }
+    let Some(encrypted) = running_credentials(state, job).await? else {
+        return Err(expired.into());
+    };
+    let decrypted = state.crypto.decrypt(&encrypted);
+    let Some((login, password)) = decrypted.as_deref().ok().and_then(parse_credentials) else {
+        // Only the type: neither the stored value nor what it decrypted to belongs in a log.
+        let kind = if decrypted.is_err() {
+            "CryptoException"
+        } else {
+            "IllegalArgumentException"
+        };
+        tracing::warn!(
+            "Amex stored credentials are unreadable and were cleared (member={}; type={kind})",
+            job.member_id
+        );
+        clear_stored_credentials(state, job.session_id, job.member_id).await?;
+        return Err(expired.into());
+    };
+    if !state
+        .limits
+        .try_consume(&policies::AMEX_RELOGIN, &job.member_id.to_string())
+    {
+        tracing::warn!("Amex relogin throttled (member={})", job.member_id);
+        return Err(expired.into());
+    }
+    let started: Result<BridgeWebviewStart, SyncError> = client(state)
+        .post(
+            "/remote/relogin",
+            &json!({ "profileKey": profile_key(job.member_id), "login": login, "password": password }),
+            WEBVIEW_TIMEOUT,
+            "Could not start the American Express automatic reconnection",
+            None,
+        )
+        .await;
+    drop((login, password));
+    let process_id = match started {
+        Ok(started) => started.process_id.filter(|id| clean(Some(id)).is_some()),
+        Err(e) => {
+            tracing::warn!(
+                "Amex relogin could not start (member={}; code={})",
+                job.member_id,
+                e.code().unwrap_or("none")
+            );
+            None
+        }
+    };
+    let Some(process_id) = process_id else {
+        return Err(expired.into());
+    };
+    match await_relogin(state, &process_id).await {
+        Relogin::Done(new_state) => {
+            replace_session_state(state, job, &new_state).await?;
+            tracing::info!(
+                "Amex re-logged in with stored credentials (member={})",
+                job.member_id
+            );
+            Ok(fetch_accounts(state, &new_state, job.history).await?)
+        }
+        Relogin::Failed(Some(SidecarErrorCode::InvalidCredentials)) => {
+            tracing::warn!(
+                "Amex refused the stored credentials, which were cleared (member={})",
+                job.member_id
+            );
+            clear_stored_credentials(state, job.session_id, job.member_id).await?;
+            Err(expired.into())
+        }
+        Relogin::Failed(code) => {
+            tracing::warn!(
+                "Amex relogin did not finish (member={}; code={})",
+                job.member_id,
+                code.map_or("none", SidecarErrorCode::as_str)
+            );
+            Err(expired.into())
+        }
+        Relogin::Pending | Relogin::Lost => {
+            tracing::warn!("Amex relogin did not finish (member={})", job.member_id);
+            Err(expired.into())
+        }
+    }
+}
+
+/// Polls the relogin attempt every few seconds until it ends or the wait is spent; a spent wait
+/// cancels the attempt so its browser does not linger.
+async fn await_relogin(state: &AppState, process_id: &str) -> Relogin {
+    let deadline = tokio::time::Instant::now() + RELOGIN_TIMEOUT;
+    loop {
+        match relogin_status(state, process_id).await {
+            Relogin::Pending => {}
+            ended => return ended,
+        }
+        if tokio::time::Instant::now() + RELOGIN_POLL > deadline {
+            cancel_bridge_webview(state, process_id).await;
+            return Relogin::Pending;
+        }
+        tokio::time::sleep(RELOGIN_POLL).await;
+    }
+}
+
+async fn relogin_status(state: &AppState, process_id: &str) -> Relogin {
+    let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
+    let path = format!("/remote/status/{process_id}");
+    let Ok(raw) = http
+        .send::<()>(http::Method::GET, &path, None, WEBVIEW_TIMEOUT)
+        .await
+    else {
+        return Relogin::Pending;
+    };
+    if raw.status == http::StatusCode::GONE || raw.status == http::StatusCode::NOT_FOUND {
+        return Relogin::Lost;
+    }
+    if !raw.is_success() {
+        return Relogin::Pending;
+    }
+    let Ok(bridge) = raw.json::<BridgeWebviewStatus>() else {
+        return Relogin::Pending;
+    };
+    match bridge.status.as_deref() {
+        Some("WAITING_LOGIN" | "FETCHING") => Relogin::Pending,
+        Some("DONE") => bridge
+            .session_state
+            .filter(|s| clean(Some(s)).is_some())
+            .map_or(Relogin::Lost, Relogin::Done),
+        Some("FAILED") => Relogin::Failed(BANK.parse(bridge.error_code.as_deref())),
+        _ => Relogin::Lost,
+    }
+}
+
+/// The encrypted credentials of the job's session, if it is still the active running one.
+async fn running_credentials(state: &AppState, job: &SyncJob) -> JobResult<Option<String>> {
+    let mut tx = state.db.begin().await?;
+    let found = session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await?;
+    tx.commit().await?;
+    Ok(found
+        .filter(|s| s.active && s.is_running())
+        .and_then(|s| s.encrypted_credentials))
+}
+
+/// Stores the session the relogin returned on the running row, under the member lock, keeping the
+/// credentials; the row replaced or finished meanwhile ends the run as SESSION_EXPIRED.
+async fn replace_session_state(state: &AppState, job: &SyncJob, new_state: &str) -> JobResult<()> {
+    let encrypted_state = state.crypto.encrypt(new_state)?;
+    let mut tx = state.db.begin().await?;
+    members::lock_or_throw(&mut tx, job.member_id).await?;
+    let updated =
+        match session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await? {
+            Some(mut current) if current.active && current.is_running() => {
+                let now = state.clock.now();
+                current.update_session_state(encrypted_state, now);
+                session::save(&mut tx, &current, now).await?;
+                true
+            }
+            _ => false,
+        };
+    tx.commit().await?;
+    if updated {
+        Ok(())
+    } else {
+        Err(error(
+            SidecarErrorCode::SessionExpired,
+            "The American Express session changed",
+        )
+        .into())
+    }
+}
+
+/// Clears a session's stored credentials, under the member lock, if it is still in flight.
+async fn clear_stored_credentials(
+    state: &AppState,
+    session_id: i64,
+    member_id: i64,
+) -> JobResult<()> {
+    let mut tx = state.db.begin().await?;
+    members::lock_or_throw(&mut tx, member_id).await?;
+    if let Some(mut current) =
+        session::find_by_id_for_update(&mut tx, session_id, member_id).await?
+        && current.is_sync_in_flight()
+    {
+        current.encrypted_credentials = None;
+        session::save(&mut tx, &current, state.clock.now()).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Opts in: stores the login and password, encrypted, on the member's AMEX session row.
+pub async fn enable_auto_reconnect(
+    state: &AppState,
+    member_id: i64,
+    login: &str,
+    password: &str,
+) -> AppResult<SessionStatusResponse> {
+    require_auto_reconnect(state)?;
+    let encrypted = state
+        .crypto
+        .encrypt(&json!({ "login": login, "password": password }).to_string())?;
+    set_stored_credentials(state, member_id, Some(encrypted), true).await
+}
+
+/// Opts out: wipes the stored login and password.
+pub async fn disable_auto_reconnect(
+    state: &AppState,
+    member_id: i64,
+) -> AppResult<SessionStatusResponse> {
+    require_auto_reconnect(state)?;
+    set_stored_credentials(state, member_id, None, false).await
+}
+
+fn require_auto_reconnect(state: &AppState) -> AppResult<()> {
+    if auto_reconnect_available(state) {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(
+            "American Express automatic reconnection is not available".to_owned(),
+        ))
+    }
+}
+
+async fn set_stored_credentials(
+    state: &AppState,
+    member_id: i64,
+    encrypted: Option<String>,
+    needs_session: bool,
+) -> AppResult<SessionStatusResponse> {
+    let mut tx = state.db.begin().await?;
+    members::lock_or_throw(&mut tx, member_id).await?;
+    let Some(mut current) = session::find_for_update(&mut tx, BANK, member_id).await? else {
+        if needs_session {
+            return Err(AppError::Status {
+                status: http::StatusCode::CONFLICT,
+                detail: "Connect American Express before enabling automatic reconnection"
+                    .to_owned(),
+            });
+        }
+        tx.commit().await?;
+        return get_status(state, member_id).await;
+    };
+    if current.encrypted_credentials != encrypted {
+        current.encrypted_credentials = encrypted;
+        session::save(&mut tx, &current, state.clock.now()).await?;
+    }
+    tx.commit().await?;
+    Ok(status_of(state, &current))
+}
+
+/// Inserts the queued session and keeps the credentials of the row it replaces: the template
+/// deletes and reinserts the row, and a new login must not drop the member's opt-in.
+async fn insert_queued_keeping_credentials(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    plain_state: String,
+    history: bool,
+) -> AppResult<SyncJob> {
+    let kept = session::find_for_update(&mut *conn, BANK, member_id)
+        .await?
+        .and_then(|s| s.encrypted_credentials);
+    template()
+        .insert_queued(state, conn, member_id, plain_state, history, |draft| {
+            draft.encrypted_credentials = kept;
+            Ok(())
+        })
+        .await
 }
 
 pub async fn initiate_auth(
@@ -368,20 +743,20 @@ pub async fn complete_auth(
 }
 
 pub async fn queue_sync(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
-    Ok(
-        SessionStatusResponse::of(&template().queue(state, member_id, false).await?)
-            .with_webview_supported(webview_supported(state)),
-    )
+    Ok(status_of(
+        state,
+        &template().queue(state, member_id, false).await?,
+    ))
 }
 
 pub async fn queue_history_recovery(
     state: &AppState,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
-    Ok(
-        SessionStatusResponse::of(&template().queue(state, member_id, true).await?)
-            .with_webview_supported(webview_supported(state)),
-    )
+    Ok(status_of(
+        state,
+        &template().queue(state, member_id, true).await?,
+    ))
 }
 
 /// The first import after a login fetches the full provider history: the connect flow is already
@@ -391,21 +766,26 @@ async fn store_session_and_queue(
     plain_state: String,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
-    let session = template()
-        .replace_and_queue(state, member_id, plain_state, true, |_| Ok(()))
-        .await?;
-    Ok(SessionStatusResponse::of(&session).with_webview_supported(webview_supported(state)))
+    let tpl = template();
+    let mut tx = state.db.begin().await?;
+    let job =
+        insert_queued_keeping_credentials(state, &mut tx.as_handle(), member_id, plain_state, true)
+            .await?;
+    let stored = session::find(&mut tx, BANK, member_id)
+        .await?
+        .ok_or_else(|| AppError::internal("queued sidecar session missing after insert"))?;
+    tx.commit().await?;
+    tpl.submit(state, job)?;
+    Ok(status_of(state, &stored))
 }
 
 pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
-    let supported = webview_supported(state);
-    Ok(template()
-        .find(state, member_id)
-        .await?
-        .map_or_else(SessionStatusResponse::inactive, |s| {
-            SessionStatusResponse::of(&s)
-        })
-        .with_webview_supported(supported))
+    Ok(match template().find(state, member_id).await? {
+        Some(found) => status_of(state, &found),
+        None => SessionStatusResponse::inactive()
+            .with_webview_supported(webview_supported(state))
+            .with_auto_reconnect(auto_reconnect_available(state).then_some(false)),
+    })
 }
 
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
@@ -419,6 +799,7 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
     for process_id in cancelled_webviews {
         cancel_bridge_webview(state, &process_id).await;
     }
+    forget_remote_profile(state, member_id).await;
     Ok(removed)
 }
 
@@ -427,20 +808,78 @@ async fn cancel_bridge_webview(state: &AppState, process_id: &str) {
         return;
     }
     let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
-    let path = format!("/webview/cancel/{process_id}");
+    let path = format!("{}/cancel/{process_id}", webview_prefix(state));
     let _ = http
         .send::<Value>(http::Method::POST, &path, Some(&json!({})), WEBVIEW_TIMEOUT)
         .await;
 }
 
-pub async fn start_webview(state: &AppState, member_id: i64) -> AppResult<WebviewStartResponse> {
+/// Best effort: removes the member's Firefox profile (and its trusted-device cookie) from the
+/// sidecar once the connection is removed.
+async fn forget_remote_profile(state: &AppState, member_id: i64) {
+    if is_desktop(state) || !remote_browser_available(state) {
+        return;
+    }
+    let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
+    let body = json!({ "profileKey": profile_key(member_id) });
+    let _ = http
+        .send(
+            http::Method::POST,
+            "/remote/forget",
+            Some(&body),
+            WEBVIEW_TIMEOUT,
+        )
+        .await;
+}
+
+/// The checks before the browser is wired to the sidecar's display: the remote browser exists
+/// (not Desktop) and the attempt is the member's own and still open. Every refusal is a 404, so
+/// another member's id is indistinguishable from an unknown one.
+pub fn authorize_remote_view(state: &AppState, process_id: &str, member_id: i64) -> AppResult<()> {
+    if is_desktop(state) || !remote_browser_available(state) {
+        return Err(AppError::NotFound(
+            "American Express remote browser is not available".to_owned(),
+        ));
+    }
+    webview_logins(state)
+        .owned_attempt(process_id, member_id, state.clock.now())
+        .map(|_| ())
+        .map_err(|_| AppError::NotFound("American Express sign-in attempt not found".to_owned()))
+}
+
+/// The sidecar's WebSocket endpoint of the attempt's display, and the key it expects.
+pub fn remote_view_target(state: &AppState, process_id: &str) -> (String, Option<String>) {
+    let base = state.connectors.base_url(BANK.service_name());
+    let url = format!(
+        "{}/remote/view/{process_id}",
+        base.replacen("http", "ws", 1)
+    );
+    (url, state.connectors.api_key().map(str::to_owned))
+}
+
+pub async fn start_webview(
+    state: &AppState,
+    member_id: i64,
+    viewport: Option<Viewport>,
+) -> AppResult<WebviewStartResponse> {
     require_webview(state)?;
     let logins = webview_logins(state);
     let generation = logins.generation(member_id);
+    let desktop = is_desktop(state);
+    let body = if desktop {
+        json!({})
+    } else {
+        let mut body = json!({ "profileKey": profile_key(member_id) });
+        if let Some(viewport) = viewport {
+            body["viewport"] = json!(viewport);
+        }
+        body
+    };
+    let path = format!("{}/start", webview_prefix(state));
     let started: BridgeWebviewStart = client(state)
         .post(
-            "/webview/start",
-            &json!({}),
+            &path,
+            &body,
             WEBVIEW_TIMEOUT,
             "Could not start the American Express WebView login",
             None,
@@ -464,7 +903,12 @@ pub async fn start_webview(state: &AppState, member_id: i64) -> AppResult<Webvie
                     process_id.clone(),
                     PendingWebview {
                         member_id,
-                        deadline: now + chrono::Duration::seconds(WEBVIEW_ATTEMPT_SECONDS),
+                        deadline: now
+                            + chrono::Duration::seconds(if desktop {
+                                WEBVIEW_ATTEMPT_SECONDS
+                            } else {
+                                REMOTE_ATTEMPT_SECONDS
+                            }),
                         generation,
                     },
                 );
@@ -477,7 +921,11 @@ pub async fn start_webview(state: &AppState, member_id: i64) -> AppResult<Webvie
         cancel_bridge_webview(state, &process_id).await;
         return Err(err.into());
     }
-    Ok(WebviewStartResponse { process_id, status })
+    Ok(WebviewStartResponse {
+        process_id,
+        status,
+        remote_view: (!desktop).then_some(true),
+    })
 }
 
 pub async fn poll_webview_status(
@@ -490,7 +938,7 @@ pub async fn poll_webview_status(
     let current = logins.owned_attempt(process_id, member_id, state.clock.now())?;
     let c = client(state);
     let http = SidecarHttp::new(state, BANK.service_name(), BANK.label());
-    let path = format!("/webview/status/{process_id}");
+    let path = format!("{}/status/{process_id}", webview_prefix(state));
     let raw = http
         .send::<()>(http::Method::GET, &path, None, WEBVIEW_TIMEOUT)
         .await
@@ -561,16 +1009,14 @@ pub async fn poll_webview_status(
                     });
                 }
                 let mut tx = state.db.begin().await?;
-                let job = tpl
-                    .insert_queued(
-                        state,
-                        &mut tx.as_handle(),
-                        member_id,
-                        plain_state,
-                        true,
-                        |_| Ok(()),
-                    )
-                    .await?;
+                let job = insert_queued_keeping_credentials(
+                    state,
+                    &mut tx.as_handle(),
+                    member_id,
+                    plain_state,
+                    true,
+                )
+                .await?;
                 tx.commit().await?;
                 job
             };

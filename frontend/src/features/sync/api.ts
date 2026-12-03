@@ -564,9 +564,18 @@ export const amexApi = {
 
   clearSession: () => api.delete('/amex/session'),
 
-  /** Picsou Desktop only: opens a native OS WebView directly on American Express's login page. */
-  startWebview: () =>
-    api.post<AmexWebviewStartResponse>('/amex/webview/start').then(r => r.data),
+  /** Stores the AMEX login encrypted on the server so an expired session logs in again. */
+  enableAutoReconnect: (login: string, password: string) =>
+    api.put<AmexSessionStatus>('/amex/auto-reconnect', { login, password }).then(r => r.data),
+
+  disableAutoReconnect: () => api.delete<AmexSessionStatus>('/amex/auto-reconnect').then(r => r.data),
+
+  /**
+   * Opens the AMEX login: a native OS WebView on Picsou Desktop, a remote
+   * browser shown in the panel otherwise. The viewport sizes the remote screen.
+   */
+  startWebview: (viewport?: { width: number; height: number }) =>
+    api.post<AmexWebviewStartResponse>('/amex/webview/start', { viewport }).then(r => r.data),
 
   getWebviewStatus: (processId: string) =>
     api

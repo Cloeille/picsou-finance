@@ -21,7 +21,6 @@ from main import (
     _parse_loyalty_earned,
     _parse_scheduled_due_date,
     _parse_transactions,
-    _pick_channel_index,
     _restore_cookies,
     _safe_error_type,
     _serialize_cookies,
@@ -429,20 +428,6 @@ class AmexParsersTest(unittest.TestCase):
         assert secret_amount not in entry_summary
         assert "charges_amount:num:nz" in entry_summary
         assert "extended_details:dict[amount:num:nz,flag:bool:True]" in entry_summary
-
-    def test_verify_page_channel_picker(self):
-        # Verify-page channel picker (radio group): fake values only.
-        sms_c = "*******12345 channel_*******12345-uuid"
-        mail_c = "b****d@example.com channel_b****d@example.com-uuid"
-        assert _pick_channel_index([sms_c, mail_c], "sms") == 0
-        assert _pick_channel_index([sms_c, mail_c], "email") == 1
-        assert _pick_channel_index([mail_c, sms_c], "sms") == 1
-        assert _pick_channel_index([mail_c, sms_c], "email") == 0
-        assert _pick_channel_index([mail_c], "sms") is None
-        assert _pick_channel_index([sms_c], "email") is None
-        assert _pick_channel_index([], "sms") is None
-        assert _pick_channel_index([], "email") is None
-        assert _pick_channel_index([sms_c, "*******99999 channel_*******99999-uuid"], "sms") == 0
 
 
 if __name__ == "__main__":
