@@ -1188,7 +1188,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "Erstellen Sie im IBKR Client Portal eine „Open Positions“-Flex-Abfrage und generieren Sie ein Flex-Web-Service-Token, und fügen Sie beide unten ein. Um die Käufe und Verkäufe seit der Kontoeröffnung zu importieren, fügen Sie den Abschnitt „Trades“ und unter „Account Information“ das Feld „Date Opened“ hinzu.",
+      "setupHint": "Erstellen Sie im IBKR Client Portal eine „Open Positions“-Flex-Abfrage und generieren Sie ein Flex-Web-Service-Token, und fügen Sie beide unten ein. Um die Käufe und Verkäufe seit der Kontoeröffnung zu importieren, fügen Sie den Abschnitt „Trades“ (mit dem Feld „Orig Trade ID“, das stornierte Trades entfernt) und unter „Account Information“ das Feld „Date Opened“ hinzu.",
       "token": "Flex-Web-Service-Token",
       "tokenPlaceholder": "z. B. 123456789012345678901234",
       "queryId": "Flex-Abfrage-ID",

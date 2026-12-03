@@ -1551,7 +1551,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "In IBKR Client Portal, create an \"Open Positions\" Flex Query and generate a Flex Web Service token, then paste both below. To import the purchases and sales since the account opened, add the \"Trades\" section and the \"Date Opened\" field of \"Account Information\".",
+      "setupHint": "In IBKR Client Portal, create an \"Open Positions\" Flex Query and generate a Flex Web Service token, then paste both below. To import the purchases and sales since the account opened, add the \"Trades\" section (with the \"Orig Trade ID\" field, which drops cancelled trades) and the \"Date Opened\" field of \"Account Information\".",
       "token": "Flex Web Service token",
       "tokenPlaceholder": "e.g. 123456789012345678901234",
       "queryId": "Flex Query ID",

@@ -1034,22 +1034,24 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     // New credentials may cover other accounts or dates: the history is asked from the opening.
     f.connect().await;
     assert_eq!(f.trades_fetched_through().await, None);
-    // An import started before the reconnection does not put its marker back.
-    let connection_id: i64 = picsou::db::query_scalar("SELECT id FROM ibkr_connection")
-        .fetch_one(&f.app.state.db)
+    // An import started with the previous credentials no longer owns the connection.
+    let connection = picsou::sync::ibkr::connection::find_by_member(&f.app.state.db, f.member_id)
         .await
+        .unwrap()
         .unwrap();
-    let stale = chrono::NaiveDate::from_ymd_opt(2026, 1, 13);
-    let written = ibkr::connection::mark_trades_fetched(
-        &f.app.state.db,
-        connection_id,
-        stale,
-        chrono::NaiveDate::from_ymd_opt(2026, 1, 14).unwrap(),
-    )
-    .await
-    .unwrap();
-    assert!(!written);
-    assert_eq!(f.trades_fetched_through().await, None);
+    let previous = connection.credentials_generation - 1;
+    let mut tx = f.app.state.db.begin().await.unwrap();
+    assert!(
+        !ibkr::connection::still_owned(&mut tx, connection.id, previous)
+            .await
+            .unwrap()
+    );
+    assert!(
+        ibkr::connection::still_owned(&mut tx, connection.id, connection.credentials_generation)
+            .await
+            .unwrap()
+    );
+    tx.rollback().await.unwrap();
 }
 
 const IWDA_5: &str = r#"<OpenPosition accountId="U1234567" currency="EUR" fxRateToBase="1"
@@ -1057,11 +1059,15 @@ const IWDA_5: &str = r#"<OpenPosition accountId="U1234567" currency="EUR" fxRate
     costBasisPrice="80" levelOfDetail="SUMMARY" />"#;
 
 impl Fixture {
+    /// The day the history of U1234567 was fetched through.
     async fn trades_fetched_through(&self) -> Option<chrono::NaiveDate> {
-        picsou::db::query_scalar("SELECT trades_fetched_through FROM ibkr_connection")
-            .fetch_one(&self.app.state.db)
-            .await
-            .unwrap()
+        picsou::db::query_scalar(
+            "SELECT h.fetched_through FROM ibkr_trade_history h JOIN account a ON a.id = h.account_id \
+             WHERE a.external_account_id = 'ibkr_U1234567'",
+        )
+        .fetch_optional(&self.app.state.db)
+        .await
+        .unwrap()
     }
 
     /// The dated SendRequest for `fd` answers `body` (`times` times, every time when None),
@@ -1176,4 +1182,43 @@ async fn a_query_without_the_trades_section_asks_for_no_history() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(f.history_ranges().await.is_empty());
     assert!(f.trades(body[0]["id"].as_i64().unwrap()).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_account_without_opening_date_does_not_block_the_others() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    // U1234567 reports its opening, U7654321 does not.
+    let two_accounts = format!(
+        "<FlexQueryResponse><FlexStatements count=\"2\">\
+         <FlexStatement accountId=\"U1234567\">\
+         <AccountInformation accountId=\"U1234567\" currency=\"EUR\" dateOpened=\"20241201\"/>\
+         <OpenPositions>{IWDA_5}</OpenPositions><Trades/></FlexStatement>\
+         <FlexStatement accountId=\"U7654321\">\
+         <AccountInformation accountId=\"U7654321\" currency=\"EUR\"/>\
+         <OpenPositions/><Trades/></FlexStatement></FlexStatements></FlexQueryResponse>"
+    );
+    f.flex(&[&two_accounts]).await;
+    f.flex_history(TRADES).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        f.history_ranges().await.len(),
+        2,
+        "U1234567 from its opening"
+    );
+    assert_eq!(
+        f.trades_fetched_through().await,
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 13)
+    );
+    let other_progress: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM ibkr_trade_history h JOIN account a ON a.id = h.account_id \
+         WHERE a.external_account_id = 'ibkr_U7654321'",
+    )
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(other_progress, 0, "U7654321 waits for its opening date");
 }

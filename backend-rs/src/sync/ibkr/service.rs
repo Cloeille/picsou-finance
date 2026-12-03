@@ -65,8 +65,12 @@ pub async fn connect(
         .ok_or_else(member_not_found)?;
     let token = state.crypto.encrypt(java_trim(token))?;
     let query_id = state.crypto.encrypt(java_trim(query_id))?;
-    connection::upsert_credentials(&state.db, member_id, &token, &query_id, state.clock.now())
+    let mut tx = state.db.begin().await?;
+    connection::upsert_credentials(&mut tx, member_id, &token, &query_id, state.clock.now())
         .await?;
+    // Another login or query may cover other accounts or dates: ask each from its opening again.
+    connection::clear_trades_fetched(&mut tx, member_id).await?;
+    tx.commit().await?;
     tracing::info!("IBKR Flex credentials stored for member {member_id}");
     Ok(())
 }
@@ -342,11 +346,10 @@ async fn import_trade_history(
     member_id: i64,
 ) -> AppResult<()> {
     let today = state.clock.today();
-    let history =
-        fetch_trade_history(state, connection, credentials, statement, member_id, today).await;
-    if history.accounts.is_empty() {
+    let Some(history) = fetch_trade_history(state, credentials, statement, member_id, today).await
+    else {
         return Ok(());
-    }
+    };
     // Asked before the transaction opens, like the positions' prices.
     // The rebuild replays the account's whole stored ledger, not only this batch.
     let mut needs =
@@ -367,19 +370,27 @@ async fn import_trade_history(
     let mut tx = state.db.begin().await?;
     // A sync of the same member must not interleave its writes with these.
     members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
-    for account_id in &history.accounts {
-        let external_id = format!("ibkr_{account_id}");
+    // Reconnected meanwhile: these trades come from the previous credentials, write nothing.
+    if !connection::still_owned(&mut tx, connection.id, connection.credentials_generation).await? {
+        tracing::info!("IBKR: the connection changed during the trade history import; discarded");
+        tx.rollback().await?;
+        return Ok(());
+    }
+    for (account_id, picsou_id) in &history.accounts {
         let Some(account) =
-            accounts::find_by_external_id_and_member(&mut tx.as_handle(), &external_id, member_id)
+            accounts::find_by_id_and_member(&mut tx.as_handle(), *picsou_id, member_id)
                 .await?
+                .filter(|account| {
+                    account.external_account_id.as_deref() == Some(&format!("ibkr_{account_id}"))
+                })
         else {
             continue;
         };
-        if !apply_trades(&mut tx.as_handle(), &account, &history, now).await? {
-            continue;
-        }
-        // A sync writes one point dated today; the trades establish the days before. In its own
-        // savepoint and never fatal: the history is drawn from the trades, it is not the import.
+        apply_trades(&mut tx.as_handle(), &account, &history, now).await?;
+        // A sync writes one point dated today; the trades establish the days before. Asked on
+        // every import, not only when the ledger changed, so a rebuild that failed (or a price
+        // that arrived since) is retried: it only fills holes. In its own savepoint and never
+        // fatal: the history is drawn from the trades, it is not the import.
         let mut savepoint = tx.begin().await?;
         match reconstruct::reconstruct(
             &mut savepoint.as_handle(),
@@ -397,14 +408,7 @@ async fn import_trade_history(
                 savepoint.rollback().await?;
             }
         }
-    }
-    if let Some(through) = history.fetched_through {
-        let previous = connection.trades_fetched_through;
-        if !connection::mark_trades_fetched(&mut tx, connection.id, previous, through).await? {
-            tracing::info!(
-                "IBKR: the connection changed during the trade history import; its marker is kept"
-            );
-        }
+        connection::mark_trades_fetched(&mut tx, account.id, history.fetched_through).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -560,86 +564,94 @@ struct TradeLine {
 }
 
 /// What the trade-history fetch brought back.
-#[derive(Default)]
 struct TradeHistory {
     lines: Vec<TradeLine>,
     /// tradeIDs IBKR cancelled: dropped from `lines` and from the stored history.
     cancelled: HashSet<String>,
-    /// The IBKR accounts the fetch covered.
-    accounts: HashSet<String>,
-    /// The last day asked, once every window answered: recorded on the connection.
-    fetched_through: Option<NaiveDate>,
+    /// The IBKR accounts the fetch covered, with their Picsou account id.
+    accounts: Vec<(String, i64)>,
+    /// The last day asked: recorded on each covered account.
+    fetched_through: NaiveDate,
 }
 
-/// The trades of every account whose query carries the Trades section, to two days ago: from a
-/// week before the day the history was last fetched through (never before the opening), or from
-/// the account's opening before the first complete fetch (or after a reconnection). Asked before any transaction opens, like the tickers they resolve to. Never fatal: a
-/// failure is logged and the positions still sync. Trades of a non-EUR or deleted account, of a
+/// The trades of every account whose query carries the Trades section, to two days ago, each
+/// account from a week before the day its own history was last fetched through (never before
+/// its opening), or from its opening before its first import (or after a reconnection). An
+/// account without `dateOpened` and no progress yet is left out: a partial history would draw its
+/// past far too low, and drawn days are never redrawn. Asked before any transaction opens, like
+/// the tickers they resolve to. None when there is nothing to fetch or the fetch failed (logged,
+/// nothing recorded, the next sync asks again). Trades of a non-EUR or deleted account, of a
 /// derivative or without a usable ticker are left out, as their positions are.
 async fn fetch_trade_history(
     state: &AppState,
-    connection: &IbkrConnection,
     (token, query_id): (&str, &str),
     statement: &[IbkrAccountData],
     member_id: i64,
     today: NaiveDate,
-) -> TradeHistory {
-    let mut history = TradeHistory::default();
+) -> Option<TradeHistory> {
+    let mut accounts = Vec::new();
     let mut from: Option<NaiveDate> = None;
     for data in statement {
         if !data.reports_trades || require_eur_base_currency(data).is_err() {
             continue;
         }
         let external_id = format!("ibkr_{}", data.account_id);
-        let deleted = accounts::exists_soft_deleted_by_external_id(
-            &mut state.db.pool_handle(),
-            &external_id,
-            member_id,
-        )
-        .await;
-        if !matches!(deleted, Ok(false)) {
-            continue;
+        let mut conn = state.db.pool_handle();
+        let found: sqlx::Result<(Option<Account>, Option<NaiveDate>)> = async {
+            let account =
+                accounts::find_by_external_id_and_member(&mut conn, &external_id, member_id)
+                    .await?;
+            let through = match &account {
+                Some(account) => connection::trades_fetched_through(&mut conn, account.id).await?,
+                None => None,
+            };
+            Ok((account, through))
         }
-        let start = match (connection.trades_fetched_through, data.date_opened) {
+        .await;
+        let (account, through) = match found {
+            // No live account: deleted by the user (not resurrected) or not written.
+            Ok((None, _)) => continue,
+            Ok((Some(account), through)) => (account, through),
+            Err(e) => {
+                // Progress read wrong would skip history for good: try again next sync.
+                tracing::warn!("IBKR: trade history not fetched, positions still synced: {e}");
+                return None;
+            }
+        };
+        let start = match (through, data.date_opened) {
             (Some(through), opened) => {
                 let start = through - Days::new(TRADE_OVERLAP_DAYS);
                 opened.map_or(start, |opened| start.max(opened))
             }
             (None, Some(opened)) => opened,
             (None, None) => {
-                // A partial history would draw the past far too low, and drawn days are kept;
-                // fetching the other accounts alone would leave the marker unset, and their
-                // whole history asked again every day. Nothing is fetched until the date is.
                 tracing::warn!(
                     "IBKR: account {} reports no dateOpened; enable it in the Flex Query's \
-                     Account Information section to import the trade history",
+                     Account Information section to import its trade history",
                     masked_account(&data.account_id)
                 );
-                return TradeHistory::default();
+                continue;
             }
         };
         from = Some(from.map_or(start, |from| from.min(start)));
-        history.accounts.insert(data.account_id.clone());
+        accounts.push((data.account_id.clone(), account.id));
     }
     // Two days back: yesterday's end-of-day statement may not be published yet when an early
     // sync runs; the overlap asks those days again next time.
     let to = today - Days::new(2);
-    let Some(from) = from.filter(|from| *from <= to) else {
-        history.accounts.clear();
-        return history;
-    };
+    let from = from.filter(|from| *from <= to)?;
     let trades = match flex::fetch_trades(state, token, query_id, from, to).await {
         Ok(trades) => trades,
         Err(e) => {
             tracing::warn!("IBKR: trade history not fetched, positions still synced: {e}");
-            history.accounts.clear();
-            return history;
+            return None;
         }
     };
-    history.cancelled = trades.cancelled.into_iter().collect();
+    let cancelled: HashSet<String> = trades.cancelled.into_iter().collect();
+    let mut lines = Vec::new();
     for trade in trades.executions {
-        if !history.accounts.contains(&trade.account_id)
-            || history.cancelled.contains(&trade.trade_id)
+        if !accounts.iter().any(|(id, _)| *id == trade.account_id)
+            || cancelled.contains(&trade.trade_id)
             || !is_reportable_trade(&trade)
         {
             continue;
@@ -656,7 +668,7 @@ async fn fetch_trade_history(
         else {
             continue;
         };
-        history.lines.push(TradeLine {
+        lines.push(TradeLine {
             trade,
             ticker,
             name: resolved.name.map(|name| clip(&name, MAX_NAME_LEN)),
@@ -664,10 +676,14 @@ async fn fetch_trade_history(
     }
     tracing::info!(
         "IBKR: {} trade(s) reported since {from} for member {member_id}",
-        history.lines.len()
+        lines.len()
     );
-    history.fetched_through = Some(to);
-    history
+    Some(TradeHistory {
+        lines,
+        cancelled,
+        accounts,
+        fetched_through: to,
+    })
 }
 
 /// The asset categories of is_reportable: a stock, a fund, a bond or a crypto, never cash.
@@ -738,7 +754,14 @@ async fn apply_trades(
         if !known.insert(external_id.clone()) {
             continue;
         }
-        let row = trade_row(account.id, line, external_id);
+        let Some(row) = trade_row(account.id, line, external_id) else {
+            tracing::warn!(
+                "IBKR: skipping trade {} of account {}: its amounts overflow",
+                line.trade.trade_id,
+                account.id
+            );
+            continue;
+        };
         transactions::insert(&mut *conn, &row, now).await?;
         inserted += 1;
     }
@@ -760,7 +783,7 @@ fn account_ibkr_id(account: &Account) -> &str {
 
 /// The ledger row of a trade, in EUR through fxRateToBase (the base currency is EUR); without a
 /// rate a non-EUR trade stays in its own currency, which the valuation converts.
-fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> NewTransaction {
+fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> Option<NewTransaction> {
     let trade = &line.trade;
     let native = trade
         .currency
@@ -771,7 +794,11 @@ fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> NewTrans
         (None, Some(currency)) => (Decimal::ONE, currency.to_uppercase()),
         (None, None) => (Decimal::ONE, "EUR".to_owned()),
     };
-    let price = trade.trade_price.map(|p| p * rate);
+    // Checked: a malformed row (absurd price or rate) is skipped, never a panic of the import.
+    let price = match trade.trade_price {
+        Some(price) => Some(price.checked_mul(rate)?),
+        None => None,
+    };
     // The commission can be charged in another currency than the trade's; netCash, in the
     // trade currency, then leaves it out.
     let same_currency = |c: &str| {
@@ -782,8 +809,8 @@ fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> NewTrans
     };
     let (fees, fees_outside_cash) = match (trade.commission, trade.commission_currency.as_deref()) {
         (None, _) => (None, Decimal::ZERO),
-        (Some(c), None) => (Some(c * rate), Decimal::ZERO),
-        (Some(c), Some(cur)) if same_currency(cur) => (Some(c * rate), Decimal::ZERO),
+        (Some(c), None) => (Some(c.checked_mul(rate)?), Decimal::ZERO),
+        (Some(c), Some(cur)) if same_currency(cur) => (Some(c.checked_mul(rate)?), Decimal::ZERO),
         // netCash leaves out a EUR commission only when it is in another currency.
         (Some(c), Some(cur)) if cur.eq_ignore_ascii_case("EUR") && currency == "EUR" => (
             Some(c),
@@ -796,14 +823,17 @@ fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> NewTrans
         (Some(_), Some(_)) => (None, Decimal::ZERO),
     };
     let amount = match trade.net_cash {
-        Some(cash) => cash * rate - fees_outside_cash,
+        Some(cash) => cash.checked_mul(rate)?.checked_sub(fees_outside_cash)?,
         None => {
-            let gross = price.map_or(Decimal::ZERO, |p| p * trade.quantity);
+            let gross = match price {
+                Some(price) => price.checked_mul(trade.quantity)?,
+                None => Decimal::ZERO,
+            };
             let fees = fees.unwrap_or_default();
             if trade.is_buy {
-                -(gross + fees)
+                -gross.checked_add(fees)?
             } else {
-                gross - fees
+                gross.checked_sub(fees)?
             }
         }
     };
@@ -829,7 +859,7 @@ fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> NewTrans
     row.quantity = Some(trade.quantity);
     row.price_per_unit = price;
     row.fees = fees;
-    row
+    Some(row)
 }
 
 /// The cost basis is converted with fxRateToBase into the account's IBKR base currency, so it
@@ -1126,7 +1156,8 @@ mod tests {
             7,
             &trade("USD", Some("0.9"), Some("USD")),
             "ibkr_trade_1".into(),
-        );
+        )
+        .unwrap();
         assert_eq!(row.native_currency, "EUR");
         assert_eq!(row.price_per_unit, Some(d("135")));
         assert_eq!(row.fees, Some(d("0.9")));
@@ -1137,7 +1168,7 @@ mod tests {
         // A commission charged in EUR is kept as it is; in a third currency it is unknown.
         let mut eur_fee = trade("USD", Some("0.9"), Some("EUR"));
         eur_fee.trade.net_cash = Some(d("-300"));
-        let eur_fee = trade_row(7, &eur_fee, "x".into());
+        let eur_fee = trade_row(7, &eur_fee, "x".into()).unwrap();
         assert_eq!(eur_fee.fees, Some(d("1")));
         // netCash leaves out a commission charged in another currency.
         assert_eq!(eur_fee.amount, d("-271"));
@@ -1145,10 +1176,10 @@ mod tests {
         let mut bare = trade("EUR", Some("1"), Some("EUR"));
         bare.trade.currency = None;
         bare.trade.net_cash = Some(d("-642"));
-        assert_eq!(trade_row(7, &bare, "x".into()).amount, d("-642"));
-        let lower = trade_row(7, &trade("usd", Some("0.9"), Some("USD")), "x".into());
+        assert_eq!(trade_row(7, &bare, "x".into()).unwrap().amount, d("-642"));
+        let lower = trade_row(7, &trade("usd", Some("0.9"), Some("USD")), "x".into()).unwrap();
         assert_eq!(lower.fees, Some(d("0.9")));
-        let other = trade_row(7, &trade("USD", Some("0.9"), Some("GBP")), "x".into());
+        let other = trade_row(7, &trade("USD", Some("0.9"), Some("GBP")), "x".into()).unwrap();
         assert_eq!(other.fees, None);
     }
 
@@ -1164,12 +1195,19 @@ mod tests {
     }
 
     #[test]
+    fn a_trade_whose_amounts_overflow_is_skipped() {
+        let mut absurd = trade("USD", Some("2"), None);
+        absurd.trade.trade_price = Some(Decimal::MAX);
+        assert!(trade_row(7, &absurd, "x".into()).is_none());
+    }
+
+    #[test]
     fn a_trade_without_rate_stays_in_its_own_currency() {
-        let row = trade_row(7, &trade("usd", None, None), "x".into());
+        let row = trade_row(7, &trade("usd", None, None), "x".into()).unwrap();
         assert_eq!(row.native_currency, "USD");
         assert_eq!(row.price_per_unit, Some(d("150")));
         assert_eq!(row.amount, d("-301"));
-        let eur = trade_row(7, &trade("EUR", None, None), "x".into());
+        let eur = trade_row(7, &trade("EUR", None, None), "x".into()).unwrap();
         assert_eq!(eur.native_currency, "EUR");
     }
 

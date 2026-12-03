@@ -84,18 +84,17 @@ sync, and sold lines stay visible.
   answer. A window that would end on a Saturday ends the Friday before; a lone Saturday is not
   asked. Any other error, 1003 included, fails the whole history rather than taking a window
   as empty, which would lose its trades for good.
-- **Where it starts.** `ibkr_connection.trades_fetched_through` records the last day fetched
-  once every window answered; later syncs start seven days before it, never before the
-  account's opening (a late trade is caught up, one request a day). The first import starts at
-  `AccountInformation.dateOpened`; when any account lacks it nothing is fetched and the marker
-  is not set: a partial history would draw the past far too low (drawn days are never
-  redrawn), and fetching the other accounts alone would ask their whole history again every
-  day. Reconnecting clears the marker, so the history is asked again from the opening (another
-  login or query may cover other accounts); an import still running then does not write its
-  marker back (`mark_trades_fetched` only updates the value it read). A range that only
-  partly precedes the opening answers; one entirely before it answers 1003.
-  An account opened later under the same token only gets its trades from the marker on, until
-  a reconnection.
+- **Where it starts.** `ibkr_trade_history` records, per IBKR account, the last day its history
+  was fetched through. An account with progress starts seven days before it, never before its
+  opening (a late trade is caught up, one request a day). An account without progress (first
+  import, an account added to the query later, a reconnection) starts at
+  `AccountInformation.dateOpened`; without it that account alone is left out until the date is
+  exported: a partial history would draw its past far too low, and drawn days are never redrawn.
+  Once an account has progress, its start no longer depends on `dateOpened`. Reconnecting clears
+  the progress of every IBKR account of the member and bumps
+  `ibkr_connection.credentials_generation`: an import started before checks it in its write
+  transaction (`still_owned`, a row lock on PostgreSQL) and rolls everything back. A range that
+  only partly precedes the opening answers; one entirely before it answers 1003.
 - **Best effort.** A failed history is logged and changes nothing; the marker is not moved, so
   the next sync asks the same range again. A soft-deleted account is not fetched (restored
   later, it only gets its trades from the marker on, until a reconnection). The import and the
@@ -114,11 +113,13 @@ sync, and sold lines stay visible.
   `ibCommissionCurrency` is neither the trade currency nor EUR (a EUR commission on a foreign
   trade is taken out of `netCash`). Without a rate a non-EUR trade stays in its own currency,
   prefetched before the write transaction. The ticker is resolved like the holding's (ISIN,
-  then symbol), so the replay and the holdings agree.
+  then symbol), so the replay and the holdings agree. A row whose amounts overflow a decimal
+  (a malformed price or rate) is skipped with a warning rather than stopping the import.
 - **History.** The prices of every traded line are backfilled from the oldest trade, then
   `ledger/reconstruct.rs` replays the trades into the holes of the balance history, anchored
-  on today's holdings, when the ledger changed, in a savepoint; a failed reconstruction is
-  rolled back and logged. It only fills holes: a trade cancelled after its days were drawn
+  on today's holdings, on every import (not only when the ledger changed, so a failed rebuild
+  or a price that arrived since is retried), in a savepoint; a failed reconstruction is rolled
+  back and logged. It only fills holes: a trade cancelled after its days were drawn
   leaves them as they are, and a trade keeps the ticker it resolved to at import (an OpenFIGI
   outage then falls back to the IBKR symbol). A day where a held line has no price (a delisted
   or acquired stock) is skipped. Shares transferred in from another broker have no trade, so
