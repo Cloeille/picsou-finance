@@ -400,8 +400,10 @@ def sign_in_refusal(messages: str) -> HTTPException:
 
 
 async def _session_state(context: BrowserContext) -> str:
-    state = await context.storage_state()
-    return json.dumps({"cookies": state["cookies"]}, separators=(",", ":"))
+    # The cookies alone, read directly: `storage_state()` also collects localStorage through
+    # a throwaway page that asks for `bypassServiceWorker`, which Camoufox's Firefox refuses
+    # once the app has stored anything (seen on a live sign-in, 2026-12-03).
+    return json.dumps({"cookies": await context.cookies()}, separators=(",", ":"))
 
 
 def _decode_session(raw: str) -> dict[str, Any]:

@@ -167,7 +167,7 @@ class EndpointTest(unittest.TestCase):
         self.client = TestClient(main.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
-        context = SimpleNamespace(storage_state=AsyncMock(return_value={"cookies": [{"name": "s"}], "origins": []}))
+        context = SimpleNamespace(cookies=AsyncMock(return_value=[{"name": "s"}]))
         opened = (object(), object(), context, object())
         self.open = patch.object(main, "_open", AsyncMock(return_value=opened)).start()
         self.close = patch.object(main, "_close_resources", AsyncMock()).start()

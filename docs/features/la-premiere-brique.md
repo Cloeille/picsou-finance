@@ -70,6 +70,9 @@ loan. One browser runs at a time.
   The sidecar never retries on its own.
 - LPB withholds CSG/CRDS and the income-tax advance on every interest payment: the wallet only ever
   receives the net amount. The portfolio export holds gross figures only; that does not change balances.
+- The session is read with `context.cookies()`, never `storage_state()`: once LPB has written to
+  localStorage, `storage_state()` opens a throwaway page with `bypassServiceWorker`, which Camoufox's
+  Firefox refuses while the context blocks service workers (`bricks-auth` met the same refusal).
 - The cookie banner (Cookiebot) is not on the allowed hosts, so it never covers the form.
 - The app's scripts come from a CloudFront distribution: `*.cloudfront.net` is allowed for passive
   script, stylesheet and image loads only.
