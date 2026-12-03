@@ -446,3 +446,37 @@ async fn batched_goals_and_dashboard_summaries_match_single_goal_endpoints_inclu
         d("3000")
     );
 }
+
+#[tokio::test]
+async fn goal_amounts_exceeding_upper_bound_are_rejected_with_422() {
+    let f = Fixture::new().await;
+    let pea = f.account(f.member, AccountType::Pea, "1000").await;
+
+    let bad_recurring = f
+        .admin
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Huge DCA",
+            "type": "RECURRING_INVESTMENT",
+            "monthlyAmount": "1000000000000.00",
+            "expectedReturn": 100,
+            "accountIds": [pea]
+        }))
+        .send()
+        .await;
+    assert_eq!(bad_recurring.status, 422, "{}", bad_recurring.text());
+
+    let bad_target = f
+        .admin
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Huge Target",
+            "type": "SAVINGS_TARGET",
+            "targetAmount": "1000000000000.00",
+            "deadline": "2030-01-01",
+            "accountIds": [pea]
+        }))
+        .send()
+        .await;
+    assert_eq!(bad_target.status, 422, "{}", bad_target.text());
+}
