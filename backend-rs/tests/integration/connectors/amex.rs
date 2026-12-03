@@ -87,10 +87,14 @@ async fn status_without_a_session_is_inactive_and_idle() {
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, _) = admin(&app).await;
 
-    // A configured sidecar offers the remote-browser login, so the status advertises it.
+    // A configured sidecar offers the remote-browser login and the automatic reconnection, so
+    // the status advertises both (the latter off until the member opts in).
     assert_eq!(
         status(&client).await,
-        json!({ "isActive": false, "syncStatus": "IDLE", "webviewLoginSupported": true })
+        json!({
+            "isActive": false, "syncStatus": "IDLE", "webviewLoginSupported": true,
+            "autoReconnect": false
+        })
     );
 }
 

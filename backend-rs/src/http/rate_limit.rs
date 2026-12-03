@@ -88,6 +88,7 @@ pub mod policies {
         FORTUNEO_AUTH = "fortuneoAuthBuckets": [5 / 15];
         AMEX_AUTH = "amexAuthBuckets": [5 / 15];
         AMEX_WEBVIEW = "amexWebviewBuckets": [10 / 15];
+        AMEX_RELOGIN = "amexReloginBuckets": [3 / 60];
         IBKR_SYNC = "ibkrSyncBuckets": [6 / 1];
         SIMPLEFIN_REQUEST = "simplefinRequestBuckets": [6 / 1];
         WISE_REQUEST = "wiseRequestBuckets": [6 / 1];

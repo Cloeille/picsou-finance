@@ -39,6 +39,8 @@ pub fn register(routes: &mut Routes) {
         .get("/api/amex/webview/view/{processId}", webview_view)
         .post("/api/amex/sync", sync_now)
         .post("/api/amex/history-recovery", recover_history)
+        .put("/api/amex/auto-reconnect", enable_auto_reconnect)
+        .delete("/api/amex/auto-reconnect", disable_auto_reconnect)
         .get("/api/amex/status", status)
         .delete("/api/amex/session", clear);
 }
@@ -47,6 +49,8 @@ const AUTH_RATE_LIMITED: &str =
     "Too many American Express authentication attempts. Please wait before retrying.";
 const SYNC_RATE_LIMITED: &str =
     "Too many American Express synchronization requests. Please wait before retrying.";
+const RELOGIN_RATE_LIMITED: &str =
+    "Too many American Express automatic reconnection changes. Please wait before retrying.";
 const HISTORY_RATE_LIMITED: &str =
     "Too many American Express history recovery requests. Please wait before retrying.";
 
@@ -89,6 +93,22 @@ impl Validate for CompleteRequest {
             .size("processId", process_id, 0, 100);
         e.not_blank("otp", otp)
             .pattern_default("otp", otp, &OTP, r"\d{4,10}");
+    }
+}
+
+/// The login and password the member lets Picsou store; never printed, never returned.
+#[derive(Deserialize)]
+struct AutoReconnectRequest {
+    login: Option<String>,
+    password: Option<String>,
+}
+
+impl Validate for AutoReconnectRequest {
+    fn validate(&self, e: &mut Errors) {
+        let (login, password) = (self.login.as_deref(), self.password.as_deref());
+        e.not_blank("login", login).size("login", login, 1, 100);
+        e.not_blank("password", password)
+            .size("password", password, 1, 200);
     }
 }
 
@@ -213,6 +233,29 @@ async fn recover_history(
     consume(&state, &policies::SYNC, &ip, HISTORY_RATE_LIMITED)?;
     let status = sync::queue_history_recovery(&state, auth.member_id).await?;
     Ok((StatusCode::ACCEPTED, AxumJson(status)).into_response())
+}
+
+async fn enable_auto_reconnect(
+    State(state): State<AppState>,
+    auth: Auth,
+    ip: ClientIp,
+    Json(req): Json<AutoReconnectRequest>,
+) -> AppResult<AxumJson<SessionStatusResponse>> {
+    consume(&state, &policies::AMEX_RELOGIN, &ip, RELOGIN_RATE_LIMITED)?;
+    let login = req.login.unwrap_or_default();
+    let password = req.password.unwrap_or_default();
+    Ok(AxumJson(
+        sync::enable_auto_reconnect(&state, auth.member_id, &login, &password).await?,
+    ))
+}
+
+async fn disable_auto_reconnect(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> AppResult<AxumJson<SessionStatusResponse>> {
+    Ok(AxumJson(
+        sync::disable_auto_reconnect(&state, auth.member_id).await?,
+    ))
 }
 
 async fn status(

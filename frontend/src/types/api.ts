@@ -1652,7 +1652,12 @@ export type AmundiAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 
 // --- American Express ---
 
-export type AmexSessionStatus = SidecarSessionStatusOf<AmexErrorCode>
+/**
+ * `autoReconnect` is present only where the remote browser exists (server/Docker, never the
+ * desktop app): `true` once the member stored credentials so an expired session logs in again.
+ * The login and password are never returned.
+ */
+export type AmexSessionStatus = SidecarSessionStatusOf<AmexErrorCode, { autoReconnect?: boolean }>
 
 export type AmexErrorCode =
   | 'INVALID_CREDENTIALS'

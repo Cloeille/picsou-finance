@@ -564,6 +564,12 @@ export const amexApi = {
 
   clearSession: () => api.delete('/amex/session'),
 
+  /** Stores the AMEX login encrypted on the server so an expired session logs in again. */
+  enableAutoReconnect: (login: string, password: string) =>
+    api.put<AmexSessionStatus>('/amex/auto-reconnect', { login, password }).then(r => r.data),
+
+  disableAutoReconnect: () => api.delete<AmexSessionStatus>('/amex/auto-reconnect').then(r => r.data),
+
   /**
    * Opens the AMEX login: a native OS WebView on Picsou Desktop, a remote
    * browser shown in the panel otherwise. The viewport sizes the remote screen.

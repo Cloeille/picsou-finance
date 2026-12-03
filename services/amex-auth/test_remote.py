@@ -42,9 +42,11 @@ class FakeLauncher:
     def __init__(self):
         self.calls = []
         self.displays = []
+        self.accessible = False
 
-    async def __call__(self, profile_dir, width, height, attempt_id):
+    async def __call__(self, profile_dir, width, height, attempt_id, accessible=False):
         self.calls.append((profile_dir, width, height, attempt_id))
+        self.accessible = accessible
         fake = FakeDisplay()
         self.displays.append(fake)
         return fake
@@ -367,7 +369,7 @@ class RoutesTest(unittest.TestCase):
 
     def test_every_remote_route_is_behind_the_sidecar_key(self):
         with self.client() as client:
-            for method, path in (("POST", "/remote/start"), ("GET", "/remote/status/x"),
+            for method, path in (("POST", "/remote/start"), ("POST", "/remote/relogin"), ("GET", "/remote/status/x"),
                                  ("POST", "/remote/cancel/x"), ("POST", "/remote/forget")):
                 with self.subTest(path=path):
                     self.assertEqual(client.request(method, path).status_code, 401)

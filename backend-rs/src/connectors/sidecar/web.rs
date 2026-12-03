@@ -26,6 +26,9 @@ pub struct SessionStatusResponse {
     pub last_sync_error: Option<SidecarErrorCode>,
     /// Present and `true` only on Picsou Desktop for connectors with native OS WebView login.
     pub webview_login_supported: Option<bool>,
+    /// AMEX on server and Docker installs only: whether the member stored a login that lets the
+    /// sync log in again by itself. Never the login or the password.
+    pub auto_reconnect: Option<bool>,
 }
 
 impl SessionStatusResponse {
@@ -38,6 +41,7 @@ impl SessionStatusResponse {
             last_sync_completed_at: None,
             last_sync_error: None,
             webview_login_supported: None,
+            auto_reconnect: None,
         }
     }
 
@@ -50,7 +54,14 @@ impl SessionStatusResponse {
             last_sync_completed_at: session.last_sync_completed_at,
             last_sync_error: session.last_sync_error,
             webview_login_supported: None,
+            auto_reconnect: None,
         }
+    }
+
+    /// `Some(stored)` where the feature exists, `None` (the field is left out) where it does not.
+    pub fn with_auto_reconnect(mut self, stored: Option<bool>) -> Self {
+        self.auto_reconnect = stored;
+        self
     }
 
     pub fn with_webview_supported(mut self, supported: bool) -> Self {

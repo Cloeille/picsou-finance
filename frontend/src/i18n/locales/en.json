@@ -2386,6 +2386,15 @@
       "recoverHistory": "Recover available history",
       "recoveringHistory": "Recovering history…",
       "historyLimit": "AMEX limits history to what its transaction API exposes; older transactions may not be available.",
+      "autoReconnect": {
+        "label": "Automatic reconnection",
+        "login": "American Express user ID",
+        "password": "American Express password",
+        "notice": "Encrypted on this server. Picsou types it into the American Express page when the session has expired. Erased if American Express rejects it. A one-time code will always be asked of you.",
+        "save": "Save",
+        "saving": "Saving…",
+        "error": "Could not change automatic reconnection. Please try again."
+      },
       "connecting": "Connecting…",
       "validate": "Submit code",
       "validating": "Validating…",

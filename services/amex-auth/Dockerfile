@@ -3,6 +3,8 @@ FROM ${SIDECAR_BASE}
 
 # A plain Firefox the card member drives through VNC (docs/decisions/2026-11-26-amex-remote-browser-login.md).
 # Xvnc is the display and the VNC server in one process. No Xvfb, no Camoufox, no automation driver.
+# dbus, at-spi2-core and python3-gi (Debian's /usr/bin/python3) serve the automatic relogin:
+# it reads field positions from Firefox's accessibility tree, like a screen reader, and types over VNC.
 # Mozilla's own Firefox release, not Debian's ESR: Akamai left the ESR build's sensor
 # unvalidated (_abck ~-1~) and ignored the login click, while the current release passed.
 # The signing key is checked against Mozilla's published fingerprint before use.
@@ -17,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla \
     && apt-get update && apt-get install -y --no-install-recommends \
         firefox tigervnc-standalone-server fonts-dejavu fonts-liberation \
+        dbus at-spi2-core python3-gi gir1.2-atspi-2.0 \
     && apt-get purge -y gnupg wget && apt-get autoremove -y \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
@@ -31,7 +34,7 @@ RUN groupadd -r amex && useradd -r -g amex -m -d /home/amex amex \
     && chown -R amex:amex /app /data /home/amex
 USER amex
 
-COPY --chown=amex:amex main.py remote.py display.py firefox_profile.py session.py ./
+COPY --chown=amex:amex main.py remote.py relogin.py rfb.py a11y.py a11y_scan.py display.py firefox_profile.py session.py ./
 
 ENV AMEX_PROFILES_DIR=/data/profiles
 VOLUME /data

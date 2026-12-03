@@ -1930,6 +1930,15 @@
         "serverError": "American Express ist nicht erreichbar. Bitte versuchen Sie es erneut."
       },
       "historyLimit": "AMEX begrenzt den Verlauf auf die von der Transaktions-API bereitgestellten Daten; ältere Transaktionen sind möglicherweise nicht verfügbar.",
+      "autoReconnect": {
+        "label": "Automatische Wiederverbindung",
+        "login": "American-Express-Benutzerkennung",
+        "password": "American-Express-Passwort",
+        "notice": "Auf diesem Server verschlüsselt. Picsou gibt es auf der American-Express-Seite ein, wenn die Sitzung abgelaufen ist. Gelöscht, wenn American Express es ablehnt. Einen Einmalcode müssen weiterhin Sie selbst eingeben.",
+        "save": "Speichern",
+        "saving": "Wird gespeichert…",
+        "error": "Die automatische Wiederverbindung konnte nicht geändert werden. Bitte erneut versuchen."
+      },
       "recoverHistory": "Verfügbaren Verlauf abrufen",
       "recoveringHistory": "Verlauf wird abgerufen…",
       "webview": {

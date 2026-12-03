@@ -2,12 +2,16 @@
 
 The backend starts an attempt, relays the VNC view to the member's browser
 (`/remote/view/{processId}`) and polls `/remote/status/{processId}` like it
-polls the Desktop WebView bridge, with the same JSON shapes. The sidecar
-never types anything: it only watches the profile's files (see
+polls the Desktop WebView bridge, with the same JSON shapes. For a member
+login the sidecar types nothing: it only watches the profile's files (see
 firefox_profile.py) and, once the dashboard is open, replays the cookies over
 plain HTTP to prove the session and hand it back.
 
-Cookie values, URLs' query strings and payloads are never logged.
+`/remote/relogin` is the one exception, opted into by the member: the backend
+sends the stored login and password and relogin.py types them over the VNC
+protocol into the same Firefox. Outcomes still go through this module's watcher.
+
+Cookie values, URLs' query strings, payloads and credentials are never logged.
 """
 
 import asyncio
@@ -28,6 +32,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import display
 import firefox_profile
+import a11y
+import relogin
+import rfb
 import session
 
 log = logging.getLogger("amex-auth")
@@ -35,6 +42,8 @@ log = logging.getLogger("amex-auth")
 PROFILE_KEY_PATTERN = r"^[a-z0-9-]{1,64}$"
 PROFILE_KEY_RE = re.compile(PROFILE_KEY_PATTERN)
 DEFAULT_VIEWPORT = (412, 860)
+# A desktop-sized page: the login form is laid out as on a computer, no one watches it.
+RELOGIN_VIEWPORT = (1280, 900)
 WIDTH_RANGE = (320, 1920)
 HEIGHT_RANGE = (480, 1200)
 
@@ -82,6 +91,14 @@ class StartRequest(BaseModel):
     viewport: Viewport | None = None
 
 
+class ReloginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profileKey: str = Field(pattern=PROFILE_KEY_PATTERN)
+    login: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=200)
+
+
 class ForgetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -115,13 +132,16 @@ class Attempt:
         self.error_code: str | None = None
         self.display: Any = None
         self.task: asyncio.Task | None = None
+        # The relogin typist, for relogin attempts only. It never holds the credentials.
+        self.filler: asyncio.Task | None = None
 
     @property
     def live(self) -> bool:
         return self.status in LIVE_STATUSES
 
 
-Launcher = Callable[[str, int, int, str], Awaitable[Any]]
+# (profile_dir, width, height, attempt_id) and, for a relogin, `accessible=True`.
+Launcher = Callable[..., Awaitable[Any]]
 
 
 class Attempts:
@@ -132,6 +152,9 @@ class Attempts:
         self.launcher: Launcher = display.launch_display
         # Tests replace it; None is the real network.
         self.transport: httpx.AsyncBaseTransport | None = None
+        # Relogin collaborators, replaced by tests: the accessibility reader and the RFB connection.
+        self.scan = a11y.scan
+        self.connect = rfb.connect
         self._start_lock = asyncio.Lock()
 
     # ── lifecycle ───────────────────────────────────────────────────────
@@ -150,7 +173,10 @@ class Attempts:
     def _live_for(self, profile_key: str) -> list[Attempt]:
         return [a for a in self.items.values() if a.live and a.profile_key == profile_key]
 
-    async def start(self, profile_key: str, width: int, height: int) -> Attempt:
+    async def start(
+        self, profile_key: str, width: int, height: int, credentials: tuple[str, str] | None = None,
+    ) -> Attempt:
+        """Starts an attempt. With `credentials` (login, password) it is a relogin: an accessible display and a typist."""
         # One start at a time: the cap and the one-attempt-per-profile rule would race otherwise.
         async with self._start_lock:
             for previous in self._live_for(profile_key):
@@ -159,15 +185,21 @@ class Attempts:
                 raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE")
             attempt = Attempt(uuid.uuid4().hex, profile_key)
             try:
+                extra = {"accessible": True} if credentials is not None else {}
                 attempt.display = await self.launcher(
-                    self.profile_dir(profile_key), width, height, attempt.process_id[:12],
+                    self.profile_dir(profile_key), width, height, attempt.process_id[:12], **extra,
                 )
             except Exception as exc:
                 log.warning("AMEX remote browser did not start error_type=%s", type(exc).__name__)
                 raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE") from exc
             self.items[attempt.process_id] = attempt
             attempt.task = asyncio.create_task(self._watch(attempt))
-        log.info("AMEX remote login started attempt=%s", attempt.process_id[:8])
+            if credentials is not None:
+                attempt.filler = asyncio.create_task(self._fill(attempt, *credentials))
+        log.info(
+            "AMEX remote %s started attempt=%s",
+            "relogin" if credentials is not None else "login", attempt.process_id[:8],
+        )
         return attempt
 
     async def _end(self, attempt: Attempt, status: str, error_code: str | None = None) -> None:
@@ -178,8 +210,9 @@ class Attempts:
         attempt.error_code = error_code
         attempt.finished = _clock()
         current = asyncio.current_task()
-        if attempt.task is not None and attempt.task is not current:
-            attempt.task.cancel()
+        for task in (attempt.task, attempt.filler):
+            if task is not None and task is not current:
+                task.cancel()
         if attempt.display is not None:
             await attempt.display.stop()
         log.info("AMEX remote login ended attempt=%s status=%s", attempt.process_id[:8], status)
@@ -258,6 +291,8 @@ class Attempts:
                         next_fetch = _clock() + FETCH_RETRY_SECONDS
                     else:
                         # Firefox stops first, gracefully, so the profile keeps the trusted-device cookie.
+                        if attempt.filler is not None:
+                            attempt.filler.cancel()
                         await attempt.display.stop()
                         if attempt.live:
                             attempt.session_state = state
@@ -271,6 +306,15 @@ class Attempts:
         except Exception as exc:
             log.error("AMEX remote login watcher failed error_type=%s", type(exc).__name__)
             await self._end(attempt, FAILED, "INTERNAL_ERROR")
+
+    async def _fill(self, attempt: Attempt, login: str, password: str) -> None:
+        async def end(status: str, error_code: str) -> None:
+            await self._end(attempt, status, error_code)
+
+        # A list the typist empties: this frame must not keep the password alive during the wait.
+        held = [login, password]
+        del login, password
+        await relogin.run(attempt.display, lambda: attempt.live, end, self.scan, self.connect, held)
 
     @staticmethod
     def _current_url(profile_dir: str, newer_than: float) -> str | None:
@@ -317,6 +361,12 @@ async def start(req: StartRequest) -> StartResponse:
     viewport = req.viewport or Viewport()
     width, height = clamp_viewport(viewport.width, viewport.height)
     attempt = await attempts.start(req.profileKey, width, height)
+    return StartResponse(processId=attempt.process_id, status=attempt.status)
+
+
+@router.post("/relogin", response_model=StartResponse)
+async def relogin_start(req: ReloginRequest) -> StartResponse:
+    attempt = await attempts.start(req.profileKey, *RELOGIN_VIEWPORT, (req.login, req.password))
     return StartResponse(processId=attempt.process_id, status=attempt.status)
 
 

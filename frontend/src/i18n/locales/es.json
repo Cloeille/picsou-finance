@@ -1930,6 +1930,15 @@
         "serverError": "No se pudo conectar con American Express. Inténtelo de nuevo."
       },
       "historyLimit": "AMEX limita el historial a las transacciones que expone su API; puede que las más antiguas no estén disponibles.",
+      "autoReconnect": {
+        "label": "Reconexión automática",
+        "login": "Identificador de American Express",
+        "password": "Contraseña de American Express",
+        "notice": "Cifrada en este servidor. Picsou la escribe en la página de American Express cuando la sesión ha caducado. Se borra si American Express la rechaza. El código de un solo uso siempre se le pedirá a usted.",
+        "save": "Guardar",
+        "saving": "Guardando…",
+        "error": "No se pudo cambiar la reconexión automática. Inténtelo de nuevo."
+      },
       "recoverHistory": "Recuperar historial disponible",
       "recoveringHistory": "Recuperando historial…",
       "webview": {

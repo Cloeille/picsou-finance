@@ -2405,6 +2405,15 @@
         "serverError": "Impossible de joindre American Express. Veuillez réessayer."
       },
       "historyLimit": "AMEX limite l'historique aux transactions exposées par son API ; les plus anciennes peuvent être indisponibles.",
+      "autoReconnect": {
+        "label": "Reconnexion automatique",
+        "login": "Identifiant American Express",
+        "password": "Mot de passe American Express",
+        "notice": "Chiffré sur ce serveur. Picsou le tape dans la page American Express quand la session a expiré. Effacé si American Express le refuse. Un code SMS vous sera toujours demandé à vous.",
+        "save": "Enregistrer",
+        "saving": "Enregistrement…",
+        "error": "Impossible de modifier la reconnexion automatique. Réessayez."
+      },
       "recoverHistory": "Récupérer l’historique disponible",
       "recoveringHistory": "Récupération de l’historique…",
       "webview": {
