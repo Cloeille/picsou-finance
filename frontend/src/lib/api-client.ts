@@ -141,7 +141,11 @@ api.interceptors.response.use(
       error.response?.status,
       error.response?.data,
     )
-    if (setupRequiredBody && window.location.pathname !== '/setup') {
+    if (
+      setupRequiredBody &&
+      window.location.pathname !== '/setup' &&
+      !error.config?.skipGlobalErrorRedirect
+    ) {
       window.location.href = '/setup'
       return Promise.reject(error)
     }

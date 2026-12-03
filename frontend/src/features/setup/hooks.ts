@@ -13,6 +13,20 @@ import type {
 
 export const SETUP_STATUS_KEY = ['setup', 'status'] as const
 
+export const SETUP_STATUS_STALE_TIME = 5_000
+
+export async function fetchSetupStatus() {
+  const status = await setupApi.getStatus()
+  const app = useAppStore.getState()
+  if (status.referenceCurrency) app.setReferenceCurrency(status.referenceCurrency)
+  app.setDesktopStatus(
+    Boolean(status.desktopMode),
+    Boolean(status.desktopLockEnabled),
+    Boolean(status.legacyPostgresDetected),
+  )
+  return status
+}
+
 /**
  * Polled on every page-load of a setup route. Short stale time so a second
  * browser tab that just hit `POST /complete` is reflected in the first tab
@@ -21,20 +35,9 @@ export const SETUP_STATUS_KEY = ['setup', 'status'] as const
 export function useSetupStatus(enabled = true) {
   return useQuery({
     queryKey: SETUP_STATUS_KEY,
-    queryFn: async () => {
-      const status = await setupApi.getStatus()
-      const app = useAppStore.getState()
-      if (status.referenceCurrency) app.setReferenceCurrency(status.referenceCurrency)
-      app
-        .setDesktopStatus(
-          Boolean(status.desktopMode),
-          Boolean(status.desktopLockEnabled),
-          Boolean(status.legacyPostgresDetected),
-        )
-      return status
-    },
+    queryFn: fetchSetupStatus,
     enabled,
-    staleTime: 5_000,
+    staleTime: SETUP_STATUS_STALE_TIME,
     retry: (failureCount, error) => {
       // Don't retry on 410 Gone (setup already complete) — the UI should
       // redirect immediately, not wait for 3 more 410 round-trips.
