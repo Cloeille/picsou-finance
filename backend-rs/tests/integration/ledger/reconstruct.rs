@@ -1314,3 +1314,150 @@ async fn no_price_at_all_over_the_replay_draws_nothing_rather_than_flat_days() {
     let history = rebuilt(&app, &pea).await;
     assert_eq!(history, vec![(today().to_string(), d("1000"), d("1000"))]);
 }
+
+#[tokio::test]
+async fn a_fixed_lines_basis_prefers_the_providers_cost_as_the_live_valuation_does() {
+    // Both a buy-in and a reported P&L: value minus P&L wins (valuation::cost_basis_of).
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[
+            ("KEPT", "10", Some("800"), None, None, None, None),
+            (
+                "UNLISTED",
+                "10",
+                Some("1200"),
+                Some("95"),
+                Some("200"),
+                None,
+                None,
+            ),
+        ],
+    )
+    .await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(3).to_string(), d("2000"), d("1800")));
+}
+
+#[tokio::test]
+async fn an_account_whose_traded_lines_are_all_unpriced_is_drawn() {
+    // Nothing to wait for: no traded line could ever get a price, so this is not an outage.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    picsou::db::query("UPDATE account SET cash_balance = 50 WHERE id = $1")
+        .bind(pea.id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Buy,
+        "UNLISTED",
+        "100",
+        "4",
+    )
+    .await;
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "UNLISTED".to_owned(),
+            quantity: d("100"),
+            provider_value_eur: Some(d("500")),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    let pea = accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let history = rebuilt(&app, &pea).await;
+    // No buy-in nor reported P&L: the line's basis is its value.
+    assert_eq!(history[0], (days_ago(2).to_string(), d("550"), d("550")));
+}
+
+#[tokio::test]
+async fn a_priced_line_is_recognised_whatever_the_case_of_its_holding_ticker() {
+    // The line says "listed.pa", the prices are stored under "LISTED.PA": still a priced line,
+    // so its missing days stay holes rather than a frozen value.
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[
+            ("KEPT", "10", Some("800"), None, None, None, None),
+            ("listed.pa", "5", Some("500"), None, None, None, None),
+        ],
+    )
+    .await;
+    price(&app, "LISTED.PA", today(), "100").await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Buy,
+        "listed.pa",
+        "5",
+        "90",
+    )
+    .await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(
+        history,
+        vec![
+            (days_ago(3).to_string(), d("800"), d("800")),
+            (today().to_string(), d("1000"), d("1000")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_unpriced_line_built_up_by_trades_counts_the_shares_held_each_day() {
+    // 10 shares, then 90 more: before the second purchase a tenth of today's line was held.
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[
+            ("KEPT", "10", Some("800"), None, None, None, None),
+            ("UNLISTED", "100", Some("1000"), Some("8"), None, None, None),
+        ],
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "UNLISTED",
+        "10",
+        "8",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(1),
+        TransactionType::Buy,
+        "UNLISTED",
+        "90",
+        "8",
+    )
+    .await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(3).to_string(), d("900"), d("880")));
+    assert_eq!(history[2], (days_ago(1).to_string(), d("1800"), d("1600")));
+}

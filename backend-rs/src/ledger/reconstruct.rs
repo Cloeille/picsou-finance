@@ -378,21 +378,16 @@ async fn securities(
             .into_iter()
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
-    // No price at all over the replay while the account has trades: the backfill most likely
-    // failed. Drawing now would write days from the fixed lines alone, which a later sync could
-    // never correct (existing rows are kept), so the holes are left for it to fill.
-    if prices_map.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
-    let excess = unrecorded_exits(&holdings, &anchor_trades);
     // "Without a price" means never priced, at any date: a listed line priced only today, or
-    // missing from a partial backfill of the window, must not be frozen at its value.
+    // missing from a partial backfill of the window, must not be frozen at its value. Tickers
+    // are compared upper-cased throughout; the lookup asks for both spellings.
     let ever_priced: HashSet<String> = super::prices::priced_tickers(
         &mut *conn,
         &holdings
             .iter()
-            .map(|h| h.ticker.clone())
+            .flat_map(|h| [h.ticker.clone(), h.ticker.to_uppercase()])
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect::<Vec<_>>(),
     )
     .await?
@@ -403,6 +398,20 @@ async fn securities(
     // A line counted at its fixed value is not also a position to price: a trade of it would
     // otherwise ask for a price it has none of and drop the whole day.
     let fixed_tickers: HashSet<String> = fixed.iter().filter_map(|l| l.ticker.clone()).collect();
+    // No price at all over the replay while a traded line is a priced one: the backfill most
+    // likely failed. Drawing now would write days from the fixed lines alone, which a later sync
+    // could never correct (existing rows are kept), so the holes are left for it to fill. An
+    // account whose traded lines are all unpriced has nothing to wait for and is drawn.
+    let awaits_prices = trades.iter().any(|tx| {
+        tx.ticker
+            .as_deref()
+            .is_some_and(|t| !fixed_tickers.contains(&t.to_uppercase()))
+    });
+    if prices_map.is_empty() && awaits_prices {
+        return Ok(Vec::new());
+    }
+    let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
+    let excess = unrecorded_exits(&holdings, &anchor_trades);
 
     let mut created = Vec::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
@@ -418,7 +427,7 @@ async fn securities(
             &held,
             &excess,
             &fixed_tickers,
-            fixed_on(&fixed, day),
+            fixed_on(&fixed, day, &held, &excess),
             &prices_map,
         ) {
             add_if_absent(&mut created, account, day, value, invested, &mut existing);
@@ -472,11 +481,15 @@ fn unrecorded_exits(
 /// A value the replay cannot draw from prices, held at today's figure from `from` on.
 #[derive(Debug, Clone)]
 struct FixedLine {
-    /// The line's ticker; None for the cash pocket.
+    /// The line's ticker, upper-cased; None for the cash pocket.
     ticker: Option<String>,
+    /// From when the whole line counts, for a line the trades never move (shares transferred in).
     from: NaiveDate,
     value: Decimal,
     basis: Decimal,
+    /// Today's quantity: a line the trades build up counts in proportion to the shares replayed
+    /// as held each day, not at today's size from its first purchase on.
+    quantity: Decimal,
 }
 
 /// The lines held today that have never had a price, and the cash pocket. A line
@@ -514,22 +527,30 @@ fn fixed_lines(
         }
         let from = ledger
             .iter()
-            .filter(|tx| tx.ticker.as_deref() == Some(holding.ticker.as_str()))
+            .filter(|tx| {
+                tx.ticker
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(&holding.ticker))
+            })
             .map(|tx| tx.date)
             .min()
             .unwrap_or(first_day);
-        // As the live valuation does: the average buy-in, else what the provider says it cost
-        // (value minus reported P&L), else the value itself (no invented gain).
-        let basis = holding
-            .average_buy_in
-            .map(|unit| round8(unit * holding.quantity))
-            .or_else(|| super::valuation::provider_cost_basis_eur(holding))
+        // As the live valuation does (valuation::cost_basis_of): what the provider says it cost
+        // (value minus reported P&L), else the average buy-in, else the value itself (no
+        // invented gain).
+        let basis = super::valuation::provider_cost_basis_eur(holding)
+            .or_else(|| {
+                holding
+                    .average_buy_in
+                    .map(|unit| round8(unit * holding.quantity))
+            })
             .unwrap_or(value);
         lines.push(FixedLine {
-            ticker: Some(holding.ticker.clone()),
+            ticker: Some(holding.ticker.to_uppercase()),
             from,
             value,
             basis,
+            quantity: holding.quantity,
         });
     }
     if let Some(cash) = account.cash_balance.filter(|c| *c > Decimal::ZERO) {
@@ -538,19 +559,44 @@ fn fixed_lines(
             from: first_day,
             value: cash,
             basis: cash,
+            quantity: Decimal::ZERO,
         });
     }
     lines
 }
 
-/// The value and basis the fixed lines add on `day`.
-fn fixed_on(lines: &[FixedLine], day: NaiveDate) -> (Decimal, Decimal) {
-    lines
-        .iter()
-        .filter(|line| line.from <= day)
-        .fold((Decimal::ZERO, Decimal::ZERO), |(value, basis), line| {
-            (value + line.value, basis + line.basis)
-        })
+/// The value and basis the fixed lines add on `day`: a line the trades build up at today's unit
+/// value and basis times the shares replayed as held that day; any other line (and the cash
+/// pocket) whole, from its `from` day on.
+fn fixed_on(
+    lines: &[FixedLine],
+    day: NaiveDate,
+    held: &BTreeMap<String, Position>,
+    excess: &HashMap<String, Decimal>,
+) -> (Decimal, Decimal) {
+    let mut total = (Decimal::ZERO, Decimal::ZERO);
+    for line in lines {
+        let replayed = line.ticker.as_deref().and_then(|ticker| {
+            held.iter()
+                .find(|(t, _)| t.eq_ignore_ascii_case(ticker))
+                .map(|(t, position)| position.quantity - excess.get(t).copied().unwrap_or_default())
+        });
+        let share = match replayed {
+            // Built up by trades: the share of today's line held that day.
+            Some(quantity) if line.quantity > Decimal::ZERO => {
+                if quantity <= Decimal::ZERO {
+                    continue;
+                }
+                divide(quantity.min(line.quantity), line.quantity, 8, HALF_UP)
+            }
+            Some(_) => continue,
+            None if line.from <= day => Decimal::ONE,
+            None => continue,
+        };
+        total.0 += line.value * share;
+        total.1 += line.basis * share;
+    }
+    total
 }
 
 /// A purchase adds what it cost, fees included; a sale removes cost at the position's average.
@@ -618,7 +664,7 @@ fn value_on(
     let mut basis = Some(Decimal::ZERO);
     for (ticker, position) in held {
         let quantity = position.quantity - excess.get(ticker).copied().unwrap_or_default();
-        if quantity <= Decimal::ZERO || fixed_tickers.contains(ticker) {
+        if quantity <= Decimal::ZERO || fixed_tickers.contains(&ticker.to_uppercase()) {
             continue;
         }
         let price = prices_map.get(&(ticker.clone(), date))?;

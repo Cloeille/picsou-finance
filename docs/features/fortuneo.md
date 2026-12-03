@@ -255,7 +255,12 @@ valuation computes it), else its value. "No price" means none at any date: a
 listed line priced only today, or missing from a partial backfill, is not frozen
 at its value. When the replay finds no price at all for an account that has
 trades (most likely a failed backfill), it draws nothing, so the next sync can
-fill the days instead of keeping flat ones. The cash pocket is counted at today's
+fill the days instead of keeping flat ones; an account whose traded lines are
+all unpriced has nothing to wait for and is drawn. A line the trades build up
+counts at today's unit value times the shares replayed as held each day; a line
+the trades never move (shares transferred in) counts whole from its first ledger
+row. Tickers are compared upper-cased. An account without a separate
+`cash_balance` gets no cash pocket in its history. The cash pocket is counted at today's
 balance on every day: the ledger never records what funded the account, so its
 past balance cannot be walked back. Both are approximations of the past, chosen
 over a curve that is short of them every day before the sync.
