@@ -432,6 +432,31 @@ pub async fn latest_price_on_or_before<'e>(
     .await
 }
 
+/// Batched counterpart of [`latest_price_on_or_before`]: the newest `price_snapshot` row on or
+/// before `date` for each ticker in `tickers`, keyed by `price_snapshot.ticker`.
+pub async fn latest_prices_on_or_before<'e>(
+    db: impl DbExec<'e>,
+    tickers: &BTreeSet<String>,
+    date: NaiveDate,
+) -> sqlx::Result<HashMap<String, PriceSnapshot>> {
+    if tickers.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let tickers: Vec<&str> = tickers.iter().map(String::as_str).collect();
+    let rows: Vec<PriceSnapshot> = crate::db::query_as(
+        "SELECT id, ticker, date, price_eur, created_at \
+         FROM (SELECT id, ticker, date, price_eur, created_at, \
+               ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC, id DESC) AS rn \
+               FROM price_snapshot WHERE ticker = ANY($1) AND date <= $2) ranked \
+         WHERE rn = 1 ORDER BY ticker",
+    )
+    .bind(tickers.as_slice())
+    .bind(date)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.ticker.clone(), r)).collect())
+}
+
 /// findByTickerInAndDateBetween: the recorded series, by ticker then date.
 pub async fn price_history<'e>(
     db: impl DbExec<'e>,
