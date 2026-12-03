@@ -7,6 +7,7 @@
 //! maps (CoinGecko), else Yahoo Finance.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::db::Db;
@@ -15,6 +16,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 
 use futures::stream::{self, StreamExt};
+use tokio::sync::watch;
 
 use super::coingecko::CoinGecko;
 use super::isin_prices::{IsinPriceService, IsinQuote};
@@ -42,6 +44,47 @@ const MAX_LEARNABLE_TICKER_LENGTH: usize = 30;
 /// A price or a miss, and when it was fetched.
 type CachedPrice = (Option<Decimal>, DateTime<Utc>);
 
+#[derive(Clone, Copy, Debug)]
+enum FlightState {
+    Pending,
+    Done(Option<Decimal>),
+    Cancelled,
+}
+
+struct FlightEntry {
+    tx: watch::Sender<FlightState>,
+    remember_misses: Arc<AtomicBool>,
+}
+
+/// Removes owned in-flight tickers and notifies waiters when a coalesced batch finishes or drops.
+struct FlightGuard<'a> {
+    map: &'a Mutex<HashMap<String, FlightEntry>>,
+    owned: Vec<(String, watch::Sender<FlightState>, Arc<AtomicBool>)>,
+}
+
+impl<'a> FlightGuard<'a> {
+    fn complete(mut self, fetched: &HashMap<String, Decimal>) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        for (ticker, tx, _) in self.owned.drain(..) {
+            map.remove(&ticker);
+            let _ = tx.send(FlightState::Done(fetched.get(&ticker).copied()));
+        }
+    }
+}
+
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.owned.is_empty() {
+            return;
+        }
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        for (ticker, tx, _) in self.owned.drain(..) {
+            map.remove(&ticker);
+            let _ = tx.send(FlightState::Cancelled);
+        }
+    }
+}
+
 pub struct PriceService {
     db: Db,
     clock: AppClock,
@@ -51,6 +94,8 @@ pub struct PriceService {
     isin: Arc<IsinPriceService>,
     cache: Mutex<HashMap<String, CachedPrice>>,
     retry_after: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// Per-ticker single-flight registry so concurrent requests share one upstream fetch.
+    in_flight: Mutex<HashMap<String, FlightEntry>>,
 }
 
 impl PriceService {
@@ -71,6 +116,7 @@ impl PriceService {
             isin,
             cache: Mutex::new(HashMap::new()),
             retry_after: Mutex::new(HashMap::new()),
+            in_flight: Mutex::new(HashMap::new()),
         }
     }
 
@@ -118,17 +164,126 @@ impl PriceService {
             .filter(|t| metals::supports(t))
             .cloned()
             .collect();
-        let mut result = HashMap::new();
-        if !metal.is_empty() {
-            result.extend(self.metals.prices_eur(&metal).await);
-        }
-        if !crypto.is_empty() {
-            result.extend(self.coingecko.prices_eur(&crypto).await);
-        }
-        if !other.is_empty() {
-            result.extend(self.yahoo.prices_eur(&other).await);
-        }
+        let (metal_prices, crypto_prices, other_prices) = tokio::join!(
+            async {
+                if metal.is_empty() {
+                    HashMap::new()
+                } else {
+                    self.metals.prices_eur(&metal).await
+                }
+            },
+            async {
+                if crypto.is_empty() {
+                    HashMap::new()
+                } else {
+                    self.coingecko.prices_eur(&crypto).await
+                }
+            },
+            async {
+                if other.is_empty() {
+                    HashMap::new()
+                } else {
+                    self.yahoo.prices_eur(&other).await
+                }
+            },
+        );
+        let mut result =
+            HashMap::with_capacity(metal_prices.len() + crypto_prices.len() + other_prices.len());
+        result.extend(metal_prices);
+        result.extend(crypto_prices);
+        result.extend(other_prices);
         result
+    }
+
+    /// Coalesces concurrent live fetches per ticker: callers claim unowned tickers atomically,
+    /// fetch their owned slice once, populate the cache, and then await any tickers already in
+    /// flight from another caller. Because owned fetches always complete before awaiting other
+    /// flights, the wait graph is strictly acyclic.
+    async fn fetch_live_coalesced(
+        &self,
+        tickers: &BTreeSet<String>,
+        remember_misses: bool,
+    ) -> HashMap<String, Decimal> {
+        let mut resolved = HashMap::new();
+        let mut remaining: BTreeSet<String> = tickers.clone();
+
+        while !remaining.is_empty() {
+            let mut owned_tickers = BTreeSet::new();
+            let mut owned_entries = Vec::new();
+            let mut waiters: Vec<(String, watch::Receiver<FlightState>)> = Vec::new();
+
+            {
+                // Lock order is strictly `in_flight` -> `cache` (never reversed).
+                let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                for ticker in std::mem::take(&mut remaining) {
+                    if let Some(entry) = flights.get(&ticker) {
+                        if remember_misses {
+                            entry.remember_misses.store(true, Ordering::Release);
+                        }
+                        waiters.push((ticker, entry.tx.subscribe()));
+                        continue;
+                    }
+                    match self.cached(&ticker) {
+                        Some(Some(price)) => {
+                            resolved.insert(ticker, price);
+                        }
+                        Some(None) => {}
+                        None => {
+                            let (tx, _rx) = watch::channel(FlightState::Pending);
+                            let miss_flag = Arc::new(AtomicBool::new(remember_misses));
+                            flights.insert(
+                                ticker.clone(),
+                                FlightEntry {
+                                    tx: tx.clone(),
+                                    remember_misses: Arc::clone(&miss_flag),
+                                },
+                            );
+                            owned_tickers.insert(ticker.clone());
+                            owned_entries.push((ticker, tx, miss_flag));
+                        }
+                    }
+                }
+            }
+
+            if !owned_tickers.is_empty() {
+                let guard = FlightGuard {
+                    map: &self.in_flight,
+                    owned: owned_entries,
+                };
+                let live = self.provider_prices(&owned_tickers).await;
+                // Only the leader writes misses/hits into `cache` (before removing from
+                // `in_flight`), so a slow waiter can never clobber a newer hit with `None`.
+                for (ticker, _, miss_flag) in &guard.owned {
+                    let price = live.get(ticker).copied();
+                    if price.is_some() || miss_flag.load(Ordering::Acquire) {
+                        self.remember(ticker, price);
+                    }
+                    if let Some(price) = price {
+                        resolved.insert(ticker.clone(), price);
+                    }
+                }
+                guard.complete(&live);
+            }
+
+            for (ticker, mut rx) in waiters {
+                let state = rx
+                    .wait_for(|s| !matches!(s, FlightState::Pending))
+                    .await
+                    .map(|s| *s)
+                    .unwrap_or(FlightState::Cancelled);
+                match state {
+                    FlightState::Done(Some(price)) => {
+                        resolved.insert(ticker, price);
+                    }
+                    FlightState::Done(None) => {}
+                    FlightState::Cancelled | FlightState::Pending => {
+                        remaining.insert(ticker);
+                    }
+                }
+            }
+        }
+
+        resolved
     }
 
     /// CompositePriceProvider.learnCryptoTickers + PriceService.learnCryptoTickers: probes Yahoo
@@ -278,10 +433,9 @@ impl PriceService {
         if to_fetch.is_empty() {
             return result;
         }
-        let fetched = self.provider_prices(&to_fetch).await;
+        let fetched = self.fetch_live_coalesced(&to_fetch, false).await;
         let today = self.clock.today();
         for (ticker, price) in &fetched {
-            self.remember(ticker, Some(*price));
             if let Err(e) = upsert_snapshot(&self.db, ticker, today, *price, self.clock.now()).await
             {
                 tracing::warn!("Could not record the price of {ticker}: {e}");
@@ -520,20 +674,16 @@ impl PriceRead for PriceService {
             return resolved;
         }
         if !fetchable.is_empty() {
-            let live = self.provider_prices(&fetchable).await;
-            for ticker in &fetchable {
-                let price = live.get(ticker).copied();
-                self.remember(ticker, price);
-                if let Some(price) = price {
-                    resolved.insert(
-                        ticker.clone(),
-                        Quote {
-                            price,
-                            as_of: today,
-                            live: true,
-                        },
-                    );
-                }
+            let live = self.fetch_live_coalesced(&fetchable, true).await;
+            for (ticker, price) in live {
+                resolved.insert(
+                    ticker,
+                    Quote {
+                        price,
+                        as_of: today,
+                        live: true,
+                    },
+                );
             }
         }
         let unresolved: BTreeSet<String> = pending
