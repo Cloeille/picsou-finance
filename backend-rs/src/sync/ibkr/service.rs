@@ -3,12 +3,14 @@
 
 use crate::db::AsDbHandle;
 use crate::db::DbHandle;
-use chrono::{DateTime, NaiveDate, Utc};
+use std::collections::{BTreeSet, HashSet};
+
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
 use super::connection::{self, IbkrConnection};
-use super::flex::{self, IbkrAccountData, IbkrPosition};
+use super::flex::{self, IbkrAccountData, IbkrPosition, IbkrTrade};
 use super::response::IbkrConnectionStatusResponse;
 use super::{SOURCE, masked_account, sync_error, sync_error_message};
 use crate::AppState;
@@ -16,16 +18,25 @@ use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::holding_dedup::{HoldingAgg, vwap_merge};
 use crate::ledger::instrument::{TickerResult, is_isin};
-use crate::ledger::model::{Account, AccountType, HoldingDraft, normalize_isin};
+use crate::ledger::model::{
+    Account, AccountType, HoldingDraft, NewTransaction, TransactionType, normalize_isin,
+};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
 use crate::ledger::valuation::{self, SnapshotContext};
-use crate::ledger::{holdings, members};
+use crate::ledger::{holdings, members, reconstruct, transactions};
 
 /// account_holding.ticker is VARCHAR(30), name VARCHAR(100).
 const MAX_TICKER_LEN: usize = 30;
 const MAX_NAME_LEN: usize = 100;
+/// transaction.description is VARCHAR(255).
+const MAX_DESCRIPTION_LEN: usize = 255;
+/// Prefix of the external id of an imported trade, followed by IBKR's tradeID.
+const TRADE_ID_PREFIX: &str = "ibkr_trade_";
+/// Days asked again before the newest imported trade: a sync that failed or was skipped, and a
+/// trade IBKR reports a day late, are caught up; the ids keep them from being imported twice.
+const TRADE_OVERLAP_DAYS: u64 = 7;
 /// The asset categories priced and cost-based correctly; derivatives ignore the contract
 /// multiplier in their per-share cost basis and rarely price.
 const REPORTABLE_ASSET_CATEGORIES: [&str; 4] = ["STK", "FUND", "BOND", "CRYPTO"];
@@ -194,6 +205,8 @@ async fn do_sync(
 
     let now = state.clock.now();
     let today = state.clock.today();
+    let trades =
+        fetch_trade_history(state, &token, &query_id, &statement, member_id, today).await?;
     // Asked before the transaction opens: OpenFIGI for the ticker of each position, then the
     // quotes of those tickers, which the valuation written below reads. Inside the transaction
     // these calls would keep SQLite's only writer for as long as the providers take to answer.
@@ -220,6 +233,12 @@ async fn do_sync(
         for position in &data.positions {
             needs.isin(position.isin.as_deref());
         }
+        for trade in trades
+            .iter()
+            .filter(|t| t.trade.account_id == data.account_id)
+        {
+            needs.isin(trade.trade.isin.as_deref());
+        }
         needs.merge(
             valuation::needs_of_external(
                 &mut conn,
@@ -231,6 +250,7 @@ async fn do_sync(
         resolved.push(tickers);
     }
     state.ledger.prices.prefetch(&needs, today).await;
+    backfill_trade_prices(state, &trades).await;
 
     let mut tx = state.db.begin().await?;
     let mut responses = Vec::with_capacity(statement.len());
@@ -240,6 +260,7 @@ async fn do_sync(
             &mut tx.as_handle(),
             data,
             tickers,
+            &trades,
             member_id,
             now,
             today,
@@ -258,12 +279,14 @@ async fn do_sync(
     Ok(responses)
 }
 
-/// `tickers` is resolve_tickers' answer for `data`.
+/// `tickers` is resolve_tickers' answer for `data`; `trades` may hold other accounts' trades.
+#[allow(clippy::too_many_arguments)]
 async fn upsert_account(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     data: &IbkrAccountData,
     tickers: Vec<Option<Resolved>>,
+    trades: &[TradeLine],
     member_id: i64,
     now: DateTime<Utc>,
     today: NaiveDate,
@@ -390,6 +413,15 @@ async fn upsert_account(
     account.current_balance = live_eur;
     let ctx = SnapshotContext { prices, today, now };
     valuation::upsert_snapshot(&mut *conn, &ctx, &account, live_eur, today).await?;
+    let account_trades: Vec<&TradeLine> = trades
+        .iter()
+        .filter(|line| line.trade.account_id == data.account_id)
+        .collect();
+    if !account_trades.is_empty() {
+        insert_new_trades(&mut *conn, &account, &account_trades, now).await?;
+        // A sync writes one point dated today; the trades establish the days before.
+        reconstruct::reconstruct(&mut *conn, &account, prices, live_eur, today, now).await?;
+    }
 
     let response = state
         .sync
@@ -398,6 +430,211 @@ async fn upsert_account(
         .to_response(&mut *conn, prices, &account, today)
         .await?;
     Ok(Some(response))
+}
+
+/// A trade with the ticker and name its security resolves to, as the holdings would carry them.
+struct TradeLine {
+    trade: IbkrTrade,
+    ticker: String,
+    name: Option<String>,
+}
+
+/// The trades of every account whose query carries the Trades section, from the account's
+/// opening (first import) or a few days before its newest imported trade, to today. Asked before
+/// any transaction opens, like the tickers they resolve to. Trades of a non-EUR account, of a
+/// derivative or without a usable ticker are left out, as their positions are.
+async fn fetch_trade_history(
+    state: &AppState,
+    token: &str,
+    query_id: &str,
+    statement: &[IbkrAccountData],
+    member_id: i64,
+    today: NaiveDate,
+) -> AppResult<Vec<TradeLine>> {
+    let mut from: Option<NaiveDate> = None;
+    let mut accounts = HashSet::new();
+    for data in statement {
+        if !data.reports_trades || require_eur_base_currency(data).is_err() {
+            continue;
+        }
+        let start = match newest_imported_trade(state, data, member_id).await? {
+            Some(newest) => newest - Days::new(TRADE_OVERLAP_DAYS),
+            None => data.date_opened.unwrap_or_else(|| {
+                tracing::warn!(
+                    "IBKR: account {} reports no dateOpened; importing one year of trades",
+                    masked_account(&data.account_id)
+                );
+                today - Days::new(364)
+            }),
+        };
+        from = Some(from.map_or(start, |from| from.min(start)));
+        accounts.insert(data.account_id.as_str());
+    }
+    let Some(from) = from.filter(|from| *from <= today) else {
+        return Ok(Vec::new());
+    };
+    let trades = flex::fetch_trades(state, token, query_id, from, today).await?;
+    let mut lines = Vec::new();
+    for trade in trades {
+        if !accounts.contains(trade.account_id.as_str()) || !is_reportable_trade(&trade) {
+            continue;
+        }
+        let security = Security {
+            isin: trade.isin.as_deref(),
+            symbol: trade.symbol.as_deref(),
+            description: trade.description.as_deref(),
+        };
+        let resolved = resolve_security(state, &security).await;
+        let Some(ticker) = resolved
+            .ticker
+            .filter(|t| !java_is_blank(t) && t.encode_utf16().count() <= MAX_TICKER_LEN)
+        else {
+            continue;
+        };
+        lines.push(TradeLine {
+            trade,
+            ticker,
+            name: resolved.name.map(|name| clip(&name, MAX_NAME_LEN)),
+        });
+    }
+    tracing::info!(
+        "IBKR: {} trade(s) reported since {from} for member {member_id}",
+        lines.len()
+    );
+    Ok(lines)
+}
+
+/// The date of the newest trade imported into the account, None before the first import.
+async fn newest_imported_trade(
+    state: &AppState,
+    data: &IbkrAccountData,
+    member_id: i64,
+) -> AppResult<Option<NaiveDate>> {
+    let external_id = format!("ibkr_{}", data.account_id);
+    let mut conn = state.db.pool_handle();
+    let Some(account) =
+        accounts::find_by_external_id_and_member(&mut conn, &external_id, member_id).await?
+    else {
+        return Ok(None);
+    };
+    Ok(crate::db::query_scalar(
+        "SELECT MAX(date) FROM \"transaction\" WHERE account_id = $1 AND is_manual = false \
+         AND external_id LIKE 'ibkr_trade_%'",
+    )
+    .bind(account.id)
+    .fetch_one(&mut conn)
+    .await?)
+}
+
+/// The asset categories of is_reportable: a stock, a fund, a bond or a crypto, never cash.
+fn is_reportable_trade(trade: &IbkrTrade) -> bool {
+    trade.asset_category.as_deref().is_none_or(|category| {
+        REPORTABLE_ASSET_CATEGORIES.contains(&category.to_uppercase().as_str())
+    }) && (trade.isin.is_some() || trade.symbol.is_some())
+}
+
+/// Daily prices from the oldest trade on, sold lines included, so the reconstruction can value
+/// its days. Never fatal: the prices draw the history, they are not the import.
+async fn backfill_trade_prices(state: &AppState, trades: &[TradeLine]) {
+    let Some(from) = trades.iter().map(|line| line.trade.trade_date).min() else {
+        return;
+    };
+    let tickers: BTreeSet<String> = trades.iter().map(|line| line.ticker.clone()).collect();
+    match state
+        .connectors
+        .seams
+        .price_backfill
+        .backfill(&tickers, from)
+        .await
+    {
+        Ok(saved) => tracing::info!(
+            "IBKR backfilled {saved} price(s) for {} instrument(s)",
+            tickers.len()
+        ),
+        Err(e) => tracing::warn!(
+            "IBKR price backfill failed; the reconstructed history will be shorter: {e}"
+        ),
+    }
+}
+
+/// Inserts the trades the account does not hold yet, keyed on IBKR's tradeID; a stored trade is
+/// never rewritten nor deleted, since a dated request only covers part of the history.
+async fn insert_new_trades(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    trades: &[&TradeLine],
+    now: DateTime<Utc>,
+) -> AppResult<()> {
+    let mut known: HashSet<String> =
+        transactions::find_synced_by_account(&mut *conn, account.id, None)
+            .await?
+            .into_iter()
+            .filter_map(|row| row.external_id)
+            .collect();
+    let mut inserted = 0;
+    for line in trades {
+        let external_id = format!("{TRADE_ID_PREFIX}{}", line.trade.trade_id);
+        if !known.insert(external_id.clone()) {
+            continue;
+        }
+        let row = trade_row(account.id, line, external_id);
+        transactions::insert(&mut *conn, &row, now).await?;
+        inserted += 1;
+    }
+    tracing::info!("IBKR: {inserted} new trade(s) for account {}", account.id);
+    Ok(())
+}
+
+/// The ledger row of a trade, in EUR through fxRateToBase (the base currency is EUR); without a
+/// rate a non-EUR trade stays in its own currency, which the valuation converts.
+fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> NewTransaction {
+    let trade = &line.trade;
+    let native = trade
+        .currency
+        .as_deref()
+        .filter(|c| !c.eq_ignore_ascii_case("EUR"));
+    let (rate, currency) = match (trade.fx_rate_to_base, native) {
+        (Some(rate), _) => (rate, "EUR".to_owned()),
+        (None, Some(currency)) => (Decimal::ONE, currency.to_uppercase()),
+        (None, None) => (Decimal::ONE, "EUR".to_owned()),
+    };
+    let price = trade.trade_price.map(|p| p * rate);
+    let fees = trade.commission.map(|c| c * rate);
+    let amount = match trade.net_cash {
+        Some(cash) => cash * rate,
+        None => {
+            let gross = price.map_or(Decimal::ZERO, |p| p * trade.quantity);
+            let fees = fees.unwrap_or_default();
+            if trade.is_buy {
+                -(gross + fees)
+            } else {
+                gross - fees
+            }
+        }
+    };
+    let side = if trade.is_buy { "Buy" } else { "Sell" };
+    let description = format!("{side} {} {}", trade.quantity.normalize(), line.ticker);
+    let mut row = NewTransaction::new(
+        account_id,
+        trade.trade_date,
+        clip(&description, MAX_DESCRIPTION_LEN),
+        amount,
+    );
+    row.external_id = Some(external_id);
+    row.is_manual = false;
+    row.budget_neutral = true;
+    row.native_currency = currency;
+    row.tx_type = Some(if trade.is_buy {
+        TransactionType::Buy
+    } else {
+        TransactionType::Sell
+    });
+    row.ticker = Some(line.ticker.clone());
+    row.name.clone_from(&line.name);
+    row.quantity = Some(trade.quantity);
+    row.price_per_unit = price;
+    row.fees = fees;
+    row
 }
 
 /// The cost basis is converted with fxRateToBase into the account's IBKR base currency, so it
@@ -471,19 +708,35 @@ async fn resolve_tickers(state: &AppState, data: &IbkrAccountData) -> Vec<Option
 /// Prefers the ISIN (so the holding prices); falls back to the IBKR symbol and description when
 /// there is no usable ISIN or OpenFIGI only echoes it back.
 async fn resolve_ticker(state: &AppState, position: &IbkrPosition) -> Resolved {
-    match position.isin.as_deref().filter(|isin| is_isin(isin)) {
+    let security = Security {
+        isin: position.isin.as_deref(),
+        symbol: position.symbol.as_deref(),
+        description: position.description.as_deref(),
+    };
+    resolve_security(state, &security).await
+}
+
+/// What names a security, on a position or a trade.
+struct Security<'a> {
+    isin: Option<&'a str>,
+    symbol: Option<&'a str>,
+    description: Option<&'a str>,
+}
+
+async fn resolve_security(state: &AppState, security: &Security<'_>) -> Resolved {
+    match security.isin.filter(|isin| is_isin(isin)) {
         Some(isin) => {
             let result = state.sync.ibkr.isin_resolver.resolve(isin).await;
-            fall_back_to_symbol(position, result)
+            fall_back_to_symbol(security, result)
         }
         None => Resolved {
-            ticker: position.symbol.clone(),
-            name: position.description.clone(),
+            ticker: security.symbol.map(str::to_owned),
+            name: security.description.map(str::to_owned),
         },
     }
 }
 
-fn fall_back_to_symbol(position: &IbkrPosition, result: TickerResult) -> Resolved {
+fn fall_back_to_symbol(security: &Security<'_>, result: TickerResult) -> Resolved {
     if !is_isin(&result.ticker) {
         return Resolved {
             ticker: Some(result.ticker),
@@ -491,8 +744,10 @@ fn fall_back_to_symbol(position: &IbkrPosition, result: TickerResult) -> Resolve
         };
     }
     Resolved {
-        ticker: position.symbol.clone().or(Some(result.ticker)),
-        name: result.name.or_else(|| position.description.clone()),
+        ticker: security.symbol.map(str::to_owned).or(Some(result.ticker)),
+        name: result
+            .name
+            .or_else(|| security.description.map(str::to_owned)),
     }
 }
 
@@ -599,8 +854,13 @@ mod tests {
     #[test]
     fn an_openfigi_hit_wins_and_a_miss_falls_back_to_the_symbol() {
         let p = position(Some("US0378331005"), "AAPL", Some("STK"));
+        let security = Security {
+            isin: p.isin.as_deref(),
+            symbol: p.symbol.as_deref(),
+            description: p.description.as_deref(),
+        };
         let hit = fall_back_to_symbol(
-            &p,
+            &security,
             TickerResult {
                 ticker: "AAPL".into(),
                 name: Some("Apple".into()),
@@ -609,7 +869,7 @@ mod tests {
         assert_eq!(hit.ticker.as_deref(), Some("AAPL"));
         assert_eq!(hit.name.as_deref(), Some("Apple"));
         let miss = fall_back_to_symbol(
-            &p,
+            &security,
             TickerResult {
                 ticker: "US0378331005".into(),
                 name: None,

@@ -1189,7 +1189,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "En el Client Portal de IBKR, crea una consulta Flex «Open Positions» y genera un token de Flex Web Service; luego pega ambos abajo.",
+      "setupHint": "En el Client Portal de IBKR, crea una consulta Flex «Open Positions» y genera un token de Flex Web Service; luego pega ambos abajo. Añade la sección «Trades» a la consulta para importar las compras y ventas desde la apertura de la cuenta.",
       "token": "Token de Flex Web Service",
       "tokenPlaceholder": "p. ej. 123456789012345678901234",
       "queryId": "ID de la consulta Flex",

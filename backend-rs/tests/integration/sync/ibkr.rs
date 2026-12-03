@@ -791,3 +791,227 @@ async fn duplicate_ticker_merge_keeps_the_first_valid_isin() {
         )]
     );
 }
+
+/// Positions of a query that also carries the Trades section (empty on the last business day),
+/// for an account opened on 2024-12-01.
+fn statement_with_trades(positions: &str) -> String {
+    format!(
+        "<FlexQueryResponse><FlexStatements count=\"1\"><FlexStatement accountId=\"U1234567\">\
+         <AccountInformation accountId=\"U1234567\" currency=\"EUR\" dateOpened=\"20241201\"/>\
+         <OpenPositions>{positions}</OpenPositions><Trades/></FlexStatement></FlexStatements>\
+         </FlexQueryResponse>"
+    )
+}
+
+/// IWDA bought then partly sold in EUR, AAPL bought and sold in USD at 0.9, and rows that are not
+/// one execution of a security: an order summary, a forex conversion and a cancellation.
+const TRADES: &str = r#"<FlexQueryResponse><FlexStatements count="1">
+    <FlexStatement accountId="U1234567" fromDate="20241201" toDate="20251130"><Trades>
+    <Trade accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK" symbol="IWDA"
+        description="ISHARES CORE MSCI WORLD" isin="IE00B4L5Y983" tradeID="1001" tradeDate="20250303"
+        buySell="BUY" quantity="8" tradePrice="80" ibCommission="-2" netCash="-642"
+        levelOfDetail="EXECUTION" />
+    <Trade accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK" symbol="IWDA"
+        isin="IE00B4L5Y983" tradeDate="20250303" buySell="BUY" quantity="8" tradePrice="80"
+        levelOfDetail="ORDER" />
+    <Trade accountId="U1234567" currency="USD" fxRateToBase="0.9" assetCategory="STK" symbol="AAPL"
+        description="APPLE INC" isin="US0378331005" tradeID="1002" tradeDate="20250310"
+        buySell="BUY" quantity="2" tradePrice="150" ibCommission="-1" netCash="-301"
+        levelOfDetail="EXECUTION" />
+    <Trade accountId="U1234567" currency="USD" fxRateToBase="0.9" assetCategory="CASH"
+        symbol="EUR.USD" tradeID="1003" tradeDate="20250310" buySell="SELL" quantity="-300"
+        tradePrice="1.1" levelOfDetail="EXECUTION" />
+    <Trade accountId="U1234567" currency="USD" fxRateToBase="0.9" assetCategory="STK" symbol="AAPL"
+        isin="US0378331005" tradeID="1004" tradeDate="20250401" buySell="SELL" quantity="-2"
+        tradePrice="160" ibCommission="-1" netCash="319" levelOfDetail="EXECUTION" />
+    <Trade accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK" symbol="IWDA"
+        isin="IE00B4L5Y983" tradeID="1005" tradeDate="20250410" buySell="BUY (Ca.)" quantity="1"
+        tradePrice="81" levelOfDetail="EXECUTION" />
+    <Trade accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK" symbol="IWDA"
+        isin="IE00B4L5Y983" tradeID="1006" tradeDate="20250602" buySell="SELL" quantity="-3"
+        tradePrice="90" ibCommission="-2" netCash="268" levelOfDetail="EXECUTION" />
+    </Trades></FlexStatement></FlexStatements></FlexQueryResponse>"#;
+
+impl Fixture {
+    /// Every dated SendRequest (the trade history) answers its own reference code, whose
+    /// statement is `trades`.
+    async fn flex_history(&self, trades: &str) {
+        Mock::given(method("GET"))
+            .and(path("/SendRequest"))
+            .and(|request: &wiremock::Request| request.url.query_pairs().any(|(k, _)| k == "fd"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "<FlexStatementResponse><Status>Success</Status>\
+                 <ReferenceCode>5550002</ReferenceCode></FlexStatementResponse>",
+            ))
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/GetStatement"))
+            .and(query_param("q", "5550002"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(trades))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// The fd..td ranges of the dated requests received so far.
+    async fn history_ranges(&self) -> Vec<(String, String)> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r.url.path() == "/SendRequest")
+            .filter_map(|r| {
+                let param = |name: &str| {
+                    r.url
+                        .query_pairs()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.into_owned())
+                };
+                Some((param("fd")?, param("td")?))
+            })
+            .collect()
+    }
+
+    async fn price_on(&self, ticker: &str, date: &str, price: &str) {
+        picsou::db::query(
+            "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES ($1, $2, $3)",
+        )
+        .bind(ticker)
+        .bind(chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap())
+        .bind(dec(price))
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    async fn trades(
+        &self,
+        account_id: i64,
+    ) -> Vec<(
+        String,
+        String,
+        Decimal,
+        Decimal,
+        Option<Decimal>,
+        Option<Decimal>,
+        String,
+    )> {
+        picsou::db::query_as(
+            "SELECT external_id, tx_type, quantity, amount, price_per_unit, fees, native_currency \
+             FROM \"transaction\" WHERE account_id = $1 ORDER BY date, external_id",
+        )
+        .bind(account_id)
+        .fetch_all(&self.app.state.db)
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    f.price_on("IWDA", "2025-07-01", "95").await;
+    f.flex(&[&statement_with_trades(
+        r#"<OpenPosition accountId="U1234567" currency="EUR" fxRateToBase="1" assetCategory="STK"
+            symbol="IWDA" isin="IE00B4L5Y983" position="5" markPrice="90" costBasisPrice="80"
+            levelOfDetail="SUMMARY" />"#,
+    )])
+    .await;
+    f.flex_history(TRADES).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    // From the opening day to today (2026-01-15), a year per request.
+    assert_eq!(
+        f.history_ranges().await,
+        vec![
+            ("20241201".into(), "20251130".into()),
+            ("20251201".into(), "20260115".into()),
+        ]
+    );
+    // Both windows answered the same statement: each trade is stored once, in EUR.
+    let expected = vec![
+        (
+            "ibkr_trade_1001".to_owned(),
+            "BUY".to_owned(),
+            dec("8"),
+            dec("-642"),
+            Some(dec("80")),
+            Some(dec("2")),
+            "EUR".to_owned(),
+        ),
+        (
+            "ibkr_trade_1002".to_owned(),
+            "BUY".to_owned(),
+            dec("2"),
+            dec("-270.9"),
+            Some(dec("135")),
+            Some(dec("0.9")),
+            "EUR".to_owned(),
+        ),
+        (
+            "ibkr_trade_1004".to_owned(),
+            "SELL".to_owned(),
+            dec("2"),
+            dec("287.1"),
+            Some(dec("144")),
+            Some(dec("0.9")),
+            "EUR".to_owned(),
+        ),
+        (
+            "ibkr_trade_1006".to_owned(),
+            "SELL".to_owned(),
+            dec("3"),
+            dec("268"),
+            Some(dec("90")),
+            Some(dec("2")),
+            "EUR".to_owned(),
+        ),
+    ];
+    assert_eq!(f.trades(id).await, expected);
+
+    // The replay values 8 IWDA before AAPL was bought, and the 5 kept after the sale.
+    let past: Vec<(chrono::NaiveDate, Decimal)> = picsou::db::query_as(
+        "SELECT date, balance FROM balance_snapshot WHERE account_id = $1 AND date < $2 ORDER BY date",
+    )
+    .bind(id)
+    .bind(f.app.state.clock.today())
+    .fetch_all(&f.app.state.db)
+    .await
+    .unwrap();
+    let on = |day: &str| {
+        let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap();
+        past.iter().find(|(date, _)| *date == day).map(|(_, b)| *b)
+    };
+    assert_eq!(on("2025-03-05"), Some(dec("680")));
+    assert_eq!(on("2025-07-01"), Some(dec("475")));
+
+    // The next sync asks again from a week before the newest trade, and imports nothing twice.
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        f.history_ranges().await.last().cloned(),
+        Some(("20250526".into(), "20260115".into()))
+    );
+    assert_eq!(f.trades(id).await, expected);
+}
+
+#[tokio::test]
+async fn a_query_without_the_trades_section_asks_for_no_history() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement("", MIXED)]).await;
+    f.flex_history(TRADES).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(f.history_ranges().await.is_empty());
+    assert!(f.trades(body[0]["id"].as_i64().unwrap()).await.is_empty());
+}

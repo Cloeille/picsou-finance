@@ -1,6 +1,6 @@
 # Feature: Interactive Brokers (IBKR) sync
 
-> Last updated: 2026-09-03
+> Last updated: 2026-12-03
 
 ## Context
 
@@ -60,6 +60,36 @@ POST /api/ibkr/sync ─► IbkrFlexClient
         ▼
    liveBalanceEur (Yahoo/CoinGecko) ─► currentBalance + daily snapshot
 ```
+
+## Trade history (optional)
+
+When the Flex Query also carries the **Trades** section, every sync imports the executed
+purchases and sales and rebuilds the account's past balances from them, so the curve starts
+at the account's opening rather than at the first sync, and sold lines stay visible.
+
+- **Gate.** A query with the section reports `<Trades/>` even on a day without a trade; the
+  positions statement is checked for it, so a query without the section costs no extra call.
+- **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`).
+  IBKR refuses a range longer than 366 days (error 1023), so it is asked a year at a time; a
+  range before the account opened answers error 1003 ("Statement is not available"), read as
+  no trade. The first import starts at `AccountInformation.dateOpened` (one year back when the
+  query does not export it); later syncs start seven days before the newest imported trade,
+  so a missed sync or a late trade is caught up. Validated against a live account on
+  2026-12-03: past calendar years answered with their trades, an 18-month range answered 1023.
+- **Rate limit.** IBKR allows about ten requests a minute per token; a `SendRequest` answered
+  1018 waits and retries (up to three times), `GetStatement` already treats it as "try again".
+- **Rows.** One `transaction` per `EXECUTION` row, `external_id = ibkr_trade_<tradeID>`, never
+  rewritten nor deleted: a dated request only covers part of the history. Order and summary
+  rows, cancellations (`BUY (Ca.)`), forex conversions (`CASH`) and derivatives are skipped,
+  like their positions. Amounts are converted with the trade's `fxRateToBase` (the base
+  currency is EUR); `netCash` is the amount (commission included), `ibCommission` the fees.
+  The ticker is resolved like the holding's (ISIN, then symbol), so the replay and the
+  holdings agree.
+- **History.** The prices of every traded line are backfilled from the oldest trade, then
+  `ledger/reconstruct.rs` replays the trades into the holes of the balance history, anchored
+  on today's holdings. Dividends and other cash movements are not imported yet.
+- **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
+  and month-first formats are ambiguous and the trade is skipped.
 
 ## Technical choices
 
