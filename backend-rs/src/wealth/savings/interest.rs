@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::model::{RateBasis, SavingsConfig, SavingsProduct};
 use crate::error::{AppError, AppResult};
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
-use crate::ledger::model::Account;
+use crate::ledger::model::{Account, SnapshotSource};
 use crate::ledger::{snapshots, transactions};
 
 /// SavingsInterestProjection.
@@ -128,23 +128,56 @@ pub async fn compute_projection(
     let year = as_of.year();
     let jan1 = NaiveDate::from_ymd_opt(year, 1, 1).expect("a valid day");
     let dec31 = NaiveDate::from_ymd_opt(year, 12, 31).expect("a valid day");
-    let movements: Vec<(NaiveDate, Decimal)> =
-        transactions::find_by_accounts_between(&mut *conn, &[account.id], jan1, dec31)
-            .await?
-            .into_iter()
-            .map(|t| (t.date, t.amount))
-            .collect();
-    let snapshots = snapshots::find_by_account_between(&mut *conn, account.id, jan1, dec31).await?;
-    let starting_capital = match snapshots.first() {
-        Some(earliest) => {
-            let booked: Decimal = movements
-                .iter()
-                .filter(|(d, _)| *d <= earliest.date)
-                .map(|(_, a)| *a)
-                .sum();
-            earliest.balance - booked
+    let tx_rows =
+        transactions::find_by_accounts_between(&mut *conn, &[account.id], jan1, dec31).await?;
+    let movements: Vec<(NaiveDate, Decimal)> = tx_rows.iter().map(|t| (t.date, t.amount)).collect();
+    let snapshots = snapshots::find_by_account_between(&mut *conn, account.id, jan1, as_of).await?;
+    let is_eur = account.currency.eq_ignore_ascii_case("EUR");
+    // `movements` and `account.current_balance` are in `account.currency`, while
+    // `BalanceSnapshot.balance` is always EUR. Use `native_balance` when available (or EUR
+    // `balance` on EUR accounts) so opening capital never mixes EUR with native movements.
+    let anchor = snapshots.iter().find_map(|s| {
+        let native = if is_eur {
+            Some(s.native_balance.unwrap_or(s.balance))
+        } else {
+            s.native_balance
+        };
+        native.map(|bal| (s, bal))
+    });
+    let starting_capital = match anchor {
+        Some((snap, anchor_balance)) => {
+            let booked: Decimal = if snap.source == SnapshotSource::Manual {
+                let entered_at = snap.statement_entered_at.unwrap_or(snap.created_at);
+                tx_rows
+                    .iter()
+                    .filter(|t| {
+                        t.date < snap.date || (t.date == snap.date && t.created_at <= entered_at)
+                    })
+                    .map(|t| t.amount)
+                    .sum()
+            } else {
+                tx_rows
+                    .iter()
+                    .filter(|t| t.date <= snap.date)
+                    .map(|t| t.amount)
+                    .sum()
+            };
+            anchor_balance - booked
         }
-        None => account.current_balance - movements.iter().map(|(_, a)| *a).sum::<Decimal>(),
+        None => {
+            // Synced accounts reflect today's balance without future-dated transactions, whereas
+            // manual-ledger accounts include all booked transactions in `current_balance`.
+            let booked: Decimal = if account.is_manual {
+                movements.iter().map(|(_, a)| *a).sum()
+            } else {
+                movements
+                    .iter()
+                    .filter(|(d, _)| *d <= as_of)
+                    .map(|(_, a)| *a)
+                    .sum()
+            };
+            account.current_balance - booked
+        }
     };
     Ok(project(config, starting_capital, &movements, as_of))
 }
