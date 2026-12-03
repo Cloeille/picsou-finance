@@ -2706,3 +2706,61 @@ async fn profile_refresh_on_yahoo_429_does_not_freeze_new_never_fetched_or_exist
     .unwrap();
     assert_eq!(old_nodata_after, ("OK".to_owned(), None));
 }
+
+#[tokio::test]
+async fn analysis_endpoints_never_fetch_crypto_logos_and_batch_property_debts() {
+    let coingecko = MockServer::start().await;
+    // Before this fix, pyramid and projection called holdings_of -> logos_for -> CoinGecko::logo_urls
+    // on every CRYPTO account even though analysis discards logos completely.
+    Mock::given(method("GET"))
+        .and(path("/coins/markets"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&coingecko)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("COINGECKO_BASE_URL", coingecko.uri())
+        .spawn()
+        .await;
+    let (member_id, client) = signed_in(&app, "alice").await;
+
+    let crypto = simple(&app, member_id, "CRYPTO", "0").await;
+    holding(&app, crypto, "BTC", "0.5", None).await;
+    price(&app, "BTC", "60000").await;
+
+    let pea = simple(&app, member_id, "PEA", "0").await;
+    holding(&app, pea, "CW8", "10", None).await;
+    price(&app, "CW8", "500").await;
+
+    let house = simple(&app, member_id, "REAL_ESTATE", "300000").await;
+    let loan_a = simple(&app, member_id, "LOAN", "70000").await;
+    let loan_b = simple(&app, member_id, "LOAN", "30000").await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO debt (account_id, member_id, borrowed_amount, linked_account_id) VALUES \
+             ({loan_a}, {member_id}, 100000, {house}), \
+             ({loan_b}, {member_id}, 50000, {house}); \
+             INSERT INTO goal (id, member_id, name, type, monthly_amount) VALUES \
+             (901, {member_id}, 'DCA PEA', 'RECURRING_INVESTMENT', 300), \
+             (902, {member_id}, 'DCA Crypto', 'RECURRING_INVESTMENT', 100); \
+             INSERT INTO goal_account (goal_id, account_id) VALUES \
+             (901, {pea}), (902, {crypto})"
+        ),
+    )
+    .await;
+
+    let pyramid = get_json(&client, "/api/analysis/pyramid").await;
+    assert_eq!(num(&pyramid["totalAssetsEur"]), "235000.00");
+    assert_eq!(num(&pyramid["score"]["loanToValue"]), "33.33");
+    assert_eq!(dec(&tier(&pyramid, "CRYPTO")["valueEur"]), d("30000.00"));
+
+    let div = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(num(&div["totalValueEur"]), "5000.00");
+
+    let proj = get_json(&client, "/api/analysis/projection?years=10").await;
+    assert_eq!(proj["years"], 10);
+    assert_eq!(num(&proj["monthlyInflowEur"]), "400.00");
+}

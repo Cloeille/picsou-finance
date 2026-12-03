@@ -166,7 +166,6 @@ pub async fn call(
             let resp = pyramid::pyramid(
                 &mut conn,
                 &*state.ledger.prices,
-                &*state.accounts.crypto_logos,
                 auth.member_id,
                 state.clock.today(),
             )
@@ -178,7 +177,6 @@ pub async fn call(
             let resp = diversification::diversification(
                 &mut conn,
                 &*state.ledger.prices,
-                &*state.accounts.crypto_logos,
                 auth.member_id,
                 state.clock.today(),
             )
@@ -189,14 +187,8 @@ pub async fn call(
             let years = i64::from(opt_i32(args, "years")?.unwrap_or(DEFAULT_PROJECTION_YEARS));
             let today = state.clock.today();
             let mut conn = state.db.pool_handle();
-            let pyr = pyramid::pyramid(
-                &mut conn,
-                &*state.ledger.prices,
-                &*state.accounts.crypto_logos,
-                auth.member_id,
-                today,
-            )
-            .await?;
+            let pyr =
+                pyramid::pyramid(&mut conn, &*state.ledger.prices, auth.member_id, today).await?;
             let resp = projection::project(
                 &mut conn,
                 &*state.ledger.prices,
