@@ -10,9 +10,12 @@ import {
   formatPercent,
   formatQuantity,
   freshnessLevel,
+  getCachedDateTimeFormat,
+  getCachedNumberFormat,
   isHttpUrl,
   isOAuthAuthorizeRedirect,
   localeFromLanguage,
+  normalizeIntlLocale,
   parseAmount,
   parseDate,
   todayLabel,
@@ -469,5 +472,44 @@ describe('isHttpUrl', () => {
   })
   it.each(['javascript:alert(1)', 'data:text/html,<p>x</p>', 'vbscript:msg', '//evil.example', '/relative', ''])('rejects %s', (url) => {
     expect(isHttpUrl(url)).toBe(false)
+  })
+})
+
+describe('Intl formatter & locale caches', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('reuses cached Intl.NumberFormat and Intl.DateTimeFormat instances for identical shapes', () => {
+    const nf1 = getCachedNumberFormat('fr-FR', 'test-nf-cache', { maximumFractionDigits: 2 })
+    const nf2 = getCachedNumberFormat('fr-FR', 'test-nf-cache', { maximumFractionDigits: 2 })
+    expect(nf2).toBe(nf1)
+
+    const dtf1 = getCachedDateTimeFormat('fr-FR', 'test-dtf-cache', { day: '2-digit', month: '2-digit' })
+    const dtf2 = getCachedDateTimeFormat('fr-FR', 'test-dtf-cache', { day: '2-digit', month: '2-digit' })
+    expect(dtf2).toBe(dtf1)
+  })
+
+  it('caches normalizeIntlLocale lookups so supportedLocalesOf runs once per locale', () => {
+    const spy = vi.spyOn(Intl.NumberFormat, 'supportedLocalesOf')
+    const first = normalizeIntlLocale('it-IT')
+    const second = normalizeIntlLocale('it-IT')
+    const third = normalizeIntlLocale('it-IT')
+    expect(first).toBe('it-IT')
+    expect(second).toBe('it-IT')
+    expect(third).toBe('it-IT')
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('invalidates cached Intl.DateTimeFormat instances when the active timezone changes', () => {
+    try {
+      vi.stubEnv('TZ', 'UTC')
+      expect(formatDate('2026-07-31T02:00:00Z', 'fr-FR', 'locale')).toBe('31/07/2026')
+
+      vi.stubEnv('TZ', 'America/New_York')
+      expect(formatDate('2026-07-31T02:00:00Z', 'fr-FR', 'locale')).toBe('30/07/2026')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

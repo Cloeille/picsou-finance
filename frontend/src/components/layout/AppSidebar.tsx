@@ -29,6 +29,7 @@ import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { useLogout } from '@/features/auth/hooks'
 import { useProfileStore } from '@/stores/profile-store'
 import { cn } from '@/lib/utils'
+import { prefetchRoute } from '@/app/route-prefetch'
 import { NAV_ITEMS, FAMILY_NAV_ITEM } from './sidebar-nav-items'
 import { SidebarWhatsNewCard } from './SidebarWhatsNewCard'
 import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
@@ -56,14 +57,24 @@ function AccountMenuFooterItems({
   const syncActive = location.pathname.startsWith('/sync')
   return (
     <>
-      <DropdownMenuItem asChild className={cn(settingsActive && 'bg-muted text-foreground')}>
+      <DropdownMenuItem
+        asChild
+        className={cn(settingsActive && 'bg-muted text-foreground')}
+        onMouseEnter={() => prefetchRoute('/settings')}
+        onFocus={() => prefetchRoute('/settings')}
+      >
         <NavLink to="/settings">
           <GearSix className="size-4" aria-hidden="true" />
           <span>{t('nav.settings')}</span>
         </NavLink>
       </DropdownMenuItem>
 
-      <DropdownMenuItem asChild className={cn(syncActive && 'bg-muted text-foreground')}>
+      <DropdownMenuItem
+        asChild
+        className={cn(syncActive && 'bg-muted text-foreground')}
+        onMouseEnter={() => prefetchRoute('/sync')}
+        onFocus={() => prefetchRoute('/sync')}
+      >
         <NavLink to="/sync">
           <ArrowsClockwise className="size-4" aria-hidden="true" />
           <span>{t('nav.sync')}</span>
@@ -78,7 +89,11 @@ function AccountMenuFooterItems({
       </DropdownMenuItem>
 
       {showAdmin && (
-        <DropdownMenuItem onClick={onAdminClick}>
+        <DropdownMenuItem
+          onClick={onAdminClick}
+          onMouseEnter={() => prefetchRoute('/admin')}
+          onFocus={() => prefetchRoute('/admin')}
+        >
           <Shield className="size-4" aria-hidden="true" />
           <span>{t('nav.admin')}</span>
         </DropdownMenuItem>
@@ -125,7 +140,12 @@ function NavItem({
         isActive && 'border-border bg-muted',
       )}
     >
-      <NavLink to={to} end={end}>
+      <NavLink
+        to={to}
+        end={end}
+        onMouseEnter={() => prefetchRoute(to)}
+        onFocus={() => prefetchRoute(to)}
+      >
         <ItemMedia
           variant="icon"
           className={cn(

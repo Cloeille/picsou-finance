@@ -485,3 +485,132 @@ async fn coingecko_historical_backfill_clamps_lookback_within_365_day_public_lim
         .await;
     assert_eq!(saved, 1);
 }
+
+#[tokio::test]
+async fn concurrent_price_quotes_coalesce_into_a_single_upstream_fetch() {
+    use picsou::ledger::prices::PriceRead;
+    use std::time::Duration;
+
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/CW8.PA"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(80))
+                .set_body_json(chart("EUR", 512.40)),
+        )
+        .expect(1)
+        .mount(&yahoo)
+        .await;
+    let app = app(&yahoo, &coingecko).await;
+    let today = app.state.clock.today();
+    let tickers = BTreeSet::from(["CW8.PA".to_owned()]);
+
+    let (q1, q2, q3) = tokio::join!(
+        app.state.market.prices().quotes(&tickers, false, today),
+        app.state.market.prices().quotes(&tickers, false, today),
+        app.state.market.prices().quotes(&tickers, false, today),
+    );
+    for quotes in [q1, q2, q3] {
+        let quote = quotes.get("CW8.PA").expect("coalesced quote present");
+        assert_eq!(quote.price, d("512.40"));
+        assert!(quote.live);
+    }
+}
+
+#[tokio::test]
+async fn yahoo_prices_eur_bails_out_after_429_without_querying_remaining_tickers() {
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex("^/v8/finance/chart/"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .mount(&yahoo)
+        .await;
+    let app = app(&yahoo, &coingecko).await;
+
+    let tickers: BTreeSet<String> = (1..=12).map(|i| format!("T{i:02}.PA")).collect();
+    let prices = app.state.market.yahoo().prices_eur(&tickers).await;
+    assert!(prices.is_empty());
+    assert!(
+        app.state.market.yahoo().cooldown().active(),
+        "429 must arm Yahoo cooldown"
+    );
+
+    // Bounded concurrency is 4, so bailing out on 429 must never fire all 12 ticker requests.
+    let received = yahoo.received_requests().await.unwrap();
+    assert!(
+        received.len() <= 4,
+        "expected early 429 bailout within concurrency window (<= 4), got {} requests",
+        received.len()
+    );
+}
+
+#[tokio::test]
+async fn coingecko_logo_urls_caches_hits_and_ignores_malformed_non_array_payloads() {
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    // First call returns a malformed non-array object: must NOT poison the cache with a miss.
+    Mock::given(method("GET"))
+        .and(path("/coins/markets"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"error": "busy"})))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&coingecko)
+        .await;
+    // Second call returns the valid array and gets cached for subsequent calls.
+    Mock::given(method("GET"))
+        .and(path("/coins/markets"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": "bitcoin", "image": "https://coin-images.coingecko.com/btc.png"}
+        ])))
+        .expect(1)
+        .mount(&coingecko)
+        .await;
+    let app = app(&yahoo, &coingecko).await;
+    let tickers = BTreeSet::from(["BTC".to_owned()]);
+
+    let malformed = app.state.market.coingecko().logo_urls(&tickers).await;
+    assert!(malformed.is_empty());
+
+    let first = app.state.market.coingecko().logo_urls(&tickers).await;
+    let second = app.state.market.coingecko().logo_urls(&tickers).await;
+    assert_eq!(
+        first.get("BTC").map(String::as_str),
+        Some("https://coin-images.coingecko.com/btc.png")
+    );
+    assert_eq!(second, first);
+}
+
+#[tokio::test]
+async fn yahoo_concurrent_usd_prices_coalesce_fx_lookup_into_single_request() {
+    use std::time::Duration;
+
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    for symbol in ["AAPL", "MSFT", "NVDA", "GOOG"] {
+        stub_chart(&yahoo, symbol, "USD", 100.0, 1).await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(60))
+                .set_body_json(chart("EUR", 0.9)),
+        )
+        .expect(1)
+        .mount(&yahoo)
+        .await;
+    let app = app(&yahoo, &coingecko).await;
+
+    let tickers: BTreeSet<String> = ["AAPL", "MSFT", "NVDA", "GOOG"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let prices = app.state.market.yahoo().prices_eur(&tickers).await;
+    assert_eq!(prices.len(), 4);
+    for symbol in ["AAPL", "MSFT", "NVDA", "GOOG"] {
+        assert_eq!(prices.get(symbol), Some(&d("90.0")));
+    }
+}
