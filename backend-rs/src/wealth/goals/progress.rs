@@ -453,6 +453,7 @@ pub async fn to_responses_batch(
         }
         _ => {
             owned_batch = valuation::ValuationBatch::load(&mut *conn, &unique_accounts).await?;
+            valuation::prefetch_batch(ctx.prices, &unique_accounts, &owned_batch, ctx.today).await;
             &owned_batch
         }
     };
@@ -480,15 +481,31 @@ pub async fn to_responses_batch(
         shares.extend(fetched);
     }
 
-    let account_responses = responder
+    let mut raw_responses = responder
         .to_responses_on(state, &mut *conn, &unique_accounts, Some(effective_batch))
         .await?;
 
+    let mut account_responses: HashMap<i64, serde_json::Value> =
+        HashMap::with_capacity(unique_accounts.len());
     let mut signed_live: HashMap<i64, Decimal> = HashMap::with_capacity(unique_accounts.len());
     for account in &unique_accounts {
-        let live = valuation::valuation_from_batch(ctx.prices, account, effective_batch, ctx.today)
-            .await
-            .live_eur;
+        let live = match raw_responses.remove(&account.id) {
+            Some((json, Some(balance_eur))) => {
+                account_responses.insert(account.id, json);
+                balance_eur
+            }
+            Some((json, None)) => {
+                account_responses.insert(account.id, json);
+                valuation::valuation_from_batch(ctx.prices, account, effective_batch, ctx.today)
+                    .await
+                    .live_eur
+            }
+            None => {
+                valuation::valuation_from_batch(ctx.prices, account, effective_batch, ctx.today)
+                    .await
+                    .live_eur
+            }
+        };
         let signed = if account.account_type == AccountType::Loan {
             -live
         } else {

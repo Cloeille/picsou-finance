@@ -164,6 +164,7 @@ pub async fn pyramid(
         .collect();
     let shares = access::shares_for(&mut *conn, &accounts, member_id).await?;
     let batch = ValuationBatch::load(&mut *conn, &accounts).await?;
+    valuation::prefetch_batch(prices, &accounts, &batch, today).await;
     let profile = profile_for(&mut *conn, member_id).await?;
     let classifications = overrides_of(&mut *conn, member_id).await?;
     let overrides: HashMap<String, WealthTier> = classifications

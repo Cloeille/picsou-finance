@@ -18,6 +18,7 @@ use regex::Regex;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::sync::LazyLock;
+use tokio::sync::watch;
 
 use super::boursorama::symbol_from_location;
 
@@ -563,14 +564,58 @@ impl IsinPriceSource for BoursoramaIsinPriceSource {
 
 type CachedQuote = (Option<IsinQuote>, DateTime<Utc>);
 
+#[derive(Clone)]
+enum IsinFlightState {
+    Pending,
+    Done(Option<IsinQuote>),
+    Cancelled,
+}
+
+/// Removes an in-flight ISIN entry and wakes waiters as `Cancelled` if the leader future is
+/// dropped before finishing, so concurrent callers can retry instead of hanging.
+struct IsinFlightGuard<'a> {
+    map: &'a Mutex<HashMap<String, watch::Sender<IsinFlightState>>>,
+    key: Option<String>,
+    tx: Option<watch::Sender<IsinFlightState>>,
+}
+
+impl IsinFlightGuard<'_> {
+    fn complete(mut self, result: Option<IsinQuote>) {
+        if let Some(key) = self.key.take() {
+            self.map
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+        }
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(IsinFlightState::Done(result));
+        }
+    }
+}
+
+impl Drop for IsinFlightGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.map
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+        }
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(IsinFlightState::Cancelled);
+        }
+    }
+}
+
 /// EUR prices by ISIN from the sources in order, the first answer winning. Nothing here falls
 /// back to a ticker. Quotes are cached for `QUOTE_TTL`, misses for `MISS_TTL`, so a portfolio
 /// page does not cost one request per line per render and an unlisted fund is not asked every
-/// time.
+/// time. Concurrent lookups for the same uncached ISIN coalesce onto a single upstream request.
 pub struct IsinPriceService {
     sources: Vec<Arc<dyn IsinPriceSource>>,
     clock: AppClock,
     cache: Mutex<HashMap<String, CachedQuote>>,
+    in_flight: Mutex<HashMap<String, watch::Sender<IsinFlightState>>>,
 }
 
 impl IsinPriceService {
@@ -579,6 +624,7 @@ impl IsinPriceService {
             sources,
             clock,
             cache: Mutex::new(HashMap::new()),
+            in_flight: Mutex::new(HashMap::new()),
         }
     }
 
@@ -613,33 +659,76 @@ impl IsinPriceService {
         )
     }
 
+    fn cached_at(&self, key: &str, now: DateTime<Utc>) -> Option<Option<IsinQuote>> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let (quote, at) = cache.get(key)?;
+        let ttl = if quote.is_some() { QUOTE_TTL } else { MISS_TTL };
+        (now < *at + ttl).then(|| quote.clone())
+    }
+
     /// The EUR quote for `isin`, None when no source has one (an unlisted fund, say).
     pub async fn quote(&self, isin: &str) -> Option<IsinQuote> {
         let key = normalize(isin)?;
-        let now = self.clock.now();
-        if let Some((quote, at)) = self
-            .cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-        {
-            let ttl = if quote.is_some() { QUOTE_TTL } else { MISS_TTL };
-            if now < *at + ttl {
-                return quote.clone();
+        loop {
+            let now = self.clock.now();
+            if let Some(hit) = self.cached_at(&key, now) {
+                return hit;
             }
-        }
-        let mut found = None;
-        for source in &self.sources {
-            found = source.quote(&key).await;
-            if found.is_some() {
-                break;
+            // Lock order is strictly `in_flight` -> `cache` (never reversed).
+            enum Claim {
+                Wait(watch::Receiver<IsinFlightState>),
+                Lead(watch::Sender<IsinFlightState>),
+                Hit(Option<IsinQuote>),
             }
+            let claim = {
+                let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(tx) = flights.get(&key) {
+                    Claim::Wait(tx.subscribe())
+                } else if let Some(hit) = self.cached_at(&key, self.clock.now()) {
+                    Claim::Hit(hit)
+                } else {
+                    let (tx, _rx) = watch::channel(IsinFlightState::Pending);
+                    flights.insert(key.clone(), tx.clone());
+                    Claim::Lead(tx)
+                }
+            };
+
+            let tx = match claim {
+                Claim::Hit(hit) => return hit,
+                Claim::Wait(mut rx) => {
+                    let state = rx
+                        .wait_for(|s| !matches!(s, IsinFlightState::Pending))
+                        .await
+                        .map(|s| s.clone())
+                        .unwrap_or(IsinFlightState::Cancelled);
+                    match state {
+                        IsinFlightState::Done(result) => return result,
+                        IsinFlightState::Cancelled | IsinFlightState::Pending => continue,
+                    }
+                }
+                Claim::Lead(tx) => tx,
+            };
+
+            let guard = IsinFlightGuard {
+                map: &self.in_flight,
+                key: Some(key.clone()),
+                tx: Some(tx),
+            };
+            let mut found = None;
+            for source in &self.sources {
+                found = source.quote(&key).await;
+                if found.is_some() {
+                    break;
+                }
+            }
+            // Write cache before releasing `in_flight` so subsequent callers immediately hit cache.
+            self.cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key, (found.clone(), self.clock.now()));
+            guard.complete(found.clone());
+            return found;
         }
-        self.cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, (found.clone(), now));
-        found
     }
 
     /// Daily EUR closes for `isin`, from the first source that has any.

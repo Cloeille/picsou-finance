@@ -777,6 +777,7 @@ pub async fn to_responses_batch(
         Some(b) => b,
         None => {
             owned_batch = valuation::ValuationBatch::load(&mut *conn, &unique).await?;
+            valuation::prefetch_batch(prices, &unique, &owned_batch, today).await;
             &owned_batch
         }
     };

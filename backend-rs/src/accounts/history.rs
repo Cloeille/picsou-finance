@@ -198,6 +198,7 @@ pub async fn build_history(
     let today = state.clock.today();
     let prices = &*state.ledger.prices;
     let batch = valuation::ValuationBatch::load(&mut *conn, &list).await?;
+    valuation::prefetch_batch(prices, &list, &batch, today).await;
     let mut valuations = HashMap::with_capacity(list.len());
     for account in &list {
         valuations.insert(

@@ -232,7 +232,7 @@ impl WealthAccountResponses for AccountsToResponse {
         conn: &mut DbHandle<'_>,
         accounts: &[Account],
         preloaded_batch: Option<&crate::ledger::valuation::ValuationBatch>,
-    ) -> AppResult<std::collections::HashMap<i64, Value>> {
+    ) -> AppResult<std::collections::HashMap<i64, (Value, Option<rust_decimal::Decimal>)>> {
         let responses = crate::accounts::dto::to_responses_batch(
             conn,
             &*state.ledger.prices,
@@ -243,9 +243,13 @@ impl WealthAccountResponses for AccountsToResponse {
         .await?;
         let mut out = std::collections::HashMap::with_capacity(responses.len());
         for (id, response) in responses {
+            let live_eur = response.current_balance_eur;
             out.insert(
                 id,
-                serde_json::to_value(response).map_err(AppError::internal)?,
+                (
+                    serde_json::to_value(response).map_err(AppError::internal)?,
+                    Some(live_eur),
+                ),
             );
         }
         Ok(out)
