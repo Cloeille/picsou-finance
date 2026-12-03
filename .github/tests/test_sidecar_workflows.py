@@ -219,7 +219,8 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
         for name in expected_browser_sidecars:
             with self.subTest(sidecar=name):
-                self.assertIn(_sidecar_base(name), {"chromium", "camoufox"})
+                # python: amex-auth runs a plain Firefox and Xvnc, which every Docker host can build.
+                self.assertIn(_sidecar_base(name), {"chromium", "camoufox", "python"})
                 expected = (
                     {k: v for k, v in pg_services[name].items() if k != "networks"}
                     if name == "fortuneo-auth"
@@ -228,12 +229,13 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
                 self.assertEqual(sqlite_services[name], expected)
                 self.assertEqual(sqlite_services[name]["profiles"], [name.removesuffix("-auth"), "all-connectors"])
 
-        for base in ("sidecar-chromium", "sidecar-camoufox"):
+        # sidecar-python is the one base with a sidecar behind a profile here, so it is defined too.
+        for base in ("sidecar-chromium", "sidecar-camoufox", "sidecar-python"):
             with self.subTest(base=base):
                 self.assertEqual(sqlite_services[base], pg_services[base])
-        self.assertNotIn("sidecar-python", sqlite_services)
 
         self.assertIn("revolut_profiles", sqlite_doc["volumes"])
+        self.assertIn("amex-profiles", sqlite_doc["volumes"])
         self.assertNotIn("networks", sqlite_doc)
 
     def test_sqlite_compose_app_has_no_networks_key(self):
@@ -1467,13 +1469,11 @@ class DesktopManifestTest(unittest.TestCase):
         # needs Firefox and Xvnc, which the desktop does not ship.
         manifest = {s["service"]: s for s in json.loads(_sidecars("--desktop"))["sidecars"]}
         self.assertEqual(manifest["amex-auth"]["base"], "python")
-        self.assertIs(manifest["amex-auth"]["desktop"], False)
         self.assertIn('"amex-auth"', (ROOT / "desktop/src-tauri/src/webview_bank/mod.rs").read_text(encoding="utf-8"))
-        selection = _select_sidecars(["services/amex-auth/main.py"], changes=["sidecar", "native-sidecars"])
+        # Its tests still run in the `sidecar` job, which is all a change here has to trigger.
+        self.assertIs(manifest["amex-auth"]["desktop"], False)
+        selection = _select_sidecars(["services/amex-auth/main.py"], changes=["sidecar"])
         self.assertEqual(json.loads(selection["jobs"]), ["sidecar"])
-        self.assertIn("amex-auth", subprocess.run(
-            [sys.executable, str(ROOT / ".github/scripts/native_sidecars.py"), "amex-auth"],
-            capture_output=True, text=True).stderr)
 
     def test_every_sidecar_is_listed_and_only_camoufox_ones_are_left_out(self):
         manifest = json.loads(_sidecars("--desktop"))

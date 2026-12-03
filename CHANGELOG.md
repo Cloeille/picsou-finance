@@ -7,28 +7,528 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **American Express logs in through a Firefox you drive, without Camoufox.** Akamai refuses the login of
-  the Camoufox/Playwright browser (#604). The `amex-auth` sidecar now runs a plain Firefox with no
-  automation attached, shown through VNC, and reads the session from its profile once the dashboard
-  is open; the sync path is unchanged. `/initiate` and `/complete` are removed in favour of
-  `/remote/start`, `/remote/status`, `/remote/cancel`, `/remote/forget` and a WebSocket
-  `/remote/view`. The image moves to the Python base plus Firefox ESR and TigerVNC, with an
-  `amex-profiles` volume on `/data` that keeps AMEX's trusted-device cookie. One live login per member;
-  the AMEX session lasts about 6 hours, after which a new login is needed.
-- **Price history by ISIN.** A holding that carries an ISIN now has its daily history recorded
-  under the ISIN from the ISIN sources (justETF, Yahoo on the reference listing, Boursorama), and
-  the holding chart, the range P&L and the 24H chart read it. On the 24H chart such a line stays
-  flat at its current value (ISIN quote first, else the bank's value) instead of following the
-  hourly series of a ticker that may name another listing (#702).
-- **Manual entries and CSV imports keep the ISIN.** A buy or sell entered by ISIN, by hand or in
-  a CSV import, now keeps the ISIN on its line and is priced by it, instead of only through the
-  ticker it resolved to. Manual lines stored under a ticker whose ISIN is known are linked to it
-  at startup (#703).
+## [1.3.8] — 2026-12-02
 
 ### Added
 
+- **Custom simulation scenario (#875).** Analysis → Simulations → Custom sets a shock per asset
+  class, months without income, and the monthly savings and expenses to test any combination.
+- **One-command MCP client setup:** Settings > API & apps now includes copy-ready one-command setup snippets for Claude Code, Codex, Antigravity, and Gemini CLI alongside the existing Claude Desktop (`mcp-remote`) JSON configuration, and pre-fills the newly created key right inside the one-time secret dialog.
+- Surface the opt-in brand and bank logos toggle in **Settings → Appearance** (in addition to Budget → Manage), keeping remote logo fetching off by default for privacy.
+
+### Changed
+
+- **Side drawers and sentence-case headings:** Transaction details, unclassified holdings breakdowns, and admin diagnostic logs now open in responsive side drawers instead of wide modals, manual transaction deletion asks for confirmation, and section headings and labels across the app use consistent sentence case instead of all-caps.
+- **Goals detail & actions**: replace the full-screen goal detail modal with a dedicated `/goals/:id` page combining Overview and Calendar tabs (with clickable linked accounts), harmonize savings goal cards with the `⋯` actions menu used by recurring plans, and link Dashboard goal summaries directly to `/goals/:id`.
+- **Harmonized action menus, rule rows, and delete confirmations across Budget, Accounts, Sessions, and Members.** Envelopes now open their category spending view on click with Edit and Delete in the `⋯` menu; categorization rule rows use a cleaner aligned layout without the redundant `Auto` badge; recurring payments, categories, rules, account headers, and member rows share the same overflow menu pattern; and deleting recurring payments, categorization rules, or revoking all other sessions now asks for confirmation before running.
+- **Uniform disconnect confirmation across all Sync connectors.** Disconnecting any browser-sidecar or brokerage/bank session (BoursoBank, DEGIRO, Fortuneo, Trade Republic, Revolut, BNP Paribas, Caisse d'Epargne, Banque Populaire, La Banque Postale, Amex, Amundi, Bourse Direct, CIC, CMES, CORUM, Natixis, Sofidy) now opens the same confirmation dialog, fixing one-click disconnects and reversed inline cards; also removes the duplicate exchange badge on Crypto exchanges and localizes the Enable Banking API diagnostics drawer in all four languages.
+- **Holdings detail & actions**: replace the full-screen holding modal with a responsive side drawer (right on desktop, bottom on mobile) accessible from both the Dashboard and account detail pages, harmonize holding table row actions into a `⋯` menu, and require confirmation before deleting a holding.
+- The embedded MCP server now serves both Streamable HTTP (`2025-11-25`) and legacy SSE simultaneously by default (`MCP_PROTOCOL=AUTO`), so modern clients (Claude Code, Codex, Antigravity, Gemini CLI, hosted connectors) work out of the box alongside existing `mcp-remote` and SSE clients.
+
+### Fixed
+
+- **Rule badge overflow in Budget > To categorize:** Long rule patterns now truncate cleanly inside the left column while keeping the `(+N)` match count visible, instead of overflowing over the amount, category selector, and action buttons.
+- **Contributors ranking spacing:** Removed the negative top margin below the desktop column header in "All contributors" so the first row (rank #4) has the same spacing below the header border as every subsequent row below its divider.
+- **Desktop**: center the main window inside the display work area on launch and bring the updated macOS app back to the foreground after installing an update.
+- **Improved merchant brand matching, masked card cleanup, and avatar monograms.** Labels with parentheses or brackets (such as `Free (mobile)`) now match known brands and generate clean initials (`FM` instead of `F(`), and French bank `xxxx`-masked card numbers are stripped alongside `****` patterns.
+- **Goal save errors, privacy-mode placeholders, and signed numeric inputs on iOS:** Saving a goal now displays an inline error alert if the request fails instead of failing silently; custom simulation placeholders mask detected savings and expenses when privacy mode is active; and signed numeric inputs (custom shocks and recurring amounts) allow entering minus signs on iOS keyboards.
+- **Securities history no longer counts shares that left without a trade.** A reverse split or a
+  conversion reaches the ledger as movements that are neither a purchase nor a sale, so the
+  rebuilt PEA/CTO history kept valuing the old shares at the new line's price: after a large
+  reverse split, a few hundred euros of shares were drawn as millions for every day since. The
+  replay is now anchored to the holdings the account reports today, and shares it counts beyond
+  them are left out of every past day.
+- **Charts, goal calendar and family account labels fixed.** Multi-month charts no longer repeat
+  the same month name on the X axis, and tooltips show the actual series label (unit price,
+  position value, goal total, account balance, or gross/financial wealth) instead of always saying
+  Net worth. Switching months in the goal calendar resets the side panel inputs to the selected
+  month, the family dashboard translates account types instead of showing raw codes, and the goal
+  deletion dialog names the goal being removed.
+
+### Security
+
+- **OAuth2 MCP rate limiting and SSO authorization check:** OAuth2 MCP bearer tokens now enforce the same `/mcp` request rate limit policy on a per-user budget (while API access keys keep separate per-key budgets), and `POST /oauth2/authorize` requests starting a new authorization enforce the same SSO session revalidation window as `GET`.
+
+## [1.3.7] — 2026-12-01
+
+### Added
+
+- **Crowdfunding account type (#902).** Real-estate crowdfunding and crowdlending contracts
+  (Bricks.co, business platforms) get their own account type, entered by hand for now. The
+  wealth pyramid counts them as an alternative asset, not as real estate.
+- **Settings → Sync (#910).** The connections page was only reachable from the account menu or a
+  reconnect prompt. Settings now has a Sync tab that opens it, syncs every account at once and, for
+  an administrator, sets the daily sync times. The connections page's Back link returns there.
+
+### Changed
+
+- **Budget → Manage: the AI behaviour settings line up with the rest of the page.** The behaviour
+  menu and the confidence threshold lose their grey panel and its inset, and the threshold now sits
+  under the menu instead of beside it.
+- **Enable Banking asks each bank for its longest consent (#909).** A bank connection used to ask
+  for 90 days of access, so you had to sign in to your bank again every three months. Picsou now
+  asks for the length the bank grants, up to 180 days for most European banks.
+- **Simulations: the drop reads at a glance.** Under "After the shock" the change shows an arrow,
+  the amount and its share of today's wealth in parentheses, in red for a loss, like the net worth
+  change on the dashboard. In the class and account breakdowns the lines the scenario moves are
+  coloured, the others stay in black. The assumptions line under the result is gone. The scenario
+  buttons say the shock in plain words, such as "Stocks down 20%", "2008 financial crisis" or
+  "6 months without income".
+
+## [1.3.6] — 2026-12-01
+
+### Added
+
+- **Simulations tab (#875).** Analysis → Simulations runs a what-if scenario on your current
+  wealth: an equity crash, a 2008-like or 2020-like drawdown, rising rates, high inflation, a
+  crypto crash or six months without income. It shows the net worth before and after the shock by
+  asset class and by account, how long the recovery takes at your saving rate, and the new
+  expected date of each savings goal. The assumptions sit next to the result, and nothing is saved.
+- **MCP `upsert_holding` sets the average buy price.** The tool takes an optional
+  `averageBuyIn` (per-unit cost basis in EUR, zero or more), so an agent can record the cost basis
+  the P&L is computed from, as the holdings form does. Omitted, an existing holding keeps its cost
+  basis.
+
+### Changed
+
+- **AI categorization works as soon as an AI is configured.** The separate switch in Budget →
+  Manage is gone: once an administrator configures a provider, "Categorize with AI" appears in the
+  Automate menu, and the AI settings row links to the configuration. Recategorize now says how
+  many transactions it categorized, or that none could be, instead of showing nothing.
+- **Contributors podium in three steps.** Each place on the podium is a little smaller and lower
+  than the one before it, so second and third no longer look the same.
+- **Goals: recurring plan cards match savings goal cards.** A monthly plan leads with its amount
+  in large type and, when it has both dates, a gauge of how far through its schedule it is. The
+  savings rate moved from a card that looked like one more plan to a line beside the section
+  heading.
+
+### Fixed
+
+- **Enable Banking: adding a bank with many accounts no longer stops halfway (#920).** When you
+  approved the connection in the bank's app, the phone's browser went to the background and the
+  import stopped with nothing saved, for example N26 with its Spaces. It now runs to its end, as the
+  other banks' logins already did.
+- **MCP OAuth: `localhost` redirect URIs now work at `/oauth2/authorize`.** Dynamic client
+  registration accepted `http://localhost:<port>/callback`, but authorization then answered
+  `400 Bad Request`, so MCP clients that use `localhost` (such as Claude Code) could not connect.
+  A `localhost` redirect is now matched like a loopback IP one: any port, same scheme, host, path
+  and query.
+- **Connecting Picsou to claude.ai works again (#980).** claude.ai asks for no scope when it
+  connects, so the consent page had nothing to approve and the connection was refused. The consent
+  page now offers the scopes the connector registered, and you choose which ones to grant.
+- **Fortuneo: the session saved at login is complete.** The connector saved the browser session
+  as soon as the login request fired, before Fortuneo's answer had been stored, so the first
+  account sync was rejected as an expired session right after a successful login. It now waits
+  for that answer and for the session to settle, and restores it before the bank's page starts.
+- **Goals: an ended monthly plan says so, and the projection points at it.** A recurring
+  investment whose end date has passed stopped counting without any sign on its card, so the
+  projection showed 0 € a month and offered to create a new plan, which duplicated the old one.
+  The card is now marked Ended, and when no plan is running the projection names the ended plan
+  and opens it for editing. The form warns when an end date has already passed, and the goals
+  page and the projection now agree on a plan's last month.
+
+## [1.3.5] — 2026-12-01
+
+### Added
+
+- **Contributors page (#696).** Settings → System → About opens the list of everyone who
+  contributed to Picsou: the top three on a podium, then the full ranking with commits, merged pull
+  requests and lines changed. Each release refreshes it, and it loads with no request to GitHub.
+
+### Changed
+
+- **Consistent Back control on every sub-page (#918).** Sub-pages (`/accounts/:id`,
+  `/goals/:id/calendar`, `/budget/spending/:categoryId`, `/settings/family`, `/admin`, `/sync`,
+  `/login/mfa`) now share a top-left Back link above the page title — kept visible across loading,
+  error, and not-found states — targeting the logical parent (or a validated caller path via
+  `location.state.from`) instead of blind browser history. `ErrorScreen` now hides its history Back
+  button when there is no prior in-app entry.
+- **Fewer database queries on the busiest pages (#967, #978, #979, #981, #982, #983).** The
+  dashboard and goals pages read each goal's balance history once instead of twice per account
+  and month; the family dashboard values its shared accounts and goals in a few batched queries;
+  the CORS and secure-cookie settings are cached instead of read on every request; recurring
+  detection reads the member's series once per pass, outside the write transaction; category
+  reads no longer open a write transaction; and duplicate indexes are dropped while the
+  peer-loan transaction links gain the two indexes they lacked (PostgreSQL V162, SQLite V9).
+
+### Fixed
+
+- **Dates no longer shift by one day east of UTC.** The dashboard P&L ranges and the default date
+  of a new transaction, peer loan, peer-loan repayment and the goals page "today" were serialised
+  in UTC, so after local midnight in France they landed on the previous day. They now use the
+  local calendar date.
+- **Desktop webview navigation guard, port-scoped IPC capabilities, and splash CSP.** The Tauri
+  main window now enforces an `on_navigation` guard that keeps in-frame navigations on the bundled
+  loading/error origin, the exact loopback port bound by the embedded backend, and `https://` pages
+  (sign-in and consent flows that return to the app), and denies other loopback ports and schemes. Remote IPC capabilities for
+  the updater and Enable Banking are now registered at runtime for that bound loopback port instead
+  of wildcard `http://127.0.0.1:*`, and the splash stylesheet moved out of `desktop/ui/index.html`
+  into `desktop/ui/style.css` so `tauri.conf.json` drops `'unsafe-inline'` from its CSP.
+- **DEGIRO: FX conversion for non-EUR holdings and foreign cash pockets.** DEGIRO sync now
+  captures each security's trading currency (handling `GBp` / `GBX` London pence as `GBP / 100`)
+  and every non-zero cash pocket, prefetches FX rates before opening the database transaction,
+  converts prices and cash balances to EUR with `quote_currency = "EUR"`, and fails the sync
+  instead of writing unconverted amounts if any required FX rate is unavailable.
+- **CSV statement import no longer blocks the database on exchange rates.** The import of a
+  statement into a non-EUR manual account asks the rates it needs before it opens its write
+  transaction, so a slow rate provider no longer stalls every other write on SQLite.
+- **No more unique-key failures on concurrent price and balance snapshots.** Price refreshes,
+  history backfills, syncs and the daily snapshot job write the day's row with one atomic
+  statement, so two writers of the same day no longer abort each other (a failed sync on
+  PostgreSQL).
+- **OAuth2 connected-app revocation, username changes, and member deletion.** Revoking a connected
+  app in Settings → Connected apps now removes its stored OAuth2 consent so the client must obtain
+  interactive consent again to reconnect. Changing a username now moves the user's OAuth2
+  authorizations and consents to the new username in the same transaction, and deleting a family
+  member removes their OAuth2 authorizations and consents so another member cannot inherit them.
+- **Enable Banking: no immediate second call after a failed sync.** The automatic retry step leaves
+  a requisition alone for 30 minutes after it failed, so one sync run no longer calls the bank twice
+  for it and spends its daily PSD2 quota.
+- **BoursoBank (native): movement window on the app's day.** The native BoursoBank connector
+  computes "today" in `APP_TIMEZONE` instead of the container's time zone, so a sync just after
+  midnight in Paris no longer misses the day's movements on a UTC host.
+- **Admin forms keep unsaved edits across background refetches.** The Enable Banking and Security
+  sections on `/admin` no longer reset dirty inputs when `['admin', 'settings']` refetches (on
+  reconnect, 60 s staleness, keypair updates, or sibling saves); they now sync incoming settings
+  only when pristine and reset explicitly after a successful save or CORS reload from environment.
+- **Savings interest projection: current-quinzaine deposits and non-negative accrual.** Yearly
+  interest projections on French savings books (*livrets*) now include deposits dated on or before
+  the projection date in future quinzaines, exclude movements dated after the projection date, and
+  floor per-quinzaine interest-bearing capital at zero so same-quinzaine withdrawals never accrue
+  negative interest.
+- **Backend security hardening (AI test redirects, multi-header `X-Forwarded-For`, secret key file
+  permissions).** `POST /api/admin/settings/ai/test` now uses the non-redirecting AI HTTP client so
+  `x-api-key` and `Authorization` headers cannot be forwarded on `3xx` redirects; trusted-proxy
+  client IP resolution now walks all `X-Forwarded-For` header values right to left; and Enable
+  Banking private keys and setup-generated crypto keys are now created directly with mode `0600` on
+  Unix while surfacing permission errors instead of discarding them.
+- **Budget totals in euros for foreign-currency transactions.** Envelopes, cashflow, flow, spending,
+  allocation and recurring detection convert a USD (or any non-EUR) transaction to euros instead of
+  adding it 1:1 to euro amounts.
+- **Trade Republic: fail closed on partial sub-account failures and keep WebSocket fragments across Ping/Pong.**
+  Securities accounts with multiple `secAccNo` sub-portfolios no longer overwrite existing holdings
+  and balances with a partial snapshot when one sub-account errors or times out, and `TR Crypto` is
+  kept untouched unless every `default` sub-account answered cleanly. The Trade Republic WebSocket
+  client also handles `Ping`/`Pong` control frames inside the fragmentation loop per RFC 6455 §5.4
+  instead of dropping in-progress fragmented portfolio messages.
+- **Hardened MFA verification and credential-change throttling.** `mfa_challenge_token` now carries
+  the user's `token_version` and `POST /api/auth/mfa/verify` rejects challenges when the account is
+  deactivated or `token_version` has changed (e.g. after a password change or admin recovery).
+  `mfa/verify`, `mfa/enroll/init`, and `PUT /api/desktop/lock` now throttle per user (with an
+  additional per-IP cap on `mfa/verify`), and `mfa/enroll/verify`, `mfa/disable`,
+  `mfa/recovery-codes/regenerate`, and `POST /api/auth/change-password` are rate-limited per user.
+- **DEGIRO (Python sidecar): currencies and foreign cash.** The `degiro-auth` sidecar used when
+  native sidecars are off now reports each position's currency and every non-zero cash pocket, so
+  the backend converts USD, GBp or CHF holdings to euros instead of counting them 1:1, and it
+  refuses a portfolio whose position currency it cannot identify.
+- **Member deletion with a Revolut connection.** Deleting a family member who had connected Revolut
+  failed with a foreign-key error because `revolut_session.member_id` lacked `ON DELETE CASCADE`;
+  paired PostgreSQL (`V161`) and SQLite (`V8`) migrations now cascade the session on member deletion.
+- **Silent token refresh on bank connector logins and account security routes.** An expired access
+  token during a bank connector sign-in (`/*/auth/*`) or an authenticated `/auth/*` call (2FA
+  settings, active sessions, username change) now silently refreshes and retries instead of failing
+  with 401, and queued concurrent requests reject cleanly instead of hanging when a refresh fails.
+- **Docker Compose hardening, database isolation, and container health checks.** Isolated
+  PostgreSQL onto an internal `db-net` bridge shared only with `app`, added a `pg_isready`
+  health check on `db` with `condition: service_healthy`, added `init: true` to `revolut-auth`
+  to reap orphaned browser children, applied `cap_drop: ["ALL"]`, `no-new-privileges:true`, and
+  memory limits (`512m` for `app`, `1g` for browser sidecars, `256m` for Python sidecars) across
+  both Compose files, and added `HEALTHCHECK` instructions to `services/base/Dockerfile` and
+  `docker/Dockerfile.demo`.
+- **Ownership splits: non-admin owners can no longer add new members.** `PUT /api/accounts/{id}/ownership`
+  now enforces on the server that a non-admin owner may only keep, remove, or re-weight members
+  already in the split (plus themselves); submitting any new member ID returns `403 Forbidden`
+  before looking up the member.
+- **Persistent-token secret verification.** The 2FA trusted-device check, logout revocation,
+  SSO timestamp lookup, persistent-cookie detection, and current-session matching now verify the
+  secret token hash of `persistent_token` in constant time (accepting the previous hash only
+  within the rotation grace window) instead of trusting the public `series_id` alone.
+- **OAuth2 dynamic client registration: reject unsafe `redirect_uris` and bound count and length.**
+  `POST /oauth2/register` now rejects `redirect_uris` entries containing commas, whitespace, or
+  control characters so comma-delimited storage round-trips identically without bypassing the
+  RFC 8252 `https://` / loopback restriction (percent-encoded commas such as `%2C` remain allowed),
+  and caps registrations at 10 URIs and 512 bytes per URI (keeping the 1000-unit combined cap).
+- **Keyboard focus ring visible on buttons, inputs, switches, checkboxes, and selects.** Removed
+  Tailwind `outline-none`, resting shadows, and one-off focus-ring overrides on core interactive UI
+  primitives and custom controls so the centralized `:focus-visible` outline in `index.css` stays
+  visible without double rings in Tailwind CSS v4.
+- **Manual transaction currency default and multi-currency ledger balances.** Adding a manual
+  transaction without an explicit currency now inherits the account's currency instead of defaulting
+  to `EUR`, and manual ledger balance recalculation converts foreign-currency transactions into the
+  account's currency (returning HTTP 422 if a required FX rate is unavailable) so balances and
+  reconstructed snapshots stay aligned.
+- **Admin identity and impersonation checks.** Deleting a member, managing personal MCP access
+  keys (list, revoke, and creation rate-limiting), geocoding rate-limiting, and admin settings
+  integration checks now use the authenticated user's own member ID rather than any `?memberId=`
+  override; `?memberId=` impersonation now refuses all `ADMIN` users (including unactivated peer
+  admins during `ADMIN_RECOVERY_ENABLED=true`), non-managed users, and users with a password set;
+  and `Auth::is_admin()` now requires a session authentication method.
+- **Categorization rule picker preview synchronization.** The rule word picker now fetches its
+  matching-transaction preview through a keyed TanStack Query with request cancellation, clears
+  stale preview rows on token or match-mode edits, and disables rule confirmation while edits are
+  debouncing or a preview is loading so stale transaction IDs cannot be submitted.
+- **Chart contrast, dark-mode scrollbars, and reduced motion.** Light-mode chart series
+  (`--chart-1..5`), destructive button/banner tints, and muted chart/liability labels now meet
+  WCAG contrast floors, dark-mode scrollbars and the property chart cost-basis label follow theme
+  tokens, and the dividends carousel switches from smooth to instant scrolling when
+  `prefers-reduced-motion` is enabled.
+- **Goals: monthly progress on co-owned accounts.** A savings goal linked to a co-owned property,
+  SCPI or loan now counts only the member's ownership share in the monthly actuals, the average
+  monthly contribution and the on-track verdict, matching the current total it is compared with.
+
+- **Foreign-currency loans: EUR valuation.** A `LOAN` account kept in another currency (USD,
+  CHF, GBP…) is now converted to EUR in net worth, balance snapshots, the dashboard's monthly
+  payments and their total. Its repaid percentage is computed in the loan's own currency, so an
+  exchange rate no longer shows fake repayment on day one.
+- **BNP Paribas: transaction deduplication on re-sync and Enable Banking migration.** Stored BNP
+  Paribas sidecar transactions (`bnp:` keys) are now recognised by the shared sidecar key predicate
+  alongside BoursoBank and Revolut, stopping distinct same-day BNP operations from being dropped on
+  re-sync and preventing duplicate rows when syncing the same account through Enable Banking.
+- **First-launch setup wizard completion and reduced-motion intro.** The Done step now stays
+  mounted after `POST /api/setup/complete` flips setup status to complete so auto-login, the
+  summary, and the dashboard button can finish instead of bouncing prematurely to `/`; direct
+  visits to `/setup/done` after setup still redirect to `/`. With `prefers-reduced-motion: reduce`,
+  the greeting now renders statically and advances automatically to the welcome step instead of
+  stalling on a blank screen.
+- **Helm chart hardening and Compose alignment.** Fixed a render panic in `migration-job.yaml` when
+  `app.podLabels` is set to `null`, added `seccompProfile: RuntimeDefault` and
+  `capabilities.drop: [ALL]` to the `app`, `migrate`, and `test-health` pods, enabled
+  `shareProcessNamespace: true` on `revolut-auth` to reap orphaned Camoufox processes, and added
+  `sidecars.lbp-auth.env.LBP_EXTRA_CDN_HOSTS` to eliminate values drift with Compose.
+- **Keyboard navigation, accessible names, and tab semantics.** Account cards, nested pockets,
+  dashboard goal cards, holding rows, and admin call-log rows are now operable via keyboard;
+  icon-only action buttons and mobile bottom-bar links carry localized `aria-label` attributes
+  (CI guards `<Button size="icon…">` buttons); and custom `role="tablist"` bars now implement roving `tabIndex`, arrow/Home/End
+  navigation, and `role="tabpanel"` associations.
+- **Dashboard polling, cache invalidations, and lazy-loaded modals and sync tabs.** Visiting the dashboard no longer mounts `SyncAllModal` while closed (avoiding ~25 eager provider status requests and background polls per minute) while still keeping it mounted until any in-modal sync finishes; `useProviderStatus` and `useTrSessionStatus` no longer invalidate cached views on mount for already-completed syncs; `SyncAllModal`, `AddAccountModal`, and the 28 `/sync` tabs now load lazily; and `PriceFreshnessDot` shares one 30-second clock across live rows and uses the root tooltip provider.
+- **Account edits and cache refresh after manual changes.** Adding, editing or deleting manual
+  transactions, balance snapshots, holdings, accounts, or loan/property/SCPI/ownership metadata now
+  refreshes the account list, dashboard, history, P&L, budget, analysis, goals and dividend views
+  immediately instead of showing stale figures until cache expiry. Editing an account no longer
+  resets unsaved form fields on background price refetches, non-holding accounts no longer poll
+  holdings, and invalid `/accounts/:id` routes no longer fire `NaN` position requests.
+- **Desktop and backend crate version alignment.** Aligned `desktop/src-tauri` and `backend-rs`
+  crate versions with `frontend/package.json` (`1.3.4`), passed `VITE_APP_VERSION` to the desktop
+  release SPA build so in-app version reporting matches the release tag, and enforced version
+  alignment in CI and `make release` so local `make desktop` builds no longer trip the downgrade
+  guard on newer databases.
+- **Full-bleed app icon on macOS 26 and later.** The desktop app now ships an Icon Composer icon
+  (`Assets.car`), so the Dock and Finder show the green tile edge to edge instead of placing the
+  old icon inside a grey frame. Earlier macOS versions keep using `icon.icns`.
+- **Frontend chart dates, Sync tab navigation, and keyboard/storage edge cases.** Charts, loan
+  cards, property cards, and realized P&L dates now parse date-only values at local midnight so
+  months no longer shift backward west of UTC; `/sync` now follows URL `?tab=` and callback
+  changes while mounted; external OAuth redirects validate the `http(s):` scheme; corrupted
+  `sessionStorage` auth state recovers cleanly; Space on a transaction row no longer scrolls the
+  page; and the Vite `/mcp` dev proxy is registered under `server.proxy`.
+- **Design token conformance, contrast, and auth headings.** Standardized status badges and labels
+  on WCAG AA emerald/destructive tokens with dark-mode variants (removing low-contrast greens,
+  emerald progress overrides, and yellow/orange/violet/purple chrome), restored Ledger Ink on
+  balances, targets, and limits previously rendered in Quiet Slate, removed resting shadows on
+  non-floating controls and cards, gave `/login`, `/login/mfa`, and `/activate` proper `<h1>`
+  landmarks while keeping `CardTitle` at 1rem, and fixed malformed `.5` spinner/icon classes.
+
+### Security
+
+- **Container supply-chain pinning and demo HTTP security headers.** `services/base/pin_camoufox.py`
+  now pins `GeoLite2-City.mmdb` to a fixed release tag and `DefaultAddons` to versioned AMO XPI URLs,
+  verifying SHA-256 digests on Camoufox (`x86_64`/`arm64`), GeoLite, and addons before extraction or
+  installation. Base images in `docker/Dockerfile` and `docker/Dockerfile.demo` plus third-party
+  images in `docker/docker-compose.yml` are pinned by version and multi-arch SHA-256 digest.
+  `docker/Dockerfile.demo` disables nginx `server_tokens` and emits the same HTTP security headers as
+  the main app (`Content-Security-Policy`, `X-Content-Type-Options`, `X-XSS-Protection`,
+  `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) across all locations and error responses.
+
+## [1.3.4] — 2026-11-30
+
+### Added
+
+- **Encrypted archive to move an instance between Docker and the desktop app.**
+  `picsou export-archive <out>` packs a PostgreSQL or SQLite instance (database, encryption key,
+  Enable Banking key) into one file sealed with AES-256-GCM under a passphrase from
+  `PICSOU_ARCHIVE_PASSPHRASE`, and `picsou import-archive <in> [--replace]` restores it into a
+  SQLite database with the app stopped. The import checks the archived database in a staging
+  directory first, then moves any previous data to `backups/`, and puts it back if a step fails.
+  First step of #865: importing into PostgreSQL is not supported yet.
+- **Favourite accounts on the dashboard (#805).** A Pin to dashboard button on an account page
+  adds a compact card for that account to your dashboard: its balance and, for an account with
+  holdings, its performance over the selected period. Pins are yours alone, shared accounts
+  included, and change no total.
+
+### Changed
+
+- App icon, favicon and home-screen icons use the emerald coin.
+- **Projection: no source note under a set monthly contribution.** The line saying the monthly
+  contributions come from "Monthly investment" goals now shows only at 0 €, with its link to create
+  one.
+- **What's new: a link to each release on GitHub.** Each version in the What's new dialog links to
+  its full release notes on GitHub, the sidebar card shows up to three lines of the summary, and the
+  1.3.3 highlights list more of its changes.
+
+## [1.3.3] — 2026-11-29
+
+### Added
+
+- **Restore a deleted account (#751).** Settings → Profile & Account lists your deleted accounts
+  with a Restore button. A restored account comes back with its balance history, transactions,
+  holdings and shares, and the next sync updates it again. A restore is refused when a live account
+  with the same provider identifier or the same IBAN and currency exists. A connection removed with
+  the account, a loan link or an SCPI fund link must be set up again.
+- **Daily sync times on the admin page (#756).** The admin picks one to four times a day for the
+  daily bank sync, in `APP_TIMEZONE`. The default stays a single 08:00 sync, and a change applies
+  without a restart. Balance snapshots still run once a day, right after the first sync. To stay
+  within the PSD2 quota, the bank sync runs at most four times per local day, the startup sync
+  included.
+- **Accounts page: balance history chart for checking and savings filters (#807).** On `/accounts`,
+  selecting the Checking or Savings filter now displays the summed balance history of the filtered
+  accounts over the selected period (`7D` to `ALL`, reusing `NetWorthChart`, `TimeRangeSelector`,
+  and the existing history snapshots) instead of hiding the chart, with full privacy-mode masking.
+- **Reference currency from the backend (#849, first step).** Totals, charts and Budget figures
+  no longer hard-code EUR: they use the reference currency `GET /api/setup/status` reports. It is
+  still EUR on every instance, so nothing changes on screen yet; choosing another one comes with
+  the valuation and FX steps.
+- **Banque Populaire: Livret d'Epargne Populaire (LEP).** A Livret d'Epargne Populaire (`3/27`)
+  at Banque Populaire is now imported with its balance and transactions, like a Livret A or PEL,
+  as a provisional kind (an unreadable synthesis entry is listed in `unsupported` rather than
+  failing the sync, and a failed transactions read still imports the balance without transactions
+  except on session expiration, where a 401 after replay ends the sync with `SESSION_EXPIRED`
+  without importing the balance). If you created a LEP by hand, delete or archive it first so net
+  worth does not count it twice. See [Banque Populaire sync](docs/features/banque-populaire.md).
+- **BoursoBank: skipped accounts in the Sync tab (#632).** A PER whose page could not be read now
+  shows by name with the date of the values it keeps, and accounts BoursoBank aggregates from other
+  banks show as a count. A sync whose only BoursoBank account is an unreadable PER now succeeds instead
+  of failing.
+- **Explainable and actionable unclassified diversification amounts.** In Analysis → Diversification,
+  the overall "unclassified" badge and each dimension's (Sectors, Regions) unclassified badge are
+  now buttons that open a breakdown dialog listing every contributing position (including funds
+  below the 50 % published-composition floor) with its ticker/ISIN, account, unclassified amount
+  and share of the holding, reason (`NO_PROFILE`, `LOOKUP_FAILED`, `NO_DATA`, or
+  `INCOMPLETE_COMPOSITION`), and a direct "Classify" button wired to the holding classification
+  modal for `NO_PROFILE`, `LOOKUP_FAILED`, and `NO_DATA` rows on member-owned accounts (while
+  `INCOMPLETE_COMPOSITION` rows show a short explanation instead of overwriting the ETF's partial
+  composition). Each axis's `unclassifiedValueEur` equals the exact sum of its listed positions'
+  rounded amounts, and demo mode reflects saved classifications immediately.
+- **Projection monthly inflow source explanation and detected investment suggestion.** In Analysis →
+  Projection, the monthly contributions card now explains that the figure comes from monthly
+  investment goals and links directly to creating one when at 0 €. When no recurring plan is set
+  (or the configured total is significantly below recent activity), the backend estimates net
+  external monthly inflows into investment and dedicated broker cash accounts as the median of
+  active months across the last 6 rolling months (current month included when positive, requiring
+  activity in at least 2 of the last 3 months, excluding internal transfers, trade executions,
+  dividends, and interest, deducting card spend on broker cash accounts, and rounding to the
+  nearest 10 €) and offers a one-click suggestion that opens a prefilled monthly investment goal
+  without ever auto-injecting detected amounts into the projection.
+
+### Changed
+
+- **Emerald visual identity, two-family typography, coin wordmark, and aligned sidebar navigation.**
+  Replaced the previous blue palette across all interactive chrome (buttons, active tabs, focus
+  rings, sidebar primary tokens, and hardcoded blue chrome utilities) with Emerald (`#0B6B4F` with
+  white ink in light mode; `#49C89B` with `#062A1F` Forest ink in dark mode), preserving pure
+  neutral surfaces and WCAG AA/AAA contrast. Adopted two locally bundled variable fonts (SIL OFL,
+  zero external CDN requests): **Libre Franklin** for the wordmark and all headings (`h1`–`h3`,
+  `PageHeader`, card/dialog/sheet/section titles) and **DM Sans** for body copy, tabular amounts,
+  controls, tables, and charts. Replaced the text brand mark and legacy white logos with the
+  vector coin wordmark (`picsou-wordmark.svg`, redrawn in Libre Franklin) following light and dark
+  themes, and aligned the top of the first desktop sidebar tab flush with the first card below
+  `PageHeader` using shared CSS layout tokens.
+- **Single essential-expense suggestion in the allocation targets dialog.** The "My allocation
+  targets" modal now shows one suggestion instead of two: the estimate derived from observed
+  months (rounded to the euro) is used first for both suggestions and empty-field prefilling, with
+  confirmed Budget recurring expenses kept strictly as a fallback when no estimate is available.
+  The suggestion sits on a single row with a right-aligned text "Use" link and hides whenever the
+  field already matches to the nearest euro.
+- **Consistent colour coding for positive and negative signed amounts.** Positive signed flows and
+  variations (such as the "Upcoming (30 d)" card, upcoming capital income — total and individual
+  dividend rows — net cycle balance, P&L, gains, and incoming transactions) now use the same WCAG AA
+  Growth Green (`text-emerald-700 dark:text-emerald-400`) through a single shared helper
+  (`signedAmountClass` / `<CurrencyDisplay colorBySign />`), paired with Alert Red
+  (`text-destructive`) for negative variations while zero amounts, balances, totals, targets, and
+  limits stay in neutral Ledger Ink.
+
+### Fixed
+
+- **Chromium connectors start in the Linux AppImage (#867).** The bundled Python no longer
+  inherits the `PYTHONHOME` the AppImage launcher exports, so the Chromium download and the
+  Chromium sidecars (Corum, Amundi, Caisse d'Epargne, …) start instead of failing with
+  "No module named 'encodings'".
+- **Natixis Interépargne: support multi-company e-mail logins with optional company number (#637).**
+  When an e-mail address is linked to multiple companies at Natixis Interépargne
+  (`PASSWORD_COMPANY_NUMBER`), the login form now offers an optional numeric company number field
+  that both the native Rust sidecar and the Python `natixis-auth` sidecar send as a JSON integer on
+  the follow-up `/auth/v1/authenticationModes/search` call, unblocking password + SMS/e-mail/voice
+  authentication instead of failing with `MFA_TYPE_UNSUPPORTED`.
+- **Card lines with a masked card number no longer get a single-digit merchant label (#827).**
+  Masked card numbers (such as `123456******7` on Caisse d'Epargne statements) are now stripped
+  before unwrapping payment-processor prefixes (`PAYPAL *…`, `SUMUP *…`), so the card mask's last
+  `*` is no longer taken for a processor separator. Running "Re-categorize" recomputes the merchant
+  label and brand match for existing uncategorized lines without a migration.
+- **Caisse d'Epargne / Banque Populaire: a current account without a `contractPfmId` no longer fails the whole sync (#859).**
+  A family-1 current account carrying an explicit `identification.contractPfmId: null` is now listed in
+  `unsupported` (keyed by `contract:<contractId.id>`, with its cards skipped) so every other account
+  imports normally; a missing `contractPfmId` key or a malformed non-null id still fails loudly.
+  Synthesis parse errors now also log the failing field path (with no account data) before returning
+  `UPSTREAM_FORMAT_CHANGED`.
+- **Interactive Brokers is now found when searching "ibkr", and both connector pickers search the same text (#876).** The Sync page and the "Add account" modal now share one connector catalog and search across each connector's label, description, and keywords (including `ibkr`, `boursorama`, `transferwise`, `amex`, and `lbp`). The README brokerage section also lists every shipped broker (Trade Republic, Bourse Direct, DEGIRO, and Interactive Brokers / IBKR).
+- **Fortuneo: sign-in no longer stalls behind the cookie banner.** When the consent banner appeared after
+  the login form, it covered the "Connexion" button and the sign-in timed out. The banner is now dismissed
+  again before the click, with Enter as a fallback.
+- **Hidden accounts no longer count in the essential-expense estimate.** A current account synced
+  twice, with one copy hidden, counted every debit twice.
+- **Hidden accounts no longer fill the categorization queue.** Their rows count nowhere in the
+  budget, yet they still showed in the "to categorize" list and its counts, were sent to the AI
+  categorization job, and were counted by the rule preview and "Apply rules". A bank account synced
+  by two connectors, one copy hidden, no longer adds its rows to the queue twice. Hiding or showing
+  an account now refreshes the budget pages and the queue right away (#838).
+- **Crédit Mutuel Épargne Salariale and Natixis fund codes are no longer sent to Yahoo Finance.**
+  The holdings page still asked live prices for their `CMES-` and `NATIXIS-` codes, and the weekly
+  dividend pass asked their dividends, which only got a 404 each time. Neither asks for them now.
+- **An expired BoursoBank session asks for a new login with the in-process connector.** BoursoBank
+  sends an expired session to its logout page, then to another domain, and the connector answered
+  "BoursoBank changed its pages" for good. It now reads that redirect as an expired session, so
+  Picsou logs in again with saved credentials or asks you to.
+- **CIC logins confirmed on the phone go through with the in-process connector.** CIC closes an
+  idle connection just as the next confirmation check goes out on it, and that one failed check
+  withdrew the login as "CIC is temporarily unavailable". The check (and its withdrawal) is now
+  sent again once on a fresh connection, for CIC and Crédit Mutuel Épargne Salariale alike.
+- **Unclassified amounts and wrong synthetic-ETF exposure in Analysis → Diversification.**
+  - Summed distinct raw sub-sector/country labels mapping to the same canonical key while never
+    summing identical raw labels: known Boursorama 2-way French sector collisions (`Biens de
+    consommation cycliques`, `Finance`) are disambiguated against justETF's top-4 sectors by
+    closest weight or routed to `other`, unrecognized labels are logged at debug level, and
+    frontend country labels fall back to `Intl.DisplayNames` in the active language.
+  - Placed top-N ETF composition tails (`50 % ≤ sum < 99 %`, or any `≥ 50 %` distribution carrying
+    an explicit `other` slice from the source) into a classified `other` (`Autres` / `Others`)
+    slice excluded from the Herfindahl / effective-position score, normalized near-complete
+    distributions (`≥ 99 %` with no explicit `other`, or `> 100 %` overshoot) to 100 %, left `< 50 %`
+    remainders unclassified to avoid masking broken scrapes, and aligned the legend and drill-down
+    percentage for merged `Others` slices.
+  - Detected synthetic ETFs whose Boursorama page exposes the physical swap substitution/collateral
+    basket instead of the tracked index (for example BNP Easy STOXX Europe 600 showing 53 %
+    financials and no UK/Switzerland), replacing it with an exact broad-index physical proxy ETF
+    (rejecting sector, regional, exclusion, factor, and thematic sub-indices) or justETF's index
+    breakdown — and dropping the substitution basket with a warning if neither is available.
+  - Restored directly held stock country resolution from valid ISIN prefixes (skipping Boursorama
+    when an ISIN is already known, including supranational `XS…` codes) and Boursorama's quote page
+    (`fv_code_isin`), forwarded persisted `security_profile.isin` on `/api/securities/{ticker}/insight`,
+    allowed raw-ISIN funds unknown to Yahoo to resolve through ETF composition providers, excluded
+    registered crypto coins held in brokerage accounts from equity diversification, prioritized
+    never-fetched profiles ahead of expired `OK` rows while preserving `OK` profiles on 429/network
+    errors, and scheduled an atomic, staggered one-time startup recheck of incomplete profiles.
+- **Past values priced through a wrong ticker are corrected.** At the next start, the past daily
+  values of accounts holding a line by ISIN are recomputed from the ISIN's daily prices on the
+  days its old ticker named another listing, such as the BoursoBank PEA inflated by about
+  30 000 EUR (#683, #705). Values entered by hand are never changed.
+
+## [1.3.2] — 2026-11-26
+
+### Added
+
+- **Analysis allocation targets prefill from recurring expenses.** In the "My allocation targets"
+  dialog, the compulsory monthly expenses field now prefills (rounded to the euro, without
+  auto-saving) from the monthly total of active confirmed recurring expenses known in Budget, with
+  a provenance hint; when a value is already saved and differs, a discreet inline suggestion offers
+  to apply it.
 - **French life-insurance companies in the manual account provider picker (#798).** When adding or
   editing a manual assurance vie or PER account, the provider field now suggests the main French
   insurers (CNP Assurances, Suravenir, Groupama, Abeille Assurances, Generali, Spirica, AXA,
@@ -39,8 +539,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Settings → System "Check for updates" button to the Tauri updater, showing either "Up to date"
   or the available version with a direct Install button.
 
+### Changed
+
+- **Cleaner signed performance figures in chart tooltips and holding summaries.** Removed the
+  redundant "Plus ou moins-value" / "Gain / Loss" visible label beside signed, color-coded
+  performance amounts in the `NetWorthChart` tooltip and the holding detail modal's position
+  summary, keeping a screen-reader-only performance label for accessibility and removing the
+  unused `dashboard.gainLoss` translation key from all locales. Where a label is still needed (the
+  Accounts page chart title, the holdings table columns and the Excel export columns), it now reads
+  "Gain" ("Gewinn", "Ganancia").
+- **Settings → System → About no longer shows a duplicate "What's new" button.** Release notes
+  remain accessible from the sidebar "Discover Picsou" card, leaving the About footer with only
+  update controls and the GitHub link.
+- **Price history by ISIN.** A holding that carries an ISIN now has its daily history recorded
+  under the ISIN from the ISIN sources (justETF, Yahoo on the reference listing, Boursorama), and
+  the holding chart, the range P&L and the 24H chart read it. On the 24H chart such a line stays
+  flat at its current value (ISIN quote first, else the bank's value) instead of following the
+  hourly series of a ticker that may name another listing (#702).
+- **Manual entries and CSV imports keep the ISIN.** A buy or sell entered by ISIN, by hand or in
+  a CSV import, now keeps the ISIN on its line and is priced by it, instead of only through the
+  ticker it resolved to. Manual lines stored under a ticker whose ISIN is known are linked to it
+  at startup (#703).
+
 ### Fixed
 
+- **Trade Republic PEA imported as a single account (#804).** When Trade Republic session claims
+  list several `sec` or `cash` entries under `tax_wrapper_fr`, the connector now consolidates all
+  of them into one `TR PEA` (`tr_pea`) account with its positions, cash pocket, balance, and
+  imported transactions instead of creating separate `tr_pea`, `tr_pea_2`, and `tr_pea_3` accounts.
+  For members already affected by #804, the next sync moves positions and balance onto `TR PEA`
+  and zeroes out `TR PEA 2` and `TR PEA 3` to prevent double counting; those empty accounts can
+  then be deleted in the UI and will not reappear on reconnect.
+- **Enable Banking restricted mode on empty authorized sessions (#752).** When Enable Banking
+  returns an `AUTHORIZED` session with zero accounts after the polling window (on completion or on
+  retry), Picsou now persists the `ENABLE_BANKING_NO_ACCOUNTS` error code on the requisition, stops
+  background retries until the member reconnects, explains the likely restricted-mode cause in Sync
+  and the Sync All dialog with a direct Reconnect action, and integrates the code with the
+  broken-connector report button. The bank picker, Admin → Integrations → Enable Banking, README,
+  and docs now also remind members to link each bank's accounts in the Enable Banking Control Panel
+  first when using restricted mode.
+- **Opt-in browser bank sidecars in SQLite Docker Compose (#804).** `docker/compose.sqlite.yml` now
+  defines the 11 browser-based bank connectors not covered by `APP_NATIVE_SIDECARS=true` (including
+  `tr-auth` for Trade Republic, the 7 other Chromium connectors, and the 3 Camoufox connectors)
+  behind their opt-in Compose profiles (`tr`, `revolut`, …, `all-connectors`) and forwards
+  `APP_SIDECAR_API_KEY` to both `app` and each sidecar, so Trade Republic and other browser
+  connectors no longer fail with "sidecar is unreachable" on SQLite Docker deployments. Without a
+  profile, `docker/compose.sqlite.yml` still starts only the `app` container.
+- **24H chart and holding edits for employee-savings funds.** The 24H net-worth chart no longer
+  asks Yahoo for market quotes on Crédit Mutuel Épargne Salariale and Natixis Interépargne funds,
+  keeping them flat at the site's valuation instead of returning 404s on fund codes or substituting
+  a matching ticker's hourly series. Editing a holding's buy-in on those synced accounts also keeps
+  the site's valuation instead of clearing it until the next sync.
+- **A bank login approved in the bank's app on the same phone is kept again.** Approving
+  Sécur'Pass (Caisse d'Epargne, Banque Populaire) or a CIC / CMES push sends the browser to the
+  background, and the phone drops the pending request. Since 1.3.0 the backend then stopped the
+  login too, so the session was never stored and the panel kept waiting for an approval already
+  given. A login completion now runs to its end whatever happens to the browser's request.
+- **Safety-net CTA opens the allocation targets modal.** On Analysis → Pyramid, clicking the
+  "Set monthly expenses" button in the Safety net card now opens the "My targets" modal with focus
+  on the compulsory monthly expenses input instead of navigating to Settings → Profile, where that
+  field does not exist. The surrounding hints across all four locales now also state that monthly
+  expenses are configured in "My targets".
+- **Enable Banking callback on Picsou Desktop (#590).** Connecting or reconnecting a bank through
+  Enable Banking in the desktop app now opens the bank's authorization flow in a dedicated
+  "Enable Banking" WebView window instead of navigating the main window away. Any redirect whose
+  path ends with `/sync/callback` is intercepted and cancelled before loading, closing the popup
+  and forwarding the callback query to the main window so `BankSyncTab` finishes linking in place.
+  Closing the window early returns control to Sync cleanly, and the desktop setup wizard now
+  proposes the fixed `https://localhost/sync/callback` URL (which does not need to exist). Docker
+  and web installs are unchanged.
 - **Accounts page header actions wrap on mobile (#800).** The Export data, Add account, Reorder,
   and tab-specific buttons in the Accounts page header now wrap across lines on narrow screens
   (matching the Account detail page header) instead of staying forced onto a single row.
@@ -48,6 +615,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Retraite Entreprises", moved the saver's space and stopped showing the saver number; every sync
   failed with an upstream format error. Plans now take an id without that number, and an
   account imported before moves to it with its history.
+- **Crédit Mutuel Épargne Salariale funds keep the site's valuation.** Like Natixis Interépargne,
+  CMES funds are no longer priced from market quotes: a page that values the account, the hourly
+  price refresh and the price backfill no longer ask Yahoo for their `CMES-<fund code>` tickers
+  (a 404 every time), and a fund with an ISIN shows the site's value instead of a market quote.
 - **BPCE insurer contract classification after provider rename (#487).** Caisse d'Epargne and
   Banque Populaire synced PER and assurance-vie contracts are now classified from their stable
   sync provenance (`ce_` / `bp_` external account ID prefix) and exposed via `isInsurerContract`
