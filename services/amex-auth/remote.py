@@ -137,7 +137,15 @@ class Attempts:
     # ── lifecycle ───────────────────────────────────────────────────────
 
     def profile_dir(self, profile_key: str) -> str:
-        return os.path.join(profiles_root(), profile_key)
+        # The request models already check the pattern; this is the last stop before a path
+        # that `forget` deletes, so it checks again and confirms the result stays under the root.
+        if not PROFILE_KEY_RE.fullmatch(profile_key):
+            raise ValueError("invalid profile key")
+        root = os.path.realpath(profiles_root())
+        path = os.path.realpath(os.path.join(root, profile_key))
+        if not path.startswith(root + os.sep) or os.path.dirname(path) != root:
+            raise ValueError("invalid profile key")
+        return path
 
     def _live_for(self, profile_key: str) -> list[Attempt]:
         return [a for a in self.items.values() if a.live and a.profile_key == profile_key]

@@ -680,7 +680,7 @@ export function SidecarSessionPanel({
             <DialogPrimitive.Content
               aria-describedby={undefined}
               onEscapeKeyDown={(event) => event.preventDefault()}
-              className="fixed inset-0 z-50 flex flex-col bg-background outline-none"
+              className="fixed inset-0 z-50 flex flex-col bg-background"
             >
               <div
                 className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"

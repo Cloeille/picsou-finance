@@ -269,6 +269,11 @@ class LifecycleTest(AttemptTestCase):
         self.assertTrue(os.path.exists(other))
         self.assertEqual(self.launcher.displays[0].stopped, 1)
 
+    def test_a_profile_key_cannot_leave_the_profiles_root(self):
+        for key in ("..", "../etc", "member-1/../..", "", "Member-1", "a/b"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.attempts.profile_dir(key)
+
     async def test_close_all_stops_every_attempt(self):
         await self.attempts.start("member-1", 412, 860)
         await self.attempts.start("member-2", 412, 860)
