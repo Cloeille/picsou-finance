@@ -1,0 +1,1 @@
+- Stack Enable Banking error banners vertically on narrow mobile screens and clarify that restricted-mode accounts (including other family members' banks) must be linked on the instance's Enable Banking application.
