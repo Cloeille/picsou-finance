@@ -2677,3 +2677,343 @@ async fn tools_call_enforces_timeout() {
         "expected timed-out tool error, got is_err={is_err}, text={text:?}"
     );
 }
+
+// ─── 6. Transaction hook (POST /mcp/hooks/transactions, #721) ───────────────
+
+mod hook {
+    use picsou::ledger::accounts::{self, NewAccount};
+    use picsou::ledger::model::AccountType;
+    use picsou::testing::{Client, TestApp, epoch};
+    use reqwest::StatusCode;
+    use serde_json::{Value, json};
+
+    struct Fixture {
+        app: TestApp,
+        alice: Client,
+        user_id: i64,
+        account_id: i64,
+        food: i64,
+    }
+
+    /// Alice's manual checking account, a "carrefour" rule into Food and a 100 Food envelope.
+    async fn fixture() -> Fixture {
+        let app = TestApp::with_admin().await;
+        let (user_id, member) = app.create_member("alice", "password-1234").await;
+        let alice = app.login("alice", "password-1234").await;
+        let mut draft = NewAccount::new(member, "Courant", AccountType::Checking);
+        draft.currency = "EUR".into();
+        let account = accounts::insert(&app.state.db, &draft, epoch())
+            .await
+            .unwrap();
+        let r = alice
+            .post("/api/categories")
+            .json(&json!({"name": "Food", "kind": "EXPENSE"}))
+            .send()
+            .await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        let food = r.json()["id"].as_i64().unwrap();
+        let r = alice
+            .post("/api/categorization-rules")
+            .json(&json!({"matchType": "KEYWORD", "pattern": "carrefour", "categoryId": food}))
+            .send()
+            .await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        let r = alice
+            .post("/api/budgets")
+            .json(&json!({"categoryId": food, "monthlyLimit": 100}))
+            .send()
+            .await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        Fixture {
+            app,
+            alice,
+            user_id,
+            account_id: account.id,
+            food,
+        }
+    }
+
+    async fn post(app: &TestApp, bearer: Option<&str>, body: &Value) -> reqwest::Response {
+        let mut req = reqwest::Client::new()
+            .post(format!("{}/mcp/hooks/transactions", app.base_url))
+            .json(body);
+        if let Some(b) = bearer {
+            req = req.bearer_auth(b);
+        }
+        req.send().await.unwrap()
+    }
+
+    fn payment(account_id: i64, key: &str) -> Value {
+        json!({
+            "accountId": account_id,
+            "date": "2026-01-14",
+            "amount": -92,
+            "description": "CARTE CARREFOUR CITY PARIS",
+            "idempotencyKey": key,
+        })
+    }
+
+    async fn rows(app: &TestApp, account_id: i64) -> i64 {
+        picsou::db::query_scalar("SELECT COUNT(*) FROM \"transaction\" WHERE account_id = $1")
+            .bind(account_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_payment_is_categorized_and_answers_its_envelope() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+
+        let r = post(&f.app, Some(&key), &payment(f.account_id, "sms-1")).await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let body: Value = r.json().await.unwrap();
+        assert_eq!(body["transaction"]["categoryId"], f.food);
+        assert_eq!(body["transaction"]["categoryName"], "Food");
+        assert_eq!(body["transaction"]["isManual"], true);
+        assert_eq!(body["envelope"]["categoryId"], f.food);
+        assert_eq!(body["envelope"]["percent"].as_f64(), Some(92.0));
+        assert_eq!(body["envelope"]["remaining"].as_f64(), Some(8.0));
+        assert_eq!(body["envelope"]["overBudget"], false);
+
+        // The row is a manual one like the UI's: it shows up in the account's list.
+        let list = f
+            .alice
+            .get(&format!("/api/accounts/{}/transactions", f.account_id))
+            .send()
+            .await
+            .json();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_replayed_key_answers_the_first_row_without_booking_it_twice() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+
+        let first: Value = post(&f.app, Some(&key), &payment(f.account_id, "sms-1"))
+            .await
+            .json()
+            .await
+            .unwrap();
+        let again = post(&f.app, Some(&key), &payment(f.account_id, "sms-1")).await;
+        assert_eq!(again.status(), StatusCode::OK);
+        let again: Value = again.json().await.unwrap();
+        assert_eq!(again["transaction"]["id"], first["transaction"]["id"]);
+        assert_eq!(again["envelope"]["percent"].as_f64(), Some(92.0));
+        assert_eq!(rows(&f.app, f.account_id).await, 1);
+
+        let other = post(&f.app, Some(&key), &payment(f.account_id, "sms-2")).await;
+        assert_eq!(other.status(), StatusCode::CREATED);
+        assert_eq!(rows(&f.app, f.account_id).await, 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_replays_book_one_row() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+        let body = payment(f.account_id, "race");
+        let calls = (0..4).map(|_| post(&f.app, Some(&key), &body));
+        let statuses: Vec<StatusCode> = futures::future::join_all(calls)
+            .await
+            .into_iter()
+            .map(|r| r.status())
+            .collect();
+        assert!(
+            statuses
+                .iter()
+                .all(|s| *s == StatusCode::CREATED || *s == StatusCode::OK),
+            "{statuses:?}"
+        );
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|s| **s == StatusCode::CREATED)
+                .count(),
+            1
+        );
+        assert_eq!(rows(&f.app, f.account_id).await, 1);
+    }
+
+    #[tokio::test]
+    async fn the_hook_needs_a_transactions_write_key() {
+        let f = fixture().await;
+        let body = payment(f.account_id, "sms-1");
+
+        assert_eq!(
+            post(&f.app, None, &body).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            post(&f.app, Some("psk_invalid000000000000000000000000"), &body)
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let read_only = f
+            .app
+            .create_access_key(f.user_id, &["transactions:read", "accounts:write"])
+            .await;
+        assert_eq!(
+            post(&f.app, Some(&read_only), &body).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        // A browser session is not a credential for /mcp/**.
+        let r = f
+            .alice
+            .post("/mcp/hooks/transactions")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(r.status, 401);
+        assert_eq!(rows(&f.app, f.account_id).await, 0);
+    }
+
+    #[tokio::test]
+    async fn the_hook_writes_only_to_the_key_owners_manual_accounts() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+        let (_, bob) = f.app.create_member("bob", "password-1234").await;
+        let bobs = accounts::insert(
+            &f.app.state.db,
+            &NewAccount::new(bob, "Bob", AccountType::Checking),
+            epoch(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            post(&f.app, Some(&key), &payment(bobs.id, "x"))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+
+        let (_, alice_member) =
+            picsou::db::query_as::<(i64, i64)>("SELECT id, member_id FROM app_user WHERE id = $1")
+                .bind(f.user_id)
+                .fetch_one(&f.app.state.db)
+                .await
+                .unwrap();
+        let mut synced = NewAccount::new(alice_member, "Synced", AccountType::Checking);
+        synced.is_manual = false;
+        let synced = accounts::insert(&f.app.state.db, &synced, epoch())
+            .await
+            .unwrap();
+        let r = post(&f.app, Some(&key), &payment(synced.id, "x")).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rows(&f.app, synced.id).await, 0);
+        let pea = accounts::insert(
+            &f.app.state.db,
+            &NewAccount::new(alice_member, "PEA", AccountType::Pea),
+            epoch(),
+        )
+        .await
+        .unwrap();
+        let r = post(&f.app, Some(&key), &payment(pea.id, "x")).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rows(&f.app, bobs.id).await, 0);
+    }
+
+    #[tokio::test]
+    async fn the_hook_validates_its_body_and_follows_mcp_enabled() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+        let r = post(
+            &f.app,
+            Some(&key),
+            &json!({"accountId": f.account_id, "amount": -1, "description": "x"}),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let errors: Value = r.json().await.unwrap();
+        assert!(errors["errors"].get("idempotencyKey").is_some(), "{errors}");
+        for bad in [
+            json!({"amount": 0}),
+            json!({"amount": 1_000_000_000_000i64}),
+            json!({"currency": " AE"}),
+        ] {
+            let mut body = payment(f.account_id, "bad");
+            body.as_object_mut()
+                .unwrap()
+                .extend(bad.as_object().unwrap().clone());
+            let r = post(&f.app, Some(&key), &body).await;
+            assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        }
+        assert_eq!(rows(&f.app, f.account_id).await, 0);
+
+        let disabled = TestApp::builder()
+            .with_admin()
+            .env("MCP_ENABLED", "false")
+            .spawn()
+            .await;
+        let (uid, _) = disabled.create_member("carol", "password-1234").await;
+        let key = disabled
+            .create_access_key(uid, &["transactions:write"])
+            .await;
+        assert_eq!(
+            post(&disabled, Some(&key), &payment(1, "x")).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn a_foreign_payment_reads_its_rate_before_the_writer_opens() {
+        use crate::writer_free::{Slow, stays_writable_while};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let yahoo = MockServer::start().await;
+        let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.25},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.25]}]}
+            }], "error": null}
+        })));
+        Mock::given(method("GET"))
+            .and(path("/v8/finance/chart/AEDEUR=X"))
+            .respond_with(slow)
+            .mount(&yahoo)
+            .await;
+        let app = TestApp::builder()
+            .with_admin()
+            .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+            .spawn()
+            .await;
+        let (user_id, member) = app.create_member("alice", "password-1234").await;
+        let account = accounts::insert(
+            &app.state.db,
+            &NewAccount::new(member, "Courant", AccountType::Checking),
+            epoch(),
+        )
+        .await
+        .unwrap();
+        let key = app
+            .create_access_key(user_id, &["transactions:write"])
+            .await;
+        let mut body = payment(account.id, "aed-1");
+        body["currency"] = json!("AED");
+
+        let r = stays_writable_while(&app.state.db, &asked, post(&app, Some(&key), &body)).await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let body: Value = r.json().await.unwrap();
+        assert_eq!(body["transaction"]["nativeCurrency"], "AED");
+        assert_eq!(rows(&app, account.id).await, 1);
+    }
+}
