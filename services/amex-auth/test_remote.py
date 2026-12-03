@@ -43,9 +43,11 @@ class FakeLauncher:
     def __init__(self):
         self.calls = []
         self.displays = []
+        self.accessible = False
 
-    async def __call__(self, profile_dir, width, height, attempt_id):
+    async def __call__(self, profile_dir, width, height, attempt_id, accessible=False):
         self.calls.append((profile_dir, width, height, attempt_id))
+        self.accessible = accessible
         fake = FakeDisplay()
         self.displays.append(fake)
         return fake
@@ -618,7 +620,7 @@ class RoutesTest(unittest.TestCase):
 
     def test_every_remote_route_is_behind_the_sidecar_key(self):
         with self.client() as client:
-            for method, path in (("POST", "/remote/start"), ("GET", "/remote/status/x"),
+            for method, path in (("POST", "/remote/start"), ("POST", "/remote/relogin"), ("GET", "/remote/status/x"),
                                  ("POST", "/remote/cancel/x"), ("POST", "/remote/forget"),
                                  ("POST", "/remote/reconcile")):
                 with self.subTest(path=path):
@@ -639,6 +641,8 @@ class ChildEnvTest(unittest.TestCase):
 
 class LaunchDisplayTest(unittest.IsolatedAsyncioTestCase):
     """What launch_display passes to the two processes, with the subprocess call recorded."""
+
+    accessible = False
 
     async def asyncSetUp(self):
         self.calls = []
@@ -667,17 +671,22 @@ class LaunchDisplayTest(unittest.IsolatedAsyncioTestCase):
         async def ready(path, xvnc):
             self.socket_dir_mode = os.stat(os.path.dirname(path)).st_mode & 0o777
 
+        async def present(path, process, what):
+            pass
+
         for target in (
             patch.object(display, "SOCKET_DIR", self.tmp.name),
             patch.object(display.asyncio, "create_subprocess_exec", fake_exec),
             patch.object(display, "_wait_for_socket", ready),
+            patch.object(display, "_wait_for_path", present),
+            patch.object(display, "A11Y_SETTLE_SECONDS", 0),
             patch.object(display.os, "killpg"),
             patch.dict(os.environ, {"APP_SIDECAR_API_KEY": "sidecar-secret", "PATH": "/usr/bin", "HOME": "/home/amex"}),
         ):
             target.start()
             self.addCleanup(target.stop)
         self.profile_dir = profile_dir
-        self.display = await display.launch_display(profile_dir, 412, 860, "abc")
+        self.display = await display.launch_display(profile_dir, 412, 860, "abc", accessible=self.accessible)
         self.addAsyncCleanup(self.display.stop)
 
     async def test_xvnc_has_no_tcp_listener_and_a_private_0600_unix_socket(self):
@@ -701,11 +710,31 @@ class LaunchDisplayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("env", kwargs)
                 self.assertNotIn("APP_SIDECAR_API_KEY", kwargs["env"])
                 self.assertEqual(kwargs["env"]["PATH"], "/usr/bin")
-        self.assertEqual(self.calls[1][1]["env"]["DISPLAY"], self.display_number())
+        self.assertEqual(self.calls[-1][1]["env"]["DISPLAY"], self.display_number())
 
     def display_number(self):
         argv, _ = self.calls[0]
         return argv[1]
+
+
+class AccessibleLaunchDisplayTest(LaunchDisplayTest):
+    """A relogin display adds a dbus session and the AT-SPI launcher, without loosening the environment."""
+
+    accessible = True
+
+    async def test_the_accessibility_stack_starts_between_xvnc_and_firefox(self):
+        self.assertEqual([argv[0] for argv, _ in self.calls], ["Xvnc", "dbus-daemon", "/usr/libexec/at-spi-bus-launcher", "firefox"])
+
+    async def test_the_bus_socket_lives_in_the_private_directory_and_firefox_gets_the_bus(self):
+        socket_dir = os.path.dirname(self.display.socket_path)
+        bus = f"unix:path={os.path.join(socket_dir, 'dbus.sock')}"
+        self.assertIn(f"--address={bus}", self.calls[1][0])
+        firefox_env = self.calls[3][1]["env"]
+        self.assertEqual(firefox_env["DBUS_SESSION_BUS_ADDRESS"], bus)
+        self.assertEqual(firefox_env["GNOME_ACCESSIBILITY"], "1")
+        self.assertEqual(self.display.a11y_env["DBUS_SESSION_BUS_ADDRESS"], bus)
+        await self.display.stop()
+        self.assertFalse(os.path.exists(socket_dir))
 
 
 class LaunchDisplayFailureTest(unittest.IsolatedAsyncioTestCase):
