@@ -286,19 +286,25 @@ pub async fn calls(
     let offset = int_param(&query, "offset", 0)?.max(0);
     let page = offset / limit;
     let viewer_member_id = auth.user.member_id;
-    // Exclude independent family members (other than the admin caller) so the diagnostic log
-    // never exposes unshared transaction labels, amounts, or categorization prompts.
+    // Allowlist only unscoped entries, the admin caller's own entries, and managed non-independent
+    // profiles so the diagnostic log never exposes an independent (or deleted) member's unshared
+    // transaction labels, amounts, or categorization prompts.
     let items: Vec<AiCallLogResponse> = crate::db::query_as(
         "SELECT id, created_at, member_id, transaction_id, merchant_label, batch_id::text AS batch_id, provider, model, prompt, \
          response, prompt_tokens, completion_tokens, total_tokens, latency_ms, status, error, chosen_slug, \
          confidence, applied FROM ai_call_log \
-         WHERE NOT EXISTS ( \
-             SELECT 1 FROM app_user u \
-             JOIN family_member m ON m.id = u.member_id \
-             WHERE u.member_id = ai_call_log.member_id \
-               AND u.member_id <> $1 \
-               AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '' OR m.is_managed = false) \
-         ) \
+         WHERE ai_call_log.member_id IS NULL \
+            OR ai_call_log.member_id = $1 \
+            OR EXISTS ( \
+                SELECT 1 FROM family_member m \
+                WHERE m.id = ai_call_log.member_id \
+                  AND m.is_managed = true \
+                  AND NOT EXISTS ( \
+                      SELECT 1 FROM app_user u \
+                      WHERE u.member_id = m.id \
+                        AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '') \
+                  ) \
+            ) \
          ORDER BY created_at DESC LIMIT $2 OFFSET $3",
     )
     .bind(viewer_member_id)
@@ -308,13 +314,18 @@ pub async fn calls(
     .await?;
     let (total, total_tokens): (i64, i64) = crate::db::query_as(
         "SELECT count(*), COALESCE(sum(total_tokens), 0)::bigint FROM ai_call_log \
-         WHERE NOT EXISTS ( \
-             SELECT 1 FROM app_user u \
-             JOIN family_member m ON m.id = u.member_id \
-             WHERE u.member_id = ai_call_log.member_id \
-               AND u.member_id <> $1 \
-               AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '' OR m.is_managed = false) \
-         )",
+         WHERE ai_call_log.member_id IS NULL \
+            OR ai_call_log.member_id = $1 \
+            OR EXISTS ( \
+                SELECT 1 FROM family_member m \
+                WHERE m.id = ai_call_log.member_id \
+                  AND m.is_managed = true \
+                  AND NOT EXISTS ( \
+                      SELECT 1 FROM app_user u \
+                      WHERE u.member_id = m.id \
+                        AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '') \
+                  ) \
+            )",
     )
     .bind(viewer_member_id)
     .fetch_one(&state.db)

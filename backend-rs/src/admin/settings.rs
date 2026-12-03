@@ -794,9 +794,13 @@ pub async fn update_ai(
 
     let provider = req.provider.unwrap_or_default();
     let next_provider = AiProvider::from_key(Some(&provider));
+    // Serialize concurrent AI config saves and apply provider, base URL, and key atomically in
+    // one transaction so overlapping writes can never pair an API key with a different origin.
+    let _write_guard = state.admin.ai_config_write.lock().await;
+    let mut tx = state.db.begin().await?;
     let saved_provider =
-        AiProvider::from_key(settings::read(&state, AI_PROVIDER).await?.as_deref());
-    let saved_base_url = settings::read(&state, AI_BASE_URL)
+        AiProvider::from_key(settings::read_with(&mut tx, AI_PROVIDER).await?.as_deref());
+    let saved_base_url = settings::read_with(&mut tx, AI_BASE_URL)
         .await?
         .unwrap_or_default();
     let saved_effective_base = {
@@ -827,30 +831,24 @@ pub async fn update_ai(
             None => None,
         }
     };
-    // The key is cleared before the provider or base URL is written: a failed or concurrent write
-    // must never leave the old key paired with a different provider or host origin.
     if host_changed {
-        settings::upsert(&state.db, AI_API_KEY, "").await?;
+        settings::upsert(&mut tx, AI_API_KEY, "").await?;
     }
-    settings::upsert(&state.db, AI_PROVIDER, &provider).await?;
+    settings::upsert(&mut tx, AI_PROVIDER, &provider).await?;
+    settings::upsert(&mut tx, AI_MODEL, req.model.as_deref().unwrap_or_default()).await?;
     settings::upsert(
-        &state.db,
-        AI_MODEL,
-        req.model.as_deref().unwrap_or_default(),
-    )
-    .await?;
-    settings::upsert(
-        &state.db,
+        &mut tx,
         AI_BASE_URL,
         req.base_url.as_deref().unwrap_or_default(),
     )
     .await?;
     if let Some(key) = key {
-        settings::upsert(&state.db, AI_API_KEY, &key).await?;
+        settings::upsert(&mut tx, AI_API_KEY, &key).await?;
     }
     if let Some(n) = req.max_concurrency {
-        settings::upsert(&state.db, AI_MAX_CONCURRENCY, &n.to_string()).await?;
+        settings::upsert(&mut tx, AI_MAX_CONCURRENCY, &n.to_string()).await?;
     }
+    tx.commit().await?;
     tracing::info!(
         "setup.ai.configured provider={}",
         crate::identity::common::log_safe(&provider)

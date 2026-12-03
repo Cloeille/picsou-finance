@@ -1833,4 +1833,27 @@ async fn admin_diagnostic_logs_exclude_independent_members_private_entries() {
     assert!(urls.contains(&"https://api.enablebanking.com/sessions/admin"));
     assert!(urls.contains(&"https://api.enablebanking.com/sessions/managed"));
     assert!(!urls.contains(&"https://api.enablebanking.com/sessions/private"));
+
+    // Deleting the independent member must not re-expose their buffered Enable Banking calls.
+    assert_eq!(
+        admin
+            .delete(&format!("/api/family/members/{independent}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let eb_log_after_delete = admin
+        .get("/api/admin/enablebanking/call-log")
+        .send()
+        .await
+        .json();
+    let urls_after: Vec<&str> = eb_log_after_delete
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(urls_after.len(), 3);
+    assert!(!urls_after.contains(&"https://api.enablebanking.com/sessions/private"));
 }

@@ -31,6 +31,7 @@ pub struct Runtime {
     pub status: status::Cache,
     pub telemetry: telemetry::Sends,
     pub ai_http: reqwest::Client,
+    pub ai_config_write: tokio::sync::Mutex<()>,
 }
 
 impl Default for Runtime {
@@ -40,6 +41,7 @@ impl Default for Runtime {
             status: status::Cache::default(),
             telemetry: telemetry::Sends::default(),
             ai_http: crate::ai::provider::build_http_client(),
+            ai_config_write: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -146,13 +148,20 @@ impl EnableBankingCallLog {
 
     /// Newest first.
     pub fn entries(&self) -> Vec<CallEntry> {
-        self.entries_excluding(&std::collections::HashSet::new())
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .iter()
+            .rev()
+            .map(|rec| rec.entry.clone())
+            .collect()
     }
 
-    /// Newest first, excluding entries attributed to any member in `excluded_members`.
-    pub fn entries_excluding(
+    /// Newest first, keeping only unscoped calls and entries whose member is in `allowed_members`.
+    pub fn entries_allowed(
         &self,
-        excluded_members: &std::collections::HashSet<i64>,
+        allowed_members: &std::collections::HashSet<i64>,
     ) -> Vec<CallEntry> {
         self.0
             .lock()
@@ -160,12 +169,24 @@ impl EnableBankingCallLog {
             .entries
             .iter()
             .rev()
-            .filter(|rec| {
-                rec.member_id
-                    .is_none_or(|id| !excluded_members.contains(&id))
-            })
+            .filter(|rec| rec.member_id.is_none_or(|id| allowed_members.contains(&id)))
             .map(|rec| rec.entry.clone())
             .collect()
+    }
+
+    /// Removes every buffered call attributed to `member_id` (used when deleting a member).
+    pub fn remove_member(&self, member_id: i64) {
+        let mut buffer = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut removed_chars = 0usize;
+        buffer.entries.retain(|rec| {
+            if rec.member_id == Some(member_id) {
+                removed_chars += body_chars(&rec.entry);
+                false
+            } else {
+                true
+            }
+        });
+        buffer.body_chars = buffer.body_chars.saturating_sub(removed_chars);
     }
 
     pub fn clear(&self) {
@@ -177,20 +198,24 @@ async fn eb_call_log(
     State(state): State<AppState>,
     auth: crate::auth::Auth,
 ) -> crate::error::AppResult<axum::Json<Vec<CallEntry>>> {
-    let excluded: std::collections::HashSet<i64> = crate::db::query_scalar::<i64>(
-        "SELECT u.member_id FROM app_user u \
-         JOIN family_member m ON m.id = u.member_id \
-         WHERE u.member_id <> $1 \
-           AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '' OR m.is_managed = false)",
+    let allowed: std::collections::HashSet<i64> = crate::db::query_scalar::<i64>(
+        "SELECT m.id FROM family_member m \
+         WHERE m.id = $1 \
+            OR ( \
+                m.is_managed = true \
+                AND NOT EXISTS ( \
+                    SELECT 1 FROM app_user u \
+                    WHERE u.member_id = m.id \
+                      AND (u.is_activated = true OR u.role = 'ADMIN' OR trim(u.password_hash) <> '') \
+                ) \
+            )",
     )
     .bind(auth.user.member_id)
     .fetch_all(&state.db)
     .await?
     .into_iter()
     .collect();
-    Ok(axum::Json(
-        state.admin.eb_calls.entries_excluding(&excluded),
-    ))
+    Ok(axum::Json(state.admin.eb_calls.entries_allowed(&allowed)))
 }
 
 async fn clear_eb_call_log(State(state): State<AppState>) -> StatusCode {
