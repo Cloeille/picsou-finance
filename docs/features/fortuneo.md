@@ -244,26 +244,21 @@ it understates rather than invents value. Shares held beyond the replay (a
 transfer in) are left alone, and an account that reports no holdings is replayed
 as before.
 
-What the replay cannot price joins every day at today's figure, so the history
+What the replay cannot price joins the history at today's figure, so the history
 meets today's live point instead of stepping up to it on the sync day. A line
-held today with no price on any day of the replay (an unlisted share, a
-loyalty-bonus line quoted under its own ISIN) is counted at the value the
-provider reports (else quantity x current price when quoted in euros), from the
-first ledger row naming it (the replay's first day when none does). Its basis is
-its average buy-in, else the provider's value minus its reported P&L (as the live
-valuation computes it), else its value. "No price" means none at any date: a
-listed line priced only today, or missing from a partial backfill, is not frozen
-at its value. When the replay finds no price at all for an account that has
-trades (most likely a failed backfill), it draws nothing, so the next sync can
-fill the days instead of keeping flat ones; an account whose traded lines are
-all unpriced has nothing to wait for and is drawn. A line the trades build up
-counts at today's unit value times the shares replayed as held each day; a line
-the trades never move (shares transferred in) counts whole from its first ledger
-row. Tickers are compared upper-cased. An account without a separate
-`cash_balance` gets no cash pocket in its history. The cash pocket is counted at today's
-balance on every day: the ledger never records what funded the account, so its
-past balance cannot be walked back. Both are approximations of the past, chosen
-over a curve that is short of them every day before the sync.
+held today that has never been priced, at any date and under its ticker or its
+ISIN (an unlisted share, a loyalty-bonus line quoted under its own ISIN), counts
+at the value the provider reports (else quantity x current price when quoted
+explicitly in euros); holdings of one ticker add up. Its basis follows the live
+valuation (`valuation::cost_basis_of`): the provider's value minus its reported
+P&L, else the average buy-in, else its value. A line the trades move counts at
+today's unit value times the shares replayed as held each day, nothing before its
+first trade; a line no trade moves (shares transferred in) counts whole from the
+first ledger row naming it. When the replay finds no price at all while a traded
+line has been priced somewhere (most likely a failed backfill), it draws nothing,
+so the next sync can fill the days instead of keeping flat ones. The fixed lines
+describe today's holdings, so an anchor older than the account's last sync
+carries none back. Days drawn by an earlier version keep their figures.
 
 Prices for every traded or held ticker and existing account snapshots are loaded in
 two range queries before the daily replay. The day loop performs no repository
@@ -293,12 +288,14 @@ was restarted and the account synced a second time. The backfill runs outside
 the commit transaction and a failure only shortens the curve: it never fails the
 import.
 
-The securities cash pocket is not walked back: the legacy history page reports
-securities operations only, never a transfer funding the account, so past cash
-could only be extrapolated by assuming the account was never fed. It is counted
-at today's balance on every reconstructed day instead (see above), in value and
-basis alike, so the P&L is unaffected and the curve does not step on the day the
-live point takes over.
+The securities cash pocket is deliberately excluded from the reconstructed
+value. The legacy history page reports securities operations only, never a
+transfer funding the account, so past cash could only be extrapolated by
+assuming the account was never fed, and counting today's cash on past days would
+count recent sale proceeds twice (the shares sold are still drawn before the
+sale). Cash therefore enters value and basis identically on the live point and
+the P&L is unaffected, but the balance curve does step by the cash pocket on the
+day the live point takes over.
 
 The normal snapshot scheduler may later replace the current day, but older
 reconstructed days remain available.

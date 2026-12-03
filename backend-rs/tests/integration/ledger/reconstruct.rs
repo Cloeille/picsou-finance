@@ -851,7 +851,7 @@ async fn a_settlement_dated_buy_not_yet_in_holdings_does_not_understate_history(
 }
 
 #[tokio::test]
-async fn lines_without_prices_and_the_cash_pocket_join_the_history_at_todays_value() {
+async fn lines_without_prices_join_the_history_at_todays_value_and_the_cash_stays_out() {
     // Without them the history stopped at the priced lines and the live point stepped up by the
     // unlisted shares and the cash, on the day of the sync.
     let (app, member) = app().await;
@@ -929,11 +929,12 @@ async fn lines_without_prices_and_the_cash_pocket_join_the_history_at_todays_val
     assert_eq!(
         snapshots_of(&app, pea.id).await,
         vec![
-            // The priced line and the cash; the unlisted line is not named yet.
-            (days_ago(3).to_string(), d("850"), d("850")),
+            // The priced line only: the unlisted line is not named yet, and the cash (50 today) is
+            // never carried back.
+            (days_ago(3).to_string(), d("800"), d("800")),
             // From its first ledger row on, at its reported value and its buy-in basis.
-            (days_ago(2).to_string(), d("1350"), d("1250")),
-            (days_ago(1).to_string(), d("1350"), d("1250")),
+            (days_ago(2).to_string(), d("1300"), d("1200")),
+            (days_ago(1).to_string(), d("1300"), d("1200")),
             (today().to_string(), d("1350"), d("1350")),
         ]
     );
@@ -1020,9 +1021,9 @@ async fn a_line_without_prices_that_was_bought_is_not_also_a_position_to_price()
     assert_eq!(
         snapshots_of(&app, pea.id).await,
         vec![
-            (days_ago(3).to_string(), d("850"), d("850")),
-            (days_ago(2).to_string(), d("1350"), d("1250")),
-            (days_ago(1).to_string(), d("1350"), d("1250")),
+            (days_ago(3).to_string(), d("800"), d("800")),
+            (days_ago(2).to_string(), d("1300"), d("1200")),
+            (days_ago(1).to_string(), d("1300"), d("1200")),
             (today().to_string(), d("1350"), d("1350")),
         ]
     );
@@ -1095,8 +1096,8 @@ async fn an_unknown_cost_on_a_priced_line_keeps_the_fixed_lines_known_basis() {
     assert_eq!(
         snapshots_of(&app, pea.id).await,
         vec![
-            // 800 (value, unknown cost) + 400 (100 x 4) + 50 (cash).
-            (days_ago(1).to_string(), d("1350"), d("1250")),
+            // 800 (value, unknown cost) + 400 (100 x 4); the cash stays out.
+            (days_ago(1).to_string(), d("1300"), d("1200")),
             (today().to_string(), d("1350"), d("1350")),
         ]
     );
@@ -1173,7 +1174,7 @@ async fn rebuilt(app: &TestApp, pea: &Account) -> Vec<(String, Decimal, Decimal)
 }
 
 #[tokio::test]
-async fn a_fixed_lines_basis_falls_back_to_value_minus_reported_pnl_and_zero_cash_is_left_out() {
+async fn a_fixed_lines_basis_falls_back_to_value_minus_reported_pnl() {
     let (app, member) = app().await;
     let pea = pea_with_lines(
         &app,
@@ -1294,6 +1295,8 @@ async fn no_price_at_all_over_the_replay_draws_nothing_rather_than_flat_days() {
         "80",
     )
     .await;
+    // KEPT is a listed line (it has today's quote), yet nothing over the replay window.
+    price(&app, "KEPT", today(), "80").await;
     picsou::ledger::holdings::insert(
         &app.state.db,
         pea.id,
@@ -1384,7 +1387,7 @@ async fn an_account_whose_traded_lines_are_all_unpriced_is_drawn() {
         .unwrap();
     let history = rebuilt(&app, &pea).await;
     // No buy-in nor reported P&L: the line's basis is its value.
-    assert_eq!(history[0], (days_ago(2).to_string(), d("550"), d("550")));
+    assert_eq!(history[0], (days_ago(2).to_string(), d("500"), d("500")));
 }
 
 #[tokio::test]
@@ -1460,4 +1463,194 @@ async fn an_unpriced_line_built_up_by_trades_counts_the_shares_held_each_day() {
     let history = rebuilt(&app, &pea).await;
     assert_eq!(history[0], (days_ago(3).to_string(), d("900"), d("880")));
     assert_eq!(history[2], (days_ago(1).to_string(), d("1800"), d("1600")));
+}
+
+async fn holding_line(
+    app: &TestApp,
+    account_id: i64,
+    ticker: &str,
+    quantity: &str,
+    value: &str,
+    isin: Option<&str>,
+) {
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        account_id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: ticker.to_owned(),
+            isin: isin.map(str::to_owned),
+            quantity: d(quantity),
+            provider_value_eur: Some(d(value)),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_line_priced_under_its_isin_is_not_frozen_at_its_value() {
+    // XYZ has no price under its ticker but has one under its ISIN (#702): a priced line, left out
+    // as any untraded priced line is, not drawn flat at its value.
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[("KEPT", "10", Some("800"), None, None, None, None)],
+    )
+    .await;
+    holding_line(&app, pea.id, "XYZ", "5", "500", Some("FR0000000009")).await;
+    price(&app, "FR0000000009", today(), "100").await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(3).to_string(), d("800"), d("800")));
+}
+
+#[tokio::test]
+async fn a_sold_out_line_that_was_never_priced_does_not_hold_the_history_back() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "GONE",
+        "10",
+        "5",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Sell,
+        "GONE",
+        "10",
+        "5",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Buy,
+        "UNLISTED",
+        "100",
+        "4",
+    )
+    .await;
+    holding_line(&app, pea.id, "UNLISTED", "100", "500", None).await;
+    let pea = accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(2).to_string(), d("500"), d("500")));
+}
+
+#[tokio::test]
+async fn a_traded_unpriced_line_counts_nothing_before_its_first_trade() {
+    // A dividend row names the line before it is bought: the line still counts from its purchase.
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[("KEPT", "10", Some("800"), None, None, None, None)],
+    )
+    .await;
+    holding_line(&app, pea.id, "UNLISTED", "100", "500", None).await;
+    let mut dividend = NewTransaction::new(pea.id, days_ago(3), "DIVIDEND", d("5"));
+    dividend.is_manual = false;
+    dividend.tx_type = Some(TransactionType::Dividend);
+    dividend.ticker = Some("UNLISTED".to_owned());
+    transactions::insert(&app.state.db, &dividend, now())
+        .await
+        .unwrap();
+    trade(
+        &app,
+        pea.id,
+        days_ago(1),
+        TransactionType::Buy,
+        "UNLISTED",
+        "100",
+        "5",
+    )
+    .await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(3).to_string(), d("800"), d("800")));
+    assert_eq!(history[1], (days_ago(2).to_string(), d("800"), d("800")));
+    assert_eq!(history[2], (days_ago(1).to_string(), d("1300"), d("1300")));
+}
+
+#[tokio::test]
+async fn two_unpriced_holdings_of_one_ticker_in_two_spellings_are_one_line() {
+    // The same ticker in two spellings (the unique key is case-sensitive): 5 + 1 shares held
+    // today (600); 1 share bought first, then 5: one sixth of the line before.
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[("KEPT", "10", Some("800"), None, None, None, None)],
+    )
+    .await;
+    holding_line(&app, pea.id, "ABC", "5", "500", None).await;
+    holding_line(&app, pea.id, "abc", "1", "100", None).await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "ABC",
+        "1",
+        "100",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(1),
+        TransactionType::Buy,
+        "ABC",
+        "5",
+        "100",
+    )
+    .await;
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(3).to_string(), d("900"), d("900")));
+    assert_eq!(history[2], (days_ago(1).to_string(), d("1400"), d("1400")));
+}
+
+#[tokio::test]
+async fn an_anchor_older_than_the_holdings_sync_carries_no_fixed_line_back() {
+    // The holdings were synced after the anchor (the member sweep can anchor on an older
+    // snapshot): today's unpriced lines do not describe that anchor's days.
+    let (app, member) = app().await;
+    let pea = pea_with_lines(
+        &app,
+        member,
+        "0",
+        &[("KEPT", "10", Some("800"), None, None, None, None)],
+    )
+    .await;
+    holding_line(&app, pea.id, "UNLISTED", "100", "500", None).await;
+    picsou::db::query("UPDATE account SET last_synced_at = $2 WHERE id = $1")
+        .bind(pea.id)
+        .bind(now() + chrono::Days::new(2))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let pea = accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let history = rebuilt(&app, &pea).await;
+    assert_eq!(history[0], (days_ago(3).to_string(), d("800"), d("800")));
 }

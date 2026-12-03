@@ -325,8 +325,7 @@ struct Position {
 /// What the replay cannot price is added at today's figure, so the history meets today's live
 /// point instead of stepping up to it: a line held today that has no price at all (an unlisted
 /// share, a loyalty-bonus line under its own ISIN) at the value the provider reports, from the
-/// first day the ledger mentions it; and the cash pocket, at today's balance, since the ledger
-/// never records what funded the account.
+/// first day the ledger mentions it. The cash pocket stays out (see [`fixed_lines`]).
 async fn securities(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -378,38 +377,56 @@ async fn securities(
             .into_iter()
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
-    // "Without a price" means never priced, at any date: a listed line priced only today, or
-    // missing from a partial backfill of the window, must not be frozen at its value. Tickers
-    // are compared upper-cased throughout; the lookup asks for both spellings.
-    let ever_priced: HashSet<String> = super::prices::priced_tickers(
-        &mut *conn,
-        &holdings
-            .iter()
-            .flat_map(|h| [h.ticker.clone(), h.ticker.to_uppercase()])
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>(),
-    )
-    .await?
-    .into_iter()
-    .map(|t| t.to_uppercase())
-    .collect();
-    let fixed = fixed_lines(account, &holdings, ledger, &ever_priced, first_day);
+    // "Without a price" means never priced, at any date and under any key: a listed line priced
+    // only today, missing from a partial backfill of the window, or quoted under its ISIN (#702),
+    // must not be frozen at its value. Tickers are compared upper-cased in this test.
+    let lookup: Vec<String> = holdings
+        .iter()
+        .flat_map(|h| {
+            [Some(h.ticker.clone()), h.isin.clone()]
+                .into_iter()
+                .flatten()
+                .flat_map(|key| [key.to_uppercase(), key])
+        })
+        .chain(trades.iter().filter_map(|tx| tx.ticker.clone()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let ever_priced: HashSet<String> = super::prices::priced_tickers(&mut *conn, &lookup)
+        .await?
+        .into_iter()
+        .map(|t| t.to_uppercase())
+        .collect();
+    // The fixed lines are today's holdings: only an anchor at least as recent as their sync may
+    // carry them back (the member sweep can anchor on an older snapshot).
+    let current = account
+        .last_synced_at
+        .is_none_or(|synced| as_of >= synced.date_naive());
+    let fixed = if current {
+        fixed_lines(&holdings, ledger, &ever_priced, first_day)
+    } else {
+        Vec::new()
+    };
     // A line counted at its fixed value is not also a position to price: a trade of it would
     // otherwise ask for a price it has none of and drop the whole day.
-    let fixed_tickers: HashSet<String> = fixed.iter().filter_map(|l| l.ticker.clone()).collect();
-    // No price at all over the replay while a traded line is a priced one: the backfill most
-    // likely failed. Drawing now would write days from the fixed lines alone, which a later sync
-    // could never correct (existing rows are kept), so the holes are left for it to fill. An
-    // account whose traded lines are all unpriced has nothing to wait for and is drawn.
+    let fixed_tickers: HashSet<String> = fixed.iter().map(|l| l.ticker.clone()).collect();
+    // No price at all over the replay while a traded line has been priced somewhere: the
+    // backfill most likely failed. Drawing now would write days from the fixed lines alone,
+    // which a later sync could never correct (existing rows are kept), so the holes are left for
+    // it to fill. Lines that were never priced (held or sold out) leave nothing to wait for.
     let awaits_prices = trades.iter().any(|tx| {
         tx.ticker
             .as_deref()
-            .is_some_and(|t| !fixed_tickers.contains(&t.to_uppercase()))
+            .is_some_and(|t| ever_priced.contains(&t.to_uppercase()))
     });
     if prices_map.is_empty() && awaits_prices {
         return Ok(Vec::new());
     }
+    // The lines the trades move: such a line counts nothing before its first trade.
+    let traded: HashSet<String> = trades
+        .iter()
+        .filter_map(|tx| tx.ticker.as_deref().map(str::to_uppercase))
+        .collect();
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
     let excess = unrecorded_exits(&holdings, &anchor_trades);
 
@@ -427,7 +444,7 @@ async fn securities(
             &held,
             &excess,
             &fixed_tickers,
-            fixed_on(&fixed, day, &held, &excess),
+            fixed_on(&fixed, day, &held, &traded),
             &prices_map,
         ) {
             add_if_absent(&mut created, account, day, value, invested, &mut existing);
@@ -478,11 +495,11 @@ fn unrecorded_exits(
         .collect()
 }
 
-/// A value the replay cannot draw from prices, held at today's figure from `from` on.
+/// A held line the replay cannot draw from prices, at today's figure.
 #[derive(Debug, Clone)]
 struct FixedLine {
-    /// The line's ticker, upper-cased; None for the cash pocket.
-    ticker: Option<String>,
+    /// Upper-cased ticker.
+    ticker: String,
     /// From when the whole line counts, for a line the trades never move (shares transferred in).
     from: NaiveDate,
     value: Decimal,
@@ -492,28 +509,35 @@ struct FixedLine {
     quantity: Decimal,
 }
 
-/// The lines held today that have never had a price, and the cash pocket. A line
-/// is valued as the provider reports it (else quantity x current price, when quoted in euros) and
-/// counted from the first ledger row naming it, the replay's first day when none does; its basis
-/// is its average buy-in when known, else its value (no invented gain). A line that has prices but
-/// no trades (shares transferred in) is left out, as the replay always did.
+/// The lines held today that have never had a price, one per ticker (two holdings of one ticker
+/// add up). A line is valued as the provider reports it (else quantity x current price when
+/// explicitly quoted in euros); its basis follows `valuation::cost_basis_of` (the provider's
+/// value minus P&L, else the average buy-in, else the value, so no gain is invented). A line the
+/// trades never move counts whole from the first ledger row naming it (the replay's first day
+/// when none does). A line that has prices but no trades (shares transferred in) is left out, as
+/// the replay always did. The cash pocket is left out: the ledger records no deposit, so its
+/// past balance is unknown, and counting today's on past days would double recent sale proceeds.
 fn fixed_lines(
-    account: &Account,
     holdings: &[AccountHolding],
     ledger: &[Transaction],
     ever_priced: &HashSet<String>,
     first_day: NaiveDate,
 ) -> Vec<FixedLine> {
-    let mut lines = Vec::new();
+    let mut lines: Vec<FixedLine> = Vec::new();
     for holding in holdings {
-        if holding.quantity <= Decimal::ZERO || ever_priced.contains(&holding.ticker.to_uppercase())
-        {
+        let ticker = holding.ticker.to_uppercase();
+        let priced = ever_priced.contains(&ticker)
+            || holding
+                .isin
+                .as_deref()
+                .is_some_and(|isin| ever_priced.contains(&isin.to_uppercase()));
+        if holding.quantity <= Decimal::ZERO || priced {
             continue;
         }
         let in_euros = holding
             .quote_currency
             .as_deref()
-            .is_none_or(|c| c.trim().eq_ignore_ascii_case("EUR"));
+            .is_some_and(|c| c.trim().eq_ignore_ascii_case("EUR"));
         let Some(value) = holding.provider_value_eur.or_else(|| {
             holding
                 .current_price
@@ -525,19 +549,6 @@ fn fixed_lines(
         if value <= Decimal::ZERO {
             continue;
         }
-        let from = ledger
-            .iter()
-            .filter(|tx| {
-                tx.ticker
-                    .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case(&holding.ticker))
-            })
-            .map(|tx| tx.date)
-            .min()
-            .unwrap_or(first_day);
-        // As the live valuation does (valuation::cost_basis_of): what the provider says it cost
-        // (value minus reported P&L), else the average buy-in, else the value itself (no
-        // invented gain).
         let basis = super::valuation::provider_cost_basis_eur(holding)
             .or_else(|| {
                 holding
@@ -545,56 +556,62 @@ fn fixed_lines(
                     .map(|unit| round8(unit * holding.quantity))
             })
             .unwrap_or(value);
+        if let Some(line) = lines.iter_mut().find(|l| l.ticker == ticker) {
+            line.value += value;
+            line.basis += basis;
+            line.quantity += holding.quantity;
+            continue;
+        }
+        let from = ledger
+            .iter()
+            .filter(|tx| {
+                tx.ticker
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(&ticker))
+            })
+            .map(|tx| tx.date)
+            .min()
+            .unwrap_or(first_day);
         lines.push(FixedLine {
-            ticker: Some(holding.ticker.to_uppercase()),
+            ticker,
             from,
             value,
             basis,
             quantity: holding.quantity,
         });
     }
-    if let Some(cash) = account.cash_balance.filter(|c| *c > Decimal::ZERO) {
-        lines.push(FixedLine {
-            ticker: None,
-            from: first_day,
-            value: cash,
-            basis: cash,
-            quantity: Decimal::ZERO,
-        });
-    }
     lines
 }
 
-/// The value and basis the fixed lines add on `day`: a line the trades build up at today's unit
-/// value and basis times the shares replayed as held that day; any other line (and the cash
-/// pocket) whole, from its `from` day on.
+/// The value and basis the fixed lines add on `day`: a line the trades move at today's unit value
+/// and basis times the shares replayed as held that day (nothing before its first trade); any
+/// other line whole, from its `from` day on.
 fn fixed_on(
     lines: &[FixedLine],
     day: NaiveDate,
     held: &BTreeMap<String, Position>,
-    excess: &HashMap<String, Decimal>,
+    traded: &HashSet<String>,
 ) -> (Decimal, Decimal) {
     let mut total = (Decimal::ZERO, Decimal::ZERO);
     for line in lines {
-        let replayed = line.ticker.as_deref().and_then(|ticker| {
-            held.iter()
-                .find(|(t, _)| t.eq_ignore_ascii_case(ticker))
-                .map(|(t, position)| position.quantity - excess.get(t).copied().unwrap_or_default())
-        });
-        let share = match replayed {
-            // Built up by trades: the share of today's line held that day.
-            Some(quantity) if line.quantity > Decimal::ZERO => {
-                if quantity <= Decimal::ZERO {
-                    continue;
-                }
-                divide(quantity.min(line.quantity), line.quantity, 8, HALF_UP)
+        if traded.contains(&line.ticker) {
+            // Capped at today's quantity, so the holdings anchor has nothing to add here.
+            let quantity = held
+                .iter()
+                .filter(|(t, _)| t.eq_ignore_ascii_case(&line.ticker))
+                .map(|(_, position)| position.quantity)
+                .sum::<Decimal>()
+                .min(line.quantity);
+            if quantity <= Decimal::ZERO {
+                continue;
             }
-            Some(_) => continue,
-            None if line.from <= day => Decimal::ONE,
-            None => continue,
-        };
-        total.0 += line.value * share;
-        total.1 += line.basis * share;
+            // Multiplied before dividing, so a whole line stays exact.
+            total.0 += divide(line.value * quantity, line.quantity, 8, HALF_UP);
+            total.1 += divide(line.basis * quantity, line.quantity, 8, HALF_UP);
+        } else if line.from <= day {
+            total.0 += line.value;
+            total.1 += line.basis;
+        }
     }
     total
 }
