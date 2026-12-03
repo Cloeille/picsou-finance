@@ -4,6 +4,7 @@
 use crate::db::AsDbHandle;
 use crate::db::DbHandle;
 use std::collections::{BTreeSet, HashSet};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -205,16 +206,6 @@ async fn do_sync(
 
     let now = state.clock.now();
     let today = state.clock.today();
-    let history = fetch_trade_history(
-        state,
-        connection,
-        (&token, &query_id),
-        &statement,
-        member_id,
-        today,
-    )
-    .await;
-    let trades = &history.lines;
     // Asked before the transaction opens: OpenFIGI for the ticker of each position, then the
     // quotes of those tickers, which the valuation written below reads. Inside the transaction
     // these calls would keep SQLite's only writer for as long as the providers take to answer.
@@ -241,18 +232,6 @@ async fn do_sync(
         for position in &data.positions {
             needs.isin(position.isin.as_deref());
         }
-        for trade in trades
-            .iter()
-            .filter(|t| t.trade.account_id == data.account_id)
-        {
-            needs.isin(trade.trade.isin.as_deref());
-            // Kept in its own currency without a rate: the reconstruction converts it.
-            if trade.trade.fx_rate_to_base.is_none()
-                && let Some(currency) = trade.trade.currency.as_deref()
-            {
-                needs.currency(currency);
-            }
-        }
         needs.merge(
             valuation::needs_of_external(
                 &mut conn,
@@ -264,11 +243,8 @@ async fn do_sync(
         resolved.push(tickers);
     }
     state.ledger.prices.prefetch(&needs, today).await;
-    backfill_trade_prices(state, trades).await;
 
     let mut tx = state.db.begin().await?;
-    // Two overlapping syncs would both find a trade new and insert it twice.
-    members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
     let mut responses = Vec::with_capacity(statement.len());
     for (data, tickers) in statement.iter().zip(resolved) {
         if let Some(response) = upsert_account(
@@ -285,6 +261,107 @@ async fn do_sync(
             responses.push(response);
         }
     }
+    connection::mark_synced(&mut tx, connection.id, now).await?;
+    tx.commit().await?;
+    tracing::info!(
+        "IBKR sync complete for member {member_id}: {} account(s) updated",
+        responses.len()
+    );
+    start_trade_history(state, connection, (token, query_id), statement, member_id);
+    Ok(responses)
+}
+
+/// The connections whose trade history is being imported in the background.
+static HISTORY_RUNNING: LazyLock<Mutex<HashSet<i64>>> = LazyLock::new(Mutex::default);
+
+/// Whether the connection's trade history is still being imported in the background.
+pub fn trade_history_running(connection_id: i64) -> bool {
+    HISTORY_RUNNING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&connection_id)
+}
+
+/// Clears the running flag however the import ends, a panic included.
+struct HistoryRun(i64);
+
+impl Drop for HistoryRun {
+    fn drop(&mut self) {
+        HISTORY_RUNNING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+/// Imports the trade history in the background once the positions are committed: a first import
+/// takes several Flex requests (and rate-limit waits), which a page waiting for the sync answer
+/// would abandon, cancelling the work with it. One import per connection at a time.
+fn start_trade_history(
+    state: &AppState,
+    connection: &IbkrConnection,
+    (token, query_id): (String, String),
+    statement: Vec<IbkrAccountData>,
+    member_id: i64,
+) {
+    if !statement.iter().any(|data| data.reports_trades) {
+        return;
+    }
+    if !HISTORY_RUNNING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(connection.id)
+    {
+        tracing::info!("IBKR: trade history already being imported for member {member_id}");
+        return;
+    }
+    let run = HistoryRun(connection.id);
+    let state = state.clone();
+    let connection = connection.clone();
+    tokio::spawn(async move {
+        let _run = run;
+        let credentials = (token.as_str(), query_id.as_str());
+        if let Err(e) =
+            import_trade_history(&state, &connection, credentials, &statement, member_id).await
+        {
+            tracing::warn!("IBKR: trade history import failed for member {member_id}: {e}");
+        }
+    });
+}
+
+/// Fetches the trades, stores the new ones, deletes the cancelled ones and redraws the past of
+/// every account whose ledger changed, then records the day the history was fetched through.
+async fn import_trade_history(
+    state: &AppState,
+    connection: &IbkrConnection,
+    credentials: (&str, &str),
+    statement: &[IbkrAccountData],
+    member_id: i64,
+) -> AppResult<()> {
+    let today = state.clock.today();
+    let history =
+        fetch_trade_history(state, connection, credentials, statement, member_id, today).await;
+    if history.accounts.is_empty() {
+        return Ok(());
+    }
+    // Asked before the transaction opens, like the positions' prices.
+    let mut needs = PriceNeeds::default();
+    for line in &history.lines {
+        needs.isin(line.trade.isin.as_deref());
+        // Kept in its own currency without a rate: the reconstruction converts it.
+        if line.trade.fx_rate_to_base.is_none()
+            && let Some(currency) = line.trade.currency.as_deref()
+        {
+            needs.currency(currency);
+        }
+    }
+    state.ledger.prices.prefetch(&needs, today).await;
+    backfill_trade_prices(state, &history.lines).await;
+
+    let now = state.clock.now();
+    let mut tx = state.db.begin().await?;
+    // A sync of the same member must not interleave its writes with these.
+    members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
     for account_id in &history.accounts {
         let external_id = format!("ibkr_{account_id}");
         let Some(account) =
@@ -299,13 +376,11 @@ async fn do_sync(
         // A sync writes one point dated today; the trades establish the days before. In its own
         // savepoint and never fatal: the history is drawn from the trades, it is not the import.
         let mut savepoint = tx.begin().await?;
-        let prices = &*state.ledger.prices;
-        let balance = account.current_balance;
         match reconstruct::reconstruct(
             &mut savepoint.as_handle(),
             &account,
-            prices,
-            balance,
+            &*state.ledger.prices,
+            account.current_balance,
             today,
             now,
         )
@@ -318,16 +393,11 @@ async fn do_sync(
             }
         }
     }
-    connection::mark_synced(&mut tx, connection.id, now).await?;
     if let Some(through) = history.fetched_through {
         connection::mark_trades_fetched(&mut tx, connection.id, through).await?;
     }
     tx.commit().await?;
-    tracing::info!(
-        "IBKR sync complete for member {member_id}: {} account(s) updated",
-        responses.len()
-    );
-    Ok(responses)
+    Ok(())
 }
 
 /// `tickers` is resolve_tickers' answer for `data`.

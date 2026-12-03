@@ -27,6 +27,11 @@ const WINDOW_DAYS: u64 = 365;
 /// Too many requests from this token (about ten a minute); the trade history takes several.
 const RATE_LIMITED: &str = "1018";
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
+/// "Statement is not available": seen on a dated request between two that succeeded for the same
+/// account, so asked again like a rate limit before the history gives up.
+const NOT_AVAILABLE: &str = "1003";
+/// Pause between two dated requests, to stay under the rate limit.
+const WINDOW_PAUSE: Duration = Duration::from_secs(3);
 const RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
 
 /// One open position as IBKR reports it; amounts in the security's native currency, which
@@ -106,9 +111,12 @@ pub async fn fetch_trades(
 ) -> AppResult<IbkrTrades> {
     let base = state.config.sync_url("ibkr-flex");
     let mut trades = IbkrTrades::default();
-    for (start, end) in windows(from, to) {
-        // Any error fails the whole history, 1003 ("Statement is not available") included: a
-        // window is never taken as empty, which would lose its trades for good.
+    for (index, (start, end)) in windows(from, to).into_iter().enumerate() {
+        if index > 0 {
+            tokio::time::sleep(WINDOW_PAUSE).await;
+        }
+        // Any error left after the retries fails the whole history, 1003 included: a window is
+        // never taken as empty, which would lose its trades for good.
         let reference_code = send_request(state, base, token, query_id, Some((start, end))).await?;
         let statement = poll_statement(state, base, token, &reference_code).await?;
         let parsed = parse_trades(&statement)?;
@@ -153,10 +161,13 @@ async fn send_request(
     let root = loop {
         let root = parse(&get(state, &url).await?)?;
         let code = child_text(&root, "ErrorCode");
-        if code.as_deref() == Some(RATE_LIMITED) && attempt < MAX_RATE_LIMIT_RETRIES {
+        let retried = code.as_deref() == Some(RATE_LIMITED)
+            || (range.is_some() && code.as_deref() == Some(NOT_AVAILABLE));
+        if retried && attempt < MAX_RATE_LIMIT_RETRIES {
             attempt += 1;
             tracing::info!(
-                "IBKR Flex rate limit reached, waiting {}s",
+                "IBKR Flex answered {}, waiting {}s",
+                code.as_deref().unwrap_or_default(),
                 (RATE_LIMIT_WAIT * attempt).as_secs()
             );
             tokio::time::sleep(RATE_LIMIT_WAIT * attempt).await;

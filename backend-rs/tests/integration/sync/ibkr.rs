@@ -76,8 +76,27 @@ impl Fixture {
         response.json()
     }
 
+    /// Waits for the trade history the sync may have started in the background.
     async fn sync(&self) -> (StatusCode, Value) {
         let response = self.admin.post("/api/ibkr/sync").send().await;
+        let connection: Option<i64> =
+            picsou::db::query_scalar("SELECT id FROM ibkr_connection WHERE member_id = $1")
+                .bind(self.member_id)
+                .fetch_optional(&self.app.state.db)
+                .await
+                .unwrap();
+        if let Some(id) = connection {
+            for _ in 0..1200 {
+                if !ibkr::trade_history_running(id) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            assert!(
+                !ibkr::trade_history_running(id),
+                "the trade history never finished"
+            );
+        }
         (response.status, response.json())
     }
 
@@ -1049,12 +1068,13 @@ const FAIL_1003: &str = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>
     <ErrorMessage>Statement is not available.</ErrorMessage></FlexStatementResponse>";
 
 #[tokio::test]
-async fn a_rate_limited_window_is_asked_again() {
+async fn a_rate_limited_or_unavailable_window_is_asked_again() {
     let f = Fixture::new().await;
     f.connect().await;
     f.price("IWDA", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.flex_history(TRADES).await;
+    f.dated_answer("20241201", FAIL_1003, Some(1)).await;
     f.dated_answer(
         "20251201",
         "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1018</ErrorCode>\
@@ -1066,8 +1086,8 @@ async fn a_rate_limited_window_is_asked_again() {
 
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The second window was asked again after the wait.
-    assert_eq!(f.history_ranges().await.len(), 3);
+    // Each window was asked again after the wait.
+    assert_eq!(f.history_ranges().await.len(), 4);
     assert_eq!(f.trades(body[0]["id"].as_i64().unwrap()).await.len(), 4);
     assert_eq!(
         f.trades_fetched_through().await,
@@ -1082,8 +1102,14 @@ async fn a_failed_history_still_syncs_the_positions() {
     f.price("IWDA", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.flex_history(TRADES).await;
-    // A window without statement is a failure, never an empty year.
-    f.dated_answer("20251201", FAIL_1003, None).await;
+    f.dated_answer(
+        "20251201",
+        "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1020</ErrorCode>\
+         <ErrorMessage>Invalid request or unable to validate request.</ErrorMessage>\
+         </FlexStatementResponse>",
+        None,
+    )
+    .await;
 
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
