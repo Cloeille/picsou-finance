@@ -111,6 +111,24 @@ balances, or snapshots. Finary-created accounts have `isManual = true`, so they 
 transaction-derived path. The MCP `add_transaction` tool goes through the same service and
 inherits the rule.
 
+### Taking a synced account over by hand (#560)
+
+A bank can keep listing an account it no longer refreshes: Enable Banking shows French livrets
+(Livret A, LDDS) under PSD2 without serving their balance or movements. Ticking **Manual** in the
+edit form of a synced cash account (`isLedger()`) turns it into a manual ledger:
+
+- The first day of the newest run of equal snapshots becomes a `MANUAL` statement carrying the
+  imported balance, entered at the instant it was recorded. The daily job copies a balance the
+  bank stopped refreshing onto every later day; those copies stay `DERIVED` for the rebuild.
+- Every older snapshot becomes `MANUAL` too, so the rebuild keeps the history the bank reported.
+- The balance is recomputed with `computeManualLedgerBalance`: the statement plus every row booked
+  after it, the annotations entered before the switch included. The history is rebuilt from there.
+- Enable Banking skips a manual account it still lists: no balance overwrite, no row import.
+
+Only the form's checkbox does this. The MCP `update_account` tool has no such choice, so an edit
+through it never takes a synced account over. Unticking **Manual** later does not give the account back to
+the bank: the flag only moves from synced to manual.
+
 ### Holdings derivation (investment accounts)
 
 `HoldingComputeService.recomputeHoldings(account)` is called after every manual transaction add, edit, or delete on a **manual** investment account (PEA, COMPTE_TITRES, CRYPTO, ASSURANCE_VIE, PER, PRECIOUS_METALS, or BROKERAGE). Synced investment accounts preserve provider-owned positions when manual transaction annotations change:

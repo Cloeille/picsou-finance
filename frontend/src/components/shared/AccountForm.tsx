@@ -449,9 +449,15 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accou
 
           {selectedType !== 'REAL_ESTATE' && selectedType !== 'LOAN' && selectedType !== 'SCPI'
             && selectedType !== 'PEER_LOAN' && (
-            <div className="flex min-h-10 items-center gap-2">
-              <input id="isManual" type="checkbox" {...register('isManual')} className="h-5 w-5 rounded accent-primary" />
-              <Label htmlFor="isManual">{t('accounts.manual')}</Label>
+            <div className="space-y-1">
+              <div className="flex min-h-10 items-center gap-2">
+                <input id="isManual" type="checkbox" {...register('isManual')} className="h-5 w-5 rounded accent-primary" />
+                <Label htmlFor="isManual">{t('accounts.manual')}</Label>
+              </div>
+              {/* A synced account ticked manual is taken over by hand (#560): say what it does. */}
+              {defaultValues?.isManual === false && (
+                <p className="text-sm text-muted-foreground">{t('accounts.takeOverHint')}</p>
+              )}
             </div>
           )}
 

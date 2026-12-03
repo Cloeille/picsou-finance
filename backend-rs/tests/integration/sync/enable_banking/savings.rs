@@ -111,6 +111,19 @@ async fn a_current_account_stays_a_current_account() {
 }
 
 #[tokio::test]
+async fn a_savings_account_taken_over_by_hand_keeps_its_balance_on_the_next_sync() {
+    let b = bank().await;
+    store(&b, "SAVINGS").await;
+    picsou::db::query("UPDATE account SET is_manual = true WHERE external_account_id = $1")
+        .bind(UID)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+    sync(&b, "SVGS").await;
+    assert_eq!(row(&b).await.1, "100".parse::<Decimal>().unwrap());
+}
+
+#[tokio::test]
 async fn a_savings_account_the_bank_stops_declaring_svgs_stays_savings() {
     let b = bank().await;
     store(&b, "SAVINGS").await;

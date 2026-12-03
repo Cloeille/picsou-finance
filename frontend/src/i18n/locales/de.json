@@ -236,6 +236,7 @@
     "history": "Verlauf",
     "valueAndInvested": "Wert und investiertes Kapital",
     "manual": "Manuell",
+    "takeOverHint": "Aktivieren, um dieses Konto von Hand zu führen, wenn die Bank es nicht mehr aktualisiert. Der zuletzt importierte Saldo wird zum Ausgangspunkt, danach erfasste Buchungen kommen hinzu. Die Synchronisierung ändert dieses Konto nicht mehr.",
     "accountName": "Kontoname",
     "beneficiary": "Darlehensnehmer",
     "beneficiaryPlaceholder": "Jean, Marie…",

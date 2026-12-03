@@ -236,6 +236,7 @@
     "history": "Historial",
     "valueAndInvested": "Valor y capital invertido",
     "manual": "Manual",
+    "takeOverHint": "Márcalo para llevar esta cuenta a mano cuando el banco ya no la actualiza. El último saldo importado pasa a ser el punto de partida y las transacciones que añadas después se suman a él. La sincronización ya no modificará esta cuenta.",
     "accountName": "Nombre de la cuenta",
     "beneficiary": "Destinatario",
     "beneficiaryPlaceholder": "Jean, Marie…",
