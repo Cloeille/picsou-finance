@@ -169,6 +169,11 @@ fn webview_logins(state: &AppState) -> Arc<WebviewLogins> {
     state.connectors.jobs.local::<WebviewLogins>("amex-webview")
 }
 
+/// The scheduled sweep of abandoned American Express logins.
+pub fn evict_expired_pending_logins(state: &AppState) -> usize {
+    webview_logins(state).evict_expired(state.clock.now())
+}
+
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
