@@ -70,6 +70,9 @@ loan. One browser runs at a time.
   The sidecar never retries on its own.
 - LPB withholds CSG/CRDS and the income-tax advance on every interest payment: the wallet only ever
   receives the net amount. The portfolio export holds gross figures only; that does not change balances.
+- The export link sits in a `max-md:visually-hidden` block: in Camoufox's window it can be 1 px, and
+  Playwright refuses to click it. The sidecar dispatches the click event instead (rails-ujs handles it
+  from the document).
 - The session is read with `context.cookies()`, never `storage_state()`: once LPB has written to
   localStorage, `storage_state()` opens a throwaway page with `bypassServiceWorker`, which Camoufox's
   Firefox refuses while the context blocks service workers (`bricks-auth` met the same refusal).

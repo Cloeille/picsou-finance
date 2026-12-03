@@ -492,7 +492,10 @@ async def _download_export(page: Page, context: BrowserContext) -> bytes:
         raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
     # The socket subscribes to ExportChannel on load; give it a moment before asking.
     await page.wait_for_timeout(2_000)
-    await button.first.click()
+    # The button sits in a `max-md:visually-hidden` block, which Camoufox's window may fall
+    # into: Playwright then refuses a mouse click. rails-ujs listens for the click event on
+    # the document, so dispatching it sends the same POST, visible or not.
+    await button.first.dispatch_event("click")
     try:
         url = await asyncio.wait_for(watch.url, timeout=EXPORT_TIMEOUT_SECONDS)
     except asyncio.TimeoutError as exc:
