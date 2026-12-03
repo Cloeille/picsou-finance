@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ColorPicker } from '@/components/shared/ColorPicker'
+import { useMoney } from '@/hooks/use-money'
 import { ArrowLeft, ArrowRight, CheckCircle, UploadSimple } from '@phosphor-icons/react'
 import { ACCOUNT_TYPES } from '@/lib/constants'
 import { availableTargets } from '@/features/sync/finary-mappings'
@@ -139,6 +140,7 @@ export function FinaryMappingStep({
   variant,
 }: FinaryMappingStepProps) {
   const { t } = useTranslation()
+  const money = useMoney()
   const modal = variant === 'modal'
   const iconClass = modal ? 'size-4' : undefined
 
@@ -200,7 +202,7 @@ export function FinaryMappingStep({
                     <option key={acc.id} value={acc.id}>
                       {modal
                         ? `${acc.name} (${acc.type})`
-                        : <>{acc.name} ({acc.type}) &mdash; <CurrencyDisplay value={acc.currentBalance} /></>}
+                        : `${acc.name} (${acc.type}) — ${money.amount(acc.currentBalance, acc.currency || undefined)}`}
                     </option>
                   ))}
                 </NativeSelect>

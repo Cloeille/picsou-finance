@@ -1,0 +1,3 @@
+- Fixed admin profile impersonation getting stuck after deleting or activating an impersonated managed member.
+- Fixed privacy mode (`hideAmounts`) leaking SCPI share counts and Amex reward points/miles.
+- Fixed Finary account-mapping dropdown omitting existing account balances inside native `<option>` labels.
