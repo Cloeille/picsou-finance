@@ -1,4 +1,4 @@
-import { getLocale, normalizeIntlLocale, withDrawableSpaces } from '@/lib/utils'
+import { getCachedNumberFormat, getLocale, withDrawableSpaces } from '@/lib/utils'
 
 /**
  * A fixed-length token, never derived from the value it replaces.
@@ -117,16 +117,18 @@ function formatCurrencyIntl(
   locale = getLocale(),
   maximumFractionDigits?: number,
 ): string {
-  const safeLocale = normalizeIntlLocale(locale)
   const precision = maximumFractionDigits == null
     ? {}
     : { minimumFractionDigits: 0, maximumFractionDigits }
+  const digitsKey = maximumFractionDigits == null ? 'd' : String(maximumFractionDigits)
   try {
-    return withDrawableSpaces(new Intl.NumberFormat(safeLocale, { style: 'currency', currency, ...precision }).format(value))
+    return withDrawableSpaces(
+      getCachedNumberFormat(locale, `cur:${currency}:${digitsKey}`, { style: 'currency', currency, ...precision }).format(value),
+    )
   } catch {
     // An unknown/invalid ISO 4217 code makes Intl.NumberFormat throw a RangeError.
     // Degrade to a plain decimal + the raw code instead of crashing the whole app (issue #9).
-    const num = new Intl.NumberFormat(safeLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2, ...precision }).format(value)
+    const num = getCachedNumberFormat(locale, `curfb:${digitsKey}`, { minimumFractionDigits: 2, maximumFractionDigits: 2, ...precision }).format(value)
     return withDrawableSpaces(`${num} ${currency}`)
   }
 }
@@ -149,10 +151,9 @@ export const formatCurrencyUnmasked = formatCurrencyIntl
  * magnitude, and the percentages beside it — which stay visible — already give that away.
  */
 function maskAmount(value: number, currency: string, locale: string): string {
-  const safeLocale = normalizeIntlLocale(locale)
   let parts: Intl.NumberFormatPart[]
   try {
-    parts = new Intl.NumberFormat(safeLocale, { style: 'currency', currency }).formatToParts(value)
+    parts = getCachedNumberFormat(locale, `cur:${currency}:d`, { style: 'currency', currency }).formatToParts(value)
   } catch {
     return `${AMOUNT_MASK} ${currency}`
   }
@@ -195,7 +196,7 @@ export function makeMoneyFormatter({ hidden, locale, currency: reference = 'EUR'
       ?? (abs >= 1_000_000 ? 2 : abs >= 10_000 ? 0 : abs >= 1_000 ? 1 : null)
     if (digits == null) return formatCurrencyIntl(value, currency, locale)
     try {
-      return withDrawableSpaces(new Intl.NumberFormat(normalizeIntlLocale(locale), {
+      return withDrawableSpaces(getCachedNumberFormat(locale, `cmp:${currency}:${digits}`, {
         style: 'currency', currency, notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: digits,
       }).format(value))
     } catch {

@@ -316,3 +316,133 @@ async fn monthly_progress_reads_the_last_snapshot_of_each_month_and_counts_a_loa
     // A month after the current one has no actual yet.
     assert_eq!(actual("2026-02"), Value::Null);
 }
+
+#[tokio::test]
+async fn batched_goals_and_dashboard_summaries_match_single_goal_endpoints_including_hidden_accounts()
+ {
+    let f = Fixture::new().await;
+    let (_, partner) = f.app.create_member("partner", "partner-password-1").await;
+    let livret = f.account(f.member, AccountType::Savings, "5000").await;
+    let secondary = f.account(f.member, AccountType::Savings, "3000").await;
+    let loan = f.account(f.member, AccountType::Loan, "1000").await;
+    let pea = f.account(f.member, AccountType::Pea, "2000").await;
+
+    // Co-owned account (50%), loan with debt row + linked account, holding for recurring plan,
+    // and snapshots on livret + loan (none on secondary so manual-only fallback is exercised).
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ({livret}, {owner}, 50, now(), now()), ({livret}, {partner}, 50, now(), now()); \
+             INSERT INTO debt (account_id, member_id, borrowed_amount, linked_account_id) \
+             VALUES ({loan}, {owner}, 2000, {livret}); \
+             INSERT INTO account_holding (account_id, ticker, name, quantity, created_at, updated_at) \
+             VALUES ({pea}, 'CW8.PA', 'Amundi MSCI World', 4, now(), now()); \
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
+             ({livret}, '2025-10-31', 4200, 4200, now(), 'DERIVED'), \
+             ({livret}, '2025-11-30', 4600, 4600, now(), 'DERIVED'), \
+             ({livret}, '2025-12-31', 5000, 5000, now(), 'DERIVED'), \
+             ({loan}, '2025-11-30', 1200, 1200, now(), 'DERIVED'), \
+             ({loan}, '2025-12-31', 1000, 1000, now(), 'DERIVED')",
+            owner = f.member,
+        ))
+        .await
+        .unwrap();
+
+    let g1 = f
+        .goal(target(&[livret, loan], 20000, "2027-01-31"))
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let g2 = f
+        .goal(target(&[secondary], 10000, "2027-06-30"))
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let g3 = f
+        .goal(json!({
+            "name": "Monthly PEA",
+            "type": "RECURRING_INVESTMENT",
+            "monthlyAmount": 500,
+            "expectedReturn": 7,
+            "accountIds": [pea],
+            "allocations": [{"ticker": "CW8.PA", "monthlyAmount": 500}]
+        }))
+        .await
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+
+    // Backdate creation so is_on_track evaluates historical months, overrides, and manuals.
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "UPDATE goal SET created_at = '2025-11-01T00:00:00Z' WHERE id IN ({g1}, {g2})"
+        ))
+        .await
+        .unwrap();
+    let put_ov = f
+        .admin
+        .put(&format!("/api/goals/{g1}/months/2025-12"))
+        .json(&json!({"amount": 400}))
+        .send()
+        .await;
+    assert_eq!(put_ov.status, 200, "{}", put_ov.text());
+    let put_man = f
+        .admin
+        .put(&format!("/api/goals/{g2}/months/2025-12/manual"))
+        .json(&json!({"amount": 600}))
+        .send()
+        .await;
+    assert_eq!(put_man.status, 200, "{}", put_man.text());
+
+    let single_1 = f.admin.get(&format!("/api/goals/{g1}")).send().await.json();
+    let single_2 = f.admin.get(&format!("/api/goals/{g2}")).send().await.json();
+    let single_3 = f.admin.get(&format!("/api/goals/{g3}")).send().await.json();
+
+    // 1. GET /api/goals matches single-goal responses field-for-field.
+    let all_goals = f.admin.get("/api/goals").send().await.json();
+    let all_arr = all_goals.as_array().unwrap();
+    assert_eq!(all_arr.len(), 3);
+    assert_eq!(all_arr[0], single_1);
+    assert_eq!(all_arr[1], single_2);
+    assert_eq!(all_arr[2], single_3);
+    assert_eq!(all_arr[2]["allocations"][0]["name"], "Amundi MSCI World");
+    assert_eq!(
+        d(&all_arr[1]["avgMonthlyContribution"].to_string()),
+        d("600")
+    );
+
+    // 2. All goal accounts visible: exercises the preloaded ValuationBatch & shares fast path.
+    let dash_visible = f.admin.get("/api/dashboard").send().await.json();
+    let vis_summaries = dash_visible["goalSummaries"].as_array().unwrap();
+    assert_eq!(vis_summaries.len(), 2);
+    assert_eq!(vis_summaries[0], single_1);
+    assert_eq!(vis_summaries[1], single_2);
+    // livret 50% of 5000 = 2500, minus loan 1000 = 1500.
+    assert_eq!(d(&vis_summaries[0]["currentTotal"].to_string()), d("1500"));
+
+    // 3. Hide secondary account: exercises the mixed visible+hidden fallback path on dashboard.
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "UPDATE account SET hidden = true WHERE id = {secondary}"
+        ))
+        .await
+        .unwrap();
+    let single_2_hidden = f.admin.get(&format!("/api/goals/{g2}")).send().await.json();
+    let dash_mixed = f.admin.get("/api/dashboard").send().await.json();
+    let mixed_summaries = dash_mixed["goalSummaries"].as_array().unwrap();
+    assert_eq!(mixed_summaries.len(), 2);
+    assert_eq!(mixed_summaries[0], single_1);
+    assert_eq!(mixed_summaries[1], single_2_hidden);
+    assert_eq!(
+        d(&mixed_summaries[1]["currentTotal"].to_string()),
+        d("3000")
+    );
+}

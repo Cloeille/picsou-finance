@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { authKeys } from '@/features/auth/hooks'
+import { SETUP_STATUS_KEY } from '@/features/setup/hooks'
 import { isInsideDesktopShell } from '@/features/desktop/shell'
+import { getErrorStatus } from '@/lib/errors'
 import { useAppStore } from '@/stores/app-store'
 import { useConnectivityStore } from '@/stores/connectivity-store'
 import { useTranslation } from 'react-i18next'
@@ -9,6 +13,7 @@ import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
 
 export function ConnectionGuard({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
+  const queryClient = useContext(QueryClientContext)
   const demoMode = useAppStore((s) => s.demoMode)
   const desktopMode = useAppStore((s) => s.desktopMode) || isInsideDesktopShell()
   const { setConnected, setChecking } = useConnectivityStore()
@@ -19,6 +24,16 @@ export function ConnectionGuard({ children }: { children: ReactNode }) {
     try {
       const res = await fetch('/actuator/health', { signal: AbortSignal.timeout(5000) })
       if (res.ok) {
+        if (queryClient) {
+          if (queryClient.getQueryState(SETUP_STATUS_KEY)?.status === 'error') {
+            queryClient.removeQueries({ queryKey: SETUP_STATUS_KEY, exact: true })
+          }
+          const probeState = queryClient.getQueryState(authKeys.sessionProbe)
+          const probeStatus = probeState?.status === 'error' ? getErrorStatus(probeState.error) : undefined
+          if (probeState?.status === 'error' && probeStatus !== 401 && probeStatus !== 403) {
+            queryClient.removeQueries({ queryKey: authKeys.sessionProbe, exact: true })
+          }
+        }
         setConnected(true)
         setStatus('connected')
       } else {
@@ -31,7 +46,7 @@ export function ConnectionGuard({ children }: { children: ReactNode }) {
     } finally {
       setChecking(false)
     }
-  }, [setConnected, setChecking])
+  }, [queryClient, setConnected, setChecking])
 
   useEffect(() => {
     // In demo mode the render below already short-circuits to children, so

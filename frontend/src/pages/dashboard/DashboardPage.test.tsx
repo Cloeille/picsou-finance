@@ -8,6 +8,7 @@ import type { DashboardData } from '@/types/api'
 
 const distributionPieSpy = vi.hoisted(() => vi.fn())
 const netWorthChartSpy = vi.hoisted(() => vi.fn())
+const realEstateSummarySpy = vi.hoisted(() => vi.fn())
 const syncModalSpy = vi.hoisted(() => vi.fn())
 const addAccountModalSpy = vi.hoisted(() => vi.fn())
 
@@ -44,7 +45,12 @@ vi.mock('@/components/shared/DistributionPie', () => ({ DistributionPie: distrib
 vi.mock('@/components/shared/LoadingSkeleton', () => ({ LoadingSkeleton: () => null }))
 vi.mock('@/components/shared/HoldingsCard', () => ({ HoldingsCard: () => null }))
 vi.mock('@/components/shared/LiabilitiesCard', () => ({ LiabilitiesCard: () => null }))
-vi.mock('@/components/property/RealEstateSummaryCard', () => ({ RealEstateSummaryCard: () => null }))
+vi.mock('@/components/property/RealEstateSummaryCard', () => ({
+  RealEstateSummaryCard: (props: { enabled?: boolean }) => {
+    realEstateSummarySpy(props)
+    return null
+  },
+}))
 vi.mock('@/components/shared/AddAccountModal', () => ({
   AddAccountModal: (props: { open: boolean }) => {
     addAccountModalSpy(props)
@@ -457,5 +463,105 @@ describe('DashboardPage PnL range dates across time zones', () => {
     renderDashboard()
     const lastProps = netWorthChartSpy.mock.calls.at(-1)?.[0] as { totalLabel?: string }
     expect(lastProps.totalLabel).toBe('dashboard.netWorth')
+  })
+})
+
+describe('DashboardPage range isolation and request deduplication', () => {
+  const HISTORY_12M = [
+    { date: '2025-07-01', total: 1000, invested: 900, pnl: 100 },
+    { date: '2026-06-01', total: 1200, invested: 900, pnl: 300 },
+  ]
+  const DASHBOARD_WITH_HISTORY: DashboardData = {
+    totalNetWorth: 1200,
+    totalLiabilities: 0,
+    netWorthHistory: HISTORY_12M,
+    distribution: [],
+    assets: [
+      { accountId: 1, name: 'Livret', color: '#1', balanceEur: 1200, percentage: 100, accountType: 'SAVINGS', hasHoldings: false },
+    ],
+    liabilities: [],
+    goalSummaries: [],
+  }
+
+  beforeEach(() => {
+    hooks.useDashboard.mockClear()
+    hooks.useHistory.mockClear()
+    realEstateSummarySpy.mockClear()
+    netWorthChartSpy.mockClear()
+    hooks.useDashboard.mockReturnValue({ data: DASHBOARD_WITH_HISTORY, isLoading: false })
+    hooks.useNetWorthIntraday.mockReturnValue({ data: [] })
+    hooks.usePnl.mockReturnValue({ data: undefined })
+    hooks.useHistory.mockReturnValue({ data: undefined, isFetching: false })
+    hooks.useBankSyncStatus.mockReturnValue({ data: [] })
+    hooks.useAccounts.mockReturnValue({ data: [] })
+  })
+
+  it('calls useDashboard() without a range parameter even after switching ranges', () => {
+    renderDashboard()
+    expect(hooks.useDashboard).toHaveBeenLastCalledWith()
+
+    for (const nextRange of ['7D', '1M', '3M', 'YTD', 'ALL', '24H'] as const) {
+      const { onRangeChange } = netWorthChartSpy.mock.calls.at(-1)?.[0] as {
+        onRangeChange: (r: TimeRange) => void
+      }
+      act(() => onRangeChange(nextRange))
+      expect(hooks.useDashboard).toHaveBeenLastCalledWith()
+    }
+  })
+
+  it('reuses netWorthHistory in net mode for <=1Y ranges and enables useHistory only for ALL or filtered modes', () => {
+    renderDashboard()
+
+    // Initial net/1Y reuses dashboard netWorthHistory and keeps remote useHistory disabled
+    expect(hooks.useHistory.mock.calls.at(-1)?.[3]).toBe(false)
+    expect((netWorthChartSpy.mock.calls.at(-1)?.[0] as { data: unknown }).data).toEqual(HISTORY_12M)
+
+    // 3M in net mode still reuses netWorthHistory
+    const switchRange = (nextRange: TimeRange) => {
+      const { onRangeChange } = netWorthChartSpy.mock.calls.at(-1)?.[0] as {
+        onRangeChange: (r: TimeRange) => void
+      }
+      act(() => onRangeChange(nextRange))
+    }
+    switchRange('3M')
+    expect(hooks.useHistory.mock.calls.at(-1)?.[3]).toBe(false)
+
+    // ALL needs >12 months -> enables remote useHistory, while keeping netWorthHistory until it arrives
+    switchRange('ALL')
+    expect(hooks.useHistory.mock.calls.at(-1)?.[1]).toBe(1200)
+    expect(hooks.useHistory.mock.calls.at(-1)?.[3]).toBe(true)
+    expect((netWorthChartSpy.mock.calls.at(-1)?.[0] as { data: unknown }).data).toEqual(HISTORY_12M)
+
+    // 24H uses intraday -> disables remote useHistory
+    switchRange('24H')
+    expect(hooks.useHistory.mock.calls.at(-1)?.[3]).toBe(false)
+
+    // Switching back to 1Y and selecting gross wealth mode enables remote useHistory without reusing net data
+    switchRange('1Y')
+    fireEvent.click(screen.getByText('dashboard.grossWorth'))
+    expect(hooks.useHistory.mock.calls.at(-1)?.[3]).toBe(true)
+    expect((netWorthChartSpy.mock.calls.at(-1)?.[0] as { data: unknown }).data).toEqual([])
+  })
+
+  it('mounts RealEstateSummaryCard only when the member has a visible REAL_ESTATE or SCPI account', () => {
+    const { rerender } = renderDashboard()
+    expect(realEstateSummarySpy).not.toHaveBeenCalled()
+
+    hooks.useDashboard.mockReturnValue({
+      data: {
+        ...DASHBOARD_WITH_HISTORY,
+        assets: [
+          ...DASHBOARD_WITH_HISTORY.assets,
+          { accountId: 2, name: 'SCPI', color: '#2', balanceEur: 5000, percentage: 0, accountType: 'SCPI', hasHoldings: true },
+        ],
+      },
+      isLoading: false,
+    })
+    rerender(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    )
+    expect(realEstateSummarySpy).toHaveBeenCalledTimes(1)
   })
 })

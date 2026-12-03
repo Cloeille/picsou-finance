@@ -2,6 +2,7 @@ import { NavLink, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import type { Icon as LucideIcon } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
+import { prefetchRoute } from '@/app/route-prefetch'
 import { SETTINGS_NAV_ITEM, FAMILY_NAV_ITEM, NAV_ITEMS } from './sidebar-nav-items'
 
 /**
@@ -39,6 +40,9 @@ function MobileNavItem({
       end={end}
       title={label}
       aria-label={label}
+      onMouseEnter={() => prefetchRoute(to)}
+      onFocus={() => prefetchRoute(to)}
+      onTouchStart={() => prefetchRoute(to)}
       className={cn(
         'flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors',
         isActive && 'ring-1 ring-border bg-muted text-foreground',

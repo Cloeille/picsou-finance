@@ -2,7 +2,7 @@
 //! when that side has nothing; the owning track swaps in its implementation through
 //! state.accounts after the wave merges.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::db::DbHandle;
@@ -13,6 +13,7 @@ use rust_decimal::Decimal;
 use crate::AppState;
 use crate::error::AppResult;
 use crate::ledger::instrument::TickerResult;
+use crate::ledger::valuation::ValuationBatch;
 
 /// GoalService.toProgressResponse over the member's goals (track T4), as the dashboard lists
 /// them: every goal but RECURRING_INVESTMENT, oldest first, in GoalProgressResponse's JSON.
@@ -23,6 +24,18 @@ pub trait DashboardGoals: Send + Sync {
         state: &AppState,
         member_id: i64,
     ) -> AppResult<Vec<serde_json::Value>>;
+
+    async fn summaries_preloaded(
+        &self,
+        state: &AppState,
+        _conn: &mut DbHandle<'_>,
+        member_id: i64,
+        _visible_shares: &HashMap<i64, Decimal>,
+        _visible_batch: &ValuationBatch,
+        _visible_ids: &HashSet<i64>,
+    ) -> AppResult<Vec<serde_json::Value>> {
+        self.summaries(state, member_id).await
+    }
 }
 
 /// Without the goals track no goal can exist, so there is nothing to summarize.

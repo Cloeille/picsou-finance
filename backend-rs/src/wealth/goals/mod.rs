@@ -6,7 +6,7 @@ pub mod months;
 pub mod progress;
 pub mod repo;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{FromRequest, Request, State};
 use axum::http::{StatusCode, header};
@@ -139,10 +139,7 @@ pub async fn find_all(
 ) -> AppResult<axum::Json<Vec<GoalProgressResponse>>> {
     let mut conn = state.db.pool_handle();
     let goals = repo::find_all(&mut conn, auth.member_id).await?;
-    let mut out = Vec::with_capacity(goals.len());
-    for goal in &goals {
-        out.push(progress::to_response(&state, &mut conn, goal).await?);
-    }
+    let out = progress::to_responses_batch(&state, &mut conn, auth.member_id, &goals, None).await?;
     Ok(axum::Json(out))
 }
 
@@ -153,15 +150,33 @@ pub async fn dashboard_summaries(
     member_id: i64,
 ) -> AppResult<Vec<GoalProgressResponse>> {
     let mut conn = state.db.pool_handle();
-    let goals = repo::find_all(&mut conn, member_id).await?;
-    let mut out = Vec::new();
-    for goal in goals
-        .iter()
-        .filter(|g| g.goal_type != GoalType::RecurringInvestment)
-    {
-        out.push(progress::to_response(state, &mut conn, goal).await?);
-    }
-    Ok(out)
+    let goals = repo::find_all_savings(&mut conn, member_id).await?;
+    progress::to_responses_batch(state, &mut conn, member_id, &goals, None).await
+}
+
+/// Preloaded counterpart of [`dashboard_summaries`] called by `GET /api/dashboard` so goal
+/// valuation reuses the dashboard's already-loaded shares and [`ValuationBatch`].
+pub async fn dashboard_summaries_preloaded(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    visible_shares: &HashMap<i64, Decimal>,
+    visible_batch: &crate::ledger::valuation::ValuationBatch,
+    visible_ids: &HashSet<i64>,
+) -> AppResult<Vec<GoalProgressResponse>> {
+    let goals = repo::find_all_savings(&mut *conn, member_id).await?;
+    progress::to_responses_batch(
+        state,
+        conn,
+        member_id,
+        &goals,
+        Some(progress::PreloadedContext {
+            shares: visible_shares,
+            batch: visible_batch,
+            covered_ids: visible_ids,
+        }),
+    )
+    .await
 }
 
 pub async fn find_by_id(

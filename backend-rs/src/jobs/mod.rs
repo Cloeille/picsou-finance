@@ -30,8 +30,9 @@ impl JobsState {
     }
 }
 
-/// Runs the synchronous startup runners (interrupted sync recovery, FX cleanup, ISIN repair,
-/// price backfill).
+/// Runs the full startup sequence (sync DB recovery/gates followed by background maintenance).
+/// Production boot calls `startup::on_startup_sync` before HTTP bind and spawns
+/// `startup::run_background_maintenance` inside `spawn_schedulers`.
 pub async fn on_startup(state: &AppState) -> anyhow::Result<()> {
     startup::on_startup(state).await
 }
@@ -90,23 +91,34 @@ pub fn spawn_schedulers(state: AppState, stop: watch::Receiver<bool>) -> Schedul
         ));
     }
 
-    // 3. SchedulerService.refreshPrices: initialDelay = 0, fixedDelay = 3600 s.
+    // 3. Ordered startup maintenance (FX cleanup -> ISIN repair -> price backfill -> history
+    //    rewrite) followed by SchedulerService.refreshPrices every 3600 s. Running maintenance
+    //    here (after HTTP bind) keeps boot latency free of external network calls, and sequencing
+    //    refresh_prices after maintenance plus a short settle window prevents startup contention
+    //    on SQLite's writer gate and upstream rate limits.
     {
         let s = state.clone();
-        let rx = stop.clone();
-        tasks.spawn(fixed_delay_loop(
-            Duration::ZERO,
-            Duration::from_secs(3600),
-            rx,
-            move || {
-                let s = s.clone();
-                async move {
-                    if let Err(e) = scheduler::refresh_prices(&s).await {
-                        tracing::error!("Price refresh failed -- skipping this cycle: {e}");
+        let mut rx = stop.clone();
+        tasks.spawn(async move {
+            tokio::select! {
+                () = startup::run_background_maintenance(&s) => {}
+                () = wait_for_stop(&mut rx) => return,
+            }
+            fixed_delay_loop(
+                Duration::from_secs(5),
+                Duration::from_secs(3600),
+                rx,
+                move || {
+                    let s = s.clone();
+                    async move {
+                        if let Err(e) = scheduler::refresh_prices(&s).await {
+                            tracing::error!("Price refresh failed -- skipping this cycle: {e}");
+                        }
                     }
-                }
-            },
-        ));
+                },
+            )
+            .await;
+        });
     }
 
     // 4. 60 s fixed-delay in-memory cleanups (import previews, Finary API previews, pending logins).
