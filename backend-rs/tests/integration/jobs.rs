@@ -1245,6 +1245,12 @@ async fn isin_ticker_repair_does_not_overwrite_transaction_edited_concurrently()
             .fetch_one(&app.state.db)
             .await
             .unwrap();
-    assert_eq!(edited_ticker, "USER.PA", "concurrent user edit must survive background ISIN repair");
-    assert_eq!(untouched_ticker, "MWRD.PA", "untouched ISIN row must still be repaired");
+    assert_eq!(
+        edited_ticker, "USER.PA",
+        "concurrent user edit must survive background ISIN repair"
+    );
+    assert_eq!(
+        untouched_ticker, "MWRD.PA",
+        "untouched ISIN row must still be repaired"
+    );
 }
