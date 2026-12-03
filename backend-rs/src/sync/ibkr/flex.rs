@@ -5,7 +5,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use axum::http::header::USER_AGENT;
-use chrono::{Days, NaiveDate};
+use chrono::{Datelike, Days, NaiveDate, Weekday};
 use rust_decimal::Decimal;
 
 use super::sync_error;
@@ -27,12 +27,6 @@ const WINDOW_DAYS: u64 = 365;
 /// Too many requests from this token (about ten a minute); the trade history takes several.
 const RATE_LIMITED: &str = "1018";
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
-/// "Statement is not available". Seen live on one yearly window between two that succeeded, for
-/// the same query, again and again within the app while the same dates answered elsewhere; its
-/// halves answered. A refused window is therefore split rather than taken as empty.
-const NOT_AVAILABLE: &str = "1003";
-/// A refused window shorter than this is not split again: the history fails.
-const MIN_SPLIT_DAYS: i64 = 31;
 /// Pause between two dated requests, to stay under the rate limit.
 const WINDOW_PAUSE: Duration = Duration::from_secs(3);
 const RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
@@ -114,29 +108,13 @@ pub async fn fetch_trades(
 ) -> AppResult<IbkrTrades> {
     let base = state.config.sync_url("ibkr-flex");
     let mut trades = IbkrTrades::default();
-    // Oldest first; a refused window is replaced by its two halves.
-    let mut pending: Vec<(NaiveDate, NaiveDate)> = windows(from, to);
-    pending.reverse();
-    let mut first = true;
-    while let Some((start, end)) = pending.pop() {
-        if !first {
+    for (index, (start, end)) in windows(from, to).into_iter().enumerate() {
+        if index > 0 {
             tokio::time::sleep(WINDOW_PAUSE).await;
         }
-        first = false;
-        // Any other error fails the whole history: a window is never taken as empty, which
-        // would lose its trades for good.
-        let reference_code =
-            match send_request(state, base, token, query_id, Some((start, end))).await {
-                Ok(code) => code,
-                Err(e) if is_not_available(&e) && (end - start).num_days() >= MIN_SPLIT_DAYS => {
-                    let middle = start + Days::new(((end - start).num_days() / 2) as u64);
-                    tracing::info!("IBKR Flex: {start}..{end} not available, asking its halves");
-                    pending.push((middle + Days::new(1), end));
-                    pending.push((start, middle));
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
+        // Any error fails the whole history, 1003 ("Statement is not available") included: a
+        // window is never taken as empty, which would lose its trades for good.
+        let reference_code = send_request(state, base, token, query_id, Some((start, end))).await?;
         let statement = poll_statement(state, base, token, &reference_code).await?;
         let parsed = parse_trades(&statement)?;
         trades.executions.extend(parsed.executions);
@@ -145,19 +123,23 @@ pub async fn fetch_trades(
     Ok(trades)
 }
 
-/// Whether IBKR answered "Statement is not available" (the error carries IBKR's code).
-fn is_not_available(error: &AppError) -> bool {
-    error
-        .to_string()
-        .contains(&format!("(code {NOT_AVAILABLE})"))
-}
-
-/// `from..=to` cut into consecutive windows of at most WINDOW_DAYS days, oldest first.
+/// `from..=to` cut into consecutive windows of at most WINDOW_DAYS days, oldest first. No window
+/// ends on a Saturday: IBKR answers 1003 ("Statement is not available") to any range whose `td`
+/// is a Saturday, whatever the query (checked live on 2026-12-03; a Sunday, a holiday or a
+/// Saturday `fd` answer). The window ends the Friday before; a lone Saturday, which has no
+/// trade, is not asked.
 fn windows(from: NaiveDate, to: NaiveDate) -> Vec<(NaiveDate, NaiveDate)> {
     let mut windows = Vec::new();
     let mut start = from;
     while start <= to {
-        let end = (start + Days::new(WINDOW_DAYS - 1)).min(to);
+        let mut end = (start + Days::new(WINDOW_DAYS - 1)).min(to);
+        if end.weekday() == Weekday::Sat {
+            if end == start {
+                start = end + Days::new(1);
+                continue;
+            }
+            end = end - Days::new(1);
+        }
         windows.push((start, end));
         start = end + Days::new(1);
     }
@@ -783,6 +765,20 @@ mod tests {
             vec![(day("2026-01-15"), day("2026-01-15"))]
         );
         assert!(windows(day("2026-01-16"), day("2026-01-15")).is_empty());
+        // 2025-06-14 + 364 days is Saturday 2026-06-13: the window ends the Friday before.
+        assert_eq!(
+            windows(day("2025-06-14"), day("2026-07-01")),
+            vec![
+                (day("2025-06-14"), day("2026-06-12")),
+                (day("2026-06-13"), day("2026-07-01")),
+            ]
+        );
+        // Up to a Saturday: the Friday; a lone Saturday is not asked.
+        assert_eq!(
+            windows(day("2026-11-30"), day("2026-12-05")),
+            vec![(day("2026-11-30"), day("2026-12-04"))]
+        );
+        assert!(windows(day("2026-12-05"), day("2026-12-05")).is_empty());
     }
 
     #[test]
