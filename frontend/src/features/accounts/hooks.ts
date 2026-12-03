@@ -428,6 +428,7 @@ const ACCOUNT_LIFECYCLE_VIEWS = [
   scpiFundsKey,
   ['peer-loans', 'open'],
   ['peer-loans', 'overview'],
+  ['sync'],
 ] as const satisfies readonly QueryKey[]
 
 export function useAccount(id: number) {
@@ -894,7 +895,7 @@ export function useAllAccounts() {
 export function useToggleAccountVisibility() {
   return useInvalidatingMutation({
     mutationFn: ({ id, hidden }: { id: number; hidden: boolean }) => accountsApi.setVisibility(id, hidden),
-    // Budget figures, categorization queue, and portfolio charts leave hidden accounts out.
-    invalidates: TRANSACTION_VIEWS,
+    // Hiding or showing an account affects budget, portfolio, real-estate, SCPI, peer-loan, and sync views.
+    invalidates: ACCOUNT_LIFECYCLE_VIEWS,
   })
 }

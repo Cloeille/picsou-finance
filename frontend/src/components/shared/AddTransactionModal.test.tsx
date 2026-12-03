@@ -16,14 +16,16 @@ beforeAll(() => {
   })
 })
 
-vi.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({ data: undefined }),
-}))
-
 type CatalogueQuery = { data: unknown; isError?: boolean; refetch?: () => unknown }
 const usePreciousMetals = vi.fn<(enabled: boolean) => CatalogueQuery>(() => ({ data: undefined }))
+const useHoldingsWithLivePrices = vi.fn<(id: number, enabled?: boolean) => { data: unknown }>(() => ({ data: undefined }))
+const useCategories = vi.fn(() => ({ data: undefined }))
 vi.mock('@/features/accounts/hooks', () => ({
+  useHoldingsWithLivePrices: (id: number, enabled?: boolean) => useHoldingsWithLivePrices(id, enabled),
   usePreciousMetals: (enabled: boolean) => usePreciousMetals(enabled),
+}))
+vi.mock('@/features/budget/hooks', () => ({
+  useCategories: () => useCategories(),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -69,6 +71,14 @@ describe('AddTransactionModal fees', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       txType: 'SELL', ticker: 'AAPL', description: 'AAPL', amount: 995, fees: 5,
     }))
+  })
+
+  it('uses shared live-priced holdings and budget categories hooks instead of conflicting inline queries', () => {
+    useHoldingsWithLivePrices.mockClear()
+    useCategories.mockClear()
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={9} accountType="PEA" onSubmit={vi.fn()} />)
+    expect(useHoldingsWithLivePrices).toHaveBeenCalledWith(9, true)
+    expect(useCategories).toHaveBeenCalled()
   })
 })
 

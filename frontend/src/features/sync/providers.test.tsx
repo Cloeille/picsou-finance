@@ -27,7 +27,7 @@ vi.mock("./api", () => ({
   ...apis,
 }))
 
-import { syncKeys } from "./keys"
+import { ACCOUNT_VIEWS, syncKeys } from "./keys"
 
 const { useProviderInitiate, useProviderComplete, useProviderSync, useProviderClear, useProviderReconnect, useRecoverAmexHistory } =
   await import("./hooks")
@@ -89,7 +89,7 @@ describe("sidecar provider quirks", () => {
 
     await act(() => result.current.mutateAsync().catch(() => undefined))
 
-    expect(invalidatedKeys(invalidations)).toEqual([syncKeys.amex(), ["accounts"], ["dashboard"], ["history"]])
+    expect(invalidatedKeys(invalidations)).toEqual([syncKeys.amex(), ...ACCOUNT_VIEWS])
   })
 
   it("Amex clear refreshes only its own status", async () => {
@@ -187,6 +187,6 @@ describe("sidecar provider quirks", () => {
 
     await act(() => result.current.mutateAsync())
 
-    expect(invalidatedKeys(invalidations)).toEqual([syncKeys.amundi(), ["accounts"], ["dashboard"]])
+    expect(invalidatedKeys(invalidations)).toEqual([syncKeys.amundi(), ...ACCOUNT_VIEWS])
   })
 })

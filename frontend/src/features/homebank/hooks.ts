@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
+import { ACCOUNT_VIEWS } from '@/features/sync/keys'
 import { homeBankApi } from './api'
 import type { HomeBankImportRequest } from './types'
 
@@ -20,7 +21,7 @@ export function useImportHomeBank() {
   return useInvalidatingMutation({
     mutationFn: (request: HomeBankImportRequest) => homeBankApi.execute(request),
     // Account transaction queries are keyed ['accounts', id, 'transactions']; invalidating
-    // ['accounts'] also refreshes every cached transaction ledger.
-    invalidates: [['accounts'], ['budget'], ['dashboard']],
+    // ['accounts'] also refreshes every cached transaction ledger, along with derived views.
+    invalidates: [...ACCOUNT_VIEWS, ['analysis'], ['real-estate']],
   })
 }
