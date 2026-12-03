@@ -80,6 +80,8 @@ _browsers = 0
 _browser_lock = asyncio.Lock()
 
 RECAPTCHA_MARKER = "recaptcha"
+# Devise's answer to a wrong e-mail or password, as LPB words it (2026-12-03).
+INVALID_CREDENTIALS_MARKER = "mot de passe incorrect"
 CHALLENGE_TITLES = ("just a moment", "un instant")
 
 
@@ -383,12 +385,18 @@ async def _sign_in(page: Page, email: str, password: str) -> None:
     except PlaywrightError:
         pass
     if _on_sign_in(page.url):
-        messages = (await _flash_messages(page)).casefold()
-        if RECAPTCHA_MARKER in messages:
-            raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
-        if messages:
-            raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
-        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+        raise sign_in_refusal(await _flash_messages(page))
+
+
+def sign_in_refusal(messages: str) -> HTTPException:
+    """What the messages left on the sign-in page mean; an unknown one is not a wrong password."""
+    text = messages.casefold()
+    if RECAPTCHA_MARKER in text:
+        return HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
+    if INVALID_CREDENTIALS_MARKER in text:
+        return HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
+    log.warning("LPB sign-in refused with an unknown message")
+    return HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
 
 
 async def _session_state(context: BrowserContext) -> str:

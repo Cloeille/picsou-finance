@@ -132,6 +132,18 @@ class ExportFrameTest(unittest.TestCase):
                 self.assertIsNone(main.export_url_from_frame(payload))
 
 
+class SignInRefusalTest(unittest.TestCase):
+    def test_each_message_lpb_shows_maps_to_its_code(self):
+        for message, detail in (
+            ("La vérification ReCaptcha à échoué, merci de réessayer", "CAPTCHA_BLOCKED"),
+            ("E-mail ou mot de passe incorrect.", "INVALID_CREDENTIALS"),
+            ("Votre compte est verrouillé.", "UPSTREAM_FORMAT_CHANGED"),
+            ("", "UPSTREAM_FORMAT_CHANGED"),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(main.sign_in_refusal(message).detail, detail)
+
+
 class SessionStateTest(unittest.TestCase):
     def test_a_state_without_cookies_is_refused(self):
         for raw in ("not json", "[]", '{"origins": []}'):

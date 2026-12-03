@@ -22,7 +22,8 @@ runs a headful Camoufox (Firefox, `humanize=True`) under the shared Xvfb entrypo
    ticks "Se souvenir de moi", waits for the page's reCAPTCHA token and sends the form. Leaving the
    sign-in page is success: the browser's cookies come back as `sessionState`. LPB asks for no second
    factor, so there is no `/complete`. Staying on the page with the reCAPTCHA message is
-   `CAPTCHA_BLOCKED`; with any other message, `INVALID_CREDENTIALS`.
+   `CAPTCHA_BLOCKED`; with "E-mail ou mot de passe incorrect.", `INVALID_CREDENTIALS`; with any other
+   message, `UPSTREAM_FORMAT_CHANGED` (an unknown refusal is not reported as a wrong password).
 2. `POST /portfolio` (`sessionState`) restores the cookies, reads the wallet balance ("Solde") on the
    dashboard, then clicks the export button on `/fr/investissements` (`#export-button`). LPB answers
    that `POST /fr/investissements/exports` with 204, builds the `.xlsx` and pushes a short-lived signed
