@@ -1552,7 +1552,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "Dans le Client Portal IBKR, créez une requête Flex « Open Positions » et générez un jeton Flex Web Service, puis collez les deux ci-dessous. Ajoutez la section « Trades » à la requête pour importer l'historique des achats et ventes depuis l'ouverture du compte.",
+      "setupHint": "Dans le Client Portal IBKR, créez une requête Flex « Open Positions » et générez un jeton Flex Web Service, puis collez les deux ci-dessous. Pour importer les achats et ventes depuis l'ouverture du compte, ajoutez la section « Trades » et, dans « Account Information », le champ « Date Opened ».",
       "token": "Jeton Flex Web Service",
       "tokenPlaceholder": "ex. 123456789012345678901234",
       "queryId": "ID de la requête Flex",

@@ -492,9 +492,8 @@ struct TradeHistory {
 }
 
 /// The trades of every account whose query carries the Trades section, to yesterday (a Flex
-/// statement is end of day): from a week before the day the history was last fetched through
-/// for an account with imported trades, from the account's opening otherwise (a first import,
-/// a new account, a reconnection). Asked before any transaction opens, like the tickers they resolve to. Never fatal: a
+/// statement is end of day): from a week before the day the history was last fetched through,
+/// or from the account's opening before the first complete fetch (or after a reconnection). Asked before any transaction opens, like the tickers they resolve to. Never fatal: a
 /// failure is logged and the positions still sync. Trades of a non-EUR or deleted account, of a
 /// derivative or without a usable ticker are left out, as their positions are.
 async fn fetch_trade_history(
@@ -507,6 +506,7 @@ async fn fetch_trade_history(
 ) -> TradeHistory {
     let mut history = TradeHistory::default();
     let mut from: Option<NaiveDate> = None;
+    let mut missing_opening = false;
     for data in statement {
         if !data.reports_trades || require_eur_base_currency(data).is_err() {
             continue;
@@ -521,12 +521,13 @@ async fn fetch_trade_history(
         if !matches!(deleted, Ok(false)) {
             continue;
         }
-        let imported = has_imported_trades(state, &external_id, member_id).await;
         let start = match (connection.trades_fetched_through, data.date_opened) {
-            (Some(through), _) if imported => through - Days::new(TRADE_OVERLAP_DAYS),
-            (_, Some(opened)) => opened,
-            (_, None) => {
+            (Some(through), _) => through - Days::new(TRADE_OVERLAP_DAYS),
+            (None, Some(opened)) => opened,
+            (None, None) => {
                 // A partial history would draw the past far too low, and drawn days are kept.
+                // The marker is not set either, so the first import waits for the date.
+                missing_opening = true;
                 tracing::warn!(
                     "IBKR: account {} reports no dateOpened; enable it in the Flex Query's \
                      Account Information section to import the trade history",
@@ -581,27 +582,15 @@ async fn fetch_trade_history(
         "IBKR: {} trade(s) reported since {from} for member {member_id}",
         history.lines.len()
     );
-    history.fetched_through = Some(to);
+    history.fetched_through = (!missing_opening).then_some(to);
     history
 }
 
-/// Whether trades were already imported into the account; a failed read counts as none.
-async fn has_imported_trades(state: &AppState, external_id: &str, member_id: i64) -> bool {
-    let found: sqlx::Result<bool> = crate::db::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
-         WHERE a.member_id = $1 AND a.external_account_id = $2 AND a.deleted_at IS NULL \
-         AND t.external_id LIKE 'ibkr_trade_%')",
-    )
-    .bind(member_id)
-    .bind(external_id)
-    .fetch_one(&state.db)
-    .await;
-    found.unwrap_or(false)
-}
-
 /// The asset categories of is_reportable: a stock, a fund, a bond or a crypto, never cash.
+/// Unlike a position, a trade needs its category: without it a currency conversion
+/// ("EUR.USD") would read as a purchase of shares.
 fn is_reportable_trade(trade: &IbkrTrade) -> bool {
-    trade.asset_category.as_deref().is_none_or(|category| {
+    trade.asset_category.as_deref().is_some_and(|category| {
         REPORTABLE_ASSET_CATEGORIES.contains(&category.to_uppercase().as_str())
     }) && (trade.isin.is_some() || trade.symbol.is_some())
 }
@@ -699,17 +688,25 @@ fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> NewTrans
         (None, None) => (Decimal::ONE, "EUR".to_owned()),
     };
     let price = trade.trade_price.map(|p| p * rate);
-    // The commission can be charged in another currency than the trade's.
-    let fees = trade
-        .commission
-        .and_then(|commission| match trade.commission_currency.as_deref() {
-            None => Some(commission * rate),
-            Some(c) if Some(c) == trade.currency.as_deref() => Some(commission * rate),
-            Some(c) if c.eq_ignore_ascii_case("EUR") && currency == "EUR" => Some(commission),
-            Some(_) => None,
-        });
+    // The commission can be charged in another currency than the trade's; netCash, in the
+    // trade currency, then leaves it out.
+    let same_currency = |c: &str| {
+        trade
+            .currency
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case(c))
+    };
+    let (fees, fees_outside_cash) = match (trade.commission, trade.commission_currency.as_deref()) {
+        (None, _) => (None, Decimal::ZERO),
+        (Some(c), None) => (Some(c * rate), Decimal::ZERO),
+        (Some(c), Some(cur)) if same_currency(cur) => (Some(c * rate), Decimal::ZERO),
+        (Some(c), Some(cur)) if cur.eq_ignore_ascii_case("EUR") && currency == "EUR" => {
+            (Some(c), c)
+        }
+        (Some(_), Some(_)) => (None, Decimal::ZERO),
+    };
     let amount = match trade.net_cash {
-        Some(cash) => cash * rate,
+        Some(cash) => cash * rate - fees_outside_cash,
         None => {
             let gross = price.map_or(Decimal::ZERO, |p| p * trade.quantity);
             let fees = fees.unwrap_or_default();
@@ -1048,10 +1045,27 @@ mod tests {
         assert_eq!(row.tx_type, Some(TransactionType::Buy));
         assert!(row.budget_neutral && !row.is_manual);
         // A commission charged in EUR is kept as it is; in a third currency it is unknown.
-        let eur_fee = trade_row(7, &trade("USD", Some("0.9"), Some("EUR")), "x".into());
+        let mut eur_fee = trade("USD", Some("0.9"), Some("EUR"));
+        eur_fee.trade.net_cash = Some(d("-300"));
+        let eur_fee = trade_row(7, &eur_fee, "x".into());
         assert_eq!(eur_fee.fees, Some(d("1")));
+        // netCash leaves out a commission charged in another currency.
+        assert_eq!(eur_fee.amount, d("-271"));
+        let lower = trade_row(7, &trade("usd", Some("0.9"), Some("USD")), "x".into());
+        assert_eq!(lower.fees, Some(d("0.9")));
         let other = trade_row(7, &trade("USD", Some("0.9"), Some("GBP")), "x".into());
         assert_eq!(other.fees, None);
+    }
+
+    #[test]
+    fn a_trade_without_category_is_not_reported() {
+        let mut line = trade("USD", Some("0.9"), None);
+        assert!(is_reportable_trade(&line.trade));
+        line.trade.asset_category = None;
+        line.trade.symbol = Some("EUR.USD".into());
+        assert!(!is_reportable_trade(&line.trade));
+        line.trade.asset_category = Some("CASH".into());
+        assert!(!is_reportable_trade(&line.trade));
     }
 
     #[test]

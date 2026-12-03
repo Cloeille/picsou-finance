@@ -74,12 +74,12 @@ at the account's opening rather than at the first sync, and sold lines stay visi
   days (error 1023), so it is asked a year at a time; any error, 1003 ("Statement is not
   available") included, fails the whole history rather than taking a window as empty.
   `ibkr_connection.trades_fetched_through` records the last day fetched once every window
-  answered. An account with imported trades starts seven days before it (a late trade is
-  caught up, an account that has not traded for years costs one request a day); an account
-  without (first import, new account under the token, nothing ever traded) starts at
-  `AccountInformation.dateOpened`, and without it the history is not imported at all: a
-  partial history would draw the past far too low, and drawn days are never redrawn.
-  Reconnecting clears the marker. Validated against a live account on 2026-12-03: past
+  answered; later syncs start seven days before it (a late trade is caught up, one request a
+  day). The first import starts at `AccountInformation.dateOpened`; without it the history is
+  not imported and the marker not set: a partial history would draw the past far too low, and
+  drawn days are never redrawn. Reconnecting clears the marker, so the history is asked again
+  from the opening (another login or query may cover other accounts). An account opened later
+  under the same token only gets its trades from the marker on, until a reconnection. Validated against a live account on 2026-12-03: past
   calendar years answered with their trades, an 18-month range answered 1023, a range before
   the opening answered 1003.
 - **Best effort.** A failed history (rate limit, statement still generating, oversized) is
