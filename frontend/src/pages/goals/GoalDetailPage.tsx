@@ -209,19 +209,19 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t">
             <div>
               <p className="text-xs text-muted-foreground mb-0.5">{t('goals.progress')}</p>
-              <p className="text-sm font-semibold">{formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })}</p>
+              <p className="text-sm font-semibold tabular-nums">{formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })}</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-0.5">{t('goals.monthsLeft')}</p>
-              <p className="text-sm font-semibold">{goal.monthsLeft}</p>
+              <p className="text-sm font-semibold tabular-nums">{goal.monthsLeft}</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-0.5">{t('goals.monthlyNeeded')}</p>
-              <p className="text-sm font-semibold"><CurrencyDisplay value={goal.monthlyNeeded ?? 0} /></p>
+              <p className="text-sm font-semibold tabular-nums"><CurrencyDisplay value={goal.monthlyNeeded ?? 0} /></p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-0.5">{t('goals.avgContribution')}</p>
-              <p className="text-sm font-semibold">
+              <p className="text-sm font-semibold tabular-nums">
                 {goal.avgMonthlyContribution != null ? (
                   <CurrencyDisplay value={goal.avgMonthlyContribution} />
                 ) : (
