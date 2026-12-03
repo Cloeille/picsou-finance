@@ -390,15 +390,15 @@ async fn diversification_looks_through_funds_and_lists_what_it_cannot_place() {
     .await;
 
     let body = get_json(&client, "/api/analysis/diversification").await;
-    // The hidden account counts here (Java does not filter it); the crypto wallet does not.
-    assert_eq!(num(&body["totalValueEur"]), "2250.00");
+    // Hidden accounts and the crypto wallet are both excluded from diversification.
+    assert_eq!(num(&body["totalValueEur"]), "1750.00");
     let sectors = &body["sectors"];
-    // The fund's 70 % disclosed slices + 30 % "other" classify all 1000 EUR; the share adds 1000.
-    assert_eq!(num(&sectors["classifiedValueEur"]), "2000.00");
+    // The fund's 70 % disclosed slices + 30 % "other" classify all 1000 EUR; the visible share adds 500.
+    assert_eq!(num(&sectors["classifiedValueEur"]), "1500.00");
     assert_eq!(num(&body["unclassifiedValueEur"]), "250.00");
     assert_eq!(sectors["basis"], "MIXED");
     assert_eq!(sectors["slices"][0]["label"], "technology");
-    assert_eq!(num(&sectors["slices"][0]["valueEur"]), "1500.00");
+    assert_eq!(num(&sectors["slices"][0]["valueEur"]), "1000.00");
     assert_eq!(sectors["slices"][0]["contributorCount"], 2);
     // The remainder slice sits last and is classified rather than unclassified.
     let other_slice = sectors["slices"].as_array().unwrap().last().unwrap();

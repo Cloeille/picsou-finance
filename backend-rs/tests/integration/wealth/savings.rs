@@ -157,3 +157,69 @@ async fn the_config_is_upserted_retypes_the_account_and_is_member_scoped() {
         .await;
     assert_eq!(response.status, 404);
 }
+
+#[tokio::test]
+async fn non_eur_savings_projection_uses_native_balance_without_mixing_eur_snapshots() {
+    let f = Fixture::new().await;
+    let id = f.account(f.member, AccountType::Savings, "12000").await;
+    picsou::db::query("UPDATE account SET currency = 'USD' WHERE id = $1")
+        .bind(id)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    // Configure 2.4% NET rate -> 10,000 USD opening + 2,000 USD deposit on Jan 10 (earns from
+    // Jan 16, 23 quinzaines) -> full year = 10000*2.4%/24*24 + 2000*2.4%/24*23 = 240 + 46 = 286.00.
+    let resp = f
+        .admin
+        .put(&format!("/api/accounts/{id}/savings-config"))
+        .json(&json!({"product": "COMMERCIAL", "annualRate": 2.4, "rateBasis": "NET"}))
+        .send()
+        .await;
+    assert_eq!(resp.status, 200, "{}", resp.text());
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, created_at, is_manual, budget_neutral) \
+         VALUES ($1, '2026-01-10', 'Deposit', 2000, 'USD', now(), true, false)",
+    )
+    .bind(id)
+    .execute(&f.app.state.db)
+    .await
+    .unwrap();
+    // Case 1: EUR-only snapshot (native_balance IS NULL, balance = 9600 EUR != 12000 USD).
+    // Must fall back to account.current_balance - movements (10000 USD), NOT 9600 - 2000 = 7600.
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, native_balance, created_at) \
+         VALUES ($1, '2026-01-12', 9600, 0, NULL, now())",
+    )
+    .bind(id)
+    .execute(&f.app.state.db)
+    .await
+    .unwrap();
+
+    let proj_fallback = f
+        .admin
+        .get(&format!("/api/accounts/{id}/savings-interest"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        proj_fallback["projectedInterestFullYear"].to_string(),
+        "286.00"
+    );
+
+    // Case 2: Snapshot with native_balance = 12000 USD (while EUR balance = 9600 EUR).
+    picsou::db::query("UPDATE balance_snapshot SET native_balance = 12000 WHERE account_id = $1")
+        .bind(id)
+        .execute(&f.app.state.db)
+        .await
+        .unwrap();
+    let proj_native = f
+        .admin
+        .get(&format!("/api/accounts/{id}/savings-interest"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        proj_native["projectedInterestFullYear"].to_string(),
+        "286.00"
+    );
+}

@@ -23,6 +23,7 @@ use crate::http::json::Path;
 use crate::http::rate_limit::policies;
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
 use crate::ledger::model::{Account, AccountType};
+use crate::ledger::prices::PriceRead;
 use crate::ledger::{access, accounts, liabilities, loans, valuation as ledger_valuation};
 use crate::market::geocoding;
 use crate::routes::Routes;
@@ -234,7 +235,7 @@ pub async fn summarize(
             .fetch_optional(&mut conn)
             .await?;
             let (debt, loans) =
-                loans_for(&mut conn, account, member_id, today, include_hidden).await?;
+                loans_for(&mut conn, prices, account, member_id, today, include_hidden).await?;
             paper.push(PaperLine {
                 account_id: account.id,
                 name: account.name.clone(),
@@ -268,13 +269,25 @@ pub async fn summarize(
         .bind(account.id)
         .fetch_optional(&mut conn)
         .await?;
-        let cost_basis = metadata
-            .as_ref()
-            .map_or(Decimal::ZERO, |m| access::weigh(m.cost_basis(), share));
-        let rent = metadata.as_ref().map_or(Decimal::ZERO, |m| {
-            access::weigh(m.rental_income.unwrap_or_default(), share)
-        });
-        let (debt, loans) = loans_for(&mut conn, account, member_id, today, include_hidden).await?;
+        let cost_basis = match metadata.as_ref() {
+            Some(m) => {
+                let raw = m.cost_basis();
+                let eur = prices
+                    .to_eur(Some(raw), &account.currency, None, today)
+                    .await;
+                access::weigh(eur, share)
+            }
+            None => Decimal::ZERO,
+        };
+        let rent = match metadata.as_ref().and_then(|m| m.rental_income) {
+            Some(r) => {
+                let eur = prices.to_eur(Some(r), &account.currency, None, today).await;
+                access::weigh(eur, share)
+            }
+            None => Decimal::ZERO,
+        };
+        let (debt, loans) =
+            loans_for(&mut conn, prices, account, member_id, today, include_hidden).await?;
         let latest: Option<(NaiveDate, Option<String>)> =
             crate::db::query_as::<(NaiveDate, Option<String>)>(
                 "SELECT valued_at, confidence FROM property_valuation WHERE account_id = $1 ORDER BY valued_at DESC LIMIT 1",
@@ -331,9 +344,11 @@ pub async fn summarize(
     })
 }
 
-/// The loans financing the property, each at the member's share of the loan account.
+/// The loans financing the property, each at the member's share of the loan account, converted
+/// into EUR so mixed-currency mortgages match the property's EUR valuation.
 async fn loans_for(
     conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
     property: &Account,
     member_id: i64,
     today: NaiveDate,
@@ -369,15 +384,25 @@ async fn loans_for(
         } else {
             loan.current_balance
         };
-        let outstanding = access::weigh(remaining, share);
+        let remaining_eur = prices
+            .to_eur(Some(remaining), &loan.currency, None, today)
+            .await;
+        let outstanding = access::weigh(remaining_eur, share);
         total += outstanding;
+        let monthly_payment = match debt.monthly_payment {
+            Some(m) => {
+                let m_eur = prices.to_eur(Some(m), &loan.currency, None, today).await;
+                Some(scale(access::weigh(m_eur, share)))
+            }
+            None => None,
+        };
         lines.push(LinkedLoan {
             account_id: loan.id,
             name: loan.name.clone(),
             lender_name: debt.lender_name.clone(),
             outstanding_balance: scale(outstanding),
             share_percent: share,
-            monthly_payment: debt.monthly_payment.map(|m| scale(access::weigh(m, share))),
+            monthly_payment,
             end_date: debt.end_date,
         });
     }
