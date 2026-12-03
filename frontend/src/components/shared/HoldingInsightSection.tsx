@@ -3,25 +3,18 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { CircleNotch } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
-import PartitionBar, {
-  PartitionBarSegment,
-  PartitionBarSegmentTitle,
-  PartitionBarSegmentValue,
-} from '@/components/ui/partition-bar'
+import PartitionBar, { PartitionBarSegment } from '@/components/ui/partition-bar'
 import { useSecurityInsight } from '@/features/accounts/hooks'
 import type { WeightedSlice } from '@/types/api'
 import { cn, formatDate, formatPercent, translateInsightLabel } from '@/lib/utils'
 import { OTHERS_SLICE_COLOR, SLICE_PALETTE } from '@/lib/chart-palette'
 
 // Two ways to render a composition, switchable via the view toggle:
-//  - "block": labelled segments inside a single proportional bar (rich on a wide screen).
-//  - "line":  a slim colour-only bar + a wrapping legend (legible at any width / on a phone).
+//  - "block": a wrapping grid of cards, one per slice, each with its own proportional bar.
+//  - "line":  a slim colour-only bar + a wrapping legend (compact overview at any width).
 type CompositionView = 'block' | 'line'
 
-// Block view: cycle variants so adjacent labelled segments stay visually distinct.
-const SEGMENT_VARIANTS = ['default', 'secondary', 'outline', 'muted'] as const
-
-// Line view palette, shared with the portfolio breakdown so the same data reads the same way.
+// Shared palette with the portfolio breakdown so the same data reads the same way.
 const PALETTE = SLICE_PALETTE
 const OTHERS_COLOR = OTHERS_SLICE_COLOR
 
@@ -138,53 +131,7 @@ function CompositionBar({ view, title, slices, t, labelNs, language }: Compositi
   const sum = namedSlices.reduce((acc, s) => acc + s.percent, 0)
   const others = Math.max(0, Math.round((100 - sum) * 10) / 10)
 
-  return (
-    <div className="space-y-2">
-      <p className="text-xs font-medium text-muted-foreground">{title}</p>
-      {view === 'block' ? (
-        <BlockView slices={namedSlices} others={others} labelOf={labelOf} t={t} />
-      ) : (
-        <LineView slices={namedSlices} others={others} labelOf={labelOf} t={t} />
-      )}
-    </div>
-  )
-}
-
-interface ViewProps {
-  slices: WeightedSlice[]
-  others: number
-  labelOf: (raw: string) => string
-  t: TFunction
-}
-
-// Labelled segments inside one proportional bar — the original "block" rendering.
-function BlockView({ slices, others, labelOf, t }: ViewProps) {
-  return (
-    <PartitionBar size="md" gap={1}>
-      {slices.map((slice, i) => (
-        <PartitionBarSegment
-          key={`${slice.label}-${i}`}
-          num={slice.percent}
-          variant={SEGMENT_VARIANTS[i % SEGMENT_VARIANTS.length]}
-          alignment="left"
-        >
-          <PartitionBarSegmentTitle>{labelOf(slice.label)}</PartitionBarSegmentTitle>
-          <PartitionBarSegmentValue>{formatPercent(slice.percent)}</PartitionBarSegmentValue>
-        </PartitionBarSegment>
-      ))}
-      {others > 0.5 && (
-        <PartitionBarSegment num={others} variant="muted" alignment="left">
-          <PartitionBarSegmentTitle>{t('holdings.insight.others')}</PartitionBarSegmentTitle>
-          <PartitionBarSegmentValue>{formatPercent(others)}</PartitionBarSegmentValue>
-        </PartitionBarSegment>
-      )}
-    </PartitionBar>
-  )
-}
-
-// Slim colour-only bar + wrapping legend — the mobile-friendly "line" rendering.
-function LineView({ slices, others, labelOf, t }: ViewProps) {
-  const items: { label: string; percent: number; color: string }[] = slices.map((slice, i) => ({
+  const items: CompositionItem[] = namedSlices.map((slice, i) => ({
     label: labelOf(slice.label),
     percent: slice.percent,
     color: PALETTE[i % PALETTE.length],
@@ -195,13 +142,72 @@ function LineView({ slices, others, labelOf, t }: ViewProps) {
 
   return (
     <div className="space-y-2">
+      <p className="text-xs font-medium text-muted-foreground">{title}</p>
+      {view === 'block' ? <BlockView items={items} /> : <LineView items={items} />}
+    </div>
+  )
+}
+
+interface CompositionItem {
+  label: string
+  percent: number
+  color: string
+}
+
+// Responsive grid of proportional-fill cards — stays legible even with 10+ slices in a side drawer.
+function BlockView({ items }: { items: CompositionItem[] }) {
+  return (
+    <ul
+      data-slot="composition-blocks"
+      className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2"
+    >
+      {items.map((item, i) => {
+        const clamped = Number.isFinite(item.percent)
+          ? Math.min(100, Math.max(item.percent, 0))
+          : 0
+        return (
+          <li
+            key={`${item.label}-${i}`}
+            title={`${item.label} (${formatPercent(item.percent)})`}
+            className="flex min-w-0 flex-col justify-between gap-2 rounded-lg border border-border/60 bg-card px-3 py-2.5"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-medium leading-snug break-words text-foreground">{item.label}</p>
+              <p className="text-sm font-semibold tabular-nums text-foreground">
+                {formatPercent(item.percent)}
+              </p>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              {clamped > 0 && (
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${clamped}%`,
+                    minWidth: '4px',
+                    backgroundColor: item.color,
+                  }}
+                />
+              )}
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+// Slim colour-only bar + wrapping legend — the compact "line" rendering.
+function LineView({ items }: { items: CompositionItem[] }) {
+  return (
+    <div className="space-y-2">
       {/* Proportional bar — colour only, stays legible at any width. */}
       <PartitionBar size="sm" gap={0.5} className="min-h-0">
         {items.map((item, i) => (
           <PartitionBarSegment
             key={`${item.label}-${i}`}
             num={item.percent}
-            className={cn('min-h-2.5 rounded-sm px-0 py-0', item.color)}
+            className="h-2 min-h-2 rounded-full px-0 py-0"
+            style={{ backgroundColor: item.color }}
           />
         ))}
       </PartitionBar>
@@ -210,9 +216,13 @@ function LineView({ slices, others, labelOf, t }: ViewProps) {
       <ul className="flex flex-wrap gap-x-3 gap-y-1">
         {items.map((item, i) => (
           <li key={`${item.label}-${i}`} className="flex min-w-0 items-center gap-1.5 text-xs">
-            <span className={cn('size-2 shrink-0 rounded-[2px]', item.color)} aria-hidden />
+            <span
+              className="size-2 shrink-0 rounded-[2px]"
+              style={{ backgroundColor: item.color }}
+              aria-hidden
+            />
             <span className="truncate text-foreground">{item.label}</span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">{formatPercent(item.percent)}</span>
+            <span className="shrink-0 tabular-nums text-foreground">{formatPercent(item.percent)}</span>
           </li>
         ))}
       </ul>

@@ -4,11 +4,17 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { scopeI18nKey } from '@/features/accessKeys/scopes'
+import { ALL_SCOPES, scopeI18nKey } from '@/features/accessKeys/scopes'
+
+const KNOWN_SCOPE_KEYS = new Set(ALL_SCOPES.map(scopeI18nKey))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) => {
+      const scopeMatch = /^accessKeys\.scopes\.([^.]+)\.(label|desc)$/.exec(key)
+      if (scopeMatch && !KNOWN_SCOPE_KEYS.has(scopeMatch[1]) && opts && 'defaultValue' in opts) {
+        return String(opts.defaultValue)
+      }
       if (opts) {
         return Object.entries(opts).reduce(
           (acc, [k, v]) => acc.replace(`{{${k}}}`, String(v)),
@@ -76,6 +82,10 @@ describe('ConsentPage', () => {
       screen.getByText(`accessKeys.scopes.${scopeI18nKey('transactions:write')}.label`),
     ).toBeInTheDocument()
 
+    const form = document.querySelector('[data-testid="consent-form"]')!
+    expect(form.textContent).not.toContain('accounts:read')
+    expect(form.textContent).not.toContain('transactions:write')
+
     // Every requested scope starts pre-approved.
     const readCheckbox = document.querySelector<HTMLInputElement>('input[value="accounts:read"]')
     const writeCheckbox = document.querySelector<HTMLInputElement>('input[value="transactions:write"]')
@@ -142,5 +152,18 @@ describe('ConsentPage', () => {
     expect(captured).not.toBeNull()
     expect(captured!.getAll('scope')).toEqual([])
     expect(captured!.get('client_id')).toBe('claude-ai')
+  })
+
+  it('falls back to the scope name instead of missing translation keys for unknown scopes like openid', async () => {
+    getConsentInfo.mockResolvedValueOnce({
+      clientName: 'Claude Desktop',
+      requestedScopes: ['openid', 'accounts:read'],
+      state: 'xyz123',
+    })
+    renderConsentPage('?client_id=claude-ai&scope=openid%20accounts%3Aread&state=xyz123')
+
+    expect(await screen.findByText('openid')).toBeInTheDocument()
+    const form = document.querySelector('[data-testid="consent-form"]')!
+    expect(form.textContent).not.toContain('accessKeys.scopes.openid')
   })
 })
