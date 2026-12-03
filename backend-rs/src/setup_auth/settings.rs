@@ -1,5 +1,6 @@
 //! The app_setting key/value rows the setup wizard writes and the security chain reads.
 
+use std::collections::HashMap;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -24,6 +25,22 @@ pub async fn read_with<'e>(db: impl DbExec<'e>, key: &str) -> Result<Option<Stri
         .bind(key)
         .fetch_optional(db)
         .await
+}
+
+pub async fn read_many<'e>(
+    db: impl DbExec<'e>,
+    keys: &[String],
+) -> Result<HashMap<String, String>, sqlx::Error> {
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(String, String)> = crate::db::query_as(
+        "SELECT setting_key, value FROM app_setting WHERE setting_key = ANY($1)",
+    )
+    .bind(keys)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 pub async fn upsert<'e>(db: impl DbExec<'e>, key: &str, value: &str) -> Result<(), sqlx::Error> {

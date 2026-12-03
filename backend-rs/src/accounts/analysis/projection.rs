@@ -208,43 +208,45 @@ fn index(tier: WealthTier) -> usize {
 /// The member's recurring plans, each resolved to the tier its account feeds and weighted by
 /// the member's share of that account.
 async fn plans_for(conn: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<Vec<Plan>> {
-    let readable = access::readable_accounts(&mut *conn, member_id).await?;
-    let shares = access::shares_for(&mut *conn, &readable, member_id).await?;
     type GoalRow = (
         i64,
-        String,
-        Option<Decimal>,
+        Decimal,
         Option<Decimal>,
         Option<NaiveDate>,
         Option<NaiveDate>,
     );
     let goals: Vec<GoalRow> = db::query_as(
-        "SELECT id, type, monthly_amount, expected_return, start_date, end_date FROM goal \
-         WHERE member_id = $1 ORDER BY created_at, id",
+        "SELECT id, monthly_amount, expected_return, start_date, end_date FROM goal \
+         WHERE member_id = $1 AND type = 'RECURRING_INVESTMENT' AND monthly_amount IS NOT NULL \
+         ORDER BY created_at, id",
     )
     .bind(member_id)
     .fetch_all(&mut *conn)
     .await?;
+    if goals.is_empty() {
+        return Ok(Vec::new());
+    }
+    let readable = access::readable_accounts(&mut *conn, member_id).await?;
+    let shares = access::shares_for(&mut *conn, &readable, member_id).await?;
+    let goal_ids: Vec<i64> = goals.iter().map(|(id, ..)| *id).collect();
+    let goal_account_rows: Vec<(i64, i64)> = db::query_as(
+        "SELECT ga.goal_id, a.id FROM goal_account ga JOIN account a ON a.id = ga.account_id \
+         WHERE ga.goal_id = ANY($1) AND a.deleted_at IS NULL ORDER BY a.id",
+    )
+    .bind(&goal_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut first_account: HashMap<i64, i64> = HashMap::new();
+    for (goal_id, account_id) in goal_account_rows {
+        first_account.entry(goal_id).or_insert(account_id);
+    }
     let overrides = overrides_of(&mut *conn, member_id).await?;
     let by_id: HashMap<i64, &_> = readable.iter().map(|a| (a.id, a)).collect();
     // A tracked fund account grows at its fund's tier, like its value in the pyramid.
     let tracked = tracked_fund::keys(&mut *conn, &readable.iter().collect::<Vec<_>>()).await?;
     let mut plans = Vec::new();
-    for (goal_id, kind, monthly_amount, expected_return, start_date, end_date) in goals {
-        if kind != "RECURRING_INVESTMENT" {
-            continue;
-        }
-        let Some(monthly_amount) = monthly_amount else {
-            continue;
-        };
-        let first: Option<(i64,)> = db::query_as(
-            "SELECT a.id FROM goal_account ga JOIN account a ON a.id = ga.account_id \
-             WHERE ga.goal_id = $1 AND a.deleted_at IS NULL LIMIT 1",
-        )
-        .bind(goal_id)
-        .fetch_optional(&mut *conn)
-        .await?;
-        let Some((account_id,)) = first else {
+    for (goal_id, monthly_amount, expected_return, start_date, end_date) in goals {
+        let Some(&account_id) = first_account.get(&goal_id) else {
             continue;
         };
         let Some(account) = by_id.get(&account_id).copied() else {
