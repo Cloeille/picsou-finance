@@ -582,3 +582,35 @@ async fn coingecko_logo_urls_caches_hits_and_ignores_malformed_non_array_payload
     );
     assert_eq!(second, first);
 }
+
+#[tokio::test]
+async fn yahoo_concurrent_usd_prices_coalesce_fx_lookup_into_single_request() {
+    use std::time::Duration;
+
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    for symbol in ["AAPL", "MSFT", "NVDA", "GOOG"] {
+        stub_chart(&yahoo, symbol, "USD", 100.0, 1).await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(60))
+                .set_body_json(chart("EUR", 0.9)),
+        )
+        .expect(1)
+        .mount(&yahoo)
+        .await;
+    let app = app(&yahoo, &coingecko).await;
+
+    let tickers: BTreeSet<String> = ["AAPL", "MSFT", "NVDA", "GOOG"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let prices = app.state.market.yahoo().prices_eur(&tickers).await;
+    assert_eq!(prices.len(), 4);
+    for symbol in ["AAPL", "MSFT", "NVDA", "GOOG"] {
+        assert_eq!(prices.get(symbol), Some(&d("90.0")));
+    }
+}

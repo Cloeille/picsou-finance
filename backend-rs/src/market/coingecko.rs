@@ -275,7 +275,13 @@ impl CoinGecko {
         {
             let mut cache = self.logo_cache.lock().unwrap_or_else(|e| e.into_inner());
             for id in &missing_ids {
-                cache.insert(id.clone(), (by_id.get(id).cloned(), fetched_at));
+                let url = by_id.get(id).cloned();
+                if url.is_none()
+                    && matches!(cache.get(id), Some((Some(_), at)) if fetched_at <= *at + LOGO_CACHE_TTL)
+                {
+                    continue;
+                }
+                cache.insert(id.clone(), (url, fetched_at));
             }
         }
         for (ticker, id) in &ids {
