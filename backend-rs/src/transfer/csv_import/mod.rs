@@ -591,15 +591,19 @@ async fn map_row(
     let date: NaiveDate = csv::parse_date(date_raw.as_deref(), &dialect.date_format)
         .map_err(|_| format!("Invalid date '{}'", date_raw.as_deref().unwrap_or("null")))?
         .ok_or("Missing date")?;
-    let quantity = decimal_cell(cell(row, mapping.quantity).as_deref(), dialect, "quantity")?
+    let raw_quantity = decimal_cell(cell(row, mapping.quantity).as_deref(), dialect, "quantity")?
         .filter(|q| *q > Decimal::ZERO)
         .ok_or("Missing or non-positive quantity")?;
+    let quantity = fit_numeric_20_8(raw_quantity)?;
+    if quantity.is_zero() {
+        return Err(OUT_OF_RANGE.into());
+    }
     let fees = match decimal_cell(cell(row, mapping.fees).as_deref(), dialect, "fees")? {
         None => Decimal::ZERO,
         Some(f) if f < Decimal::ZERO => return Err("Fees cannot be negative".into()),
         Some(f) => fit_numeric_20_8(f)?,
     };
-    let price = fit_numeric_20_8(resolve_price(
+    let raw_price = resolve_price(
         row,
         mapping,
         dialect,
@@ -607,9 +611,9 @@ async fn map_row(
         quantity,
         fees,
         fees_included_in_amount,
-    )?)?;
-    let quantity = fit_numeric_20_8(quantity)?;
-    if quantity.is_zero() {
+    )?;
+    let price = fit_numeric_20_8(raw_price)?;
+    if raw_price > Decimal::ZERO && price.is_zero() {
         return Err(OUT_OF_RANGE.into());
     }
     let currency = trade_currency_of(cell(row, mapping.currency).as_deref(), &account.currency);
@@ -628,7 +632,8 @@ async fn map_row(
     })
     .await
     .ok_or("Missing ticker/ISIN")?;
-    let amount = fit_numeric_20_8(signed_amount(side, quantity, price, fees).ok_or(OUT_OF_RANGE)?)?;
+    let amount =
+        fit_numeric_20_8(signed_amount(side, quantity, raw_price, fees).ok_or(OUT_OF_RANGE)?)?;
     let mut tx = NewTransaction::new(account.id, date, resolved.description, amount);
     tx.tx_type = Some(side);
     tx.ticker = Some(resolved.ticker);

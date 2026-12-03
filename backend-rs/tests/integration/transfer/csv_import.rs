@@ -849,3 +849,57 @@ async fn trade_import_rejects_fees_exceeding_amount_oversized_numbers_and_saniti
     assert_eq!(saved[0].2, "EUR");
     assert_eq!(saved[1].2, "GBp");
 }
+
+#[tokio::test]
+async fn trade_import_preserves_derived_amount_and_rejects_price_underflow() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let cto = account(
+        &app,
+        admin_member(&app).await,
+        AccountType::CompteTitres,
+        true,
+    )
+    .await;
+
+    // Row 1: quantity rounds to 0.00000001 before deriving price from amount -0.014 -> saved amount stays -0.014.
+    // Row 2: positive unit price 0.000000001 rounds to 0 at NUMERIC(20, 8) -> rejected instead of saving 0 cost.
+    let csv = concat!(
+        "date,side,ticker,qty,price,fees,amount\n",
+        "2026-01-10,buy,CW8.PA,0.000000014,,0,-0.014\n",
+        "2026-01-11,buy,CW8.PA,100000000000,0.000000001,0,\n",
+    );
+    let prev = preview(&client, cto.id, csv).await;
+    assert_eq!(prev.status, 200, "{}", prev.text());
+    let prev_json = prev.json();
+
+    let payload = json!({
+        "fileToken": prev_json["fileToken"],
+        "mapping": {"date": 0, "side": 1, "tickerOrIsin": 2, "quantity": 3, "unitPrice": 4, "fees": 5, "amount": 6},
+        "dialect": {"delimiter": ",", "decimal": "DOT", "dateFormat": "yyyy-MM-dd"},
+        "hasHeaderRow": true,
+        "feesIncludedInAmount": true,
+    });
+    let res = client
+        .post(&format!("/api/accounts/{}/transactions/import", cto.id))
+        .json(&payload)
+        .send()
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text());
+    let body = res.json();
+    assert_eq!(body["imported"], 1);
+    assert_eq!(body["skipped"], 1);
+    assert_eq!(body["errors"][0]["message"], "Amount out of range");
+
+    let saved: Vec<(Decimal, Decimal, Decimal)> = picsou::db::query_as(
+        "SELECT quantity, price_per_unit, amount FROM \"transaction\" WHERE account_id = $1",
+    )
+    .bind(cto.id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].0, "0.00000001".parse::<Decimal>().unwrap());
+    assert_eq!(saved[0].1, "1400000".parse::<Decimal>().unwrap());
+    assert_eq!(saved[0].2, "-0.014".parse::<Decimal>().unwrap());
+}

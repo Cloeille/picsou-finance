@@ -7,6 +7,7 @@ use std::str::FromStr;
 use crate::db::DbHandle;
 use chrono::{Datelike, Months, NaiveDate};
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use serde::Serialize;
 
 use super::inflow;
@@ -456,31 +457,91 @@ fn allocation(
     points
 }
 
-fn allocation_point(month: Month, pots: &[Pot], targets: &[Option<Decimal>; 5]) -> AllocationPoint {
-    let mut by_tier = [Decimal::ZERO; 5];
-    for pot in pots {
-        by_tier[index(pot.tier)] = sat_add(by_tier[index(pot.tier)], pot.amount);
+fn share_percent(amount: Decimal, total: Decimal) -> Decimal {
+    if total.is_zero() {
+        return Decimal::ZERO;
     }
-    let total = by_tier
-        .iter()
-        .fold(Decimal::ZERO, |acc, v| sat_add(acc, *v));
+    if let Some(q) = amount
+        .checked_mul(Decimal::ONE_HUNDRED)
+        .and_then(|num| num.checked_div(total))
+    {
+        return set_scale(q, 2, HALF_UP);
+    }
+    let (Some(a), Some(t)) = (amount.to_f64(), total.to_f64()) else {
+        return Decimal::ZERO;
+    };
+    if !t.is_finite() || t == 0.0 {
+        return Decimal::ZERO;
+    }
+    Decimal::from_f64_retain((a / t) * 100.0)
+        .map(|q| set_scale(q, 2, HALF_UP))
+        .unwrap_or(Decimal::ZERO)
+}
+
+fn allocation_point(month: Month, pots: &[Pot], targets: &[Option<Decimal>; 5]) -> AllocationPoint {
+    // Accumulate unclamped tier sums so percentages stay proportional even when tiers or the
+    // net total exceed MAX_PROJECTED_EUR (or cancel across signed balances); clamp value_eur
+    // only at presentation time.
+    let mut by_tier_raw = [Decimal::ZERO; 5];
+    let mut exact_ok = true;
+    for pot in pots {
+        let i = index(pot.tier);
+        match by_tier_raw[i].checked_add(pot.amount) {
+            Some(sum) => by_tier_raw[i] = sum,
+            None => exact_ok = false,
+        }
+    }
+    let raw_total = if exact_ok {
+        by_tier_raw
+            .iter()
+            .try_fold(Decimal::ZERO, |acc, v| acc.checked_add(*v))
+    } else {
+        None
+    };
+
+    let (by_tier_f64, total_f64) = if raw_total.is_none() {
+        let mut by_f64 = [0.0_f64; 5];
+        for pot in pots {
+            by_f64[index(pot.tier)] += pot.amount.to_f64().unwrap_or(0.0);
+        }
+        let sum: f64 = by_f64.iter().sum();
+        (by_f64, sum)
+    } else {
+        ([0.0_f64; 5], 0.0)
+    };
+
     let tiers = WealthTier::ALL
         .iter()
         .map(|tier| {
-            let amount = by_tier[index(*tier)];
-            TierShare {
-                tier: *tier,
-                value_eur: scale2(amount),
-                percent: if total.is_zero() {
-                    Decimal::ZERO
-                } else {
-                    amount
-                        .checked_mul(Decimal::ONE_HUNDRED)
-                        .and_then(|num| num.checked_div(total))
+            let i = index(*tier);
+            let value_eur = if exact_ok {
+                scale2(clamp_projected(by_tier_raw[i]))
+            } else {
+                let clamped = Decimal::from_f64_retain(by_tier_f64[i])
+                    .map(clamp_projected)
+                    .unwrap_or_else(|| {
+                        if by_tier_f64[i].is_sign_negative() {
+                            -MAX_PROJECTED_EUR
+                        } else {
+                            MAX_PROJECTED_EUR
+                        }
+                    });
+                scale2(clamped)
+            };
+            let percent = match raw_total {
+                Some(total) => share_percent(by_tier_raw[i], total),
+                None if total_f64.is_finite() && total_f64 != 0.0 => {
+                    Decimal::from_f64_retain((by_tier_f64[i] / total_f64) * 100.0)
                         .map(|q| set_scale(q, 2, HALF_UP))
                         .unwrap_or(Decimal::ZERO)
-                },
-                target_percent: targets[index(*tier)],
+                }
+                None => Decimal::ZERO,
+            };
+            TierShare {
+                tier: *tier,
+                value_eur,
+                percent,
+                target_percent: targets[i],
             }
         })
         .collect();
@@ -592,6 +653,41 @@ mod tests {
         ];
         let cancel_alloc = allocation(&cancel_mix, &[None; 5], &[], start, 1);
         assert_eq!(cancel_alloc.len(), 2);
+
+        // Two tiers at MAX_PROJECTED_EUR must each report 50% (sum 100%, never 200%).
+        let equal_caps = [
+            MAX_PROJECTED_EUR,
+            Decimal::ZERO,
+            MAX_PROJECTED_EUR,
+            Decimal::ZERO,
+            Decimal::ZERO,
+        ];
+        let equal_alloc = allocation(&equal_caps, &[None; 5], &[], start, 1);
+        let pcts: Vec<Decimal> = equal_alloc[0].tiers.iter().map(|t| t.percent).collect();
+        assert_eq!(pcts[0], Decimal::new(5000, 2));
+        assert_eq!(pcts[2], Decimal::new(5000, 2));
+        assert_eq!(
+            pcts.iter().copied().sum::<Decimal>(),
+            Decimal::new(10000, 2)
+        );
+
+        // Signed balance 2*MAX_PROJECTED_EUR with a -MAX_PROJECTED_EUR loan keeps positive net
+        // wealth (200% and -100%, summing to 100%, rather than collapsing to 0%).
+        let signed_caps = [
+            MAX_PROJECTED_EUR * Decimal::from(2),
+            -MAX_PROJECTED_EUR,
+            Decimal::ZERO,
+            Decimal::ZERO,
+            Decimal::ZERO,
+        ];
+        let signed_alloc = allocation(&signed_caps, &[None; 5], &[], start, 1);
+        let signed_pcts: Vec<Decimal> = signed_alloc[0].tiers.iter().map(|t| t.percent).collect();
+        assert_eq!(signed_pcts[0], Decimal::new(20000, 2));
+        assert_eq!(signed_pcts[1], Decimal::new(-10000, 2));
+        assert_eq!(
+            signed_pcts.iter().copied().sum::<Decimal>(),
+            Decimal::new(10000, 2)
+        );
 
         // Two saturated tiers at the same rate must keep that blended rate (no doubling).
         let eq_plan = Plan {
