@@ -1,0 +1,1 @@
+- Enforce requisition ownership on Enable Banking OAuth callbacks, clear stored AI API keys when the AI base URL origin changes, and exclude independent family members' private records from admin diagnostic logs.
