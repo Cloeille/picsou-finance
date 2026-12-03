@@ -1,0 +1,1 @@
+- Widen downstream PostgreSQL ticker columns (`holding_classification`, `security_profile`, `dividend_source`, `instrument_logo`, `price_snapshot`) to `VARCHAR(100)` to match `account_holding.ticker`, preventing HTTP 500 errors and weekly refresh starvation on long instrument slugs.
