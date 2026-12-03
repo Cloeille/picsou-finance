@@ -1157,19 +1157,42 @@ async fn recover_interrupted_syncs_makes_zero_yahoo_calls_while_schedulers_run_m
 
 #[tokio::test]
 async fn isin_ticker_repair_does_not_overwrite_transaction_edited_concurrently() {
+    use std::sync::{Mutex, mpsc};
+    use wiremock::{Request, Respond};
+
+    struct GatedOpenFigi {
+        entered: Mutex<Option<mpsc::SyncSender<()>>>,
+        release: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl Respond for GatedOpenFigi {
+        fn respond(&self, _request: &Request) -> ResponseTemplate {
+            if let Some(tx) = self.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.release.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+            }
+            ResponseTemplate::new(200).set_body_json(json!([
+                {"data": [{"ticker": "MWRD", "exchCode": "FP", "name": "AMUNDI CORE MSCI WORLD"}]}
+            ]))
+        }
+    }
+
     let openfigi = MockServer::start().await;
     let yahoo = MockServer::start().await;
 
-    // Delay OpenFIGI so we can concurrently edit one manual transaction while the lookup is in flight.
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+
+    // Block OpenFIGI after it receives the lookup so the candidate snapshot is guaranteed to
+    // already contain `edited_tx_id` when we commit the concurrent user edit.
     Mock::given(method("POST"))
         .and(path("/v3/mapping"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_delay(Duration::from_millis(120))
-                .set_body_json(json!([
-                    {"data": [{"ticker": "MWRD", "exchCode": "FP", "name": "AMUNDI CORE MSCI WORLD"}]}
-                ])),
-        )
+        .respond_with(GatedOpenFigi {
+            entered: Mutex::new(Some(entered_tx)),
+            release: Mutex::new(Some(release_rx)),
+        })
         .mount(&openfigi)
         .await;
     Mock::given(method("GET"))
@@ -1219,17 +1242,22 @@ async fn isin_ticker_repair_does_not_overwrite_transaction_edited_concurrently()
     .await
     .unwrap();
 
-    // Start background maintenance, then edit the first transaction while OpenFIGI is still responding.
+    // Start background maintenance, wait until OpenFIGI receives the lookup (meaning the ISIN
+    // candidate list is already captured), commit the user edit, then release OpenFIGI.
     let repair_state = app.state.clone();
     let repair_handle = tokio::spawn(async move {
         startup::run_background_maintenance(&repair_state).await;
     });
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(5)))
+        .await
+        .unwrap()
+        .expect("OpenFIGI lookup must start");
     picsou::db::query("UPDATE transaction SET ticker = 'USER.PA' WHERE id = $1")
         .bind(edited_tx_id)
         .execute(&app.state.db)
         .await
         .unwrap();
+    let _ = release_tx.send(());
 
     repair_handle.await.unwrap();
 

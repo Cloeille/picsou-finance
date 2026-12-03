@@ -462,7 +462,8 @@ impl PriceService {
             .collect();
             for (ticker, price) in &cached_hits {
                 if !recorded_today.contains(ticker)
-                    && let Err(e) = upsert_snapshot(&self.db, ticker, today, *price, now).await
+                    && let Err(e) =
+                        insert_snapshot_if_absent(&self.db, ticker, today, *price, now).await
                 {
                     tracing::warn!("Could not record the price of {ticker}: {e}");
                 }

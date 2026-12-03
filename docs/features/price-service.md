@@ -102,13 +102,13 @@ SchedulerService.refreshPrices()
 account tickers UNION holding tickers  (one global set)
         |
         v
-PriceService.refreshPrices(tickers)   --> always hits the providers
+PriceService.refreshPrices(tickers)   --> serves fresh cache (hits/misses), fetches only expired/unknown
         |
         v
-PriceProviderPort.getPricesEur(tickers)  (CompositePriceProvider partitions: crypto --> CoinGecko | rest --> Yahoo)
+PriceProviderPort.getPricesEur(missing)  (partitions metals, crypto, stocks concurrently via tokio::join!)
         |
         v
-Update cache + upsert today's price_snapshot rows
+Update cache + upsert fetched price_snapshot rows + insert-if-absent for warm cache hits lacking today's row
 ```
 
 ## Technical choices
