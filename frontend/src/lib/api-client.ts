@@ -34,6 +34,11 @@ if (import.meta.env.VITE_DEMO_MODE === 'true') {
   api.defaults.adapter = async (config) => (await loadDemoAdapter())(config)
 }
 
+// Admin-level instance endpoints operate on the instance itself, never inside an impersonated
+// managed profile. Sending `?memberId=` to them would break member listing/recovery or admin
+// actions if the impersonated profile was just deleted or activated.
+const ADMIN_INSTANCE_PATH = /^\/?(?:family\/members|admin)(?:$|[/?#])/
+
 // Add memberId to requests when an admin is viewing a managed profile.
 // Only admins may impersonate (the backend ignores the override for non-admins and
 // rejects it for activated members), so gating on role here keeps a stale persisted
@@ -41,7 +46,7 @@ if (import.meta.env.VITE_DEMO_MODE === 'true') {
 api.interceptors.request.use((config) => {
   const { activeMemberId } = useProfileStore.getState()
   const isAdmin = useAuthStore.getState().user?.role === 'ADMIN'
-  if (isAdmin && activeMemberId) {
+  if (isAdmin && activeMemberId && !ADMIN_INSTANCE_PATH.test(config.url ?? '')) {
     config.params = { ...config.params, memberId: activeMemberId }
   }
   return config
@@ -126,9 +131,25 @@ api.interceptors.response.use(
     const onErrorPage = window.location.pathname.startsWith('/error/')
 
     // 403: Forbidden
-    if (error.response?.status === 403 && error.config?.method === 'get' && !onErrorPage) {
-      window.location.href = '/error/403'
-      return Promise.reject(error)
+    if (error.response?.status === 403) {
+      const { activeMemberId } = useProfileStore.getState()
+      const sentMemberId = (error.config?.params as Record<string, unknown> | undefined)?.memberId
+      // If a stale impersonation target (deleted or newly activated member) caused the 403,
+      // drop impersonation immediately and never fall through to /error/403 (including for any
+      // sibling in-flight impersonated requests that arrive after the first one reset the store).
+      if (sentMemberId != null) {
+        if (activeMemberId === sentMemberId) {
+          useProfileStore.getState().reset()
+          if (error.config?.method === 'get' && !onErrorPage) {
+            window.location.href = '/'
+          }
+        }
+        return Promise.reject(error)
+      }
+      if (error.config?.method === 'get' && !onErrorPage) {
+        window.location.href = '/error/403'
+        return Promise.reject(error)
+      }
     }
 
     // 503 setup-required: the backend's SetupFilter signals that the

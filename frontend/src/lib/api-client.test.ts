@@ -100,6 +100,47 @@ describe('api-client memberId interceptor', () => {
     expect(captured?.memberId).toBeUndefined()
   })
 
+  it('does NOT attach memberId to admin family member management or instance admin endpoints', async () => {
+    asUser('ADMIN')
+    useProfileStore.getState().setActiveMember(5)
+    await api.get('/family/members')
+    expect(captured?.memberId).toBeUndefined()
+    await api.delete('/family/members/5')
+    expect(captured?.memberId).toBeUndefined()
+    await api.get('/admin/telemetry')
+    expect(captured?.memberId).toBeUndefined()
+  })
+
+  it('resets activeMemberId on concurrent impersonated 403s without redirecting to /error/403', async () => {
+    const original = window.location
+    const hrefs: string[] = []
+    Object.defineProperty(window, 'location', {
+      value: {
+        pathname: '/accounts',
+        get href() { return hrefs[hrefs.length - 1] ?? 'http://localhost/accounts' },
+        set href(next: string) { hrefs.push(next) },
+      },
+      configurable: true,
+      writable: true,
+    })
+    try {
+      asUser('ADMIN')
+      useProfileStore.getState().setActiveMember(5)
+      api.defaults.adapter = async (config) => Promise.reject({
+        config,
+        response: { status: 403, data: { detail: "Cannot access an independent member's data" } },
+      })
+
+      const [first, second] = await Promise.allSettled([api.get('/dashboard'), api.get('/accounts')])
+      expect(first.status).toBe('rejected')
+      expect(second.status).toBe('rejected')
+      expect(useProfileStore.getState().activeMemberId).toBeNull()
+      expect(hrefs).toEqual(['/'])
+    } finally {
+      Object.defineProperty(window, 'location', { value: original, configurable: true })
+    }
+  })
+
   it('does not redirect global 5xx errors when a GET opts out', async () => {
     const href = window.location.href
     api.defaults.adapter = async (config) => Promise.reject({
