@@ -82,7 +82,7 @@ describe('FinaryMappingStep existing account option formatting', () => {
 
     const trigger = screen.getByRole('combobox')
     expect(trigger).toHaveTextContent(/Dollar Account \(CHECKING\) — \$1,200\.00/)
-    expect(trigger.textContent).not.toContain('€')
+    expect(trigger.textContent).not.toContain('\u20ac')
 
     act(() => {
       useAppStore.getState().setHideAmounts(true)

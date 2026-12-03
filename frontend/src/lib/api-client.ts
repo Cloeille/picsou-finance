@@ -34,6 +34,15 @@ if (import.meta.env.VITE_DEMO_MODE === 'true') {
   api.defaults.adapter = async (config) => (await loadDemoAdapter())(config)
 }
 
+let onImpersonationReset: (() => void) | undefined
+
+export function registerImpersonationResetHandler(handler: () => void): () => void {
+  onImpersonationReset = handler
+  return () => {
+    if (onImpersonationReset === handler) onImpersonationReset = undefined
+  }
+}
+
 // Admin-level instance endpoints operate on the instance itself, never inside an impersonated
 // managed profile. Sending `?memberId=` to them would break member listing/recovery or admin
 // actions if the impersonated profile was just deleted or activated.
@@ -140,6 +149,7 @@ api.interceptors.response.use(
       if (sentMemberId != null) {
         if (activeMemberId === sentMemberId) {
           useProfileStore.getState().reset()
+          onImpersonationReset?.()
           if (error.config?.method === 'get' && !onErrorPage) {
             window.location.href = '/'
           }

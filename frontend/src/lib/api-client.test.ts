@@ -17,7 +17,7 @@ function memoryStorage(): Storage {
 vi.stubGlobal('localStorage', memoryStorage())
 vi.stubGlobal('sessionStorage', memoryStorage())
 
-const { api, isSetupRequiredResponse } = await import('./api-client')
+const { api, isSetupRequiredResponse, registerImpersonationResetHandler } = await import('./api-client')
 const { useAppStore } = await import('@/stores/app-store')
 const { useAuthStore } = await import('@/stores/auth-store')
 const { useConnectivityStore } = await import('@/stores/connectivity-store')
@@ -138,6 +138,25 @@ describe('api-client memberId interceptor', () => {
       expect(hrefs).toEqual(['/'])
     } finally {
       Object.defineProperty(window, 'location', { value: original, configurable: true })
+    }
+  })
+
+  it('invalidates cached queries when an impersonated write returns 403', async () => {
+    const onReset = vi.fn()
+    const unregister = registerImpersonationResetHandler(onReset)
+    try {
+      asUser('ADMIN')
+      useProfileStore.getState().setActiveMember(5)
+      api.defaults.adapter = async (config) => Promise.reject({
+        config,
+        response: { status: 403, data: { detail: "Cannot access an independent member's data" } },
+      })
+
+      await expect(api.post('/accounts', { name: 'Test' })).rejects.toMatchObject({ response: { status: 403 } })
+      expect(useProfileStore.getState().activeMemberId).toBeNull()
+      expect(onReset).toHaveBeenCalledTimes(1)
+    } finally {
+      unregister()
     }
   })
 
