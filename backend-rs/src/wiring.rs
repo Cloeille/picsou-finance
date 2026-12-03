@@ -1433,10 +1433,23 @@ struct MarketPriceBackfill(Arc<PriceService>);
 #[async_trait]
 impl PriceBackfill for MarketPriceBackfill {
     async fn backfill(&self, tickers: &BTreeSet<String>, from: NaiveDate) -> anyhow::Result<usize> {
-        Ok(self
-            .0
-            .backfill_historical_prices(tickers, from, false)
-            .await)
+        // Yahoo refuses ISINs: an ISIN-keyed line (or a price alias target) takes the ISIN route
+        // and is stored under the ISIN, as the startup backfill does (#702).
+        let (isins, others): (BTreeSet<String>, BTreeSet<String>) = tickers
+            .iter()
+            .cloned()
+            .partition(|key| crate::ledger::instrument::is_isin(key));
+        let mut saved = 0;
+        if !others.is_empty() {
+            saved += self
+                .0
+                .backfill_historical_prices(&others, from, false)
+                .await;
+        }
+        if !isins.is_empty() {
+            saved += self.0.backfill_isin_history(&isins, from).await;
+        }
+        Ok(saved)
     }
 }
 

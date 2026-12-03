@@ -51,6 +51,18 @@ pub async fn aliases_of<'e>(
         .collect())
 }
 
+/// Every instrument some alias follows, upper-cased and deduplicated, for the price backfill.
+pub async fn all_targets<'e>(db: impl DbExec<'e>) -> sqlx::Result<Vec<String>> {
+    let targets: Vec<String> =
+        db::query_scalar("SELECT DISTINCT target FROM price_alias ORDER BY target")
+            .fetch_all(db)
+            .await?;
+    let mut upper: Vec<String> = targets.into_iter().map(|t| t.to_uppercase()).collect();
+    upper.sort();
+    upper.dedup();
+    Ok(upper)
+}
+
 async fn find<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
@@ -113,6 +125,20 @@ async fn view(
     let mut conn = state.db.pool_handle();
     let account = access::require_readable(&mut conn, id, auth.member_id).await?;
     let upper = java_trim(&ticker).to_uppercase();
+    // Aliases are member-wide: a co-owner may only read the one of a line this account holds,
+    // never probe the owner's aliases of lines on accounts that are not shared.
+    if account.member_id != auth.member_id
+        && !db::query_scalar::<bool>(
+            "SELECT EXISTS (SELECT 1 FROM account_holding WHERE account_id = $1 \
+             AND upper(ticker) = $2)",
+        )
+        .bind(account.id)
+        .bind(&upper)
+        .fetch_one(&mut conn)
+        .await?
+    {
+        return Err(AppError::NotFound("Holding not found".to_owned()));
+    }
     let found = find(&mut conn, account.member_id, &upper).await?;
     Ok(axum::Json(PriceAliasResponse {
         ticker: upper,
@@ -132,13 +158,18 @@ async fn set(
     let mut tx = state.db.begin().await?;
     access::require_owner(&mut tx.as_handle(), id, auth.member_id).await?;
     let upper = java_trim(&ticker).to_uppercase();
+    if upper.is_empty() || upper.encode_utf16().count() > MAX_TICKER_LENGTH {
+        return Err(AppError::BadRequest(
+            "A line ticker must be 1 to 100 characters".to_owned(),
+        ));
+    }
     let target = request
         .target
         .as_deref()
         .map(|t| java_trim(t).to_uppercase())
         .filter(|t| !t.is_empty());
-    let existing = find(&mut tx, auth.member_id, &upper).await?;
     let Some(target) = target else {
+        let existing = find(&mut tx, auth.member_id, &upper).await?;
         if let Some(row) = existing {
             db::query("DELETE FROM price_alias WHERE id = $1")
                 .bind(row.id)
@@ -158,30 +189,40 @@ async fn set(
             "A line cannot follow its own price".to_owned(),
         ));
     }
-    let now = state.clock.now();
-    match existing {
-        Some(row) => {
-            db::query("UPDATE price_alias SET target = $2, updated_at = $3 WHERE id = $1")
-                .bind(row.id)
-                .bind(&target)
-                .bind(now)
-                .execute(&mut tx)
-                .await?;
-        }
-        None => {
-            db::query(
-                "INSERT INTO price_alias (member_id, ticker, target, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $4)",
-            )
-            .bind(auth.member_id)
-            .bind(&upper)
-            .bind(&target)
-            .bind(now)
-            .execute(&mut tx)
-            .await?;
-        }
+    // One hop only: the target's own price is read, never the price it would follow in turn.
+    // Refusing chains (and so two-line cycles) keeps that rule visible instead of silent.
+    let chained: bool = db::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM price_alias WHERE member_id = $1 \
+         AND ((ticker = $2) OR (target = $3 AND ticker <> $3)))",
+    )
+    .bind(auth.member_id)
+    .bind(&target)
+    .bind(&upper)
+    .fetch_one(&mut tx)
+    .await?;
+    if chained {
+        return Err(AppError::BadRequest(
+            "A line can follow an instrument that follows no other price, and only one hop"
+                .to_owned(),
+        ));
     }
+    let now = state.clock.now();
+    // An upsert: two first-time saves at once must not fail on the unique key.
+    db::query(
+        "INSERT INTO price_alias (member_id, ticker, target, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $4) \
+         ON CONFLICT (member_id, ticker) DO UPDATE SET target = EXCLUDED.target, \
+         updated_at = EXCLUDED.updated_at",
+    )
+    .bind(auth.member_id)
+    .bind(&upper)
+    .bind(&target)
+    .bind(now)
+    .execute(&mut tx)
+    .await?;
     tx.commit().await?;
+    // Outside the transaction: the target's history must be there before the rebuild reads it.
+    backfill_target(&state, &target).await;
     rebuild(&state, auth.member_id, &upper).await;
     Ok(axum::Json(PriceAliasResponse {
         ticker: upper,
@@ -192,6 +233,26 @@ async fn set(
 
 /// The days already drawn change with the price the line follows: rebuild them now. Never fatal:
 /// the alias is saved, and the next sync's reconstruction still uses it for new days.
+/// account_holding.ticker is VARCHAR(100) (V119); price_alias.ticker matches it.
+const MAX_TICKER_LENGTH: usize = 100;
+
+/// A year of the target's daily prices, by ISIN for an ISIN (Yahoo refuses them) and by ticker
+/// otherwise, as the startup backfill fetches a held line's. Never fatal: a failure only leaves
+/// the rebuild fewer days to draw, which a later sync's backfill fills.
+async fn backfill_target(state: &AppState, target: &str) {
+    let today = state.clock.today();
+    let from = today
+        .checked_sub_months(chrono::Months::new(12))
+        .unwrap_or(today);
+    let key = std::collections::BTreeSet::from([target.to_owned()]);
+    let prices = state.market.prices();
+    if crate::ledger::instrument::is_isin(target) {
+        prices.backfill_isin_history(&key, from).await;
+    } else {
+        prices.backfill_historical_prices(&key, from, false).await;
+    }
+}
+
 async fn rebuild(state: &AppState, member_id: i64, ticker: &str) {
     if let Err(e) =
         crate::ledger::reconstruct::rebuild_securities_history(state, member_id, ticker).await

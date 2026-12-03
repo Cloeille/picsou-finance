@@ -634,6 +634,7 @@ async fn a_co_owner_reads_the_owners_price_alias_but_cannot_set_it() {
     let pea = simple(&app, alice, "PEA", "0").await;
     share(&app, pea, alice, "60").await;
     share(&app, pea, bob, "40").await;
+    holding(&app, pea, "PSX", "1", None).await;
     let path = format!("/api/accounts/{pea}/holdings/PSX/price-alias");
     let saved = alice_client
         .put(&path)
@@ -653,4 +654,76 @@ async fn a_co_owner_reads_the_owners_price_alias_but_cannot_set_it() {
         .await;
     assert_eq!(write.status, 403);
     assert_eq!(carol_client.get(&path).send().await.status, 404);
+}
+
+#[tokio::test]
+async fn a_co_owner_cannot_read_an_alias_of_a_line_the_shared_account_does_not_hold() {
+    // Aliases are member-wide: through a shared account, Bob must not probe Alice's aliases of
+    // lines held on her unshared accounts.
+    let app = TestApp::with_admin().await;
+    let (alice, alice_client) = signed_in(&app, "alice").await;
+    let (bob, bob_client) = signed_in(&app, "bob").await;
+    let shared = simple(&app, alice, "PEA", "0").await;
+    share(&app, shared, alice, "60").await;
+    share(&app, shared, bob, "40").await;
+    let private = simple(&app, alice, "PEA", "0").await;
+    let saved = alice_client
+        .put(&format!(
+            "/api/accounts/{private}/holdings/SECRET/price-alias"
+        ))
+        .json(&json!({"target": "PSY"}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let probe = bob_client
+        .get(&format!(
+            "/api/accounts/{shared}/holdings/SECRET/price-alias"
+        ))
+        .send()
+        .await;
+    assert_eq!(probe.status, 404);
+}
+
+#[tokio::test]
+async fn a_blank_or_too_long_line_ticker_and_a_chain_of_aliases_are_refused() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    let blank = client
+        .put(&format!("/api/accounts/{pea}/holdings/%20/price-alias"))
+        .json(&json!({"target": "PSY"}))
+        .send()
+        .await;
+    assert_eq!(blank.status, 400);
+    let long = "L".repeat(101);
+    let too_long = client
+        .put(&format!("/api/accounts/{pea}/holdings/{long}/price-alias"))
+        .json(&json!({"target": "PSY"}))
+        .send()
+        .await;
+    assert_eq!(too_long.status, 400);
+    // A line ticker as long as a holding's (100) is accepted.
+    let wide = "W".repeat(100);
+    let accepted = client
+        .put(&format!("/api/accounts/{pea}/holdings/{wide}/price-alias"))
+        .json(&json!({"target": "PSY"}))
+        .send()
+        .await;
+    assert_eq!(accepted.status, 200, "{}", accepted.text());
+    // One hop only: following a line that follows another price, or being followed while
+    // following, is refused.
+    let first = client
+        .put(&format!("/api/accounts/{pea}/holdings/PSA/price-alias"))
+        .json(&json!({"target": "PSB"}))
+        .send()
+        .await;
+    assert_eq!(first.status, 200);
+    for (line, target) in [("PSC", "PSA"), ("PSB", "PSD")] {
+        let chained = client
+            .put(&format!("/api/accounts/{pea}/holdings/{line}/price-alias"))
+            .json(&json!({ "target": target }))
+            .send()
+            .await;
+        assert_eq!(chained.status, 400, "{line} -> {target}");
+    }
 }
