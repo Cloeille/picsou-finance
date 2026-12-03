@@ -875,6 +875,16 @@
     "value": "Valeur"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Suit le cours de",
+      "placeholder": "ISIN ou ticker, par exemple FR0000120073",
+      "help": "Pour une ligne sans cours propre (actions avec prime de fidélité, part de fonds non cotée) d'un PEA ou compte-titres synchronisé : elle prend le cours de ce titre, à 1 pour 1, et l'historique du compte est recalculé.",
+      "save": "Enregistrer",
+      "loadError": "Impossible de charger le cours suivi.",
+      "retry": "Réessayer",
+      "clear": "Retirer",
+      "error": "Impossible d'enregistrer : vérifiez l'ISIN ou le ticker."
+    },
     "totalValue": "Valeur totale",
     "deleteTitle": "Supprimer la position",
     "deleteConfirm": "Supprimer « {{name}} » de ce compte ? Cette action est irréversible.",

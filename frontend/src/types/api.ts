@@ -2642,6 +2642,14 @@ export interface HoldingClassificationRequest {
   countryKey: string | null
 }
 
+/** The price a line follows when it has none of its own (#1034); no target: its own price. */
+export interface PriceAliasResponse {
+  ticker: string
+  target?: string | null
+  /** Whether the caller may change it: the account's owner. */
+  editable: boolean
+}
+
 export interface HoldingClassificationResponse {
   ticker: string
   wealthTier: WealthTier | null

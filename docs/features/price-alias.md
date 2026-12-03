@@ -44,6 +44,11 @@ sync day.
   holidays, days before the first trade, days without a price) stay as they were. One savepoint
   per account; a failure is logged and leaves that account unchanged, the alias stays saved.
 
+- **UI.** On the holding detail sheet of a PEA or securities line, a "Follows the price of" field
+  (ISIN or ticker, one-to-one hint), in the four locales; read-only for a co-owner
+  (`editable: false`), locked while a save runs, with a retry when the alias cannot be loaded and
+  save errors shown as an alert. Demo mode keeps aliases in memory.
+
 ## Out of scope
 
 - **Live valuation**: unchanged. A synced line keeps the bank's own value (#690); a line with no
@@ -61,3 +66,4 @@ sync day.
   its own price still wins; setting an alias rebuilds the replayed days and keeps a MANUAL row;
   DERIVED rows on days the replay does not draw (no price, before the first trade) are kept; a
   rebuild that draws nothing changes nothing; a trade without a quantity changes nothing.
+- `frontend/src/components/shared/HoldingPriceAliasField.test.tsx`, `HoldingDetailSheet.test.tsx`.
