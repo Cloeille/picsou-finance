@@ -723,3 +723,87 @@ async fn a_boursorama_ajax_error_status_gets_no_price() {
 
     assert_eq!(boursorama(&server).quote(CARMIGNAC).await, None);
 }
+
+#[tokio::test]
+async fn concurrent_isin_quotes_coalesce_and_recover_from_leader_cancellation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    struct BarrierSource {
+        calls: AtomicUsize,
+        entered: Notify,
+        release: Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl IsinPriceSource for BarrierSource {
+        fn name(&self) -> &'static str {
+            "Barrier"
+        }
+
+        async fn quote(&self, _isin: &str) -> Option<IsinQuote> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                self.entered.notify_waiters();
+                self.release.notified().await;
+            }
+            Some(IsinQuote {
+                price_eur: dec("42.50"),
+                as_of: Some(day(2026, 11, 22)),
+                source: "Barrier",
+            })
+        }
+
+        async fn daily_history(
+            &self,
+            _isin: &str,
+            _from: NaiveDate,
+            _to: NaiveDate,
+        ) -> BTreeMap<NaiveDate, Decimal> {
+            BTreeMap::new()
+        }
+    }
+
+    let source = Arc::new(BarrierSource {
+        calls: AtomicUsize::new(0),
+        entered: Notify::new(),
+        release: Notify::new(),
+    });
+    let svc = Arc::new(IsinPriceService::new(vec![source.clone()], clock().1));
+
+    let s1 = svc.clone();
+    let t1 = tokio::spawn(async move { s1.quote(LU).await });
+    source.entered.notified().await;
+
+    let s2 = svc.clone();
+    let t2 = tokio::spawn(async move { s2.quote(LU).await });
+    tokio::task::yield_now().await;
+    source.release.notify_waiters();
+
+    let (r1, r2) = tokio::join!(t1, t2);
+    assert_eq!(r1.unwrap().unwrap().price_eur, dec("42.50"));
+    assert_eq!(r2.unwrap().unwrap().price_eur, dec("42.50"));
+    assert_eq!(source.calls.load(Ordering::SeqCst), 1);
+
+    // Leader cancellation: waiter must not hang and must succeed by taking over.
+    let source2 = Arc::new(BarrierSource {
+        calls: AtomicUsize::new(0),
+        entered: Notify::new(),
+        release: Notify::new(),
+    });
+    let svc2 = Arc::new(IsinPriceService::new(vec![source2.clone()], clock().1));
+    let lead = tokio::spawn({
+        let s = svc2.clone();
+        async move { s.quote(LU).await }
+    });
+    source2.entered.notified().await;
+    let wait = tokio::spawn({
+        let s = svc2.clone();
+        async move { s.quote(LU).await }
+    });
+    tokio::task::yield_now().await;
+    lead.abort();
+    let recovered = wait.await.unwrap();
+    assert_eq!(recovered.unwrap().price_eur, dec("42.50"));
+    assert_eq!(source2.calls.load(Ordering::SeqCst), 2);
+}

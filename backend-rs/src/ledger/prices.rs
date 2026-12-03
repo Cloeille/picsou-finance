@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use crate::db::Db;
 use async_trait::async_trait;
 use chrono::{Days, NaiveDate};
+use futures::stream::{self, StreamExt};
 use rust_decimal::Decimal;
 
 use super::model::{Account, AccountHolding, AccountType, PriceSnapshot, normalize_isin};
@@ -85,6 +86,22 @@ impl PriceNeeds {
         self
     }
 
+    /// The quote of a crypto ticker on a CRYPTO account.
+    pub fn crypto_ticker(&mut self, ticker: &str) -> &mut Self {
+        if !java_is_blank(ticker) {
+            self.crypto_tickers.insert(ticker.to_uppercase());
+        }
+        self
+    }
+
+    /// True when no currency, ticker, crypto ticker, or ISIN needs warming.
+    pub fn is_empty(&self) -> bool {
+        self.currencies.is_empty()
+            && self.tickers.is_empty()
+            && self.crypto_tickers.is_empty()
+            && self.isins.is_empty()
+    }
+
     /// The ISIN of a line an account is about to hold: that line is priced by its ISIN first.
     pub fn isin(&mut self, isin: Option<&str>) -> &mut Self {
         if let Some(isin) = normalize_isin(isin) {
@@ -131,18 +148,34 @@ pub trait PriceRead: Send + Sync {
     /// made inside the transaction are answered from memory: no provider is awaited while
     /// SQLite's only writer is held (docs/conventions/database.md, "One writer on SQLite").
     async fn prefetch(&self, needs: &PriceNeeds, today: NaiveDate) {
-        for currency in &needs.currencies {
-            self.fx_rate_eur(currency).await;
+        if needs.is_empty() {
+            return;
         }
-        if !needs.tickers.is_empty() {
-            self.quotes(&needs.tickers, false, today).await;
-        }
-        if !needs.crypto_tickers.is_empty() {
-            self.quotes(&needs.crypto_tickers, true, today).await;
-        }
-        if !needs.isins.is_empty() {
-            self.isin_quotes(&needs.isins, today).await;
-        }
+        let fx = async {
+            stream::iter(needs.currencies.iter().cloned())
+                .map(|currency| async move {
+                    self.fx_rate_eur(&currency).await;
+                })
+                .buffer_unordered(4)
+                .collect::<Vec<_>>()
+                .await;
+        };
+        let eq = async {
+            if !needs.tickers.is_empty() {
+                self.quotes(&needs.tickers, false, today).await;
+            }
+        };
+        let crypto = async {
+            if !needs.crypto_tickers.is_empty() {
+                self.quotes(&needs.crypto_tickers, true, today).await;
+            }
+        };
+        let isins = async {
+            if !needs.isins.is_empty() {
+                self.isin_quotes(&needs.isins, today).await;
+            }
+        };
+        tokio::join!(fx, eq, crypto, isins);
     }
 
     /// getQuotes / getCryptoQuotes: keyed by upper-cased ticker; a ticker nothing can price is
@@ -307,6 +340,9 @@ impl PriceRead for RecordedPrices {
     async fn fx_rate_eur(&self, _currency: &str) -> Option<Decimal> {
         None
     }
+
+    // RecordedPrices has no in-memory cache; prefetching would only duplicate database reads.
+    async fn prefetch(&self, _needs: &PriceNeeds, _today: NaiveDate) {}
 }
 
 /// The recorded fallback of [`PriceRead::isin_quotes`]: the newest price_snapshot row stored
