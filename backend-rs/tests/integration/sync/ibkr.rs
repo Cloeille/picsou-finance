@@ -1068,13 +1068,21 @@ const FAIL_1003: &str = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>
     <ErrorMessage>Statement is not available.</ErrorMessage></FlexStatementResponse>";
 
 #[tokio::test]
-async fn a_rate_limited_or_unavailable_window_is_asked_again() {
+async fn a_rate_limited_window_is_asked_again_and_a_refused_one_split() {
     let f = Fixture::new().await;
     f.connect().await;
     f.price("IWDA", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.flex_history(TRADES).await;
-    f.dated_answer("20241201", FAIL_1003, Some(1)).await;
+    // The first yearly window is refused every time: its halves are asked instead.
+    Mock::given(method("GET"))
+        .and(path("/SendRequest"))
+        .and(query_param("fd", "20241201"))
+        .and(query_param("td", "20251130"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(FAIL_1003))
+        .with_priority(1)
+        .mount(&f.server)
+        .await;
     f.dated_answer(
         "20251201",
         "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1018</ErrorCode>\
@@ -1086,8 +1094,18 @@ async fn a_rate_limited_or_unavailable_window_is_asked_again() {
 
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Each window was asked again after the wait.
-    assert_eq!(f.history_ranges().await.len(), 4);
+    let ranges = f.history_ranges().await;
+    assert_eq!(
+        ranges,
+        vec![
+            ("20241201".into(), "20251130".into()),
+            ("20241201".into(), "20250601".into()),
+            ("20250602".into(), "20251130".into()),
+            ("20251201".into(), "20260114".into()),
+            ("20251201".into(), "20260114".into()),
+        ],
+        "the refused year is split in two, the rate-limited window asked again"
+    );
     assert_eq!(f.trades(body[0]["id"].as_i64().unwrap()).await.len(), 4);
     assert_eq!(
         f.trades_fetched_through().await,

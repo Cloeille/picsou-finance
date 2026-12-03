@@ -27,9 +27,12 @@ const WINDOW_DAYS: u64 = 365;
 /// Too many requests from this token (about ten a minute); the trade history takes several.
 const RATE_LIMITED: &str = "1018";
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
-/// "Statement is not available": seen on a dated request between two that succeeded for the same
-/// account, so asked again like a rate limit before the history gives up.
+/// "Statement is not available". Seen live on one yearly window between two that succeeded, for
+/// the same query, again and again within the app while the same dates answered elsewhere; its
+/// halves answered. A refused window is therefore split rather than taken as empty.
 const NOT_AVAILABLE: &str = "1003";
+/// A refused window shorter than this is not split again: the history fails.
+const MIN_SPLIT_DAYS: i64 = 31;
 /// Pause between two dated requests, to stay under the rate limit.
 const WINDOW_PAUSE: Duration = Duration::from_secs(3);
 const RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
@@ -111,19 +114,42 @@ pub async fn fetch_trades(
 ) -> AppResult<IbkrTrades> {
     let base = state.config.sync_url("ibkr-flex");
     let mut trades = IbkrTrades::default();
-    for (index, (start, end)) in windows(from, to).into_iter().enumerate() {
-        if index > 0 {
+    // Oldest first; a refused window is replaced by its two halves.
+    let mut pending: Vec<(NaiveDate, NaiveDate)> = windows(from, to);
+    pending.reverse();
+    let mut first = true;
+    while let Some((start, end)) = pending.pop() {
+        if !first {
             tokio::time::sleep(WINDOW_PAUSE).await;
         }
-        // Any error left after the retries fails the whole history, 1003 included: a window is
-        // never taken as empty, which would lose its trades for good.
-        let reference_code = send_request(state, base, token, query_id, Some((start, end))).await?;
+        first = false;
+        // Any other error fails the whole history: a window is never taken as empty, which
+        // would lose its trades for good.
+        let reference_code =
+            match send_request(state, base, token, query_id, Some((start, end))).await {
+                Ok(code) => code,
+                Err(e) if is_not_available(&e) && (end - start).num_days() >= MIN_SPLIT_DAYS => {
+                    let middle = start + Days::new(((end - start).num_days() / 2) as u64);
+                    tracing::info!("IBKR Flex: {start}..{end} not available, asking its halves");
+                    pending.push((middle + Days::new(1), end));
+                    pending.push((start, middle));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
         let statement = poll_statement(state, base, token, &reference_code).await?;
         let parsed = parse_trades(&statement)?;
         trades.executions.extend(parsed.executions);
         trades.cancelled.extend(parsed.cancelled);
     }
     Ok(trades)
+}
+
+/// Whether IBKR answered "Statement is not available" (the error carries IBKR's code).
+fn is_not_available(error: &AppError) -> bool {
+    error
+        .to_string()
+        .contains(&format!("(code {NOT_AVAILABLE})"))
 }
 
 /// `from..=to` cut into consecutive windows of at most WINDOW_DAYS days, oldest first.
@@ -161,9 +187,7 @@ async fn send_request(
     let root = loop {
         let root = parse(&get(state, &url).await?)?;
         let code = child_text(&root, "ErrorCode");
-        let retried = code.as_deref() == Some(RATE_LIMITED)
-            || (range.is_some() && code.as_deref() == Some(NOT_AVAILABLE));
-        if retried && attempt < MAX_RATE_LIMIT_RETRIES {
+        if code.as_deref() == Some(RATE_LIMITED) && attempt < MAX_RATE_LIMIT_RETRIES {
             attempt += 1;
             tracing::info!(
                 "IBKR Flex answered {}, waiting {}s",
