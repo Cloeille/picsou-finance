@@ -251,50 +251,60 @@ async fn do_sync(
             responses.push(response);
         }
     }
+    // Every account written, none under an empty id: the positions an older parser filed under
+    // the numberless account now live on their own account.
+    if responses.len() == statement.len() && statement.iter().all(|d| !d.account_id.is_empty()) {
+        empty_numberless_account(state, &mut tx.as_handle(), member_id, now, today).await?;
+    }
     connection::mark_synced(&mut tx, connection.id, now).await?;
     tx.commit().await?;
     tracing::info!(
         "IBKR sync complete for member {member_id}: {} account(s) updated",
         responses.len()
     );
-    if !responses.is_empty() && statement.iter().all(|data| !data.account_id.is_empty()) {
-        retire_numberless_account(state, member_id).await;
-    }
     Ok(responses)
 }
 
-/// Deletes the `ibkr_` account an older parser created when the query exported Open Positions
-/// without Account ID: those positions now go to their statement's account, so it would keep its
-/// last holdings for good and count them twice. No IBKR account has an empty id. Deleted the way a
-/// user deletes an account (restorable), after the sync committed; a failure is only logged.
-async fn retire_numberless_account(state: &AppState, member_id: i64) {
-    let found = accounts::find_by_external_id_and_member(
-        &mut state.db.pool_handle(),
-        NUMBERLESS_EXTERNAL_ID,
-        member_id,
-    )
-    .await;
-    let account = match found {
-        Ok(Some(account)) => account,
-        Ok(None) => return,
-        Err(e) => {
-            tracing::warn!("IBKR: could not look for the account without a number: {e}");
-            return;
-        }
+/// Empties the `ibkr_` account an older parser created when the query exported Open Positions
+/// without Account ID: those positions now sync to their statement's account, so it would keep
+/// its last holdings for good and count them twice. It is emptied like a liquidated account
+/// (no holding, worth zero from today), not deleted: its history, name and goal links stay, and
+/// the user deletes it when they wish. No IBKR account has an empty id.
+async fn empty_numberless_account(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> AppResult<()> {
+    let Some(mut account) =
+        accounts::find_by_external_id_and_member(&mut *conn, NUMBERLESS_EXTERNAL_ID, member_id)
+            .await?
+    else {
+        return Ok(());
     };
-    match crate::accounts::connection::delete_account_with_impact(state, member_id, account.id)
-        .await
+    if holdings::find_by_account(&mut *conn, account.id)
+        .await?
+        .is_empty()
+        && account.current_balance.is_zero()
     {
-        Ok(_) => tracing::info!(
-            "IBKR: deleted account {} (no account number, its positions now sync to their own \
-             account) for member {member_id}",
-            account.id
-        ),
-        Err(e) => tracing::warn!(
-            "IBKR: could not delete account {} without an account number: {e}",
-            account.id
-        ),
+        return Ok(());
     }
+    holdings::delete_by_account(&mut *conn, account.id).await?;
+    account.current_balance = Decimal::ZERO;
+    let account = accounts::update(&mut *conn, &account, now).await?;
+    let ctx = SnapshotContext {
+        prices: &*state.ledger.prices,
+        today,
+        now,
+    };
+    valuation::upsert_snapshot(&mut *conn, &ctx, &account, Decimal::ZERO, today).await?;
+    tracing::warn!(
+        "IBKR: emptied account {} (no account number: its positions now sync to their own \
+         account) for member {member_id}; it can be deleted",
+        account.id
+    );
+    Ok(())
 }
 
 /// `tickers` is resolve_tickers' answer for `data`.

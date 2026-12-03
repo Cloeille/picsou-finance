@@ -92,10 +92,13 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
 - **Positions without Account ID.** The Account ID column of Open Positions is optional on the
   query: a row without it belongs to the `FlexStatement` it sits in, which always names its
   account (`flex::parse_open_positions`). An older parser keyed such rows to an empty id, which
-  emptied the real `ibkr_<accountId>` account and created an `ibkr_` account with no number; once
-  the real accounts are written, the sync deletes that `ibkr_` account the way a user would
-  (restorable, the connection kept), since it would otherwise keep its last holdings and count
-  them twice. No IBKR account has an empty id.
+  emptied the real `ibkr_<accountId>` account and created an `ibkr_` account with no number.
+  Once every statement account is written in the same transaction, the sync empties that `ibkr_`
+  account like a liquidated one (no holding, worth zero from today) so it no longer counts twice;
+  it is not deleted, so its history, name and goal links stay and the connection is never at
+  stake. While a real account is not written (for example soft-deleted by the user, who kept the
+  numberless one), the numberless account is left as it is: restore the real account to move the
+  positions. No IBKR account has an empty id.
 - **LOT vs SUMMARY rows.** If the Flex Query has lots enabled, IBKR emits both a `SUMMARY`
   row and per-tax-lot `LOT` rows. The service keeps `SUMMARY`/absent and drops `LOT` to
   avoid double counting (`IbkrSyncService.isReportable`).

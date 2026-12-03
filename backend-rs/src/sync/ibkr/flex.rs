@@ -317,15 +317,17 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
 
     let mut accounts: Vec<(String, Vec<IbkrPosition>)> = Vec::new();
     // A row without its own accountId (the column is optional on the query) belongs to the
-    // statement it sits in, which always names its account.
-    let mut owners: Vec<(*const Element, String)> = Vec::new();
+    // statement it sits in, which always names its account. Each row is paired with that account
+    // once, statement by statement; rows outside any named statement keep no owner.
+    let mut rows: Vec<(&Element, Option<String>)> = Vec::new();
     for statement in root.self_and_descendants("FlexStatement") {
-        let Some(account_id) = non_blank(statement, "accountId") else {
+        let owner = non_blank(statement, "accountId");
+        for row in statement.descendants("OpenPosition") {
+            rows.push((row, owner.clone()));
+        }
+        let Some(account_id) = owner else {
             continue;
         };
-        for row in statement.descendants("OpenPosition") {
-            owners.push((std::ptr::from_ref(row), account_id.clone()));
-        }
         if accounts.iter().any(|(id, _)| *id == account_id) {
             // One section per day of a multi-day query: merging them would multiply every
             // quantity by the number of days.
@@ -338,16 +340,17 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
         accounts.push((account_id, Vec::new()));
     }
 
-    let rows = root.self_and_descendants("OpenPosition");
-    for row in &rows {
-        let owner = || {
-            owners
-                .iter()
-                .find(|(element, _)| std::ptr::eq(*element, *row))
-                .map(|(_, id)| id.clone())
-        };
+    if rows.is_empty() {
+        // A bare OpenPositions document, without FlexStatement around its rows.
+        rows = root
+            .self_and_descendants("OpenPosition")
+            .into_iter()
+            .map(|row| (row, None))
+            .collect();
+    }
+    for (row, owner) in &rows {
         let position = IbkrPosition {
-            account_id: non_blank(row, "accountId").or_else(owner),
+            account_id: non_blank(row, "accountId").or_else(|| owner.clone()),
             isin: non_blank(row, "isin"),
             symbol: non_blank(row, "symbol"),
             description: non_blank(row, "description"),
