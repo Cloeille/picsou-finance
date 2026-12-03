@@ -895,3 +895,24 @@ async fn the_numberless_account_is_kept_while_a_real_account_is_not_written() {
         (Decimal::from(450), false)
     );
 }
+
+#[tokio::test]
+async fn a_response_naming_no_account_leaves_the_numberless_account_alone() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    let numberless = f.numberless_account().await;
+    f.flex(&[
+        "<FlexQueryResponse queryName=\"OpenPositions\" type=\"AF\">\
+              <FlexStatements count=\"0\"></FlexStatements></FlexQueryResponse>",
+    ])
+    .await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!([]));
+    assert_eq!(f.holdings(numberless).await.len(), 1, "left as it was");
+    assert_eq!(
+        f.balance_and_deleted(numberless).await,
+        (Decimal::from(450), false)
+    );
+}

@@ -251,9 +251,13 @@ async fn do_sync(
             responses.push(response);
         }
     }
-    // Every account written, none under an empty id: the positions an older parser filed under
-    // the numberless account now live on their own account.
-    if responses.len() == statement.len() && statement.iter().all(|d| !d.account_id.is_empty()) {
+    // At least one account, every one written, none under an empty id: the positions an older
+    // parser filed under the numberless account now live on their own account. A response that
+    // names no account says nothing about where they went, so it leaves that account alone.
+    if !statement.is_empty()
+        && responses.len() == statement.len()
+        && statement.iter().all(|d| !d.account_id.is_empty())
+    {
         empty_numberless_account(state, &mut tx.as_handle(), member_id, now, today).await?;
     }
     connection::mark_synced(&mut tx, connection.id, now).await?;
