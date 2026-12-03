@@ -290,8 +290,11 @@ row counts and `created_at`.
 - A failed write of a key file removes the empty file it created, so the server can still start.
 - If a rollback step itself fails (for example, the secrets filesystem became read-only mid-import),
   the error keeps the primary failure and prints the exact paths of any retained backup files so
-  they can be restored manually. A rollback never replaces a file it did not place: when something now sits at a
-  key path, the previous file stays in `backups/` and the error names both paths.
+  they can be restored manually. A rollback never removes or replaces a file it did not place: it
+  records the device and inode of each file it places (plus size and modification time), and removes
+  it only while the file at that path is still that one. When another import has put a key there in
+  the meantime (for example after this import lost its PostgreSQL session and with it the advisory
+  lock), that key stays, the previous file stays in `backups/`, and the error names both paths.
 - The staged copy is migrated before it is moved into place: the imported database is already at
   this binary's schema.
 
@@ -311,6 +314,8 @@ row counts and `created_at`.
   `move_aside_allocates_distinct_backup_names_for_three_same_basenames`,
   `rollback_reports_retained_backup_paths_when_restoration_fails` (Unix, skipped as root),
   `rollback_never_replaces_a_file_it_did_not_place`,
+  `rollback_leaves_a_key_another_import_put_over_the_one_it_placed`,
+  `rollback_removes_the_key_it_placed_and_restores_the_old_one`,
   `move_file_no_clobber_moves_to_a_free_path_and_refuses_an_existing_one`,
   `exclusive_db_lock_blocks_sqlite_open_and_shared_locks_coexist`,
   `help_flag_prints_usage_without_touching_database_or_files`.

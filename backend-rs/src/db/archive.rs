@@ -1003,11 +1003,44 @@ fn backup_dir_name(secs: i64, attempt: u32) -> String {
     }
 }
 
+/// What identifies the file an import placed, so the rollback can tell it from a file that
+/// another import put at the same path afterwards (the advisory lock of a lost PostgreSQL session
+/// no longer keeps that import out). The inode stays allocated while the file lives, even when it
+/// is renamed into a backup directory; the size and modification time guard against a reused
+/// inode number. Platforms without inodes compare size and modification time only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileId {
+    #[cfg(unix)]
+    dev_ino: (u64, u64),
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileId {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        Self {
+            #[cfg(unix)]
+            dev_ino: {
+                use std::os::unix::fs::MetadataExt;
+                (meta.dev(), meta.ino())
+            },
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
+
+    /// The identity of the entry at `path`, without following a symlink.
+    fn at(path: &Path) -> std::io::Result<Self> {
+        path.symlink_metadata().map(|meta| Self::of(&meta))
+    }
+}
+
 /// Files moved aside and files placed by an import, so a failed import can be undone. Only what is
-/// recorded here is ever removed or moved back.
+/// recorded here is ever removed or moved back, and a placed file is removed only while it is still
+/// the file this import wrote.
 struct Placement {
     moved: Vec<(PathBuf, PathBuf)>,
-    placed: Vec<PathBuf>,
+    placed: Vec<(PathBuf, FileId)>,
     backup_dir: Option<PathBuf>,
     backup_root: PathBuf,
     now_secs: i64,
@@ -1074,8 +1107,22 @@ impl Placement {
     fn place(&mut self, dest: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
         ensure_dir(parent_of(dest))?;
         write_private(dest, bytes)?;
-        self.placed.push(dest.to_path_buf());
-        Ok(())
+        self.record_placed(dest)
+    }
+
+    /// Records `dest` with the identity of the file now at that path. A file whose identity cannot
+    /// be read is removed again, since a rollback could not tell it from another file.
+    fn record_placed(&mut self, dest: &Path) -> Result<(), ArchiveError> {
+        match FileId::at(dest) {
+            Ok(id) => {
+                self.placed.push((dest.to_path_buf(), id));
+                Ok(())
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(dest);
+                Err(io_err("cannot inspect a file this import placed")(e))
+            }
+        }
     }
 
     /// Renames a staged file into place.
@@ -1083,8 +1130,7 @@ impl Placement {
         ensure_dir(parent_of(dest))?;
         std::fs::rename(staged, dest)
             .map_err(io_err("cannot move the imported database into place"))?;
-        self.placed.push(dest.to_path_buf());
-        Ok(())
+        self.record_placed(dest)
     }
 
     /// Where the new and the old key files are, for a message that lets the user pick one.
@@ -1092,7 +1138,7 @@ impl Placement {
         let new: Vec<String> = self
             .placed
             .iter()
-            .map(|p| p.display().to_string())
+            .map(|(path, _)| path.display().to_string())
             .collect();
         let old: Vec<String> = self
             .moved
@@ -1114,17 +1160,27 @@ impl Placement {
         )
     }
 
-    /// Undoes everything recorded in `placed` and `moved`. A key file this import did not place
-    /// is never replaced: when something sits at the original path, the backup stays where it is.
-    /// Returns human-readable descriptions (including exact retained backup paths) for any step
-    /// that could not be undone.
+    /// Undoes everything recorded in `placed` and `moved`. A file is removed only while it is still
+    /// the one this import placed; a file another import put there since stays, and so does the
+    /// previous file in its backup. Returns human-readable descriptions (including exact retained
+    /// backup paths) for any step that could not be undone.
     fn rollback(&mut self) -> Vec<String> {
         let mut failures = Vec::new();
-        for path in self.placed.drain(..).rev() {
-            if let Err(e) = std::fs::remove_file(&path)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                failures.push(format!("could not remove {}: {e}", path.display()));
+        for (path, placed_id) in self.placed.drain(..).rev() {
+            match FileId::at(&path) {
+                Ok(current) if current == placed_id => {
+                    if let Err(e) = std::fs::remove_file(&path)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        failures.push(format!("could not remove {}: {e}", path.display()));
+                    }
+                }
+                Ok(_) => failures.push(format!(
+                    "did not remove {}: it is no longer the file this import placed (another import replaced it), so it stays in place",
+                    path.display()
+                )),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => failures.push(format!("could not inspect {}: {e}", path.display())),
             }
         }
         for (original, backup) in self.moved.drain(..).rev() {
@@ -2197,6 +2253,57 @@ mod tests {
         );
         assert_eq!(std::fs::read(&key_path).expect("foreign key"), b"theirs");
         assert_eq!(std::fs::read(&backup).expect("backup kept"), b"old");
+    }
+
+    #[test]
+    fn rollback_leaves_a_key_another_import_put_over_the_one_it_placed() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-replaced").expect("dir");
+        let key_path = dir.0.join("secrets").join("crypto_key");
+        let other_backups = dir.0.join("other-backups");
+        std::fs::create_dir_all(key_path.parent().expect("parent")).expect("secrets");
+        std::fs::create_dir_all(&other_backups).expect("other backups");
+        std::fs::write(&key_path, b"old").expect("old key");
+
+        // Import A moves the old key aside and places its own.
+        let mut placement = Placement::new(dir.0.join("backups"), 1_790_000_000);
+        placement.move_aside(&key_path).expect("move aside");
+        placement.place(&key_path, b"AAA").expect("place");
+        let backup = placement.moved[0].1.clone();
+
+        // Import B (A's advisory lock is gone) moves A's key aside, places its own and commits.
+        std::fs::rename(&key_path, other_backups.join("crypto_key")).expect("B moves A's key");
+        std::fs::write(&key_path, b"BBB").expect("B places its key");
+
+        let failures = placement.rollback();
+
+        assert_eq!(
+            std::fs::read(&key_path).expect("B's key must stay"),
+            b"BBB",
+            "rollback removed or replaced a key it did not place"
+        );
+        assert_eq!(std::fs::read(&backup).expect("old key kept"), b"old");
+        let message = failures.join("; ");
+        assert!(
+            message.contains(&key_path.display().to_string()),
+            "{message}"
+        );
+        assert!(message.contains(&backup.display().to_string()), "{message}");
+    }
+
+    #[test]
+    fn rollback_removes_the_key_it_placed_and_restores_the_old_one() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-ownrb").expect("dir");
+        let key_path = dir.0.join("secrets").join("crypto_key");
+        std::fs::create_dir_all(key_path.parent().expect("parent")).expect("secrets");
+        std::fs::write(&key_path, b"old").expect("old key");
+
+        let mut placement = Placement::new(dir.0.join("backups"), 1_790_000_000);
+        placement.move_aside(&key_path).expect("move aside");
+        placement.place(&key_path, b"new").expect("place");
+
+        let failures = placement.rollback();
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(std::fs::read(&key_path).expect("old key back"), b"old");
     }
 
     #[test]
