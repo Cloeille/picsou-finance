@@ -271,7 +271,7 @@ pub async fn start(config: Config, clock: Arc<dyn Clock>) -> anyhow::Result<AppS
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     identity::on_startup(&state).await?;
     admin::on_startup(&state).await?;
-    jobs::on_startup(&state).await?;
+    jobs::startup::on_startup_sync(&state).await?;
     let timing = state.clone();
     tokio::spawn(async move {
         timing.login_timing.hash().await;
