@@ -432,12 +432,12 @@ impl PriceService {
                 }
             }
         }
-        let today = self.clock.today();
         let fetched = if to_fetch.is_empty() {
             HashMap::new()
         } else {
             self.fetch_live_coalesced(&to_fetch, false).await
         };
+        let today = self.clock.today();
         let now = self.clock.now();
         for (ticker, price) in &fetched {
             if let Err(e) = upsert_snapshot(&self.db, ticker, today, *price, now).await {
@@ -450,22 +450,31 @@ impl PriceService {
         // never miss a day's snapshot, while keeping steady-state polls write-free.
         if !cached_hits.is_empty() {
             let cached_tickers: Vec<String> = cached_hits.keys().cloned().collect();
-            let recorded_today: HashSet<String> = crate::db::query_scalar::<String>(
+            match crate::db::query_scalar::<String>(
                 "SELECT ticker FROM price_snapshot WHERE date = $1 AND ticker = ANY($2)",
             )
             .bind(today)
             .bind(&cached_tickers)
             .fetch_all(&self.db)
             .await
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
-            for (ticker, price) in &cached_hits {
-                if !recorded_today.contains(ticker)
-                    && let Err(e) =
-                        insert_snapshot_if_absent(&self.db, ticker, today, *price, now).await
-                {
-                    tracing::warn!("Could not record the price of {ticker}: {e}");
+            {
+                Ok(rows) => {
+                    let recorded_today: HashSet<String> = rows.into_iter().collect();
+                    for (ticker, price) in &cached_hits {
+                        if !recorded_today.contains(ticker)
+                            && let Err(e) =
+                                insert_snapshot_if_absent(&self.db, ticker, today, *price, now)
+                                    .await
+                        {
+                            tracing::warn!("Could not record the price of {ticker}: {e}");
+                            break;
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "Could not check recorded price snapshots for cached tickers: {e}"
+                    );
                 }
             }
         }
