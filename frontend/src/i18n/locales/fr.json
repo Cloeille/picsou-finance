@@ -1570,6 +1570,15 @@
         "connectFailed": "Impossible d'enregistrer la connexion. Vérifiez le jeton et l'ID de requête.",
         "syncFailed": "Échec de la synchronisation Interactive Brokers. Vérifiez votre jeton ou réessayez.",
         "disconnectFailed": "Impossible de supprimer la connexion. Réessayez."
+      },
+      "guide": {
+        "title": "Configurer la requête Flex",
+        "open": "Dans le Client Portal IBKR : Performance & Reports, Flex Queries, puis créez une Activity Flex Query (bouton +).",
+        "openPositions": "Section Open Positions, option Summary : cochez au moins Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price et Level Of Detail.",
+        "accountInformation": "Section Account Information : cochez Account ID et Currency (la devise de base du compte doit être l'euro).",
+        "delivery": "En bas de la page : format XML, période Last Business Day, format de date yyyyMMdd. Enregistrez, puis notez l'identifiant de la requête (Query ID).",
+        "token": "Sur la même page, dans Flex Web Service Configuration : activez le service et générez un jeton. Collez le jeton et le Query ID dans Picsou.",
+        "accountIdWarning": "Sans Account ID dans Open Positions, la synchronisation réussit mais range les positions dans un compte sans numéro, à côté du vrai compte."
       }
     },
     "simplefin": {

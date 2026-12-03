@@ -1570,6 +1570,15 @@
         "connectFailed": "Could not save the connection. Check the token and query id.",
         "syncFailed": "Interactive Brokers sync failed. Check your token or try again.",
         "disconnectFailed": "Could not remove the connection. Please try again."
+      },
+      "guide": {
+        "title": "Set up the Flex Query",
+        "open": "In IBKR Client Portal: Performance & Reports, Flex Queries, then create an Activity Flex Query (+ button).",
+        "openPositions": "Open Positions section, Summary option: tick at least Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price and Level Of Detail.",
+        "accountInformation": "Account Information section: tick Account ID and Currency (the account's base currency must be the euro).",
+        "delivery": "At the bottom of the page: XML format, Last Business Day period, yyyyMMdd date format. Save, then note the query's identifier (Query ID).",
+        "token": "On the same page, under Flex Web Service Configuration: enable the service and generate a token. Paste the token and the Query ID into Picsou.",
+        "accountIdWarning": "Without Account ID in Open Positions, the sync succeeds but files the positions under an account with no number, next to the real one."
       }
     },
     "simplefin": {

@@ -1207,6 +1207,15 @@
         "connectFailed": "No se pudo guardar la conexión. Verifica el token y el ID de consulta.",
         "syncFailed": "Falló la sincronización de Interactive Brokers. Verifica tu token o inténtalo de nuevo.",
         "disconnectFailed": "No se pudo eliminar la conexión. Inténtalo de nuevo."
+      },
+      "guide": {
+        "title": "Configurar la consulta Flex",
+        "open": "En el Client Portal de IBKR: Performance & Reports, Flex Queries, y crea una Activity Flex Query (botón +).",
+        "openPositions": "Sección Open Positions, opción Summary: marca al menos Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price y Level Of Detail.",
+        "accountInformation": "Sección Account Information: marca Account ID y Currency (la divisa base de la cuenta debe ser el euro).",
+        "delivery": "Al final de la página: formato XML, periodo Last Business Day, formato de fecha yyyyMMdd. Guarda y anota el identificador de la consulta (Query ID).",
+        "token": "En la misma página, en Flex Web Service Configuration: activa el servicio y genera un token. Pega el token y el Query ID en Picsou.",
+        "accountIdWarning": "Sin Account ID en Open Positions, la sincronización funciona pero guarda las posiciones en una cuenta sin número, junto a la cuenta real."
       }
     },
     "simplefin": {
