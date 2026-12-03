@@ -1,6 +1,6 @@
 # Feature: Security Insight (asset type + ETF composition)
 
-> Last updated: 2026-11-26
+> Last updated: 2026-12-03
 
 ## Context
 
@@ -88,9 +88,9 @@ Backend:
 
 Frontend:
 - `frontend/src/components/ui/partition-bar.tsx` — partition-bar primitive (proportional flex segments).
-- `frontend/src/components/shared/HoldingInsightSection.tsx` — type badge + three breakdowns (Companies / Countries / Sectors), with a **view toggle** (segmented control, default **line**) switching all three between two renderings of the same `PartitionBar`:
-  - **block** — labelled segments *inside* one proportional bar (variant-cycled colours; rich on a wide screen).
-  - **line** — a slim colour-only bar above a **wrapping legend** (swatch + label + %); labels are *not* inside the segments, so it stays readable on a phone regardless of slice count.
+- `frontend/src/components/shared/HoldingInsightSection.tsx` — type badge + three breakdowns (Companies / Countries / Sectors), with a **view toggle** (segmented control, default **line**) switching all three between two renderings sharing the same `SLICE_PALETTE` / `OTHERS_SLICE_COLOR` CSS color tokens (`style.backgroundColor`):
+  - **block** — a responsive wrapping grid of proportional-fill cards (`minmax(8.5rem, 1fr)`), one per slice, showing the full label, tabular Ledger Ink percentage, and an `h-2` pill progress bar so 10+ countries/sectors stay legible inside the side drawer and on mobile.
+  - **line** — a slim `PartitionBar` above a **wrapping legend** (swatch + label + %) for a compact overview.
 
   Both share the `Others` remainder; both translate country/sector keys (`labelNs`) and render company names verbatim. A `source · asOf` footnote sits below. View state is component-local (resets when the drawer closes).
 - `frontend/src/components/shared/HoldingDetailSheet.tsx` — renders `<HoldingInsightSection>` after the stats grid; gated on the drawer being open.
@@ -110,7 +110,7 @@ HoldingDetailSheet (open)
           └─ if ETF: first supporting EtfCompositionProvider.fetch() → pre-aggregated EtfComposition
                       └─ Boursorama: /recherche → 302 /cours/{SYMBOL}/ → composition page → parse
        → cache + return SecurityInsightResponse
-  → HoldingInsightSection: type badge (+ 3 partition bars for ETF, Others remainder, source/asOf)
+  → HoldingInsightSection: type badge (+ 3 breakdowns for ETF, line or block view, Others remainder, source/asOf)
 ```
 
 ## Technical choices
@@ -124,7 +124,7 @@ HoldingDetailSheet (open)
 | Backend normalises FR labels to keys; frontend translates | Locale-agnostic API; unchanged `WeightedSlice` shape | Translating in the backend; shipping raw French to the client |
 | In-memory cache, 3-day TTL | Composition changes slowly; matches `PriceService` style | Persisting to DB |
 | Frontend adds `Others` remainder | Bars stay honest about coverage (top-10 companies don't sum to 100) | Backend fabricating a 100% total |
-| Block/line view toggle, default **line** | Block (labels inside segments) reads richly on desktop but truncates to nothing for <10px slices on a phone; line (colour bar + legend) stays legible at any width — so line is the mobile-safe default and block is opt-in | Single fixed layout (block alone broke on mobile; line alone dropped the denser desktop view) |
+| Block/line view toggle, default **line** | Line (stacked bar + wrapping legend) gives a compact overview, while block (wrapping proportional-fill cards) gives each country/sector/holding its own readable card without crushing small slices inside the detail drawer | Single-row labelled `PartitionBar` (crushed 10+ country breakdowns like MSCI World into 1-letter slivers) |
 
 ## Gotchas / Pitfalls
 
@@ -152,12 +152,7 @@ HoldingDetailSheet (open)
   breakdown comes back empty (fail-soft, acceptable).
 - **The query is gated on the modal being open** (`enabled`), so it doesn't fire for every
   rendered (but closed) modal.
-- **Both views are the same `PartitionBar` primitive**, differing only in presentation —
-  `BlockView` puts labels *inside* variant-cycled segments; `LineView` makes the bar
-  colour-only and moves labels to a wrapping legend. The shared `CompositionBar` computes
-  `labelOf` + the `Others` remainder once, so the two views can never disagree on the math.
-  The toggle drives all three breakdowns together via one component-local `view` state
-  (resets on modal close — per [ADR 2026-04-05](../decisions/2026-04-05-component-local-state-for-ui-filters.md)).
+- **Shared composition math and slice palette:** `CompositionBar` computes `labelOf`, the `Others` remainder, and the `SLICE_PALETTE` / `OTHERS_SLICE_COLOR` assignments once and passes `items` to both `BlockView` (wrapping card grid) and `LineView` (`PartitionBar` + wrapping legend), applying CSS color values via `style={{ backgroundColor }}` (not `className`). The toggle drives all three breakdowns together via one component-local `view` state (resets on drawer close — per [ADR 2026-04-05](../decisions/2026-04-05-component-local-state-for-ui-filters.md)).
 - **Demo mode keys on the exact path** (`GET /securities/{ticker}/insight`, query
   stripped); unmatched tickers fall through to `{}`, which the UI treats as "no insight"
   and renders nothing.
@@ -174,10 +169,11 @@ HoldingDetailSheet (open)
 - `SecurityInsightServiceTest` — crypto/equity/unknown classification, ETF composition via
   the provider, null composition when no provider resolves data, non-ETF skips the
   provider, caching.
-- `HoldingInsightSection.test.tsx` — three bars from a mock ETF composition, the `Others`
+- `HoldingInsightSection.test.tsx` — three breakdowns from a mock ETF composition, the `Others`
   remainder, country/sector key translation (with verbatim fallback), the **block/line view
-  toggle** (both views render the three bars + labels), stock fallback (badge only),
-  unavailable ETF note, empty-response no-render, loading spinner.
+  toggle** (three `PartitionBar`s in line view vs three card grids in block view, CSS palette
+  colors applied via `style.backgroundColor`, clamping/zero-slice/tiny-remainder edge cases),
+  stock fallback (badge only), unavailable ETF note, empty-response no-render, loading spinner.
 
 ## What builds on this
 
