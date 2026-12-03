@@ -1,6 +1,8 @@
 //! The slice of RealEstateSummaryService.summarizeVisible the pyramid reads: what is still owed
 //! on the visible properties and SCPI shares, and the physical loan-to-value.
 
+use std::collections::HashMap;
+
 use crate::db::DbHandle;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -10,6 +12,7 @@ use crate::ledger::access::{self, weigh};
 use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::model::{Account, AccountType};
 use crate::ledger::prices::PriceRead;
+use crate::ledger::valuation::ValuationBatch;
 use crate::ledger::{accounts, liabilities, loans, valuation};
 
 pub struct PropertyDebt {
@@ -24,26 +27,25 @@ pub struct PropertyDebt {
 pub async fn visible_property_debt(
     conn: &mut DbHandle<'_>,
     prices: &dyn PriceRead,
+    visible: &[Account],
+    shares: &HashMap<i64, Decimal>,
+    batch: &ValuationBatch,
     member_id: i64,
     today: NaiveDate,
 ) -> sqlx::Result<PropertyDebt> {
-    let readable: Vec<Account> = access::readable_accounts(&mut *conn, member_id)
-        .await?
-        .into_iter()
-        .filter(|a| !a.hidden)
-        .collect();
-    let shares = access::shares_for(&mut *conn, &readable, member_id).await?;
     let mut gross_total = Decimal::ZERO;
     let mut debt_total = Decimal::ZERO;
     let mut paper_debt = Decimal::ZERO;
-    for account in &readable {
+    for account in visible {
         let share = shares.get(&account.id).copied().unwrap_or_default();
         match account.account_type {
             AccountType::Scpi if share > Decimal::ZERO => {
                 paper_debt += loans_for(conn, account, member_id, today).await?;
             }
             AccountType::RealEstate if share > Decimal::ZERO => {
-                let live = valuation::live_balance_eur(&mut *conn, prices, account, today).await?;
+                let live = valuation::valuation_from_batch(prices, account, batch, today)
+                    .await
+                    .live_eur;
                 gross_total += weigh(live, share);
                 debt_total += loans_for(conn, account, member_id, today).await?;
             }
@@ -70,15 +72,13 @@ async fn loans_for(
     if debts.is_empty() {
         return Ok(Decimal::ZERO);
     }
-    let mut loan_accounts = Vec::new();
-    for debt in &debts {
-        loan_accounts.push(accounts::find_by_id(&mut *conn, debt.account_id).await?);
-    }
-    let present: Vec<Account> = loan_accounts.iter().flatten().cloned().collect();
+    let loan_ids: Vec<i64> = debts.iter().map(|d| d.account_id).collect();
+    let present = accounts::find_by_ids(&mut *conn, &loan_ids).await?;
     let loan_shares = access::shares_for(&mut *conn, &present, member_id).await?;
+    let by_id: HashMap<i64, &Account> = present.iter().map(|a| (a.id, a)).collect();
     let mut total = Decimal::ZERO;
-    for (debt, loan) in debts.iter().zip(&loan_accounts) {
-        let Some(loan) = loan.as_ref().filter(|l| !l.hidden) else {
+    for debt in &debts {
+        let Some(loan) = by_id.get(&debt.account_id).copied().filter(|l| !l.hidden) else {
             continue;
         };
         let share = loan_shares.get(&loan.id).copied().unwrap_or_default();

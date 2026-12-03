@@ -1,7 +1,8 @@
 //! PortfolioDiversificationService: the equity sleeve spread across sectors and regions, from
 //! persisted profiles only. Whatever has no profile is listed as unclassified, not renormalised.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::db::DbHandle;
 use chrono::NaiveDate;
@@ -12,16 +13,15 @@ use super::java_hash::hash_order;
 use super::math::{jmin, percent_of, rounded_int, scale2};
 use super::profiles::{self, ProfileSlice};
 use crate::accounts::classification::{HoldingClassification, overrides_of};
-use crate::accounts::holdings::holdings_of;
 use crate::accounts::tracked_fund;
 use crate::db::AsDbHandle;
 use crate::error::AppResult;
 use crate::ledger::access::{self, weigh};
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
-use crate::ledger::model::WealthTier;
+use crate::ledger::model::{AccountHolding, WealthTier};
 use crate::ledger::prices::{PriceRead, registered_coins};
 use crate::ledger::sync_values::java_is_blank;
-use crate::ledger::{holdings, valuation};
+use crate::ledger::valuation::{self, ValuationBatch};
 
 const SCALE: u32 = 8;
 const MAX_CONTRIBUTORS_PER_SLICE: usize = 12;
@@ -301,50 +301,66 @@ fn is_equity_line(
     tier.is_none_or(|t| t == WealthTier::Equity)
 }
 
+fn sort_by_price_desc(rows: &mut [&AccountHolding]) {
+    rows.sort_by(|a, b| match (a.current_price, b.current_price) {
+        (None, None) => a.ticker.cmp(&b.ticker),
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(pa), Some(pb)) => pb.cmp(&pa).then_with(|| a.ticker.cmp(&b.ticker)),
+    });
+}
+
 pub async fn diversification(
     conn: &mut DbHandle<'_>,
     prices: &dyn PriceRead,
-    logos: &dyn crate::accounts::positions::CryptoLogoRead,
     member_id: i64,
     today: NaiveDate,
 ) -> AppResult<DiversificationResponse> {
     let accounts = access::readable_accounts(&mut *conn, member_id).await?;
     let shares = access::shares_for(&mut *conn, &accounts, member_id).await?;
+    let batch = ValuationBatch::load(&mut *conn, &accounts).await?;
     let overrides = overrides_of(&mut *conn, member_id).await?;
+    let all_line_tickers: BTreeSet<String> = accounts
+        .iter()
+        .filter(|a| WealthTier::of(a.account_type) == WealthTier::Equity)
+        .filter_map(|a| batch.holdings.get(&a.id))
+        .flatten()
+        .filter(|h| !java_is_blank(&h.ticker))
+        .map(|h| h.ticker.to_uppercase())
+        .collect();
+    let coins = if all_line_tickers.is_empty() {
+        BTreeSet::new()
+    } else {
+        registered_coins(&mut *conn, &all_line_tickers).await?
+    };
 
     let mut value_by_ticker: Vec<(String, Decimal)> = Vec::new();
     let mut origins: HashMap<String, Origin> = HashMap::new();
     let mut total = Decimal::ZERO;
     for account in &accounts {
-        if WealthTier::of(account.account_type) != WealthTier::Equity
-            || !holdings::exists_for_readable_account(&mut *conn, account.id, member_id).await?
-        {
+        if WealthTier::of(account.account_type) != WealthTier::Equity {
             continue;
         }
-        let share = shares.get(&account.id).copied().unwrap_or_default();
-        let lines = holdings_of(&mut *conn, prices, logos, account, today).await?;
-        let line_tickers: std::collections::BTreeSet<String> = lines
-            .iter()
-            .filter(|l| !java_is_blank(&l.ticker))
-            .map(|l| l.ticker.to_uppercase())
-            .collect();
-        let coins = if line_tickers.is_empty() {
-            std::collections::BTreeSet::new()
-        } else {
-            registered_coins(&mut *conn, &line_tickers).await?
+        let Some(raw_lines) = batch.holdings.get(&account.id).filter(|l| !l.is_empty()) else {
+            continue;
         };
-        for line in lines {
-            let Some(current) = line.current_value_eur else {
+        let share = shares.get(&account.id).copied().unwrap_or_default();
+        let quotes = valuation::quotes_for(prices, account, raw_lines, today).await;
+        let mut lines: Vec<&AccountHolding> = raw_lines.iter().collect();
+        sort_by_price_desc(&mut lines);
+        for holding in lines {
+            let valued = valuation::value_holding(account, holding, &quotes);
+            let Some(current) = valued.current_value_eur else {
                 continue;
             };
             let value = weigh(current, share);
             if value.is_zero() {
                 continue;
             }
-            let ticker = line.ticker.to_uppercase();
+            let ticker = holding.ticker.to_uppercase();
             if !is_equity_line(
                 overrides.get(&ticker),
-                line.provider_wealth_tier,
+                holding.provider_wealth_tier,
                 coins.contains(&ticker),
             ) {
                 continue;
@@ -359,8 +375,8 @@ pub async fn diversification(
                 account.id,
                 account.member_id == member_id,
                 &account.name,
-                line.name.clone(),
-                line.isin.clone(),
+                holding.name.clone(),
+                holding.isin.clone(),
             );
             total += value;
         }
@@ -374,8 +390,8 @@ pub async fn diversification(
             continue;
         }
         let share = shares.get(&account.id).copied().unwrap_or_default();
-        let live = valuation::valuation(&mut *conn, prices, account, today)
-            .await?
+        let live = valuation::valuation_from_batch(prices, account, &batch, today)
+            .await
             .live_eur;
         let value = weigh(live, share);
         // An overdrawn account holds no fund: it adds no negative line.
