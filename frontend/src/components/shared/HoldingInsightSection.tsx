@@ -172,7 +172,7 @@ function BlockView({ items }: { items: CompositionItem[] }) {
             className="flex min-w-0 flex-col justify-between gap-2 rounded-lg border border-border/60 bg-card px-3 py-2.5"
           >
             <div className="min-w-0 space-y-0.5">
-              <p className="truncate text-xs font-medium text-foreground">{item.label}</p>
+              <p className="text-xs font-medium leading-snug break-words text-foreground">{item.label}</p>
               <p className="text-sm font-semibold tabular-nums text-foreground">
                 {formatPercent(item.percent)}
               </p>
