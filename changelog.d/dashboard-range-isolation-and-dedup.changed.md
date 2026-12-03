@@ -1,0 +1,1 @@
+- **Faster dashboard loading and instant range switching.** Changing the dashboard time range no longer reloads the whole dashboard into a skeleton; the default net-worth curve reuses the 12-month history already returned by `/api/dashboard`, avoids a duplicate `/api/accounts` request from holdings, and skips `/api/real-estate/summary` when no property or SCPI account is present.

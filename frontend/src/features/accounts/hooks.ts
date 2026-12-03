@@ -193,7 +193,15 @@ export function usePortfolio() {
   const query = useQuery({
     queryKey: ['accounts', 'portfolio'],
     queryFn: async (): Promise<PortfolioLine[]> => {
-      const accounts = await accountsApi.list()
+      // Share the ['accounts'] query cache/in-flight request with useAccounts() (e.g.
+      // FavouriteAccounts on Dashboard) instead of issuing a second parallel GET /api/accounts,
+      // while still refreshing stale data on the 2-minute portfolio poll.
+      const accounts = await queryClient.fetchQuery({
+        queryKey: ['accounts'],
+        queryFn: accountsApi.list,
+        staleTime: QUERY_STALE_TIMES.accounts,
+        retry: false,
+      })
       const lines: PortfolioLine[] = []
 
       // Accounts with holdings — expand each holding as a line
