@@ -63,53 +63,68 @@ POST /api/ibkr/sync ─► IbkrFlexClient
 
 ## Trade history (optional)
 
-When the Flex Query also carries the **Trades** section, every sync imports the executed
-purchases and sales and rebuilds the account's past balances from them, so the curve starts
-at the account's opening rather than at the first sync, and sold lines stay visible.
+When the Flex Query also carries the **Trades** section (and `Date Opened` in Account
+Information), every sync imports the executed purchases and sales and rebuilds the account's
+past balances from them, so the curve starts at the account's opening rather than at the first
+sync, and sold lines stay visible.
 
+- **Background.** The sync answers once the positions are committed; the history is then
+  imported in a background task, one per connection at a time
+  (`service::start_trade_history`). A first import takes several Flex requests, rate-limit
+  waits and a price backfill (a few minutes for three years); run inside the request, a page
+  that gave up on the answer cancelled it with the request.
 - **Gate.** A query with the section reports `<Trades/>` even on a day without a trade; the
   positions statement is checked for it, so a query without the section costs no extra call.
 - **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`),
-  up to yesterday (a Flex statement is end of day). IBKR refuses a range longer than 366
-  days (error 1023), so it is asked a year at a time; any error, 1003 ("Statement is not
-  available") included, fails the whole history rather than taking a window as empty.
-  `ibkr_connection.trades_fetched_through` records the last day fetched once every window
-  answered; later syncs start seven days before it (a late trade is caught up, one request a
-  day). The first import starts at `AccountInformation.dateOpened`; without it the history is
-  not imported and the marker not set: a partial history would draw the past far too low, and
-  drawn days are never redrawn. Reconnecting clears the marker, so the history is asked again
-  from the opening (another login or query may cover other accounts). An account opened later
-  under the same token only gets its trades from the marker on, until a reconnection. Validated against a live account on 2026-12-03: past
-  calendar years answered with their trades, an 18-month range answered 1023, a range before
-  the opening answered 1003.
-- **Best effort.** A failed history (rate limit, statement still generating, oversized) is
-  logged and the positions sync anyway; `trades_fetched_through` is not moved, so the next
-  sync asks the same range again. A soft-deleted account is not fetched. The sync locks the
-  member row, so two overlapping syncs never insert a trade twice. A first import of many
-  years is several requests long (and longer when IBKR rate-limits): a manual sync can take
-  a minute or more.
+  up to yesterday (a Flex statement is end of day). IBKR refuses a range longer than 366 days
+  (error 1023), so it is asked a year at a time, 3 s apart.
+- **Never a Saturday `td`.** IBKR answers 1003 ("Statement is not available") to any range
+  ending on a Saturday, whatever the query's sections; a Sunday, a holiday or a Saturday `fd`
+  answer. A window that would end on a Saturday ends the Friday before; a lone Saturday is not
+  asked. Any other error, 1003 included, fails the whole history rather than taking a window
+  as empty, which would lose its trades for good.
+- **Where it starts.** `ibkr_connection.trades_fetched_through` records the last day fetched
+  once every window answered; later syncs start seven days before it (a late trade is caught
+  up, one request a day). The first import starts at `AccountInformation.dateOpened`; without
+  it the history is not imported and the marker not set: a partial history would draw the
+  past far too low, and drawn days are never redrawn. Reconnecting clears the marker, so the
+  history is asked again from the opening (another login or query may cover other accounts).
+  An account opened later under the same token only gets its trades from the marker on, until
+  a reconnection.
+- **Best effort.** A failed history is logged and changes nothing; the marker is not moved, so
+  the next sync asks the same range again. A soft-deleted account is not fetched. The import
+  locks the member row, so it never interleaves its writes with a sync of the same member.
 - **Rate limit.** IBKR allows about ten requests a minute per token; a `SendRequest` answered
   1018 waits and retries (up to three times), `GetStatement` already treats it as "try again".
 - **Rows.** One `transaction` per `EXECUTION` row, `external_id = ibkr_trade_<tradeID>`, never
   rewritten: a dated request only covers part of the history. A cancellation (`BUY (Ca.)`,
   `SELL (Ca.)`) names the execution it reverses in `origTradeID`, which is dropped, or deleted
   when already stored (a correction is a cancellation plus a new execution); without the
-  `Orig Trade ID` column the cancelled execution stays. Order and summary rows, forex
-  conversions (`CASH`) and derivatives are skipped, like their positions. Amounts are converted with the trade's `fxRateToBase` (the base
-  currency is EUR); `netCash` is the amount (commission included), `ibCommission` the fees,
-  left unknown when `ibCommissionCurrency` is neither the trade currency nor EUR. Without a
-  rate a non-EUR trade stays in its own currency, prefetched before the write transaction.
-  The ticker is resolved like the holding's (ISIN, then symbol), so the replay and the
-  holdings agree.
+  `Orig Trade ID` column the cancelled execution stays. Order and summary rows, rows without
+  an asset category, forex conversions (`CASH`) and derivatives are skipped. Amounts are
+  converted with the trade's `fxRateToBase` (the base currency is EUR); `netCash` is the
+  amount (commission included), `ibCommission` the fees, left unknown when
+  `ibCommissionCurrency` is neither the trade currency nor EUR (a EUR commission on a foreign
+  trade is taken out of `netCash`). Without a rate a non-EUR trade stays in its own currency,
+  prefetched before the write transaction. The ticker is resolved like the holding's (ISIN,
+  then symbol), so the replay and the holdings agree.
 - **History.** The prices of every traded line are backfilled from the oldest trade, then
   `ledger/reconstruct.rs` replays the trades into the holes of the balance history, anchored
-  on today's holdings, when the ledger changed, in a savepoint after the account is written;
-  a failed reconstruction is rolled back and logged, never fatal. It only fills holes: a
-  trade cancelled after its days were drawn leaves them as they are, and a trade keeps the
-  ticker it resolved to at import (an OpenFIGI outage then falls back to the IBKR symbol). Shares transferred in from another broker have no trade, so the days before the
-  transfer undervalue the account. Dividends and other cash movements are not imported yet.
+  on today's holdings, when the ledger changed, in a savepoint; a failed reconstruction is
+  rolled back and logged. It only fills holes: a trade cancelled after its days were drawn
+  leaves them as they are, and a trade keeps the ticker it resolved to at import (an OpenFIGI
+  outage then falls back to the IBKR symbol). A day where a held line has no price (a delisted
+  or acquired stock) is skipped. Shares transferred in from another broker have no trade, so
+  the days before the transfer undervalue the account.
+- **Cash is not modelled.** Like today's balance, the history values the securities only: a
+  sale moves value into cash the account does not show, so the curve drops until the money is
+  invested again. Dividends and other cash movements are not imported.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
+- **Validated against a live account (2026-12-03),** on a copy of a real database: three and a
+  half years imported from the opening in a few minutes, the positions answered in two
+  seconds, a second sync asked the last week only; past calendar years answered, an 18-month
+  range answered 1023, a range before the opening or ending on a Saturday answered 1003.
 
 ## Technical choices
 
