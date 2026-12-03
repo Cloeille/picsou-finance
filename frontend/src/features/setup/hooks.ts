@@ -1,5 +1,6 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
+import { SESSION_PROBE_KEY } from '@/lib/constants'
 import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { setupApi } from './api'
@@ -15,7 +16,8 @@ export const SETUP_STATUS_KEY = ['setup', 'status'] as const
 
 export const SETUP_STATUS_STALE_TIME = 5_000
 
-export async function fetchSetupStatus() {
+export async function fetchSetupStatus(queryClient?: QueryClient) {
+  const wasDesktopMode = useAppStore.getState().desktopMode
   const status = await setupApi.getStatus()
   const app = useAppStore.getState()
   if (status.referenceCurrency) app.setReferenceCurrency(status.referenceCurrency)
@@ -24,6 +26,25 @@ export async function fetchSetupStatus() {
     Boolean(status.desktopLockEnabled),
     Boolean(status.legacyPostgresDetected),
   )
+  // If setup/status previously failed while a parallel session-probe cached a 401 before
+  // desktopMode was known, clear or invalidate that stale error once on first Desktop
+  // discovery so an unlocked Desktop session reaches autologin instead of sticking on /login.
+  if (
+    queryClient &&
+    !wasDesktopMode &&
+    status.desktopMode &&
+    !status.desktopLockEnabled &&
+    !status.needsSetup &&
+    !useAuthStore.getState().isAuthenticated &&
+    queryClient.getQueryState(SESSION_PROBE_KEY)?.status === 'error'
+  ) {
+    const query = queryClient.getQueryCache().find({ queryKey: SESSION_PROBE_KEY, exact: true })
+    if (query && query.getObserversCount() > 0) {
+      void queryClient.invalidateQueries({ queryKey: SESSION_PROBE_KEY, exact: true })
+    } else {
+      queryClient.removeQueries({ queryKey: SESSION_PROBE_KEY, exact: true })
+    }
+  }
   return status
 }
 
@@ -33,9 +54,10 @@ export async function fetchSetupStatus() {
  * before the user can re-submit.
  */
 export function useSetupStatus(enabled = true) {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: SETUP_STATUS_KEY,
-    queryFn: fetchSetupStatus,
+    queryFn: () => fetchSetupStatus(queryClient),
     enabled,
     staleTime: SETUP_STATUS_STALE_TIME,
     retry: (failureCount, error) => {

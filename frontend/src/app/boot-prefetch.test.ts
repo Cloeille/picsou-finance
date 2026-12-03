@@ -156,7 +156,7 @@ describe('startBootPrefetch', () => {
 
     const statusPromise = queryClient.prefetchQuery({
       queryKey: SETUP_STATUS_KEY,
-      queryFn: fetchSetupStatus,
+      queryFn: () => fetchSetupStatus(queryClient),
     })
     const probePromise = probeSession(queryClient)
 
@@ -174,6 +174,37 @@ describe('startBootPrefetch', () => {
     })
 
     const [user] = await Promise.all([probePromise, statusPromise])
+    expect(user).toEqual({ username: 'camille', role: 'ADMIN' })
+    expect(desktopAutologin).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears a cached 401 session probe once setup/status recovers and discovers unlocked Desktop mode', async () => {
+    // 1. setup/status fails transiently while the parallel session probe gets 401.
+    getStatus.mockRejectedValueOnce(new Error('Network Error'))
+    refresh.mockRejectedValue({ response: { status: 401 } })
+    desktopAutologin.mockResolvedValue({ username: 'camille', role: 'ADMIN' })
+
+    startBootPrefetch(queryClient, { pathname: '/', search: '' }, vi.fn().mockResolvedValue({}))
+
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryState(authKeys.sessionProbe)?.status).toBe('error')
+    })
+    expect(desktopAutologin).not.toHaveBeenCalled()
+
+    // 2. Later, setup/status succeeds with unlocked Desktop mode: stale 401 must be cleared.
+    getStatus.mockResolvedValueOnce({
+      state: 'COMPLETE',
+      needsSetup: false,
+      integrations: {},
+      sso: { enabled: false, providerName: '', adminBootstrap: false },
+      referenceCurrency: 'EUR',
+      desktopMode: true,
+      desktopLockEnabled: false,
+    })
+    await fetchSetupStatus(queryClient)
+
+    expect(queryClient.getQueryState(authKeys.sessionProbe)).toBeUndefined()
+    const user = await probeSession(queryClient)
     expect(user).toEqual({ username: 'camille', role: 'ADMIN' })
     expect(desktopAutologin).toHaveBeenCalledTimes(1)
   })

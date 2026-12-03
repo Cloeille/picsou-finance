@@ -6,13 +6,13 @@ import { SETUP_STATUS_KEY, SETUP_STATUS_STALE_TIME, fetchSetupStatus } from '@/f
 import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { resetClientState } from '@/lib/reset-client-state'
-import { SESSION_PROBE_GC_TIME } from '@/lib/constants'
+import { SESSION_PROBE_GC_TIME, SESSION_PROBE_KEY } from '@/lib/constants'
 import { getErrorCode, getErrorStatus } from '@/lib/errors'
 import { markSsoRevalidate } from '@/lib/sso-revalidate'
 import { isHttpUrl } from '@/lib/utils'
 
 export const authKeys = {
-  sessionProbe: ['session-probe'] as const,
+  sessionProbe: SESSION_PROBE_KEY,
 }
 
 // The interactive login path lives in features/mfa/hooks.ts
@@ -85,7 +85,7 @@ export async function probeSession(queryClient: QueryClient) {
       setupStatus = await queryClient
         .ensureQueryData({
           queryKey: SETUP_STATUS_KEY,
-          queryFn: fetchSetupStatus,
+          queryFn: () => fetchSetupStatus(queryClient),
           staleTime: SETUP_STATUS_STALE_TIME,
         })
         .catch(() => undefined)
@@ -100,12 +100,19 @@ export async function probeSession(queryClient: QueryClient) {
 
 export function useSessionProbe(enabled: boolean) {
   const queryClient = useQueryClient()
+  const cachedState = queryClient.getQueryState(authKeys.sessionProbe)
+  const cachedErrorStatus =
+    cachedState?.status === 'error' ? getErrorStatus(cachedState.error) : undefined
+  const isConfirmedUnauthenticated = cachedErrorStatus === 401 || cachedErrorStatus === 403
   return useQuery({
     queryKey: authKeys.sessionProbe,
     queryFn: () => probeSession(queryClient),
     enabled,
     retry: false,
-    retryOnMount: false,
+    // Keep a confirmed 401/403 cached from boot prefetch so RequireAuth does not double-fire
+    // /api/auth/refresh on mount, while allowing transient (network/5xx) errors from ErrorLayout
+    // or startup races to retry on a later mount.
+    retryOnMount: !isConfirmedUnauthenticated,
     staleTime: Infinity,
     gcTime: SESSION_PROBE_GC_TIME,
   })

@@ -66,7 +66,7 @@ export function startBootPrefetch(
   void queryClient
     .prefetchQuery({
       queryKey: SETUP_STATUS_KEY,
-      queryFn: fetchSetupStatus,
+      queryFn: () => fetchSetupStatus(queryClient),
       staleTime: SETUP_STATUS_STALE_TIME,
     })
     .then(() => {
