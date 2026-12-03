@@ -64,7 +64,7 @@ vi.mock('@/features/dashboard/api', () => ({
 }))
 
 const {
-  useAccount, useAccountHistory, useAccountPositions, useAddSnapshot, useAddTransaction,
+  useAccount, useAccountHistory, useAccountPositions, useAccounts, useAddSnapshot, useAddTransaction,
   useCreateAccount, useDeleteAccount, useDeleteHolding, useDeleteTransaction, useExecuteImport,
   useHoldingsWithLivePrices, useImportTRTransactions, usePortfolio, useRefreshValuation,
   useRestoreAccount, useToggleAccountVisibility, useUpdateAccount, useUpdateDebtMetadata,
@@ -774,6 +774,96 @@ describe('usePortfolio', () => {
     expect(dashboardGet).toHaveBeenCalledTimes(2)
     expect(getHistory).toHaveBeenCalledTimes(3)
     expect(dashboardGetPnl).toHaveBeenCalledTimes(3)
+  })
+
+  it('shares the accounts cache with useAccounts so mounting both calls accountsApi.list once', async () => {
+    list.mockResolvedValue([
+      { id: 2, name: 'Checking', type: 'CHECKING', color: '#000', currentBalanceEur: 500 },
+    ])
+
+    const { result } = renderHook(() => ({
+      accounts: useAccounts(),
+      portfolio: usePortfolio(),
+    }), { wrapper: makeWrapper() })
+
+    await waitFor(() => {
+      expect(result.current.accounts.isSuccess).toBe(true)
+      expect(result.current.portfolio.isSuccess).toBe(true)
+    })
+    expect(list).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useHistory and usePnl range placeholderData', () => {
+  beforeEach(() => {
+    getHistory.mockReset()
+    dashboardGetPnl.mockReset()
+  })
+
+  it('keeps previous data across range changes for the same accounts, but not across different accounts or split modes', async () => {
+    let resolveHistoryAll!: (rows: { date: string; total: number }[]) => void
+    let resolveHistorySplit!: (rows: { date: string; total: number }[]) => void
+    let resolveHistoryOther!: (rows: { date: string; total: number }[]) => void
+    getHistory
+      .mockResolvedValueOnce([{ date: '2026-06-01', total: 1000 }])
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveHistoryAll = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveHistorySplit = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveHistoryOther = resolve }))
+
+    let resolvePnl3M!: (value: { total: number; invested: number; pnl: number; pnlPercent: number; valueAtFrom: number; rangePnl: number; rangePnlPercent: number }) => void
+    let resolvePnlOther!: (value: { total: number; invested: number; pnl: number; pnlPercent: number; valueAtFrom: number; rangePnl: number; rangePnlPercent: number }) => void
+    dashboardGetPnl
+      .mockResolvedValueOnce({ total: 1000, invested: 800, pnl: 200, pnlPercent: 25, valueAtFrom: 900, rangePnl: 100, rangePnlPercent: 11.1 })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePnl3M = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePnlOther = resolve }))
+
+    const { result, rerender } = renderHook(
+      ({ ids, months, split, from }: { ids: number[]; months: number; split: boolean; from: string }) => ({
+        history: useHistory(ids, months, split),
+        pnl: usePnl(ids, from),
+      }),
+      {
+        initialProps: { ids: [1, 2], months: 12, split: false, from: '2025-06-01' },
+        wrapper: makeWrapper(),
+      },
+    )
+
+    await waitFor(() => {
+      expect(result.current.history.data?.[0].total).toBe(1000)
+      expect(result.current.pnl.data?.rangePnl).toBe(100)
+    })
+
+    // Same accountIds & split, different range -> preserves previous data while refetching
+    rerender({ ids: [1, 2], months: 1200, split: false, from: '2026-03-01' })
+    expect(result.current.history.data?.[0].total).toBe(1000)
+    expect(result.current.pnl.data?.rangePnl).toBe(100)
+
+    await act(async () => {
+      resolveHistoryAll([{ date: '2024-01-01', total: 800 }])
+      resolvePnl3M({ total: 1000, invested: 800, pnl: 200, pnlPercent: 25, valueAtFrom: 950, rangePnl: 50, rangePnlPercent: 5.3 })
+    })
+    await waitFor(() => {
+      expect(result.current.history.data?.[0].total).toBe(800)
+      expect(result.current.pnl.data?.rangePnl).toBe(50)
+    })
+
+    // Different split mode -> does NOT bleed previous split mode's series
+    rerender({ ids: [1, 2], months: 1200, split: true, from: '2026-03-01' })
+    expect(result.current.history.data).toBeUndefined()
+    await act(async () => {
+      resolveHistorySplit([{ date: '2024-01-01', total: 800 }])
+    })
+    await waitFor(() => expect(result.current.history.data?.[0].total).toBe(800))
+
+    // Different accountIds -> does NOT bleed previous account's data
+    rerender({ ids: [99], months: 1200, split: true, from: '2026-03-01' })
+    expect(result.current.history.data).toBeUndefined()
+    expect(result.current.pnl.data).toBeUndefined()
+
+    await act(async () => {
+      resolveHistoryOther([{ date: '2026-06-01', total: 42 }])
+      resolvePnlOther({ total: 42, invested: 40, pnl: 2, pnlPercent: 5, valueAtFrom: 41, rangePnl: 1, rangePnlPercent: 2.4 })
+    })
   })
 })
 

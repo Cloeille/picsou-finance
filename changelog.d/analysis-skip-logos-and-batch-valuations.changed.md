@@ -1,0 +1,1 @@
+- **Faster Analysis tab loading.** Wealth pyramid, diversification, and projection no longer trigger unused instrument/CoinGecko logo lookups per account, and now batch holdings, coin registry, linked mortgage, and recurring-plan queries instead of querying per account.

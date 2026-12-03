@@ -241,7 +241,20 @@ async fn valuation_with_holdings(
     }
 
     let quotes = quotes_for(prices, account, holdings, today).await;
-    let mut value = value_holdings(account, holdings, &quotes);
+    valuation_with_quotes(prices, account, holdings, &quotes).await
+}
+
+/// Computes an account's valuation from already-fetched quotes for its non-empty `holdings`,
+/// avoiding a second `quotes_for` pass when callers also value each individual line.
+pub(crate) async fn valuation_with_quotes(
+    prices: &dyn PriceRead,
+    account: &Account,
+    holdings: &[AccountHolding],
+    quotes: &HashMap<String, Quote>,
+) -> Valuation {
+    debug_assert!(!holdings.is_empty());
+    let currency = account.currency.as_str();
+    let mut value = value_holdings(account, holdings, quotes);
     if value.any_cost_basis_unknown {
         // The PER purchase basis is not reported: pair its current valuation with itself.
         let insurer = providers::is_insurer_contract(account);
