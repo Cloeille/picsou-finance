@@ -418,6 +418,10 @@ export function CategorizeTab() {
     if (prevRunningRef.current === true && running === false) {
       void qc.invalidateQueries({ queryKey: ['budget'] })
       void qc.invalidateQueries({ queryKey: ['dashboard'] })
+      void qc.invalidateQueries({
+        predicate: (query) =>
+          query.queryKey[0] === 'accounts' && query.queryKey[2] === 'transactions',
+      })
     }
     prevRunningRef.current = running
   // eslint-disable-next-line react-hooks/exhaustive-deps
