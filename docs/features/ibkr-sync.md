@@ -69,15 +69,20 @@ past balances from them, so the curve starts at the account's opening rather tha
 sync, and sold lines stay visible.
 
 - **Background.** The sync answers once the positions are committed; the history is then
-  imported in a background task, one per connection at a time
-  (`service::start_trade_history`, guarded by `state.sync.ibkr.history_running`). A first import takes several Flex requests, rate-limit
+  imported in a background task, one per connection and credentials generation at a time
+  (`service::start_trade_history`, guarded by `state.sync.ibkr.history_running`): after a
+  reconnection, the new credentials' import starts even while the previous one still runs (that
+  one then writes nothing). A first import takes several Flex requests, rate-limit
   waits and a price backfill (a few minutes for three years); run inside the request, a page
   that gave up on the answer cancelled it with the request.
 - **Gate.** A query with the section reports `<Trades/>` even on a day without a trade; the
   positions statement is checked for it, so a query without the section costs no extra call.
 - **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`),
-  up to two days ago (yesterday's end-of-day statement may not be published yet when an early
-  sync runs; the overlap asks those days again). IBKR refuses a range longer than 366 days
+  through the day the positions describe (the positions statement's `toDate`), so the replay
+  compares trades and holdings of the same day: a sale missing from the trades would otherwise
+  read as shares that left without a trade and be taken off every earlier day. Without a
+  `toDate`, up to two days ago (yesterday's end-of-day statement may not be published yet when
+  an early sync runs; the overlap asks those days again). IBKR refuses a range longer than 366 days
   (error 1023), so it is asked a year at a time, 3 s apart.
 - **Never a Saturday `td`.** IBKR answers 1003 ("Statement is not available") to any range
   ending on a Saturday, whatever the query's sections; a Sunday, a holiday or a Saturday `fd`
@@ -117,9 +122,11 @@ sync, and sold lines stay visible.
   decimal, here or in the replay (a malformed price, rate or quantity), is skipped with a
   warning rather than stopping the import; the account's progress still moves past it, so it is
   not asked again before a reconnection.
-- **History.** The prices of every traded line are backfilled from the oldest trade, then
-  `ledger/reconstruct.rs` replays the trades into the holes of the balance history, anchored
-  on today's holdings, on every import (not only when the ledger changed, so a failed rebuild
+- **History.** The prices of every line the account traded (this import's trades and the stored
+  ones, so a backfill that failed earlier is asked again; a complete series is skipped) are
+  backfilled, each from its own first trade, then `ledger/reconstruct.rs` replays the trades into
+  the holes of the balance history, up to the day the trades were fetched through (never a later
+  day, which could miss its trades), anchored on today's holdings, on every import (not only when the ledger changed, so a failed rebuild
   or a price that arrived since is retried), in a savepoint; a failed reconstruction is rolled
   back and logged. It only fills holes: a trade cancelled after its days were drawn
   leaves them as they are, and a trade keeps the ticker it resolved to at import (an OpenFIGI

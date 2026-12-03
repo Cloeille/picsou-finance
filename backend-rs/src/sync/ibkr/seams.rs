@@ -90,8 +90,9 @@ pub struct Hooks {
     pub isin_resolver: Arc<dyn IsinResolver>,
     pub security_identities: Arc<dyn SecurityIdentities>,
     pub account_responses: Arc<dyn AccountResponses>,
-    /// The connections whose trade history is being imported in the background.
-    pub history_running: Arc<Mutex<HashSet<i64>>>,
+    /// The (connection, credentials generation) pairs whose trade history is being imported in
+    /// the background.
+    pub history_running: Arc<Mutex<HashSet<(i64, i32)>>>,
 }
 
 impl Default for Hooks {

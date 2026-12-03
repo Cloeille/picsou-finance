@@ -59,6 +59,9 @@ pub struct IbkrAccountData {
     pub date_opened: Option<NaiveDate>,
     /// Whether the query carries the Trades section, so the trade history can be fetched.
     pub reports_trades: bool,
+    /// The FlexStatement's toDate: the day the positions describe, so the day the trade history
+    /// must be fetched through for the two to match.
+    pub statement_date: Option<NaiveDate>,
 }
 
 /// One executed purchase or sale. Amounts are in the trade currency, which fx_rate_to_base
@@ -432,6 +435,16 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
         .into_iter()
         .filter_map(|info| Some((non_blank(info, "accountId")?, date(info, "dateOpened")?)))
         .collect();
+    let statement_dates: Vec<(String, NaiveDate)> = root
+        .self_and_descendants("FlexStatement")
+        .into_iter()
+        .filter_map(|statement| {
+            Some((
+                non_blank(statement, "accountId")?,
+                date(statement, "toDate")?,
+            ))
+        })
+        .collect();
     // A query with the Trades section reports <Trades/> even on a day without any.
     let with_trades: Vec<String> = root
         .self_and_descendants("FlexStatement")
@@ -493,12 +506,17 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
                 .find(|(id, _)| *id == account_id)
                 .map(|(_, date)| *date);
             let reports_trades = with_trades.contains(&account_id);
+            let statement_date = statement_dates
+                .iter()
+                .find(|(id, _)| *id == account_id)
+                .map(|(_, date)| *date);
             IbkrAccountData {
                 account_id,
                 positions,
                 base_currency,
                 date_opened,
                 reports_trades,
+                statement_date,
             }
         })
         .collect();
@@ -788,15 +806,18 @@ mod tests {
     #[test]
     fn reads_the_opening_date_and_whether_the_query_reports_trades() {
         let xml = r#"<FlexQueryResponse><FlexStatements count="2">
-            <FlexStatement accountId="U1"><AccountInformation accountId="U1" currency="EUR"
+            <FlexStatement accountId="U1" fromDate="20260114" toDate="20260114">
+                <AccountInformation accountId="U1" currency="EUR"
                 dateOpened="2023-06-15"/><OpenPositions/><Trades/></FlexStatement>
             <FlexStatement accountId="U2"><OpenPositions/></FlexStatement>
             </FlexStatements></FlexQueryResponse>"#;
         let accounts = parse_open_positions(xml).expect("parsed");
         assert_eq!(accounts[0].date_opened, Some(day("2023-06-15")));
         assert!(accounts[0].reports_trades);
+        assert_eq!(accounts[0].statement_date, Some(day("2026-01-14")));
         assert_eq!(accounts[1].date_opened, None);
         assert!(!accounts[1].reports_trades);
+        assert_eq!(accounts[1].statement_date, None);
     }
 
     #[test]

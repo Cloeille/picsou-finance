@@ -3,7 +3,7 @@
 
 use crate::db::AsDbHandle;
 use crate::db::DbHandle;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
@@ -287,11 +287,14 @@ pub fn trade_history_running(state: &AppState, connection_id: i64) -> bool {
         .history_running
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .contains(&connection_id)
+        .iter()
+        .any(|(id, _)| *id == connection_id)
 }
 
-/// Clears the running flag however the import ends, a panic included.
-struct HistoryRun(Arc<Mutex<HashSet<i64>>>, i64);
+/// Clears the running flag however the import ends, a panic included. Keyed by credentials
+/// generation too, so an import left over from previous credentials never clears the flag of the
+/// one the new credentials started.
+struct HistoryRun(Arc<Mutex<HashSet<(i64, i32)>>>, (i64, i32));
 
 impl Drop for HistoryRun {
     fn drop(&mut self) {
@@ -304,7 +307,9 @@ impl Drop for HistoryRun {
 
 /// Imports the trade history in the background once the positions are committed: a first import
 /// takes several Flex requests (and rate-limit waits), which a page waiting for the sync answer
-/// would abandon, cancelling the work with it. One import per connection at a time.
+/// would abandon, cancelling the work with it. One import per connection and credentials at a
+/// time: after a reconnection, the new credentials' import starts even while the previous one
+/// runs (that one then writes nothing).
 fn start_trade_history(
     state: &AppState,
     connection: &IbkrConnection,
@@ -316,15 +321,16 @@ fn start_trade_history(
         return;
     }
     let running = state.sync.ibkr.history_running.clone();
+    let key = (connection.id, connection.credentials_generation);
     if !running
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(connection.id)
+        .insert(key)
     {
         tracing::info!("IBKR: trade history already being imported for member {member_id}");
         return;
     }
-    let run = HistoryRun(running, connection.id);
+    let run = HistoryRun(running, key);
     let state = state.clone();
     let connection = connection.clone();
     tokio::spawn(async move {
@@ -366,7 +372,7 @@ async fn import_trade_history(
         }
     }
     state.ledger.prices.prefetch(&needs, today).await;
-    backfill_trade_prices(state, &history.lines).await;
+    backfill_trade_prices(state, &history).await;
 
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
@@ -392,14 +398,16 @@ async fn import_trade_history(
         // A sync writes one point dated today; the trades establish the days before. Asked on
         // every import, not only when the ledger changed, so a rebuild that failed (or a price
         // that arrived since) is retried: it only fills holes. In its own savepoint and never
-        // fatal: the history is drawn from the trades, it is not the import.
+        // fatal: the history is drawn from the trades, it is not the import. Drawn up to the day
+        // the trades were fetched through, never past it: a later day could miss its trades, and
+        // a drawn day is not drawn again.
         let mut savepoint = tx.begin().await?;
         match reconstruct::reconstruct(
             &mut savepoint.as_handle(),
             &account,
             &*state.ledger.prices,
             account.current_balance,
-            today,
+            history.fetched_through + Days::new(1),
             now,
         )
         .await
@@ -576,7 +584,8 @@ struct TradeHistory {
     fetched_through: NaiveDate,
 }
 
-/// The trades of every account whose query carries the Trades section, to two days ago, each
+/// The trades of every account whose query carries the Trades section, through the day the
+/// positions describe (the statement's toDate; two days ago when a statement has none), each
 /// account from a week before the day its own history was last fetched through (never before
 /// its opening), or from its opening before its first import (or after a reconnection). An
 /// account without `dateOpened` and no progress yet is left out: a partial history would draw its
@@ -592,6 +601,8 @@ async fn fetch_trade_history(
     today: NaiveDate,
 ) -> Option<TradeHistory> {
     let mut accounts = Vec::new();
+    // Option orders None first: one statement without a date makes the minimum None.
+    let mut statement_days: Vec<Option<NaiveDate>> = Vec::new();
     let mut from: Option<NaiveDate> = None;
     for data in statement {
         if !data.reports_trades || require_eur_base_currency(data).is_err() {
@@ -637,10 +648,18 @@ async fn fetch_trade_history(
         };
         from = Some(from.map_or(start, |from| from.min(start)));
         accounts.push((data.account_id.clone(), account.id));
+        statement_days.push(data.statement_date);
     }
-    // Two days back: yesterday's end-of-day statement may not be published yet when an early
-    // sync runs; the overlap asks those days again next time.
-    let to = today - Days::new(2);
+    // Through the day the positions describe: the replay compares the trades with those
+    // positions, and a sale of a later day missing from the trades would read as shares that
+    // left without a trade, taken off every earlier day. Without a statement date, two days back
+    // (yesterday's statement may not be published yet when an early sync runs); the overlap
+    // asks those days again next time. Never today, whose trades are not final.
+    let to = statement_days
+        .into_iter()
+        .min()
+        .flatten()
+        .map_or(today - Days::new(2), |day| day.min(today - Days::new(1)));
     let from = from.filter(|from| *from <= to)?;
     let trades = match flex::fetch_trades(state, token, query_id, from, to).await {
         Ok(trades) => trades,
@@ -697,28 +716,64 @@ fn is_reportable_trade(trade: &IbkrTrade) -> bool {
     }) && (trade.isin.is_some() || trade.symbol.is_some())
 }
 
-/// Daily prices from the oldest trade on, sold lines included, so the reconstruction can value
-/// its days. Never fatal: the prices draw the history, they are not the import.
-async fn backfill_trade_prices(state: &AppState, trades: &[TradeLine]) {
-    let Some(from) = trades.iter().map(|line| line.trade.trade_date).min() else {
-        return;
-    };
-    let tickers: BTreeSet<String> = trades.iter().map(|line| line.ticker.clone()).collect();
-    match state
-        .connectors
-        .seams
-        .price_backfill
-        .backfill(&tickers, from)
-        .await
-    {
-        Ok(saved) => tracing::info!(
-            "IBKR backfilled {saved} price(s) for {} instrument(s)",
-            tickers.len()
-        ),
-        Err(e) => tracing::warn!(
-            "IBKR price backfill failed; the reconstructed history will be shorter: {e}"
-        ),
+/// Daily prices of every instrument the covered accounts traded, each from its own first trade,
+/// sold lines included, so the reconstruction can value its days. The stored trades count too: a
+/// backfill that failed when they were imported is asked again, while a ticker whose prices are
+/// already complete is skipped by the backfill itself. Never fatal: the prices draw the history,
+/// they are not the import.
+async fn backfill_trade_prices(state: &AppState, history: &TradeHistory) {
+    let mut first: BTreeMap<String, NaiveDate> = BTreeMap::new();
+    for line in &history.lines {
+        note_first_trade(&mut first, &line.ticker, line.trade.trade_date);
     }
+    let mut conn = state.db.pool_handle();
+    for (_, account_id) in &history.accounts {
+        match transactions::find_synced_by_account(&mut conn, *account_id, None).await {
+            Ok(rows) => {
+                for row in rows.iter().filter(|row| {
+                    matches!(
+                        row.tx_type,
+                        Some(TransactionType::Buy | TransactionType::Sell)
+                    )
+                }) {
+                    if let Some(ticker) = row.ticker.as_deref() {
+                        note_first_trade(&mut first, ticker, row.date);
+                    }
+                }
+            }
+            Err(e) => tracing::warn!("IBKR: stored trades not read for the price backfill: {e}"),
+        }
+    }
+    // One backfill per first day: from one earlier start, a ticker first traded later would
+    // never read as covered and would be fetched again on every sync.
+    let mut by_start: BTreeMap<NaiveDate, BTreeSet<String>> = BTreeMap::new();
+    for (ticker, day) in first {
+        by_start.entry(day).or_default().insert(ticker);
+    }
+    for (from, tickers) in by_start {
+        match state
+            .connectors
+            .seams
+            .price_backfill
+            .backfill(&tickers, from)
+            .await
+        {
+            Ok(saved) => tracing::info!(
+                "IBKR backfilled {saved} price(s) for {} instrument(s) from {from}",
+                tickers.len()
+            ),
+            Err(e) => tracing::warn!(
+                "IBKR price backfill failed; the reconstructed history will be shorter: {e}"
+            ),
+        }
+    }
+}
+
+fn note_first_trade(first: &mut BTreeMap<String, NaiveDate>, ticker: &str, day: NaiveDate) {
+    first
+        .entry(ticker.to_owned())
+        .and_modify(|first| *first = (*first).min(day))
+        .or_insert(day);
 }
 
 /// Inserts the trades the account does not hold yet, keyed on IBKR's tradeID, and deletes the
