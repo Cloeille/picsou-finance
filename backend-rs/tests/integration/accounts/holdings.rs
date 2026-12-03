@@ -566,3 +566,144 @@ async fn a_line_with_an_isin_reads_its_justetf_price_not_the_one_recorded_for_it
     assert_eq!(lines[0]["priceAsOf"], "2026-01-14");
     assert_eq!(lines[0]["priceStale"], false);
 }
+
+#[tokio::test]
+async fn batch_holdings_matches_single_endpoint_across_equity_crypto_and_never_market_priced() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    let crypto = simple(&app, alice, "CRYPTO", "0").await;
+    let natixis = simple(&app, alice, "EMPLOYEE_SAVINGS", "0").await;
+    sql(
+        &app,
+        &format!(
+            "UPDATE account SET provider = 'Natixis Interépargne', is_manual = false WHERE id = {natixis}"
+        ),
+    )
+    .await;
+    let empty_cto = simple(&app, alice, "COMPTE_TITRES", "0").await;
+
+    // Share ticker "REG" between equity and crypto; record an equity price and a provider value on
+    // the crypto line so we verify crypto_only isolation (no equity price leaks onto crypto).
+    holding(&app, pea, "REG", "2.00000000", Some("50.00000000")).await;
+    holding(&app, pea, "PSB", "5.00000000", Some("100.00000000")).await;
+    holding(&app, crypto, "REG", "10.00000000", Some("1.00000000")).await;
+    sql(
+        &app,
+        &format!(
+            "UPDATE account_holding SET provider_value_eur = 10.00000000, current_price = 1.00000000 \
+             WHERE account_id = {crypto} AND ticker = 'REG'"
+        ),
+    )
+    .await;
+    holding(&app, natixis, "PSB", "3.00000000", Some("90.00000000")).await;
+    sql(
+        &app,
+        &format!(
+            "UPDATE account_holding SET provider_value_eur = 300.00000000 \
+             WHERE account_id = {natixis} AND ticker = 'PSB'"
+        ),
+    )
+    .await;
+    price(&app, "REG", "60.00000000").await;
+    price(&app, "PSB", "180.00000000").await;
+
+    // Duplicate account id in query string is deduplicated cleanly.
+    let batch = get_json(
+        &client,
+        &format!("/api/accounts/holdings?accountIds={pea},{crypto},{natixis},{empty_cto},{pea}"),
+    )
+    .await;
+    let map = batch.as_object().expect("batch response object");
+    assert_eq!(map.len(), 4);
+
+    for id in [pea, crypto, natixis, empty_cto] {
+        let single = get_json(&client, &format!("/api/accounts/{id}/holdings")).await;
+        assert_eq!(
+            batch[id.to_string()],
+            single,
+            "batch mismatch for account {id}"
+        );
+    }
+    assert_eq!(batch[empty_cto.to_string()], json!([]));
+    // Crypto REG stays on provider value (10), never valued at the equity REG price (600).
+    assert_eq!(
+        num(&batch[crypto.to_string()][0]["currentValueEur"]),
+        "10.00000000"
+    );
+    // Natixis (never-market-priced) stays on provider value (300), never PSB market price (540).
+    assert_eq!(
+        num(&batch[natixis.to_string()][0]["currentValueEur"]),
+        "300.00000000"
+    );
+}
+
+#[tokio::test]
+async fn batch_holdings_enforces_owner_only_404_and_query_validation() {
+    let app = TestApp::with_admin().await;
+    let (alice, alice_client) = signed_in(&app, "alice").await;
+    let (bob, bob_client) = signed_in(&app, "bob").await;
+    let alice_pea = simple(&app, alice, "PEA", "0").await;
+    let bob_pea = simple(&app, bob, "PEA", "0").await;
+    holding(&app, alice_pea, "PSX", "1", Some("10")).await;
+    holding(&app, bob_pea, "PSY", "1", Some("20")).await;
+
+    // Missing or invalid accountIds -> 400.
+    assert_eq!(
+        alice_client
+            .get("/api/accounts/holdings")
+            .send()
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        alice_client
+            .get("/api/accounts/holdings?accountIds=abc")
+            .send()
+            .await
+            .status,
+        400
+    );
+    // Empty accountIds -> empty JSON map.
+    assert_eq!(
+        get_json(&alice_client, "/api/accounts/holdings?accountIds=").await,
+        json!({})
+    );
+
+    // Another member's account (even mixed with own) -> 404.
+    assert_eq!(
+        alice_client
+            .get(&format!(
+                "/api/accounts/holdings?accountIds={alice_pea},{bob_pea}"
+            ))
+            .send()
+            .await
+            .status,
+        404
+    );
+    // Non-existent account -> 404.
+    assert_eq!(
+        alice_client
+            .get(&format!(
+                "/api/accounts/holdings?accountIds={alice_pea},999999"
+            ))
+            .send()
+            .await
+            .status,
+        404
+    );
+    // Co-owner still gets 404 (owner-only parity with /api/accounts/{id}/holdings).
+    share(&app, alice_pea, alice, "50").await;
+    share(&app, alice_pea, bob, "50").await;
+    assert_eq!(
+        bob_client
+            .get(&format!(
+                "/api/accounts/holdings?accountIds={bob_pea},{alice_pea}"
+            ))
+            .send()
+            .await
+            .status,
+        404
+    );
+}
