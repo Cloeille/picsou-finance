@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { AlertBanner } from '@/components/shared/AlertBanner'
@@ -11,6 +12,7 @@ import { InstitutionSearch } from '@/components/sync/InstitutionSearch'
 import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { getErrorDetail, formatApiError } from '@/lib/errors'
+import { isHttpUrl } from '@/lib/utils'
 import {
   useInitiateBankSync,
   useRevolutStatus,
@@ -31,6 +33,12 @@ import { RevolutCredentialsForm, type RevolutCredentials } from '@/components/sy
 import { useRevolutDiscovery, useRevolutWebview } from '@/features/sync/use-revolut-discovery'
 import { RevolutSelectionCard } from '@/components/sync/RevolutSelectionCard'
 import { revolutPhaseLabel } from '@/features/sync/revolut-phase'
+import {
+  buildEnableBankingCallbackPath,
+  openDesktopEnableBankingAuth,
+  shouldUseDesktopEnableBankingWindow,
+} from '@/features/desktop/enable-banking'
+import { useAppStore } from '@/stores/app-store'
 import {
   ArrowRight,
   ArrowLeft,
@@ -60,7 +68,7 @@ export function BackButton({ onClick }: { onClick: () => void }) {
 export function SuccessState({ message }: { message: string }) {
   return (
     <div className="flex flex-col items-center gap-3 py-10 text-center">
-      <CheckCircle className="size-8 text-green-500" />
+      <CheckCircle className="size-8 text-emerald-700 dark:text-emerald-400" />
       <p className="text-sm font-medium">{message}</p>
     </div>
   )
@@ -70,10 +78,13 @@ export function SuccessState({ message }: { message: string }) {
 // Wizard: Banques
 // ---------------------------------------------------------------------------
 
-export function BankWizard({ onBack }: { onDone: () => void; onBack: () => void }) {
+export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const desktopMode = useAppStore((s) => s.desktopMode)
   const { error, errorCode, setError } = useConnectorError()
   const initiateMutation = useInitiateBankSync()
+  const [authWindowOpen, setAuthWindowOpen] = useState(false)
 
   function handleConnect(institutionId: string, institutionName: string) {
     setError(null)
@@ -81,7 +92,31 @@ export function BankWizard({ onBack }: { onDone: () => void; onBack: () => void 
       { institutionId, institutionName },
       {
         onSuccess: (data) => {
-          window.location.href = data.authLink
+          if (!isHttpUrl(data.authLink)) {
+            setError(t('sync.banks.initiateError'))
+            return
+          }
+          if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
+            window.location.href = data.authLink
+            return
+          }
+          setAuthWindowOpen(true)
+          void openDesktopEnableBankingAuth(data.authLink)
+            .then((outcome) => {
+              if (outcome.status === 'callback') {
+                onDone()
+                navigate(buildEnableBankingCallbackPath(outcome.query), { replace: true })
+              }
+            })
+            .catch((err: unknown) => {
+              setError(
+                getErrorDetail(err) || (err as { message?: string })?.message || t('sync.banks.initiateError'),
+                extractTypedErrorCode(err),
+              )
+            })
+            .finally(() => {
+              setAuthWindowOpen(false)
+            })
         },
         onError: (err: unknown) => {
           setError(
@@ -105,7 +140,11 @@ export function BankWizard({ onBack }: { onDone: () => void; onBack: () => void 
             {error}
           </AlertBanner>
         )}
-        <InstitutionSearch layout="modal" onConnect={handleConnect} connecting={initiateMutation.isPending} />
+        <InstitutionSearch
+          layout="modal"
+          onConnect={handleConnect}
+          connecting={initiateMutation.isPending || authWindowOpen}
+        />
       </div>
     </>
   )

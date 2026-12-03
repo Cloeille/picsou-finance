@@ -114,14 +114,47 @@ pub async fn forward_fill_data<'e>(
     from: NaiveDate,
     account_ids: Option<&[i64]>,
 ) -> sqlx::Result<Vec<SnapshotPoint>> {
-    crate::db::query_as(
-        "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
-         WHERE date >= $1 AND ($2::bigint[] IS NULL OR account_id = ANY($2)) ORDER BY account_id, date",
+    // Two statements, not `($2 IS NULL OR account_id = ANY($2))`: the disjunction keeps SQLite
+    // (and PostgreSQL's generic plans) off the (account_id, date) index.
+    match account_ids {
+        Some([]) => Ok(Vec::new()),
+        Some(ids) => {
+            crate::db::query_as(
+                "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
+                 WHERE account_id = ANY($1) AND date >= $2 ORDER BY account_id, date",
+            )
+            .bind(ids)
+            .bind(from)
+            .fetch_all(db)
+            .await
+        }
+        None => {
+            crate::db::query_as(
+                "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
+                 WHERE date >= $1 ORDER BY account_id, date",
+            )
+            .bind(from)
+            .fetch_all(db)
+            .await
+        }
+    }
+}
+
+/// Writes the balance of a row only while it is still DERIVED: a row marked MANUAL since it was
+/// read (by another instance) is left alone. Returns whether the row was written.
+pub async fn update_derived_balance<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    balance: Decimal,
+) -> sqlx::Result<bool> {
+    let done = crate::db::query(
+        "UPDATE balance_snapshot SET balance = $2 WHERE id = $1 AND source = 'DERIVED'",
     )
-    .bind(from)
-    .bind(account_ids)
-    .fetch_all(db)
-    .await
+    .bind(id)
+    .bind(balance)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Writes balance and invested amount over an existing row, leaving its source alone.
@@ -190,6 +223,32 @@ pub async fn insert<'e>(
     .await
 }
 
+/// Inserts a snapshot only when no row exists for that (account_id, date): a same-date row is
+/// better evidence, and on PostgreSQL a conflicting plain INSERT would abort the whole
+/// transaction. Returns how many rows were written (0 or 1).
+pub async fn insert_if_absent<'e>(
+    db: impl DbExec<'e>,
+    snapshot: &NewSnapshot,
+    now: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    Ok(crate::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source, \
+         native_balance, statement_entered_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+         ON CONFLICT (account_id, date) DO NOTHING",
+    )
+    .bind(snapshot.account_id)
+    .bind(snapshot.date)
+    .bind(snapshot.balance)
+    .bind(snapshot.invested_amount)
+    .bind(now)
+    .bind(snapshot.source)
+    .bind(snapshot.native_balance)
+    .bind(snapshot.statement_entered_at)
+    .execute(db)
+    .await?
+    .rows_affected())
+}
+
 /// Writes the native figure of a MANUAL row and the instant it was typed.
 pub async fn set_native_balance<'e>(
     db: impl DbExec<'e>,
@@ -226,15 +285,20 @@ pub async fn upsert(
     date: NaiveDate,
     now: DateTime<Utc>,
 ) -> sqlx::Result<BalanceSnapshot> {
-    match find_by_account_and_date(&mut *conn, account_id, date).await? {
-        Some(existing) => update_amounts(&mut *conn, existing.id, balance, invested_amount).await,
-        None => {
-            insert(
-                &mut *conn,
-                &NewSnapshot::derived(account_id, date, balance, invested_amount),
-                now,
-            )
-            .await
-        }
-    }
+    // One atomic statement: a sync and the daily snapshot job writing the same day no longer
+    // collide on balance_snapshot_account_id_date_key (which aborts a PostgreSQL transaction).
+    crate::db::query_as(&format!(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+         VALUES ($1, $2, $3, $4, $5, 'DERIVED') \
+         ON CONFLICT (account_id, date) DO UPDATE \
+         SET balance = EXCLUDED.balance, invested_amount = EXCLUDED.invested_amount \
+         RETURNING {SNAPSHOT_RETURNING}"
+    ))
+    .bind(account_id)
+    .bind(date)
+    .bind(balance)
+    .bind(invested_amount)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await
 }

@@ -10,6 +10,11 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
+  server: {
+    fs: {
+      allow: ['.', '../desktop/ui'],
+    },
+  },
   test: {
     globals: true,
     environment: 'jsdom',

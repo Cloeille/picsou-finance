@@ -77,8 +77,11 @@ impl WebviewLogins {
             .unwrap_or(0)
     }
 
-    fn evict_expired(&self, now: DateTime<Utc>) {
-        self.maps().pending.retain(|_, p| p.deadline > now);
+    fn evict_expired(&self, now: DateTime<Utc>) -> usize {
+        let mut maps = self.maps();
+        let before = maps.pending.len();
+        maps.pending.retain(|_, p| p.deadline > now);
+        before - maps.pending.len()
     }
 
     fn remove(&self, process_id: &str) {
@@ -130,6 +133,13 @@ fn webview_logins(state: &AppState) -> Arc<WebviewLogins> {
         .connectors
         .jobs
         .local::<WebviewLogins>("revolut-webview")
+}
+
+/// The scheduled sweep of abandoned Revolut WebView logins and unconfirmed discovery credentials.
+pub fn evict_expired_pending_logins(state: &AppState) -> usize {
+    let now = state.clock.now();
+    webview_logins(state).evict_expired(now)
+        + state.connectors.seams.revolut_progress.evict_expired(now)
 }
 
 #[derive(Debug, Serialize)]
@@ -334,7 +344,13 @@ pub async fn discover(
     .await;
     match outcome {
         Ok((harvested, preview, credentials)) => {
-            progress.discovered(member_id, preview, harvested, credentials);
+            progress.discovered(
+                member_id,
+                preview,
+                harvested,
+                credentials,
+                state.clock.now(),
+            );
         }
         Err(JobError::Sync(error)) => {
             progress.error(member_id, friendly(&error.message), error.code());
@@ -409,7 +425,7 @@ pub async fn confirm_sync(
         .connectors
         .seams
         .revolut_progress
-        .take_pending(member_id);
+        .take_pending(member_id, state.clock.now());
     if discovered.is_empty() {
         return Err(SyncError::uncoded(
             "No Revolut accounts are pending import. Please run a sync again before importing.",
@@ -449,8 +465,27 @@ pub async fn confirm_sync(
         &categorization,
     )
     .await?;
-    let remembered = credentials.as_ref().filter(|_| remember);
-    apply_post_sync_session_state(state, &mut tx.as_handle(), member_id, remembered).await?;
+    if remember && credentials.is_none() {
+        // The discovery's credentials expired before this confirm: keep whatever the member
+        // already remembered instead of clearing it, and only mark the sync.
+        tracing::warn!(
+            "Revolut discovery credentials expired before confirmation for member {member_id} -- keeping the stored credentials"
+        );
+        let touched = crate::db::query(
+            "UPDATE revolut_session SET last_synced_at = $2, updated_at = $2 WHERE member_id = $1",
+        )
+        .bind(member_id)
+        .bind(state.clock.now())
+        .execute(&mut tx)
+        .await?
+        .rows_affected();
+        if touched == 0 {
+            apply_post_sync_session_state(state, &mut tx.as_handle(), member_id, None).await?;
+        }
+    } else {
+        let remembered = credentials.as_ref().filter(|_| remember);
+        apply_post_sync_session_state(state, &mut tx.as_handle(), member_id, remembered).await?;
+    }
     tx.commit().await?;
     crate::ledger::transfers::after_import(
         &state.db,
@@ -702,8 +737,15 @@ async fn upsert_account(
             txn.to_sidecar_transaction(kind)
         })
         .collect();
-    let inserted =
-        sidecar_import::import(&mut *conn, &account, &rows, categorization, SOURCE, now).await?;
+    let inserted = sidecar_import::import(
+        &mut *conn,
+        &account,
+        &rows,
+        categorization,
+        sidecar_import::SidecarProvider::Revolut,
+        now,
+    )
+    .await?;
     if inserted > 0 {
         tracing::info!(
             "Ingested {inserted} new Revolut transactions for account {}",
@@ -812,7 +854,13 @@ pub async fn discover_webview(state: &AppState, member_id: i64) {
     .await;
     match outcome {
         Ok((harvested, preview, credentials)) => {
-            progress.discovered(member_id, preview, harvested, credentials);
+            progress.discovered(
+                member_id,
+                preview,
+                harvested,
+                credentials,
+                state.clock.now(),
+            );
         }
         Err(JobError::Sync(error)) => {
             progress.error(member_id, friendly(&error.message), error.code());
@@ -1093,6 +1141,11 @@ pub async fn disconnect(state: &AppState, member_id: i64) -> AppResult<()> {
     let cancelled_webviews = {
         let _write = logins.write.lock().await;
         let webviews = logins.forget_member(member_id);
+        state
+            .connectors
+            .seams
+            .revolut_progress
+            .clear_credentials(member_id);
         if let Some(session) = find_session(&state.db, member_id).await? {
             crate::db::query("DELETE FROM revolut_session WHERE id = $1")
                 .bind(session.id)

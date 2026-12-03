@@ -46,15 +46,15 @@ The desktop app serves one computer. For a family server, or to reach Picsou fro
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/dashboard.png" alt="Picsou dashboard with total net worth, the net worth history chart and the account distribution donut" width="100%">
+  <img src="docs/screenshots/dashboard.png" alt="Picsou dashboard with total net worth, the net worth history chart, the account distribution donut and the real estate summary" width="100%">
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/budget-recurring.png" alt="Budget page, Recurring tab, showing monthly recurring spending and income, the next 30 days and the list of subscriptions" width="49%">
   <img src="docs/screenshots/analysis-diversification.png" alt="Analysis page, Diversification tab in the compartments view, showing sector and geographic treemaps" width="49%">
-  <img src="docs/screenshots/analysis-projection.png" alt="Analysis page, Projection tab, showing the 20-year net worth projection with four scenarios" width="49%">
 </p>
 
-<p align="center"><sub>The dashboard, then the Analysis page: diversification by sector and region, and the net worth projection. Taken in demo mode: every figure is fictional. The interface is shown in French and is also available in English, German and Spanish.</sub></p>
+<p align="center"><sub>The dashboard, then the recurring payments in the Budget page and the diversification by sector and region in the Analysis page. Taken in demo mode: every figure is fictional. The interface is shown in French and is also available in English, German and Spanish.</sub></p>
 
 ---
 
@@ -64,7 +64,7 @@ The desktop app serves one computer. For a family server, or to reach Picsou fro
 - **Bank sync** — Enable Banking (PSD2/OAuth, 2000+ EU banks) and SimpleFIN (setup token, mostly US banks via SimpleFIN Bridge). Wise jars through a Wise personal API token.
 - **BoursoBank** — Current accounts, livrets and the PEA/CTO with its cash and positions, via a local read-only sidecar. Reaches the securities account PSD2 cannot.
 - **La Banque Postale** — Current account and livrets (Livret A, LDDS, LEP) via a local sidecar, replacing Enable Banking for this bank.
-- **Brokerage sync** — Trade Republic via WebSocket or CSV import, and Bourse Direct PEA/CTO positions via a local read-only sidecar
+- **Brokerage sync** — Trade Republic (WebSocket or CSV import), Bourse Direct (PEA/CTO positions via a local read-only sidecar), DEGIRO (open positions and cash via a local read-only sidecar or native Rust connector), and Interactive Brokers / IBKR (open positions only for now via the read-only Flex Web Service, no sidecar; trade history is [#863](https://github.com/Cloeille/picsou-finance/issues/863))
 - **Employee savings** — Amundi Épargne Salariale plans (PEE/PEG, PERCO, PER) and their FCPE lines, via a local read-only sidecar
 - **Crypto** — Binance, Meria and OKX exchange sync, on-chain BTC/ETH/SOL address tracking
 - **Live prices** — CoinGecko (crypto), Yahoo Finance (stocks/ETFs)
@@ -111,7 +111,7 @@ Modules, data flows and key constraints: [docs/ARCHITECTURE.md](docs/ARCHITECTUR
 ### Prerequisites
 
 - [Docker](https://docs.docker.com/get-docker/) & Docker Compose v2.17+ (v2.33+ to build the sidecars from source with `--build`)
-- (Optional) An [Enable Banking](https://enablebanking.com/) account for bank sync
+- (Optional) An [Enable Banking](https://enablebanking.com/) account for bank sync (in restricted mode, link each bank's accounts in the Enable Banking Control Panel before adding that bank in Picsou)
 
 ### 1. Clone
 
@@ -210,7 +210,24 @@ docker run -d --name picsou --restart unless-stopped \
   ghcr.io/cloeille/picsou-finance:latest
 ```
 
-Everything persists under `/data` (`picsou.db`, `.secrets/`, and `keys/`). PostgreSQL (`docker/docker-compose.yml` and the Helm chart) remains the default for multi-container deployments and browser-based bank sidecars.
+Everything persists under `/data` (`picsou.db`, `.secrets/`, and `keys/`).
+
+`APP_NATIVE_SIDECARS=true` only covers the 6 pure-HTTP connectors (`bourso`, `cic`, `cmes`, `degiro`, `natixis`, `sofidy`). Browser-based connectors — including **Trade Republic** (`tr`, Chromium) — are **not** covered by `APP_NATIVE_SIDECARS=true` and run as opt-in sidecar containers behind Compose profiles in `docker/compose.sqlite.yml`:
+
+- **Chromium profiles:** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
+- **Camoufox profiles:** `amex`, `bnp`, `revolut`
+
+To enable one or more browser connectors on SQLite (or `all-connectors` for all 11), set `COMPOSE_PROFILES` and `APP_SIDECAR_API_KEY` in `docker/.env` before pulling and starting:
+
+```bash
+[ -f docker/.env ] || cp docker/.env.example docker/.env
+grep -q '^COMPOSE_PROFILES=' docker/.env || printf '\nCOMPOSE_PROFILES=%s\n' tr >> docker/.env
+grep -q '^APP_SIDECAR_API_KEY=' docker/.env || printf '\nAPP_SIDECAR_API_KEY=%s\n' "$(openssl rand -base64 32)" >> docker/.env
+docker compose -f docker/compose.sqlite.yml pull
+docker compose -f docker/compose.sqlite.yml up -d
+```
+
+PostgreSQL (`docker/docker-compose.yml` and the Helm chart) remains the default for multi-member deployments and the bundled Caddy `tls` profile.
 
 > [!TIP]
 > **Opting into native connectors on PostgreSQL / Helm:** The 6 pure-HTTP Python sidecars (`bourso-auth`, `cic-auth`, `cmes-auth`, `degiro-auth`, `natixis-auth`, `sofidy-auth`) are deprecated and scheduled for removal in the next release. Docker Compose users can opt into the in-process Rust implementations today by setting `APP_NATIVE_SIDECARS=true` in `docker/.env`; Helm users can set `nativeSidecars: true` in `charts/picsou/values.yaml`. Explicit `<BANK>_AUTH_URL` variables continue to take precedence when set.
@@ -300,7 +317,9 @@ setup wizard. It reads your browser's origin, so the callback URL, allowed origi
 flag all land on the HTTPS values with nothing to type.
 
 Finally, register `https://picsou.example.com/sync/callback` in the Enable Banking portal — it must
-match byte-for-byte, or auth initiation fails with `REDIRECT_URI_NOT_ALLOWED`.
+match byte-for-byte, or auth initiation fails with `REDIRECT_URI_NOT_ALLOWED`. If your Enable
+Banking application is in restricted mode ("Activate by linking accounts"), also link each bank's
+accounts in the Enable Banking Control Panel before adding that bank in Picsou.
 
 #### 3c. No domain? Trust the internal CA
 
@@ -457,7 +476,7 @@ cp docker/.env.example docker/.env
 |----------|-------------|-------------|
 | `DATABASE_URL` | Embedded SQLite or custom DB URI | `sqlite:///data/picsou.db` for single-container embedded SQLite mode, or a `postgres://` / `postgresql://` URL. Takes precedence over `SPRING_DATASOURCE_URL` |
 | `COMPOSE_PROFILES` | To enable connectors or TLS | Comma-separated connector profiles (`bourso,revolut`), optionally including `tls`, or `all-connectors`. Empty: app and database only |
-| `APP_NATIVE_SIDECARS` | Skip Python containers for 6 banks | `true` runs BoursoBank, CIC, CMES, DEGIRO, Natixis and Sofidy natively in-process in Rust without starting their Python sidecars (defaults to `false`) |
+| `APP_NATIVE_SIDECARS` | Skip Python containers for 6 banks | `true` runs BoursoBank, CIC, CMES, DEGIRO, Natixis and Sofidy natively in-process in Rust without starting their Python sidecars (defaults to `false` in `docker-compose.yml`, `true` in `compose.sqlite.yml`). Does not cover browser-based connectors (Chromium/Camoufox, including Trade Republic) |
 | `APP_SIDECAR_API_KEY` | When a connector is enabled | `openssl rand -base64 32`. Shared by the app and every enabled `*-auth` sidecar; recreate them together after a rotation |
 | `POSTGRES_PASSWORD` | Before the first start | Strong random password, shared by the app and PostgreSQL (default `picsou`) |
 | `JWT_SECRET` | Override auto-gen | `openssl rand -base64 48` |

@@ -20,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
 import { lbpApi } from "@/features/sync/api"
 import {
@@ -294,6 +295,10 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
   }, [lostCompletionAt, setError, startFirstSync, t])
 
   const connected = status.data?.isActive === true
+  const canDisconnect = connected || savedIdentifier !== null
+  if (confirmingDisconnect && !canDisconnect && !logout.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
   const requestingSync = sync.isPending || isSyncing
@@ -506,7 +511,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
         <CardContent>
           <Badge
             className={
-              connected ? "bg-green-500/10 text-green-600 dark:text-green-400" : undefined
+              connected ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : undefined
             }
             variant={connected ? "default" : "outline"}
           >
@@ -523,7 +528,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
             </p>
           )}
           {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
               {t("sync.lbp.syncSuccess")}
             </p>
           )}
@@ -562,50 +567,16 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
                 {requestingSync ? t("sync.lbp.syncing") : t("sync.lbp.sync")}
               </Button>
             )}
-            {!confirmingDisconnect && (
-              <Button
-                variant="destructive"
-                onClick={() => setConfirmingDisconnect(true)}
-                disabled={logout.isPending}
-              >
-                <SignOut />
-                {t("sync.lbp.clearSession")}
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => setConfirmingDisconnect(true)}
+              disabled={logout.isPending}
+            >
+              <SignOut aria-hidden="true" />
+              {t("sync.lbp.clearSession")}
+            </Button>
           </div>
-
-          {confirmingDisconnect && (
-            <Card size="sm" className="border-destructive/30">
-              <CardContent className="space-y-3">
-                <p className="text-sm">{t("sync.lbp.disconnectConfirm")}</p>
-                <div className="flex flex-wrap gap-3">
-                  <Button
-                    variant="destructive"
-                    disabled={logout.isPending}
-                    onClick={() => {
-                      setError(null)
-                      logout.mutate(undefined, {
-                        onSuccess: () => {
-                          setConfirmingDisconnect(false)
-                          setAuthState("IDLE")
-                        },
-                        onError: (value) => {
-                          setConfirmingDisconnect(false)
-                          setError(formatError(value), extractTypedErrorCode(value))
-                        },
-                      })
-                    }}
-                  >
-                    <SignOut />
-                    {t("sync.lbp.disconnectConfirmAction")}
-                  </Button>
-                  <Button variant="outline" onClick={() => setConfirmingDisconnect(false)}>
-                    {t("common.cancel")}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
 
           {connected && (status.data?.unsupported.length ?? 0) > 0 && (
             <Card size="sm">
@@ -731,7 +702,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
                     key={index}
                     type="button"
                     aria-label={key}
-                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-2xl font-semibold hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-2xl font-semibold hover:bg-muted"
                     onClick={() => pressKey(index)}
                   >
                     {key}
@@ -780,6 +751,32 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logout.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t("sync.lbp.clearSession")}
+        description={t("sync.lbp.disconnectConfirm")}
+        confirmLabel={t("sync.lbp.disconnectConfirmAction")}
+        variant="destructive"
+        loading={logout.isPending}
+        onConfirm={() => {
+          setError(null)
+          logout.mutate(undefined, {
+            onSuccess: () => {
+              notifyConnectedOnSuccess.current = false
+              setConfirmingDisconnect(false)
+              setAuthState("IDLE")
+            },
+            onError: (value) => {
+              setConfirmingDisconnect(false)
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
+          })
+        }}
+      />
     </div>
   )
 }

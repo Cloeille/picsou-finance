@@ -761,7 +761,7 @@ async fn streamable_http_get_sse_receives_keep_alive_ping_and_closes_on_delete()
     assert!(ended.is_ok(), "GET SSE stream should end on DELETE /mcp");
 }
 
-// ─── 4. SSE Transport (Default Mode + Keep-Alive + Auth) ────────────────────
+// ─── 4. SSE Transport (Explicit SSE Mode + Keep-Alive + Auth) ───────────────
 
 #[tokio::test]
 async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
@@ -940,6 +940,198 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
             ));
         }
     }
+}
+
+#[tokio::test]
+async fn auto_mode_is_default_and_serves_streamable_http_and_legacy_sse_simultaneously() {
+    // Deliberately omit MCP_PROTOCOL so this exercises the default AUTO mode.
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_KEEP_ALIVE_INTERVAL", "0s")
+        .spawn()
+        .await;
+    let (alice_uid, alice_mid) = app.create_member("auto-alice", "pass12345678").await;
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Auto Dual Account', 'CHECKING', 'EUR', 1234, true, '#111111')",
+    )
+    .bind(alice_mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let alice_key = app.create_access_key(alice_uid, &["accounts:read"]).await;
+    let http = reqwest::Client::new();
+
+    // 1. Streamable HTTP client connects on POST /mcp without setting MCP_PROTOCOL.
+    let (streamable, init) = StreamableClient::connect(&app, &alice_key, "2025-11-25").await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    let streamable_accounts = streamable
+        .rpc(json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": { "name": "list_accounts", "arguments": {} }
+        }))
+        .await;
+    assert!(
+        streamable_accounts["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Auto Dual Account")
+    );
+
+    // Streamable GET /mcp with MCP-Protocol-Version and no Mcp-Session-Id returns 400 (not legacy SSE).
+    let missing_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("MCP-Protocol-Version", "2025-11-25")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_session.status(), StatusCode::BAD_REQUEST);
+
+    // Blank Mcp-Session-Id header also routes to Streamable and returns 400 (never silently opens legacy SSE).
+    let blank_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", "   ")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blank_session.status(), StatusCode::BAD_REQUEST);
+
+    // Unknown Mcp-Session-Id on GET /mcp returns 404.
+    let unknown_session = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", "non-existent-session")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown_session.status(), StatusCode::NOT_FOUND);
+
+    // Valid Streamable GET /mcp with Mcp-Session-Id opens the Streamable SSE stream (200).
+    let streamable_sse = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &streamable.session_id)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(streamable_sse.status(), StatusCode::OK);
+    drop(streamable_sse);
+
+    // 2. Simultaneously, a legacy SSE client connects via GET /mcp (no Mcp-Session-Id) + /mcp/message.
+    let sse = http
+        .get(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse.status(), StatusCode::OK);
+    let mut stream = sse.bytes_stream();
+    let mut buf = String::new();
+    timeout(Duration::from_secs(5), async {
+        while !(buf.contains("sessionId=") && (buf.contains("\n\n") || buf.contains("\r\n\r\n"))) {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("endpoint event");
+    let endpoint = buf
+        .lines()
+        .filter_map(|l| l.strip_prefix("data:"))
+        .map(str::trim)
+        .find(|l| l.contains("sessionId="))
+        .expect("endpoint path")
+        .to_owned();
+    let sse_session_id = endpoint
+        .split("sessionId=")
+        .nth(1)
+        .expect("sse session id")
+        .to_owned();
+    let message_url = format!("{}{endpoint}", app.base_url);
+
+    // Cross-transport isolation: Streamable session ID rejected on /mcp/message, SSE session ID rejected on /mcp.
+    let wrong_sse = http
+        .post(format!(
+            "{}/mcp/message?sessionId={}",
+            app.base_url, streamable.session_id
+        ))
+        .bearer_auth(&alice_key)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_sse.status(), StatusCode::NOT_FOUND);
+
+    let wrong_streamable = http
+        .post(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &sse_session_id)
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_streamable.status(), StatusCode::NOT_FOUND);
+
+    // Legacy SSE initialize + tool call succeed on the same server instance.
+    let init_post = http
+        .post(&message_url)
+        .bearer_auth(&alice_key)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(init_post.status(), StatusCode::OK);
+    timeout(Duration::from_secs(5), async {
+        while !buf.contains("\"protocolVersion\":\"2024-11-05\"") {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("SSE initialize response");
+
+    let call_post = http
+        .post(&message_url)
+        .bearer_auth(&alice_key)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "list_accounts", "arguments": {} }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(call_post.status(), StatusCode::OK);
+    timeout(Duration::from_secs(5), async {
+        while !buf.contains("Auto Dual Account") {
+            let chunk = stream.next().await.expect("stream").expect("chunk");
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .expect("SSE list_accounts response");
+
+    // Streamable DELETE /mcp closes the Streamable session cleanly.
+    let del = http
+        .delete(format!("{}/mcp", app.base_url))
+        .bearer_auth(&alice_key)
+        .header("Mcp-Session-Id", &streamable.session_id)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status(), StatusCode::OK);
 }
 
 // ─── 5. Tool Behavior Tests Across All 10 Tool Groups ───────────────────────
@@ -1183,6 +1375,198 @@ async fn account_and_transaction_tools_lifecycle_and_member_isolation() {
 }
 
 #[tokio::test]
+async fn upsert_holding_sets_validates_and_keeps_the_average_buy_in() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("buyin-alice", "pass12345678").await;
+    let key = app
+        .create_access_key(uid, &["accounts:read", "accounts:write"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let pea = mcp
+        .call_tool_json(
+            2,
+            "create_manual_account",
+            json!({ "name": "My PEA", "type": "PEA", "currency": "EUR" }),
+        )
+        .await;
+    let pea_id = pea["id"].as_i64().unwrap();
+    let line = |holdings: &Value, ticker: &str| -> Value {
+        holdings
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["ticker"] == ticker)
+            .unwrap_or_else(|| panic!("no {ticker} line in {holdings}"))
+            .clone()
+    };
+    let upsert = |id: i64, args: Value| {
+        let mut args = args;
+        args["accountId"] = json!(pea_id);
+        args["name"] = json!("Amundi MSCI World");
+        mcp.call_tool(id, "upsert_holding", args)
+    };
+
+    // Created with a cost basis: it is stored as given and the cost basis follows it.
+    let (err, text) = upsert(
+        3,
+        json!({ "ticker": "CW8.PA", "quantity": 10, "currentPriceEur": 500, "averageBuyIn": 412.5 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let created = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(created["averageBuyIn"].as_f64(), Some(412.5));
+    assert_eq!(created["costBasisEur"].as_f64(), Some(4125.0));
+
+    // Omitted on update: the stored cost basis is kept.
+    let (err, text) = upsert(
+        4,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let kept = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(kept["averageBuyIn"].as_f64(), Some(412.5));
+    assert_eq!(kept["quantity"].as_f64(), Some(12.0));
+
+    // Given on update: it replaces the stored one.
+    let (err, text) = upsert(
+        5,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520, "averageBuyIn": "430" }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let edited = line(&serde_json::from_str(&text).unwrap(), "CW8.PA");
+    assert_eq!(edited["averageBuyIn"].as_f64(), Some(430.0));
+    assert_eq!(edited["costBasisEur"].as_f64(), Some(5160.0));
+
+    // Omitted on create: the line starts at the current price, as before.
+    let (err, text) = upsert(
+        6,
+        json!({ "ticker": "ESE.PA", "quantity": 2, "currentPriceEur": 25 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "ESE.PA")["averageBuyIn"].as_f64(),
+        Some(25.0)
+    );
+
+    // A negative or non-numeric cost basis is rejected and nothing is written.
+    // Out of the NUMERIC(20, 8) column (PostgreSQL would answer with a 500), and blank strings,
+    // which would otherwise read as omitted while quantity and price are written.
+    for (id, bad) in [
+        (7, json!(-1)),
+        (8, json!("abc")),
+        (20, json!(1e12)),
+        (21, json!("1000000000000")),
+        (22, json!("")),
+        (23, json!("  ")),
+    ] {
+        let (err, text) = upsert(
+            id,
+            json!({ "ticker": "CW8.PA", "quantity": 1, "currentPriceEur": 1, "averageBuyIn": bad }),
+        )
+        .await;
+        assert!(err, "averageBuyIn {bad} should be rejected: {text}");
+        assert!(text.contains("averageBuyIn"), "{text}");
+    }
+    let unchanged = mcp
+        .call_tool_json(9, "get_account_holdings", json!({ "accountId": pea_id }))
+        .await;
+    assert_eq!(
+        line(&unchanged, "CW8.PA")["averageBuyIn"].as_f64(),
+        Some(430.0)
+    );
+    assert_eq!(line(&unchanged, "CW8.PA")["quantity"].as_f64(), Some(12.0));
+
+    // A quantity or a price out of the column is rejected the same way.
+    for (id, field) in [(24, "quantity"), (25, "currentPriceEur")] {
+        let mut args = json!({ "ticker": "CW8.PA", "quantity": 1, "currentPriceEur": 1 });
+        args[field] = json!(1e12);
+        let (err, text) = upsert(id, args).await;
+        assert!(err, "{field} 1e12 should be rejected: {text}");
+        assert!(text.contains(field), "{text}");
+    }
+
+    // An explicit null is read as omitted: the stored cost basis is kept.
+    let (err, text) = upsert(
+        26,
+        json!({ "ticker": "CW8.PA", "quantity": 12, "currentPriceEur": 520, "averageBuyIn": null }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "CW8.PA")["averageBuyIn"].as_f64(),
+        Some(430.0)
+    );
+
+    // Zero is a valid cost basis (a gifted or free share).
+    let (err, text) = upsert(
+        27,
+        json!({ "ticker": "ESE.PA", "quantity": 2, "currentPriceEur": 25, "averageBuyIn": 0 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        line(&serde_json::from_str(&text).unwrap(), "ESE.PA")["averageBuyIn"].as_f64(),
+        Some(0.0)
+    );
+
+    // On a synced line, a new cost basis invalidates the broker's value and P&L like the form
+    // edit does, so the P&L is recomputed from it; a call without one leaves them alone.
+    let synced_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Broker', 'COMPTE_TITRES', 'EUR', 1000, false, '#111111') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, name, quantity, average_buy_in, \
+         current_price, provider_value_eur, provider_pnl_eur) \
+         VALUES ($1, 'AIR.PA', 'Airbus', 5, 100, 200, 1000, 500)",
+    )
+    .bind(synced_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let provider_columns = || async {
+        picsou::db::query_as::<(Option<rust_decimal::Decimal>, Option<rust_decimal::Decimal>)>(
+            "SELECT provider_value_eur, provider_pnl_eur FROM account_holding WHERE account_id = $1",
+        )
+        .bind(synced_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+    };
+    let synced_args = |buy_in: Option<i64>| {
+        let mut args = json!({
+            "accountId": synced_id,
+            "ticker": "AIR.PA",
+            "name": "Airbus",
+            "quantity": 5,
+            "currentPriceEur": 200
+        });
+        if let Some(b) = buy_in {
+            args["averageBuyIn"] = json!(b);
+        }
+        args
+    };
+    mcp.call_tool_ok(10, "upsert_holding", synced_args(None))
+        .await;
+    let (value, pnl) = provider_columns().await;
+    assert!(value.is_some() && pnl.is_some());
+    mcp.call_tool_ok(11, "upsert_holding", synced_args(Some(150)))
+        .await;
+    assert_eq!(provider_columns().await, (None, None));
+}
+
+#[tokio::test]
 async fn goal_and_insight_tools_lifecycle() {
     let app = TestApp::builder()
         .with_admin()
@@ -1341,12 +1725,37 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
         .await;
     let (uid, mid) = app.create_member("sync-alice", "pass12345678").await;
 
-    // Seed a Wise connection in REAUTH_REQUIRED and a Degiro session to check get_sync_status.
+    // Seed a Wise connection in REAUTH_REQUIRED and an Enable Banking requisition in
+    // ENABLE_BANKING_NO_ACCOUNTS to check get_sync_status.
     picsou::db::query(
         "INSERT INTO wise_connection (member_id, api_token, status) VALUES ($1, 'super-secret-token', 'REAUTH_REQUIRED')",
     )
     .bind(mid)
     .execute(&app.state.db)
+    .await
+    .unwrap();
+    let eb_req = picsou::sync::enable_banking::requisitions::insert(
+        &app.state.db,
+        &picsou::sync::enable_banking::requisitions::NewRequisition {
+            member_id: mid,
+            requisition_id: "sess-no-accounts",
+            institution_id: "TestBank::FR::personal",
+            institution_name: "TestBank",
+            logo_url: None,
+            auth_link: "https://bank.test/auth",
+            oauth_state: "state-no-accounts",
+        },
+        app.state.clock.now(),
+    )
+    .await
+    .unwrap();
+    picsou::sync::enable_banking::requisitions::mark_failed(
+        &app.state.db,
+        eb_req.id,
+        mid,
+        Some(picsou::sync::enable_banking::error::NO_ACCOUNTS),
+        app.state.clock.now(),
+    )
     .await
     .unwrap();
 
@@ -1370,10 +1779,21 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
 
     let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
 
-    // get_sync_status: includes all sources, reports Wise NEEDS_REAUTH, never leaks secrets.
+    // get_sync_status: includes all sources, reports Wise and Enable Banking NO_ACCOUNTS as
+    // NEEDS_REAUTH, never leaks secrets.
     let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
     assert!(status.contains("wise: NEEDS_REAUTH"));
     assert!(status.contains("reauth=true"));
+    let eb_line = status
+        .lines()
+        .find(|line| line.starts_with("enable-banking/TestBank:"))
+        .unwrap_or_else(|| panic!("missing enable-banking/TestBank line in:\n{status}"));
+    assert!(
+        eb_line.contains("NEEDS_REAUTH")
+            && eb_line.contains("reauth=true")
+            && eb_line.contains("ENABLE_BANKING_NO_ACCOUNTS"),
+        "unexpected enable-banking status line: {eb_line}"
+    );
     assert!(status.contains("revolut: NOT_CONNECTED"));
     assert!(!status.contains("super-secret-token"));
 
@@ -1494,6 +1914,39 @@ async fn budget_tools_full_lifecycle_and_cross_scope_card_filtering() {
         )
         .await;
     let (mcp, _) = StreamableClient::connect(&app, &budget_only_key, "2025-11-25").await;
+
+    // A hidden copy of the checking account: its uncategorized row is not listed.
+    let copy_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, hidden) \
+         VALUES ($1, 'Checking copy', 'CHECKING', 'EUR', 2000, false, '#333333', true) RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO transaction (account_id, date, description, amount, native_currency, is_manual) \
+         VALUES ($1, '2026-01-10', 'CARREFOUR MARKET PARIS', -85.40, 'EUR', false)",
+    )
+    .bind(copy_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let uncategorized = mcp
+        .call_tool_json(
+            100,
+            "list_budget_transactions",
+            json!({ "from": "2026-01-01", "to": "2026-01-31", "uncategorizedOnly": true }),
+        )
+        .await;
+    let ids: Vec<i64> = uncategorized
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![tx_id]);
+    // The hidden row stays in place: the rule preview and "Apply rules" below skip it too (#838).
 
     // Categories CRUD.
     let cats = mcp

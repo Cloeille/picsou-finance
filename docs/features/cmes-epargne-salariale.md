@@ -148,8 +148,19 @@ updated normally. Only complete fetches get there: an empty list or a plan flagg
 fails the sync first.
 
 Fund tickers are the ISIN when there is one, else `CMES-<fund code>`, else the label slug. They are
-not priced by Yahoo: the provider is in `AccountService.PROVIDER_VALUED`, so the holdings keep
-the site's valuation.
+never priced from market quotes: the provider is in `providers::NEVER_MARKET_PRICED` (as Natixis),
+so valuation, the 24H chart and the range P&L never use a market quote for them, not even by ISIN,
+and the holdings keep the site's valuation (including after editing a line's buy-in). The hourly
+price refresh and the price backfill leave out their tickers: a `CMES-` code is quoted nowhere, and
+asking Yahoo for it only got a 404 on every read. A fund's ISIN is still refreshed and backfilled,
+for the price history its holding chart shows. The weekly security-profile and dividend passes and
+the prefetch before a write on the account still list the tickers, and so does the holdings page,
+which asks `/api/prices` for live prices of every line. None of them asks Yahoo for a
+price: `YahooFinance::supports` refuses the `CMES-` and `NATIXIS-` codes (`providers::is_fund_code`),
+and the price, history, intraday, profile and logo paths check it. The weekly dividend pass leaves
+them out too, so neither Yahoo nor Nasdaq is asked for their dividends. The composition lookup
+(Boursorama) and the crypto probe are other paths, left as they were. A fund with neither an ISIN
+nor a code keeps its label slug as ticker and can still be asked.
 
 ### Frontend
 

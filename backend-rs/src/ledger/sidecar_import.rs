@@ -22,18 +22,52 @@ const TEXT_LIMIT: usize = 255;
 const AMOUNT_SCALE: u32 = 8;
 const EXTERNAL_ID_LIMIT: usize = 255;
 
+/// Bank sidecar providers whose EUR transactions are imported through [`import`].
+///
+/// [`is_sidecar_key`] derives its recognised prefixes from [`SidecarProvider::ALL`], so a new
+/// sidecar cannot pass a prefix to [`import`] without also being recognised here and in
+/// `bank_import`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SidecarProvider {
+    Bnp,
+    Bourso,
+    Revolut,
+}
+
+impl SidecarProvider {
+    pub const ALL: &'static [Self] = &[Self::Bnp, Self::Bourso, Self::Revolut];
+
+    pub const fn key_prefix(self) -> &'static str {
+        match self {
+            Self::Bnp => "bnp",
+            Self::Bourso => "bourso",
+            Self::Revolut => "revolut",
+        }
+    }
+}
+
+/// Whether `key` carries a sidecar provider prefix (`"bnp:"`, `"bourso:"`, `"revolut:"`),
+/// derived from [`SidecarProvider::ALL`].
+pub fn is_sidecar_key(key: &str) -> bool {
+    SidecarProvider::ALL.iter().any(|provider| {
+        key.strip_prefix(provider.key_prefix())
+            .is_some_and(|rest| rest.starts_with(':'))
+    })
+}
+
 /// Imports the sidecar rows of an EUR account that are not stored yet; returns how many.
 pub async fn import(
     conn: &mut DbHandle<'_>,
     account: &Account,
     rows: &[SidecarTransaction],
     ctx: &CategorizationContext,
-    provider_key_prefix: &str,
+    provider: SidecarProvider,
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     if rows.is_empty() || currency_of(None, account) != EUR {
         return Ok(0);
     }
+    let provider_key_prefix = provider.key_prefix();
     let mut snapshot_ids = HashSet::new();
     for row in rows {
         if let Some(id) = clean_id(row.external_id.as_deref()) {
@@ -116,7 +150,7 @@ pub async fn import(
         row.external_transaction_id = Some(stored_key.clone());
         row.native_currency = currency;
         categorize::auto_categorize(&mut row, ctx);
-        if provider_key_prefix == "revolut"
+        if provider == SidecarProvider::Revolut
             && data
                 .kind
                 .as_deref()
@@ -163,10 +197,6 @@ fn currency_of(data: Option<&SidecarTransaction>, account: &Account) -> String {
     } else {
         java_trim(currency).to_uppercase()
     }
-}
-
-fn is_sidecar_key(key: &str) -> bool {
-    key.starts_with("bourso:") || key.starts_with("revolut:")
 }
 
 fn normalize_description(description: Option<&str>) -> String {
@@ -219,4 +249,54 @@ fn synthetic_key(row: &SidecarTransaction, batch: &[SidecarTransaction], index: 
         })
         .count();
     format!("missing:{fingerprint}:{occurrence}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_sidecar_provider_is_listed_in_all_and_recognised_by_is_sidecar_key() {
+        let mut seen = HashSet::new();
+        for &provider in SidecarProvider::ALL {
+            let variant_id = match provider {
+                SidecarProvider::Bnp => 0,
+                SidecarProvider::Bourso => 1,
+                SidecarProvider::Revolut => 2,
+            };
+            assert!(seen.insert(variant_id), "duplicate entry for {provider:?}");
+            let prefix = provider.key_prefix();
+            assert!(!prefix.is_empty());
+            assert!(!prefix.contains(':'));
+            assert!(
+                is_sidecar_key(&format!("{prefix}:op-1")),
+                "expected {prefix}:op-1 to be recognised"
+            );
+            assert!(
+                is_sidecar_key(&format!("{prefix}:missing:abcdef:0")),
+                "expected synthetic key for {prefix} to be recognised"
+            );
+        }
+        assert_eq!(seen.len(), 3);
+    }
+
+    #[test]
+    fn is_sidecar_key_rejects_non_sidecar_and_partial_prefix_keys() {
+        for key in [
+            "",
+            "bnp",
+            "bnp_123",
+            "bnp_123:op-1",
+            "BNP:op-1",
+            "bourso",
+            "revolut",
+            "eb-transaction-1",
+            "fp:abcdef0123456789",
+            "id:abcdef0123456789",
+            ":bnp:op-1",
+            "other:bnp:op-1",
+        ] {
+            assert!(!is_sidecar_key(key), "expected {key:?} not to match");
+        }
+    }
 }

@@ -9,12 +9,12 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
 import { useAiCalls } from '@/features/admin/hooks'
 import { localeFromLanguage } from '@/lib/utils'
 
@@ -59,9 +59,9 @@ function AiCallsDialog() {
   const to = Math.min(offset + LIMIT, total)
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       {/* Summary */}
-      <p className="text-sm text-muted-foreground">
+      <p className="shrink-0 text-sm text-muted-foreground">
         {t('admin.aiActivity.summary', {
           calls: data?.total ?? 0,
           tokens: data?.totalTokens ?? 0,
@@ -91,10 +91,9 @@ function AiCallsDialog() {
 
       {/* Table */}
       {!isLoading && !isError && data && data.items.length > 0 && (
-        <div className="overflow-x-auto">
-          <div className="max-h-[60vh] overflow-y-auto">
-            <table className="w-full min-w-[600px] text-sm">
-              <thead className="sticky top-0 bg-background">
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="w-full min-w-[600px] text-sm">
+            <thead className="sticky top-0 bg-popover">
                 <tr className="border-b text-left text-xs font-medium text-muted-foreground">
                   <th className="pb-2 pr-3">{t('admin.aiActivity.colTime')}</th>
                   <th className="pb-2 pr-3">{t('admin.aiActivity.colMerchant')}</th>
@@ -113,7 +112,19 @@ function AiCallsDialog() {
                       }
                     >
                       <td className="py-2 pr-3 text-xs text-muted-foreground whitespace-nowrap">
-                        {new Date(call.createdAt).toLocaleString(locale)}
+                        <button
+                          type="button"
+                          aria-expanded={expandedId === call.id}
+                          // The time alone repeats across rows: the merchant tells the calls apart.
+                          aria-label={[new Date(call.createdAt).toLocaleString(locale), call.merchantLabel].filter(Boolean).join(' · ')}
+                          className="text-left hover:text-foreground"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setExpandedId((prev) => (prev === call.id ? null : call.id))
+                          }}
+                        >
+                          {new Date(call.createdAt).toLocaleString(locale)}
+                        </button>
                       </td>
                       <td className="py-2 pr-3 max-w-[140px] truncate">
                         {call.merchantLabel ?? <span className="text-muted-foreground">—</span>}
@@ -142,7 +153,7 @@ function AiCallsDialog() {
                           )}
                           {call.prompt && (
                             <div className="mb-2">
-                              <p className="mb-1 text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                              <p className="mb-1 text-xs font-medium text-muted-foreground">
                                 {t('admin.aiActivity.prompt')}
                               </p>
                               <pre className="whitespace-pre-wrap break-all text-xs max-h-64 overflow-auto rounded bg-muted/40 p-2">
@@ -152,7 +163,7 @@ function AiCallsDialog() {
                           )}
                           {call.response && (
                             <div>
-                              <p className="mb-1 text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                              <p className="mb-1 text-xs font-medium text-muted-foreground">
                                 {t('admin.aiActivity.response')}
                               </p>
                               <pre className="whitespace-pre-wrap break-all text-xs max-h-64 overflow-auto rounded bg-muted/40 p-2">
@@ -167,13 +178,12 @@ function AiCallsDialog() {
                 ))}
               </tbody>
             </table>
-          </div>
         </div>
       )}
 
       {/* Pagination */}
       {!isLoading && !isError && data && total > 0 && (
-        <div className="flex items-center justify-between gap-2 text-sm">
+        <div className="flex shrink-0 items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground text-xs">
             {from}–{to} / {total}
           </span>
@@ -220,17 +230,19 @@ export function AiActivitySection() {
         <CardDescription>{t('admin.aiActivity.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
+        <Sheet open={open} onOpenChange={setOpen}>
+          <SheetTrigger asChild>
             <Button variant="outline">{t('admin.aiActivity.view')}</Button>
-          </DialogTrigger>
-          <DialogContent className="w-[95vw] sm:max-w-3xl" aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>{t('admin.aiActivity.title')}</DialogTitle>
-            </DialogHeader>
-            {open && <AiCallsDialog />}
-          </DialogContent>
-        </Dialog>
+          </SheetTrigger>
+          <SheetContent side="right" size="wide" aria-describedby={undefined} className="overflow-hidden p-0">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 p-6">
+              <SheetHeader className="shrink-0 p-0 pr-8">
+                <SheetTitle>{t('admin.aiActivity.title')}</SheetTitle>
+              </SheetHeader>
+              {open && <AiCallsDialog />}
+            </div>
+          </SheetContent>
+        </Sheet>
       </CardContent>
     </Card>
   )

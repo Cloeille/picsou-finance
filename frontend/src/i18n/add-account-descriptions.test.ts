@@ -1,18 +1,16 @@
 import { describe, expect, it } from 'vitest'
+import { ADD_ACCOUNT_SOURCES } from '@/features/sync/connector-catalog'
 import de from './locales/de.json'
 import en from './locales/en.json'
 import es from './locales/es.json'
 import fr from './locales/fr.json'
 
-const modal = Object.values(import.meta.glob('../components/shared/AddAccountModal.tsx', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-}) as Record<string, string>)[0]
-
 // Every source the add-account modal lists shows a one-line description; a key missing from a
 // locale renders as the raw key (`addAccount.desc.corum`), which is how CORUM and Sofidy shipped.
-const descKeys = [...modal.matchAll(/descKey:\s*'addAccount\.desc\.([\w-]+)'/g)].map(([, key]) => key)
+const descKeys = ADD_ACCOUNT_SOURCES.map((source) => {
+  const match = /^addAccount\.desc\.([\w-]+)$/.exec(source.descKey)
+  return match ? match[1] : source.descKey
+})
 
 describe('add-account descriptions', () => {
   it('finds the descriptions the modal lists', () => {

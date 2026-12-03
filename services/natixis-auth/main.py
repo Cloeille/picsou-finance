@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit
 import httpx
 from fastapi import HTTPException, Response
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from operations_parser import finished_demands, operation_fund_ids, parse_operations
 from savings_parser import SavingsFormatError, fund_code, fund_ids, parse_plans
@@ -119,11 +119,15 @@ class NatixisError(Exception):
 # ─── Contract ───────────────────────────────────────────────────────────────
 
 
+MAX_COMPANY_NUMBER = 999_999_999_999_999
+
+
 class InitiateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=100)
+    companyNumber: StrictInt | None = Field(default=None, ge=1, le=MAX_COMPANY_NUMBER)
 
 
 class InitiateResponse(BaseModel):
@@ -357,16 +361,52 @@ async def _open_login(client: httpx.AsyncClient) -> dict[str, Any]:
     }
 
 
-async def _password_login(client: httpx.AsyncClient, state: dict[str, Any], email: str, password: str) -> None:
-    headers = _idp_headers(state)
-    response = await client.post(f"{IDP}/auth/v1/authenticationModes/search",
-                                 json={"emailOrServerCode": email}, headers=headers)
+async def _search_login_modes(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+) -> set[str]:
+    response = await client.post(
+        f"{IDP}/auth/v1/authenticationModes/search",
+        json=payload,
+        headers=headers,
+    )
     _upstream(response, "login modes")
     if 400 <= response.status_code < 500:
         raise NatixisError(401, "INVALID_CREDENTIALS", _status_message("login modes", response))
-    modes = {item.get("mode") for item in _json(response, "login modes").get("items") or [] if isinstance(item, dict)}
+    modes = {
+        mode
+        for item in _json(response, "login modes").get("items") or []
+        if isinstance(item, dict) and isinstance(mode := item.get("mode"), str)
+    }
     if not modes:
         raise NatixisError(401, "INVALID_CREDENTIALS", "No login mode for this e-mail")
+    return modes
+
+
+async def _password_login(
+    client: httpx.AsyncClient,
+    state: dict[str, Any],
+    email: str,
+    password: str,
+    company_number: int | None = None,
+) -> None:
+    headers = _idp_headers(state)
+    modes = await _search_login_modes(client, headers, {"emailOrServerCode": email})
+    if "PASSWORD" not in modes and "PASSWORD_COMPANY_NUMBER" in modes:
+        if company_number is None:
+            raise NatixisError(
+                401,
+                "INVALID_CREDENTIALS",
+                "This e-mail is linked to several companies and requires a company number",
+            )
+        modes = await _search_login_modes(
+            client,
+            headers,
+            {"emailOrServerCode": email, "companyNumber": company_number},
+        )
+        if "PASSWORD" not in modes and "PASSWORD_COMPANY_NUMBER" in modes:
+            raise NatixisError(401, "INVALID_CREDENTIALS", "Natixis rejected the company number")
     if "PASSWORD" not in modes:
         raise NatixisError(501, "MFA_TYPE_UNSUPPORTED", "This account has no password login")
 
@@ -686,7 +726,7 @@ async def initiate(req: InitiateRequest) -> dict:
     try:
         async with _errors("login"):
             state = await _open_login(client)
-            await _password_login(client, state, req.email, req.password)
+            await _password_login(client, state, req.email, req.password, req.companyNumber)
             mode = await _send_code(client, state)
             attempt.update(state)
             attempt["ready"] = ready = True

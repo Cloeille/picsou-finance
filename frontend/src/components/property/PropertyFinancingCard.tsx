@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { formatPercent, localeFromLanguage, capitalizeFirst } from '@/lib/utils'
+import { buildBackState } from '@/lib/back-navigation'
+import { formatPercent, localeFromLanguage, capitalizeFirst, toDate } from '@/lib/utils'
 import type { RealEstatePropertyLine } from '@/types/api'
 
 interface PropertyFinancingCardProps {
@@ -20,6 +21,7 @@ interface PropertyFinancingCardProps {
 export function PropertyFinancingCard({ line }: PropertyFinancingCardProps) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
 
   if (line.loans.length === 0) return null
@@ -55,7 +57,7 @@ export function PropertyFinancingCard({ line }: PropertyFinancingCardProps) {
             <li key={loan.accountId}>
               <button
                 type="button"
-                onClick={() => navigate(`/accounts/${loan.accountId}`)}
+                onClick={() => navigate(`/accounts/${loan.accountId}`, { state: buildBackState(location) })}
                 className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-muted/40"
               >
                 <span className="min-w-0">
@@ -68,7 +70,7 @@ export function PropertyFinancingCard({ line }: PropertyFinancingCardProps) {
                   <CurrencyDisplay value={loan.outstandingBalance} className="text-sm tabular-nums" />
                   {loan.endDate && (
                     <span className="block text-xs text-muted-foreground">
-                      {capitalizeFirst(new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric' }).format(new Date(loan.endDate)), locale)}
+                      {capitalizeFirst(new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric' }).format(toDate(loan.endDate)), locale)}
                     </span>
                   )}
                 </span>

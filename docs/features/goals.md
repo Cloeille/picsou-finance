@@ -1,6 +1,6 @@
 # Feature: Goals
 
-> Last updated: 2026-08-13 (goals gained a type; see goal-recurring-investment.md)
+> Last updated: 2026-12-02 (goals gained a type; see goal-recurring-investment.md)
 
 > **Goals now have a type.** This note describes `SAVINGS_TARGET`, which is what every goal was
 > and still is by default. The second shape — a monthly investment with no target and no deadline
@@ -68,8 +68,9 @@ Users often start a goal in Picsou after they've already been saving for it. The
 - `backend-rs/src/wealth/goals/repo.rs` -- `findAllWithAccounts()` for eager fetching
 - `backend-rs/src/wealth/goals/repo.rs` -- Override lookup by goal + month
 - `backend-rs/src/wealth/goals/repo.rs` -- Contribution lookup by goal + month
-- `frontend/src/pages/goals/GoalsPage.tsx` -- Goal list with cards, CRUD dialog, account chips
-- `frontend/src/pages/goals/GoalCalendarPage.tsx` -- Monthly calendar view with donut rings, overrides, manual contributions
+- `frontend/src/pages/goals/GoalsPage.tsx` -- Goal list with cards (`⋯` actions menu on both savings goals and recurring plans), CRUD dialog
+- `frontend/src/pages/goals/GoalDetailPage.tsx` -- Dedicated `/goals/:id` detail page with Overview (`NetWorthChart`, pacing stats, linked account links) and Calendar tabs (`/goals/:id/calendar` opens directly on the Calendar tab)
+- `frontend/src/pages/goals/GoalCalendarPage.tsx` -- Monthly calendar view (`GoalCalendarSection`) with donut rings, overrides, manual contributions
 
 ### Flow
 
@@ -118,11 +119,12 @@ GoalService.setMonthOverride(goalId, yearMonth, amount)
 | `null` for no history | Distinguishes "no data yet" from "zero contribution"; `isOnTrack` treats null as "benefit of the doubt" | Return zero (would mark new goals as "not on track") |
 | `liveBalanceEur()` for currentTotal | Holding accounts show real portfolio value with PnL, not stale sync-time balance | `AccountResponse.currentBalanceEur` (does not reflect live prices) |
 | `<Badge variant="secondary">` for account chips | Uses theme semantic tokens (luma preset); consistent with rest of the UI | Per-account pastel `<span>` with `style={{ background: a.color }}` |
-| No on-track / behind tag on goal cards or the goal detail (removed 2026-11-21) | The goal detail dialog already shows the required monthly pace next to the average contribution; the tag duplicated that comparison and read as alarming or reassuring on short histories | A coloured pill (`default` / `destructive` / `secondary`), which also put Coffre Blue on a static element |
+| No on-track / behind tag on goal cards or the goal detail (removed 2026-11-21) | The goal detail page already shows the required monthly pace next to the average contribution; the tag duplicated that comparison and read as alarming or reassuring on short histories | A coloured pill (`default` / `destructive` / `secondary`), which also put the primary accent on a static element |
 
 ## Gotchas / Pitfalls
 
 - **A `GoalMonthOverride` changes the month's *objective*, never the amount saved.** `getMonthlyEntries` used to put the override into `effective` (the amount saved) while leaving `objective` at the computed value, so a month whose target was lowered to 200 showed "200 saved of 500" whatever the real contribution. `effective` is now `manualActual ?? actual` and `objective` is `override ?? monthlyNeeded`, the semantics `isOnTrackFromPastMonths` always had.
+- **Snapshot deltas are weighted by the goal owner's ownership share.** `balance_snapshot` stores 100% of an account's value ([ownership ADR](../decisions/2026-08-01-account-ownership-shares.md)), so `actual` (and through it `isOnTrack` and the calendar) and `avgMonthlyContribution` apply `access::weigh` with the goal member's share, as `currentTotal` already did. Without it, a goal on a 50%-owned property counted the whole account's monthly delta against a target computed on half its value.
 - **`avgMonthlyContribution` is a sum over the linked accounts**, each averaged over its own months. It is compared with the goal-level `monthlyNeeded` (`surplus`), so a per-account mean (three accounts saving 100 each reported 100) understated progress by the number of accounts.
 - **Accounts can belong to multiple goals**: If an account is linked to two goals, its full balance counts toward both goals' `currentTotal`. There is no "partial allocation."
 - **Monthly actual is computed from snapshots, not transactions**: The actual savings for a month is the delta between end-of-month snapshot balances. If snapshots are missing (e.g. new account, no sync), that month will have `null` actual.
@@ -138,15 +140,15 @@ GoalService.setMonthOverride(goalId, yearMonth, amount)
 ## Frontend notes
 
 - **Account chips** use `<Badge variant="secondary">` — theme-aware, no per-account color. The `ACCOUNT_COLORS` palette is still used elsewhere (ColorPicker, DistributionPie, AccountCard, FinaryTab) but not in goal cards.
-- **No pace tag**: `isOnTrack` is still computed and returned by the API and the MCP `GoalTools`, but no web screen shows it; the goal detail dialog shows the pacing figures (months left, required monthly pace, average contribution) instead, while the cards on `GoalsPage` stay focused on current amount, progress bar, percentage reached, and target amount.
+- **No pace tag**: `isOnTrack` is still computed and returned by the API and the MCP `GoalTools`, but no web screen shows it; the goal detail page shows the pacing figures (months left, required monthly pace, average contribution) instead, while the cards on `GoalsPage` stay focused on current amount, progress bar, percentage reached, and target amount.
 - **Calendar badges**: "manu." uses `variant="secondary"`, "modif." uses `variant="outline"` — no raw Tailwind color overrides.
 - **Icons**: `TrendUp`/`TrendDown` come from `@phosphor-icons/react` in the goals pages.
-- **Goal detail chart**: `GoalDetailModal` reuses the shared `NetWorthChart` with the optional `target`, `projection`, and `todayMs` props. The chart draws:
+- **Goal detail chart**: `GoalDetailPage` reuses the shared `NetWorthChart` with the optional `target`, `projection`, and `todayMs` props. The chart draws:
   - A dashed `var(--chart-3)` ideal trajectory from `(goal.createdAt, balanceAtCreation)` to `(goal.deadline, goal.targetAmount)`, where `balanceAtCreation` is the first history point at or after `goal.createdAt`. Using the baseline (not zero) keeps the trajectory in the same reference frame as the live area, so the visual matches the `isOnTrack` verdict the API returns.
   - A dotted `var(--muted-foreground)` "at current pace" projection from `(today, currentTotal)` to `(goal.deadline, currentTotal + avgMonthlyContribution * monthsLeft)`, rendered as an `Area` with a faint left→right gradient so the chart fades into the future rather than cutting net at today. Skipped when `avgMonthlyContribution` is null (no history yet).
   - A vertical "today" reference line marking the boundary between past data and future projection. Only drawn when a target/projection extends past the data.
   - When `target` is set, history is cropped on the left to `target.startDate`. On the `ALL` range, the X axis is stretched right up to the deadline so the projection beyond today is visible.
-  - The goal modal passes `showInvested={false}` to declutter the legend (capital-invested is irrelevant for a savings goal).
+  - The goal detail page passes `showInvested={false}` to declutter the legend (capital-invested is irrelevant for a savings goal).
   - The `target`/`projection`/`todayMs` props are opt-in: Dashboard / Accounts / AccountDetail don't pass them and remain unchanged.
 
 ## Links

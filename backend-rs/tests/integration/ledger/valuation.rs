@@ -10,9 +10,9 @@ use picsou::db::AsDbHandle;
 use picsou::error::AppError;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{Account, AccountType, HoldingDraft, SnapshotSource};
-use picsou::ledger::prices::{PriceRead, Quote};
+use picsou::ledger::prices::{PriceNeeds, PriceRead, Quote};
 use picsou::ledger::snapshots::{self, NewSnapshot};
-use picsou::ledger::valuation::{self, SnapshotContext, Valuation};
+use picsou::ledger::valuation::{self, SnapshotContext, Valuation, ValuationBatch};
 use picsou::ledger::{holdings, providers};
 use picsou::testing::TestApp;
 use rust_decimal::Decimal;
@@ -274,6 +274,65 @@ async fn live_balance_eur_loan_with_debt_without_dates_falls_back_to_stored_bala
     f.debt(&loan, "200000", None, None).await;
 
     assert_eq!(f.live_balance(&StubPrices::new(), &loan).await, d("12000"));
+}
+
+#[tokio::test]
+async fn valuation_foreign_currency_scheduled_loan_converts_remaining_and_invested_to_eur() {
+    let f = Fixture::new().await;
+    let loan = f
+        .account(AccountType::Loan, "12000", |a| {
+            a.currency = "USD".to_owned();
+        })
+        .await;
+    // 120 interest-free installments of 100 USD from a year before today: 10,800 USD remaining.
+    f.debt(&loan, "12000", Some("2025-03-15"), Some("2035-03-15"))
+        .await;
+    let prices = StubPrices::new().fx("USD", "0.90");
+
+    let val = f.valuation(&prices, &loan).await;
+    assert_eq!(val.live_eur, d("9720"));
+    assert_eq!(val.invested_eur, d("10800"));
+    assert!(val.all_priced && val.any_priced && !val.any_stale);
+    assert_eq!(f.signed_live_balance(&prices, &loan).await, d("-9720"));
+
+    let mut conn = f.app.state.db.acquire().await.unwrap();
+    let batch = ValuationBatch::load(&mut conn.as_handle(), std::slice::from_ref(&loan))
+        .await
+        .unwrap();
+    let batched = valuation::valuation_from_batch(&prices, &loan, &batch, today()).await;
+    assert_eq!(batched, val);
+
+    assert!(PriceNeeds::of(&loan, &[]).currencies().contains("USD"));
+    assert!(
+        valuation::needs_of(&mut conn.as_handle(), &loan)
+            .await
+            .unwrap()
+            .currencies()
+            .contains("USD")
+    );
+}
+
+#[tokio::test]
+async fn valuation_foreign_currency_unscheduled_loan_converts_live_and_invested_to_eur() {
+    let f = Fixture::new().await;
+    let loan = f
+        .account(AccountType::Loan, "200000", |a| {
+            a.currency = "CHF".to_owned();
+        })
+        .await;
+    f.debt(&loan, "200000", None, None).await;
+    let prices = StubPrices::new().fx("CHF", "1.05");
+
+    let val = f.valuation(&prices, &loan).await;
+    assert_eq!(val.live_eur, d("210000"));
+    assert_eq!(val.invested_eur, d("210000"));
+
+    let mut conn = f.app.state.db.acquire().await.unwrap();
+    let batch = ValuationBatch::load(&mut conn.as_handle(), std::slice::from_ref(&loan))
+        .await
+        .unwrap();
+    let batched = valuation::valuation_from_batch(&prices, &loan, &batch, today()).await;
+    assert_eq!(batched, val);
 }
 
 #[tokio::test]
@@ -643,6 +702,37 @@ async fn natixis_keeps_the_provider_values_even_when_every_ticker_would_resolve(
     let prices = StubPrices::new().equity("FR0010405035", "999");
 
     assert_eq!(f.live_balance(&prices, &account).await, d("1500.50"));
+    assert!(prices.calls().is_empty());
+}
+
+#[tokio::test]
+async fn cmes_keeps_the_provider_values_and_never_asks_for_a_quote() {
+    let f = Fixture::new().await;
+    let account = f
+        .account(
+            AccountType::EmployeeSavings,
+            "2500.75",
+            provider(providers::CMES),
+        )
+        .await;
+    for (draft, value) in [
+        (line("CMES-1613", "10"), "1000.25"),
+        (by_isin("FR0010405035", "FR0010405035", "10"), "1500.50"),
+    ] {
+        f.hold(
+            &account,
+            HoldingDraft {
+                provider_value_eur: Some(d(value)),
+                ..draft
+            },
+        )
+        .await;
+    }
+    let prices = StubPrices::new()
+        .equity("CMES-1613", "999")
+        .isin("FR0010405035", "999");
+
+    assert_eq!(f.live_balance(&prices, &account).await, d("2500.75"));
     assert!(prices.calls().is_empty());
 }
 
@@ -1997,4 +2087,60 @@ async fn a_crypto_line_keeps_its_ticker_even_with_an_isin() {
         .isin("GB00BLD4ZL17", "30");
 
     assert_eq!(f.live_balance(&prices, &account).await, d("80000"));
+}
+
+#[tokio::test]
+async fn the_price_jobs_leave_out_the_fund_codes_of_never_market_priced_accounts() {
+    let f = Fixture::new().await;
+    let pea = f.account(AccountType::Pea, "0", eur()).await;
+    let cmes = f
+        .account(AccountType::EmployeeSavings, "0", provider(providers::CMES))
+        .await;
+    f.hold(&pea, by_isin("CW8", EURO_STOXX_BANKS, "1")).await;
+    f.hold(&cmes, by_isin("FR0010405035", "FR0010405035", "1"))
+        .await;
+    f.hold(&cmes, line("CMES-1613", "1")).await;
+
+    let db = &f.app.state.db;
+    assert_eq!(
+        holdings::distinct_market_priced_tickers(db).await.unwrap(),
+        vec!["CW8"]
+    );
+    // Their ISIN history is still recorded: the holding chart shows it.
+    assert_eq!(
+        holdings::distinct_isins(db).await.unwrap(),
+        vec!["FR0010405035", EURO_STOXX_BANKS]
+    );
+}
+
+#[tokio::test]
+async fn two_writers_of_the_same_new_day_both_succeed_and_leave_one_row() {
+    let f = Fixture::new().await;
+    let account = f.account(AccountType::Checking, "100", eur()).await;
+    let date = day("2026-03-15");
+    let db = &f.app.state.db;
+    let write = |balance: &'static str| async move {
+        let mut conn = db.acquire().await.unwrap();
+        picsou::ledger::snapshots::upsert(
+            &mut conn.as_handle(),
+            account.id,
+            d(balance),
+            d(balance),
+            date,
+            now(),
+        )
+        .await
+    };
+    let (a, b) = tokio::join!(write("100"), write("200"));
+    a.unwrap();
+    b.unwrap();
+    let rows: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+    )
+    .bind(account.id)
+    .bind(date)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1);
 }

@@ -29,6 +29,7 @@ from playwright.async_api import (
     Error as PlaywrightError,
     Page,
     Playwright,
+    TimeoutError as PlaywrightTimeoutError,
     async_playwright,
 )
 
@@ -590,14 +591,17 @@ async def _investor_profile_gate_present(page: Page) -> bool:
     return False
 
 
-def _attach_client_id_capture(context: BrowserContext) -> dict[str, str | None]:
+def _attach_client_id_capture(context: BrowserContext) -> dict[str, Any]:
     """Capture the `client_id` field from the `/oauth-pkce/token` request the
     page's own JS makes on login success -- this is the same value later
     required as the `apikey` header on every api.fortuneo.fr data request
     (see docs/features/fortuneo.md "Discovery status"). Returns a holder
     dict the caller polls after the login navigation settles.
     """
-    holder: dict[str, str | None] = {"value": None}
+    # `token_status` is the HTTP status of the token exchange's response. The
+    # request firing is enough to know the login went through, but the SPA
+    # only stores the tokens the API calls need once that response is back.
+    holder: dict[str, Any] = {"value": None, "token_status": None}
 
     def on_request(request) -> None:
         if request.method != "POST" or "/oauth-pkce/token" not in request.url:
@@ -613,7 +617,12 @@ def _attach_client_id_capture(context: BrowserContext) -> dict[str, str | None]:
         if client_id:
             holder["value"] = client_id
 
+    def on_response(response) -> None:
+        if response.request.method == "POST" and "/oauth-pkce/token" in response.url:
+            holder["token_status"] = response.status
+
     context.on("request", on_request)
+    context.on("response", on_response)
     return holder
 
 
@@ -654,6 +663,88 @@ async def _read_session_storage(page: Page) -> dict[str, str]:
 async def _restore_session_storage(page: Page, session_storage: dict[str, str]) -> None:
     if session_storage:
         await page.evaluate(_WRITE_SESSION_STORAGE_SCRIPT, session_storage)
+
+
+_READ_WEB_STORAGE_SCRIPT = """
+() => {
+    const dump = (storage) => {
+        const out = {};
+        for (let i = 0; i < storage.length; i++) {
+            const key = storage.key(i);
+            out[key] = storage.getItem(key);
+        }
+        return out;
+    };
+    return JSON.stringify([dump(sessionStorage), dump(localStorage)]);
+}
+"""
+
+TOKEN_RESPONSE_TIMEOUT_SECONDS = 15
+STORAGE_SETTLE_TIMEOUT_SECONDS = 10
+STORAGE_SETTLE_INTERVAL_SECONDS = 0.5
+
+
+async def _wait_for_session_settled(page: Page, holder: dict[str, Any]) -> None:
+    """Wait until the SPA has stored what the token exchange returned.
+
+    The login is detected when the `/oauth-pkce/token` request *fires*, but
+    the tokens the api.fortuneo.fr calls need are only written to web storage
+    once its response is back and the SPA has handled it. Snapshotting before
+    that saved a session without them, and the first `/accounts` call was
+    rejected with 401. `wait_for_load_state("networkidle")` cannot cover it:
+    the SPA does not navigate, so the state it waits for was reached long
+    before the login and it returns at once.
+
+    Waits for the token response, then for sessionStorage and localStorage to
+    stop changing between two reads. Both waits are bounded; on a timeout the
+    capture goes ahead as before, so a slow page costs time, not the login.
+    """
+    deadline = time.monotonic() + TOKEN_RESPONSE_TIMEOUT_SECONDS
+    while holder.get("token_status") is None and time.monotonic() < deadline:
+        await asyncio.sleep(0.1)
+    status = holder.get("token_status")
+    if status is None:
+        log.warning("Fortuneo token exchange response not seen; capturing the session anyway")
+    elif not 200 <= status < 300:
+        log.warning("Fortuneo token exchange answered status=%s", status)
+
+    previous: str | None = None
+    deadline = time.monotonic() + STORAGE_SETTLE_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            current = await page.evaluate(_READ_WEB_STORAGE_SCRIPT)
+        except PlaywrightError:
+            current = None
+        if current is not None and current == previous:
+            return
+        previous = current
+        await asyncio.sleep(STORAGE_SETTLE_INTERVAL_SECONDS)
+    log.warning("Fortuneo web storage kept changing; capturing the session anyway")
+
+
+# Runs before any page script on every navigation of the context, so the SPA
+# boots with the saved sessionStorage instead of finding it empty, deciding the
+# visitor is signed out and discarding the session. A key the page has already
+# set is left alone.
+_RESTORE_SESSION_STORAGE_INIT_SCRIPT = """
+(() => {
+    if (location.origin !== %s) return;
+    const data = %s;
+    for (const [key, value] of Object.entries(data)) {
+        if (sessionStorage.getItem(key) === null) sessionStorage.setItem(key, value);
+    }
+})();
+"""
+
+
+async def _restore_session_storage_before_load(
+    context: BrowserContext, session_storage: dict[str, str]
+) -> None:
+    if session_storage:
+        await context.add_init_script(
+            script=_RESTORE_SESSION_STORAGE_INIT_SCRIPT
+            % (json.dumps(BASE_URL), json.dumps(session_storage))
+        )
 
 
 def _session_state_json(
@@ -810,7 +901,18 @@ async def initiate(req: InitiateRequest) -> dict:
         submit = await _first_visible(page, SUBMIT_BUTTON_SELECTORS, LOGIN_FORM_TIMEOUT_MS)
         if submit is None:
             raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        await submit.click()
+        # The consent banner can render after the form (late TrustCommander
+        # load): dismiss it again, and fall back to Enter if it still covers
+        # the button. no_wait_after keeps the timeout on the click itself: a
+        # click that went through but whose navigation is slow must not be
+        # submitted a second time.
+        await _dismiss_cookie_consent(page)
+        try:
+            await submit.click(timeout=10_000, no_wait_after=True)
+        except PlaywrightTimeoutError:
+            if await password_field.is_visible():
+                log.info("Fortuneo submit button covered; submitting with Enter")
+                await password_field.press("Enter")
 
         outcome = await _wait_for_login_outcome(page, client_id_holder, LOGIN_RESULT_TIMEOUT_SECONDS)
 
@@ -832,6 +934,7 @@ async def initiate(req: InitiateRequest) -> dict:
 
         if outcome == "success":
             api_key = await _capture_api_key(client_id_holder)
+            await _wait_for_session_settled(page, client_id_holder)
             session_storage = await _read_session_storage(page)
             storage_state = await context.storage_state()
             session_state = _session_state_json(storage_state, api_key, session_storage)
@@ -897,14 +1000,9 @@ async def complete(req: CompleteRequest) -> dict:
 
         api_key = await _capture_api_key(client_id_holder)
         # The SPA may keep client-side-redirecting after the token exchange
-        # fires (e.g. login page -> dashboard). Capturing storage_state()/
-        # sessionStorage immediately on client_id risks a mid-transition
-        # snapshot missing a cookie or key the dashboard only sets once
-        # that redirect settles. Give it the same grace `/accounts` does.
-        try:
-            await page.wait_for_load_state("networkidle", timeout=15_000)
-        except PlaywrightError:
-            pass
+        # fires (e.g. login page -> dashboard), and it stores the tokens only
+        # once the exchange's response is back: see _wait_for_session_settled.
+        await _wait_for_session_settled(page, client_id_holder)
         session_storage = await _read_session_storage(page)
         storage_state = await context.storage_state()
         return {"sessionState": _session_state_json(storage_state, api_key, session_storage)}
@@ -1627,6 +1725,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
         pw = await async_playwright().start()
         browser = await pw.chromium.launch(headless=True)
         context = await browser.new_context(storage_state=storage_state, locale="fr-FR")
+        await _restore_session_storage_before_load(context, session_storage)
         page = await context.new_page()
         # A same-origin page context is required before evaluate()-driven
         # fetch() calls to api.fortuneo.fr can pick up whatever the SPA

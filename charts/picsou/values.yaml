@@ -145,8 +145,13 @@ app:
     runAsGroup: 1000
     fsGroup: 1000
     fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
   securityContext:
     allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
 
   # Liveness and startup use /actuator/health/liveness, which ignores the database: once the app
   # has started, an outage must not restart it in a loop. Flyway runs during startup, so a
@@ -308,6 +313,10 @@ sidecars:
     enabled: true
     urlEnv: REVOLUT_AUTH_URL
     port: 8002
+    # Runs Xvfb + Camoufox/Firefox via sidecar-camoufox; sharing the process
+    # namespace makes the pause container PID 1 so orphaned browser processes
+    # are reaped (matching amex-auth and bnp-auth).
+    shareProcessNamespace: true
     podSecurityContext:
       # The PVC hides the image's chown; Kubernetes grants this supplemental group write access.
       fsGroup: 1000
@@ -350,6 +359,11 @@ sidecars:
     enabled: true
     urlEnv: LBP_AUTH_URL
     port: 8001
+    # Emergency pins when the bank rotates its CloudFront distributions faster
+    # than a release (comma-separated, empty by default: unknown distributions
+    # are auto-admitted on first sight).
+    env:
+      LBP_EXTRA_CDN_HOSTS: ""
   bourse-direct-auth:
     enabled: true
     urlEnv: BOURSE_DIRECT_AUTH_URL

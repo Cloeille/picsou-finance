@@ -27,6 +27,12 @@ const COUNTRIES_CACHE_TTL_SECONDS: i64 = 21_600;
 const MAX_TRANSACTION_PAGES: usize = 20;
 /// Raised from 20 when the psu_type filter was dropped: the logo lookup re-searches by full name.
 const MAX_INSTITUTION_RESULTS: usize = 30;
+/// The consent asked when the bank's catalog entry gives no maximum: what every bank accepts.
+const DEFAULT_CONSENT_DAYS: i64 = 90;
+/// The longest access the EU rules allow without a new strong authentication (EBA RTS 2022/2360).
+const MAX_CONSENT_DAYS: i64 = 180;
+/// Taken off the bank's own maximum, so a clock a little ahead of Enable Banking's is not refused.
+const CONSENT_MARGIN_MINUTES: i64 = 10;
 pub const DEFAULT_COUNTRY: &str = "FR";
 const PSU_PERSONAL: &str = "personal";
 const PSU_BUSINESS: &str = "business";
@@ -50,6 +56,10 @@ pub struct InstitutionData {
     pub logo_url: Option<String>,
     pub country: Option<String>,
     pub psu_type: String,
+    /// The longest consent this bank grants, in seconds (Enable Banking's
+    /// `maximum_consent_validity`). Internal: not part of the search answer.
+    #[serde(skip)]
+    pub max_consent_seconds: Option<i64>,
 }
 
 /// BankConnectorPort.InitiateResult.
@@ -259,11 +269,31 @@ struct AuthStartResponse {
     authorization_id: Option<String>,
 }
 
+/// The end of the access asked at /auth: the bank's own maximum when its catalog entry gives one
+/// (most EU banks grant 180 days since 2023), capped at 180 days and less a small margin, else 90
+/// days. A longer consent means fewer reconnections: past it, only the user can sign in again.
+pub fn consent_valid_until(
+    now: chrono::DateTime<chrono::Utc>,
+    max_consent_seconds: Option<i64>,
+) -> chrono::DateTime<chrono::Utc> {
+    // Capped in seconds before building a Duration: Duration::seconds panics past ~i64::MAX/1000,
+    // and the value comes from the bank catalog.
+    let cap_seconds = MAX_CONSENT_DAYS * 86_400;
+    match max_consent_seconds.filter(|s| *s > CONSENT_MARGIN_MINUTES * 60) {
+        Some(seconds) => {
+            now + chrono::Duration::seconds(seconds.min(cap_seconds))
+                - chrono::Duration::minutes(CONSENT_MARGIN_MINUTES)
+        }
+        None => now + chrono::Duration::days(DEFAULT_CONSENT_DAYS),
+    }
+}
+
 /// POST /auth: the bank's authorization link, with the state nonce the callback echoes back.
 pub async fn initiate(
     state: &AppState,
     institution_id: &str,
     oauth_state: &str,
+    max_consent_seconds: Option<i64>,
 ) -> Result<InitiateResult, EbError> {
     let institution = parse_institution_id(institution_id)?;
     let redirect_url = state
@@ -273,7 +303,7 @@ pub async fn initiate(
         .redirect_uri(state)
         .await?
         .ok_or_else(|| missing("redirect URL"))?;
-    let valid_until = (state.clock.now() + chrono::Duration::days(90))
+    let valid_until = consent_valid_until(state.clock.now(), max_consent_seconds)
         .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
     let body = AuthBody {
         access: Access { valid_until },
@@ -353,13 +383,28 @@ struct SessionAspsp {
     name: Option<String>,
 }
 
+enum SessionAccounts {
+    Accounts(Vec<String>, Scope),
+    Pending,
+    AuthorizedEmpty,
+}
+
+/// The outcome of fetching account balances for an Enable Banking session.
+#[derive(Debug)]
+pub enum FetchedBalances {
+    Accounts(Vec<AccountData>),
+    /// The session is not yet AUTHORIZED and returned no accounts after polling.
+    Pending,
+    /// The session is AUTHORIZED yet still returned zero accounts after polling
+    /// (for instance, a restricted-mode application without this bank's accounts linked
+    /// in the Enable Banking Control Panel).
+    AuthorizedEmpty,
+}
+
 /// GET /sessions/{id} until accounts are linked (Enable Banking links them asynchronously), for
-/// about 4.5 s at most: a session still empty after that is returned empty so the caller keeps
-/// the requisition retryable.
-async fn session_accounts(
-    state: &AppState,
-    session_id: &str,
-) -> Result<(Vec<String>, Scope), EbError> {
+/// about 4.5 s at most: distinguishes an AUTHORIZED empty session from a pending one.
+async fn session_accounts(state: &AppState, session_id: &str) -> Result<SessionAccounts, EbError> {
+    let mut last_authorized = false;
     for attempt in 1..=SESSION_ATTEMPTS {
         let session: Option<SessionResponse> = call(
             state,
@@ -372,6 +417,9 @@ async fn session_accounts(
         )
         .await?;
         let status = session.as_ref().and_then(|s| s.status.clone());
+        last_authorized = status
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("AUTHORIZED"));
         if let Some(session) = session
             && let Some(accounts) = session.accounts.filter(|a| !a.is_empty())
         {
@@ -382,7 +430,7 @@ async fn session_accounts(
                 status.as_deref().unwrap_or("null")
             );
             let scope = Scope::of_aspsp(session.aspsp.as_ref().and_then(|a| a.name.as_deref()));
-            return Ok((accounts, scope));
+            return Ok(SessionAccounts::Accounts(accounts, scope));
         }
         tracing::info!(
             "Session {} has no accounts yet (attempt {attempt}/{SESSION_ATTEMPTS}, status={})",
@@ -393,11 +441,18 @@ async fn session_accounts(
             tokio::time::sleep(SESSION_RETRY_DELAY).await;
         }
     }
+    if last_authorized {
+        tracing::warn!(
+            "Session {} is AUTHORIZED but still has no accounts after {SESSION_ATTEMPTS} attempts",
+            fingerprint(Some(session_id))
+        );
+        return Ok(SessionAccounts::AuthorizedEmpty);
+    }
     tracing::warn!(
         "Session {} still has no accounts after {SESSION_ATTEMPTS} attempts — returning empty so the caller can retry asynchronously",
         fingerprint(Some(session_id))
     );
-    Ok((Vec::new(), Scope::Unknown))
+    Ok(SessionAccounts::Pending)
 }
 
 struct Http<'a> {
@@ -432,13 +487,19 @@ impl AccountFetch for Http<'_> {
     }
 }
 
-/// The balance of every account linked to the session. An empty list means "still linking".
+/// The balance of every account linked to the session, or whether an empty session is still
+/// pending versus already AUTHORIZED with no accounts shared.
 pub async fn fetch_balances(
     state: &AppState,
     session_id: &str,
-) -> Result<Vec<AccountData>, EbError> {
-    let (accounts, scope) = session_accounts(state, session_id).await?;
-    balances::resolve(&Http { state }, &accounts, scope).await
+) -> Result<FetchedBalances, EbError> {
+    match session_accounts(state, session_id).await? {
+        SessionAccounts::Accounts(accounts, scope) => Ok(FetchedBalances::Accounts(
+            balances::resolve(&Http { state }, &accounts, scope).await?,
+        )),
+        SessionAccounts::Pending => Ok(FetchedBalances::Pending),
+        SessionAccounts::AuthorizedEmpty => Ok(FetchedBalances::AuthorizedEmpty),
+    }
 }
 
 /// GET /accounts/{id}/transactions since date_from, following continuation_key for at most
@@ -506,6 +567,8 @@ pub struct AspspResponse {
     pub logo: Option<String>,
     pub country: Option<String>,
     pub psu_types: Option<Vec<String>>,
+    /// Seconds.
+    pub maximum_consent_validity: Option<i64>,
 }
 
 /// GET /aspsps, unfiltered by PSU type so business-only banks (Swan, Qonto) are listed too.
@@ -584,6 +647,7 @@ pub fn to_institutions(
             logo_url: a.logo.clone(),
             country: country.map(str::to_owned),
             psu_type,
+            max_consent_seconds: a.maximum_consent_validity,
         };
         match by_id.iter_mut().find(|i| i.id == candidate.id) {
             Some(existing) => {
@@ -653,4 +717,47 @@ pub async fn list_countries(state: &AppState) -> Result<Vec<String>, EbError> {
         return Ok(countries);
     }
     Ok(cached.map_or(countries, |(c, _)| c))
+}
+
+#[cfg(test)]
+mod consent_tests {
+    use super::consent_valid_until;
+    use chrono::{Duration, TimeZone, Utc};
+
+    fn now() -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 1, 15, 10, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn asks_the_banks_own_maximum_less_a_margin() {
+        let ninety_days = 90 * 86_400;
+        assert_eq!(
+            consent_valid_until(now(), Some(ninety_days)),
+            now() + Duration::days(90) - Duration::minutes(10)
+        );
+        assert_eq!(
+            consent_valid_until(now(), Some(180 * 86_400)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+    }
+
+    #[test]
+    fn never_asks_more_than_180_days() {
+        assert_eq!(
+            consent_valid_until(now(), Some(400 * 86_400)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+        // A catalog value no Duration can hold is capped, never a panic.
+        assert_eq!(
+            consent_valid_until(now(), Some(i64::MAX)),
+            now() + Duration::days(180) - Duration::minutes(10)
+        );
+    }
+
+    #[test]
+    fn falls_back_to_90_days_without_a_usable_maximum() {
+        for max in [None, Some(0), Some(-5), Some(60)] {
+            assert_eq!(consent_valid_until(now(), max), now() + Duration::days(90));
+        }
+    }
 }

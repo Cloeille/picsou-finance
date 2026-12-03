@@ -1,6 +1,6 @@
 # Feature: Navigation (Sidebar + Mobile Bottom Nav)
 
-> Last updated: 2026-10-31
+> Last updated: 2026-11-28
 
 ## Context
 
@@ -17,9 +17,9 @@ The sidebar lives in `AppSidebar.tsx` with two visual sections:
 
 The menu opens **above** the trigger in the default style (`side="top"`), because the profile is pinned to the bottom of a full-height sidebar. The classic sidebar is `h-fit`, so its profile row can have free space underneath and the menu asks to open **below** it (`side="bottom"`). Radix collision handling flips either one when the viewport is too short. In the classic style that flip is common: the trigger ends about 770 px from the top and the demo menu is about 170 px tall, so the menu only opens below on viewports roughly 945 px tall or more (measured with Playwright at 1440×900, where it flips up, and 1440×1080, where it opens below).
 
-`/sync` has no other permanent entry point. The dashboard `SyncAllModal` links to `/sync?tab=…` only for providers whose flow lives in the dedicated tab: a provider that needs re-authentication, Revolut, and Finary. Those links are contextual, not a general entry point. Mobile has no profile menu, so on mobile `/sync` stays effectively unreachable unless the user syncs one of those providers or types the URL.
+The other permanent entry point is **Settings → Sync** (#910), on desktop and mobile alike: a link card to `/sync` (with a back state, so its Back link returns to the tab), a Sync all card and, for admins, the daily sync times. The dashboard `SyncAllModal` also links to `/sync?tab=…` for providers whose flow lives in the dedicated tab: a provider that needs re-authentication, Revolut, and Finary. Those links are contextual.
 
-Desktop navigation opens with the horizontal Picsou brand logo (`horizontal-white-picsou.svg`, `brightness-0 dark:invert` so the single white SVG renders black in light theme and white in dark), then the route list. The logo sits at the top of the `<nav>`, aligned on the items' `px-4` gutter with `self-start` so it doesn't stretch in the flex column.
+Desktop navigation opens with the inline `<PicsouWordmark />` coin wordmark (`frontend/src/components/shared/PicsouWordmark.tsx`, rendering `picsou-wordmark.svg` inline so the letter paths use `fill="currentColor"` via `text-foreground` while the emerald coin keeps its native fills in both themes), then the route list. On desktop, the wordmark header block uses shared CSS layout tokens (`--page-header-height`, `--page-header-gap`, `--main-content-pad-y`, and the sidebar's `--sidebar-pad-y`) so the top edge of the first sidebar tab aligns flush with the first card below `PageHeader`.
 
 Nav item subtitles (`ItemDescription`) use `line-clamp-2`. The classic card is `w-60`, too narrow for "Répartition & diversification" (fr) or "Aufteilung & Diversifikation" (de) on one line, so those wrap to a second line instead of ending in an ellipsis. At 1440×900 the classic card grows from 767 px to 777 px and still fits its `max-h`.
 
@@ -67,7 +67,7 @@ area and once with a 34 px bottom inset set through Chromium's `Emulation.setSaf
 
 ### Active state (shared pattern)
 
-The active nav item gets `ring-1 ring-border`, its icon switches from `text-muted-foreground` to `text-foreground`, and the Phosphor icon goes from `weight="regular"` to `weight="fill"`. Phosphor ships a drawn fill variant per glyph, so this is not the SVG `fill` that made Lucide icons look like blobs.
+On desktop (`AppSidebar`), the active nav item uses `border-border bg-muted` (with `Item` `variant="muted"`); on mobile (`MobileBottomNav`), it uses `ring-1 ring-border bg-muted`. In both, the icon switches from `text-muted-foreground` to `text-foreground`, and the Phosphor icon goes from `weight="regular"` to `weight="fill"`. Phosphor ships a drawn fill variant per glyph, so this is not the SVG `fill` that made Lucide icons look like blobs.
 
 ### Key files
 
@@ -76,8 +76,7 @@ The active nav item gets `ring-1 ring-border`, its icon switches from `text-mute
 - `frontend/src/components/layout/AppLayout.tsx` — renders sidebar (desktop) + bottom nav (mobile)
 - `frontend/src/components/ui/item.tsx` — `Item` / `ItemMedia` / `ItemContent` primitives (do not edit)
 - `frontend/src/i18n/locales/{fr,en,de,es}.json` — `nav.*` keys for labels
-- `frontend/src/assets/horizontal-white-picsou.svg` — horizontal wordmark logo used at the top of the desktop sidebar
-- `frontend/src/assets/picsou_logo_white.svg` — icon-only logo, **no longer used** since the mobile bar went to five items
+- `frontend/src/components/shared/PicsouWordmark.tsx` + `frontend/src/assets/picsou-wordmark.svg` — inline SVG coin wordmark rendered at the top of the desktop sidebar
 
 ## Technical choices
 
@@ -96,11 +95,11 @@ The active nav item gets `ring-1 ring-border`, its icon switches from `text-mute
 - **`ItemMedia` import**: The component is imported even though the user dropdown no longer uses it — it's still used by `NavItem`. Don't remove the import.
 - **Mobile bottom nav padding**: `AppLayout`'s `<main>` reserves `5rem` plus the safe-area inset on mobile so content never sits behind the fixed bottom nav. If the bottom nav height changes, update this value; `e2e/mobile-layout.spec.ts` fails when they drift, including when the
   safe-area term is dropped from `<main>` or from the bar's spacer.
-- **Account menu scope**: the sidebar dropdown carries profile scope (admins), Sync, Administration (admins), and Sign out. Language and account controls stay in Settings. Add new entries to `AccountMenuFooterItems` so both sidebar styles get them.
+- **Account menu scope**: the sidebar dropdown carries profile scope (admins), Sync, Administration (admins), and Sign out. Sync is also reachable from Settings → Sync (#910), the logical parent its Back link returns to. Language and account controls stay in Settings. Add new entries to `AccountMenuFooterItems` so both sidebar styles get them.
 - **Admin-only members query**: keep `useFamilyMembers({ enabled: isAdmin })` on the sidebar. Calling `/family/members` for non-admins causes a 403 redirect.
 - **No duplicate desktop Settings item**: desktop settings access is the bottom-pinned account row. Do not add `/settings` back to `NAV_ITEMS`, or the sidebar will show two entries for the same page.
 - **`hidden md:flex` on sidebar**: The sidebar nav element uses `hidden md:flex` — not `md:block` — because it needs flexbox for its internal layout. Changing to `md:block` will break the sidebar layout.
-- **Brand logo regression history**: commit `716228e` (PR #29) silently dropped the sidebar logo while restructuring the `<nav>` (the asset `horizontal-white-picsou.svg` was never deleted — only its usage). Restored on 2026-07-12. If you refactor the sidebar container, keep the logo `<img>` as the first child of `<nav>`.
+- **Brand logo regression history**: commit `716228e` (PR #29) silently dropped the sidebar logo while restructuring the `<nav>`. Restored on 2026-07-12, and later migrated to the inline `<PicsouWordmark />` component (`picsou-wordmark.svg`). If you refactor the sidebar container, keep the `<PicsouWordmark />` header block as the first child of `<nav>` and preserve the `--page-header-height` / `--page-header-gap` / `--main-content-pad-y` / `--sidebar-pad-y` alignment.
 
 ## Tests
 

@@ -1,6 +1,6 @@
 # Feature: Wealth pyramid (Analysis)
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-01
 
 ## Context
 
@@ -28,7 +28,12 @@ silently vanish from a chart. A `Map` cannot have this property; a switch expres
 | `REAL_ESTATE` | `REAL_ESTATE`, `SCPI` (and `LOAN`, only so the switch stays total — loans never enter as assets) |
 | `EQUITY` | `PEA`, `COMPTE_TITRES`, `BROKERAGE`, `EMPLOYEE_SAVINGS`, `ASSURANCE_VIE`, `PER` |
 | `CRYPTO` | `CRYPTO` |
-| `ALTERNATIVE` | `PRECIOUS_METALS`, `OTHER` |
+| `ALTERNATIVE` | `PRECIOUS_METALS`, `CROWDFUNDING`, `OTHER` |
+
+`CROWDFUNDING` (issue #902) is a bond on a project, real-estate or business: the risk is the
+project's and its developer's, not the property's, so it sits with the alternatives rather than
+with `REAL_ESTATE`. It is a valued balance like `SCPI` (`is_ledger()` is false), and its asset
+class is `INVESTMENT`, so money paid into it counts as a contribution.
 
 This is **not** `AccountsPage.ASSET_FILTER_MAP`, and PR1 does not touch it: the filters group
 accounts the way a user browses them, the pyramid groups them by the role they play. To avoid a
@@ -158,8 +163,10 @@ exists to prevent.
 
 1. **Window** — the last six *complete* months. Excluding the current month is not optional: a
    partial month drags the mean down by up to a sixth, exactly the direction that under-sizes.
-2. **Scope** — `CHECKING` accounts only, each month's total weighted by the member's share so a
-   couple's joint account is not counted twice.
+2. **Scope** — visible `CHECKING` accounts only, each month's total weighted by the member's share
+   so a couple's joint account is not counted twice. A hidden account's debits are left out, as in
+   the budget queries: it is often a second connector's copy of a visible one, and would count
+   every debit twice. Its credits still match a visible debit as the other leg of a transfer.
 3. **Counterparty matching**, the only reliable rule — a debit is internal when a credit of the
    same amount landed on another readable account within ±3 days. Real double-entry matching,
    so it catches a livret top-up or a PEA funding whatever the wording. A matched credit is
@@ -180,6 +187,17 @@ exists to prevent.
 `estimate = Σ kept debits / monthsObserved` — divided by the months **observed**, never by six.
 
 The figure is offered, never stored: accepting it is a `PUT`.
+
+### Expense suggestion and prefilling
+
+Inside `AllocationTargetsModal`, the monthly essential expenses field uses a single suggestion source, rounded to the nearest euro:
+
+1. **Observed-months estimate first** (`useEssentialExpenseEstimate`, over the last six complete months).
+2. **Budget recurring series as fallback** (`useRecurring` + `recurringSummary().monthlyExpenses`), used only once the estimate query has settled with no figure.
+
+- **No saved value (`monthlyEssentialExpenses == null`)**: the field prefills with that single rounded figure as soon as its query resolves (unless the user has already typed in the field), with a provenance note stating whether it comes from the observed months or from recurring expenses and reminding the member to adjust it. Nothing is persisted until the dialog is saved.
+- **Saved value present (or user-edited value)**: the saved or typed figure is never overwritten; a single inline row displays the suggestion on the left and a right-aligned minimalist `Use` link on the right, applying the value without saving. It stays hidden whenever the current field value already matches to the nearest euro.
+- **Neither source available**: the field remains empty with no suggestion.
 
 ### Key files
 
@@ -273,7 +291,8 @@ GET /api/analysis/pyramid
   means one edit, not three.
 - **The mobile bottom bar lost its centre logo.** Five routes left no honest way to keep the
   2-logo-2 symmetry. Its height is unchanged (`size-10` + `py-3` + `bottom-4` = 80 px), so
-  `AppLayout`'s `pb-20` still matches. `frontend/src/assets/picsou_logo_white.svg` is now unused.
+  `AppLayout`'s `pb-20` still matches. The legacy icon-only logo asset was subsequently removed
+  when Picsou adopted the inline `PicsouWordmark` (`picsou-wordmark.svg`).
 
 ## Tests
 
@@ -292,7 +311,7 @@ GET /api/analysis/pyramid
 - `AnalysisControllerTest` — the member id comes from `UserContext`
 - `tests/integration/accounts/analysis.rs` — a tracked account in its fund's tier, daily cash on
   the resolved tier, a recurring plan into a tracked account
-- `AnalysisPage.test.tsx`, `PyramidSection.test.tsx`, `e2e/analysis.spec.ts`
+- `AnalysisPage.test.tsx`, `AllocationTargetsModal.test.tsx`, `PyramidSection.test.tsx`, `e2e/analysis.spec.ts`
 
 ## Links
 

@@ -19,7 +19,7 @@ shared `HoldingLogo` renders them in:
   disc with the holding name's initials so the column does not jump. A line without a name (an
   exchange coin), or whose name is only its ticker (a dividend with no known name), keeps an empty
   disc: its only initials would repeat the ticker printed beside it.
-- `HoldingDetailModal`: the mark beside the title, only when there is one. That header never
+- `HoldingDetailSheet`: the mark beside the title, only when there is one. That header never
   had a disc, so an absent mark leaves it unchanged.
 - `HoldingsCard` (the dashboard's holdings list): each portfolio line is one holding in one
   account and carries the holding's `logoUrl` / `logoUrlDark`. With a mark, it replaces the

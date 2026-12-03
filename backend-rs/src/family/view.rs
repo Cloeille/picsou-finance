@@ -156,29 +156,76 @@ async fn contributions_of(
     goal_id: i64,
     all_members: &[FamilyMember],
 ) -> sqlx::Result<Vec<ContributionInfo>> {
+    Ok(contributions_by_goal(conn, &[goal_id], all_members)
+        .await?
+        .remove(&goal_id)
+        .unwrap_or_default())
+}
+
+/// [`contributions_of`] for several goals in one query.
+async fn contributions_by_goal(
+    conn: &mut DbHandle<'_>,
+    goal_ids: &[i64],
+    all_members: &[FamilyMember],
+) -> sqlx::Result<HashMap<i64, Vec<ContributionInfo>>> {
+    if goal_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let sum_sql = if conn.is_sqlite() {
-        "SELECT member_id, dec_sum(amount) AS amount FROM goal_manual_contribution \
-         WHERE goal_id = $1 AND member_id IS NOT NULL GROUP BY member_id"
+        "SELECT goal_id, member_id, dec_sum(amount) AS amount FROM goal_manual_contribution \
+         WHERE goal_id = ANY($1) AND member_id IS NOT NULL GROUP BY goal_id, member_id"
     } else {
-        "SELECT member_id, SUM(amount) FROM goal_manual_contribution \
-         WHERE goal_id = $1 AND member_id IS NOT NULL GROUP BY member_id"
+        "SELECT goal_id, member_id, SUM(amount) FROM goal_manual_contribution \
+         WHERE goal_id = ANY($1) AND member_id IS NOT NULL GROUP BY goal_id, member_id"
     };
-    let totals: HashMap<i64, Decimal> = db::query_as::<(i64, Decimal)>(sum_sql)
-        .bind(goal_id)
+    let mut totals: HashMap<i64, HashMap<i64, Decimal>> = HashMap::new();
+    for (goal_id, member_id, amount) in db::query_as::<(i64, i64, Decimal)>(sum_sql)
+        .bind(goal_ids)
         .fetch_all(&mut *conn)
         .await?
+    {
+        totals.entry(goal_id).or_default().insert(member_id, amount);
+    }
+    Ok(totals
         .into_iter()
-        .collect();
-    Ok(all_members
-        .iter()
-        .filter_map(|m| {
-            let total = *totals.get(&m.id)?;
-            (total > Decimal::ZERO).then(|| ContributionInfo {
-                member_name: m.display_name.clone(),
-                amount: total,
-            })
+        .map(|(goal_id, by_member)| {
+            let list = all_members
+                .iter()
+                .filter_map(|m| {
+                    let total = *by_member.get(&m.id)?;
+                    (total > Decimal::ZERO).then(|| ContributionInfo {
+                        member_name: m.display_name.clone(),
+                        amount: total,
+                    })
+                })
+                .collect();
+            (goal_id, list)
         })
         .collect())
+}
+
+/// The live EUR value of each account from one batched read, with the liability sign
+/// (a LOAN is negative), as [`valuation::signed_live_balance_eur`] gives it one by one.
+async fn signed_live_balances(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn crate::ledger::prices::PriceRead,
+    accounts: &[Account],
+    today: chrono::NaiveDate,
+) -> sqlx::Result<HashMap<i64, Decimal>> {
+    let batch = valuation::ValuationBatch::load(conn, accounts).await?;
+    let mut out = HashMap::with_capacity(accounts.len());
+    for account in accounts {
+        let live = valuation::valuation_from_batch(prices, account, &batch, today)
+            .await
+            .live_eur;
+        let signed = if account.account_type == crate::ledger::model::AccountType::Loan {
+            -live
+        } else {
+            live
+        };
+        out.insert(account.id, signed);
+    }
+    Ok(out)
 }
 
 pub async fn dashboard(
@@ -199,9 +246,9 @@ pub async fn dashboard(
         // shows on their personal dashboard.
         let shares = access::shares_for(&mut conn, &accounts, member.id).await?;
         let listed: BTreeSet<i64> = accounts.iter().map(|a| a.id).collect();
+        let balances = signed_live_balances(&mut conn, prices, &accounts, today).await?;
         for account in &accounts {
-            let signed =
-                valuation::signed_live_balance_eur(&mut conn, prices, account, today).await?;
+            let signed = balances.get(&account.id).copied().unwrap_or_default();
             let balance_eur =
                 access::weigh(signed, shares.get(&account.id).copied().unwrap_or_default());
             // A pocket is inside its parent wallet's balance; it counts only when the parent
@@ -236,17 +283,18 @@ pub async fn dashboard(
             }
         }
         let goal_shares = access::shares_for(&mut conn, &distinct, member.id).await?;
+        let goal_balances = signed_live_balances(&mut conn, prices, &distinct, today).await?;
+        let mut contributions = contributions_by_goal(&mut conn, &goal_ids, &all_members).await?;
         for goal in goals {
             let mut current_total = Decimal::ZERO;
             for account in linked.get(&goal.id).map(Vec::as_slice).unwrap_or_default() {
-                let signed =
-                    valuation::signed_live_balance_eur(&mut conn, prices, account, today).await?;
+                let signed = goal_balances.get(&account.id).copied().unwrap_or_default();
                 current_total += access::weigh(
                     signed,
                     goal_shares.get(&account.id).copied().unwrap_or_default(),
                 );
             }
-            let contributions = contributions_of(&mut conn, goal.id, &all_members).await?;
+            let contributions = contributions.remove(&goal.id).unwrap_or_default();
             shared_goal_infos.push(SharedGoalInfo {
                 id: goal.id,
                 owner_name: member.display_name.clone(),

@@ -26,6 +26,7 @@ import {
   useRecurring,
   useRecurringCalendar,
 } from '@/features/budget/hooks'
+import { signedAmountClass } from '@/lib/money'
 import { cn, formatNumber, getLocale, parseAmount, capitalizeFirst } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
 import type { RecurringCadence } from '@/types/api'
@@ -65,7 +66,7 @@ function RecurringForm({ open, onOpenChange }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" aria-describedby={undefined}>
+      <DialogContent size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('budget.recurring.add')}</DialogTitle>
         </DialogHeader>
@@ -83,14 +84,14 @@ function RecurringForm({ open, onOpenChange }: {
           <div className="grid grid-cols-2 items-end gap-4">
             <div className="space-y-2">
               <Label htmlFor="rec-amount">{t('budget.recurring.amount')}</Label>
-              <NumericInput id="rec-amount" value={amount}
+              <NumericInput id="rec-amount" inputMode="text" value={amount}
                 onChange={(e) => setAmount(e.target.value)} placeholder="-13.49" />
             </div>
             <div className="space-y-2">
               <Label htmlFor="rec-cadence">{t('budget.recurring.cadence')}</Label>
               <NativeSelect id="rec-cadence" value={cadence}
                 onChange={(e) => setCadence(e.target.value as RecurringCadence)}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus:border-ring">
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm">
                 {CADENCES.map((c) => (
                   <option key={c} value={c}>{t(CADENCE_LABEL_KEY[c])}</option>
                 ))}
@@ -106,7 +107,7 @@ function RecurringForm({ open, onOpenChange }: {
               <Label htmlFor="rec-cat">{t('budget.recurring.category')}</Label>
               <NativeSelect id="rec-cat" value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus:border-ring">
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm">
                 <option value="">{t('budget.recurring.noCategory')}</option>
                 {(categories ?? []).filter((c) => !c.archived).map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
@@ -188,7 +189,8 @@ export function RecurringTab() {
                 <CurrencyDisplay
                   value={summary.monthlyIncome}
                   showSign
-                  className="text-xl font-bold text-emerald-600 dark:text-emerald-400"
+                  colorBySign="inflow"
+                  className="text-xl font-bold"
                 />
                 <span className="text-xs text-muted-foreground">{t('budget.recurring.kpi.perMonth')}</span>
               </div>
@@ -204,10 +206,8 @@ export function RecurringTab() {
               <CurrencyDisplay
                 value={summary.next30Net}
                 showSign
-                className={cn(
-                  'text-xl font-bold tabular-nums',
-                  summary.next30Net > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground',
-                )}
+                colorBySign
+                className="text-xl font-bold tabular-nums"
               />
               <p className="text-sm text-muted-foreground">
                 {t('budget.recurring.kpi.dueCount', { count: summary.next30Count })}
@@ -297,7 +297,6 @@ export function RecurringTab() {
                           : ''
                       const fullLabel = `${occ.label}${rewardSuffix}`
                       const visibleTitle = `${title}${rewardSuffix}`
-                      const isIncome = occ.expectedAmount > 0
                       return (
                         <div
                           key={`${occ.seriesId}-${occ.dueDate}`}
@@ -320,8 +319,8 @@ export function RecurringTab() {
                           </div>
                           <span
                             className={cn(
-                              'shrink-0 font-semibold tabular-nums',
-                              isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground',
+                              'shrink-0 font-semibold tabular-nums text-foreground',
+                              signedAmountClass(occ.expectedAmount, { negative: 'neutral' }),
                             )}
                           >
                             <CurrencyDisplay value={occ.expectedAmount} showSign />

@@ -29,7 +29,12 @@ export function TransactionRow({ transaction: tx, logoUrlFor, onClick, index = 0
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
       onClick={() => onClick?.(tx)}
-      onKeyDown={(e) => { if (onClick && (e.key === 'Enter' || e.key === ' ')) onClick(tx) }}
+      onKeyDown={(e) => {
+        if (onClick && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          onClick(tx)
+        }
+      }}
       className={cn(
         'flex items-center justify-between rounded-xl px-4 py-3 transition-colors',
         onClick ? 'cursor-pointer hover:bg-muted/60' : 'hover:bg-muted/60',
@@ -71,11 +76,9 @@ export function TransactionRow({ transaction: tx, logoUrlFor, onClick, index = 0
       <CurrencyDisplay
         value={tx.amount}
         currency={tx.nativeCurrency}
-        showSign={tx.amount !== 0}
-        className={cn(
-          'ml-4 text-base font-semibold tabular-nums shrink-0',
-          tx.amount >= 0 ? 'text-emerald-500' : 'text-foreground',
-        )}
+        showSign
+        colorBySign="inflow"
+        className="ml-4 shrink-0 text-base font-semibold tabular-nums text-foreground"
       />
     </div>
   )

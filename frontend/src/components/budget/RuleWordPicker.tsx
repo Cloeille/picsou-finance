@@ -1,11 +1,12 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CircleNotch } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { usePreviewRule } from '@/features/budget/hooks'
-import { formatDate, getLocale } from '@/lib/utils'
+import { signedAmountClass } from '@/lib/money'
+import { cn, formatDate, getLocale } from '@/lib/utils'
 import type { RuleMatchType } from '@/types/api'
 
 /**
@@ -56,6 +57,14 @@ function tokenize(label: string): string[] {
   return tokens
 }
 
+function buildPattern(tokens: string[], selected: Set<number>): string {
+  return Array.from(selected)
+    .filter((i) => i < tokens.length)
+    .sort((a, b) => a - b)
+    .map((i) => tokens[i].toLowerCase())
+    .join(' ')
+}
+
 export function RuleWordPicker({
   label,
   onConfirm,
@@ -66,56 +75,75 @@ export function RuleWordPicker({
   onClose: () => void
 }) {
   const { t } = useTranslation()
-  const tokens = tokenize(label)
-  const nonUuidIndices = tokens
-    .map((tok, i) => ({ tok, i }))
-    .filter(({ tok }) => !UUID_RE.test(tok))
-    .map(({ i }) => i)
+  const tokens = useMemo(() => tokenize(label), [label])
 
-  const [selected, setSelected] = useState<Set<number>>(new Set(nonUuidIndices))
+  const [selected, setSelected] = useState<Set<number>>(
+    () =>
+      new Set(
+        tokens
+          .map((tok, i) => ({ tok, i }))
+          .filter(({ tok }) => !UUID_RE.test(tok))
+          .map(({ i }) => i),
+      ),
+  )
   const [matchType, setMatchType] = useState<RuleMatchType>('KEYWORDS_ALL')
-  const [checkedPreviewIds, setCheckedPreviewIds] = useState<Set<number>>(new Set())
-  const [debouncedPattern, setDebouncedPattern] = useState('')
+  const [uncheckedIds, setUncheckedIds] = useState<Set<number>>(() => new Set())
+  const [debouncedPattern, setDebouncedPattern] = useState(() => buildPattern(tokens, selected))
 
-  const previewMutation = usePreviewRule()
+  const pattern = useMemo(() => buildPattern(tokens, selected), [tokens, selected])
+  const trimmedPattern = pattern.trim()
 
-  const pattern = Array.from(selected)
-    .sort((a, b) => a - b)
-    .map((i) => tokens[i].toLowerCase())
-    .join(' ')
-
-  // Debounce pattern changes → trigger preview fetch
+  // Debounce pattern edits before querying the preview endpoint
   useEffect(() => {
-    if (pattern.trim().length === 0) return
+    if (trimmedPattern.length === 0 || pattern === debouncedPattern) return
     const timer = setTimeout(() => setDebouncedPattern(pattern), 300)
     return () => clearTimeout(timer)
-  }, [pattern])
+  }, [pattern, trimmedPattern, debouncedPattern])
 
-  useEffect(() => {
-    if (!debouncedPattern || debouncedPattern.trim().length === 0) return
-    // When preview data arrives, check all rows by default (via onSuccess callback).
-    previewMutation.mutate(
-      { matchType, pattern: debouncedPattern },
-      {
-        onSuccess: (data) => {
-          setCheckedPreviewIds(new Set(data.transactions.map((tx) => tx.id)))
-        },
-      }
-    )
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedPattern, matchType])
+  const isDebouncing = trimmedPattern.length > 0 && pattern !== debouncedPattern
+  const activePreviewPattern = isDebouncing ? '' : debouncedPattern
+  const previewQuery = usePreviewRule(matchType, activePreviewPattern)
+  const isPreviewLoading =
+    isDebouncing || (trimmedPattern.length > 0 && (previewQuery.isPending || previewQuery.isFetching))
+
+  const currentTransactions =
+    !isPreviewLoading &&
+    !previewQuery.isError &&
+    trimmedPattern.length > 0 &&
+    Array.isArray(previewQuery.data?.transactions)
+      ? previewQuery.data.transactions
+      : []
+
+  const checkedPreviewIds = currentTransactions
+    .map((tx) => tx.id)
+    .filter((id) => !uncheckedIds.has(id))
+
+  const totalCount =
+    !isPreviewLoading && !previewQuery.isError && trimmedPattern.length > 0
+      ? (previewQuery.data?.matchCount ?? 0)
+      : 0
+
+  const canConfirm = trimmedPattern.length > 0 && !isPreviewLoading
 
   function toggleToken(i: number) {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(i)) next.delete(i)
-      else next.add(i)
-      return next
-    })
+    const next = new Set(selected)
+    if (next.has(i)) next.delete(i)
+    else next.add(i)
+    setSelected(next)
+    setUncheckedIds(new Set())
+    if (next.size === 0) {
+      setDebouncedPattern('')
+    }
+  }
+
+  function handleMatchTypeChange(next: RuleMatchType) {
+    if (next === matchType) return
+    setMatchType(next)
+    setUncheckedIds(new Set())
   }
 
   function togglePreviewRow(id: number) {
-    setCheckedPreviewIds((prev) => {
+    setUncheckedIds((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -124,12 +152,9 @@ export function RuleWordPicker({
   }
 
   function handleConfirm() {
-    if (pattern.trim().length === 0) return
-    onConfirm({ pattern, matchType, applyToIds: Array.from(checkedPreviewIds) })
+    if (!canConfirm) return
+    onConfirm({ pattern, matchType, applyToIds: checkedPreviewIds })
   }
-
-  const totalCount = previewMutation.data?.matchCount ?? 0
-  const isPending = previewMutation.isPending
 
   return (
     <div className="min-w-0 space-y-4">
@@ -174,7 +199,7 @@ export function RuleWordPicker({
         <div className="inline-flex rounded-md border overflow-hidden">
           <button
             type="button"
-            onClick={() => setMatchType('KEYWORDS_ALL')}
+            onClick={() => handleMatchTypeChange('KEYWORDS_ALL')}
             className={`px-3 py-1.5 text-sm transition-colors ${
               matchType === 'KEYWORDS_ALL'
                 ? 'bg-primary text-primary-foreground'
@@ -185,7 +210,7 @@ export function RuleWordPicker({
           </button>
           <button
             type="button"
-            onClick={() => setMatchType('KEYWORDS_ANY')}
+            onClick={() => handleMatchTypeChange('KEYWORDS_ANY')}
             className={`px-3 py-1.5 text-sm transition-colors ${
               matchType === 'KEYWORDS_ANY'
                 ? 'bg-primary text-primary-foreground'
@@ -210,22 +235,22 @@ export function RuleWordPicker({
         <div className="min-w-0">
           <div className="flex items-center gap-2 mb-2">
             <p className="text-sm font-medium">
-              {isPending
+              {isPreviewLoading
                 ? t('budget.rule.previewLoading')
                 : t('budget.rule.previewCount', { count: totalCount })}
             </p>
-            {isPending && <CircleNotch className="size-3.5 animate-spin text-muted-foreground" />}
+            {isPreviewLoading && <CircleNotch className="size-3.5 animate-spin text-muted-foreground" />}
           </div>
-          {!isPending && previewMutation.data && previewMutation.data.transactions.length > 0 && (
+          {currentTransactions.length > 0 && (
             <div className="max-h-48 overflow-x-hidden overflow-y-auto rounded-md border divide-y text-sm">
-              {previewMutation.data.transactions.map((tx) => (
+              {currentTransactions.map((tx) => (
                 <label
                   key={tx.id}
                   className="flex min-w-0 items-center gap-3 px-3 py-2 cursor-pointer hover:bg-muted/50"
                 >
                   <Checkbox
                     className="shrink-0"
-                    checked={checkedPreviewIds.has(tx.id)}
+                    checked={!uncheckedIds.has(tx.id)}
                     onCheckedChange={() => togglePreviewRow(tx.id)}
                   />
                   <span className="flex-1 min-w-0 truncate text-foreground" title={tx.label}>
@@ -235,9 +260,10 @@ export function RuleWordPicker({
                     {formatDate(tx.date, getLocale())}
                   </span>
                   <span
-                    className={`shrink-0 tabular-nums font-medium ${
-                      tx.amount >= 0 ? 'text-emerald-600 dark:text-emerald-400' : ''
-                    }`}
+                    className={cn(
+                      'shrink-0 tabular-nums font-medium',
+                      signedAmountClass(tx.amount, { negative: 'neutral' }),
+                    )}
                   >
                     <CurrencyDisplay value={tx.amount} showSign />
                   </span>
@@ -261,7 +287,7 @@ export function RuleWordPicker({
         <Button
           type="button"
           size="sm"
-          disabled={pattern.trim().length === 0}
+          disabled={!canConfirm}
           onClick={handleConfirm}
         >
           {t('budget.rule.createRule')}

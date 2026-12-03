@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
 import {
   useClearDegiroSession,
@@ -28,6 +29,7 @@ interface DegiroPanelProps {
 export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
   const { t } = useTranslation()
   const [authState, setAuthState] = useState<AuthState>("IDLE")
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [totpCode, setTotpCode] = useState("")
@@ -56,6 +58,9 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
 
   const connected = status.data?.isActive === true
   const needsReauth = status.data?.status === "REAUTH_REQUIRED"
+  if (confirmingDisconnect && (!connected || needsReauth) && !logout.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const statusError = status.isError ? formatError(status.error) : null
   const visibleError = error ?? statusError
   const visibleErrorCode = error
@@ -83,7 +88,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
         <CardContent>
           <div className="flex flex-wrap items-center gap-3">
             {connected ? (
-              <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">
+              <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                 {t("sync.degiro.sessionActive")}
               </Badge>
             ) : needsReauth ? (
@@ -138,25 +143,43 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
             {t("sync.degiro.sync")}
           </Button>
           <Button
+            type="button"
             variant="destructive"
-            onClick={() => {
-              setError(null)
-              logout.mutate(undefined, {
-                onSuccess: () => {
-                  setAuthState("IDLE")
-                  setProcessId(null)
-                  setTotpCode("")
-                },
-                onError: value => setError(formatError(value), extractTypedErrorCode(value)),
-              })
-            }}
+            onClick={() => setConfirmingDisconnect(true)}
             disabled={logout.isPending}
           >
-            <SignOut />
+            <SignOut aria-hidden="true" />
             {t("sync.degiro.clearSession")}
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logout.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t("sync.degiro.clearSession")}
+        description={t("sync.disconnectSessionConfirm")}
+        confirmLabel={t("sync.degiro.clearSession")}
+        variant="destructive"
+        loading={logout.isPending}
+        onConfirm={() => {
+          setError(null)
+          logout.mutate(undefined, {
+            onSuccess: () => {
+              setConfirmingDisconnect(false)
+              setAuthState("IDLE")
+              setProcessId(null)
+              setTotpCode("")
+            },
+            onError: value => {
+              setConfirmingDisconnect(false)
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
+          })
+        }}
+      />
 
       {(!connected || needsReauth) && authState !== "AWAITING_TOTP" && (
         <form

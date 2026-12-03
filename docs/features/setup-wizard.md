@@ -1,6 +1,6 @@
 # Feature: First-launch Setup Wizard
 
-> Last updated: 2026-11-04 (first admin through the SSO admin group; `SecretBootstrap` generates the secrets)
+> Last updated: 2026-11-30 (keep `/setup/done` mounted in `SetupOnly` until leaving; fix `HelloGreeting` under `prefers-reduced-motion`)
 
 ## Context
 
@@ -28,6 +28,12 @@ setup is complete, and with `410 Gone` after — so a stale browser tab can neve
 admin creation.
 
 ### SSO admin step
+
+`GET /api/setup/status` also carries `referenceCurrency`, the ISO 4217 code every converted total
+is expressed in (net worth, snapshots, allocation, budget). It is `EUR` on every instance for now
+(`REFERENCE_CURRENCY` in `setup_auth/setup.rs`): valuation and FX still convert to EUR, so naming
+another currency would only relabel EUR figures. `useSetupStatus` copies it into the app store,
+and `useMoney()` formats any amount given without a currency in it (#849).
 
 `GET /api/setup/status` carries `sso: { enabled, providerName, adminBootstrap }`.
 `adminBootstrap` is `true` whenever `SSO_ADMIN_GROUP` is set. The admin step then shows no
@@ -203,7 +209,11 @@ Application ID and PEM form remains possible follow-up work.
 - **Auto-login at the Done screen is best-effort.** If the user refreshes mid-wizard,
   the in-memory credentials are lost; the Done screen then probes the existing session
   (the path an SSO admin always takes) and falls back to the login page if it is gone.
-  setup.state is COMPLETE either way; no data is lost.
+  setup.state is COMPLETE either way; no data is lost. `SetupOnly` keeps `/setup/done`
+  mounted after `POST /api/setup/complete` flips `needsSetup` to `false` only when the
+  user entered `/setup/done` while setup was still needed, so auto-login, the summary,
+  and the CTA can complete; direct visits to `/setup/done` after setup is complete still
+  redirect to `/`.
 - **The "pick integrations" step writes nothing to the DB.** Flags only flip when the
   corresponding sub-step completion endpoint is hit (e.g., `/enablebanking/test`
   returning `ok: true`). This is deliberate: ticking EB but then skipping the substeps
@@ -341,7 +351,10 @@ registration guidance, email-link sign-in, import by default, explicit generatio
 changes, pending imports, credential transport errors, and the success-to-Revolut transition.
 It renders the components with real setup hooks and synthetic responses from the setup API.
 `SetupStepAdmin.test.tsx` and `SetupStepComplete.test.tsx` cover the SSO mode, the
-misconfiguration notice and the session-probe fallback.
+misconfiguration notice, the session-probe fallback, and `/setup/done` completion
+inside the real `SetupOnly`/`RequireSetup` guards (including direct post-setup visits).
+`HelloGreeting.test.tsx` covers the `prefers-reduced-motion: reduce` static greeting
+and automatic intro transition.
 `frontend/src/lib/errors.test.ts` covers transport-error formatting, and
 `frontend/src/i18n/locales-parity.test.ts` checks all four locales.
 

@@ -1,6 +1,6 @@
 # Feature: Frontend utility library (`frontend/src/lib/utils.ts`)
 
-> Last updated: 2026-11-01 (amount fields keep thousands separators)
+> Last updated: 2026-11-30 (`isHttpUrl`, chart/card `toDate` usage)
 
 ## Context
 
@@ -35,6 +35,7 @@ Shared formatting functions used across the frontend. Centralised in one file to
 | `ageAt` | `(birthDate, at) => number \| null` | `('1998-09-20', '2042-08-31')` → `43`; completed years between two `yyyy-MM-dd` dates |
 | `todayLabel` | `(locale=getLocale(), date=new Date())` | `"Mardi 8 avril 2026"` (weekday + full date, sentence-cased) |
 | `safeRedirect` | `(redirect, fallback='/')` | Returns the path only if it starts with `/`, else fallback |
+| `isHttpUrl` | `(value) => boolean` | True only for absolute `http:` or `https:` URLs (guards external OAuth / IdP navigations) |
 
 ## Technical choices
 
@@ -45,7 +46,7 @@ Shared formatting functions used across the frontend. Centralised in one file to
 | `formatDate` reads `dateFormat` from Zustand store | User can toggle between locale-aware and fixed `DD-MM-YYYY` in settings | Hardcoded format — no user preference |
 | `formatPercent` takes points (0–100) | Every percentage the API sends (`pnlPercent`, `sharePercent`, `annualPercent`…) is in points. The earlier ratio signature matched Intl but no caller, so every site hand-rolled `toFixed(1) + '%'` and French got "8.3%" (#274) | A ratio (0–1) — each caller divides by 100 and one forgotten division prints "830 %" |
 | Percent templates carry no `%` | The caller passes `formatPercent(...)` into `{{value}}`, so the locale decides the separator and space, not the translator | `"{{value}} %"` in fr.json — the number inside is still `toFixed`, so the decimal stays a dot |
-| U+202F becomes U+00A0 | Geist ships no U+202F glyph, so the French digit-group space fell back to a system-font sliver and "51 646,95 €" read as "51646,95 €" (#274) | Shipping a font subset with U+202F — a font build step for one character |
+| U+202F becomes U+00A0 | Some bundled fonts ship no U+202F glyph, so the French digit-group space can fall back to a system-font sliver and make "51 646,95 €" read as "51646,95 €" (#274) | Shipping a custom font subset with U+202F — a font build step for one character |
 | `parseAmount` instead of bare `parseFloat` everywhere | French users type `12,50`; native `type="number"` inputs reject commas in FR locales and `parseFloat("12,50")` → `12`. One chokepoint fixes all amount entry | Per-field `.replace(',', '.')` (easy to forget on new fields) |
 
 ### Decimal input — `NumericInput`
@@ -118,13 +119,14 @@ Wired into the four date fields: `AddTransactionModal` (transaction date),
 - **`formatDate` format resolution**: reads `useAppStore.getState().dateFormat` at call time (`'locale'` or `'iso'`). The optional `format` parameter overrides the store value — used by callers that need a specific format regardless of user preference.
 - **Store import in `utils.ts`**: `formatDate` imports `useAppStore` directly — safe because `app-store.ts` has no dependency on `utils.ts` (no circular dependency).
 - **`formatPercent` expects points** (50 = 50 %), not a ratio. A 0–1 ratio (recurring-series `confidence`, goal-calendar ratios) must be multiplied by 100 first.
-- **Amount axes use `money.tick`**, never a `toFixed` ladder: it is the compact currency format at two fraction digits (`60 k €`, `1,25 M €`, `€60K`), masked to `***` in privacy mode. German CLDR does not compact thousands (`-250.000 €`), so `NetWorthChart` and `AccountsStackedChart` size their axis with `yAxisWidth(values, money.tick)` (`lib/chart-axis.ts`) and the other money axes take `width={MONEY_AXIS_WIDTH}` (84px). The label is 66px in Geist at 12px, and Recharts anchors it at `width − tickMargin (8) − tickSize (6)`, reserving the tick size even with `tickLine={false}`: 76px clipped the minus sign by 4px, 80px leaves none to spare. Recharts' `width="auto"` was tried and dropped the net-worth axis entirely (Recharts 3.8). `money-guard.test.ts` requires every `<YAxis>` to pass `tickFormatter={money.tick}` and every `<ChartTooltipContent>` to pass a `formatter` (or to be `MoneyChartTooltip`); the percent-scale `AllocationTrajectory` is the one allowlisted axis.
+- **Amount axes use `money.tick`**, never a `toFixed` ladder: it is the compact currency format at two fraction digits (`60 k €`, `1,25 M €`, `€60K`), masked to `***` in privacy mode. German CLDR does not compact thousands (`-250.000 €`), so `NetWorthChart` and `AccountsStackedChart` size their axis with `yAxisWidth(values, money.tick)` (`lib/chart-axis.ts`) and the other money axes take `width={MONEY_AXIS_WIDTH}` (84px). The label is ~66px at 12px in the bundled sans font, and Recharts anchors it at `width − tickMargin (8) − tickSize (6)`, reserving the tick size even with `tickLine={false}`: 76px clipped the minus sign by 4px, 80px leaves none to spare. Recharts' `width="auto"` was tried and dropped the net-worth axis entirely (Recharts 3.8). `money-guard.test.ts` requires every `<YAxis>` to pass `tickFormatter={money.tick}` and every `<ChartTooltipContent>` to pass a `formatter` (or to be `MoneyChartTooltip`); the percent-scale `AllocationTrajectory` is the one allowlisted axis.
 - **`ageAt` works on the string parts, never through `Date`.** It is asked about points twenty
   years out, and building two `Date` objects to subtract them would reintroduce the very
   local-midnight problem `toDate` exists to avoid, for no gain. It returns `null` on a malformed
   input rather than `NaN`, and a negative number is possible — a birth date after the date asked
   about — which callers interpret rather than the helper pretending it cannot happen.
 - **Date-only values are anchored at local midnight** — `new Date("2026-04-08")` is specified to parse as *UTC* midnight, so west of UTC every backend `LocalDate` (transaction dates, goal deadlines, `priceAsOf`) rendered as the day before. `formatDate`, `formatDateTime` and `formatLocalDate` all route through a shared `toDate` helper that appends `T00:00:00` to a `yyyy-MM-dd` string and leaves anything carrying a time to `Date` untouched — there the offset is real information, not a parsing artefact. This gotcha used to advise reaching for `formatLocalDate` instead, which had the identical flaw; the choice between them is now purely about long-month vs compact output.
+- **Serialise a date-only value with `toLocalIsoDate`, never `toISOString().slice(0, 10)`** — `toISOString` converts to UTC first, so a local-midnight `Date` (a P&L range start) or a "today" read just after local midnight lands on the previous day east of UTC (France is UTC+1/+2), and a late-evening "today" on the next day west of UTC. `toLocalIsoDate(date = new Date())` builds `yyyy-MM-dd` from local parts; the demo fixtures use the equivalent `isoDate` in `demo/data/dates.ts`. Keep `toISOString()` where a timestamp is meant (`createdAt`, `lastSyncedAt`) and where a UTC day is deliberate (the access-key expiry in `AccessKeysSection`).
 - **`parseDate` is the strict inverse of `formatDate`** — the year is the last token in every shape we render (`dd-mm-yyyy`, `dd/mm/yyyy`, `mm/dd/yyyy`); only day/month order varies (`mm/dd` for **en-US in non-iso mode**, `dd/mm` otherwise). It accepts `/`, `-`, `.` separators interchangeably, expands 2-digit years to the 2000s, and round-trips impossible dates (e.g. `31/02`) to `null` by re-checking via `new Date`. When changing `formatDate`'s output shape, update `parseDate` and the round-trip test together.
 - **`DateInput` desktop branch never emits an invalid ISO** — `onChange` fires only when `parseDate` succeeds (or `''` on clear). Consumers therefore can't rely on `onChange` firing for every keystroke; the displayed text is internal state until it parses.
 - **`DateInput` does emit *intermediate* dates while a year is being typed.** `20/09/19` parses to `2019-09-20` and is emitted before the user reaches `1998`. Harmless for a form that saves on submit, which is every current consumer — but a consumer that acted on each `onChange` (a fetch, a navigation) would fire on a date the user never meant.

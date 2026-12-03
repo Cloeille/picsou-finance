@@ -141,7 +141,7 @@ export function FinaryTab() {
                   {t('sync.finary.totpRequired')}
                 </Badge>
               ) : (
-                <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">
+                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                   {t('sync.finary.connected')}
                 </Badge>
               )}
@@ -165,7 +165,7 @@ export function FinaryTab() {
           variant="roomy"
           icon={<X className="size-4 shrink-0" />}
           action={
-            <Button variant="ghost" size="icon-xs" onClick={() => wizard.setError(null)}>
+            <Button variant="ghost" size="icon-xs" aria-label={t('common.close')} onClick={() => wizard.setError(null)}>
               <X className="size-3" />
             </Button>
           }
@@ -208,6 +208,7 @@ export function FinaryTab() {
                   />
                   <button
                     type="button"
+                    aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                     onClick={() => setShowPassword((p) => !p)}
                     className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                   >

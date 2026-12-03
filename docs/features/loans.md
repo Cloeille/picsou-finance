@@ -1,6 +1,6 @@
 # Feature: Loan accounts (LOAN type)
 
-> Last updated: 2026-11-25
+> Last updated: 2026-11-30
 
 ## Sign convention
 
@@ -123,6 +123,7 @@ BalanceSnapshot persisted  →  historical balance chart steps down monthly
   invalidates `['loan-summary', id]` so the loan detail cards refresh immediately.
 - **A computed monthly payment includes the insurance.** `monthlyPayment` is the whole installment; the schedule subtracts `insuranceMonthly` from it before amortising. A user-entered payment already includes the insurance, a computed annuity does not, so `LoanAmortizationService` adds it when it computes the payment itself. Before that, every installment under-amortised the capital by the insurance and the last installment absorbed the shortfall. `resolveMonthlyPayment` follows the same rule, so the dashboard's liabilities card and the XLSX export's monthly total show the same installment as the loan page.
 - **A `Debt` without a start and an end date has no schedule.** `computeRemainingBalance` then answers the borrowed amount, not what is owed, so `AccountService.valuation` and `RealEstateSummaryService` check `LoanAmortizationService.hasSchedule` first and fall back to the balance stored on the loan account.
+- **Multi-currency loans compute in native currency and convert once to EUR.** `Debt` fields (`borrowedAmount`, `monthlyPayment`, `insuranceMonthly`, `fileFees`) and `account.current_balance` are stored in the loan account's currency (e.g., `USD`, `CHF`, `GBP`). `valuation::valuation` and `valuation::valuation_from_batch` compute any scheduled remaining capital in native currency first, then convert both `live_eur` and `invested_eur` via `PriceRead::to_eur` (so initial and daily balance snapshots persist EUR values). `PriceNeeds::account` / `PriceNeeds::of` include the loan account's currency so FX rates are prefetched before opening write transactions. On the dashboard, `monthlyPayment` and `totalMonthlyPayment` are converted to EUR before share weighting, while `percentPaid` is computed directly in native currency (`(borrowedAmount - remainingNative) / borrowedAmount`) so FX rates cannot skew repayment progress.
 - **Installment *i* falls *i* months after `startDate`, each clamped to its own month.** The due
   day is `startDate`'s, except when `startDate` is the last day of its month and `endDate` falls on
   a later day: `startDate` was then clamped (a loan due on the 31st whose first installment is

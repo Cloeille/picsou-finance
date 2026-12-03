@@ -7,6 +7,7 @@ import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton'
 import { useFamilyDashboard } from '@/features/family/hooks'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Wallet, Target, Users } from '@phosphor-icons/react'
+import { accountTypeLabelKey } from '@/lib/constants'
 
 export function FamilyDashboardPage() {
   const money = useMoney()
@@ -41,7 +42,7 @@ export function FamilyDashboardPage() {
             <Users className="size-6 text-muted-foreground" />
           </div>
           <div>
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+            <CardTitle>
               {t('family.dashboard.sharedNetWorth')}
             </CardTitle>
             <p className="text-2xl font-bold">
@@ -72,17 +73,17 @@ export function FamilyDashboardPage() {
               <Card key={`${account.ownerName}-${account.id}`}>
                 <CardHeader className="pb-2">
                   <div className="flex items-center justify-between">
-                    <CardTitle className="text-sm">{account.name}</CardTitle>
+                    <CardTitle>{account.name}</CardTitle>
                     <span className="text-xs text-muted-foreground">{account.ownerName}</span>
                   </div>
-                  <p className="text-xs text-muted-foreground">{t(`accounts.types.${account.type}`, { defaultValue: account.type })}</p>
+                  <p className="text-xs text-muted-foreground">{t(accountTypeLabelKey(account.type))}</p>
                 </CardHeader>
                 <CardContent>
                   <p className="text-lg font-bold">
                     {money.amount(account.balanceEur)}
                   </p>
-                  {account.currency !== 'EUR' && (
-                    <p className="text-xs text-muted-foreground">
+                  {account.currency !== money.currency && (
+                    <p className="text-xs text-foreground tabular-nums">
                       {money.amount(account.balance, account.currency)}
                     </p>
                   )}
@@ -118,7 +119,7 @@ export function FamilyDashboardPage() {
                 <Card key={`${goal.ownerName}-${goal.id}`}>
                   <CardHeader className="pb-2">
                     <div className="flex items-center justify-between">
-                      <CardTitle className="text-sm">{goal.name}</CardTitle>
+                      <CardTitle>{goal.name}</CardTitle>
                       <span className="text-xs text-muted-foreground">{goal.ownerName}</span>
                     </div>
                   </CardHeader>
@@ -126,8 +127,8 @@ export function FamilyDashboardPage() {
                     {/* Progress bar */}
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span>{money.amount(goal.currentTotal)}</span>
-                        <span className="text-muted-foreground">{money.amount(goal.targetAmount)}</span>
+                        <span className="tabular-nums">{money.amount(goal.currentTotal)}</span>
+                        <span className="text-foreground tabular-nums">{money.amount(goal.targetAmount)}</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
                         <div

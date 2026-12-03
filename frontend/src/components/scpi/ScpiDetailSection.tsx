@@ -16,7 +16,7 @@ import { cn, parseAmount } from '@/lib/utils'
 import type { Account, DistributionFrequency, DividendPolicy, ScpiPositionRequest, ScpiProvider } from '@/types/api'
 
 const selectControlClassName =
-  'flex h-10 w-full rounded-md border border-input bg-background text-foreground px-4 text-sm outline-none [color-scheme:light] dark:[color-scheme:dark]'
+  'flex h-10 w-full rounded-md border border-input bg-background text-foreground px-4 text-sm [color-scheme:light] dark:[color-scheme:dark]'
 
 const num = (v: string): number | undefined => (v.trim() === '' ? undefined : parseAmount(v))
 
@@ -296,15 +296,15 @@ export function ScpiDetailSection({ account }: { account: Account }) {
             {updatePosition.error && (
               <p className="text-sm text-destructive">{formatApiError(updatePosition.error, t, 'common.error')}</p>
             )}
-            <div className="flex gap-2">
-              <Button type="button" onClick={save} disabled={!canSave || updatePosition.isPending}>
-                {t('scpi.save')}
-              </Button>
+            <div className="flex justify-end gap-2">
               {position && (
                 <Button type="button" variant="outline" onClick={() => setEditing(false)}>
                   {t('common.cancel')}
                 </Button>
               )}
+              <Button type="button" onClick={save} disabled={!canSave || updatePosition.isPending}>
+                {t('scpi.save')}
+              </Button>
             </div>
           </div>
         )}

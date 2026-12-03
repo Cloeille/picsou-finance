@@ -1,7 +1,7 @@
 # Feature: Banque Populaire sync
 
-> Last updated: 2026-11-14
-> Status: sidecar, backend and frontend are in the codebase. Docker Compose (profile `banque-populaire`) and the Helm chart run the `banque-populaire-auth` sidecar. The user connects from the Sync page (Banque Populaire tab) or the add-account modal: they pick their regional bank, type their identifier, click their own digits on the bank's keypad, then approve in Sécur'Pass. Sync is on demand only. Full logins and syncs through Picsou ran against real Rives de Paris (2026-11-05) and Val de France (2026-11-08) accounts (see "Verification boundaries").
+> Last updated: 2026-11-28
+> Status: sidecar, backend and frontend are in the codebase. Docker Compose (profile `banque-populaire`) and the Helm chart run the `banque-populaire-auth` sidecar. The user connects from the Sync page (Banque Populaire tab) or the add-account modal: they pick their regional bank, type their identifier, click their own digits on the bank's keypad, then approve in Sécur'Pass. Sync is on demand only. Full logins and syncs through Picsou ran against real Rives de Paris (2026-11-05) and Val de France (2026-11-08, 2026-11-28) accounts (see "Verification boundaries").
 
 ## Context
 
@@ -48,13 +48,14 @@ Banque Populaire accounts look like the ones Enable Banking creates for the same
 
 | BPCE family / sub | Picsou type | Observed live |
 |---|---|---|
-| `1` current account | `CHECKING`, with transactions | yes ("Compte De Cheques", "Compte Individuel") |
+| `1` current account | `CHECKING`, with transactions (a contract with an explicit `contractPfmId: null` is listed in `unsupported` instead of failing the synthesis) | yes ("Compte De Cheques", "Compte Individuel") |
 | card in `augmentedCards` | not imported (`Site.cards=False`): never an account, its operations never read, not listed in `unsupported` (a card is not a contract) | yes (Visa Premier, reported with `cardCreditIndicator=true`) |
 | `3/01` labelled Livret A | `LIVRET_A`, with transactions | yes ("Livret A-Particuliers", "Livret A") |
 | `3/01` labelled Livret Jeune | `LIVRET_JEUNE`, with transactions | yes ("Livret Jeune") |
-| `3/01` labelled LEP | `LEP`, with transactions | no |
+| `3/01` labelled LEP | `LEP` (provisional), with transactions | no |
 | `3/02` | `SAVINGS` (Compte sur Livret, provisional), with transactions | yes ("Compte Sur Livret", with `contractPfmId`) |
 | `3/04` | `PEL` (provisional), with transactions | yes ("Plan Epargne Logement", with `contractPfmId`) |
+| `3/27` | `LEP` (Livret d'Epargne Populaire, provisional), with transactions | yes ("Livret Epargne Populaire", with `contractPfmId`) |
 | `3/28` | `LDDS`, with transactions | yes ("Livret De Developpement Durable Et Solidaire") |
 | `4/09` | `SAVINGS` (`TERM_DEPOSIT`, provisional), balance from the synthesis (no PFM transactions) | yes ("Tip Top'P 3 Ans", without `contractPfmId`) |
 | `4/10` | `SAVINGS` (`COOPERATIVE_SHARES`, provisional), balance from the synthesis (no PFM transactions) | yes ("Part Sociale BP", without `contractPfmId`) |
@@ -92,8 +93,8 @@ The bank answers a wrong identifier or password with a modal titled "Identifiant
 ## Gotchas / Pitfalls
 
 - `V147` drops `banque_populaire_session` after the copy, so there is no rollback past it without a database restore. Upgrade offline, as for `V142`: stop the old app first, then use the [safe release deployment](release-deployment.md). A session the old app writes after the copy is lost with the table.
-- A BPCE `3/01` code covers both Livret A and Livret Jeune. The product label tells them apart (whole word `JEUNE`), for both banks. A LEP label (`LEP`, `EPARGNE POPULAIRE`) is imported as `LEP` (not observed live).
-- `3/02` (`SAVINGS`, Compte sur Livret), `3/04` (`PEL`), `4/09` (`TERM_DEPOSIT`, term deposit) and `4/10` (`COOPERATIVE_SHARES`, cooperative shares) are enabled on Banque Populaire through `Site.provisional_kinds=frozenset({"SAVINGS", "PEL", "TERM_DEPOSIT", "COOPERATIVE_SHARES", "PER", "LOAN"})` ([ADR](../decisions/2026-11-07-provisional-kinds-per-bank.md)): an unreadable entry is demoted to `unsupported` instead of failing the synthesis, and `3/02`, `4/09` and `4/10` stay in `unsupported_families` on Caisse d'Epargne until observed there.
+- A BPCE `3/01` code covers both Livret A and Livret Jeune. The product label tells them apart (whole word `JEUNE`), for both banks. A LEP label (`LEP`, `EPARGNE POPULAIRE`) is imported as `LEP` (not observed live; also provisional since `"LEP"` is in `Site.provisional_kinds`).
+- `3/02` (`SAVINGS`, Compte sur Livret), `3/04` (`PEL`), `3/27` (`LEP`, Livret d'Epargne Populaire), `4/09` (`TERM_DEPOSIT`, term deposit) and `4/10` (`COOPERATIVE_SHARES`, cooperative shares) are enabled on Banque Populaire through `Site.provisional_kinds=frozenset({"SAVINGS", "PEL", "LEP", "TERM_DEPOSIT", "COOPERATIVE_SHARES", "PER", "LOAN"})` ([ADR](../decisions/2026-11-07-provisional-kinds-per-bank.md)): an unreadable entry is demoted to `unsupported` instead of failing the synthesis, and `3/02`, `4/09` and `4/10` stay in `unsupported_families` on Caisse d'Epargne until observed there.
 - The host allow-list is `*.banquepopulaire.fr` plus exactly the two BPCE home-loan hosts (`SITE.extra_hosts`: `www.as-ext-bad-me.bpce.fr`, `www.rs-ext-bad-me.bpce.fr`), no wildcard. A `caisse-epargne.fr` URL or any other `bpce.fr` host is refused for this bank, and the other way round for Caisse d'Epargne.
 - During login, an earlier authorize request (client `adad0322-…`, `response_type=id_token token`) runs on the login host. Only the authorize sent from the client space is captured, as for Caisse d'Epargne.
 - The shared sidecar code logs under the `bpce` logger name for both banks.
@@ -112,4 +113,6 @@ Run live end to end on 2026-11-05 with a Rives de Paris account, through the dev
 
 Run live on 2026-11-08 with a Val de France account: imported a current account, a Livret A (`3/01`), a Livret Jeune (`3/01`), an LDDS (`3/28`), and revealed a Compte sur Livret (`3/02`) and a PEL (`3/04`), both carrying a `contractPfmId`, plus `4/05` (PER), `4/09` (term deposit) and `4/10` (cooperative shares) without a `contractPfmId`.
 
-Not observed live: personal and home loans (`6/12`, `6/13`). Their OAuth clients are read from the bank's public web app configuration (2026-11-14) and not yet verified against a real account, hence the provisional containment above. Also not observed: LEP (`3/27` or `3/01` labelled LEP), revolving-credit detail.
+Run live end to end on 2026-11-28 with a Val de France account: imported a Livret d'Epargne Populaire (`3/27`, "Livret Epargne Populaire", carrying a `contractPfmId`) as `LEP` with its balance and transactions.
+
+Not observed live: personal and home loans (`6/12`, `6/13`). Their OAuth clients are read from the bank's public web app configuration (2026-11-14) and not yet verified against a real account, hence the provisional containment above. Also not observed: a `3/01` contract labelled LEP, revolving-credit detail.

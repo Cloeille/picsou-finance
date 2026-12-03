@@ -16,6 +16,7 @@ import { useAppStore } from '@/stores/app-store'
 import {
   PICSOU_UPDATE_COMMAND,
   WHATS_NEW_RELEASES,
+  releaseNotesUrl,
   resolveWhatsNewLocale,
 } from '@/lib/whats-new'
 import { formatDate, getLocale } from '@/lib/utils'
@@ -85,7 +86,7 @@ export function WhatsNewDialog({ open, onOpenChange }: WhatsNewDialogProps) {
                       onClick={() => void handleCopyUpdate()}
                     >
                       {copied
-                        ? <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
+                        ? <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                         : <Copy className="size-3.5" aria-hidden="true" />}
                     </Button>
                   </div>
@@ -106,6 +107,15 @@ export function WhatsNewDialog({ open, onOpenChange }: WhatsNewDialogProps) {
                       {formatDate(release.date, getLocale())}
                     </span>
                   </div>
+                  <a
+                    href={releaseNotesUrl(release.version)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  >
+                    <span>{t('whatsNew.seeMore')}</span>
+                    <ArrowSquareOut className="size-3" aria-hidden="true" />
+                  </a>
                 </div>
                 <ul className="space-y-2 text-sm text-foreground/90">
                   {release.highlights[locale].map((item, itemIdx) => (

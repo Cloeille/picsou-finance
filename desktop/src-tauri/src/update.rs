@@ -6,22 +6,22 @@
 //! embedded SQLite backend cleanly first; the new version's first start then copies the data
 //! before migrating it, like any update (#588).
 
+use std::ffi::{OsStr, OsString};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::ipc::CapabilityBuilder;
 use tauri::menu::MenuItem;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::mpsc;
 
 /// `logs/update.log` in the data folder: a release build has no console, so stderr is lost.
-fn note<R: tauri::Runtime>(app: &AppHandle<R>, line: &str) {
+fn note_in_dir(dir: &Path, line: &str) {
     use std::io::Write;
-    let Ok(dir) = app.path().app_local_data_dir() else {
-        return;
-    };
-    let logs = dunce::simplified(&dir).join("logs");
+    let logs = dunce::simplified(dir).join("logs");
     let _ = std::fs::create_dir_all(&logs);
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -32,6 +32,12 @@ fn note<R: tauri::Runtime>(app: &AppHandle<R>, line: &str) {
         .open(logs.join("update.log"))
     {
         let _ = writeln!(file, "{secs} {line}");
+    }
+}
+
+fn note<R: tauri::Runtime>(app: &AppHandle<R>, line: &str) {
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        note_in_dir(&dir, line);
     }
 }
 
@@ -48,6 +54,20 @@ pub fn wants_install(args: impl IntoIterator<Item = String>) -> bool {
 
 /// Event emitted to the main window whenever the desktop updater state changes.
 pub const STATUS_EVENT: &str = "desktop-update-status";
+
+/// Runtime IPC capability for the desktop updater bridge, scoped to the exact loopback port
+/// bound by `supervisor::start` (never wildcard `http://127.0.0.1:*` or the local `ui/` origin).
+pub fn capability(port: u16) -> CapabilityBuilder {
+    CapabilityBuilder::new("desktop-updater")
+        .local(false)
+        .remote(format!("http://{}:{port}", supervisor::LOOPBACK))
+        .window("main")
+        .permission("allow-get-desktop-update-status")
+        .permission("allow-check-desktop-update")
+        .permission("allow-install-desktop-update")
+        .permission("core:event:allow-listen")
+        .permission("core:event:allow-unlisten")
+}
 
 /// Snapshot of the desktop updater exposed to the main window via IPC and [`STATUS_EVENT`].
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -543,6 +563,16 @@ async fn run_render_loop<F, Fut>(
     }
 }
 
+async fn run_blocking_render<F, E>(render: F, on_error: E)
+where
+    F: FnOnce() + Send + 'static,
+    E: FnOnce(String),
+{
+    if let Err(err) = tauri::async_runtime::spawn_blocking(render).await {
+        on_error(format!("update renderer task failed: {err}"));
+    }
+}
+
 /// Starts the single serialized task that mirrors `UpdateState` snapshots to the tray menu
 /// and the main window without holding any mutex during side effects.
 pub fn start_renderer(app: &AppHandle) {
@@ -563,9 +593,11 @@ pub fn start_renderer(app: &AppHandle) {
             |snapshot| {
                 let app = app.clone();
                 async move {
-                    let _ = tauri::async_runtime::spawn_blocking(move || {
-                        apply_render_snapshot(&app, lang, &snapshot);
-                    })
+                    let render_app = app.clone();
+                    run_blocking_render(
+                        move || apply_render_snapshot(&render_app, lang, &snapshot),
+                        |line| note(&app, &line),
+                    )
                     .await;
                 }
             },
@@ -655,7 +687,7 @@ fn update_failed_script(message: &str) -> String {
   var box = document.createElement("div");
   box.id = id;
   box.setAttribute("role", "alert");
-  box.style.cssText = "position:fixed;right:1rem;bottom:1rem;z-index:2147483647;max-width:24rem;padding:0.875rem 1rem;border-radius:0.5rem;display:flex;gap:0.75rem;align-items:flex-start;font:0.875rem/1.45 \"Geist Variable\",system-ui,-apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.14);border:1px solid " + (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)") + ";background:" + (dark ? "#171717" : "#ffffff") + ";color:" + (dark ? "#fafafa" : "#0a0a0a") + ";";
+  box.style.cssText = "position:fixed;right:1rem;bottom:1rem;z-index:2147483647;max-width:24rem;padding:0.875rem 1rem;border-radius:0.5rem;display:flex;gap:0.75rem;align-items:flex-start;font:0.875rem/1.45 \"DM Sans Variable\",system-ui,-apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.14);border:1px solid " + (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)") + ";background:" + (dark ? "#171717" : "#ffffff") + ";color:" + (dark ? "#fafafa" : "#0a0a0a") + ";";
   var msg = document.createElement("span");
   msg.textContent = {text};
   msg.style.flex = "1";
@@ -779,6 +811,184 @@ fn install_bytes(app: &AppHandle, update: &tauri_plugin_updater::Update, bytes: 
     }
 }
 
+/// Resolves the `.app` bundle root for a macOS binary at `<bundle>.app/Contents/MacOS/<exe>`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_bundle_root(binary: &Path) -> Option<PathBuf> {
+    let macos_dir = binary.parent()?;
+    if macos_dir.components().next_back() != Some(Component::Normal(OsStr::new("MacOS"))) {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if contents_dir.components().next_back() != Some(Component::Normal(OsStr::new("Contents"))) {
+        return None;
+    }
+    let bundle_root = contents_dir.parent()?;
+    if bundle_root.extension() != Some(OsStr::new("app")) {
+        return None;
+    }
+    Some(bundle_root.to_path_buf())
+}
+
+/// Decides whether the relaunched app should open in the foreground (with `--hidden` stripped)
+/// or stay hidden in the tray (preserving `--hidden` and macOS `-g`).
+#[cfg_attr(windows, allow(dead_code))]
+fn relaunch_in_foreground(window_open: bool, args_os: &[OsString]) -> bool {
+    window_open || !args_os.iter().skip(1).any(|arg| arg == crate::HIDDEN)
+}
+
+/// Filters `env.args_os` for post-update relaunch: drops `argv[0]`, one-shot `--install-update`,
+/// macOS LaunchServices `-psn_*` process serial numbers, and (when relaunching into an open
+/// window) the login-item `--hidden` flag so an interactive update never restarts hidden in the tray.
+#[cfg_attr(windows, allow(dead_code))]
+fn relaunch_args(args_os: &[OsString], strip_hidden: bool) -> Vec<OsString> {
+    args_os
+        .iter()
+        .skip(1)
+        .filter(|arg| {
+            if *arg == INSTALL_ARG {
+                return false;
+            }
+            if strip_hidden && *arg == crate::HIDDEN {
+                return false;
+            }
+            if arg.to_str().is_some_and(|s| s.starts_with("-psn_")) {
+                return false;
+            }
+            true
+        })
+        .cloned()
+        .collect()
+}
+
+/// Builds the argument list passed to `/usr/bin/open` on macOS.
+///
+/// Unlike Tauri's default `restart_macos_app` (which always passes `-g` and launches the new
+/// instance behind other apps), we omit `-g` whenever the app should reopen in the foreground so
+/// LaunchServices hands active foreground focus directly from the exiting app to the updated one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn build_macos_open_args(bundle_root: &Path, args: &[OsString], foreground: bool) -> Vec<OsString> {
+    let mut open_args = vec![OsString::from("-n")];
+    if !foreground {
+        open_args.push(OsString::from("-g"));
+    }
+    open_args.push(bundle_root.as_os_str().to_os_string());
+    if !args.is_empty() {
+        open_args.push(OsString::from("--args"));
+        open_args.extend(args.iter().cloned());
+    }
+    open_args
+}
+
+#[cfg(not(windows))]
+fn main_window_open(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
+}
+
+#[cfg(target_os = "macos")]
+fn restart_after_update(app: &AppHandle) -> ! {
+    let env = app.env().clone();
+    let Ok(binary) = tauri::process::current_binary(&env) else {
+        app.restart();
+    };
+    let Some(bundle_root) = macos_bundle_root(&binary) else {
+        app.restart();
+    };
+    let foreground = relaunch_in_foreground(main_window_open(app), &env.args_os);
+    let args = relaunch_args(&env.args_os, foreground);
+    let open_args = build_macos_open_args(&bundle_root, &args, foreground);
+    let log_dir = app.path().app_local_data_dir().ok();
+    let handle = app.clone();
+    match app.run_on_main_thread(move || {
+        handle
+            .state::<crate::enable_banking::ActiveAuthWindow>()
+            .close_active(&handle);
+        // Release the single-instance Unix socket and tray icon synchronously before launching
+        // the updated bundle so the new process claims the singleton immediately. No Tauri API
+        // is touched on `handle` after this point.
+        handle.cleanup_before_exit();
+        match std::process::Command::new("/usr/bin/open")
+            .args(open_args)
+            .stdin(std::process::Stdio::null())
+            .output()
+        {
+            Ok(output) if output.status.success() => std::process::exit(0),
+            Ok(output) => {
+                if let Some(dir) = log_dir.as_deref() {
+                    note_in_dir(
+                        dir,
+                        &format!(
+                            "macOS relaunch via open failed ({}): {}, falling back",
+                            output.status,
+                            String::from_utf8_lossy(&output.stderr).trim()
+                        ),
+                    );
+                }
+                tauri::process::restart(&env);
+            }
+            Err(e) => {
+                if let Some(dir) = log_dir.as_deref() {
+                    note_in_dir(
+                        dir,
+                        &format!("macOS relaunch via open failed ({e}), falling back"),
+                    );
+                }
+                tauri::process::restart(&env);
+            }
+        }
+    }) {
+        // Match `AppHandle::restart`: keep the worker parked while the main thread finishes exiting.
+        Ok(()) => loop {
+            std::thread::sleep(Duration::MAX);
+        },
+        Err(e) => {
+            note(
+                app,
+                &format!("failed to schedule macOS relaunch on main thread ({e}), falling back"),
+            );
+            app.restart();
+        }
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn restart_after_update(app: &AppHandle) -> ! {
+    let env = app.env().clone();
+    let Ok(binary) = tauri::process::current_binary(&env) else {
+        app.restart();
+    };
+    let foreground = relaunch_in_foreground(main_window_open(app), &env.args_os);
+    let args = relaunch_args(&env.args_os, foreground);
+    let log_dir = app.path().app_local_data_dir().ok();
+    let handle = app.clone();
+    match app.run_on_main_thread(move || {
+        handle
+            .state::<crate::enable_banking::ActiveAuthWindow>()
+            .close_active(&handle);
+        handle.cleanup_before_exit();
+        match std::process::Command::new(binary).args(args).spawn() {
+            Ok(_) => std::process::exit(0),
+            Err(e) => {
+                if let Some(dir) = log_dir.as_deref() {
+                    note_in_dir(dir, &format!("Linux relaunch failed ({e}), falling back"));
+                }
+                tauri::process::restart(&env);
+            }
+        }
+    }) {
+        Ok(()) => loop {
+            std::thread::sleep(Duration::MAX);
+        },
+        Err(e) => {
+            note(
+                app,
+                &format!("failed to schedule Linux relaunch on main thread ({e}), falling back"),
+            );
+            app.restart();
+        }
+    }
+}
+
 /// Linux (AppImage) and macOS replace the bundle in place; the restart starts the new version,
 /// or the old one again if the install failed, so the app never stays down.
 #[cfg(not(windows))]
@@ -790,7 +1000,7 @@ fn install_bytes(app: &AppHandle, update: &tauri_plugin_updater::Update, bytes: 
             &format!("install failed, restarting the current version: {e}"),
         ),
     }
-    app.restart();
+    restart_after_update(app);
 }
 
 #[cfg(test)]
@@ -818,6 +1028,102 @@ mod tests {
     fn the_install_argument_is_recognised() {
         assert!(wants_install(["picsou".to_owned(), INSTALL_ARG.to_owned()]));
         assert!(!wants_install(["picsou".to_owned(), "--hidden".to_owned()]));
+    }
+
+    #[test]
+    fn macos_bundle_root_matches_app_bundle_layout_only() {
+        assert_eq!(
+            macos_bundle_root(Path::new("/Applications/Picsou.app/Contents/MacOS/picsou")),
+            Some(PathBuf::from("/Applications/Picsou.app"))
+        );
+        assert_eq!(
+            macos_bundle_root(Path::new("/usr/local/bin/picsou")),
+            None
+        );
+        assert_eq!(
+            macos_bundle_root(Path::new("/tmp/Picsou.app/Contents/NotMacOS/picsou")),
+            None
+        );
+        assert_eq!(
+            macos_bundle_root(Path::new("/tmp/Picsou.app/NotContents/MacOS/picsou")),
+            None
+        );
+        assert_eq!(
+            macos_bundle_root(Path::new("/tmp/NotABundle/Contents/MacOS/picsou")),
+            None
+        );
+        assert_eq!(
+            macos_bundle_root(Path::new("/Contents/MacOS/picsou")),
+            None
+        );
+        assert_eq!(
+            macos_bundle_root(Path::new("Contents/MacOS/picsou")),
+            None
+        );
+    }
+
+    #[test]
+    fn relaunch_in_foreground_matches_window_visibility_and_hidden_flag() {
+        let normal = vec![OsString::from("picsou")];
+        let hidden = vec![OsString::from("picsou"), OsString::from(crate::HIDDEN)];
+        let hidden_argv0 = vec![OsString::from(crate::HIDDEN)];
+
+        assert!(relaunch_in_foreground(true, &normal));
+        assert!(relaunch_in_foreground(false, &normal));
+        assert!(relaunch_in_foreground(true, &hidden));
+        assert!(!relaunch_in_foreground(false, &hidden));
+        // argv[0] is skipped so an executable literally named `--hidden` is not treated as the flag.
+        assert!(relaunch_in_foreground(false, &hidden_argv0));
+    }
+
+    #[test]
+    fn relaunch_args_filters_one_shot_and_hidden_flags() {
+        let raw = vec![
+            OsString::from("/Applications/Picsou.app/Contents/MacOS/picsou"),
+            OsString::from("-psn_0_123456"),
+            OsString::from(crate::HIDDEN),
+            OsString::from(INSTALL_ARG),
+            OsString::from("--custom"),
+        ];
+        assert_eq!(
+            relaunch_args(&raw, true),
+            vec![OsString::from("--custom")]
+        );
+        assert_eq!(
+            relaunch_args(&raw, false),
+            vec![OsString::from(crate::HIDDEN), OsString::from("--custom")]
+        );
+    }
+
+    #[test]
+    fn build_macos_open_args_omits_background_flag_for_foreground_relaunch() {
+        let bundle = Path::new("/Applications/Picsou.app");
+        assert_eq!(
+            build_macos_open_args(bundle, &[], true),
+            vec![
+                OsString::from("-n"),
+                OsString::from("/Applications/Picsou.app"),
+            ]
+        );
+        assert_eq!(
+            build_macos_open_args(bundle, &[OsString::from("--custom")], true),
+            vec![
+                OsString::from("-n"),
+                OsString::from("/Applications/Picsou.app"),
+                OsString::from("--args"),
+                OsString::from("--custom"),
+            ]
+        );
+        assert_eq!(
+            build_macos_open_args(bundle, &[OsString::from(crate::HIDDEN)], false),
+            vec![
+                OsString::from("-n"),
+                OsString::from("-g"),
+                OsString::from("/Applications/Picsou.app"),
+                OsString::from("--args"),
+                OsString::from(crate::HIDDEN),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1025,18 +1331,25 @@ mod tests {
         // 2. While the renderer is blocked (as if waiting on the main thread for `set_tray`),
         //    a concurrent `begin_install` (tray click on the main thread) must not deadlock,
         //    and its `on_transition` callback must also see `UpdateState` unlocked.
-        let guard = tokio::time::timeout(Duration::from_secs(2), async {
-            begin_install(&state, true, "1.3.1", |_| {
-                assert!(
-                    state.machine.try_lock().is_ok(),
-                    "UpdateState mutex must be free during begin_install effect"
-                );
-                assert!(state.snapshot(true, "1.3.1", None).installing);
-                state.notify_render();
-            })
-        })
+        //    Run the synchronous call on a blocking thread so a real deadlock cannot starve
+        //    the `current_thread` test runtime and prevent `timeout` from firing.
+        let install_state = Arc::clone(&state);
+        let guard = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::task::spawn_blocking(move || {
+                begin_install(&install_state, true, "1.3.1", |_| {
+                    assert!(
+                        install_state.machine.try_lock().is_ok(),
+                        "UpdateState mutex must be free during begin_install effect"
+                    );
+                    assert!(install_state.snapshot(true, "1.3.1", None).installing);
+                    install_state.notify_render();
+                })
+            }),
+        )
         .await
         .expect("begin_install must not deadlock while renderer is busy")
+        .expect("begin_install task must not panic")
         .expect("install must start");
 
         // 3. Release the first render; the serialized renderer must then apply `Installing`.
@@ -1135,12 +1448,117 @@ mod tests {
         assert!(!state.is_installing());
     }
 
+    #[tokio::test]
+    async fn run_render_loop_logs_blocking_render_join_error_and_continues() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::sync::Notify;
+
+        let state = Arc::new(UpdateState::default());
+        let rx = state
+            .take_render_rx()
+            .expect("render receiver must be available");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let rendered: Arc<Mutex<Vec<RenderSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let error_logged = Arc::new(Notify::new());
+        let second_rendered = Arc::new(Notify::new());
+
+        let (c, e, r, e_notify, r_notify) = (
+            Arc::clone(&calls),
+            Arc::clone(&errors),
+            Arc::clone(&rendered),
+            Arc::clone(&error_logged),
+            Arc::clone(&second_rendered),
+        );
+        let renderer = tokio::spawn(run_render_loop(
+            Arc::clone(&state.machine),
+            rx,
+            true,
+            "1.3.1",
+            move |snapshot| {
+                let calls = Arc::clone(&c);
+                let errors = Arc::clone(&e);
+                let rendered = Arc::clone(&r);
+                let e_notify = Arc::clone(&e_notify);
+                let r_notify = Arc::clone(&r_notify);
+                async move {
+                    let idx = calls.fetch_add(1, Ordering::SeqCst);
+                    run_blocking_render(
+                        move || {
+                            if idx == 0 {
+                                panic!("simulated render panic");
+                            }
+                            rendered.lock().unwrap().push(snapshot);
+                            r_notify.notify_one();
+                        },
+                        move |line| {
+                            errors.lock().unwrap().push(line);
+                            e_notify.notify_one();
+                        },
+                    )
+                    .await;
+                }
+            },
+        ));
+
+        state.offer(true, "1.3.1", "1.4.0");
+        tokio::time::timeout(Duration::from_secs(2), error_logged.notified())
+            .await
+            .expect("blocking render panic must be logged");
+
+        state.mark_up_to_date(true, "1.3.1");
+        tokio::time::timeout(Duration::from_secs(2), second_rendered.notified())
+            .await
+            .expect("render loop must continue after a blocking render panic");
+
+        {
+            let logged = errors.lock().unwrap();
+            assert_eq!(logged.len(), 1);
+            assert!(
+                logged[0].contains("update renderer task failed:"),
+                "unexpected error log: {}",
+                logged[0]
+            );
+        }
+        {
+            let snaps = rendered.lock().unwrap();
+            assert_eq!(snaps.len(), 1);
+            assert_eq!(snaps[0].tray, TrayState::UpToDate);
+        }
+
+        drop(state);
+        tokio::time::timeout(Duration::from_secs(2), renderer)
+            .await
+            .expect("render loop must exit when senders drop")
+            .unwrap();
+    }
+
     #[test]
     fn update_failed_script_escapes_message_and_uses_text_content() {
         let script = update_failed_script("bad \"sig\" <script>\nline2");
         assert!(script.contains(r#"msg.textContent = "bad \"sig\" <script>\nline2";"#));
         assert!(script.contains(r#"setAttribute("role", "alert")"#));
         assert!(!script.contains("innerHTML"));
+    }
+
+    #[test]
+    fn desktop_ui_and_toast_use_design_system_fonts() {
+        let script = update_failed_script("install error");
+        assert!(script.contains(r#"\"DM Sans Variable\""#));
+        assert!(!script.contains("Plus Jakarta Sans"));
+        assert!(!script.contains("Geist"));
+
+        // The splash styles live in style.css so the CSP can forbid inline styles.
+        let shell_html = include_str!("../../ui/index.html");
+        let shell_css = include_str!("../../ui/style.css");
+        assert!(shell_css.contains(r#""DM Sans Variable""#));
+        assert!(shell_css.contains(r#""Libre Franklin Variable""#));
+        for shell in [shell_html, shell_css] {
+            assert!(!shell.contains("Plus Jakarta Sans"));
+            assert!(!shell.contains("Geist"));
+            assert!(!shell.contains("fonts.googleapis.com"));
+            assert!(!shell.contains("fonts.gstatic.com"));
+        }
     }
 
     #[test]
@@ -1285,19 +1703,20 @@ mod tests {
             serde_json::json!(["allow-restore-backup"])
         );
 
-        let updater_cap: serde_json::Value =
-            serde_json::from_str(include_str!("../capabilities/desktop-updater.json")).unwrap();
-        assert_eq!(updater_cap["local"], false);
-        assert_eq!(updater_cap["windows"], serde_json::json!(["main"]));
+        let cap = match tauri::ipc::RuntimeCapability::build(capability(47823)) {
+            tauri::utils::acl::capability::CapabilityFile::Capability(cap) => cap,
+            _ => panic!("expected a single Capability"),
+        };
+        assert!(!cap.local);
+        assert_eq!(cap.windows, vec!["main"]);
         assert_eq!(
-            updater_cap["remote"]["urls"],
-            serde_json::json!(["http://127.0.0.1:*"])
+            cap.remote.as_ref().map(|r| r.urls.as_slice()),
+            Some(&["http://127.0.0.1:47823".to_owned()][..])
         );
-        let perms: Vec<&str> = updater_cap["permissions"]
-            .as_array()
-            .unwrap()
+        let perms: Vec<&str> = cap
+            .permissions
             .iter()
-            .map(|v| v.as_str().unwrap())
+            .map(|entry| entry.identifier().get())
             .collect();
         assert!(perms.contains(&"allow-get-desktop-update-status"));
         assert!(perms.contains(&"allow-check-desktop-update"));

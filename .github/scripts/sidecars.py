@@ -6,11 +6,12 @@ no workflow file.
   sidecars.py                  JSON list of {"service", "base"}, one per sidecar
   sidecars.py --publish        docker.yml's build matrix: the app image, the demo frontend, then every sidecar
   sidecars.py --select         ci.yml: writes `jobs` (the path filters that matched, $CHANGES,
-                               without `sidecar` when no sidecar leg is left, without
-                               `native-sidecars` when no browserless one is) and `matrix`
+                               without `sidecar` when no sidecar leg is left) and `matrix`
                                (one leg per affected sidecar and runner architecture) to
                                $GITHUB_OUTPUT. $ALL is 'true' when the path filter did not
                                run; $FILES lists the paths the `sidecar` filter matched.
+                               $DRAFT is 'true' on a draft pull request, which drops the
+                               DRAFT_SKIPPED jobs and the sidecar matrix.
   sidecars.py --desktop        the desktop app's runtime pins, read from the Docker files
                                (Java, PostgreSQL major, Python, Playwright) and the sidecar list
                                with a `desktop` flag. Nothing is copied, so nothing drifts.
@@ -110,6 +111,14 @@ def desktop_manifest():
     }
 
 
+# The slow jobs a draft pull request skips: image builds, browsers, and the macOS and
+# Windows runners. Marking the draft ready for review starts the full run.
+DRAFT_SKIPPED = {
+    "compose-sidecar-build", "desktop", "desktop-macos", "desktop-windows", "e2e",
+    "release-deployment", "sidecar",
+}
+
+
 def main(args):
     if not args:
         print(json.dumps(inventory()))
@@ -122,9 +131,11 @@ def main(args):
         jobs = [job for job in json.loads(os.environ.get("CHANGES") or "[]") if job != "workflows"]
         if not selected:
             jobs = [job for job in jobs if job != "sidecar"]
-        # The macOS and Windows runs cover the browserless sidecars only.
-        if not any(leg["base"] == "python" and desktop_served(leg) for leg in selected):
-            jobs = [job for job in jobs if job != "native-sidecars"]
+        # With $ALL the job conditions ignore `jobs` and run everything, the sidecar job
+        # included, so its matrix must stay full.
+        if os.environ.get("DRAFT") == "true" and os.environ.get("ALL") != "true":
+            jobs = [job for job in jobs if job not in DRAFT_SKIPPED]
+            selected = []
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"jobs={json.dumps(jobs)}\nmatrix={json.dumps(selected)}\n")
     else:

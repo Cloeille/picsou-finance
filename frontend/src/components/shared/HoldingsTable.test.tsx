@@ -188,4 +188,50 @@ describe('HoldingsTable logos', () => {
     expect(rowFor('AAPL').queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByText('accounts.holdings')).toBeInTheDocument()
   })
+
+  it('opens row detail on click and exposes edit, classify, and delete in the actions menu without triggering row select', async () => {
+    const onSelect = vi.fn()
+    const onEdit = vi.fn()
+    const onClassify = vi.fn()
+    const onDelete = vi.fn()
+    render(
+      <HoldingsTable
+        holdings={[AAPL]}
+        onSelect={onSelect}
+        onEdit={onEdit}
+        onClassify={onClassify}
+        onDelete={onDelete}
+      />,
+    )
+
+    fireEvent.click(screen.getByText('Apple'))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenCalledWith(AAPL)
+
+    const actionsBtn = screen.getByRole('button', { name: 'common.actions' })
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false })
+    fireEvent.click(actionsBtn)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'common.edit' }))
+    expect(onEdit).toHaveBeenCalledWith(AAPL)
+
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false })
+    fireEvent.click(actionsBtn)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'analysis.classification.action' }))
+    expect(onClassify).toHaveBeenCalledWith(AAPL)
+
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false })
+    fireEvent.click(actionsBtn)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'common.delete' }))
+    expect(onDelete).toHaveBeenCalledWith(AAPL)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+
+    // Keyboard Enter/Space on the row itself opens detail, while Enter on the actions button does not.
+    const row = screen.getByText('Apple').closest('tr')!
+    fireEvent.keyDown(row, { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    fireEvent.keyDown(actionsBtn, { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledTimes(2)
+  })
 })

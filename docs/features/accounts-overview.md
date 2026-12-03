@@ -1,10 +1,10 @@
-# Feature: Accounts Overview (PnL chart + summary card + asset type filters)
+# Feature: Accounts Overview (PnL & balance history charts + summary card + asset type filters)
 
-> Last updated: 2026-11-26
+> Last updated: 2026-11-29
 
 ## Context
 
-The Accounts page (`/accounts`) shows a grid of account cards. Users need a visual overview of PnL evolution over time, with the ability to filter by asset type (stocks, savings, crypto, etc.). A summary card at top shows the total balance and PnL for the current filter, similar to the Dashboard hero card.
+The Accounts page (`/accounts`) shows a grid of account cards. Users need a visual overview of PnL evolution over time for assets with a cost basis, and balance evolution over time for cash-only filters (`CHECKING`, `SAVINGS`), with the ability to filter by asset type (stocks, savings, crypto, etc.). A summary card at top shows the total balance and PnL for the current filter, similar to the Dashboard hero card.
 
 ## How it works
 
@@ -208,10 +208,35 @@ Data preparation depends on the active filter:
 The chart is rendered on the same `hasPnl` test as the summary line, so the Immobilier filter now
 draws a curve too: historical balance minus a constant cost basis, over real data — the daily
 snapshot job already records the balance `PropertyValuationService` writes each month. For cash-only
-filters (SAVINGS, CHECKING) the chart stays hidden, since PnL is always 0.
+filters (`SAVINGS`, `CHECKING`), PnL is always 0, so the PnL chart is replaced by the balance
+history chart below.
 
 Both branches of `chartPnlData` group by **account object**, not by id string, because a property's
 PnL is only computable from the account itself — that is where its cost basis lives.
+
+### Balance history chart (cash-only filters)
+
+When the active filter is `CHECKING` or `SAVINGS` and at least one non-pocket account matches it,
+the page renders the summed balance over time in place of the hidden PnL chart, using the shared
+`NetWorthChart` component (`showInvested={false}`, `totalLabel={t('accounts.balance')}`) and its
+`TimeRangeSelector`, restricted through `ranges` to `7D`, `1M`, `3M`, `YTD`, `1Y` and `ALL`
+(default `1Y`). `24H` is left out: cash balances only change when a sync records a snapshot, so
+the intraday series would be a flat line drawn from the live balance.
+
+- **Data source**: `useHistory(cashAccountIds, 1200)` (`GET /api/history?accountIds=...&months=1200&split=false`),
+  enabled only when a cash filter is active and non-empty. Querying only the filtered non-pocket cash
+  account IDs lets the backend scope snapshot dates to those accounts (avoiding leading zero-balance
+  dates from older unrelated accounts) while applying ownership-share weighting and EUR conversion.
+  The full history is fetched once and `NetWorthChart` crops it to the selected range, so changing
+  the range never refetches.
+- **Card lifecycle**: the card renders whenever the filter shows the chart. A skeleton replaces the
+  chart only while the first response for the account set is loading. When the selected range holds
+  no point (for example, every snapshot is older than a year on `1Y`), `NetWorthChart` keeps its
+  range selector and shows `EmptyChartState` with `dashboard.noHistoryForRange`, so `ALL` stays
+  one click away.
+- **Styling & privacy**: draws the Growth Green (`--chart-1`) dot-free area curve with a hairline
+  grid, dynamic `yAxisWidth` (`money.tick`), neutral Ledger Ink tooltip amounts, and full privacy-mode
+  masking on both the Y axis and tooltip.
 
 ### Asset type filters
 
@@ -225,15 +250,22 @@ Seven asset categories defined in `AccountsPage.tsx`:
 | CHECKING | CHECKING | `#0ea5e9` |
 | CRYPTO | CRYPTO | `#f97316` |
 | REAL_ESTATE | REAL_ESTATE, SCPI | `#a855f7` |
-| OTHER | OTHER | see `AccountsPage.tsx` |
+| OTHER | OTHER, CROWDFUNDING | see `AccountsPage.tsx` |
 
 The filter affects the summary card, chart, and account card grid simultaneously.
 
 ### History fetching
 
-`useAllAccountsHistory` fetches `/accounts/{id}/history` for every account in parallel, merges all snapshots into a unified time series, and forward-fills missing values. It returns `{ balances, invested }` — two parallel arrays of `{ date, [accountId]: value }` points. Both are forward-filled independently.
+The page issues at most two `useHistory` queries, both against `GET /api/history`:
 
-It also injects each account's current balance at today's date if no snapshot exists for today, and carries the latest known `investedAmount` forward.
+- `useHistory(allAccountIds, 12, true)` covers every non-pocket account over 12 months with
+  `split=true`, so each `NetWorthPoint` carries an `accounts` map of per-account `{ total, invested, pnl }`.
+  The PnL chart and the summary card's PnL read that breakdown for the filtered accounts.
+- `useHistory(cashAccountIds, 1200)` runs only on `CHECKING` / `SAVINGS` and returns the summed
+  series (`split=false`) for the filtered cash accounts, as described in the balance history chart above.
+
+The backend builds both series from the stored balance snapshots, with ownership-share weighting
+and EUR conversion.
 
 ### Key files
 
@@ -244,7 +276,9 @@ It also injects each account's current balance at today's date if no snapshot ex
 - `frontend/src/components/shared/AccountCard.tsx` — one card; `AccountAvatar` / `PropertyAvatar`
 - `frontend/src/lib/property-icons.ts` — `PROPERTY_KIND_ICONS`, shared with `AddPropertyModal`
 - `frontend/src/components/shared/AccountsStackedChart.tsx` — PnL line chart component
-- `frontend/src/features/accounts/hooks.ts` — `useAllAccountsHistory` hook (returns `AccountsHistoryData`)
+- `frontend/src/components/shared/NetWorthChart.tsx` — summed balance area chart reused for `CHECKING` / `SAVINGS` (`showInvested={false}`, `totalLabel`)
+- `frontend/src/features/history/hooks.ts` — `useHistory` hook (`GET /api/history`)
+- `frontend/src/components/shared/TimeRangeSelector.tsx` — range buttons; `ranges` limits the ones offered
 - `frontend/src/demo/index.ts` — mock history data (12 months per account)
 
 ### Flow
@@ -252,10 +286,12 @@ It also injects each account's current balance at today's date if no snapshot ex
 ```
 AccountsPage
   ├─ useAccounts()                    → list of all accounts
-  ├─ useAllAccountsHistory()          → { balances, invested } merged time series
+  ├─ useHistory(allAccountIds, 12, true) → split time series for PnL & summary
+  ├─ useHistory(cashAccountIds, 1200) → full summed cash balance series (only on CHECKING / SAVINGS)
   │
-  ├─ filteredAccounts (useMemo)       → accounts matching current filter
-  ├─ hasHoldings                      → true if any filtered account is investment type
+  ├─ filteredNonPockets (useMemo)     → non-pocket accounts matching current filter
+  ├─ hasPnl                           → true if any filtered account has holdings or measurable property gain
+  ├─ showBalanceChart                 → true on CHECKING / SAVINGS with non-empty filteredNonPockets
   │
   ├─ Summary card (totalBalance + PnL)
   │
@@ -263,7 +299,8 @@ AccountsPage
   │   ├─ ALL  → aggregate (balance - invested) per type group per date
   │   └─ else → (balance - invested) per individual account per date
   │
-  ├─ <AccountsStackedChart> (only if hasHoldings)
+  ├─ <AccountsStackedChart> (when hasPnl)
+  ├─ <NetWorthChart showInvested={false} ranges={CASH_BALANCE_RANGES}> (when showBalanceChart)
   │
   └─ Account card grid
 ```
@@ -277,7 +314,7 @@ AccountsPage
 | `LineChart` instead of stacked `AreaChart` | PnL can be negative — stacking breaks with negative values | Stacked areas with clamping |
 | Separate `balances` / `invested` arrays from hook | Clean separation — chart consumes computed PnL, not raw data | Single array with `inv_` prefixed keys |
 | Forward-fill missing balance and invested values | Accounts may not have snapshots for every date; chart needs continuous data | Interpolation (would invent non-real values) |
-| Hide chart for cash-only filters | SAVINGS/CHECKING have PnL = 0 — a flat line chart adds no value | Show empty chart with flat zero lines |
+| Summed balance chart via `NetWorthChart` for `CHECKING` / `SAVINGS` | Cash accounts have PnL = 0; showing their summed balance matches the summary card above, follows Growth Green + Ledger Ink rules, and scopes snapshot dates to cash accounts via `useHistory(cashAccountIds)` | Hiding the chart completely, or drawing one colored PnL-styled line per cash account |
 
 ## Gotchas / Pitfalls
 
@@ -300,7 +337,6 @@ AccountsPage
 - **`Account.id` cast to `number`** — virtual group accounts use string keys (`'STOCKS'`, `'CRYPTO'`) cast as `number` via `as unknown as number`. This works because Recharts uses `dataKey` as a string lookup, but it's fragile.
 - **`totalInvested` relies on the last invested point** — if an account has no snapshots at all, its invested amount is 0 and PnL equals its full balance. This is correct for newly created accounts where balance = invested.
 - **Cash accounts have `investedAmount = balance`** — set by `AccountService.calculateInvestedAmount()` which returns `currentBalance` for accounts without holdings. This means their PnL = 0.
-- **`useAllAccountsHistory` returns `AccountsHistoryData`** — not a flat array. Consumers must destructure `{ balances, invested }`.
 - **Demo mock history** — `generateHistory()` in `frontend/src/demo/index.ts` creates 12 monthly points. The last point should match the account's `currentBalance` to stay consistent.
 
 ## Tests
@@ -325,12 +361,12 @@ AccountsPage
   the scheduled payment with its cadence, rows hidden when null, nothing without a contract.
   `AccountDetailPage.test.tsx` shows the section on an assurance-vie with contract figures and
   leaves it off otherwise.
-- `frontend/src/pages/accounts/AccountsPage.test.tsx` — verifies the header action buttons share a wrapping container (`flex flex-wrap`) for mobile viewports, alongside Immobilier PnL, closed peer loans, category filters, and account reordering.
-- Nothing covers the PnL chart, the summary card or the filters yet.
+- `frontend/src/pages/accounts/AccountsPage.test.tsx` — verifies the header action buttons share a wrapping container (`flex flex-wrap`) for mobile viewports, Immobilier PnL, closed peer loans, category filters, account reordering, and the balance history chart for `CHECKING` and `SAVINGS` (plus the unchanged PnL chart on other filters, a single full-history query without `24H`, and a card that stays when the history is empty).
+- `frontend/src/components/shared/NetWorthChart.test.tsx` & `frontend/src/lib/money-axis.test.tsx` — cover `totalLabel`, `showInvested={false}` (neutral Ledger Ink tooltip without invested/PnL rows), the empty state that keeps the range selector, and live privacy-mode masking of the Y axis.
 
 ## Links
 
-- i18n keys: `accounts.lifeContract.*`, `accounts.pnl`, `accounts.total`, `accounts.filters.*`, `accounts.lastSync`,
+- i18n keys: `accounts.lifeContract.*`, `accounts.pnl`, `accounts.balance`, `accounts.balanceHistory`, `accounts.total`, `accounts.filters.*`, `accounts.lastSync`,
   `accounts.lastValuation`, `property.kind.*`
 - Related: [dashboard-time-range-isolation.md](./dashboard-time-range-isolation.md) — Dashboard PnL chart
 - Related: [live-prices-holdings.md](./live-prices-holdings.md) — per-holding PnL calculation

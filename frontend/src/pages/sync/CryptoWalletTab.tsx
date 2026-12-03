@@ -19,14 +19,7 @@ import {
   ArrowsClockwise,
   Trash,
 } from '@phosphor-icons/react'
-import type { ChainType } from '@/types/api'
 import { extractErrorMessage, formatApiError } from '@/lib/errors'
-
-const CHAIN_COLORS: Record<ChainType, string> = {
-  BITCOIN: 'bg-orange-500/15 text-orange-600 dark:text-orange-400',
-  EVM: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
-  SOLANA: 'bg-purple-500/15 text-purple-600 dark:text-purple-400',
-}
 
 function truncateAddress(address: string): string {
   if (address.length <= 12) return address
@@ -117,7 +110,7 @@ export function CryptoWalletTab() {
                       {wallet.label && (
                         <span className="font-medium">{wallet.label}</span>
                       )}
-                      <Badge className={CHAIN_COLORS[wallet.chain]}>
+                      <Badge variant="secondary">
                         {wallet.chain}
                       </Badge>
                     </div>
@@ -135,6 +128,7 @@ export function CryptoWalletTab() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
+                      aria-label={t('sync.wallets.sync')}
                       onClick={() => syncMutation.mutate(wallet.id)}
                       // Disables EVERY row while any sync is in flight, deliberately. One
                       // shared mutation drives all rows, so starting a second sync before
@@ -148,6 +142,7 @@ export function CryptoWalletTab() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
+                      aria-label={t('sync.wallets.remove')}
                       onClick={() => setRemovingId(wallet.id)}
                     >
                       <Trash />

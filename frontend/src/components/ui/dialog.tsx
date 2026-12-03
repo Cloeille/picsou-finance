@@ -45,12 +45,22 @@ function DialogOverlay({
   )
 }
 
+const DIALOG_SIZE_CLASSES = {
+  sm: "sm:max-w-md",
+  md: "sm:max-w-lg",
+  lg: "sm:max-w-2xl",
+} as const
+
+export type DialogSize = keyof typeof DIALOG_SIZE_CLASSES
+
 function DialogContent({
   className,
   children,
+  size = "md",
   showCloseButton = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  size?: DialogSize
   showCloseButton?: boolean
 }) {
   return (
@@ -59,8 +69,10 @@ function DialogContent({
       <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
         <DialogPrimitive.Content
           data-slot="dialog-content"
+          data-size={size}
           className={cn(
-            "pointer-events-auto relative grid max-h-[calc(100dvh-2rem)] w-full max-w-full grid-cols-1 gap-5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-border/60 bg-popover p-6 text-sm/relaxed text-popover-foreground shadow-lg duration-150 outline-none *:min-w-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-lg data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+            "pointer-events-auto relative grid max-h-[calc(100dvh-2rem)] w-full max-w-full grid-cols-1 gap-5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-border/60 bg-popover p-6 text-sm/relaxed text-popover-foreground shadow-lg duration-150 outline-none *:min-w-0 sm:max-h-[calc(100dvh-3rem)] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+            DIALOG_SIZE_CLASSES[size],
             className
           )}
           {...props}

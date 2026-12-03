@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GoalMonthEntry, GoalProgress } from '@/types/api'
@@ -29,11 +29,16 @@ const months: GoalMonthEntry[] = [
   month('2026-11', null),
 ]
 
+const hooks = vi.hoisted(() => ({
+  useGoal: vi.fn(),
+  useGoalMonths: vi.fn(),
+}))
+
 const mutation = () => ({ mutate: vi.fn(), isPending: false })
 
 vi.mock('@/features/goals/hooks', () => ({
-  useGoal: () => ({ data: goal, isLoading: false, error: null }),
-  useGoalMonths: () => ({ data: months, isLoading: false }),
+  useGoal: hooks.useGoal,
+  useGoalMonths: hooks.useGoalMonths,
   useSetMonthOverride: mutation,
   useDeleteMonthOverride: mutation,
   useSetManualContribution: mutation,
@@ -47,6 +52,8 @@ const { GoalCalendarPage } = await import('./GoalCalendarPage')
 const scrolledIntoView: Element[] = []
 
 beforeEach(() => {
+  hooks.useGoal.mockReturnValue({ data: goal, isLoading: false, error: null })
+  hooks.useGoalMonths.mockReturnValue({ data: months, isLoading: false })
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 9, 31, 12))
   window.matchMedia = vi.fn().mockReturnValue({
@@ -117,5 +124,55 @@ describe('GoalCalendarPage year grid', () => {
 
     const legend = screen.getByText('goals.legendProgress').parentElement!
     expect(within(legend).getByText('goals.legendOvershoot')).toBeInTheDocument()
+  })
+
+  it('uses primary ink for achieved percentages and separates the overshoot arc from the base ring', () => {
+    renderPage()
+
+    const october = monthButton('Oct.')
+    const pctLabel = within(october).getByText(/\+8\s%/)
+    // jsdom 31 resolves var() in computed styles, so read the inline declaration.
+    expect(pctLabel.style.color).toBe('var(--primary)')
+
+    const circles = october.querySelectorAll('svg circle')
+    expect(circles).toHaveLength(3)
+    expect(circles[1]).toHaveAttribute('stroke', 'var(--chart-4)')
+    expect(circles[2]).toHaveAttribute('stroke', 'var(--foreground)')
+  })
+
+  it('links back to /goals with common.back in loaded, loading, and error states', () => {
+    const view = renderPage()
+
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/goals')
+    expect(screen.queryByRole('button', { name: 'goals.title' })).not.toBeInTheDocument()
+    view.unmount()
+
+    hooks.useGoal.mockReturnValue({ data: undefined, isLoading: true, error: null })
+    const loadingView = renderPage()
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/goals')
+    loadingView.unmount()
+
+    hooks.useGoal.mockReturnValue({ data: undefined, isLoading: false, error: new Error('Not found') })
+    renderPage()
+    expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/goals')
+    expect(screen.getByText('Not found')).toBeInTheDocument()
+  })
+
+  it('resets the side panel override input when switching to another month on desktop', () => {
+    hooks.useGoalMonths.mockReturnValue({
+      data: [
+        { yearMonth: '2026-08', objective: 1000, actual: 1000, manualActual: null, override: 500, effective: 1000 },
+        { yearMonth: '2026-09', objective: 1000, actual: 900, manualActual: null, override: 800, effective: 900 },
+      ],
+      isLoading: false,
+    })
+    renderPage()
+
+    fireEvent.click(monthButton('Août'))
+    expect(screen.getByDisplayValue('500')).toBeInTheDocument()
+
+    fireEvent.click(monthButton('Sept.'))
+    expect(screen.getByDisplayValue('800')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('500')).not.toBeInTheDocument()
   })
 })

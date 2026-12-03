@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import {
   Check,
   CaretDown,
@@ -61,10 +61,13 @@ import {
   useStartCategorizeAi,
   useUncategorized,
 } from '@/features/budget/hooks'
-import { useAdminSettings } from '@/features/admin/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { buildBackState } from '@/lib/back-navigation'
+import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, getLocale } from '@/lib/utils'
+import { extractErrorMessage } from '@/lib/errors'
+import { toast } from 'sonner'
 import type { Category, RuleMatchType, UncategorizedTransaction } from '@/types/api'
 
 type RulePayload = {
@@ -236,7 +239,7 @@ function InboxRow({ tx, categories }: {
           <p className="truncate text-sm font-medium text-foreground" title={rawLabel}>
             {title}
           </p>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
             <span className="tabular-nums">{formatDate(tx.date, getLocale())}</span>
             <span>{tx.amount >= 0 ? t('budget.categorize.incoming') : t('budget.categorize.outgoing')}</span>
             {detail && (
@@ -245,9 +248,21 @@ function InboxRow({ tx, categories }: {
               </span>
             )}
             {rulePayload != null && (
-              <Badge variant="outline" className="h-5 px-1.5 text-xs">
-                {t('budget.rule.ruleActive', { pattern: rulePayload.pattern })}
-                {rulePayload.applyToIds.length > 0 && ` (+${rulePayload.applyToIds.length})`}
+              <Badge
+                variant="outline"
+                className="h-5 max-w-full min-w-0 shrink justify-start gap-1 px-1.5 text-xs"
+                title={
+                  rulePayload.applyToIds.length > 0
+                    ? `${t('budget.rule.ruleActive', { pattern: rulePayload.pattern })} (+${rulePayload.applyToIds.length})`
+                    : t('budget.rule.ruleActive', { pattern: rulePayload.pattern })
+                }
+              >
+                <span className="truncate">
+                  {t('budget.rule.ruleActive', { pattern: rulePayload.pattern })}
+                </span>
+                {rulePayload.applyToIds.length > 0 && (
+                  <span className="shrink-0 tabular-nums">{`(+${rulePayload.applyToIds.length})`}</span>
+                )}
               </Badge>
             )}
           </div>
@@ -255,8 +270,8 @@ function InboxRow({ tx, categories }: {
         {/* Mobile amount sits on top right */}
         <span
           className={cn(
-            'shrink-0 text-sm font-semibold tabular-nums lg:hidden',
-            tx.amount >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground',
+            'shrink-0 text-sm font-semibold tabular-nums text-foreground lg:hidden',
+            signedAmountClass(tx.amount, { negative: 'neutral' }),
           )}
         >
           <CurrencyDisplay value={tx.amount} showSign />
@@ -267,8 +282,8 @@ function InboxRow({ tx, categories }: {
       <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
         <span
           className={cn(
-            'mr-2 hidden min-w-24 text-right text-sm font-semibold tabular-nums lg:inline-block',
-            tx.amount >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground',
+            'mr-2 hidden min-w-24 text-right text-sm font-semibold tabular-nums text-foreground lg:inline-block',
+            signedAmountClass(tx.amount, { negative: 'neutral' }),
           )}
         >
           <CurrencyDisplay value={tx.amount} showSign />
@@ -339,7 +354,7 @@ function InboxRow({ tx, categories }: {
             <SheetHeader className="mb-4 p-0">
               <SheetTitle>{t('budget.categorize.createRule')}</SheetTitle>
             </SheetHeader>
-            {pickerContent}
+            {rulePickerOpen && pickerContent}
           </SheetContent>
         </Sheet>
       ) : (
@@ -348,7 +363,7 @@ function InboxRow({ tx, categories }: {
             <DialogHeader>
               <DialogTitle>{t('budget.categorize.createRule')}</DialogTitle>
             </DialogHeader>
-            {pickerContent}
+            {rulePickerOpen && pickerContent}
           </DialogContent>
         </Dialog>
       )}
@@ -359,18 +374,17 @@ function InboxRow({ tx, categories }: {
 export function CategorizeTab() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
   const setAdvancedMode = useAppStore((s) => s.setAdvancedMode)
   const { data: txs, isLoading, isError, refetch } = useUncategorized()
   const { data: categories } = useCategories()
   const { data: settings } = useBudgetSettings()
-  const { data: adminSettings } = useAdminSettings(isAdmin)
   const recategorize = useRecategorize()
-  const aiEnabled = !!settings?.aiCategorizationEnabled
-  const aiProvider = adminSettings?.ai?.provider
-  const aiConfigured = !isAdmin || (aiProvider != null && aiProvider !== 'none')
-  const canRunAi = aiEnabled && aiConfigured
+  // No switch: configuring a provider is what makes the action available, and the job only runs
+  // when the member picks it from this menu.
+  const canRunAi = settings?.aiAvailable === true
   const aiStatus = useCategorizeAiStatus(canRunAi)
   const startAi = useStartCategorizeAi()
   const qc = useQueryClient()
@@ -462,7 +476,17 @@ export function CategorizeTab() {
 
                 <DropdownMenuItem
                   disabled={recategorize.isPending}
-                  onSelect={() => recategorize.mutate()}
+                  onSelect={() =>
+                    recategorize.mutate(undefined, {
+                      // The result is otherwise invisible when no rule matches, and the click
+                      // looked like it did nothing.
+                      onSuccess: ({ categorized }) =>
+                        categorized > 0
+                          ? toast.success(t('budget.categorize.recategorized', { count: categorized }))
+                          : toast(t('budget.categorize.recategorizedNone')),
+                      onError: (err) => toast.error(extractErrorMessage(err, t('common.error'))),
+                    })
+                  }
                 >
                   <ArrowsClockwise className={cn('size-4', recategorize.isPending && 'animate-spin')} aria-hidden="true" />
                   <span>{t('budget.categorize.recategorize')}</span>
@@ -476,21 +500,21 @@ export function CategorizeTab() {
                 {isAdmin && isAdvancedMode && (
                   <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => navigate('/admin?tab=ai')}>
+                    <DropdownMenuItem onSelect={() => navigate('/admin?tab=ai', { state: buildBackState(location) })}>
                       <GearSix className="size-4" aria-hidden="true" />
                       <span>{canRunAi ? t('budget.categorize.aiSettings') : t('budget.categorize.configureAi')}</span>
                     </DropdownMenuItem>
                   </>
                 )}
 
-                {isAdmin && !isAdvancedMode && aiProvider === 'none' && (
+                {isAdmin && !isAdvancedMode && !canRunAi && (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       className="items-start"
                       onSelect={() => {
                         setAdvancedMode(true)
-                        navigate('/admin?tab=ai')
+                        navigate('/admin?tab=ai', { state: buildBackState(location) })
                       }}
                     >
                       <GearSix className="mt-0.5 size-4" aria-hidden="true" />

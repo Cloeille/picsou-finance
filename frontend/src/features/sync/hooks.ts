@@ -1,6 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
+import type { QueryKey, UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 import { trackFeature } from '@/lib/telemetry'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
@@ -85,6 +85,8 @@ export function useCompleteBankSync() {
   return useInvalidatingMutation({
     // `state` is the OAuth nonce echoed on the redirect — dropping it would
     // route the backend into the legacy latest-CREATED guess.
+    // Settled invalidation refreshes connection rows even when completion records a failure code.
+    when: 'settled',
     mutationFn: ({ code, state }: { code: string; state?: string | null }) => bankSyncApi.complete(code, state),
     invalidates: [syncKeys.banks(), ...ACCOUNT_VIEWS],
   })
@@ -92,6 +94,7 @@ export function useCompleteBankSync() {
 
 export function useRetryBankSync() {
   return useInvalidatingMutation({
+    when: 'settled',
     mutationFn: (id: number) => bankSyncApi.retry(id),
     invalidates: [syncKeys.banks(), ...ACCOUNT_VIEWS],
   })
@@ -115,12 +118,48 @@ export function useDeleteBankConnection() {
   })
 }
 
+/**
+ * Invalidates dependent views only when a polled sync transitions into `SUCCESS` or advances to a
+ * newer `lastSyncCompletedAt` after mount — never on initial mount for an already-completed sync.
+ */
+function useRefreshOnSyncCompletion(
+  scopeKey: string,
+  hasData: boolean,
+  syncStatus: string | undefined,
+  completedAt: string | null | undefined,
+  keys: readonly QueryKey[],
+) {
+  const queryClient = useQueryClient()
+  const prevRef = useRef<{
+    scopeKey: string
+    syncStatus: string | undefined
+    completedAt: string | null | undefined
+  } | null>(null)
+
+  useEffect(() => {
+    if (!hasData) return
+    const prev = prevRef.current
+    prevRef.current = { scopeKey, syncStatus, completedAt }
+
+    // Seed baseline on first observed status (or when switching provider) so opening a screen
+    // with a previously completed sync does not defeat cached views' staleTime.
+    if (!prev || prev.scopeKey !== scopeKey) return
+
+    if (
+      syncStatus === 'SUCCESS'
+      && completedAt
+      && (prev.syncStatus !== 'SUCCESS' || prev.completedAt !== completedAt)
+    ) {
+      for (const key of keys) queryClient.invalidateQueries({ queryKey: key })
+    }
+  }, [completedAt, hasData, keys, queryClient, scopeKey, syncStatus])
+}
+
 // ---------------------------------------------------------------------------
 // Trade Republic
 // ---------------------------------------------------------------------------
 
 export function useTrSessionStatus() {
-  const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: syncKeys.tr(),
     queryFn: trApi.getSessionStatus,
@@ -131,14 +170,15 @@ export function useTrSessionStatus() {
       return state === 'QUEUED' || state === 'RUNNING' ? 1_500 : 60_000
     },
   })
-  const completedAt = query.data?.lastSyncCompletedAt
-  const succeeded = query.data?.syncStatus === 'SUCCESS'
 
-  // The queued sync imports in the background: refresh the account views once it has landed.
-  useEffect(() => {
-    if (!succeeded || !completedAt) return
-    for (const key of ACCOUNT_VIEWS) queryClient.invalidateQueries({ queryKey: key })
-  }, [completedAt, queryClient, succeeded])
+  // The queued sync imports in the background: refresh the account views once a new one lands.
+  useRefreshOnSyncCompletion(
+    'tr',
+    query.data !== undefined,
+    query.data?.syncStatus,
+    query.data?.lastSyncCompletedAt,
+    ACCOUNT_VIEWS,
+  )
 
   return query
 }
@@ -198,7 +238,6 @@ const entryOf = (id: SidecarProviderId): SidecarProviderEntry => sidecarProvider
  */
 export function useProviderStatus<I extends SidecarProviderId>(id: I): UseQueryResult<ProviderStatus<I>> {
   const { queryKey, getStatus, refreshOnSuccess } = entryOf(id)
-  const queryClient = useQueryClient()
   const query = useQuery({
     queryKey,
     queryFn: getStatus,
@@ -208,13 +247,14 @@ export function useProviderStatus<I extends SidecarProviderId>(id: I): UseQueryR
       return state === 'QUEUED' || state === 'RUNNING' ? 1_500 : 30_000
     },
   })
-  const completedAt = query.data?.lastSyncCompletedAt
-  const succeeded = query.data?.syncStatus === 'SUCCESS'
 
-  useEffect(() => {
-    if (!succeeded || !completedAt) return
-    for (const key of refreshOnSuccess) queryClient.invalidateQueries({ queryKey: key })
-  }, [completedAt, queryClient, refreshOnSuccess, succeeded])
+  useRefreshOnSyncCompletion(
+    id,
+    query.data !== undefined,
+    query.data?.syncStatus,
+    query.data?.lastSyncCompletedAt,
+    refreshOnSuccess,
+  )
 
   return query as UseQueryResult<ProviderStatus<I>>
 }

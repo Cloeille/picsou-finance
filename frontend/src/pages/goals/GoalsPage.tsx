@@ -1,25 +1,33 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGoals, useCreateGoal, useUpdateGoal, useDeleteGoal } from '@/features/goals/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
 import { useMemberProfile } from '@/features/profile/hooks'
 import { AllocationPicker } from './AllocationPicker'
-import { allocatedTotal, hasIncompleteAllocations } from './plan-math'
-import { SavingsRateCard } from './SavingsRateCard'
+import {
+  allocatedTotal,
+  hasIncompleteAllocations,
+  planSchedule,
+  planStatus,
+  type PlanStatus,
+} from './plan-math'
+import { SavingsRateSummary } from './SavingsRateSummary'
+import { parseGoalEditParam, parseRecurringGoalPrefill } from '@/pages/analysis/projection-inflow'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton'
-import { GoalDetailModal } from './GoalDetailModal'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NumericInput } from '@/components/shared/NumericInput'
 import { DateInput } from '@/components/shared/DateInput'
-import { formatDate, formatPercent, parseAmount } from '@/lib/utils'
+import { buildBackState } from '@/lib/back-navigation'
+import { formatApiError } from '@/lib/errors'
+import { formatDate, formatPercent, parseAmount, toLocalIsoDate } from '@/lib/utils'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
@@ -34,9 +42,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
+  CalendarBlank,
   Target,
   Plus,
   PencilSimple,
@@ -66,6 +76,8 @@ const emptyForm = {
 export function GoalsPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const { data: goals, isLoading, isError, refetch } = useGoals()
   const { data: accounts } = useAccounts()
@@ -74,24 +86,62 @@ export function GoalsPage() {
   const updateGoal = useUpdateGoal()
   const deleteGoal = useDeleteGoal()
 
-  const [showForm, setShowForm] = useState(false)
+  const [showForm, setShowForm] = useState(() => parseRecurringGoalPrefill(searchParams).open)
   const [editingGoal, setEditingGoal] = useState<GoalProgress | null>(null)
   const [deleteId, setDeleteId] = useState<number | null>(null)
-  const [form, setForm] = useState(emptyForm)
-  const [detailGoalId, setDetailGoalId] = useState<number | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const formSessionRef = useRef(0)
+  const [form, setForm] = useState(() => {
+    const prefill = parseRecurringGoalPrefill(searchParams)
+    if (!prefill.open) return emptyForm
+    return {
+      ...emptyForm,
+      type: 'RECURRING_INVESTMENT' as GoalType,
+      monthlyAmount: prefill.monthlyAmount,
+      accountIds: prefill.accountIds,
+    }
+  })
+  // `?edit=<id>`, from the projection or goal detail page: open that goal's form once loaded.
+  const [pendingEditId, setPendingEditId] = useState(() => parseGoalEditParam(searchParams))
+  // Captured once from navigation state when entering via `?edit=<id>`, cleared on any manual open
+  // or when the target goal is missing so stale navigation state never hijacks later forms.
+  const [editReturn, setEditReturn] = useState<{ to: string; state: unknown } | null>(() => {
+    if (parseGoalEditParam(searchParams) == null) return null
+    const navState = location.state as { returnTo?: unknown; returnState?: unknown } | null
+    if (
+      typeof navState?.returnTo === 'string' &&
+      /^\/goals\/\d+(?:\/calendar)?(?:\?tab=(?:overview|calendar))?$/.test(navState.returnTo)
+    ) {
+      return { to: navState.returnTo, state: navState.returnState }
+    }
+    return null
+  })
   // Lazy initializer, not a bare `new Date()` in render: the React Compiler's `purity` rule
   // forbids reading the clock while rendering, and a date that changed every render would
   // re-evaluate which plans are running on every keystroke.
-  const [today] = useState(() => new Date().toISOString().slice(0, 10))
+  const [today] = useState(() => toLocalIsoDate())
+
+  // Only keep account IDs present in the loaded accounts list so an invalid or non-owned
+  // `accountId` query param never triggers a 404 holdings request or enables a doomed submit.
+  const loadedAccountIds = accounts ? new Set(accounts.map((a) => a.id)) : null
+  const validAccountIds = loadedAccountIds
+    ? form.accountIds.filter((id) => loadedAccountIds.has(id))
+    : []
 
   const openCreate = () => {
+    formSessionRef.current += 1
+    setEditReturn(null)
     setEditingGoal(null)
+    setFormError(null)
     setForm(emptyForm)
     setShowForm(true)
   }
 
-  const openEdit = (goal: GoalProgress) => {
+  const openEdit = (goal: GoalProgress, preserveReturn = false) => {
+    if (!preserveReturn) setEditReturn(null)
     setEditingGoal(goal)
+    setFormError(null)
     setForm({
       name: goal.name,
       type: goal.type,
@@ -107,13 +157,38 @@ export function GoalsPage() {
     setShowForm(true)
   }
 
+  if (pendingEditId != null && goals) {
+    setPendingEditId(null)
+    const target = goals.find((g) => g.id === pendingEditId)
+    if (target) {
+      openEdit(target, true)
+    } else {
+      setEditReturn(null)
+    }
+  }
+
   const closeForm = () => {
+    formSessionRef.current += 1
+    const returnTarget = editReturn
+    setEditReturn(null)
     setShowForm(false)
     setEditingGoal(null)
+    setFormError(null)
+    if (returnTarget) {
+      navigate(returnTarget.to, { replace: true, state: returnTarget.state })
+      return
+    }
+    const linkParams = ['create', 'amount', 'accountId', 'edit']
+    if (linkParams.some((key) => searchParams.has(key))) {
+      const next = new URLSearchParams(searchParams)
+      for (const key of linkParams) next.delete(key)
+      setSearchParams(next, { replace: true })
+    }
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (validAccountIds.length === 0) return
     // The two shapes send different halves; the backend defaults an omitted type, but being
     // explicit here keeps the payload readable in the network tab.
     const recurring = form.type === 'RECURRING_INVESTMENT'
@@ -133,31 +208,42 @@ export function GoalsPage() {
             // NaN would be a 422 on a field they cannot see.
             .filter((a) => Number.isFinite(a.monthlyAmount) && a.monthlyAmount > 0)
         : [],
-      accountIds: form.accountIds,
+      accountIds: validAccountIds,
     }
-    if (editingGoal) {
-      await updateGoal.mutateAsync({ id: editingGoal.id, data })
-    } else {
-      await createGoal.mutateAsync(data)
+    const session = ++formSessionRef.current
+    setFormError(null)
+    try {
+      if (editingGoal) {
+        await updateGoal.mutateAsync({ id: editingGoal.id, data })
+      } else {
+        await createGoal.mutateAsync(data)
+      }
+      if (formSessionRef.current !== session) return
+      closeForm()
+    } catch (err) {
+      if (formSessionRef.current !== session) return
+      setFormError(formatApiError(err, t))
     }
-    closeForm()
   }
 
   const toggleAccount = (id: number) => {
     setForm((f) => {
+      const current = loadedAccountIds
+        ? f.accountIds.filter((a) => loadedAccountIds.has(a))
+        : []
       // A recurring plan funds exactly one account — the backend refuses more, so the picker
       // behaves like a radio group rather than letting the user build an invalid request.
       if (f.type === 'RECURRING_INVESTMENT') {
         // The split names positions of the funded account, so changing that account invalidates
         // every line: keeping them would post tickers the new account does not hold, and the
         // backend answers 400.
-        return { ...f, accountIds: f.accountIds.includes(id) ? [] : [id], allocations: [] }
+        return { ...f, accountIds: current.includes(id) ? [] : [id], allocations: [] }
       }
       return {
         ...f,
-        accountIds: f.accountIds.includes(id)
-          ? f.accountIds.filter((a) => a !== id)
-          : [...f.accountIds, id],
+        accountIds: current.includes(id)
+          ? current.filter((a) => a !== id)
+          : [...current, id],
       }
     })
   }
@@ -175,10 +261,14 @@ export function GoalsPage() {
     form.type === 'RECURRING_INVESTMENT' &&
     hasIncompleteAllocations(form.allocations)
 
-  const handleConfirmDelete = () => {
-    if (deleteId != null) {
-      deleteGoal.mutate(deleteId)
+  const handleConfirmDelete = async () => {
+    if (deleteId == null) return
+    setDeleteError(null)
+    try {
+      await deleteGoal.mutateAsync(deleteId)
       setDeleteId(null)
+    } catch (err) {
+      setDeleteError(formatApiError(err, t))
     }
   }
 
@@ -197,7 +287,14 @@ export function GoalsPage() {
   // Two shapes, two sections: a savings target has a percentage and a deadline, a recurring plan
   // has neither, and one list would have to render an empty progress bar for half its rows.
   const savingsTargets = goalList.filter((g) => g.type !== 'RECURRING_INVESTMENT')
-  const recurringPlans = goalList.filter((g) => g.type === 'RECURRING_INVESTMENT')
+  // Running plans first: an ended one stays on the page as a record, below what is paying in.
+  const statusOrder: Record<PlanStatus, number> = { active: 0, upcoming: 1, ended: 2 }
+  const recurringPlans = goalList
+    .filter((g) => g.type === 'RECURRING_INVESTMENT')
+    .map((goal) => ({ goal, status: planStatus(goal, today) }))
+    .sort((a, b) => statusOrder[a.status] - statusOrder[b.status])
+  const endDateHasPassed =
+    form.type === 'RECURRING_INVESTMENT' && form.endDate !== '' && form.endDate.slice(0, 7) < today.slice(0, 7)
 
   return (
     <div className="space-y-6">
@@ -230,7 +327,14 @@ export function GoalsPage() {
                 <GoalCard
                   key={goal.id}
                   goal={goal}
-                  onOpenDetail={() => setDetailGoalId(goal.id)}
+                  detailTo={`/goals/${goal.id}`}
+                  detailState={buildBackState(location)}
+                  onCalendar={() => navigate(`/goals/${goal.id}/calendar`, { state: buildBackState(location) })}
+                  onEdit={() => openEdit(goal)}
+                  onDelete={() => {
+                    setDeleteError(null)
+                    setDeleteId(goal.id)
+                  }}
                 />
               ))}
             </section>
@@ -238,58 +342,32 @@ export function GoalsPage() {
 
           {recurringPlans.length > 0 && (
             <section className="flex flex-col gap-3">
-              <h2 className="text-sm text-muted-foreground">{t('goals.sections.recurring')}</h2>
-              <SavingsRateCard
-                plans={recurringPlans}
-                monthlyNetIncome={profile?.monthlyNetIncome ?? null}
-                today={today}
-                onOpenSettings={() => navigate('/settings?tab=profile')}
-              />
-              {recurringPlans.map((goal) => (
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h2 className="text-sm text-muted-foreground">{t('goals.sections.recurring')}</h2>
+                <SavingsRateSummary
+                  plans={recurringPlans.map(({ goal }) => goal)}
+                  monthlyNetIncome={profile?.monthlyNetIncome ?? null}
+                  today={today}
+                  onOpenSettings={() => navigate('/settings?tab=profile')}
+                />
+              </div>
+              {recurringPlans.map(({ goal, status }) => (
                 <RecurringPlanCard
                   key={goal.id}
                   goal={goal}
+                  status={status}
+                  schedule={planSchedule(goal, today)}
                   onEdit={() => openEdit(goal)}
-                  onDelete={() => setDeleteId(goal.id)}
+                  onDelete={() => {
+                    setDeleteError(null)
+                    setDeleteId(goal.id)
+                  }}
                 />
               ))}
             </section>
           )}
         </div>
       )}
-
-      {/* Goal detail modal */}
-      <GoalDetailModal
-        goalId={detailGoalId}
-        onClose={() => setDetailGoalId(null)}
-        onEdit={
-          detailGoalId != null
-            ? () => {
-                const target = goalList.find((g) => g.id === detailGoalId)
-                setDetailGoalId(null)
-                if (target) openEdit(target)
-              }
-            : undefined
-        }
-        onCalendar={
-          detailGoalId != null
-            ? () => {
-                const id = detailGoalId
-                setDetailGoalId(null)
-                navigate(`/goals/${id}/calendar`)
-              }
-            : undefined
-        }
-        onDelete={
-          detailGoalId != null
-            ? () => {
-                const id = detailGoalId
-                setDetailGoalId(null)
-                setDeleteId(id)
-              }
-            : undefined
-        }
-      />
 
       {/* Create / Edit dialog */}
       <Dialog open={showForm} onOpenChange={(open) => { if (!open) closeForm() }}>
@@ -391,9 +469,15 @@ export function GoalsPage() {
                       id="goal-end"
                       value={form.endDate}
                       onChange={(iso) => setForm((f) => ({ ...f, endDate: iso }))}
+                      aria-describedby={endDateHasPassed ? 'goal-end-past' : undefined}
                     />
                   </div>
                 </div>
+                {endDateHasPassed && (
+                  <p id="goal-end-past" className="text-sm text-destructive">
+                    {t('goals.endDatePast')}
+                  </p>
+                )}
               </>
             )}
 
@@ -407,7 +491,7 @@ export function GoalsPage() {
                   >
                     <input
                       type="checkbox"
-                      checked={form.accountIds.includes(a.id)}
+                      checked={validAccountIds.includes(a.id)}
                       onChange={() => toggleAccount(a.id)}
                       className="rounded accent-primary"
                     />
@@ -416,7 +500,7 @@ export function GoalsPage() {
                       style={{ background: a.color }}
                     />
                     <span className="text-sm flex-1">{a.name}</span>
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-xs text-foreground">
                       <CurrencyDisplay value={a.currentBalanceEur} />
                     </span>
                   </label>
@@ -426,11 +510,17 @@ export function GoalsPage() {
 
             {form.type === 'RECURRING_INVESTMENT' && (
               <AllocationPicker
-                accountId={form.accountIds[0] ?? null}
+                accountId={validAccountIds[0] ?? null}
                 monthlyAmount={monthlyAmountValue}
                 allocations={form.allocations}
                 onChange={(allocations) => setForm((f) => ({ ...f, allocations }))}
               />
+            )}
+
+            {formError && (
+              <p role="alert" className="text-sm text-destructive">
+                {formError}
+              </p>
             )}
 
             <DialogFooter>
@@ -442,7 +532,7 @@ export function GoalsPage() {
                 disabled={
                   createGoal.isPending ||
                   updateGoal.isPending ||
-                  form.accountIds.length === 0 ||
+                  validAccountIds.length === 0 ||
                   overAllocated ||
                   incompleteAllocations
                 }
@@ -461,9 +551,17 @@ export function GoalsPage() {
       {/* Delete confirm dialog */}
       <ConfirmDialog
         open={deleteId != null}
-        onOpenChange={(open) => { if (!open) setDeleteId(null) }}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteId(null)
+            setDeleteError(null)
+          }
+        }}
         title={t('goals.deleteGoal')}
-        description={t('goals.deleteGoal')}
+        description={t('goals.deleteGoalConfirm', {
+          name: goals?.find((g) => g.id === deleteId)?.name ?? '',
+        })}
+        error={deleteError ?? undefined}
         onConfirm={handleConfirmDelete}
         loading={deleteGoal.isPending}
         variant="destructive"
@@ -473,16 +571,22 @@ export function GoalsPage() {
 }
 
 /**
- * A recurring plan has no target, no deadline and no progress bar — showing an empty one would
- * be inventing a completion percentage for something with no end. It shows what goes in every
- * month, into which account, and what that account is worth today.
+ * A recurring plan has no target and no completion percentage, so it does not borrow the savings
+ * card's bar for one. It leads with the same large figure, the amount that goes in every month,
+ * and when both dates are set it shows how far through its schedule the plan is: a time gauge,
+ * which is the one honest progress a plan has. A plan that is over says so, because it no longer
+ * counts in the projection and nothing else on the page would explain why.
  */
 function RecurringPlanCard({
   goal,
+  status,
+  schedule,
   onEdit,
   onDelete,
 }: {
   goal: GoalProgress
+  status: PlanStatus
+  schedule: { current: number; total: number } | null
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -497,15 +601,40 @@ function RecurringPlanCard({
   // and a breakdown that silently does not add up to the amount above it reads as a bug.
   const unallocated = monthlyAmount - allocated
 
+  const dateNote =
+    status === 'ended' && goal.endDate
+      ? t('goals.endedOn', { date: formatDate(goal.endDate) })
+      : status === 'upcoming' && goal.startDate
+        ? t('goals.startsOn', { date: formatDate(goal.startDate) })
+        : goal.endDate
+          ? t('goals.until', { date: formatDate(goal.endDate) })
+          : null
+  const scheduleNote =
+    status === 'ended'
+      ? t('goals.endedHint')
+      : schedule && status === 'active'
+        ? t('goals.schedule', { current: schedule.current, total: schedule.total })
+        : null
+
   return (
-    <Card className="py-3.5">
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-2">
+    <Card className={cn('py-4', status === 'ended' && 'bg-muted/30')}>
+      <CardContent className="flex flex-col">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="cn-font-heading line-clamp-2 break-words text-sm font-semibold text-foreground">
+              {goal.name}
+            </span>
+            {account && <Badge variant="secondary">{account.name}</Badge>}
+            {status !== 'active' && (
+              <Badge variant="outline">{t(`goals.planStatus.${status}`)}</Badge>
+            )}
+          </div>
+          <div className="-mt-1.5 -mr-2 flex shrink-0 items-center">
             {detailed && (
               <Button
                 variant="ghost"
                 size="icon"
+                className="size-8 text-muted-foreground hover:text-foreground"
                 onClick={() => setOpen(o => !o)}
                 aria-expanded={open}
                 aria-label={t('goals.allocation.toggle')}
@@ -515,29 +644,6 @@ function RecurringPlanCard({
                 />
               </Button>
             )}
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate font-medium text-foreground">{goal.name}</span>
-                {account && <Badge variant="secondary">{account.name}</Badge>}
-                {goal.endDate && (
-                  <Badge variant="outline">
-                    {t('goals.until', { date: formatDate(goal.endDate) })}
-                  </Badge>
-                )}
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t('common.labelColon', { label: t('goals.currentTotal') })} <CurrencyDisplay value={goal.currentTotal} />
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <div className="text-right">
-              <p className="mb-0.5 text-xs text-muted-foreground">{t('goals.monthlyAmount')}</p>
-              <p className="text-sm font-semibold tabular-nums">
-                <CurrencyDisplay value={monthlyAmount} />
-              </p>
-            </div>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -554,8 +660,9 @@ function RecurringPlanCard({
                   <PencilSimple className="size-4" aria-hidden="true" />
                   {t('common.edit')}
                 </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  className="text-destructive focus:text-destructive"
+                  variant="destructive"
                   onSelect={onDelete}
                 >
                   <Trash className="size-4" aria-hidden="true" />
@@ -566,8 +673,32 @@ function RecurringPlanCard({
           </div>
         </div>
 
+        <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5">
+          <CurrencyDisplay value={monthlyAmount} className="text-3xl font-semibold tabular-nums" />
+          <span className="text-sm text-muted-foreground">{t('goals.perMonthSuffix')}</span>
+        </p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {t('common.labelColon', { label: t('goals.currentTotal') })}{' '}
+          <CurrencyDisplay value={goal.currentTotal} className="text-foreground" />
+        </p>
+
+        {schedule && status !== 'ended' && (
+          <Progress
+            value={(schedule.current / schedule.total) * 100}
+            className="mt-3"
+            aria-label={t('goals.schedule', { current: schedule.current, total: schedule.total })}
+          />
+        )}
+
+        {(scheduleNote || dateNote) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            <span>{scheduleNote}</span>
+            {dateNote && <span className="tabular-nums">{dateNote}</span>}
+          </div>
+        )}
+
         {detailed && open && (
-          <div className="flex flex-col gap-1.5 border-t pt-3">
+          <div className="mt-3 flex flex-col gap-1.5 border-t pt-3">
             {goal.allocations.map((line) => (
               <div key={line.ticker} className="flex items-center justify-between gap-3 text-sm">
                 <span className="flex min-w-0 items-center gap-2">
@@ -588,7 +719,7 @@ function RecurringPlanCard({
             {unallocated > 0.005 && (
               <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
                 <span>{t('goals.allocation.unallocated')}</span>
-                <CurrencyDisplay value={unallocated} />
+                <CurrencyDisplay value={unallocated} className="text-foreground" />
               </div>
             )}
           </div>
@@ -600,31 +731,58 @@ function RecurringPlanCard({
 
 interface GoalCardProps {
   goal: GoalProgress
-  onOpenDetail: () => void
+  detailTo: string
+  detailState: unknown
+  onCalendar: () => void
+  onEdit: () => void
+  onDelete: () => void
 }
 
-function GoalCard({ goal, onOpenDetail }: GoalCardProps) {
+function GoalCard({ goal, detailTo, detailState, onCalendar, onEdit, onDelete }: GoalCardProps) {
   const { t } = useTranslation()
 
   return (
-    <Card
-      role="button"
-      tabIndex={0}
-      className="cursor-pointer py-4 transition-colors hover:border-foreground/20 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      onClick={onOpenDetail}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onOpenDetail()
-        }
-      }}
-    >
+    <Card className="relative py-4 transition-colors hover:border-foreground/20 hover:bg-muted/20">
       <CardContent>
-        {/* Header: goal name */}
+        {/* Header: stretched link on the goal name (no nested-interactive buttons) + actions menu above it */}
         <div className="mb-2.5 flex items-center justify-between gap-2">
-          <span className="cn-font-heading line-clamp-2 break-words text-sm font-semibold text-foreground">
+          <Link
+            to={detailTo}
+            state={detailState}
+            className="cn-font-heading line-clamp-2 break-words text-sm font-semibold text-foreground after:absolute after:inset-0 after:rounded-xl"
+          >
             {goal.name}
-          </span>
+          </Link>
+          <div className="relative z-10 -mt-1.5 -mr-2 shrink-0">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  aria-label={t('common.actions')}
+                >
+                  <DotsThree className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={onCalendar}>
+                  <CalendarBlank className="size-4" aria-hidden="true" />
+                  {t('goals.viewCalendar')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onEdit}>
+                  <PencilSimple className="size-4" aria-hidden="true" />
+                  {t('common.edit')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                  <Trash className="size-4" aria-hidden="true" />
+                  {t('common.delete')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
 
         {/* Current total */}
@@ -636,7 +794,7 @@ function GoalCard({ goal, onOpenDetail }: GoalCardProps) {
         {/* Progress bar */}
         <Progress
           value={goal.percentComplete}
-          className="mt-3 [&_[data-slot=progress-indicator]]:bg-emerald-500"
+          className="mt-3"
         />
 
         {/* Footer: percent + target */}

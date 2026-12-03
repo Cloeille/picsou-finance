@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -24,9 +24,9 @@ use tauri::{
 use uuid::Uuid;
 
 use super::{
-    check_navigation_scheme, document_ready_complete, enforce_main_frame_url,
-    is_allowed_main_frame_with, is_domain_or_subdomain, poll_webview_slot, read_capped_text,
-    EvalPollError, ReadBodyError, PENDING_SENTINEL,
+    EvalPollError, PENDING_SENTINEL, ReadBodyError, check_navigation_scheme,
+    document_ready_complete, enforce_main_frame_url, is_allowed_main_frame_with,
+    is_domain_or_subdomain, poll_webview_slot, read_capped_text,
 };
 
 use super::bnp_parsers::{
@@ -54,8 +54,7 @@ const MAX_CACHE_ENTRIES: usize = 8;
 const MAX_COOKIES: usize = 200;
 const MAX_SESSION_STATE_BYTES: usize = 150_000;
 const MAX_RESPONSE_BYTES: usize = 8_000_000;
-const REFRESH_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const REFRESH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Brand {

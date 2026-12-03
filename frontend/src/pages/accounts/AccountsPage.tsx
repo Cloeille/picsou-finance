@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react'
-import { useNavigate } from 'react-router'
+import { Suspense, useState, useMemo } from 'react'
+import { Link, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
 import { orderAccountsForList, splitCollapsed } from '@/features/accounts/display'
@@ -7,12 +7,14 @@ import { useHistory } from '@/features/history/hooks'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
 import { PeerLoansOverviewCard } from '@/components/peer-loan/PeerLoansOverviewCard'
-import { AddAccountModal } from '@/components/shared/AddAccountModal'
 import { AddPropertyModal } from '@/components/property/AddPropertyModal'
+import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
 import { AccountCard } from '@/components/shared/AccountCard'
 import { AccountsStackedChart } from '@/components/shared/AccountsStackedChart'
+import { NetWorthChart } from '@/components/shared/NetWorthChart'
+import { type TimeRange } from '@/components/shared/TimeRangeSelector'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
@@ -42,6 +44,7 @@ import {
   Check,
   PiggyBank,
 } from '@phosphor-icons/react'
+import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent } from '@/lib/utils'
 import { HOLDING_ACCOUNT_TYPES, LIABILITY_ACCOUNT_TYPES } from '@/lib/constants'
 import { accountInvestedAt, accountPnlAt, hasMeasurableGain } from '@/features/accounts/pnl'
@@ -64,7 +67,7 @@ const ASSET_FILTER_MAP: Record<AssetFilter, AccountType[] | null> = {
   REAL_ESTATE: ['REAL_ESTATE', 'SCPI'],
   RECEIVABLES: ['PEER_LOAN'],
   DEBTS: LIABILITY_ACCOUNT_TYPES,
-  OTHER: ['OTHER'],
+  OTHER: ['OTHER', 'CROWDFUNDING'],
 }
 
 const TYPE_GROUP_META: Record<string, { key: string; labelKey: string; color: string }> = {
@@ -88,6 +91,7 @@ const TYPE_TO_GROUP: Record<AccountType, string> = {
   BROKERAGE: 'STOCKS',
   PRECIOUS_METALS: 'METALS',
   OTHER: 'OTHER',
+  CROWDFUNDING: 'OTHER',
   LEP: 'SAVINGS',
   LIVRET_A: 'SAVINGS',
   LDDS: 'SAVINGS',
@@ -104,22 +108,25 @@ const TYPE_TO_GROUP: Record<AccountType, string> = {
   CREDIT_CARD: 'DEBTS',
 }
 
+// Cash balances only move when a sync records a snapshot, so a 24H view would be a flat line
+// drawn from the live balance: the cash chart offers every range but that one.
+const CASH_BALANCE_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
+
 
 // ─── Inline pocket card (smaller, with "alloué" tooltip) ─────────────────────
 
-function PocketCard({ account, onClick }: { account: Account; onClick?: () => void }) {
+function PocketCard({ account, to }: { account: Account; to: string }) {
   return (
-    <Card
-      className="cursor-pointer transition-shadow hover:shadow-md"
-      onClick={onClick}
-    >
+    <Card className="relative cursor-pointer transition-colors hover:bg-muted/20">
       <CardContent className="flex items-start gap-3">
         <div
           className="mt-1 h-8 w-1 shrink-0 rounded-full"
           style={{ backgroundColor: account.color }}
         />
         <div className="min-w-0 flex-1">
-          <span className="truncate text-sm font-medium">{account.name}</span>
+          <Link to={to} className="block truncate text-sm font-medium after:absolute after:inset-0">
+            {account.name}
+          </Link>
           <div className="mt-1">
             <CurrencyDisplay
               value={account.currentBalance}
@@ -133,6 +140,10 @@ function PocketCard({ account, onClick }: { account: Account; onClick?: () => vo
   )
 }
 
+const AddAccountModal = lazyWithRetry(() =>
+  import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
+)
+
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export function AccountsPage() {
@@ -143,10 +154,12 @@ export function AccountsPage() {
   // The demo adapter has no handler for the export route, and an unhandled route resolves to
   // {} -- which here would download a corrupt workbook instead of failing visibly.
   const demoMode = useAppStore(state => state.demoMode)
+  const referenceCurrency = useAppStore(state => state.referenceCurrency)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const hasSavingsSuggestions = Array.isArray(savingsSuggestions) && savingsSuggestions.length > 0
 
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [createModalMounted, setCreateModalMounted] = useState(false)
   const [createType, setCreateType] = useState<AccountType | undefined>()
   const [showPropertyModal, setShowPropertyModal] = useState(false)
   const [showExportModal, setShowExportModal] = useState(false)
@@ -310,6 +323,19 @@ export function AccountsPage() {
     a => HOLDING_ACCOUNT_TYPES.includes(a.type) || hasMeasurableGain(a)
   )
 
+  // Cash-only filters (CHECKING, SAVINGS) have PnL = 0 by construction, so show the summed
+  // balance history of their accounts over the selected period instead of hiding the chart.
+  const isCashFilter = filter === 'CHECKING' || filter === 'SAVINGS'
+  const showBalanceChart = !hasPnl && isCashFilter && filteredNonPockets.length > 0
+  const [balanceRange, setBalanceRange] = useState<TimeRange>('1Y')
+  const cashAccountIds = useMemo(
+    () => (showBalanceChart ? filteredNonPockets.map((a) => a.id) : []),
+    [showBalanceChart, filteredNonPockets],
+  )
+  // The full history is fetched once and NetWorthChart crops it to the selected range, so
+  // switching ranges never refetches nor unmounts the selector.
+  const { data: cashHistoryData, isLoading: isCashHistoryLoading } = useHistory(cashAccountIds, 1200)
+
   // Summary card values (pockets excluded — their balance is already in the wallet)
   const totalBalance = filteredNonPockets.reduce(
     (sum, a) => (a.type === 'LOAN' ? sum - a.currentBalanceEur : sum + a.currentBalanceEur),
@@ -349,7 +375,7 @@ export function AccountsPage() {
     return { pnl: pnlSum, pnlPct: pct, totalInvested: inv }
   }, [historyData, filteredNonPockets])
 
-  const pnlPositive = pnl !== null && pnl >= 0
+  const pnlColor = signedAmountClass(pnl)
 
   // Chart accounts: grouped by type when ALL, individual accounts otherwise
   const chartAccounts = useMemo(() => {
@@ -362,7 +388,7 @@ export function AccountsPage() {
       name: t(meta.labelKey),
       type: 'OTHER' as AccountType,
       provider: null,
-      currency: 'EUR',
+      currency: referenceCurrency,
       currentBalance: 0,
       currentBalanceEur: 0,
       lastSyncedAt: null,
@@ -376,7 +402,7 @@ export function AccountsPage() {
       listPosition: null,
       listCollapsed: false,
     }))
-  }, [accounts, nonPocketAccounts, filter, t])
+  }, [accounts, nonPocketAccounts, filter, referenceCurrency, t])
 
   // Chart PnL data from split history (non-pocket accounts only)
   const chartPnlData = useMemo(() => {
@@ -447,6 +473,7 @@ export function AccountsPage() {
       return
     }
     setCreateType(type)
+    setCreateModalMounted(true)
     setShowCreateModal(true)
   }
 
@@ -637,10 +664,10 @@ export function AccountsPage() {
                   data-testid="portfolio-performance"
                 >
                   <span className="sr-only">{t('dashboard.portfolioPerformance')}</span>
-                  {pnlPositive
-                    ? <TrendUp className="text-emerald-500" size={18} />
-                    : <TrendDown className="text-red-500" size={18} />}
-                  <span className={`text-sm font-medium ${pnlPositive ? 'text-emerald-500' : 'text-red-500'}`}>
+                  {pnl >= 0
+                    ? <TrendUp className={pnlColor || 'text-muted-foreground'} size={18} />
+                    : <TrendDown className={pnlColor} size={18} />}
+                  <span className={cn('text-sm font-medium', pnlColor)}>
                     <CurrencyDisplay value={pnl} showSign />
                     {pnlPct !== null && (
                       <span className="ml-1 font-normal text-muted-foreground">
@@ -665,6 +692,29 @@ export function AccountsPage() {
                   <Skeleton className="h-[250px] w-full rounded-xl" />
                 ) : (
                   <AccountsStackedChart accounts={chartAccounts} data={chartPnlData} />
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Balance history chart for cash-only filters (CHECKING, SAVINGS) */}
+          {showBalanceChart && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('accounts.balanceHistory')}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {isCashHistoryLoading ? (
+                  <Skeleton className="h-[250px] w-full rounded-xl" />
+                ) : (
+                  <NetWorthChart
+                    data={cashHistoryData ?? []}
+                    range={balanceRange}
+                    ranges={CASH_BALANCE_RANGES}
+                    onRangeChange={setBalanceRange}
+                    showInvested={false}
+                    totalLabel={t('accounts.balance')}
+                  />
                 )}
               </CardContent>
             </Card>
@@ -700,7 +750,7 @@ export function AccountsPage() {
                 <AccountCard
                   account={wallet}
                   closed={closedPeerLoanIds.has(wallet.id)}
-                  onClick={() => navigate(`/accounts/${wallet.id}`)}
+                  to={`/accounts/${wallet.id}`}
                   footer={reorderActive ? (
                     <>
                       <Button
@@ -750,7 +800,7 @@ export function AccountsPage() {
 
               {/* Pocket sub-accounts */}
               <div className="ml-3 pl-4 border-l-2 border-border/40 space-y-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <p className="text-xs font-medium text-muted-foreground">
                   {t('pockets.subAccountsCount', { count: walletPockets.length })}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -758,7 +808,7 @@ export function AccountsPage() {
                     <PocketCard
                       key={pocket.id}
                       account={pocket}
-                      onClick={() => navigate(`/accounts/${pocket.id}`)}
+                      to={`/accounts/${pocket.id}`}
                     />
                   ))}
                 </div>
@@ -774,7 +824,7 @@ export function AccountsPage() {
                   <AccountCard
                     account={account}
                     closed={closedPeerLoanIds.has(account.id)}
-                    onClick={() => navigate(`/accounts/${account.id}`)}
+                    to={`/accounts/${account.id}`}
                     footer={reorderActive ? (
                       <>
                         <Button
@@ -863,16 +913,20 @@ export function AccountsPage() {
       )}
 
 
-      <AddAccountModal
-        open={showCreateModal}
-        onOpenChange={setShowCreateModal}
-        defaultType={createType}
-        onCreated={(created) => {
-          if (created.type === 'PEER_LOAN') {
-            navigate(`/accounts/${created.id}`)
-          }
-        }}
-      />
+      {createModalMounted && (
+        <Suspense fallback={null}>
+          <AddAccountModal
+            open={showCreateModal}
+            onOpenChange={setShowCreateModal}
+            defaultType={createType}
+            onCreated={(created) => {
+              if (created.type === 'PEER_LOAN') {
+                navigate(`/accounts/${created.id}`)
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

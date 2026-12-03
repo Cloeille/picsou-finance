@@ -69,6 +69,9 @@ pub struct AccountResponse {
     /// sync provenance so the frontend does not rely on the user-editable provider label.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_insurer_contract: bool,
+    /// The viewer pinned the account to their dashboard; omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dashboard_pinned: bool,
 }
 
 impl AccountResponse {
@@ -110,12 +113,14 @@ impl AccountResponse {
             tracked_isin: a.tracked_isin.clone(),
             tracked_ticker: None,
             is_insurer_contract: crate::ledger::providers::is_insurer_contract(a),
+            dashboard_pinned: false,
         }
     }
 
     pub fn with_display_prefs(mut self, pref: Option<&AccountDisplayPref>) -> Self {
         self.list_position = pref.and_then(|p| p.list_position);
         self.list_collapsed = pref.is_some_and(|p| p.list_collapsed);
+        self.dashboard_pinned = pref.is_some_and(|p| p.dashboard_pinned);
         self
     }
 }

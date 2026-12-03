@@ -1,10 +1,11 @@
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton'
+import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { useAdminSettings } from '@/features/admin/hooks'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
 import { SecuritySection } from './sections/SecuritySection'
 import { EnableBankingSection } from './sections/EnableBankingSection'
@@ -13,6 +14,7 @@ import { MembersSection } from './sections/MembersSection'
 import { AiActivitySection } from './sections/AiActivitySection'
 import { TelemetrySection } from './sections/TelemetrySection'
 import { EnableBankingDebugSection } from './sections/EnableBankingDebugSection'
+import { SyncScheduleSection } from './sections/SyncScheduleSection'
 
 type AdminTab = 'members' | 'integrations' | 'ai' | 'system'
 
@@ -40,33 +42,39 @@ export function AdminPage() {
     { id: 'ai', label: t('admin.tabs.ai') },
     { id: 'system', label: t('admin.tabs.system') },
   ]
-
-  if (isLoading) return <LoadingSkeleton />
+  const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: activeTab, onChange: setActiveTab })
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('admin.title')} />
+      <PageHeader title={t('admin.title')} back={{ to: '/settings?tab=system' }} />
+
+      {isLoading && (
+        <div className="space-y-4">
+          <Skeleton className="h-10 w-full rounded-lg" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+        </div>
+      )}
 
       {isError && (
         <ErrorState title={t('common.error')} onRetry={() => void refetch()} />
       )}
 
-      {data && (
+      {!isLoading && data && (
         <>
           <div
             role="tablist"
             aria-label={t('admin.title')}
             className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
           >
-            {tabs.map(({ id, label }) => {
+            {tabs.map(({ id, label }, index) => {
               const active = activeTab === id
               return (
                 <button
                   key={id}
                   role="tab"
                   type="button"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(id)}
+                  {...tablist.getTabProps(id, index)}
                   className={cn(
                     'inline-flex h-8 flex-auto items-center justify-center gap-2 rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
                     active
@@ -81,27 +89,28 @@ export function AdminPage() {
           </div>
 
           {activeTab === 'members' && (
-            <div className="space-y-6">
+            <div {...tablist.getPanelProps('members')} className="space-y-6">
               <MembersSection />
               {!desktopMode && <SecuritySection settings={data.security} />}
             </div>
           )}
 
           {activeTab === 'integrations' && (
-            <div className="space-y-6">
+            <div {...tablist.getPanelProps('integrations')} className="space-y-6">
               <EnableBankingSection settings={data.enableBanking} />
+              <SyncScheduleSection settings={data.syncSchedule} />
             </div>
           )}
 
           {activeTab === 'ai' && (
-            <div className="space-y-6">
+            <div {...tablist.getPanelProps('ai')} className="space-y-6">
               <AiCategorizationSection settings={data.ai} />
               {isAdvancedMode && <AiActivitySection />}
             </div>
           )}
 
           {activeTab === 'system' && (
-            <div className="space-y-6">
+            <div {...tablist.getPanelProps('system')} className="space-y-6">
               {isAdvancedMode && <EnableBankingDebugSection />}
               <TelemetrySection settings={data.telemetry} />
             </div>

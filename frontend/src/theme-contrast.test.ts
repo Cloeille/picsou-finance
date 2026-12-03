@@ -52,26 +52,50 @@ function contrast(x: Rgb, y: Rgb): number {
   return (hi! + 0.05) / (lo! + 0.05)
 }
 
-describe.each([':root', '.dark'])('%s primary tokens meet WCAG AA', (selector) => {
+describe.each([':root', '.dark'])('%s primary and sidebar tokens meet WCAG AA', (selector) => {
   const t = themeTokens(selector)
 
-  it('primary text reads on the canvas, a card and its own 10% tint', () => {
+  it('primary text reads on the canvas, a card and its own 10% and 15% tints', () => {
     expect(contrast(t.primary!, t.background!)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(t.primary!, t.card!)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(t.primary!, tint(t.primary!, t.card!, 0.1))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(t.primary!, tint(t.primary!, t.card!, 0.15))).toBeGreaterThanOrEqual(4.5)
   })
 
   it('primary-foreground reads on a primary fill', () => {
     expect(contrast(t['primary-foreground']!, t.primary!)).toBeGreaterThanOrEqual(4.5)
   })
 
+  it('sidebar-primary reads on the sidebar surface and carries sidebar-primary-foreground cleanly', () => {
+    expect(contrast(t['sidebar-primary']!, t.sidebar!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(t['sidebar-primary-foreground']!, t['sidebar-primary']!)).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('a primary progress fill stands out from its muted track', () => {
     expect(contrast(t.primary!, t.muted!)).toBeGreaterThanOrEqual(3)
   })
+
+  it('Ledger Ink (foreground) keeps WCAG AAA on canvas and cards for critical figures', () => {
+    expect(contrast(t.foreground!, t.background!)).toBeGreaterThanOrEqual(7)
+    expect(contrast(t.foreground!, t.card!)).toBeGreaterThanOrEqual(7)
+  })
+
+  it('destructive text reads on the canvas, a card and its own 10% and 20% tints', () => {
+    expect(contrast(t.destructive!, t.background!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(t.destructive!, t.card!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(t.destructive!, tint(t.destructive!, t.card!, 0.1))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(t.destructive!, tint(t.destructive!, t.card!, 0.2))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('goal calendar base ring (chart-4) and overshoot arc (foreground) stand out from the card, track and each other', () => {
+    expect(contrast(t['chart-4']!, t.card!)).toBeGreaterThanOrEqual(3)
+    expect(contrast(t['chart-4']!, t.muted!)).toBeGreaterThanOrEqual(3)
+    expect(contrast(t.foreground!, t['chart-4']!)).toBeGreaterThanOrEqual(3)
+  })
 })
 
-// Scoped to dark: light mode's white label on blue/80 over white measures 4.2:1 and predates
-// the dark tokens.
+// Scoped to dark: light mode's white label on emerald/80 over white measures 4.2:1, matching the
+// previous light button hover behavior.
 describe('.dark primary button', () => {
   const t = themeTokens('.dark')
 
@@ -80,14 +104,36 @@ describe('.dark primary button', () => {
   })
 })
 
-describe('.dark chart series', () => {
-  const t = themeTokens('.dark')
+describe.each([':root', '.dark'])('%s chart series', (selector) => {
+  const t = themeTokens(selector)
   // NetWorthChart fills its chart-1 area through a gradient whose densest stop is
   // --chart-area-opacity, and Recharts' <Area> multiplies that by its default fillOpacity of 0.6.
-  const netWorthArea = tint(t['chart-1']!, t.card!, themeNumber('.dark', 'chart-area-opacity') * 0.6)
+  const netWorthArea = tint(t['chart-1']!, t.card!, themeNumber(selector, 'chart-area-opacity') * 0.6)
 
   it.each(['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5'])('%s stroke stands out from a card and from the net-worth area', (token) => {
     expect(contrast(t[token]!, t.card!)).toBeGreaterThanOrEqual(3)
     expect(contrast(t[token]!, netWorthArea)).toBeGreaterThanOrEqual(3)
+  })
+
+  it('orders chart-1..chart-5 monotonically by contrast against the card', () => {
+    const ratios = ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5'].map((token) =>
+      contrast(t[token]!, t.card!),
+    )
+    for (let i = 1; i < ratios.length; i++) {
+      expect(ratios[i - 1]!).toBeGreaterThan(ratios[i]!)
+    }
+  })
+})
+
+describe('scrollbar tokens', () => {
+  it('derives the scrollbar thumb colour from --foreground so it stays visible in dark mode', () => {
+    const thumb = /::-webkit-scrollbar-thumb\s*\{([^}]*)\}/.exec(css)?.[1]
+    const thumbHover = /::-webkit-scrollbar-thumb:hover\s*\{([^}]*)\}/.exec(css)?.[1]
+    expect(thumb).toBeDefined()
+    expect(thumbHover).toBeDefined()
+    expect(thumb).toContain('var(--foreground)')
+    expect(thumbHover).toContain('var(--foreground)')
+    expect(thumb).not.toMatch(/rgba\(\s*0\s*,\s*0\s*,\s*0/)
+    expect(thumbHover).not.toMatch(/rgba\(\s*0\s*,\s*0\s*,\s*0/)
   })
 })

@@ -929,6 +929,8 @@ struct FakeState {
     cookie_counter: usize,
     seen_complete_cookies: Vec<String>,
     idp_override: Option<IdpOverride>,
+    expected_company_number: Option<u64>,
+    recorded_mode_searches: Vec<Value>,
 }
 
 impl FakeState {
@@ -968,6 +970,8 @@ impl FakeState {
             cookie_counter: 0,
             seen_complete_cookies: Vec::new(),
             idp_override: None,
+            expected_company_number: None,
+            recorded_mode_searches: Vec::new(),
         }
     }
 }
@@ -1049,6 +1053,17 @@ impl Respond for FakeResponder {
                 return ResponseTemplate::new(ov.status).set_body_json(ov.body.clone());
             }
             if path == "/auth/v1/authenticationModes/search" {
+                let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+                st.recorded_mode_searches.push(body.clone());
+                if let Some(expected) = st.expected_company_number {
+                    let company_mode = json!({ "items": [{ "mode": "PASSWORD_COMPANY_NUMBER" }] });
+                    let password_mode = json!({ "items": [{ "mode": "PASSWORD" }] });
+                    let payload = match body.get("companyNumber") {
+                        Some(val) if val.as_u64() == Some(expected) => password_mode,
+                        _ => company_mode,
+                    };
+                    return ResponseTemplate::new(200).set_body_json(payload);
+                }
                 return ResponseTemplate::new(200).set_body_json(st.login_modes.clone());
             }
             if path == "/auth/v1/authenticate" {
@@ -1657,6 +1672,67 @@ async fn error_codes_credentials_mfa_otp_retries_expiry_and_upstream() {
     );
     h.state.lock().unwrap().login_modes = fixture_auth_modes();
 
+    // Multi-company account (PASSWORD_COMPANY_NUMBER) without companyNumber -> 401 INVALID_CREDENTIALS
+    h.state.lock().unwrap().expected_company_number = Some(420_001);
+    assert_eq!(
+        h.initiate().await.unwrap_err(),
+        (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS".to_owned())
+    );
+    // Multi-company account with wrong companyNumber -> 401 INVALID_CREDENTIALS
+    assert_eq!(
+        h.sidecar
+            .call(
+                Method::POST,
+                "/initiate",
+                Some(json!({ "email": EMAIL, "password": PASSWORD, "companyNumber": 999_999 })),
+            )
+            .await
+            .unwrap_err(),
+        (StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS".to_owned())
+    );
+    // Multi-company account with matching integer companyNumber -> proceeds to SMS code
+    h.state.lock().unwrap().recorded_mode_searches.clear();
+    let multi_init = h
+        .sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            Some(json!({ "email": EMAIL, "password": PASSWORD, "companyNumber": 420_001 })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(multi_init["mfaType"], "SMS");
+    let searches = h.state.lock().unwrap().recorded_mode_searches.clone();
+    assert_eq!(
+        searches,
+        vec![
+            json!({ "emailOrServerCode": EMAIL }),
+            json!({ "emailOrServerCode": EMAIL, "companyNumber": 420_001 }),
+        ]
+    );
+    // Invalid companyNumber wire types -> 400 INVALID_DATA
+    for bad in [
+        json!("420001"),
+        json!(0),
+        json!(-5),
+        json!(true),
+        json!(12.5),
+        json!(1_000_000_000_000_000_u64),
+    ] {
+        assert_eq!(
+            h.sidecar
+                .call(
+                    Method::POST,
+                    "/initiate",
+                    Some(json!({ "email": EMAIL, "password": PASSWORD, "companyNumber": bad })),
+                )
+                .await
+                .unwrap_err(),
+            (StatusCode::BAD_REQUEST, "INVALID_DATA".to_owned())
+        );
+    }
+    h.state.lock().unwrap().expected_company_number = None;
+
     // No supported second factor -> 501 MFA_TYPE_UNSUPPORTED
     h.state.lock().unwrap().strong_modes = json!({ "items": [] });
     assert_eq!(
@@ -2042,6 +2118,17 @@ async fn log_hygiene_never_logs_sensitive_values() {
         )
         .await;
 
+    h.state.lock().unwrap().expected_company_number = Some(420_001);
+    let _ = h
+        .sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            Some(json!({ "email": EMAIL, "password": PASSWORD, "companyNumber": 987_654_321 })),
+        )
+        .await;
+    h.state.lock().unwrap().expected_company_number = None;
+
     h.state.lock().unwrap().token_status = 400;
     let _ = h.positions(&session).await;
 
@@ -2053,6 +2140,7 @@ async fn log_hygiene_never_logs_sensitive_values() {
     for secret in [
         EMAIL,
         PASSWORD,
+        "987654321",
         CODE,
         CSRF,
         SAML_VALUE,

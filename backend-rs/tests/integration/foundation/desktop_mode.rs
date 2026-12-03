@@ -12,7 +12,7 @@ async fn disabled_by_default_returns_404_and_keeps_setup_status_unchanged() {
     assert_eq!(status.status, StatusCode::OK);
     assert_eq!(
         status.text(),
-        r#"{"state":"PENDING_ADMIN","needsSetup":true,"integrations":{"enablebanking":false,"boursobank":false,"boursedirect":false,"fortuneo":false,"traderepublic":false,"lbp":false,"finary":false,"crypto":false},"sso":{"enabled":false,"providerName":"SSO","adminBootstrap":false}}"#
+        r#"{"state":"PENDING_ADMIN","needsSetup":true,"integrations":{"enablebanking":false,"boursobank":false,"boursedirect":false,"fortuneo":false,"traderepublic":false,"lbp":false,"finary":false,"crypto":false},"sso":{"enabled":false,"providerName":"SSO","adminBootstrap":false},"referenceCurrency":"EUR"}"#
     );
 
     // Quick-start returns 404 when desktop mode is disabled (even without a JSON body).
@@ -491,6 +491,7 @@ async fn non_admin_member_is_forbidden_from_desktop_lock_and_lock_cannot_be_over
 async fn desktop_lock_and_autologin_enforce_rate_limits() {
     let app = TestApp::builder()
         .env("APP_DESKTOP_MODE", "true")
+        .env("PICSOU_PROXY_IP", "127.0.0.1")
         .spawn()
         .await;
     let qs = app
@@ -534,6 +535,33 @@ async fn desktop_lock_and_autologin_enforce_rate_limits() {
         .send()
         .await;
     assert_eq!(throttled_lock.status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Switching loopback addresses (127.0.0.1 -> ::1) does not grant a fresh DESKTOP_LOCK budget.
+    let throttled_v6 = admin
+        .put("/api/desktop/lock")
+        .header("x-forwarded-for", "::1")
+        .json(&json!({"enabled": false, "currentPassword": "rate-limit-pass-1"}))
+        .send()
+        .await;
+    assert_eq!(throttled_v6.status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Another admin on the same loopback address has an independent DESKTOP_LOCK budget.
+    let (other_admin_id, _) = app.create_member("bob", "bob-password-1").await;
+    picsou::db::query("UPDATE app_user SET role = 'ADMIN' WHERE id = $1")
+        .bind(other_admin_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let other_admin = app.login("bob", "bob-password-1").await;
+    assert_eq!(
+        other_admin
+            .put("/api/desktop/lock")
+            .json(&json!({"enabled": false, "currentPassword": "wrong-pw"}))
+            .send()
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
 
     // Unauthorized clients without the desktop token are rejected BEFORE consuming rate-limit budget.
     for _ in 0..5 {

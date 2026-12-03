@@ -1,7 +1,13 @@
 """Runtime compatibility contract for the shared sidecar dependency pins."""
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import threading
 import unittest
 
 
@@ -40,3 +46,54 @@ class SharedBaseRuntimeTest(unittest.TestCase):
         for src in sources:
             with self.subTest(src=src):
                 self.assertTrue((base_dir / src).is_file(), f"Missing Dockerfile COPY source: {src}")
+
+    def test_python_stage_healthcheck_probes_sidecar_port_and_bypasses_proxy(self):
+        dockerfile = Path(__file__).with_name("Dockerfile").read_text(encoding="utf-8")
+        stages = dict(
+            re.findall(r"^FROM \S+ AS (\S+)$\n(.*?)(?=^FROM |\Z)", dockerfile, re.MULTILINE | re.DOTALL)
+        )
+        match = re.search(
+            r"(?ms)^HEALTHCHECK\s+[^\n]*\\\n\s+CMD\s+(\[[^\n]+\])$",
+            stages["python"],
+        )
+        self.assertIsNotNone(match, "python stage must define an exec-form HEALTHCHECK")
+        cmd = json.loads(match.group(1))
+        self.assertEqual(cmd[:2], ["python", "-c"])
+        self.assertIn("8001", cmd[2])
+        self.assertIn("SIDECAR_PORT", cmd[2])
+
+        status = {"code": 200}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                code = status["code"] if self.path == "/health" else 404
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok"}')
+
+            def log_message(self, format, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = {
+                **os.environ,
+                "SIDECAR_PORT": str(port),
+                "HTTP_PROXY": "http://127.0.0.1:1",
+                "http_proxy": "http://127.0.0.1:1",
+            }
+            ok = subprocess.run([sys.executable, *cmd[1:]], env=env, capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            status["code"] = 503
+            unhealthy = subprocess.run([sys.executable, *cmd[1:]], env=env, capture_output=True, text=True)
+            self.assertNotEqual(unhealthy.returncode, 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        down = subprocess.run([sys.executable, *cmd[1:]], env=env, capture_output=True, text=True)
+        self.assertNotEqual(down.returncode, 0)

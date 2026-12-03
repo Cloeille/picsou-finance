@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
 import {
   useProviderClear,
@@ -24,6 +25,7 @@ import {
 import { useConnectorError } from "@/features/sync/use-connector-error"
 import { extractTypedErrorCode } from "@/lib/connector-report"
 import { extractErrorMessage, getErrorCode, getErrorStatus } from "@/lib/errors"
+import { formatDate } from "@/lib/utils"
 import type { BoursoErrorCode } from "@/types/api"
 
 /**
@@ -43,6 +45,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
   const [customerId, setCustomerId] = useState("")
   const [password, setPassword] = useState("")
   const { error, errorCode, setError } = useConnectorError()
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const notifyConnectedOnSuccess = useRef(false)
 
   const status = useProviderStatus("bourso")
@@ -120,7 +123,14 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
   }
 
   const connected = status.data?.isActive === true
+  if (confirmingDisconnect && !connected && !logout.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const syncStatus = status.data?.syncStatus ?? "IDLE"
+  // What the last sync left out, shown while the session is active and that sync succeeded.
+  const skipped = connected && syncStatus === "SUCCESS" ? (status.data?.skipped ?? []) : []
+  const skippedPers = skipped.filter((entry) => entry.kind === "PER_UNREADABLE")
+  const thirdPartyCount = skipped.length - skippedPers.length
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
   const requestingSync = sync.isPending || isSyncing
   const backgroundError =
@@ -156,7 +166,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
           <Badge
             className={
               connected
-                ? "bg-green-500/10 text-green-600 dark:text-green-400"
+                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                 : undefined
             }
             variant={connected ? "default" : "outline"}
@@ -176,8 +186,14 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
             </p>
           )}
           {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
               {t("sync.bourso.syncSuccess")}
+              {skipped.length > 0 && (
+                <span className="text-muted-foreground">
+                  {" "}
+                  {t("sync.bourso.skipped.count", { count: skipped.length })}
+                </span>
+              )}
             </p>
           )}
         </CardContent>
@@ -206,6 +222,29 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
         </Card>
       )}
 
+      {skipped.length > 0 && (
+        <Card size="sm">
+          <CardContent className="space-y-2">
+            <p className="text-sm font-medium">{t("sync.bourso.skipped.title")}</p>
+            <ul className="space-y-1 text-sm text-muted-foreground">
+              {skippedPers.map((entry, index) => (
+                <li key={index}>
+                  {entry.accountName && entry.lastSyncedAt
+                    ? t("sync.bourso.skipped.per", {
+                        name: entry.accountName,
+                        date: formatDate(entry.lastSyncedAt),
+                      })
+                    : t("sync.bourso.skipped.perNew")}
+                </li>
+              ))}
+              {thirdPartyCount > 0 && (
+                <li>{t("sync.bourso.skipped.thirdParty", { count: thirdPartyCount })}</li>
+              )}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
       {connected && (
         <div className="flex flex-wrap gap-3">
           <Button
@@ -225,24 +264,42 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
               : t("sync.bourso.sync")}
           </Button>
           <Button
+            type="button"
             variant="destructive"
-            onClick={() => {
-              setError(null)
-              logout.mutate(undefined, {
-                onSuccess: () => {
-                  notifyConnectedOnSuccess.current = false
-                  resetAuth()
-                },
-                onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
-              })
-            }}
+            onClick={() => setConfirmingDisconnect(true)}
             disabled={logout.isPending}
           >
-            <SignOut />
+            <SignOut aria-hidden="true" />
             {t("sync.bourso.clearSession")}
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logout.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t("sync.bourso.clearSession")}
+        description={t("sync.disconnectSessionConfirm")}
+        confirmLabel={t("sync.bourso.clearSession")}
+        variant="destructive"
+        loading={logout.isPending}
+        onConfirm={() => {
+          setError(null)
+          logout.mutate(undefined, {
+            onSuccess: () => {
+              setConfirmingDisconnect(false)
+              notifyConnectedOnSuccess.current = false
+              resetAuth()
+            },
+            onError: (value) => {
+              setConfirmingDisconnect(false)
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
+          })
+        }}
+      />
 
       {!connected && authState === "IDLE" && (
         <form

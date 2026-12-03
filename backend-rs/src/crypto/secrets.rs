@@ -54,6 +54,12 @@ fn non_empty<'a>(env: &'a Env, key: &str) -> Option<&'a str> {
     env.raw(key).filter(|v| !v.is_empty())
 }
 
+/// The file the server reads the encryption key from when `CRYPTO_ENCRYPTION_KEY` is unset:
+/// `crypto_key` in a non-empty `PICSOU_SECRETS_DIR`. `None` when there is no secrets directory.
+pub fn crypto_key_file(env: &Env) -> Option<PathBuf> {
+    non_empty(env, "PICSOU_SECRETS_DIR").map(|dir| Path::new(dir).join(CRYPTO.file))
+}
+
 pub fn bootstrap(env: &Env) -> Result<Resolved, SecretError> {
     let dir = non_empty(env, "PICSOU_SECRETS_DIR").map(PathBuf::from);
     let mut resolved = Resolved {
@@ -113,7 +119,15 @@ fn resolve_generated(env: &Env, dir: &Path, secret: &Secret) -> Result<String, S
 }
 
 fn prepare_directory(dir: &Path) -> Result<(), SecretError> {
-    fs::create_dir_all(dir)
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(dir)
         .map_err(|_| SecretError(format!("Cannot create secrets directory {}", dir.display())))?;
     try_chmod(dir, 0o700);
     Ok(())

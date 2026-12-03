@@ -3,6 +3,12 @@ import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  buildEnableBankingCallbackPath,
+  openDesktopEnableBankingAuth,
+  shouldUseDesktopEnableBankingWindow,
+} from '@/features/desktop/enable-banking'
+import { useAppStore } from '@/stores/app-store'
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -67,8 +73,9 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
-import { formatTimeAgo } from '@/lib/utils'
+import { formatTimeAgo, isHttpUrl } from '@/lib/utils'
 import type { Account } from '@/types/api'
+import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatApiError, formatCryptoExchangeError, formatTrAuthError, isTrAttemptOverError, isTrInvalidSessionStateError, isTrSessionDeadError } from '@/lib/errors'
 import { TrAppConfirmation } from '@/components/sync/TrAppConfirmation'
 import { syncKeys } from '@/features/sync/keys'
@@ -194,6 +201,7 @@ function statusVariant(status: string): 'default' | 'secondary' | 'destructive' 
     case 'EXPIRED':
       return 'outline'
     case 'FAILED':
+    case 'NO_ACCOUNTS':
     case 'ERROR':
       return 'destructive'
     default:
@@ -212,6 +220,8 @@ function isJobRunning(syncStatus: string | undefined): boolean {
 interface SyncAllModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Signals whether an in-modal sync (e.g. Revolut discover -> confirm) needs the modal kept mounted while closed. */
+  onActiveSyncChange?: (active: boolean) => void
 }
 
 /**
@@ -219,10 +229,12 @@ interface SyncAllModalProps {
  * own form (Finary, an expired session, Revolut without remembered credentials) opens its Sync
  * tab instead, and a row spins while its server-side job is queued or running.
  */
-export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
+export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAllModalProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const desktopMode = useAppStore((s) => s.desktopMode)
+  const [reconnectingBankWindowId, setReconnectingBankWindowId] = useState<number | null>(null)
 
   // Queries
   const { data: banks, isLoading: banksLoading } = useBankSyncStatus()
@@ -470,6 +482,26 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
   const revolutProgress = useSyncProgress('revolut', revolutPolling)
   const prevRevolutRunningRef = useRef<boolean | undefined>(undefined)
 
+  // Keep the modal mounted while an in-modal sync (including Revolut discovery -> confirm or a
+  // desktop Enable Banking auth window) is in flight so closing the dialog does not drop the handoff.
+  const hasActiveInModalSync =
+    syncingIds.size > 0
+    || revolutPolling
+    || reconnectingBankWindowId !== null
+    || reconnectBankMutation.isPending
+    // A sidecar or Trade Republic sync answers QUEUED at once and keeps running server-side: keep
+    // the status hooks mounted until it ends so they refresh the account views when it completes.
+    || sessionProviders.some((p) => p.running)
+    || isJobRunning(trStatus?.syncStatus)
+
+  useEffect(() => {
+    onActiveSyncChange?.(hasActiveInModalSync)
+  }, [hasActiveInModalSync, onActiveSyncChange])
+
+  useEffect(() => () => {
+    onActiveSyncChange?.(false)
+  }, [onActiveSyncChange])
+
   const isLoading = banksLoading || exchangesLoading || walletsLoading
 
   // Build unified connections list. Memoized so its identity is stable
@@ -481,13 +513,15 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
       banks
         .filter(b => b.status !== 'CREATED')
         .forEach(b => {
+          const noAccounts = b.errorCode === 'ENABLE_BANKING_NO_ACCOUNTS'
           list.push({
             id: `bank-${b.id}`,
             providerType: 'bank',
             name: b.institutionName,
-            status: b.status,
+            status: noAccounts ? 'NO_ACCOUNTS' : b.status,
             lastSyncedAt: b.lastSyncedAt,
             syncId: b.id,
+            needsReauth: noAccounts,
           })
         })
     }
@@ -571,6 +605,15 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
     return list
   }, [banks, exchanges, wallets, hasTrAccount, accounts, trStatus?.isActive, hasRevolutAccount, revolutReady, revolutStatus?.lastSyncedAt, finaryStatus, sessionProviders])
 
+  const clearRowErrorById = useCallback((id: string) => {
+    setRowErrors(prev => {
+      if (!(id in prev)) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }, [])
+
   /**
    * Fires the in-place sync of one row. Never navigates and never closes the modal: callers
    * must have routed rows that own a surface (`ownTab`) beforehand, which is why the batch
@@ -584,12 +627,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
       next.delete(connection.id)
       return next
     })
-    const clearRowError = () => setRowErrors(prev => {
-      if (!(connection.id in prev)) return prev
-      const next = { ...prev }
-      delete next[connection.id]
-      return next
-    })
+    const clearRowError = () => clearRowErrorById(connection.id)
     /** Row-scoped mutation callbacks: clear the spinner, and show the row's error on failure. */
     const rowCallbacks = (formatError: (err: unknown) => string) => ({
       onSettled: clearSyncing,
@@ -600,7 +638,21 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
 
     switch (connection.providerType) {
       case 'bank':
-        if (connection.syncId !== undefined) retryBankMutation.mutate(connection.syncId, rowCallbacks(formatGeneric))
+        if (connection.syncId !== undefined) {
+          retryBankMutation.mutate(connection.syncId, {
+            onSettled: clearSyncing,
+            onSuccess: clearRowError,
+            onError: (err: unknown) => {
+              // Refetching `/sync/status` transitions the row to `NO_ACCOUNTS`, which already
+              // renders `sync.banks.noAccountsError` — avoid duplicating it in `rowErrors`.
+              if (extractTypedErrorCode(err) === 'ENABLE_BANKING_NO_ACCOUNTS') {
+                clearRowError()
+              } else {
+                setRowErrors(prev => ({ ...prev, [connection.id]: formatGeneric(err) }))
+              }
+            },
+          })
+        }
         break
       case 'exchange':
         if (connection.syncId !== undefined) {
@@ -734,6 +786,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
     syncCmesMutation,
     syncNatixisMutation,
     syncCicMutation,
+    clearRowErrorById,
     queryClient,
     t,
   ])
@@ -811,6 +864,7 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
   // keep their own button. The batch calls `syncInPlace` directly, so it can never navigate.
   const isBatchSyncable = useCallback((c: SyncConnection) =>
     !ownTab(c, revolutReady) &&
+    !(c.providerType === 'bank' && c.needsReauth) &&
     !(c.providerType === 'tr' && !trStatus?.isActive)
   , [trStatus?.isActive, revolutReady])
 
@@ -956,7 +1010,10 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
                   : tab === 'revolut'
                     ? t('sync.all.openRevolut')
                     : t('sync.all.reconnect')
-                : undefined
+                : isTr && !trStatus?.isActive
+                  // handleSync opens the phone sign-in here instead of syncing.
+                  ? `${t('sync.tr.connect')} ${connection.name}`
+                  : t('sync.all.syncOne', { name: connection.name })
               return (
                 <Card key={connection.id} size="sm">
                   <CardContent className="flex flex-col gap-0">
@@ -999,6 +1056,11 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
                           <p className="text-sm text-muted-foreground">
                             {t('common.labelColon', { label: t('sync.all.lastSync') })} {formatTimeAgo(connection.lastSyncedAt)}
                           </p>
+                          {connection.providerType === 'bank' && connection.status === 'NO_ACCOUNTS' && (
+                            <p className="text-sm text-foreground">
+                              {t('sync.banks.noAccountsError')}
+                            </p>
+                          )}
                           {rowErrors[connection.id] && (
                             <p className="flex items-center gap-1.5 text-sm text-destructive">
                               <Warning className="size-3 shrink-0" />
@@ -1008,20 +1070,47 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
                         </div>
                       </div>
                       <div className="flex items-center gap-1">
-                        {connection.providerType === 'bank' && connection.status === 'FAILED' && connection.syncId !== undefined && (() => {
+                        {connection.providerType === 'bank' && (connection.status === 'FAILED' || connection.status === 'NO_ACCOUNTS') && connection.syncId !== undefined && (() => {
                           // Pending state scoped to THIS row — the mutation is shared,
                           // so isPending alone would spin every bank's button at once.
                           const isReconnecting =
-                            reconnectBankMutation.isPending && reconnectBankMutation.variables === connection.syncId
+                            (reconnectBankMutation.isPending && reconnectBankMutation.variables === connection.syncId) ||
+                            reconnectingBankWindowId === connection.syncId
                           return (
                             <Button
                               size="icon-sm"
                               variant="ghost"
                               title={t('sync.banks.reconnect')}
-                              disabled={isReconnecting}
+                              aria-label={t('sync.banks.reconnect')}
+                              disabled={isReconnecting || reconnectingBankWindowId !== null}
                               onClick={() => reconnectBankMutation.mutate(connection.syncId!, {
                                 onSuccess: (data) => {
-                                  if (data.authLink) window.location.href = data.authLink
+                                  clearRowErrorById(connection.id)
+                                  if (!data.authLink) return
+                                  if (!isHttpUrl(data.authLink)) {
+                                    setRowErrors(prev => ({
+                                      ...prev,
+                                      [connection.id]: t('sync.banks.initiateError'),
+                                    }))
+                                    return
+                                  }
+                                  if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
+                                    window.location.href = data.authLink
+                                    return
+                                  }
+                                  setReconnectingBankWindowId(connection.syncId!)
+                                  void openDesktopEnableBankingAuth(data.authLink)
+                                    .then((outcome) => {
+                                      if (outcome.status === 'callback') {
+                                        onOpenChange(false)
+                                        navigate(buildEnableBankingCallbackPath(outcome.query), { replace: true })
+                                      }
+                                    })
+                                    .catch((err: unknown) => setRowErrors(prev => ({
+                                      ...prev,
+                                      [connection.id]: formatApiError(err, t, 'sync.banks.initiateError'),
+                                    })))
+                                    .finally(() => setReconnectingBankWindowId(null))
                                 },
                                 onError: (err: unknown) => setRowErrors(prev => ({
                                   ...prev,
@@ -1035,21 +1124,24 @@ export function SyncAllModal({ open, onOpenChange }: SyncAllModalProps) {
                             </Button>
                           )
                         })()}
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          disabled={isSyncing}
-                          onClick={() => handleSync(connection)}
-                          title={actionTitle}
-                        >
-                          {isSyncing ? (
-                            <CircleNotch className="size-4 animate-spin" />
-                          ) : tab ? (
-                            <ArrowSquareOut className="size-4" />
-                          ) : (
-                            <ArrowsClockwise className="size-4" />
-                          )}
-                        </Button>
+                        {!(connection.providerType === 'bank' && connection.status === 'NO_ACCOUNTS') && (
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={isSyncing}
+                            onClick={() => handleSync(connection)}
+                            title={actionTitle}
+                            aria-label={actionTitle}
+                          >
+                            {isSyncing ? (
+                              <CircleNotch className="size-4 animate-spin" />
+                            ) : tab ? (
+                              <ArrowSquareOut className="size-4" />
+                            ) : (
+                              <ArrowsClockwise className="size-4" />
+                            )}
+                          </Button>
+                        )}
                       </div>
                     </div>
 

@@ -149,6 +149,17 @@ impl Validate for DisplayRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PinnedRequest {
+    #[serde(default, deserialize_with = "null_as_false")]
+    pinned: bool,
+}
+
+impl Validate for PinnedRequest {
+    fn validate(&self, _errors: &mut Errors) {}
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DisplayOrderRequest {
     account_ids: Option<Vec<Option<i64>>>,
 }
@@ -689,7 +700,29 @@ pub async fn set_collapsed(
     let account = super::scale::fixed(
         access::require_readable(&mut tx.as_handle(), id, auth.member_id).await?,
     );
-    display_prefs::upsert(&mut tx, id, auth.member_id, None, Some(req.collapsed)).await?;
+    display_prefs::upsert(&mut tx, id, auth.member_id, None, Some(req.collapsed), None).await?;
+    tx.commit().await?;
+    let response = viewer_response(
+        &state,
+        &mut state.db.pool_handle(),
+        &account,
+        auth.member_id,
+    )
+    .await?;
+    Ok(axum::Json(response))
+}
+
+pub async fn set_pinned(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+    Json(req): Json<PinnedRequest>,
+) -> AppResult<axum::Json<AccountResponse>> {
+    let mut tx = state.db.begin().await?;
+    let account = super::scale::fixed(
+        access::require_readable(&mut tx.as_handle(), id, auth.member_id).await?,
+    );
+    display_prefs::upsert(&mut tx, id, auth.member_id, None, None, Some(req.pinned)).await?;
     tx.commit().await?;
     let response = viewer_response(
         &state,
@@ -731,7 +764,15 @@ pub async fn set_display_order(
     let shares = access::shares_for(&mut tx, &readable, auth.member_id).await?;
     for (position, account) in readable.iter().enumerate() {
         let position = i32::try_from(position).map_err(AppError::internal)?;
-        display_prefs::upsert(&mut tx, account.id, auth.member_id, Some(position), None).await?;
+        display_prefs::upsert(
+            &mut tx,
+            account.id,
+            auth.member_id,
+            Some(position),
+            None,
+            None,
+        )
+        .await?;
     }
     tx.commit().await?;
 
@@ -748,7 +789,9 @@ pub async fn set_display_order(
     .await?;
     for (position, response) in out.iter_mut().enumerate() {
         response.list_position = Some(i32::try_from(position).map_err(AppError::internal)?);
-        response.list_collapsed = prefs.get(&response.id).is_some_and(|p| p.list_collapsed);
+        let pref = prefs.get(&response.id);
+        response.list_collapsed = pref.is_some_and(|p| p.list_collapsed);
+        response.dashboard_pinned = pref.is_some_and(|p| p.dashboard_pinned);
     }
     Ok(axum::Json(out))
 }
@@ -884,7 +927,13 @@ async fn category_names(
     db: impl DbExec<'_>,
     rows: &[crate::ledger::model::Transaction],
 ) -> sqlx::Result<HashMap<i64, String>> {
-    let ids: Vec<i64> = rows.iter().filter_map(|t| t.category_id).collect();
+    // A few categories cover thousands of rows: bind each id once.
+    let ids: Vec<i64> = rows
+        .iter()
+        .filter_map(|t| t.category_id)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     if ids.is_empty() {
         return Ok(HashMap::new());
     }

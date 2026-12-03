@@ -57,6 +57,9 @@ export function SetupStepComplete() {
           setAutoLogin('failed')
           return
         }
+        // Another tab finished setup — refresh the cached status so RequireSetup
+        // doesn't bounce back to /setup even if auto-login falls back to /login.
+        void refetchStatus()
       }
 
       // No stashed password (SSO admin, or a reload mid-wizard): the session the SSO callback
@@ -84,12 +87,12 @@ export function SetupStepComplete() {
    */
   const goToDashboard = () => {
     resetFlow()
-    navigate('/')
+    navigate('/', { replace: true })
   }
 
   const goToLogin = () => {
     resetFlow()
-    navigate('/login')
+    navigate('/login', { replace: true })
   }
 
   const integrationList: IntegrationKey[] = completed
@@ -103,7 +106,7 @@ export function SetupStepComplete() {
       <div className="relative mx-auto w-full max-w-lg space-y-6">
         <div className="space-y-2 text-center">
           <div className="flex justify-center">
-            <span className="inline-flex size-12 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <span className="inline-flex size-12 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
               <CheckCircle className="size-6" />
             </span>
           </div>
@@ -119,7 +122,7 @@ export function SetupStepComplete() {
 
         {integrationList.length > 0 ? (
           <div className="rounded-xl border border-border/60 bg-card p-4 sm:p-5">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="mb-3 text-xs font-semibold text-muted-foreground">
               {t('setup.complete.summaryTitle')}
             </p>
             <ul className="space-y-2.5">
@@ -137,7 +140,7 @@ export function SetupStepComplete() {
                     <span className="min-w-0 flex-1 truncate">
                       {t(`setup.integrations.cards.${key}.title`)}
                     </span>
-                    <CheckCircle className="size-4 shrink-0 text-emerald-500" aria-hidden="true" />
+                    <CheckCircle className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                   </li>
                 )
               })}

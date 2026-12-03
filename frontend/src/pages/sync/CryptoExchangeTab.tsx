@@ -102,7 +102,6 @@ export function CryptoExchangeTab() {
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{exchange.exchangeType}</span>
-                    <Badge variant="secondary">{exchange.exchangeType}</Badge>
                     <Badge
                       variant={exchange.status === 'CONNECTED' ? 'default' : 'destructive'}
                     >
@@ -126,6 +125,7 @@ export function CryptoExchangeTab() {
                   <Button
                     variant="ghost"
                     size="icon-sm"
+                    aria-label={t('sync.exchanges.sync')}
                     onClick={() => syncMutation.mutate(exchange.id)}
                     disabled={syncMutation.isPending}
                   >
@@ -134,6 +134,7 @@ export function CryptoExchangeTab() {
                   <Button
                     variant="ghost"
                     size="icon-sm"
+                    aria-label={t('sync.exchanges.remove')}
                     onClick={() => setRemovingId(exchange.id)}
                   >
                     <Trash />

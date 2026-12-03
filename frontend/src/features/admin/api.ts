@@ -57,12 +57,18 @@ export interface AiModelsResult {
   models: string[]
 }
 
+export interface AdminSyncScheduleSettings {
+  times: string[]
+  timezone: string
+}
+
 export interface AdminSettings {
   security: AdminSecuritySettings
   enableBanking: AdminEnableBankingSettings
   integrations: Record<string, boolean>
   ai: AdminAiSettings
   telemetry: TelemetrySettings
+  syncSchedule: AdminSyncScheduleSettings
 }
 
 export const adminApi = {
@@ -71,6 +77,9 @@ export const adminApi = {
 
   updateSecurity: (body: AdminSecuritySettings) =>
     api.put<void>('/admin/settings/security', body).then(r => r.data),
+
+  updateSyncSchedule: (times: string[]) =>
+    api.put<void>('/admin/settings/sync-schedule', { times }).then(r => r.data),
 
   updateEnableBanking: (body: AdminEnableBankingCredentials) =>
     api.put<void>('/admin/settings/enablebanking', body).then(r => r.data),

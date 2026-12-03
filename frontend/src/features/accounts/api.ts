@@ -1,5 +1,5 @@
 import { api } from '@/lib/api-client'
-import type { Account, AccountDeletionImpact, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, PropertyValuationHistoryEntry, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
+import type { Account, AccountDeletionImpact, AccountRequest, BalanceSnapshot, DebtRequest, DebtInfo, DeletedAccount, HoldingResponse, LoanScheduleResponse, Ownership, OwnershipRequest, PropertyValuation, PropertyValuationHistoryEntry, RealEstateMetadataRequest, RealEstateMetadata, RealEstateSummary, RealizedPnlResponse, ScpiFund, ScpiPosition, ScpiPositionRequest, ScpiProvider, SecurityInsight, Transaction, TransactionImportPreviewResponse, TransactionImportRequest, TransactionImportResultResponse, TransactionRequest, ExchangePositionResponse, PreciousMetalProduct } from '@/types/api'
 
 export const accountsApi = {
   list: () => api.get<Account[]>('/accounts').then(r => r.data),
@@ -7,6 +7,8 @@ export const accountsApi = {
   create: (data: AccountRequest) => api.post<Account>('/accounts', data).then(r => r.data),
   update: (id: number, data: AccountRequest) => api.put<Account>(`/accounts/${id}`, data).then(r => r.data),
   delete: (id: number) => api.delete(`/accounts/${id}`),
+  listDeleted: () => api.get<DeletedAccount[]>('/accounts/deleted').then(r => r.data),
+  restore: (id: number) => api.post<Account>(`/accounts/${id}/restore`).then(r => r.data),
   deletionImpact: (id: number) =>
     api.get<AccountDeletionImpact>(`/accounts/${id}/deletion-impact`).then(r => r.data),
   history: (id: number, from?: string, to?: string) =>
@@ -81,6 +83,9 @@ export const accountsApi = {
   /** Display-only collapse; the account stays in every total, budget and chart. */
   setListCollapsed: (id: number, collapsed: boolean) =>
     api.put<Account>(`/accounts/${id}/display`, { collapsed }).then(r => r.data),
+  /** Display-only favourite: a pinned account gets its own card on the viewer's dashboard. */
+  setDashboardPinned: (id: number, pinned: boolean) =>
+    api.put<Account>(`/accounts/${id}/pinned`, { pinned }).then(r => r.data),
   /** Replace the member's whole manual order; an empty list clears all positions. */
   setDisplayOrder: (accountIds: number[]) =>
     api.put<Account[]>(`/accounts/display-order`, { accountIds }).then(r => r.data),

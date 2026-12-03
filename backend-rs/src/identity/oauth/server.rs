@@ -74,14 +74,14 @@ fn single<'a>(params: &'a HashMap<String, Vec<String>>, name: &str) -> Option<&'
 }
 
 /// The cookie bridge: only the access_token cookie authenticates the authorization endpoint,
-/// and a GET with an SSO session past its revalidation window stays anonymous.
+/// and a new authorization request with an SSO session past its revalidation window stays anonymous.
 async fn cookie_principal(
     state: &AppState,
     headers: &HeaderMap,
-    method: &Method,
+    enforce_sso_window: bool,
 ) -> Option<AppUser> {
     let token = cookies::read(headers, cookies::ACCESS)?;
-    if *method == Method::GET
+    if enforce_sso_window
         && let Ok(claims) = state.jwt.parse(&token)
         && let Some(sso_at) = claims.sso_authenticated_at()
     {
@@ -156,8 +156,11 @@ fn to_client(location: &str) -> Response {
     response
 }
 
+/// A loopback redirect host: an IP literal (RFC 8252 §7.3) or `localhost`, which registration
+/// accepts too and which MCP clients such as Claude Code use (§8.3 only discourages it).
 fn is_loopback(host: &str) -> bool {
-    host == "[::1]"
+    host.eq_ignore_ascii_case("localhost")
+        || host == "[::1]"
         || host == "[0:0:0:0:0:0:0:1]"
         || host.strip_prefix("127.").is_some_and(|rest| {
             rest.split('.').count() == 3 && rest.split('.').all(|o| o.parse::<u8>().is_ok())
@@ -165,7 +168,7 @@ fn is_loopback(host: &str) -> bool {
 }
 
 /// The redirect URI an authorization request may use: the registered one when it has none,
-/// an exact match, or a loopback IP literal whose port differs (RFC 8252).
+/// an exact match, or a loopback redirect whose port differs (RFC 8252 §7.3).
 fn resolve_redirect(client: &RegisteredClient, requested: Option<&str>) -> Option<String> {
     let Some(requested) = requested else {
         return (client.redirect_uris.len() == 1).then(|| client.redirect_uris[0].clone());
@@ -174,11 +177,7 @@ fn resolve_redirect(client: &RegisteredClient, requested: Option<&str>) -> Optio
     if parsed.fragment().is_some() {
         return None;
     }
-    let host = parsed.host_str().unwrap_or_default();
-    if host.eq_ignore_ascii_case("localhost") {
-        return None;
-    }
-    if !is_loopback(host) {
+    if !is_loopback(parsed.host_str().unwrap_or_default()) {
         return client
             .redirect_uris
             .iter()
@@ -189,6 +188,8 @@ fn resolve_redirect(client: &RegisteredClient, requested: Option<&str>) -> Optio
         url::Url::parse(registered).is_ok_and(|r| {
             r.scheme() == parsed.scheme()
                 && r.host_str() == parsed.host_str()
+                && r.username() == parsed.username()
+                && r.password() == parsed.password()
                 && r.path() == parsed.path()
                 && r.query() == parsed.query()
         })
@@ -338,6 +339,12 @@ pub async fn authorize(
             requested_scopes.push(scope.to_owned());
         }
     }
+    // RFC 6749 §3.3: a request without `scope` gets a pre-defined default. claude.ai sends none,
+    // so a client that asks for consent is offered its registered scopes and the member narrows
+    // them on the consent page. A first-party client without consent keeps the scope-less grant.
+    if requested_scopes.is_empty() && client.require_consent {
+        requested_scopes.clone_from(&client.scopes);
+    }
     if requested_scopes.iter().any(|s| !client.scopes.contains(s)) {
         return Ok(error_redirect(
             &redirect_uri,
@@ -368,7 +375,7 @@ pub async fn authorize(
             state_param,
         ));
     }
-    let Some(user) = cookie_principal(&state, &headers, &method).await else {
+    let Some(user) = cookie_principal(&state, &headers, true).await else {
         return Ok(login_redirect(&origin, &uri));
     };
     let request = AuthorizationRequest {
@@ -438,7 +445,7 @@ async fn consent(
     params: &HashMap<String, Vec<String>>,
 ) -> AppResult<Response> {
     let unauthorized = || raw::response(StatusCode::UNAUTHORIZED, raw::UNAUTHORIZED);
-    let Some(user) = cookie_principal(state, headers, &Method::POST).await else {
+    let Some(user) = cookie_principal(state, headers, false).await else {
         return Ok(unauthorized());
     };
     let (Some(client_id), Some(consent_state)) =
@@ -816,7 +823,7 @@ pub async fn device_verification(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    match cookie_principal(&state, &headers, &Method::GET).await {
+    match cookie_principal(&state, &headers, true).await {
         Some(_) => crate::http::not_found(uri.path()),
         None => login_redirect(&origin, &uri),
     }
@@ -875,4 +882,96 @@ pub async fn protected_resource_metadata(origin: RequestOrigin) -> Response {
         body.to_string(),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client(redirect_uris: &[&str]) -> RegisteredClient {
+        RegisteredClient {
+            id: "id".into(),
+            client_id: "client".into(),
+            client_name: "client".into(),
+            authentication_methods: vec!["none".into()],
+            grant_types: vec!["authorization_code".into()],
+            redirect_uris: redirect_uris.iter().copied().map(str::to_owned).collect(),
+            scopes: vec!["accounts:read".into()],
+            require_proof_key: true,
+            require_consent: true,
+            mcp: true,
+            access_token_ttl: 3600,
+        }
+    }
+
+    #[test]
+    fn is_loopback_accepts_localhost_and_loopback_ip_literals_only() {
+        for host in ["localhost", "LocalHost", "127.0.0.1", "127.1.2.3", "[::1]"] {
+            assert!(is_loopback(host), "{host}");
+        }
+        for host in [
+            "localhost.example",
+            "evil-localhost",
+            "128.0.0.1",
+            "127.0.0",
+            "example.com",
+            "",
+        ] {
+            assert!(!is_loopback(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_localhost_redirect_matches_its_registration_on_any_port() {
+        let c = client(&["http://localhost:52486/callback"]);
+        for requested in [
+            "http://localhost:52486/callback",
+            "http://localhost:60000/callback",
+            "http://localhost/callback",
+        ] {
+            assert_eq!(
+                resolve_redirect(&c, Some(requested)).as_deref(),
+                Some(requested)
+            );
+        }
+    }
+
+    #[test]
+    fn a_localhost_redirect_must_keep_everything_but_the_port() {
+        let c = client(&["http://localhost:8080/cb?x=1"]);
+        for requested in [
+            "http://localhost:9999/other?x=1",
+            "http://localhost:9999/cb?x=2",
+            "http://localhost:9999/cb",
+            "https://localhost:9999/cb?x=1",
+            "http://127.0.0.1:9999/cb?x=1",
+            "http://localhost:9999/cb?x=1#frag",
+            "http://user@localhost:9999/cb?x=1",
+            "http://user:pass@localhost:8080/cb?x=1",
+        ] {
+            assert_eq!(resolve_redirect(&c, Some(requested)), None, "{requested}");
+        }
+        let ip_only = client(&["http://127.0.0.1:8080/cb"]);
+        assert_eq!(
+            resolve_redirect(&ip_only, Some("http://localhost:8080/cb")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_non_loopback_redirect_still_needs_an_exact_match() {
+        let c = client(&["https://app.example/cb"]);
+        assert_eq!(
+            resolve_redirect(&c, Some("https://app.example/cb")).as_deref(),
+            Some("https://app.example/cb")
+        );
+        assert_eq!(
+            resolve_redirect(&c, Some("https://app.example:8443/cb")),
+            None
+        );
+        assert_eq!(
+            resolve_redirect(&c, None).as_deref(),
+            Some("https://app.example/cb")
+        );
+    }
 }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { ArrowsClockwise, Bank, SignOut, CircleNotch, Warning, CheckCircle } from '@phosphor-icons/react'
 import {
   useRevolutStatus,
@@ -25,6 +26,7 @@ export function RevolutTab() {
   // Brief success card once the auto-confirm below has persisted the discovery;
   // cleared as soon as the next sync starts.
   const [justSynced, setJustSynced] = useState(false)
+  const [confirmingForget, setConfirmingForget] = useState(false)
 
   const { data: status, isLoading: statusLoading } = useRevolutStatus()
   const confirmSync = useConfirmRevolutSync()
@@ -32,6 +34,9 @@ export function RevolutTab() {
 
   const webviewSupported = status?.webviewLoginSupported === true
   const revolutReady = isRevolutReady(status)
+  if (confirmingForget && !revolutReady && !forgetMutation.isPending) {
+    setConfirmingForget(false)
+  }
 
   // This tab is pure auto-sync — no selection step — so a successful discovery immediately
   // persists everything found: refreshes accounts already imported and auto-adds any new
@@ -81,7 +86,15 @@ export function RevolutTab() {
   }
 
   function handleForget() {
-    forgetMutation.mutate()
+    setErrorMsg(null)
+    setJustSynced(false)
+    forgetMutation.mutate(undefined, {
+      onSuccess: () => setConfirmingForget(false),
+      onError: (err: unknown) => {
+        setConfirmingForget(false)
+        setErrorMsg(formatApiError(err, t), extractTypedErrorCode(err))
+      },
+    })
   }
 
   if (statusLoading) {
@@ -95,7 +108,7 @@ export function RevolutTab() {
         <CardContent>
           <div className="flex flex-wrap items-center gap-3">
             {revolutReady ? (
-              <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">
+              <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                 {t('sync.revolut.connected')}
               </Badge>
             ) : (
@@ -173,9 +186,9 @@ export function RevolutTab() {
       )}
 
       {justSynced && !busy && !errorMsg && (
-        <Card size="sm" className="border-green-500/30">
+        <Card size="sm" className="border-emerald-500/30">
           <CardContent className="flex items-center gap-3">
-            <CheckCircle className="size-5 text-green-500 shrink-0" />
+            <CheckCircle className="size-5 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <p className="text-sm text-muted-foreground">{t('sync.revolut.syncSuccess')}</p>
           </CardContent>
         </Card>
@@ -194,8 +207,13 @@ export function RevolutTab() {
               {t('sync.revolut.webview.reconnect')}
             </Button>
 
-            <Button variant="destructive" onClick={handleForget} disabled={busy || forgetMutation.isPending}>
-              <SignOut />
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => setConfirmingForget(true)}
+              disabled={busy || forgetMutation.isPending}
+            >
+              <SignOut aria-hidden="true" />
               {t('sync.revolut.forget')}
             </Button>
           </div>
@@ -218,8 +236,13 @@ export function RevolutTab() {
               {busy ? t('sync.revolut.syncing') : t('sync.revolut.sync')}
             </Button>
 
-            <Button variant="destructive" onClick={handleForget} disabled={busy || forgetMutation.isPending}>
-              <SignOut />
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => setConfirmingForget(true)}
+              disabled={busy || forgetMutation.isPending}
+            >
+              <SignOut aria-hidden="true" />
               {t('sync.revolut.forget')}
             </Button>
           </div>
@@ -233,6 +256,19 @@ export function RevolutTab() {
           />
         )
       ) : null}
+
+      <ConfirmDialog
+        open={confirmingForget}
+        onOpenChange={(open) => {
+          if (!open && !forgetMutation.isPending) setConfirmingForget(false)
+        }}
+        title={t('sync.revolut.forget')}
+        description={t('sync.disconnectSessionConfirm')}
+        confirmLabel={t('sync.revolut.forget')}
+        variant="destructive"
+        loading={forgetMutation.isPending}
+        onConfirm={handleForget}
+      />
     </div>
   )
 }

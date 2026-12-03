@@ -65,8 +65,9 @@ export function useDeleteMember() {
 }
 
 export function useGenerateActivationLink() {
-  return useMutation({
+  return useInvalidatingMutation({
     mutationFn: (id: number) => familyApi.generateActivationLink(id),
+    invalidates: [['family', 'members']],
   })
 }
 

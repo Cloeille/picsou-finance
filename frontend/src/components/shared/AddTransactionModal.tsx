@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { NumericInput } from '@/components/shared/NumericInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { Label } from '@/components/ui/label'
-import { localeFromLanguage, parseAmount } from '@/lib/utils'
+import { localeFromLanguage, parseAmount, toLocalIsoDate } from '@/lib/utils'
 import { formatCurrencyUnmasked } from '@/lib/money'
 import { extractErrorMessage } from '@/lib/errors'
 import { CircleNotch } from '@phosphor-icons/react'
@@ -19,11 +19,9 @@ import { INVESTMENT_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 import { usePreciousMetals } from '@/features/accounts/hooks'
 
 const SELECT_CLS =
-  'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus:border-ring'
+  'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm'
 
 type InitialValues = TransactionRequest & { id?: number }
-
-const today = () => new Date().toISOString().split('T')[0]
 
 interface AddTransactionModalProps {
   open: boolean
@@ -94,7 +92,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
   })
 
   // Shared state — initialized from initialValues (edit) or sensible defaults (add)
-  const [date, setDate] = useState(() => (initialValues?.date ? String(initialValues.date) : today()))
+  const [date, setDate] = useState(() => (initialValues?.date ? String(initialValues.date) : toLocalIsoDate()))
   const [description, setDescription] = useState(() => (!isInvestmentTx ? (initialValues?.description ?? '') : ''))
   const [categoryId, setCategoryId] = useState<number | ''>(() => initialValues?.categoryId ?? '')
   const [error, setError] = useState<string | null>(null)

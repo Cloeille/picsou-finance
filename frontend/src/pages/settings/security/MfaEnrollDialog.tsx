@@ -124,7 +124,7 @@ export function MfaEnrollDialog({
                 {t('settings.mfaCancel')}
               </Button>
               <Button type="submit" disabled={enrollInit.isPending}>
-                {enrollInit.isPending && <CircleNotch size={14} className=".5 animate-spin" />}
+                {enrollInit.isPending && <CircleNotch size={14} className="animate-spin" />}
                 {t('settings.mfaContinue')}
               </Button>
             </DialogFooter>
@@ -182,7 +182,7 @@ export function MfaEnrollDialog({
                 {t('settings.mfaPrevious')}
               </Button>
               <Button type="submit" disabled={enrollVerify.isPending || code.length !== 6}>
-                {enrollVerify.isPending && <CircleNotch size={14} className=".5 animate-spin" />}
+                {enrollVerify.isPending && <CircleNotch size={14} className="animate-spin" />}
                 {t('settings.mfaConfirm')}
               </Button>
             </DialogFooter>

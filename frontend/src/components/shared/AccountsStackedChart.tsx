@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Line, LineChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
 import { TimeRangeSelector, type TimeRange } from '@/components/shared/TimeRangeSelector'
-import { localeFromLanguage, capitalizeFirst } from '@/lib/utils'
+import { signedAmountClass } from '@/lib/money'
+import { cn, localeFromLanguage, capitalizeFirst, toDate } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
 import { yAxisWidth, AXIS_PROPS } from '@/lib/chart-axis'
 import type { Account } from '@/types/api'
@@ -37,31 +38,35 @@ function PnlTooltip({ active, payload, accounts, labels }: {
     .filter(p => p.dataKey !== 'date')
     .map(item => ({ item, account: accountMap.get(String(item.dataKey)) }))
     .filter((r): r is { item: typeof r.item; account: Account } => r.account != null)
-  const total = rows.reduce((sum, { item }) => sum + item.value, 0)
+  const rawTotal = rows.reduce((sum, { item }) => sum + item.value, 0)
+  const total = rawTotal === 0 ? 0 : rawTotal
 
   return (
     <div className="rounded-xl bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10">
       <div className="mb-1.5 font-medium">
-        {new Date(dateStr).toLocaleDateString(labels.locale, { day: 'numeric', month: 'short', year: 'numeric' })}
+        {toDate(dateStr).toLocaleDateString(labels.locale, { day: 'numeric', month: 'short', year: 'numeric' })}
       </div>
       <div className="space-y-0.5">
-        {rows.map(({ item, account }) => (
-          <div key={item.dataKey} className="flex items-center gap-2 py-0.5">
-            <div
-              className="h-0.5 w-4 shrink-0 rounded-full"
-              style={{ backgroundColor: account.color }}
-            />
-            <span className="text-muted-foreground truncate">{account.name}</span>
-            <span className={`ml-auto font-mono font-medium tabular-nums ${item.value >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-              {item.value >= 0 ? '+' : ''}{money.amount(item.value, labels.currency)}
-            </span>
-          </div>
-        ))}
+        {rows.map(({ item, account }) => {
+          const value = item.value === 0 ? 0 : item.value
+          return (
+            <div key={item.dataKey} className="flex items-center gap-2 py-0.5">
+              <div
+                className="h-0.5 w-4 shrink-0 rounded-full"
+                style={{ backgroundColor: account.color }}
+              />
+              <span className="text-muted-foreground truncate">{account.name}</span>
+              <span className={cn('ml-auto font-mono font-medium tabular-nums', signedAmountClass(value))}>
+                {value > 0 ? '+' : ''}{money.amount(value, labels.currency)}
+              </span>
+            </div>
+          )
+        })}
       </div>
       <div className="my-1.5 border-t border-border" />
       <div className="flex items-center justify-between py-0.5">
-        <span className={`font-mono font-medium tabular-nums ${total >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-          {total >= 0 ? '+' : ''}{money.amount(total, labels.currency)}
+        <span className={cn('font-mono font-medium tabular-nums', signedAmountClass(total))}>
+          {total > 0 ? '+' : ''}{money.amount(total, labels.currency)}
         </span>
       </div>
     </div>
@@ -80,7 +85,7 @@ function filterByRange(data: AccountsStackedChartProps['data'], range: TimeRange
     case 'YTD': from = new Date(now.getFullYear(), 0, 1); break
     case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
   }
-  return data.filter(p => new Date(p.date) >= from)
+  return data.filter(p => toDate(p.date) >= from)
 }
 
 export function AccountsStackedChart({ accounts, data }: AccountsStackedChartProps) {
@@ -108,8 +113,8 @@ export function AccountsStackedChart({ accounts, data }: AccountsStackedChartPro
 
   const labels = useMemo(() => ({
     locale,
-    currency: 'EUR',
-  }), [locale])
+    currency: money.currency,
+  }), [money.currency, locale])
 
   if (data.length === 0) return null
 
@@ -124,7 +129,7 @@ export function AccountsStackedChart({ accounts, data }: AccountsStackedChartPro
           <XAxis
             dataKey="date"
             {...AXIS_PROPS}
-            tickFormatter={(value) => capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short' }), locale)}
+            tickFormatter={(value) => capitalizeFirst(toDate(value).toLocaleDateString(locale, { month: 'short' }), locale)}
           />
           <YAxis
             {...AXIS_PROPS}

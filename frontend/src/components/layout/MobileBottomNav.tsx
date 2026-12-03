@@ -38,6 +38,7 @@ function MobileNavItem({
       to={to}
       end={end}
       title={label}
+      aria-label={label}
       className={cn(
         'flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors',
         isActive && 'ring-1 ring-border bg-muted text-foreground',

@@ -211,3 +211,126 @@ async fn status_and_clear_are_scoped_to_the_member() {
         "a failed first import keeps it"
     );
 }
+
+#[tokio::test]
+async fn sync_fails_without_writing_when_fx_rate_is_missing() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({"processId": "p", "totpRequired": false, "sessionBlob": "blob"}),
+    )
+    .await;
+    answer(&sidecar, "/portfolio", json!({
+        "cashEur": n("100"),
+        "cashBalances": [{"currency": "EUR", "amount": n("100")}],
+        "positions": [
+            {"isin": "", "symbol": "EURO", "name": "Euro Co", "currency": "EUR", "quantity": n("2"), "buyingPrice": n("50"), "currentPrice": n("75")},
+            {"isin": "", "symbol": "ZERO", "name": "Closed", "currency": "ZZZ", "quantity": n("0"), "buyingPrice": n("1"), "currentPrice": n("1")}
+        ]
+    })).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    assert_eq!(
+        client
+            .post("/api/degiro/auth/initiate")
+            .json(&json!({"username": "u", "password": "p"}))
+            .send()
+            .await
+            .status,
+        200
+    );
+
+    // Missing FX rate for a foreign position must fail and preserve the last known good state.
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", json!({
+        "cashEur": n("100"),
+        "cashBalances": [{"currency": "EUR", "amount": n("100")}],
+        "positions": [{"isin": "", "symbol": "ACME", "name": "Acme", "currency": "USD", "quantity": n("5"), "buyingPrice": n("100"), "currentPrice": n("120")}]
+    })).await;
+    let failed_pos = client.post("/api/degiro/sync").send().await;
+    assert_eq!(failed_pos.status, 422);
+    assert!(
+        failed_pos.json()["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("USD")
+    );
+
+    // Missing FX rate for a foreign cash pocket must fail the same way.
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", json!({
+        "cashEur": n("100"),
+        "cashBalances": [{"currency": "EUR", "amount": n("100")}, {"currency": "CHF", "amount": n("50")}],
+        "positions": [
+            {"isin": "", "symbol": "EURO", "name": "Euro Co", "currency": "EUR", "quantity": n("2"), "buyingPrice": n("50"), "currentPrice": n("75")},
+            {"isin": "", "symbol": "ZERO", "name": "Closed", "currency": "ZZZ", "quantity": n("0"), "buyingPrice": n("1"), "currentPrice": n("1")}
+        ]
+    })).await;
+    let failed_cash = client.post("/api/degiro/sync").send().await;
+    assert_eq!(failed_cash.status, 422);
+    assert!(
+        failed_cash.json()["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("CHF")
+    );
+
+    let (balance, cash): (Decimal, Decimal) = picsou::db::query_as(
+        "SELECT current_balance, cash_balance FROM account WHERE external_account_id = 'degiro-portfolio'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!((balance, cash), (d("250"), d("100")));
+    let tickers: Vec<String> =
+        picsou::db::query_scalar("SELECT ticker FROM account_holding ORDER BY ticker")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(tickers, vec!["EURO"]);
+}
+
+#[tokio::test]
+async fn a_first_import_without_an_fx_rate_answers_the_error_and_keeps_the_session() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({"processId": "p", "totpRequired": false, "sessionBlob": "blob"}),
+    )
+    .await;
+    answer(&sidecar, "/portfolio", json!({
+        "cashEur": n("100"),
+        "cashBalances": [{"currency": "EUR", "amount": n("100")}],
+        "positions": [{"isin": "", "symbol": "ACME", "name": "Acme", "currency": "USD", "quantity": n("5"), "buyingPrice": n("100"), "currentPrice": n("120")}]
+    })).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    let response = client
+        .post("/api/degiro/auth/initiate")
+        .json(&json!({"username": "u", "password": "p"}))
+        .send()
+        .await;
+
+    assert_eq!(response.status, 422, "{}", response.text());
+    assert!(
+        response.json()["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("USD")
+    );
+    let (status, last_error): (String, Option<String>) =
+        picsou::db::query_as("SELECT status, last_error FROM degiro_session")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(status, "ACTIVE", "the login worked, so the session is kept");
+    assert_eq!(last_error.as_deref(), Some("FIRST_IMPORT_FAILED"));
+    let accounts: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(accounts, 0, "nothing is written without the rate");
+}

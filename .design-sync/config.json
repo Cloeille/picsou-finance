@@ -8,7 +8,10 @@
   "srcDir": "src/components",
   "tsconfig": "tsconfig.app.json",
   "cssEntry": "dist/assets/index-BLENs71N.css",
-  "extraFonts": ["node_modules/@fontsource-variable/geist/index.css"],
+  "extraFonts": [
+    "node_modules/@fontsource-variable/dm-sans/index.css",
+    "node_modules/@fontsource-variable/libre-franklin/index.css"
+  ],
   "dtsPropsFor": {
     "Button": "variant?: \"default\" | \"outline\" | \"secondary\" | \"ghost\" | \"destructive\" | \"link\";\n  size?: \"default\" | \"xs\" | \"sm\" | \"lg\" | \"icon\" | \"icon-xs\" | \"icon-sm\" | \"icon-lg\";\n  asChild?: boolean;\n  disabled?: boolean;\n  type?: \"button\" | \"submit\" | \"reset\";\n  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;\n  className?: string;\n  children?: React.ReactNode;",
     "Badge": "variant?: \"default\" | \"secondary\" | \"destructive\" | \"outline\" | \"ghost\" | \"link\";\n  asChild?: boolean;\n  className?: string;\n  children?: React.ReactNode;",

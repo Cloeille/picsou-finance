@@ -111,8 +111,11 @@ impl WebviewLogins {
             .unwrap_or(0)
     }
 
-    fn evict_expired(&self, now: DateTime<Utc>) {
-        self.maps().pending.retain(|_, p| p.deadline > now);
+    fn evict_expired(&self, now: DateTime<Utc>) -> usize {
+        let mut maps = self.maps();
+        let before = maps.pending.len();
+        maps.pending.retain(|_, p| p.deadline > now);
+        before - maps.pending.len()
     }
 
     fn remove(&self, process_id: &str) {

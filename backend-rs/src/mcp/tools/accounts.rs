@@ -13,9 +13,9 @@ use crate::http::json::Path;
 use crate::ledger::model::{AccountType, HoldingDraft};
 use crate::ledger::{accounts, holdings};
 use crate::mcp::tools::{
-    ToolSpec, opt_date, opt_decimal, opt_str, prop_date, prop_enum, prop_int, prop_num, prop_str,
-    req_date, req_decimal, req_enum, req_i64, req_str, schema_empty, schema_obj, to_json_text,
-    validate_at,
+    ToolSpec, invalid, opt_date, opt_decimal, opt_str, prop_date, prop_enum, prop_int, prop_num,
+    prop_str, req_date, req_decimal, req_enum, req_i64, req_str, schema_empty, schema_obj,
+    to_json_text, validate_at,
 };
 
 const ACCOUNT_TYPES: &[&str] = &[
@@ -35,6 +35,7 @@ const ACCOUNT_TYPES: &[&str] = &[
     "LOAN",
     "CREDIT_CARD",
     "PEER_LOAN",
+    "CROWDFUNDING",
     "EMPLOYEE_SAVINGS",
     "ASSURANCE_VIE",
     "PER",
@@ -43,7 +44,7 @@ const ACCOUNT_TYPES: &[&str] = &[
     "OTHER",
 ];
 
-const ACCOUNT_TYPE_DESC: &str = "Account type: CHECKING, SAVINGS, LEP, LIVRET_A, LDDS, LIVRET_JEUNE, PEL, CEL, PEA, COMPTE_TITRES, CRYPTO, REAL_ESTATE, SCPI, LOAN, CREDIT_CARD, PEER_LOAN, EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER, PRECIOUS_METALS, BROKERAGE or OTHER";
+const ACCOUNT_TYPE_DESC: &str = "Account type: CHECKING, SAVINGS, LEP, LIVRET_A, LDDS, LIVRET_JEUNE, PEL, CEL, PEA, COMPTE_TITRES, CRYPTO, REAL_ESTATE, SCPI, LOAN, CREDIT_CARD, PEER_LOAN, CROWDFUNDING, EMPLOYEE_SAVINGS, ASSURANCE_VIE, PER, PRECIOUS_METALS, BROKERAGE or OTHER";
 
 pub fn specs() -> Vec<ToolSpec> {
     vec![
@@ -158,7 +159,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "upsert_holding",
-            description: "Create or update a holding (position) on an account by ticker, then return the account's holdings.",
+            description: "Create or update a holding (position) on an account by ticker, then return the account's holdings. averageBuyIn is the per-unit cost basis in EUR the P&L is computed from; omitted, an existing holding keeps its cost basis and a new one starts at currentPriceEur.",
             scope: "accounts:write",
             input_schema: schema_obj(vec![
                 ("accountId", prop_int("The account id"), true),
@@ -169,6 +170,13 @@ pub fn specs() -> Vec<ToolSpec> {
                     "currentPriceEur",
                     prop_num("Current price per unit in EUR"),
                     true,
+                ),
+                (
+                    "averageBuyIn",
+                    prop_num(
+                        "Average buy price per unit in EUR (cost basis), >= 0; omit to keep the stored one",
+                    ),
+                    false,
                 ),
             ]),
         },
@@ -350,11 +358,29 @@ pub async fn call(
             let account_id = req_i64(args, "accountId")?;
             let ticker = req_str(args, "ticker")?;
             let asset_name = req_str(args, "name")?;
-            let quantity = req_decimal(args, "quantity")?;
-            let current_price_eur = req_decimal(args, "currentPriceEur")?;
+            let quantity = within_holding_column("quantity", req_decimal(args, "quantity")?)?;
+            let current_price_eur =
+                within_holding_column("currentPriceEur", req_decimal(args, "currentPriceEur")?)?;
+            // A blank string would read as omitted and keep the old cost basis while the rest is
+            // written: reject it instead, so a failed call writes nothing.
+            if matches!(args.get("averageBuyIn"), Some(Value::String(s)) if s.trim().is_empty()) {
+                return Err(invalid("averageBuyIn", "expected decimal number"));
+            }
+            let average_buy_in = opt_decimal(args, "averageBuyIn")?
+                .map(|v| within_holding_column("averageBuyIn", v))
+                .transpose()?;
+            if let Some(buy_in) = average_buy_in {
+                if buy_in < rust_decimal::Decimal::ZERO {
+                    return Err(invalid("averageBuyIn", "must be zero or positive"));
+                }
+                // The same bound as PUT /api/accounts/{id}/holdings/{ticker}.
+                if quantity.checked_mul(buy_in).is_none() {
+                    return Err(invalid("averageBuyIn", "numeric value out of bounds"));
+                }
+            }
             let now = state.clock.now();
             let mut tx = state.db.begin().await?;
-            accounts::get_or_throw(&mut tx, account_id, auth.member_id).await?;
+            let account = accounts::get_or_throw(&mut tx, account_id, auth.member_id).await?;
             if let Some(existing) =
                 holdings::find_by_account_and_ticker(&mut tx, account_id, &ticker).await?
             {
@@ -362,14 +388,19 @@ pub async fn call(
                 draft.quantity = quantity;
                 draft.current_price = Some(current_price_eur);
                 draft.last_synced_at = Some(now);
-                // Keep average_buy_in unchanged — it's the cost basis from first sync.
+                // Omitted, the stored cost basis is kept. Given, it is the member's edit the
+                // holdings form makes, so the broker's value and P&L are invalidated the same way.
+                if let Some(buy_in) = average_buy_in {
+                    draft.average_buy_in = Some(buy_in);
+                    crate::accounts::holdings::invalidate_provider_valuation(&account, &mut draft);
+                }
                 holdings::update(&mut tx, existing.id, &draft, now).await?;
             } else {
                 let draft = HoldingDraft {
                     ticker: ticker.clone(),
                     name: Some(asset_name),
                     quantity,
-                    average_buy_in: Some(current_price_eur),
+                    average_buy_in: Some(average_buy_in.unwrap_or(current_price_eur)),
                     current_price: Some(current_price_eur),
                     last_synced_at: Some(now),
                     ..HoldingDraft::default()
@@ -497,4 +528,17 @@ fn parse_account_request(args: &Map<String, Value>) -> AppResult<AccountRequest>
         opened_at: None,
         tracked_isin: None,
     })
+}
+
+/// `account_holding.quantity`, `current_price` and `average_buy_in` are `NUMERIC(20, 8)`: below
+/// 10^12 in absolute value. PostgreSQL refuses more with an internal error while SQLite stores it,
+/// so the bound is checked here, before anything is written.
+fn within_holding_column(
+    field: &str,
+    value: rust_decimal::Decimal,
+) -> AppResult<rust_decimal::Decimal> {
+    if value.abs() >= rust_decimal::Decimal::from(1_000_000_000_000_i64) {
+        return Err(invalid(field, "numeric value out of bounds"));
+    }
+    Ok(value)
 }

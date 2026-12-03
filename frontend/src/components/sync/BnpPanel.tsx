@@ -20,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
 import { bnpApi } from "@/features/sync/api"
 import {
@@ -302,6 +303,9 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
   }, [lostCompletionAt, setError, startFirstSync, t])
 
   const connected = status.data?.isActive === true
+  if (confirmingDisconnect && !connected && !logout.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const webviewSupported = status.data?.webviewLoginSupported === true
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
@@ -645,7 +649,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
       <Card size="sm">
         <CardContent>
           <Badge
-            className={connected ? "bg-green-500/10 text-green-600 dark:text-green-400" : undefined}
+            className={connected ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : undefined}
             variant={connected ? "default" : "outline"}
           >
             {connected ? t("sync.bnp.sessionActive") : t("sync.bnp.noSession")}
@@ -657,7 +661,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
             </p>
           )}
           {syncStatus === "SUCCESS" && status.data?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
               {t("sync.bnp.syncSuccess")}
             </p>
           )}
@@ -692,50 +696,16 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
               <ArrowsClockwise className={requestingSync ? "animate-spin" : undefined} />
               {requestingSync ? t("sync.bnp.syncing") : t("sync.bnp.sync")}
             </Button>
-            {!confirmingDisconnect && (
-              <Button
-                variant="destructive"
-                onClick={() => setConfirmingDisconnect(true)}
-                disabled={logout.isPending}
-              >
-                <SignOut />
-                {t("sync.bnp.clearSession")}
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => setConfirmingDisconnect(true)}
+              disabled={logout.isPending}
+            >
+              <SignOut aria-hidden="true" />
+              {t("sync.bnp.clearSession")}
+            </Button>
           </div>
-
-          {confirmingDisconnect && (
-            <Card size="sm" className="border-destructive/30">
-              <CardContent className="space-y-3">
-                <p className="text-sm">{t("sync.bnp.disconnectConfirm")}</p>
-                <div className="flex flex-wrap gap-3">
-                  <Button
-                    variant="destructive"
-                    disabled={logout.isPending}
-                    onClick={() => {
-                      setError(null)
-                      logout.mutate(undefined, {
-                        onSuccess: () => {
-                          setConfirmingDisconnect(false)
-                          setAuthState("IDLE")
-                        },
-                        onError: (value) => {
-                          setConfirmingDisconnect(false)
-                          setError(formatError(value), extractTypedErrorCode(value))
-                        },
-                      })
-                    }}
-                  >
-                    <SignOut />
-                    {t("sync.bnp.disconnectConfirmAction")}
-                  </Button>
-                  <Button variant="outline" onClick={() => setConfirmingDisconnect(false)}>
-                    {t("common.cancel")}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
 
           {(status.data?.unsupported.length ?? 0) > 0 && (
             <Card size="sm">
@@ -947,7 +917,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
                     key={index}
                     type="button"
                     aria-label={t("sync.bnp.keypad.key", { position: index + 1 })}
-                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-lg font-semibold hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex aspect-square items-center justify-center rounded-lg border bg-background text-lg font-semibold hover:bg-muted"
                     onClick={() => pressTile(index)}
                   >
                     <span aria-hidden="true">{key}</span>
@@ -996,6 +966,32 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logout.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t("sync.bnp.clearSession")}
+        description={t("sync.bnp.disconnectConfirm")}
+        confirmLabel={t("sync.bnp.disconnectConfirmAction")}
+        variant="destructive"
+        loading={logout.isPending}
+        onConfirm={() => {
+          setError(null)
+          logout.mutate(undefined, {
+            onSuccess: () => {
+              notifyConnectedOnSuccess.current = false
+              setConfirmingDisconnect(false)
+              setAuthState("IDLE")
+            },
+            onError: (value) => {
+              setConfirmingDisconnect(false)
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
+          })
+        }}
+      />
     </div>
   )
 }

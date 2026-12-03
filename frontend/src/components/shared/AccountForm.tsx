@@ -35,7 +35,7 @@ const accountSchema = z.object({
     'LEP', 'LIVRET_A', 'LDDS', 'LIVRET_JEUNE', 'PEL', 'CEL',
     'PEA', 'COMPTE_TITRES', 'CRYPTO', 'CHECKING', 'SAVINGS',
     'ASSURANCE_VIE', 'PER', 'PRECIOUS_METALS', 'BROKERAGE', 'REAL_ESTATE', 'SCPI', 'LOAN', 'CREDIT_CARD',
-    'PEER_LOAN', 'EMPLOYEE_SAVINGS', 'OTHER',
+    'PEER_LOAN', 'CROWDFUNDING', 'EMPLOYEE_SAVINGS', 'OTHER',
   ]),
   provider: z.string().max(100).optional(),
   currency: z.string().min(1),
@@ -115,8 +115,42 @@ const EMPTY_DEFAULTS: AccountFormData = {
 
 export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, title, loading, accounts = [] }: AccountFormProps) {
   const { t } = useTranslation()
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{title ?? t('accounts.addAccount')}</DialogTitle>
+          <DialogDescription />
+        </DialogHeader>
+        {/* Mount the form only while open so initial values come straight from props —
+            a background account refetch while editing cannot reset unsaved fields. */}
+        {open && (
+          <AccountFormBody
+            onOpenChange={onOpenChange}
+            onSubmit={onSubmit}
+            defaultValues={defaultValues}
+            loading={loading}
+            accounts={accounts}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface AccountFormBodyProps {
+  onOpenChange: (open: boolean) => void
+  onSubmit: (data: AccountFormData) => void
+  defaultValues?: Partial<AccountFormData>
+  loading?: boolean
+  accounts: Account[]
+}
+
+function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accounts }: AccountFormBodyProps) {
+  const { t } = useTranslation()
   const propertyAccounts = accounts.filter(a => a.type === 'REAL_ESTATE')
-  const { register, handleSubmit, setValue, reset, control } = useForm<AccountFormData>({
+  const { register, handleSubmit, setValue, control } = useForm<AccountFormData>({
     resolver: zodResolver(accountSchema),
     defaultValues: { ...EMPTY_DEFAULTS, ...defaultValues },
   })
@@ -151,16 +185,6 @@ export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, title
     })
   }, [selectedCurrency])
 
-  // The dialog can be opened directly by the parent (open prop flips to true) — Radix's
-  // onOpenChange does NOT fire in that case, so a one-shot reset on open inside the handler
-  // is unreliable. Instead, sync the form via effect every time the dialog opens or the
-  // editing target changes.
-  useEffect(() => {
-    if (open) {
-      reset({ ...EMPTY_DEFAULTS, ...defaultValues })
-    }
-  }, [open, defaultValues, reset])
-
   // Zod runs before submit. A negative balance left in a now-hidden field would block the
   // save, and a non-euro currency would be converted a second time on the withdrawal value.
   const previousType = useRef(selectedType)
@@ -190,13 +214,7 @@ export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, title
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{title ?? t('accounts.addAccount')}</DialogTitle>
-          <DialogDescription />
-        </DialogHeader>
-        <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4">
+    <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="name">
               {selectedType === 'PEER_LOAN' ? t('accounts.beneficiary') : t('accounts.accountName')}
@@ -450,8 +468,6 @@ export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, title
               {loading ? t('common.loading') : t('common.save')}
             </Button>
           </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    </form>
   )
 }

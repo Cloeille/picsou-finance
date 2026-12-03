@@ -122,7 +122,7 @@ export function SecuritySection({ exportOnly = false }: { exportOnly?: boolean }
           <div className="flex flex-col gap-3 @xl:flex-row @xl:items-center @xl:justify-between">
             <div className="flex items-center gap-2">
               {status?.enabled ? (
-                <ShieldCheck className="size-5 text-emerald-600 dark:text-emerald-400" />
+                <ShieldCheck className="size-5 text-emerald-700 dark:text-emerald-400" />
               ) : (
                 <ShieldSlash className="size-5 text-muted-foreground" />
               )}
@@ -172,7 +172,7 @@ export function SecuritySection({ exportOnly = false }: { exportOnly?: boolean }
               onClick={() => setRegenerateOpen(true)}
               className="w-full @xl:w-auto"
             >
-              <Key size={14} className=".5" />
+              <Key size={14} />
               {t('settings.mfaRegenerate')}
             </Button>
           )}

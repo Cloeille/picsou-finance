@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router'
+import { useParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGoal, useGoalMonths, useSetMonthOverride, useDeleteMonthOverride, useSetManualContribution, useDeleteManualContribution, useExtendGoalHistory, useExtendGoalHistoryByMonth } from '@/features/goals/hooks'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
@@ -14,10 +14,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Separator } from '@/components/ui/separator'
-import { ArrowCounterClockwise, ArrowLeft, CircleNotch, Plus, X } from '@phosphor-icons/react'
+import { ArrowCounterClockwise, CircleNotch, Plus, X } from '@phosphor-icons/react'
 import { cn, formatPercent, localeFromLanguage, parseAmount } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
-import type { GoalMonthEntry } from '@/types/api'
+import type { GoalMonthEntry, GoalProgress } from '@/types/api'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -70,12 +70,13 @@ function groupByYear(months: GoalMonthEntry[]): { year: number; entries: GoalMon
 // ---------------------------------------------------------------------------
 
 const COLORS = {
-  success: 'oklch(from var(--primary) calc(l + 0.2) c h)',
+  success: 'var(--chart-4)',
+  successText: 'var(--primary)',
   warning: 'var(--muted-foreground)',
   destructive: 'oklch(from var(--destructive) calc(l + 0.15) c h)',
   muted: 'var(--muted)',
   mutedFg: 'var(--muted-foreground)',
-  overshoot: 'var(--chart-2)',
+  overshoot: 'var(--foreground)',
 } as const
 
 function ProgressRing({ pct, color, size = 80, stroke = 9 }: {
@@ -115,7 +116,7 @@ function getProgressColor(entry: GoalMonthEntry, isPast: boolean): { color: stri
   const obj = entry.objective ?? 0
   const ratio = obj > 0 ? entry.effective / obj : 1
   const label = formatPercent(ratio * 100, { fractionDigits: 0 })
-  if (ratio >= 1) return { color: COLORS.success, pct: ratio, label, textColor: COLORS.success }
+  if (ratio >= 1) return { color: COLORS.success, pct: ratio, label, textColor: COLORS.successText }
   if (ratio >= 0.6) return { color: COLORS.warning, pct: ratio, label, textColor: COLORS.warning }
   return { color: COLORS.destructive, pct: ratio, label, textColor: COLORS.destructive }
 }
@@ -134,7 +135,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   // Whole euros everywhere in the grid: one unit for every ring and objective, and the
   // widest realistic monthly amount ("12 345 €") still fits inside the 80px ring.
-  const wholeEuros = (value: number) => money.amount(value, 'EUR', { maximumFractionDigits: 0 })
+  const wholeEuros = (value: number) => money.amount(value, undefined, { maximumFractionDigits: 0 })
   const years = useMemo(() => groupByYear((months ?? []).filter(e => isPastOrCurrent(e.yearMonth))), [months])
   const earliestYear = years[0]?.year
   const currentYm = currentYearMonth()
@@ -149,7 +150,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
       {years.map(({ year, entries }) => (
         <Card key={year}>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-bold tracking-wider uppercase text-muted-foreground">{year}</CardTitle>
+            <CardTitle>{year}</CardTitle>
           </CardHeader>
           <CardContent className="px-4">
             <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-3">
@@ -165,7 +166,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                   {isAddingMonth
                     ? <CircleNotch className="size-5 animate-spin" />
                     : <Plus className="size-5" />}
-                  <span className="text-xs font-semibold uppercase tracking-[0.1em] leading-tight text-center">
+                  <span className="text-xs font-semibold leading-tight text-center">
                     {t('goals.addPreviousMonth')}
                   </span>
                 </button>
@@ -193,15 +194,15 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                       isSelected ? 'border-primary bg-accent' : 'border-border hover:bg-accent/50'
                     }`}
                   >
-                    <span className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground leading-none">
+                    <span className="text-xs font-semibold text-muted-foreground leading-none">
                       {monthAbbr(entry.yearMonth, locale)}
                     </span>
                     <div className="relative">
                       {hasOverride && !hasManual && (
-                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-violet-600 border-2 border-background" />
+                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-foreground border-2 border-background" />
                       )}
                       {hasManual && (
-                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-blue-500 border-2 border-background" />
+                        <div className="absolute top-[3px] right-[3px] z-10 w-[9px] h-[9px] rounded-full bg-primary border-2 border-background" />
                       )}
                       <ProgressRing pct={pct} color={color} />
                       <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none gap-1">
@@ -222,7 +223,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
                       </div>
                     </div>
                     <span className="text-xs text-muted-foreground leading-none tabular-nums">
-                      obj.&nbsp;{wholeEuros(entry.objective)}
+                      obj.&nbsp;<span className="text-foreground">{wholeEuros(entry.objective)}</span>
                     </span>
                   </button>
                 )
@@ -238,7 +239,7 @@ function YearGridView({ months, selectedYm, onSelect, onAddPreviousMonth, isAddi
             {t('goals.legendProgress')}
           </span>
           <span className="flex items-center gap-2">
-            <ProgressRing pct={1.3} color={COLORS.mutedFg} size={16} stroke={3} />
+            <ProgressRing pct={1.3} color={COLORS.success} size={16} stroke={3} />
             {t('goals.legendOvershoot')}
           </span>
         </div>
@@ -284,7 +285,7 @@ function TimelineView({ months, selectedYm, onSelect }: {
               <span className="w-12 shrink-0 text-sm font-bold text-right">
                 {entry.effective != null ? formatPercent(pct, { fractionDigits: 0 }, locale) : '—'}
               </span>
-              <span className="w-20 shrink-0 text-right text-sm text-muted-foreground">
+              <span className="w-20 shrink-0 text-right text-sm text-foreground">
                 {entry.effective != null ? <CurrencyDisplay value={entry.effective} /> : ''}
               </span>
               {entry.manualActual != null && (
@@ -317,7 +318,7 @@ function CalendarGridView({ months, selectedYm, onSelect }: {
       {years.map(({ year, entries }) => (
         <Card key={year}>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-bold tracking-wider uppercase text-muted-foreground">{year}</CardTitle>
+            <CardTitle>{year}</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-4 gap-2">
@@ -342,8 +343,8 @@ function CalendarGridView({ months, selectedYm, onSelect }: {
                           <div className="h-full rounded-full bg-primary/70 transition-[width]" style={{ width: `${Math.min(100, pct * 100)}%` }} />
                         </div>
                         <div className="flex justify-between text-xs text-muted-foreground">
-                          <span>{t('goals.objectiveShort')} <CurrencyDisplay value={entry.objective} className="text-xs" /></span>
-                          <span><CurrencyDisplay value={entry.effective} className="text-xs" /></span>
+                          <span>{t('goals.objectiveShort')} <CurrencyDisplay value={entry.objective} className="text-xs text-foreground" /></span>
+                          <span><CurrencyDisplay value={entry.effective} className="text-xs text-foreground" /></span>
                         </div>
                       </div>
                     ) : (
@@ -352,7 +353,7 @@ function CalendarGridView({ months, selectedYm, onSelect }: {
                     {(entry.manualActual != null || entry.override != null) && (
                       <div className="flex gap-1 mt-1.5">
                         {entry.manualActual != null && <Badge variant="secondary">{t('goals.declared')}</Badge>}
-                        {entry.override != null && <Badge variant="outline" className="text-violet-600 border-violet-300 dark:text-violet-400">{t('goals.modified')}</Badge>}
+                        {entry.override != null && <Badge variant="outline">{t('goals.modified')}</Badge>}
                       </div>
                     )}
                   </button>
@@ -411,7 +412,7 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
           <div className="space-y-3">
             <Label>{t('goals.monthlyObjective')}</Label>
             <p className="text-sm text-muted-foreground">
-              {t('common.labelColon', { label: t('goals.calculatedObjective') })} <CurrencyDisplay value={entry.objective} />
+              {t('common.labelColon', { label: t('goals.calculatedObjective') })} <CurrencyDisplay value={entry.objective} className="text-foreground" />
             </p>
             <div className="relative">
               <NumericInput
@@ -461,7 +462,7 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
           <div className="space-y-3">
             <Label>{t('goals.actual')}</Label>
             <p className="text-sm text-muted-foreground">
-              {t('common.labelColon', { label: t('goals.fromAccounts') })} {entry.actual != null ? <CurrencyDisplay value={entry.actual} /> : t('goals.noData')}
+              {t('common.labelColon', { label: t('goals.fromAccounts') })} {entry.actual != null ? <CurrencyDisplay value={entry.actual} className="text-foreground" /> : t('goals.noData')}
             </p>
             <div className="relative">
               <NumericInput
@@ -515,23 +516,24 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
 }
 
 // ---------------------------------------------------------------------------
-// Goal Calendar Page
+// Goal Calendar Section (embedded in GoalDetailPage & GoalCalendarPage)
 // ---------------------------------------------------------------------------
 
-export function GoalCalendarPage() {
-  const { id } = useParams<{ id: string }>()
-  const goalId = Number(id)
-  const navigate = useNavigate()
+export function GoalCalendarSection({ goalId, goal }: { goalId: number; goal: GoalProgress }) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
 
-  const { data: goal, isLoading: goalLoading, error: goalError } = useGoal(goalId)
   const { data: months, isLoading: monthsLoading } = useGoalMonths(goalId)
   const extendHistory = useExtendGoalHistory()
   const extendHistoryByMonth = useExtendGoalHistoryByMonth()
 
   const [viewMode, setViewMode] = useState<'grid' | 'timeline' | 'calendar'>('grid')
   const [selectedYm, setSelectedYm] = useState<string | null>(null)
+  const [prevGoalId, setPrevGoalId] = useState(goalId)
+  if (!Object.is(goalId, prevGoalId)) {
+    setPrevGoalId(goalId)
+    setSelectedYm(null)
+  }
 
   // Track the `lg` breakpoint so the bottom sheet only opens on mobile/tablet —
   // on desktop the sticky side panel already shows the selected month.
@@ -552,10 +554,9 @@ export function GoalCalendarPage() {
     : new Date().getFullYear()
   const yearToAdd = earliestYear - 1
 
-  if (goalLoading || monthsLoading) {
+  if (monthsLoading) {
     return (
       <div className="space-y-6">
-        <PageHeader title={t('goals.calendar')} />
         <Skeleton className="h-9 w-72" />
         <Card>
           <CardContent className="px-4">
@@ -574,15 +575,6 @@ export function GoalCalendarPage() {
     )
   }
 
-  if (goalError || !goal) {
-    return (
-      <div className="space-y-6">
-        <PageHeader title={t('goals.calendar')} />
-        <ErrorState message={goalError?.message ?? t('common.notFound')} onRetry={() => window.location.reload()} />
-      </div>
-    )
-  }
-
   const pastMonths = (months ?? []).filter(e => isPastOrCurrent(e.yearMonth))
   const achievedCount = pastMonths.filter(
     e => e.effective != null && e.objective != null && e.effective >= e.objective
@@ -590,43 +582,33 @@ export function GoalCalendarPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        surtitle={t('goals.calendar')}
-        title={goal.name}
-        actions={
-          <Button variant="outline" size="sm" onClick={() => navigate('/goals')}>
-            <ArrowLeft className="size-4" />
-            {t('goals.title')}
-          </Button>
-        }
-      />
+      {/* Summary bar + compact view switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-muted-foreground">
+            {t('common.labelColon', { label: t('goals.monthlyObjective') })} <CurrencyDisplay value={goal.monthlyNeeded ?? 0} className="text-foreground" />
+          </span>
+          {pastMonths.length > 0 && (
+            <Badge variant="secondary">
+              {achievedCount}/{pastMonths.length} {t('goals.achieved')}
+            </Badge>
+          )}
+        </div>
 
-      {/* Summary bar */}
-      <div className="flex items-center gap-3 text-sm">
-        <span className="text-muted-foreground">
-          {t('common.labelColon', { label: t('goals.monthlyObjective') })} <CurrencyDisplay value={goal.monthlyNeeded ?? 0} />
-        </span>
-        {pastMonths.length > 0 && (
-          <Badge variant="secondary">
-            {achievedCount}/{pastMonths.length} {t('goals.achieved')}
-          </Badge>
-        )}
+        <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as typeof viewMode)}>
+          <TabsList>
+            <TabsTrigger value="grid">
+              {t('goals.viewGrid')}
+            </TabsTrigger>
+            <TabsTrigger value="timeline">
+              {t('goals.viewTimeline')}
+            </TabsTrigger>
+            <TabsTrigger value="calendar">
+              {t('goals.viewCalendar')}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
-
-      {/* View toggle with shadcn Tabs */}
-      <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as typeof viewMode)}>
-        <TabsList className="w-full">
-          <TabsTrigger value="grid">
-            {t('goals.viewGrid')}
-          </TabsTrigger>
-          <TabsTrigger value="timeline">
-            {t('goals.viewTimeline')}
-          </TabsTrigger>
-          <TabsTrigger value="calendar">
-            {t('goals.viewCalendar')}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
 
       {/* Backfill: extend history one year before the goal's creation */}
       <Card className="flex flex-row items-center justify-between gap-3 px-4 py-2.5">
@@ -666,7 +648,7 @@ export function GoalCalendarPage() {
         {/* Desktop: sticky side panel (does not collapse → no layout shift) */}
         <div className="hidden lg:block lg:sticky lg:top-4">
           {selectedEntry ? (
-            <MonthDetailPanel goalId={goalId} entry={selectedEntry} onClose={() => setSelectedYm(null)} />
+            <MonthDetailPanel key={selectedEntry.yearMonth} goalId={goalId} entry={selectedEntry} onClose={() => setSelectedYm(null)} />
           ) : (
             <Card className="flex items-center justify-center p-6">
               <p className="text-center text-sm text-muted-foreground">{t('goals.clickMonthHint')}</p>
@@ -683,7 +665,7 @@ export function GoalCalendarPage() {
         <SheetContent
           side="bottom"
           showCloseButton={false}
-          className="max-h-[85vh] overflow-y-auto rounded-t-2xl p-4"
+          className="p-4"
         >
           <SheetHeader className="sr-only">
             <SheetTitle>{selectedEntry ? fullMonthName(selectedEntry.yearMonth, locale) : ''}</SheetTitle>
@@ -691,6 +673,7 @@ export function GoalCalendarPage() {
           </SheetHeader>
           {selectedEntry && (
             <MonthDetailPanel
+              key={selectedEntry.yearMonth}
               goalId={goalId}
               entry={selectedEntry}
               onClose={() => setSelectedYm(null)}
@@ -699,6 +682,60 @@ export function GoalCalendarPage() {
           )}
         </SheetContent>
       </Sheet>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Goal Calendar Page (standalone wrapper kept for backwards compatibility)
+// ---------------------------------------------------------------------------
+
+export function GoalCalendarPage() {
+  const { id } = useParams<{ id: string }>()
+  const goalId = Number(id)
+  const { t } = useTranslation()
+
+  const { data: goal, isLoading: goalLoading, error: goalError } = useGoal(goalId)
+
+  if (goalLoading) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t('goals.calendar')} back={{ to: '/goals' }} />
+        <Skeleton className="h-9 w-72" />
+        <Card>
+          <CardContent className="px-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-3">
+              {Array.from({ length: 12 }).map((_, i) => (
+                <div key={i} className="flex flex-col items-center gap-[9px] rounded-xl border border-border px-2 py-3">
+                  <Skeleton className="h-2.5 w-8" />
+                  <Skeleton className="size-[80px] rounded-full" />
+                  <Skeleton className="h-2.5 w-14" />
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  if (goalError || !goal) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t('goals.calendar')} back={{ to: '/goals' }} />
+        <ErrorState message={goalError?.message ?? t('common.notFound')} onRetry={() => window.location.reload()} />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        surtitle={t('goals.calendar')}
+        title={goal.name}
+        back={{ to: '/goals' }}
+      />
+      <GoalCalendarSection goalId={goalId} goal={goal} />
     </div>
   )
 }

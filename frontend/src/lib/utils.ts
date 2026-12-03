@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
+import type { TFunction } from "i18next"
 import { useAppStore, type DateFormat } from "@/stores/app-store"
 import { DEFAULT_LOCALE, resolveLocale } from "@/i18n/locales"
 
@@ -63,8 +64,8 @@ export function normalizeIntlLocale(locale: string): string {
 
 /**
  * Swaps ICU's narrow no-break space (U+202F, the French digit-group and percent separator) for a
- * plain one. Geist has no U+202F glyph, so the browser drew a fallback sliver and "51 646,95 €"
- * read as "51646,95 €". U+00A0 is in the font and does not break a line either.
+ * plain non-breaking space. Fonts without a U+202F glyph fall back to a system sliver so
+ * "51 646,95 €" can read as "51646,95 €". U+00A0 is in the bundled font and does not break lines.
  */
 export function withDrawableSpaces(formatted: string): string {
   return formatted.replace(/\u202f/g, '\u00a0')
@@ -74,6 +75,8 @@ export function withDrawableSpaces(formatted: string): string {
 // amount on screen goes through the formatter that knows whether amounts are hidden. Reaching for
 // a raw currency format is now a compile error rather than a silent leak during a demo.
 
+const ISO_COUNTRY_CODE = /^[A-Z]{2}$/
+
 /** ISO 3166-1 alpha-2 code → localized country name (e.g. "EE" → "Estonia"). Falls back to the raw code for an unknown/invalid one. */
 export function formatCountryName(code: string, locale = getLocale()): string {
   try {
@@ -82,6 +85,40 @@ export function formatCountryName(code: string, locale = getLocale()): string {
   } catch {
     return code
   }
+}
+
+/**
+ * Translates a country slice key using `holdings.insight.countryNames.<code>` first (preserving
+ * custom entries such as `other` and `XU`), then falling back to `Intl.DisplayNames` in the
+ * user's language for any ISO 3166-1 alpha-2 code missing from the static locale table.
+ */
+export function translateCountryName(
+  t: TFunction,
+  code: string,
+  language?: string,
+): string {
+  const key = `holdings.insight.countryNames.${code}`
+  const translated = t(key, code)
+  if (translated !== code && translated !== key) {
+    return translated
+  }
+  if (ISO_COUNTRY_CODE.test(code)) {
+    return formatCountryName(code, language ? localeFromLanguage(language) : getLocale())
+  }
+  return code
+}
+
+/** Translates a sector or country slice key, with `Intl.DisplayNames` fallback for countries. */
+export function translateInsightLabel(
+  t: TFunction,
+  labelNs: string,
+  raw: string,
+  language?: string,
+): string {
+  if (labelNs === 'holdings.insight.countryNames') {
+    return translateCountryName(t, raw, language)
+  }
+  return t(`${labelNs}.${raw}`, raw)
 }
 
 /**
@@ -95,6 +132,20 @@ export function formatCountryName(code: string, locale = getLocale()): string {
  */
 export function toDate(dateStr: string): Date {
   return /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T00:00:00`) : new Date(dateStr)
+}
+
+/**
+ * Formats a `Date` as a local calendar `yyyy-MM-dd` string.
+ *
+ * Counterpart to {@link toDate}: `date.toISOString().slice(0, 10)` converts to UTC first, so
+ * local-midnight dates and timestamps just after local midnight shift to the previous day east of
+ * UTC (and late-evening timestamps shift to the next day west of UTC).
+ */
+export function toLocalIsoDate(date: Date = new Date()): string {
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
 }
 
 export function formatDate(dateStr: string | null | undefined, locale = getLocale(), format?: DateFormat): string {
@@ -219,16 +270,20 @@ export function firstGraphemes(value: string, count: number): string {
   return parts.slice(0, count).join('')
 }
 
-/** First character of up to two words, else the first two characters (user-perceived, not UTF-16 units). Always uppercase. At most two characters. */
+const EDGE_PUNCT = /^[\p{P}|<>~=`^]+|[\p{P}|<>~=`^]+$/gu
+
+/** First character of up to two words (ignoring surrounding punctuation), else the first two characters (user-perceived, not UTF-16 units). Always uppercase. At most two characters. */
 export function deriveMonogram(label: string | null | undefined): string {
   const clean = (label ?? '').trim()
   if (!clean) return '•'
-  const words = clean.split(/\s+/).filter(Boolean)
-  const letters =
-    words.length >= 2
-      ? firstGraphemes(words[0]!.toUpperCase(), 1) + firstGraphemes(words[1]!.toUpperCase(), 1)
-      : firstGraphemes(clean.toUpperCase(), 2)
-  return letters
+  const rawWords = clean.split(/\s+/).filter(Boolean)
+  const strippedWords = rawWords
+    .map((word) => word.replace(EDGE_PUNCT, ''))
+    .filter(Boolean)
+  const words = strippedWords.length > 0 ? strippedWords : rawWords
+  return words.length >= 2
+    ? firstGraphemes(words[0]!.toUpperCase(), 1) + firstGraphemes(words[1]!.toUpperCase(), 1)
+    : firstGraphemes(words[0]!.toUpperCase(), 2)
 }
 
 export function formatLocalDate(
@@ -315,14 +370,13 @@ export function freshnessLevel(
 }
 
 /**
- * Text colour per level. Both themes are spelled out: the 600 shades are unreadable on a dark
- * background and the 400s wash out on a light one.
+ * Text colour per level. Uses AA-compliant semantic/emerald tones with no yellow or orange chrome.
  */
 export const FRESHNESS_TEXT_CLASS: Record<FreshnessLevel, string> = {
-  fresh: 'text-emerald-600 dark:text-emerald-400',
-  recent: 'text-yellow-600 dark:text-yellow-400',
-  stale: 'text-orange-600 dark:text-orange-400',
-  old: 'text-red-600 dark:text-red-400',
+  fresh: 'text-emerald-700 dark:text-emerald-400',
+  recent: 'text-muted-foreground',
+  stale: 'text-foreground',
+  old: 'text-destructive',
   unknown: 'text-muted-foreground',
 }
 
@@ -344,4 +398,18 @@ export function safeRedirect(redirect: string | null, fallback = '/'): string {
  */
 export function isOAuthAuthorizeRedirect(redirect: string): boolean {
   return redirect.startsWith('/oauth2/')
+}
+
+/**
+ * True when `value` parses as an absolute `http:` or `https:` URL. Guards external navigations
+ * (IdP end-session, bank/OAuth consent links) so a non-HTTP scheme such as `javascript:` or
+ * `data:` can never run in the page.
+ */
+export function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value)
+    return protocol === 'https:' || protocol === 'http:'
+  } catch {
+    return false
+  }
 }

@@ -1,0 +1,20 @@
+{
+  "fill": {
+    "solid": "srgb:0.04314,0.41961,0.30980,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "coin.svg",
+          "name": "coin"
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

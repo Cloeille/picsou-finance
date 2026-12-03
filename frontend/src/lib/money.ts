@@ -15,21 +15,67 @@ export const AXIS_MASK = '***'
 
 /**
  * The YAxis gutter for {@link MoneyFormatter.tick}. German does not compact thousands, so its
- * "-250.000 €" is the widest label: 66px in Geist at 12px. Recharts anchors the label at
- * `width − tickMargin (8) − tickSize (6)`, the tick size being reserved even with
+ * "-250.000 €" is the widest label (~66px at 12px in the bundled sans font). Recharts anchors
+ * the label at `width − tickMargin (8) − tickSize (6)`, the tick size being reserved even with
  * `tickLine={false}`, so 80px leaves no slack and 76px cut the minus sign off. 84 keeps 4px.
  * Fixed rather than Recharts' `width="auto"`, which dropped the net-worth axis entirely in 3.8.
  */
 export const MONEY_AXIS_WIDTH = 84
 
+/**
+ * Text colour for a positive signed flow or variation (Growth Green 4 in light,
+ * `oklch(0.508 0.118 165.612)` — 5.37:1 on light card, 4.92:1 on light muted;
+ * dark `chart-2` in dark, `oklch(0.765 0.177 163.223)` — 9.27:1 on dark card).
+ */
+export const POSITIVE_AMOUNT_CLASS = 'text-emerald-700 dark:text-emerald-400'
+
+/**
+ * Text colour for a negative signed flow, loss, or liability (Alert Red `--destructive`:
+ * `oklch(0.577 0.245 27.325)` light — 4.76:1 on light card;
+ * `oklch(0.704 0.191 22.216)` dark — 6.19:1 on dark card).
+ */
+export const NEGATIVE_AMOUNT_CLASS = 'text-destructive'
+
+export interface SignedAmountClassOptions {
+  /**
+   * How negative values are styled:
+   * - `'destructive'` (default): Alert Red (`text-destructive`) — for net balances,
+   *   upcoming net totals, P&L, gains/losses, and period variations where a negative
+   *   figure signals a loss or deficit.
+   * - `'neutral'`: Ledger Ink (no colour class) — for transaction and recurring rows
+   *   where incoming inflows are highlighted in Growth Green while ordinary outflows
+   *   stay in Ledger Ink so everyday spending does not read like an error.
+   */
+  negative?: 'destructive' | 'neutral'
+}
+
+/**
+ * Single source of truth for colouring signed financial variations and flows.
+ *
+ * Balances, totals, wealth headlines, targets, limits and unsigned absolute figures
+ * must NOT call this helper — they stay in Ledger Ink per DESIGN.md. Zero (including
+ * `-0`), `null`, `undefined`, and non-finite numbers always return `''` (neutral).
+ */
+export function signedAmountClass(
+  value: number | null | undefined,
+  opts?: SignedAmountClassOptions,
+): string {
+  if (value == null || !Number.isFinite(value) || value === 0) return ''
+  if (value > 0) return POSITIVE_AMOUNT_CLASS
+  return opts?.negative === 'neutral' ? '' : NEGATIVE_AMOUNT_CLASS
+}
+
 export interface MoneyFormatter {
   /** True when amounts are hidden — for the few places that need to branch on more than a string. */
   readonly hidden: boolean
+  /** The instance's reference currency: what every converted total is in, and every default below. */
+  readonly currency: string
   /**
    * A monetary amount: masked, or formatted for the current locale.
    *
    * @param maximumFractionDigits fixed precision, e.g. 0 for whole units where cents would not fit;
    *                              omitted, the currency's own precision
+   * @param currency                omitted, the reference currency
    */
   amount(value: number, currency?: string, opts?: { maximumFractionDigits?: number }): string
   /**
@@ -52,7 +98,7 @@ export interface MoneyFormatter {
    */
   quote(value: number, currency?: string): string
   /**
-   * An amount axis tick, in EUR: a compact amount, or {@link AXIS_MASK} when amounts are hidden.
+   * An amount axis tick, in the reference currency: a compact amount, or {@link AXIS_MASK} when amounts are hidden.
    * Takes the value alone so it can be handed to Recharts as `tickFormatter` directly, which
    * passes the tick index as a second argument.
    */
@@ -136,9 +182,13 @@ function maskAmount(value: number, currency: string, locale: string): string {
   return masked
 }
 
-export function makeMoneyFormatter({ hidden, locale }: { hidden: boolean; locale: string }): MoneyFormatter {
+export function makeMoneyFormatter({ hidden, locale, currency: reference = 'EUR' }: {
+  hidden: boolean
+  locale: string
+  currency?: string
+}): MoneyFormatter {
   const compact = (value: number, opts: { currency?: string; maximumFractionDigits?: number } = {}) => {
-    const currency = opts.currency ?? 'EUR'
+    const currency = opts.currency ?? reference
     if (hidden) return maskAmount(value, currency, locale)
     const abs = Math.abs(value)
     const digits = opts.maximumFractionDigits
@@ -156,13 +206,14 @@ export function makeMoneyFormatter({ hidden, locale }: { hidden: boolean; locale
 
   return {
     hidden,
-    amount(value: number, currency = 'EUR', opts: { maximumFractionDigits?: number } = {}) {
+    currency: reference,
+    amount(value: number, currency = reference, opts: { maximumFractionDigits?: number } = {}) {
       return hidden
         ? maskAmount(value, currency, locale)
         : formatCurrencyIntl(value, currency, locale, opts.maximumFractionDigits)
     },
     compact,
-    quote(value: number, currency = 'EUR') {
+    quote(value: number, currency = reference) {
       return formatCurrencyIntl(value, currency, locale)
     },
     quantity(value: number | string) {

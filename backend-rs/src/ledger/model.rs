@@ -99,6 +99,7 @@ string_enum!(AccountType {
     Per = "PER",
     CreditCard = "CREDIT_CARD",
     PeerLoan = "PEER_LOAN",
+    Crowdfunding = "CROWDFUNDING",
     PreciousMetals = "PRECIOUS_METALS",
     Brokerage = "BROKERAGE",
     Other = "OTHER",
@@ -117,7 +118,11 @@ impl AccountType {
     /// The balance is the sum of the account's own transactions.
     pub fn is_ledger(self) -> bool {
         use AccountType::*;
-        !self.is_investment() && !matches!(self, EmployeeSavings | RealEstate | Scpi | PeerLoan)
+        !self.is_investment()
+            && !matches!(
+                self,
+                EmployeeSavings | RealEstate | Scpi | PeerLoan | Crowdfunding
+            )
     }
 
     /// Money owed rather than wealth.
@@ -149,7 +154,7 @@ impl AssetClass {
             Checking => Self::Current,
             Lep | Savings | LivretA | Ldds | LivretJeune | Pel | Cel => Self::Savings,
             Pea | CompteTitres | Crypto | EmployeeSavings | AssuranceVie | Per | PreciousMetals
-            | Brokerage => Self::Investment,
+            | Brokerage | Crowdfunding => Self::Investment,
             RealEstate | Scpi | Loan | CreditCard | PeerLoan | Other => Self::Other,
         }
     }
@@ -175,7 +180,7 @@ impl WealthTier {
             RealEstate | Scpi | Loan => Self::RealEstate,
             Pea | CompteTitres | EmployeeSavings | AssuranceVie | Per | Brokerage => Self::Equity,
             Crypto => Self::Crypto,
-            CreditCard | PeerLoan | Other | PreciousMetals => Self::Alternative,
+            CreditCard | PeerLoan | Crowdfunding | Other | PreciousMetals => Self::Alternative,
         }
     }
 }
@@ -566,6 +571,7 @@ pub struct AccountDisplayPref {
     pub member_id: i64,
     pub list_position: Option<i32>,
     pub list_collapsed: bool,
+    pub dashboard_pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]

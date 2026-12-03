@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { type Theme, applyTheme, getStoredTheme } from '@/lib/theme'
 import { useTranslation } from 'react-i18next'
 import { SUPPORTED_LOCALES, resolveLocale } from '@/i18n/locales'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore, type DateFormat } from '@/stores/app-store'
 import { useDesktopUpdateBridge, useDesktopUpdateStore } from '@/stores/desktop-update-store'
 import { useLogout } from '@/features/auth/hooks'
 import { AlertBanner } from '@/components/shared/AlertBanner'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { WhatsNewDialog } from '@/components/shared/WhatsNewDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -27,6 +26,7 @@ import { Switch } from '@/components/ui/switch'
 import { getErrorStatus } from '@/lib/errors'
 import { cn, formatDate, getLocale } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
+import { useTablist } from '@/hooks/use-tablist'
 import {
   SignOut,
   Users,
@@ -45,11 +45,14 @@ import { api } from '@/lib/api-client'
 import { APP_VERSION } from '@/lib/app-version'
 import { PICSOU_GITHUB_URL } from '@/lib/whats-new'
 import { useInstanceStatus } from '@/features/admin/hooks'
+import { useBudgetSettings, useUpdateBudgetSettings } from '@/features/budget/hooks'
 import { SecuritySection } from './security/SecuritySection'
 import { DesktopLockCard } from './security/DesktopLockCard'
 import { AccessKeysSection } from './sections/AccessKeysSection'
 import { ProfileSection } from './sections/ProfileSection'
+import { SyncSettingsSection } from './sections/SyncSettingsSection'
 import { ConnectedAppsSection } from './sections/ConnectedAppsSection'
+import { DeletedAccountsSection } from './sections/DeletedAccountsSection'
 
 // ---------------------------------------------------------------------------
 // Toggle group button (theme / language)
@@ -114,9 +117,68 @@ function SectionCard({
   )
 }
 
-type SettingsTab = 'appearance' | 'profile' | 'security' | 'api' | 'system'
+type SettingsTab = 'appearance' | 'profile' | 'sync' | 'security' | 'api' | 'system'
 
-const VALID_TABS: SettingsTab[] = ['appearance', 'profile', 'security', 'api', 'system']
+function BrandLogosCard() {
+  const { t } = useTranslation()
+  const { data: budgetSettings, isError, refetch } = useBudgetSettings()
+  const updateBudgetSettings = useUpdateBudgetSettings()
+  const disabled = !budgetSettings || updateBudgetSettings.isPending
+
+  function handleLogoFetchChange(checked: boolean) {
+    if (!budgetSettings) return
+    updateBudgetSettings.mutate({
+      cycleStartDay: budgetSettings.cycleStartDay,
+      logoFetchEnabled: checked,
+      aiMode: budgetSettings.aiMode,
+      aiConfidenceThreshold: budgetSettings.aiConfidenceThreshold,
+    })
+  }
+
+  return (
+    <Card className="rounded-xl bg-card sm:col-span-2">
+      <CardContent className="flex items-center justify-between gap-4">
+        <div className="space-y-1">
+          <Label
+            htmlFor="appearance-brand-logos"
+            className={cn(
+              'text-base font-semibold leading-none',
+              disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
+            )}
+          >
+            {t('budget.settings.logoTitle')}
+          </Label>
+          <p id="appearance-brand-logos-hint" className="text-sm text-muted-foreground">
+            {t('budget.settings.logoHint')}
+          </p>
+          {isError && !budgetSettings && (
+            <div className="flex flex-wrap items-center gap-2 pt-1" role="alert">
+              <p className="text-sm text-destructive">{t('budget.settings.error')}</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          )}
+          {updateBudgetSettings.isError && (
+            <p className="text-sm text-destructive" role="alert">
+              {t('common.error')}
+            </p>
+          )}
+        </div>
+        <Switch
+          id="appearance-brand-logos"
+          aria-describedby="appearance-brand-logos-hint"
+          className="shrink-0 dark:data-unchecked:bg-muted-foreground/50"
+          checked={budgetSettings?.logoFetchEnabled ?? false}
+          disabled={disabled}
+          onCheckedChange={handleLogoFetchChange}
+        />
+      </CardContent>
+    </Card>
+  )
+}
+
+const VALID_TABS: SettingsTab[] = ['appearance', 'profile', 'sync', 'security', 'api', 'system']
 
 function resolveTab(params: URLSearchParams): SettingsTab {
   const raw = params.get('tab')
@@ -154,7 +216,6 @@ export function SettingsPage() {
   const isAdvancedMode = !desktopMode || advancedMode
   const effectiveTab: SettingsTab =
     activeTab === 'api' && !isAdvancedMode ? 'appearance' : activeTab
-  const [whatsNewOpen, setWhatsNewOpen] = useState(false)
   const isAdmin = user?.role === 'ADMIN'
   const showAdmin = isAdmin && isAdvancedMode
   const showLogout = !desktopMode || desktopLockEnabled
@@ -197,9 +258,21 @@ export function SettingsPage() {
   const [usernameError, setUsernameError] = useState<string | null>(null)
   const [usernameSaving, setUsernameSaving] = useState(false)
 
+  // Focus the field when the user opens the editor, not when tab navigation remounts it:
+  // autoFocus would pull focus out of the tablist on every return to this panel.
+  const usernameInputRef = useRef<HTMLInputElement>(null)
+  const focusUsernameOnOpen = useRef(false)
+  useEffect(() => {
+    if (editingUsername && focusUsernameOnOpen.current) {
+      focusUsernameOnOpen.current = false
+      usernameInputRef.current?.focus()
+    }
+  }, [editingUsername])
+
   function startEditUsername() {
     setNewUsername(user?.username ?? '')
     setUsernameError(null)
+    focusUsernameOnOpen.current = true
     setEditingUsername(true)
   }
 
@@ -281,10 +354,12 @@ export function SettingsPage() {
   const tabs: Array<{ id: SettingsTab; label: string }> = [
     { id: 'appearance', label: t('settings.tabs.appearance') },
     { id: 'profile', label: t('settings.tabs.profile') },
+    { id: 'sync', label: t('settings.tabs.sync') },
     { id: 'security', label: t('settings.tabs.security') },
     ...(isAdvancedMode ? [{ id: 'api' as const, label: t('settings.tabs.api') }] : []),
     { id: 'system', label: t('settings.tabs.system') },
   ]
+  const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: effectiveTab, onChange: setActiveTab })
 
   return (
     <div className="space-y-6">
@@ -295,15 +370,14 @@ export function SettingsPage() {
         aria-label={t('settings.title')}
         className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
       >
-        {tabs.map(({ id, label }) => {
+        {tabs.map(({ id, label }, index) => {
           const active = effectiveTab === id
           return (
             <button
               key={id}
               role="tab"
               type="button"
-              aria-selected={active}
-              onClick={() => setActiveTab(id)}
+              {...tablist.getTabProps(id, index)}
               className={cn(
                 'inline-flex h-8 flex-auto items-center justify-center rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
                 active
@@ -318,7 +392,7 @@ export function SettingsPage() {
       </div>
 
       {effectiveTab === 'appearance' && (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div {...tablist.getPanelProps('appearance')} className="grid gap-4 sm:grid-cols-2">
           <Card className="rounded-xl bg-card">
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-semibold">
@@ -373,7 +447,7 @@ export function SettingsPage() {
                 {t('settings.amounts')}
               </CardTitle>
               <span className="rounded-md bg-muted/60 px-2.5 py-1 text-xs font-medium tabular-nums text-muted-foreground">
-                {money.amount(1234.56, 'EUR')}
+                {money.amount(1234.56)}
               </span>
             </CardHeader>
             <CardContent>
@@ -384,6 +458,8 @@ export function SettingsPage() {
               />
             </CardContent>
           </Card>
+
+          <BrandLogosCard />
 
           {desktopMode && (
             <Card className="rounded-xl bg-card sm:col-span-2">
@@ -411,7 +487,7 @@ export function SettingsPage() {
       )}
 
       {effectiveTab === 'profile' && (
-        <div className="space-y-6">
+        <div {...tablist.getPanelProps('profile')} className="space-y-6">
           <SectionCard
             title={t('settings.account')}
             description={t('settings.accountDescription')}
@@ -452,7 +528,7 @@ export function SettingsPage() {
                     onClick={() => photoInputRef.current?.click()}
                     aria-label={profilePhoto ? t('settings.profilePhotoChange') : t('settings.profilePhotoUpload')}
                     title={profilePhoto ? t('settings.profilePhotoChange') : t('settings.profilePhotoUpload')}
-                    className="group relative cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="group relative cursor-pointer rounded-lg"
                   >
                     <Avatar className="size-10 rounded-lg after:rounded-lg">
                       {profilePhoto && (
@@ -480,14 +556,15 @@ export function SettingsPage() {
                         value={newUsername}
                         onChange={e => setNewUsername(e.target.value)}
                         onKeyDown={e => { if (e.key === 'Enter') saveUsername(); if (e.key === 'Escape') cancelEditUsername() }}
+                        aria-label={t('settings.username')}
                         className="w-64 sm:w-72"
-                        autoFocus
+                        ref={usernameInputRef}
                         disabled={usernameSaving}
                       />
-                      <Button size="icon" variant="outline" onClick={saveUsername} disabled={usernameSaving}>
-                        <Check className="size-4 text-emerald-600" />
+                      <Button size="icon" variant="outline" aria-label={t('common.save')} onClick={saveUsername} disabled={usernameSaving}>
+                        <Check className="size-4 text-emerald-700 dark:text-emerald-400" />
                       </Button>
-                      <Button size="icon" variant="outline" onClick={cancelEditUsername} disabled={usernameSaving}>
+                      <Button size="icon" variant="outline" aria-label={t('common.cancel')} onClick={cancelEditUsername} disabled={usernameSaving}>
                         <X className="size-4" />
                       </Button>
                     </div>
@@ -496,7 +573,7 @@ export function SettingsPage() {
                 ) : (
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-foreground">{user?.username}</span>
-                    <Button size="icon" variant="outline" onClick={startEditUsername}>
+                    <Button size="icon" variant="outline" aria-label={t('common.edit')} onClick={startEditUsername}>
                       <PencilSimple className="size-4" />
                     </Button>
                   </div>
@@ -519,11 +596,24 @@ export function SettingsPage() {
           >
             <ProfileSection />
           </SectionCard>
+
+          <SectionCard
+            title={t('settings.deletedAccounts.title')}
+            description={t('settings.deletedAccounts.description')}
+          >
+            <DeletedAccountsSection />
+          </SectionCard>
+        </div>
+      )}
+
+      {effectiveTab === 'sync' && (
+        <div {...tablist.getPanelProps('sync')}>
+          <SyncSettingsSection isAdmin={isAdmin} />
         </div>
       )}
 
       {effectiveTab === 'security' && (
-        <div className="space-y-6">
+        <div {...tablist.getPanelProps('security')} className="space-y-6">
           {desktopMode && isAdmin && <DesktopLockCard />}
           {!desktopMode || desktopLockEnabled || isAdvancedMode ? (
             <SectionCard
@@ -546,7 +636,7 @@ export function SettingsPage() {
       )}
 
       {effectiveTab === 'api' && isAdvancedMode && (
-        <div className="space-y-6">
+        <div {...tablist.getPanelProps('api')} className="space-y-6">
           <SectionCard
             title={t('accessKeys.sectionTitle')}
             description={t('accessKeys.sectionDescription')}
@@ -564,7 +654,7 @@ export function SettingsPage() {
       )}
 
       {effectiveTab === 'system' && (
-        <div className="space-y-6">
+        <div {...tablist.getPanelProps('system')} className="space-y-6">
           <div className={cn('grid gap-4', showAdmin && 'sm:grid-cols-2')}>
             <button
               type="button"
@@ -666,14 +756,6 @@ export function SettingsPage() {
               )}
 
               <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setWhatsNewOpen(true)}
-                >
-                  {t('whatsNew.title')}
-                </Button>
                 {showDesktopUpdates && desktopUpdate.availableVersion && (
                   <Button
                     type="button"
@@ -722,6 +804,9 @@ export function SettingsPage() {
                   </Button>
                 )}
                 <Button size="sm" variant="outline" asChild>
+                  <Link to="/settings/contributors">{t('settings.contributors.link')}</Link>
+                </Button>
+                <Button size="sm" variant="outline" asChild>
                   <a href={PICSOU_GITHUB_URL} target="_blank" rel="noreferrer">
                     {t('whatsNew.starGithub')}
                     <ArrowSquareOut className="size-3.5" aria-hidden="true" />
@@ -730,7 +815,6 @@ export function SettingsPage() {
               </div>
             </div>
           </SectionCard>
-          <WhatsNewDialog open={whatsNewOpen} onOpenChange={setWhatsNewOpen} />
         </div>
       )}
     </div>

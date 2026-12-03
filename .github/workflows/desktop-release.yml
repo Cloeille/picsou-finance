@@ -43,6 +43,21 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: '3.12'}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Restore bun downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: "bun-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}"
+          restore-keys: "bun-${{ runner.os }}-"
+      # Restored before stamping because `desktop_release.py stamp` edits desktop/src-tauri/Cargo.lock.
+      - name: Restore Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: "cargo-registry-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}"
+          restore-keys: "cargo-registry-${{ runner.os }}-"
       - name: The signing key is set
         env: {KEY: "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}"}
         run: |
@@ -55,8 +70,12 @@ jobs:
           # Assigned first: inside echo, a failed stamp would leave VERSION empty and the step green.
           VERSION=$(python .github/scripts/desktop_release.py stamp "$TAG")
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Refresh the contributors snapshot
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: python .github/scripts/contributors.py "$GITHUB_REPOSITORY" || echo "::warning::contributors snapshot not refreshed"
       - name: Build the SPA
         working-directory: frontend
+        env: {VITE_APP_VERSION: "${{ env.VERSION }}"}
         run: bun install --frozen-lockfile && bun run build
       - name: Install the webview build dependencies
         if: matrix.target == 'linux'

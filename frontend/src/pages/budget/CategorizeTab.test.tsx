@@ -3,18 +3,30 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { CategorizeTab } from './CategorizeTab'
+import { chooseSelectOption } from '@/test/radix-select'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import type { AiJobStatus } from '@/types/api'
 
 const mocks = vi.hoisted(() => ({
   startAiMutate: vi.fn(),
+  categorizeMutate: vi.fn(),
+  usePreviewRule: vi.fn(),
   invalidateQueries: vi.fn(),
+  recategorizeMutate: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastInfo: vi.fn(),
+}))
+
+vi.mock('sonner', () => ({
+  toast: Object.assign((...args: unknown[]) => mocks.toastInfo(...args), {
+    success: (...args: unknown[]) => mocks.toastSuccess(...args),
+    error: vi.fn(),
+  }),
 }))
 
 const state = vi.hoisted(() => ({
-  settings: { aiCategorizationEnabled: false } as { aiCategorizationEnabled: boolean },
-  adminSettings: { ai: { provider: 'openai' } } as { ai: { provider: string } },
+  settings: { aiAvailable: false } as { aiAvailable: boolean },
   txs: [] as unknown[],
   categories: [] as unknown[],
   aiData: null as AiJobStatus | null,
@@ -35,18 +47,15 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
   CurrencyDisplay: ({ value }: { value: number }) => <span>{value}</span>,
 }))
 
-vi.mock('@/features/admin/hooks', () => ({
-  useAdminSettings: () => ({ data: state.adminSettings }),
-}))
-
 vi.mock('@/features/budget/hooks', () => ({
   useUncategorized: () => ({ data: state.txs, isLoading: false, isError: false, refetch: vi.fn() }),
   useCategories: () => ({ data: state.categories }),
   useBudgetSettings: () => ({ data: state.settings }),
-  useRecategorize: () => ({ mutate: vi.fn(), isPending: false }),
+  useRecategorize: () => ({ mutate: mocks.recategorizeMutate, isPending: false }),
   useCategorizeAiStatus: () => ({ data: state.aiData }),
   useStartCategorizeAi: () => ({ mutate: mocks.startAiMutate, isPending: false }),
-  useCategorize: () => ({ mutate: vi.fn(), isPending: false }),
+  useCategorize: () => ({ mutate: mocks.categorizeMutate, isPending: false }),
+  usePreviewRule: (...args: unknown[]) => mocks.usePreviewRule(...args),
   useMerchantLogoUrl: () => () => null,
 }))
 
@@ -111,8 +120,7 @@ describe('CategorizeTab — AI suggestions', () => {
   beforeEach(() => {
     useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
     useAppStore.setState({ desktopMode: false, advancedMode: false })
-    state.settings = { aiCategorizationEnabled: false }
-    state.adminSettings = { ai: { provider: 'openai' } }
+    state.settings = { aiAvailable: false }
     state.txs = []
     state.categories = [TRANSPORT]
     state.aiData = null
@@ -136,23 +144,36 @@ describe('CategorizeTab — AI suggestions', () => {
     expect(screen.queryByText('budget.categorize.aiSuggested')).not.toBeInTheDocument()
   })
 
-  it('shows the "Categorize with AI" action in the Automate menu only when enabled and configured', async () => {
+  // There used to be a member switch on top of the provider: configuring an AI was not enough,
+  // and the menu offered nothing until a second setting elsewhere was turned on.
+  it('offers "Categorize with AI" as soon as a provider is configured, with no switch to turn on', async () => {
     state.txs = [tx()]
+    useAppStore.setState({ desktopMode: false, advancedMode: true })
 
     const { rerender } = renderTab()
     openAutomateMenu()
     expect(await screen.findByRole('menuitem', { name: 'budget.categorize.recategorize' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'budget.categorize.categorizeAi' })).not.toBeInTheDocument()
+    // No provider: Configure AI instead of a run action that could only abstain.
+    expect(screen.getByRole('menuitem', { name: 'budget.categorize.configureAi' })).toBeInTheDocument()
 
-    state.settings = { aiCategorizationEnabled: true }
+    state.settings = { aiAvailable: true }
     rerender(<MemoryRouter><CategorizeTab /></MemoryRouter>)
     expect(await screen.findByRole('menuitem', { name: 'budget.categorize.categorizeAi' })).toBeInTheDocument()
+  })
 
-    // When admin has no AI provider configured, show Configure AI instead of a broken run action.
-    state.adminSettings = { ai: { provider: 'none' } }
-    rerender(<MemoryRouter><CategorizeTab /></MemoryRouter>)
-    expect(screen.queryByRole('menuitem', { name: 'budget.categorize.categorizeAi' })).not.toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'budget.categorize.configureAi' })).toBeInTheDocument()
+  // A run that categorizes nothing changed nothing on screen, so the click looked dead.
+  it('says what Recategorize did, including when no rule matched', async () => {
+    state.txs = [tx()]
+    renderTab()
+    openAutomateMenu()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'budget.categorize.recategorize' }))
+
+    const [, options] = mocks.recategorizeMutate.mock.calls.at(-1) as [unknown, { onSuccess: (r: { categorized: number }) => void }]
+    options.onSuccess({ categorized: 0 })
+    expect(mocks.toastInfo).toHaveBeenCalledWith('budget.categorize.recategorizedNone')
+    options.onSuccess({ categorized: 3 })
+    expect(mocks.toastSuccess).toHaveBeenCalledWith('budget.categorize.recategorized')
   })
 
   it('cleans raw English Trade Republic titles and strips UUIDs/IBANs in French', () => {
@@ -175,8 +196,7 @@ describe('CategorizeTab — AI progress + resume', () => {
   beforeEach(() => {
     useAuthStore.setState({ user: { username: 'alice', role: 'ADMIN', memberId: 1, displayName: 'Alice' }, isAuthenticated: true })
     useAppStore.setState({ desktopMode: false, advancedMode: false })
-    state.settings = { aiCategorizationEnabled: true }
-    state.adminSettings = { ai: { provider: 'openai' } }
+    state.settings = { aiAvailable: true }
     state.txs = []
     state.categories = []
     state.aiData = null
@@ -223,8 +243,7 @@ describe('CategorizeTab — Desktop advanced mode prompt', () => {
       isAuthenticated: true,
     })
     useAppStore.setState({ desktopMode: true, advancedMode: false })
-    state.settings = { aiCategorizationEnabled: false }
-    state.adminSettings = { ai: { provider: 'none' } }
+    state.settings = { aiAvailable: false }
     state.txs = [tx()]
     state.categories = [TRANSPORT]
     state.aiData = null
@@ -245,12 +264,12 @@ describe('CategorizeTab — Desktop advanced mode prompt', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/admin?tab=ai')
   })
 
-  it('hides the advanced mode prompt when a provider is set up and only the member switch is off', async () => {
-    state.adminSettings = { ai: { provider: 'openai' } }
+  it('offers the AI action instead of the advanced mode prompt once a provider is set up', async () => {
+    state.settings = { aiAvailable: true }
     renderTab()
     openAutomateMenu()
 
-    expect(await screen.findByRole('menuitem', { name: 'budget.categorize.recategorize' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'budget.categorize.categorizeAi' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /budget\.categorize\.enableAdvancedMode/ })).not.toBeInTheDocument()
   })
 
@@ -283,8 +302,7 @@ describe('CategorizeTab — Manage rules shortcut', () => {
       isAuthenticated: true,
     })
     useAppStore.setState({ desktopMode: false, advancedMode: false })
-    state.settings = { aiCategorizationEnabled: false }
-    state.adminSettings = { ai: { provider: 'none' } }
+    state.settings = { aiAvailable: false }
     state.txs = [tx()]
     state.categories = [TRANSPORT]
     state.aiData = null
@@ -303,5 +321,94 @@ describe('CategorizeTab — Manage rules shortcut', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'budget.categorize.manageRules' }))
 
     expect(await screen.findByTestId('location')).toHaveTextContent('/budget/settings#rules')
+  })
+})
+
+describe('CategorizeTab — RuleWordPicker integration', () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      user: { username: 'sam', role: 'MEMBER', memberId: 2, displayName: 'Sam' },
+      isAuthenticated: true,
+    })
+    useAppStore.setState({ desktopMode: false, advancedMode: false })
+    state.settings = { aiAvailable: false }
+    state.txs = [tx({ id: 9002, merchantLabel: 'SNCF Voyageurs' })]
+    state.categories = [TRANSPORT]
+    state.aiData = null
+    mocks.categorizeMutate.mockReset()
+    mocks.usePreviewRule.mockReset()
+  })
+
+  it('mounts RuleWordPicker only when open and submits only the matching preview ids on assign', async () => {
+    mocks.usePreviewRule.mockImplementation((matchType: string, pattern: string) => {
+      if (!pattern) return { data: undefined, isPending: true, isFetching: false, isError: false }
+      const transactions =
+        matchType === 'KEYWORDS_ANY' && pattern === 'sncf voyageurs'
+          ? [
+              { id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: null },
+              { id: 9010, label: 'Voyageurs du Monde', date: '2026-06-18', amount: -120, currentCategoryName: null },
+            ]
+          : [{ id: 9002, label: 'SNCF Voyageurs', date: '2026-06-20', amount: -68, currentCategoryName: null }]
+      return {
+        data: { matchCount: transactions.length, transactions },
+        isPending: false,
+        isFetching: false,
+        isError: false,
+      }
+    })
+
+    renderTab()
+    expect(mocks.usePreviewRule).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.createRule' }))
+    expect(mocks.usePreviewRule).toHaveBeenCalledWith('KEYWORDS_ALL', 'sncf voyageurs')
+
+    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.matchAny' }))
+    expect(await screen.findByText('Voyageurs du Monde')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.createRule' }))
+
+    chooseSelectOption(screen.getByRole('combobox', { name: 'budget.categorize.selectCategory' }), 'Transport')
+    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.assign' }))
+
+    expect(mocks.categorizeMutate).toHaveBeenCalledWith(
+      {
+        id: 9002,
+        data: {
+          categoryId: 4,
+          createRule: true,
+          rulePattern: 'sncf voyageurs',
+          ruleMatchType: 'KEYWORDS_ANY',
+          applyToTransactionIds: [9002, 9010],
+        },
+      },
+      expect.any(Object),
+    )
+  })
+
+  it('truncates long rule patterns inside the active-rule badge without hiding the match count', async () => {
+    const longLabel = 'Very Long Synthetic Merchant Statement Reference Number Alpha Beta Gamma Delta'
+    state.txs = [tx({ id: 9003, merchantLabel: longLabel })]
+    mocks.usePreviewRule.mockReturnValue({
+      data: {
+        matchCount: 2,
+        transactions: [
+          { id: 9003, label: longLabel, date: '2026-06-20', amount: -50, currentCategoryName: null },
+          { id: 9004, label: longLabel, date: '2026-05-20', amount: -50, currentCategoryName: null },
+        ],
+      },
+      isPending: false,
+      isFetching: false,
+      isError: false,
+    })
+
+    renderTab()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.categorize.createRule' }))
+    fireEvent.click(screen.getByRole('button', { name: 'budget.rule.createRule' }))
+
+    const badge = (await screen.findByText('budget.rule.ruleActive')).closest('[data-slot="badge"]')
+    expect(badge).not.toBeNull()
+    expect(badge).toHaveClass('max-w-full', 'min-w-0', 'shrink')
+    expect(screen.getByText('budget.rule.ruleActive')).toHaveClass('truncate')
+    expect(screen.getByText('(+2)')).toHaveClass('shrink-0')
   })
 })

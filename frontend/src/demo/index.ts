@@ -1,6 +1,7 @@
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type {
   CicSessionStatus,
+  DeletedAccount,
   PeerLoanDetail,
   PeerLoanFromTransactionRequest,
   PeerLoanLink,
@@ -18,16 +19,18 @@ import type {
 import { mockAccounts, mockBanquePopulaireAccounts } from './data/accounts'
 import { INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
 import {
+  applyDemoClassifications,
   mockAllocationTargets,
   mockDiversification,
   mockExpenseEstimate,
   mockProjection,
   mockWealthPyramid,
+  type DemoHoldingClassification,
 } from './data/analysis'
 import { mockDashboard } from './data/dashboard'
 import { mockGoalMonths, mockGoals } from './data/goals'
 import { accountBalanceHistory, netWorthHistory } from './data/history'
-import { daysBeforeToday, daysFromToday, hoursAgo, monthStartFromToday } from './data/dates'
+import { daysBeforeToday, daysFromToday, hoursAgo, isoDate, monthStartFromToday } from './data/dates'
 import { holdingsValue, holdingsValueHoursAgo, mockHoldings, quoteDaysAgo, quoteHoursAgo } from './data/holdings'
 import { ageFromBirthDate, mockMemberProfile, netIncome } from './data/profile'
 import { mockTransactions } from './data/transactions'
@@ -99,6 +102,7 @@ function findHandler(k: string): { handler: MockHandler; params: Record<string, 
 // uses referential equality first (replaceEqualDeep) and will not update React
 // state if the same reference is returned after a mutation.
 let _demoAccounts = mockAccounts.map(a => ({ ...a }))
+let _demoGoals = mockGoals.map(g => ({ ...g }))
 
 function key(method: string, url: string): string {
   const normalized = url.split('?')[0].replace(/\/$/, '')
@@ -178,9 +182,15 @@ handlers.set(key('GET', '/family/members'), () => [
 // Dashboard
 handlers.set(key('GET', '/dashboard'), () => mockDashboard(_demoAccounts))
 
+// Stored in a mutable map so saving a classification in demo mode sticks until reload
+// and is immediately reflected by GET /analysis/diversification.
+const demoClassifications = new Map<string, DemoHoldingClassification>()
+
 // Analysis
 handlers.set(key('GET', '/analysis/pyramid'), () => mockWealthPyramid)
-handlers.set(key('GET', '/analysis/diversification'), () => mockDiversification)
+handlers.set(key('GET', '/analysis/diversification'), () =>
+  applyDemoClassifications(mockDiversification, demoClassifications),
+)
 // Held in a mutable copy, because saving targets invalidates the whole ['analysis'] namespace:
 // a PUT that only echoed the merge back would be undone by the refetch that follows it, and the
 // demo would show the form silently reverting.
@@ -212,8 +222,12 @@ handlers.set(key('PUT', '/me/profile'), (config) => {
   }
   return demoMemberProfile
 })
-handlers.set(key('GET', '/analysis/projection'), (config) =>
-  mockProjection(Number(config.params?.years) || 20))
+handlers.set(key('GET', '/analysis/projection'), (config) => {
+  const monthlyInflowEur = _demoGoals
+    .filter(g => g.type === 'RECURRING_INVESTMENT' && (g.monthlyAmount ?? 0) > 0)
+    .reduce((sum, g) => sum + (g.monthlyAmount ?? 0), 0)
+  return mockProjection(Number(config.params?.years) || 20, { monthlyInflowEur })
+})
 // Demo mode has no scheduler and no network, so the refresh reports a plausible queue rather
 // than pretending work happened.
 handlers.set(key('POST', '/analysis/security-profiles/refresh'), () => ({
@@ -221,24 +235,81 @@ handlers.set(key('POST', '/analysis/security-profiles/refresh'), () => ({
   alreadyRunning: false,
 }))
 
-// Nothing overridden by default: the demo shows the providers' own answer, which is what a
-// real instance looks like before anyone corrects anything.
-handlers.set(key('GET', '/accounts/:id/holdings/:ticker/classification'), (_config, { ticker }) => ({
-  ticker,
-  wealthTier: null,
-  sectorKey: null,
-  countryKey: null,
-  inferredSectorKey: null,
-  inferredCountryKey: null,
-  profileLooked: true,
-}))
-handlers.set(key('PUT', '/accounts/:id/holdings/:ticker/classification'), (config, { ticker }) => ({
-  ticker,
-  ...(typeof config.data === 'string' ? JSON.parse(config.data) : {}),
-}))
+handlers.set(key('GET', '/accounts/:id/holdings/:ticker/classification'), (_config, { ticker }) => {
+  const saved = demoClassifications.get(ticker.toUpperCase())
+  return {
+    ticker,
+    wealthTier: saved?.wealthTier ?? null,
+    sectorKey: saved?.sectorKey ?? null,
+    countryKey: saved?.countryKey ?? null,
+    inferredSectorKey: ticker.toUpperCase() === 'MC.PA' ? 'consumer_cyclical' : null,
+    inferredCountryKey: null,
+    profileLooked: ticker.toUpperCase() !== 'FCPE-DEMO',
+  }
+})
+handlers.set(key('PUT', '/accounts/:id/holdings/:ticker/classification'), (config, { ticker }) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const next = {
+    wealthTier: body.wealthTier ?? null,
+    sectorKey: body.sectorKey ?? null,
+    countryKey: body.countryKey ?? null,
+  }
+  if (!next.wealthTier && !next.sectorKey && !next.countryKey) {
+    demoClassifications.delete(ticker.toUpperCase())
+  } else {
+    demoClassifications.set(ticker.toUpperCase(), next)
+  }
+  return {
+    ticker,
+    ...next,
+  }
+})
 
 // Accounts
+let _demoDeletedAccounts: DeletedAccount[] = [
+  {
+    id: 901,
+    name: 'Épargne vacances',
+    type: 'SAVINGS',
+    provider: 'Wise',
+    institutionName: null,
+    currency: 'EUR',
+    currentBalance: 1450,
+    isManual: false,
+    deletedAt: '2026-10-12T10:30:00Z',
+  },
+]
+
 handlers.set(key('GET', '/accounts'), () => _demoAccounts)
+handlers.set(key('GET', '/accounts/deleted'), () => _demoDeletedAccounts)
+handlers.set(key('POST', '/accounts/:id/restore'), (_config, { id }) => {
+  const accountId = Number(id)
+  const deleted = _demoDeletedAccounts.find(a => a.id === accountId)
+  if (!deleted) return {}
+  _demoDeletedAccounts = _demoDeletedAccounts.filter(a => a.id !== accountId)
+  const restored = {
+    id: deleted.id,
+    name: deleted.name,
+    type: deleted.type,
+    provider: deleted.provider ?? null,
+    currency: deleted.currency,
+    currentBalance: deleted.currentBalance,
+    currentBalanceEur: deleted.currentBalance,
+    lastSyncedAt: null,
+    isManual: deleted.isManual,
+    color: '#6366f1',
+    ticker: null,
+    logoUrl: null,
+    logoKey: null,
+    createdAt: deleted.deletedAt,
+    hidden: false,
+    listPosition: null,
+    listCollapsed: false,
+    isOwner: true,
+  }
+  _demoAccounts = [..._demoAccounts, restored]
+  return restored
+})
 // Individual account lookups read the mutable copy (not the static fixtures),
 // so renames, display prefs and SCPI edits are reflected immediately after refetch.
 for (const account of mockAccounts) {
@@ -257,6 +328,14 @@ handlers.set(key('PUT', '/accounts/:id/display'), (config, { id }) => {
   const accountId = Number(id)
   _demoAccounts = _demoAccounts.map(a => a.id === accountId
     ? { ...a, listCollapsed: body.collapsed ?? a.listCollapsed }
+    : a)
+  return _demoAccounts.find(a => a.id === accountId)
+})
+handlers.set(key('PUT', '/accounts/:id/pinned'), (config, { id }) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const accountId = Number(id)
+  _demoAccounts = _demoAccounts.map(a => a.id === accountId
+    ? { ...a, dashboardPinned: body.pinned === true }
     : a)
   return _demoAccounts.find(a => a.id === accountId)
 })
@@ -341,7 +420,7 @@ handlers.set(key('GET', '/accounts/:id/holdings'), (_config, { id }) => mockHold
 // Per-product breakdown. Only the crypto account (id=6) has one, exactly like a real crypto
 // exchange account; every other account falls back to the flat holdings table.
 const demoExchangePositions = (() => {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = isoDate(new Date())
   return [
     { product: 'SPOT', ticker: 'BTC', quantity: 0.01204, principal: null, interest: null, averageBuyIn: 68000, currentPriceEur: 92100, currentValueEur: 1108.88, costBasisEur: 818.72, pnlEur: 290.16, pnlPercent: 35.4, priceAsOf: today, priceStale: false },
     { product: 'SPOT', ticker: 'ETH', quantity: 0.031906, principal: null, interest: null, averageBuyIn: 3200, currentPriceEur: 4116, currentValueEur: 131.32, costBasisEur: 102.1, pnlEur: 29.22, pnlPercent: 28.6, priceAsOf: today, priceStale: false },
@@ -604,7 +683,7 @@ handlers.set(key('POST', '/accounts/:id/peer-loan/close'), (config, { id }) => {
   const accountId = Number(id)
   const current = demoPeerLoanDetail(accountId)
   const date = (config.params as Record<string, string> | undefined)?.date
-    ?? new Date().toISOString().slice(0, 10)
+    ?? isoDate(new Date())
   const detail: PeerLoanDetail = {
     ...current,
     closedAt: date,
@@ -629,7 +708,7 @@ handlers.set(key('POST', '/peer-loans/from-transaction'), (config) => {
     accountName: name,
     configured: true,
     principal: Math.abs(transaction?.amount ?? 0),
-    lentAt: transaction?.date ?? new Date().toISOString().slice(0, 10),
+    lentAt: transaction?.date ?? isoDate(new Date()),
     annualRate: 0,
     ratePeriod: 'ANNUAL',
     principalRemaining: Math.abs(transaction?.amount ?? 0),
@@ -661,7 +740,7 @@ handlers.set(key('POST', '/accounts/:id/peer-loan/repayments/from-transaction'),
   const amount = Math.abs(transaction?.amount ?? 0)
   const repayment: PeerLoanRepayment = {
     id: Date.now(),
-    paidOn: transaction?.date ?? new Date().toISOString().slice(0, 10),
+    paidOn: transaction?.date ?? isoDate(new Date()),
     amount,
     kind,
     note: transaction?.description ?? null,
@@ -984,7 +1063,7 @@ function demoInsight(ticker: string) {
         countries: toSlices(comp.countries),
         sectors: toSlices(comp.sectors),
         source: 'Boursorama',
-        asOf: new Date().toISOString().split('T')[0],
+        asOf: isoDate(new Date()),
       },
     }
   }
@@ -1187,8 +1266,8 @@ handlers.set(key('GET', '/history/net-worth/intraday'), (config) => {
 })
 
 // Goals
-handlers.set(key('GET', '/goals'), () => mockGoals)
-const demoGoal = (id: string) => mockGoals.find(g => g.id === Number(id))
+handlers.set(key('GET', '/goals'), () => _demoGoals)
+const demoGoal = (id: string) => _demoGoals.find(g => g.id === Number(id))
 handlers.set(key('GET', '/goals/:id'), (_config, { id }) => demoGoal(id))
 handlers.set(key('GET', '/goals/:id/months'), (_config, { id }) => mockGoalMonths[Number(id)] ?? [])
 handlers.set(key('POST', '/goals/:id/history/extend'), (_config, { id }) => demoGoal(id))
@@ -1201,9 +1280,14 @@ function demoHoldingName(accountId: number | undefined, ticker: string): string 
 
 handlers.set(key('POST', '/goals'), (config) => {
   const body = JSON.parse(config.data || '{}')
-  return {
+  const recurring = body.type === 'RECURRING_INVESTMENT'
+  const linked: typeof _demoAccounts = (body.accountIds ?? [])
+    .map((id: number) => _demoAccounts.find(a => a.id === id))
+    .filter((a: (typeof _demoAccounts)[number] | undefined): a is (typeof _demoAccounts)[number] => Boolean(a))
+  const created = {
     ...mockGoals[0],
     id: Date.now(),
+    type: recurring ? ('RECURRING_INVESTMENT' as const) : ('SAVINGS_TARGET' as const),
     allocations: (body.allocations ?? []).map(
       (line: { ticker: string; monthlyAmount: number }) => ({
         ticker: line.ticker,
@@ -1212,45 +1296,59 @@ handlers.set(key('POST', '/goals'), (config) => {
       }),
     ),
     name: body.name ?? 'New Goal',
-    targetAmount: body.targetAmount ?? 0,
-    deadline: body.deadline ?? '2026-01-01',
-    accounts: (body.accountIds ?? []).map((id: number) => mockAccounts.find(a => a.id === id)).filter(Boolean),
-    currentTotal: 0,
-    percentComplete: 0,
-    monthsLeft: 6,
-    monthlyNeeded: 0,
+    targetAmount: recurring ? null : (body.targetAmount ?? 0),
+    deadline: recurring ? null : (body.deadline ?? '2026-01-01'),
+    monthlyAmount: recurring ? (body.monthlyAmount ?? 0) : null,
+    expectedReturn: recurring ? (body.expectedReturn ?? null) : null,
+    startDate: recurring ? (body.startDate ?? null) : null,
+    endDate: recurring ? (body.endDate ?? null) : null,
+    accounts: linked,
+    currentTotal: linked.reduce((sum, a) => sum + a.currentBalanceEur, 0),
+    percentComplete: recurring ? null : 0,
+    monthsLeft: recurring ? 0 : 6,
+    monthlyNeeded: recurring ? null : 0,
     avgMonthlyContribution: null,
     isOnTrack: true,
-    surplus: 0,
+    surplus: null,
   }
+  _demoGoals = [..._demoGoals, created]
+  return created
 })
-// Every mock goal, not just the first three: the recurring plan is id 4, and leaving it out
-// meant editing or deleting it in demo mode resolved to {} -- a silent no-op that looked like a
-// broken save.
-for (let i = 1; i <= mockGoals.length; i++) {
-  handlers.set(key('PUT', `/goals/${i}`), (config) => {
-    const body = JSON.parse(config.data || '{}')
-    return {
-      ...mockGoals[i - 1],
-      name: body.name ?? mockGoals[i - 1].name,
-      targetAmount: body.targetAmount ?? mockGoals[i - 1].targetAmount,
-      deadline: body.deadline ?? mockGoals[i - 1].deadline,
-      monthlyAmount: body.monthlyAmount ?? mockGoals[i - 1].monthlyAmount,
-      // Names come from the account's holdings on the real backend; the demo resolves them
-      // from the same fixture the picker reads.
-      allocations: (body.allocations ?? []).map(
-        (line: { ticker: string; monthlyAmount: number }) => ({
-          ticker: line.ticker,
-          name: demoHoldingName(body.accountIds?.[0], line.ticker),
-          monthlyAmount: line.monthlyAmount,
-        }),
-      ),
-      accounts: (body.accountIds ?? mockGoals[i - 1].accounts.map(a => a.id))
-        .map((id: number) => mockAccounts.find(a => a.id === id)).filter(Boolean),
-    }
-  })
-  handlers.set(key('DELETE', `/goals/${i}`), () => null)
-}
+handlers.set(key('PUT', '/goals/:id'), (config, { id }) => {
+  const numId = Number(id)
+  const existing = _demoGoals.find(g => g.id === numId)
+  if (!existing) return null
+  const body = JSON.parse(config.data || '{}')
+  const updated = {
+    ...existing,
+    name: body.name ?? existing.name,
+    targetAmount: body.targetAmount ?? existing.targetAmount,
+    deadline: body.deadline ?? existing.deadline,
+    monthlyAmount: body.monthlyAmount ?? existing.monthlyAmount,
+    expectedReturn: body.expectedReturn ?? existing.expectedReturn,
+    startDate: body.startDate ?? existing.startDate,
+    endDate: body.endDate ?? existing.endDate,
+    // Names come from the account's holdings on the real backend; the demo resolves them
+    // from the same fixture the picker reads.
+    allocations: (body.allocations ?? []).map(
+      (line: { ticker: string; monthlyAmount: number }) => ({
+        ticker: line.ticker,
+        name: demoHoldingName(body.accountIds?.[0], line.ticker),
+        monthlyAmount: line.monthlyAmount,
+      }),
+    ),
+    accounts: (body.accountIds ?? existing.accounts.map(a => a.id))
+      .map((acctId: number) => _demoAccounts.find(a => a.id === acctId))
+      .filter((a: (typeof _demoAccounts)[number] | undefined): a is (typeof _demoAccounts)[number] => Boolean(a)),
+  }
+  _demoGoals = _demoGoals.map(g => (g.id === numId ? updated : g))
+  return updated
+})
+handlers.set(key('DELETE', '/goals/:id'), (_config, { id }) => {
+  const numId = Number(id)
+  _demoGoals = _demoGoals.filter(g => g.id !== numId)
+  return null
+})
 
 // Sync
 const DEMO_INSTITUTIONS = [
@@ -1795,7 +1893,9 @@ handlers.set(key('GET', '/admin/settings'), () => ({
   integrations: {},
   ai: { provider: 'none', model: '', baseUrl: '', apiKeyPresent: false, maxConcurrency: 4 },
   telemetry: { available: false, consent: 'UNSET' },
+  syncSchedule: { times: ['08:00'], timezone: 'Europe/Paris' },
 }))
+handlers.set(key('PUT', '/admin/settings/sync-schedule'), () => ({}))
 handlers.set(key('PUT', '/admin/settings/telemetry'), () => ({}))
 // Demo never reports anything, whatever the toggle says.
 handlers.set(key('GET', '/telemetry/config'), () => ({
@@ -2159,18 +2259,20 @@ for (const b of mockBudgets) {
   handlers.set(key('DELETE', `/budgets/${b.id}`), () => ({}))
 }
 
-// Settings (payday cycle)
-handlers.set(key('GET', '/budget/settings'), () => mockBudgetSettings)
+// Settings (payday cycle, logos, AI mode). Held in a mutable copy so the invalidation refetch
+// triggered by useUpdateBudgetSettings does not silently revert the toggle in demo mode.
+let demoBudgetSettings = { ...mockBudgetSettings }
+handlers.set(key('GET', '/budget/settings'), () => demoBudgetSettings)
 handlers.set(key('PUT', '/budget/settings'), (config) => {
   const body = JSON.parse(config.data || '{}')
-  return {
-    ...mockBudgetSettings,
-    cycleStartDay: body.cycleStartDay ?? mockBudgetSettings.cycleStartDay,
-    logoFetchEnabled: body.logoFetchEnabled ?? mockBudgetSettings.logoFetchEnabled,
-    aiCategorizationEnabled: body.aiCategorizationEnabled ?? mockBudgetSettings.aiCategorizationEnabled,
-    aiMode: body.aiMode ?? mockBudgetSettings.aiMode,
-    aiConfidenceThreshold: body.aiConfidenceThreshold ?? mockBudgetSettings.aiConfidenceThreshold,
+  demoBudgetSettings = {
+    ...demoBudgetSettings,
+    cycleStartDay: body.cycleStartDay ?? demoBudgetSettings.cycleStartDay,
+    logoFetchEnabled: body.logoFetchEnabled ?? demoBudgetSettings.logoFetchEnabled,
+    aiMode: body.aiMode ?? demoBudgetSettings.aiMode,
+    aiConfidenceThreshold: body.aiConfidenceThreshold ?? demoBudgetSettings.aiConfidenceThreshold,
   }
+  return demoBudgetSettings
 })
 
 // Cashflow & allocation (period comes from the query string)

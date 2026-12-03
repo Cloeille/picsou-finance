@@ -16,7 +16,7 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { extractErrorMessage, getErrorCode } from '@/lib/errors'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, isHttpUrl } from '@/lib/utils'
 
 /** Where Louve sends the browser back; also the redirect URI the backend registers. */
 export const LOUVE_CALLBACK_PATH = '/sync/louve/callback'
@@ -135,7 +135,13 @@ export function LouvePanel({ onConnected }: LouvePanelProps = {}) {
   function handleConnect() {
     setError(null)
     start.mutate(undefined, {
-      onSuccess: ({ authorizeUrl }) => window.location.assign(authorizeUrl),
+      onSuccess: ({ authorizeUrl }) => {
+        if (!isHttpUrl(authorizeUrl)) {
+          setError(t('sync.louve.errors.connectFailed'))
+          return
+        }
+        window.location.assign(authorizeUrl)
+      },
       onError: (err: unknown) => setError(messageOf(err, 'sync.louve.errors.connectFailed')),
     })
   }
@@ -162,7 +168,7 @@ export function LouvePanel({ onConnected }: LouvePanelProps = {}) {
         <CardContent className="flex flex-wrap items-center gap-3">
           <Buildings className="size-5 text-muted-foreground" />
           {isActive ? (
-            <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">{t('sync.louve.connected')}</Badge>
+            <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">{t('sync.louve.connected')}</Badge>
           ) : needsReconnect ? (
             <Badge className="bg-destructive/10 text-destructive">{t('sync.louve.needsReconnect')}</Badge>
           ) : (

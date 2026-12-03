@@ -1,13 +1,24 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowDownLeft, ArrowUpRight, Check, Trash, TrendUp, X } from '@phosphor-icons/react'
+import { ArrowDownLeft, ArrowUpRight, Check, DotsThree, Trash, TrendUp, X } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import {
   useConfirmRecurring,
   useDeleteRecurring,
   useIgnoreRecurring,
 } from '@/features/budget/hooks'
+import { formatApiError } from '@/lib/errors'
+import { POSITIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, getLocale } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
 import { useMoney } from '@/hooks/use-money'
@@ -25,8 +36,20 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
   const confirm = useConfirmRecurring()
   const ignore = useIgnoreRecurring()
   const remove = useDeleteRecurring()
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const busy = confirm.isPending || ignore.isPending || remove.isPending
   const locale = i18n?.resolvedLanguage ?? i18n?.language ?? getLocale()
+
+  async function handleConfirmDelete() {
+    setDeleteError(null)
+    try {
+      await remove.mutateAsync(series.id)
+      setDeleteOpen(false)
+    } catch (err) {
+      setDeleteError(formatApiError(err, t))
+    }
+  }
 
   const { title, detail } = formatBankLabel(series.label, locale, (key, opts) => t(key, opts))
   const isIncome = series.expectedAmount > 0
@@ -54,7 +77,7 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3.5 first:pt-0 last:pb-0">
       <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-foreground">
         {isIncome
-          ? <ArrowDownLeft className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          ? <ArrowDownLeft className={cn('size-4', POSITIVE_AMOUNT_CLASS)} aria-hidden="true" />
           : <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden="true" />}
       </div>
 
@@ -89,7 +112,7 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
         )}
 
         {showPriceChange && (
-          <p className="mt-1 inline-flex items-center gap-1.5 text-sm text-rose-600 dark:text-rose-400 [word-spacing:normal]">
+          <p className="mt-1 inline-flex items-center gap-1.5 text-sm text-destructive [word-spacing:normal]">
             <TrendUp className="size-3.5 shrink-0" aria-hidden="true" />
             <span>
               {t('budget.recurring.priceFromTo', {
@@ -104,50 +127,101 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
       <div className="ml-auto flex shrink-0 items-center gap-3">
         <span
           className={cn(
-            'text-sm font-semibold tabular-nums',
-            isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground',
+            'text-sm font-semibold tabular-nums text-foreground',
+            signedAmountClass(series.expectedAmount, { negative: 'neutral' }),
           )}
         >
           <CurrencyDisplay value={series.expectedAmount} showSign />
         </span>
 
         <div className="flex items-center justify-end gap-0.5">
-          {series.status !== 'CONFIRMED' && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-8"
-              disabled={busy}
-              aria-label={t('budget.a11y.confirm', { name: series.label })}
-              onClick={() => confirm.mutate(series.id)}
-            >
-              <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
-            </Button>
+          {series.status === 'SUGGESTED' && (
+            <>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="size-8"
+                disabled={busy}
+                aria-label={t('budget.a11y.confirm', { name: series.label })}
+                onClick={() => confirm.mutate(series.id)}
+              >
+                <Check className="size-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="size-8 text-muted-foreground hover:text-foreground"
+                disabled={busy}
+                aria-label={t('budget.a11y.ignore', { name: series.label })}
+                onClick={() => ignore.mutate(series.id)}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </Button>
+            </>
           )}
-          {series.status !== 'IGNORED' && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-8 text-muted-foreground hover:text-foreground"
-              disabled={busy}
-              aria-label={t('budget.a11y.ignore', { name: series.label })}
-              onClick={() => ignore.mutate(series.id)}
-            >
-              <X className="size-4" />
-            </Button>
-          )}
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-8 text-muted-foreground hover:text-destructive"
-            disabled={busy}
-            aria-label={t('budget.a11y.delete', { name: series.label })}
-            onClick={() => remove.mutate(series.id)}
-          >
-            <Trash className="size-4" />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                className="text-muted-foreground hover:text-foreground"
+                disabled={busy}
+                aria-label={t('common.actionsFor', { name: title })}
+              >
+                <DotsThree className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {series.status === 'IGNORED' && (
+                <>
+                  <DropdownMenuItem onSelect={() => confirm.mutate(series.id)} disabled={busy}>
+                    <Check className="size-4" aria-hidden="true" />
+                    {t('common.confirm')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {series.status === 'CONFIRMED' && (
+                <>
+                  <DropdownMenuItem onSelect={() => ignore.mutate(series.id)} disabled={busy}>
+                    <X className="size-4" aria-hidden="true" />
+                    {t('budget.recurring.ignoreAction')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  setDeleteError(null)
+                  setDeleteOpen(true)
+                }}
+              >
+                <Trash className="size-4" aria-hidden="true" />
+                {t('common.delete')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (!open && remove.isPending) return
+          setDeleteOpen(open)
+          if (!open) setDeleteError(null)
+        }}
+        title={t('budget.recurring.deleteTitle')}
+        description={t('budget.recurring.deleteDescription', { name: title })}
+        variant="destructive"
+        loading={remove.isPending}
+        error={deleteError ?? undefined}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   )
 }

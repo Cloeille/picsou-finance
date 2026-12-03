@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -175,6 +175,9 @@ describe('RevolutTab', () => {
     expect(screen.getByRole('button', { name: 'sync.revolut.webview.reconnect' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'sync.revolut.forget' }))
+    expect(apiDelete).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.revolut.forget' }))
 
     await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/revolut/session'))
     expect(await screen.findByText('sync.revolut.notConnected')).toBeInTheDocument()

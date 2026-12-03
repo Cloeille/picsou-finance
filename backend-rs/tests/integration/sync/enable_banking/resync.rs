@@ -243,10 +243,27 @@ async fn retry_failure_persists_failed_and_a_good_retry_links() {
     )
     .await;
     no_transactions(&b.server).await;
+    // Just failed: the automatic retry leaves it alone until the cooldown has passed, so a
+    // single sync run never calls the bank twice for the same requisition.
+    let too_soon = retry_failed_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(
+        too_soon.status,
+        SyncStatus::SkippedNotConnected,
+        "{too_soon:?}"
+    );
+    assert_eq!(status_of(&b.app, id).await.0, "FAILED");
+    b.app.clock.advance(
+        picsou::sync::enable_banking::service::RETRY_COOLDOWN
+            .to_std()
+            .unwrap()
+            + std::time::Duration::from_secs(60),
+    );
     let result = retry_failed_reporting(&b.app.state, b.member_id).await;
     assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
     assert_eq!(status_of(&b.app, id).await.0, "LINKED");
-    let retried = b.admin.post(&format!("/api/sync/{id}/retry")).send().await;
+    // The cooldown outlived the access token: sign in again for the manual retry.
+    let admin = b.app.login_admin().await;
+    let retried = admin.post(&format!("/api/sync/{id}/retry")).send().await;
     assert_eq!(retried.status, StatusCode::OK);
     assert_eq!(retried.json().as_array().unwrap().len(), 1);
 }
@@ -357,4 +374,104 @@ async fn the_database_stays_writable_while_the_bank_lists_the_transactions() {
         .await
         .unwrap();
     assert_eq!(imported, 1);
+}
+
+#[tokio::test]
+async fn retry_on_an_authorized_empty_session_marks_no_accounts_and_stops_further_retries() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "sess-empty",
+        "Banque::FR::personal",
+        RequisitionStatus::Failed,
+        None,
+    )
+    .await;
+    empty_catalog(&b.server).await;
+    Mock::given(method("GET"))
+        .and(path("/sessions/sess-empty"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "AUTHORIZED", "accounts": []})),
+        )
+        .expect(3)
+        .mount(&b.server)
+        .await;
+    let past_cooldown = picsou::sync::enable_banking::service::RETRY_COOLDOWN
+        .to_std()
+        .unwrap()
+        + std::time::Duration::from_secs(60);
+
+    b.app.clock.advance(past_cooldown);
+    let first = retry_failed_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(first.status, SyncStatus::Failed);
+    let error_code: Option<String> =
+        picsou::db::query_scalar("SELECT error_code FROM requisition WHERE id = $1")
+            .bind(id)
+            .fetch_one(&b.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(error_code.as_deref(), Some("ENABLE_BANKING_NO_ACCOUNTS"));
+
+    // Subsequent scheduled retries must not hit Enable Banking again, even past the cooldown.
+    b.app.clock.advance(past_cooldown);
+    let second = retry_failed_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(second.status, SyncStatus::SkippedNotConnected);
+
+    let session_calls = b
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.url.path() == "/sessions/sess-empty")
+        .count();
+    assert_eq!(session_calls, 3);
+}
+
+#[tokio::test]
+async fn linked_requisition_stays_linked_on_empty_authorized_session() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "sess-linked-empty",
+        "Banque::FR::personal",
+        RequisitionStatus::Linked,
+        None,
+    )
+    .await;
+    empty_catalog(&b.server).await;
+    Mock::given(method("GET"))
+        .and(path("/sessions/sess-linked-empty"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "AUTHORIZED", "accounts": []})),
+        )
+        .mount(&b.server)
+        .await;
+
+    let resync = resync_all_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(resync.status, SyncStatus::Synced, "{resync:?}");
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+    let error_code: Option<String> =
+        picsou::db::query_scalar("SELECT error_code FROM requisition WHERE id = $1")
+            .bind(id)
+            .fetch_one(&b.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(error_code, None);
+
+    let retried = b.admin.post(&format!("/api/sync/{id}/retry")).send().await;
+    assert_eq!(retried.status, StatusCode::OK);
+    assert_eq!(retried.json(), json!([]));
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+    let error_code: Option<String> =
+        picsou::db::query_scalar("SELECT error_code FROM requisition WHERE id = $1")
+            .bind(id)
+            .fetch_one(&b.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(error_code, None);
 }

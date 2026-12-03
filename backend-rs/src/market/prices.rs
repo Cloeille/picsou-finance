@@ -350,7 +350,6 @@ impl PriceService {
             .map(|isin| isin.trim().to_uppercase())
             .filter(|isin| !isin.is_empty())
             .collect();
-        let today = self.clock.today();
         let quoted: Vec<(String, Option<IsinQuote>)> = stream::iter(normalized)
             .map(|isin| async move {
                 let quote = self.isin.quote(&isin).await;
@@ -359,6 +358,9 @@ impl PriceService {
             .buffer_unordered(ISIN_LOOKUPS_IN_FLIGHT)
             .collect()
             .await;
+        // Read once the lookups are done: a run that crosses midnight caps to the new day,
+        // never files the new day's quote under the day before.
+        let today = self.clock.today();
         let mut saved = 0;
         for (isin, quote) in quoted {
             let Some(quote) = quote else { continue };
@@ -624,18 +626,18 @@ async fn upsert_snapshot(
     price: Decimal,
     now: DateTime<Utc>,
 ) -> sqlx::Result<()> {
-    let updated = crate::db::query(
-        "UPDATE price_snapshot SET price_eur = $3 WHERE ticker = $1 AND date = $2",
+    // One atomic statement: a concurrent refresh or backfill writing the same (ticker, date)
+    // can no longer fail the second writer on uk_price_snapshot_ticker_date.
+    crate::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (ticker, date) DO UPDATE SET price_eur = EXCLUDED.price_eur",
     )
     .bind(ticker)
     .bind(date)
     .bind(price)
+    .bind(now)
     .execute(db)
-    .await?
-    .rows_affected();
-    if updated == 0 {
-        insert_snapshot_if_absent(db, ticker, date, price, now).await?;
-    }
+    .await?;
     Ok(())
 }
 
@@ -646,24 +648,16 @@ async fn insert_snapshot_if_absent(
     price: Decimal,
     now: DateTime<Utc>,
 ) -> sqlx::Result<bool> {
-    let exists: bool = crate::db::query_scalar::<bool>(
-        "SELECT EXISTS (SELECT 1 FROM price_snapshot WHERE ticker = $1 AND date = $2)",
-    )
-    .bind(ticker)
-    .bind(date)
-    .fetch_one(db)
-    .await?;
-    if exists {
-        return Ok(false);
-    }
-    crate::db::query(
-        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, $4)",
+    let inserted = crate::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (ticker, date) DO NOTHING",
     )
     .bind(ticker)
     .bind(date)
     .bind(price)
     .bind(now)
     .execute(db)
-    .await?;
-    Ok(true)
+    .await?
+    .rows_affected();
+    Ok(inserted == 1)
 }

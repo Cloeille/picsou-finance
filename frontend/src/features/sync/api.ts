@@ -106,6 +106,7 @@ export const bankSyncApi = {
           institutionId: string
           institutionName: string
           status: string
+          errorCode?: string | null
           authLink: string | null
           lastSyncedAt: string | null
         }[]
@@ -520,8 +521,11 @@ export const cmesApi = sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cme
 
 export const natixisApi = {
   ...sidecarApi<NatixisSessionStatus, NatixisAuthInitResponse>('/natixis'),
-  initiateAuth: (email: string, password: string) =>
-    api.post<NatixisAuthInitResponse>('/natixis/auth/initiate', { email, password }).then(r => r.data),
+  initiateAuth: (email: string, password: string, companyNumber?: number) =>
+    api.post<NatixisAuthInitResponse>(
+      '/natixis/auth/initiate',
+      companyNumber !== undefined ? { email, password, companyNumber } : { email, password },
+    ).then(r => r.data),
 }
 
 // --- CIC online banking (livrets the PSD2 connection does not expose) ---

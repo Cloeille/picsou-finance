@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { AMOUNT_MASK, AXIS_MASK, MONEY_AXIS_WIDTH, formatCurrencyUnmasked, makeMoneyFormatter } from './money'
+import {
+  AMOUNT_MASK,
+  AXIS_MASK,
+  MONEY_AXIS_WIDTH,
+  NEGATIVE_AMOUNT_CLASS,
+  POSITIVE_AMOUNT_CLASS,
+  formatCurrencyUnmasked,
+  makeMoneyFormatter,
+  signedAmountClass,
+} from './money'
 
 const visible = makeMoneyFormatter({ hidden: false, locale: 'fr-FR' })
 const masked = makeMoneyFormatter({ hidden: true, locale: 'fr-FR' })
@@ -54,8 +63,8 @@ describe('unmasked formatting', () => {
   })
 
   it('groups French digits with a space the bundled font can draw', () => {
-    // Geist has no U+202F glyph, so ICU's narrow no-break space fell back to a system sliver and
-    // "51 646,95 €" read as "51646,95 €" (#274).
+    // Fonts without a U+202F glyph fall back to a system sliver so "51 646,95 €" can read as
+    // "51646,95 €" (#274); swap to U+00A0.
     expect(visible.amount(51_646.95)).toBe('51\u00a0646,95\u00a0€')
     expect(visible.tick(60_000)).toBe('60\u00a0k\u00a0€')
   })
@@ -141,8 +150,8 @@ describe('tick', () => {
   })
 
   it('fits the widest label, German "-250.000 €", inside the axis gutter', () => {
-    // jsdom cannot measure text, so the label widths are the ones measured in Chromium with Geist
-    // Variable at 12px (#286 review): "-250.000 €" is 66px, "-1,25 Mio. €" is 65px. Recharts anchors
+    // jsdom cannot measure text, so the label widths are the ones measured in Chromium at 12px
+    // (#286 review): "-250.000 €" is ~66px, "-1,25 Mio. €" is ~65px. Recharts anchors
     // the label at width − tickMargin − tickSize, and keeps the 6px tick size even with
     // tickLine={false}: 76px put the minus sign at x = −4.
     const GERMAN_LABEL_PX = 66, GERMAN_MILLION_LABEL_PX = 65, TICK_MARGIN = 8, TICK_SIZE = 6
@@ -156,5 +165,57 @@ describe('tick', () => {
 describe('formatCurrencyUnmasked', () => {
   it('ignores privacy mode — it is the audited escape hatch, not a default', () => {
     expect(formatCurrencyUnmasked(1234.5, 'EUR', 'fr-FR')).toContain('234')
+  })
+})
+
+describe('signedAmountClass', () => {
+  it('uses AA Growth Green for positive values and Alert Red for negative values', () => {
+    expect(signedAmountClass(110)).toBe(POSITIVE_AMOUNT_CLASS)
+    expect(signedAmountClass(0.01)).toBe(POSITIVE_AMOUNT_CLASS)
+    expect(signedAmountClass(-351.92)).toBe(NEGATIVE_AMOUNT_CLASS)
+    expect(signedAmountClass(-0.01)).toBe(NEGATIVE_AMOUNT_CLASS)
+  })
+
+  it('keeps zero and non-finite or missing values neutral', () => {
+    expect(signedAmountClass(0)).toBe('')
+    expect(signedAmountClass(-0)).toBe('')
+    expect(signedAmountClass(null)).toBe('')
+    expect(signedAmountClass(undefined)).toBe('')
+    expect(signedAmountClass(Number.NaN)).toBe('')
+    expect(signedAmountClass(Number.POSITIVE_INFINITY)).toBe('')
+  })
+
+  it('keeps negative values neutral in inflow mode while still colouring positive inflows', () => {
+    expect(signedAmountClass(250, { negative: 'neutral' })).toBe(POSITIVE_AMOUNT_CLASS)
+    expect(signedAmountClass(-42.5, { negative: 'neutral' })).toBe('')
+    expect(signedAmountClass(0, { negative: 'neutral' })).toBe('')
+  })
+})
+
+describe('the reference currency', () => {
+  const chf = makeMoneyFormatter({ hidden: false, locale: 'fr-CH', currency: 'CHF' })
+
+  it('is EUR when the instance names none', () => {
+    expect(visible.currency).toBe('EUR')
+    expect(visible.amount(12)).toBe(visible.amount(12, 'EUR'))
+  })
+
+  it('is what an amount without a currency is formatted in', () => {
+    expect(chf.currency).toBe('CHF')
+    expect(chf.amount(1234.5)).toBe(chf.amount(1234.5, 'CHF'))
+    expect(chf.amount(1234.5)).toContain('CHF')
+    expect(chf.compact(60_000)).toContain('CHF')
+    expect(chf.tick(60_000)).toContain('CHF')
+    expect(chf.quote(12.5)).toContain('CHF')
+  })
+
+  it('leaves an explicit currency alone', () => {
+    expect(chf.amount(10, 'USD')).toBe(makeMoneyFormatter({ hidden: false, locale: 'fr-CH' }).amount(10, 'USD'))
+  })
+
+  it('keeps its code in a masked amount', () => {
+    const masked = makeMoneyFormatter({ hidden: true, locale: 'fr-CH', currency: 'CHF' }).amount(1234)
+    expect(masked).toContain('CHF')
+    expect(masked).toContain(AMOUNT_MASK)
   })
 })

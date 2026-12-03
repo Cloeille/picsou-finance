@@ -157,7 +157,7 @@ export const mockBudgets: Budget[] = [
 export const mockBudgetSettings: BudgetSettings = {
   cycleStartDay: 1,
   logoFetchEnabled: false,
-  aiCategorizationEnabled: true,
+  aiAvailable: true,
   aiMode: 'AUTO_HIGH_CONFIDENCE',
   aiConfidenceThreshold: 75,
   currentCycleStart: isoDate(CYCLE_START),
@@ -204,6 +204,7 @@ function assetClassOf(type: AccountType): AssetClass {
     case 'LEP': case 'SAVINGS': case 'LIVRET_A': case 'LDDS': case 'LIVRET_JEUNE': case 'PEL': case 'CEL':
       return 'SAVINGS'
     case 'PEA': case 'COMPTE_TITRES': case 'CRYPTO': case 'EMPLOYEE_SAVINGS': case 'ASSURANCE_VIE': case 'PER': case 'BROKERAGE':
+    case 'CROWDFUNDING':
       return 'INVESTMENT'
     default:
       return 'OTHER'

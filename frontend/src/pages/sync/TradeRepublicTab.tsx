@@ -1,8 +1,9 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import {
   Warning,
   ArrowsClockwise,
@@ -25,6 +26,7 @@ import { TradeRepublicLogin } from '@/components/sync/TradeRepublicLogin'
 export function TradeRepublicTab() {
   const { t } = useTranslation()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const { error, errorCode, reportable, setError, setLocalError } = useConnectorError()
 
   const { data: sessionStatus, isLoading: statusLoading } = useTrSessionStatus()
@@ -34,6 +36,9 @@ export function TradeRepublicTab() {
   const logoutMutation = useClearTrSession()
 
   const isConnected = sessionStatus?.isActive ?? false
+  if (confirmingDisconnect && !isConnected && !logoutMutation.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const syncStatus = sessionStatus?.syncStatus ?? 'IDLE'
   const isSyncing = syncStatus === 'QUEUED' || syncStatus === 'RUNNING'
   const requestingSync = syncMutation.isPending || isSyncing
@@ -70,7 +75,13 @@ export function TradeRepublicTab() {
 
   function handleClear() {
     setError(null)
-    logoutMutation.mutate(undefined, { onError: (err: unknown) => setError(formatTrAuthError(err, t), extractTypedErrorCode(err)) })
+    logoutMutation.mutate(undefined, {
+      onSuccess: () => setConfirmingDisconnect(false),
+      onError: (err: unknown) => {
+        setConfirmingDisconnect(false)
+        setError(formatTrAuthError(err, t), extractTypedErrorCode(err))
+      },
+    })
   }
 
   if (statusLoading) {
@@ -85,7 +96,7 @@ export function TradeRepublicTab() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               {isConnected ? (
-                <Badge className="bg-green-500/10 text-green-600 dark:text-green-400">
+                <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
                   {t('sync.tr.sessionActive')}
                 </Badge>
               ) : (
@@ -101,7 +112,7 @@ export function TradeRepublicTab() {
             </p>
           )}
           {syncStatus === 'SUCCESS' && sessionStatus?.lastSyncCompletedAt && (
-            <p className="mt-2 text-sm text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
               {t('sync.tr.syncSuccess')}
             </p>
           )}
@@ -136,8 +147,13 @@ export function TradeRepublicTab() {
             {t('sync.tr.importCsv')}
           </Button>
 
-          <Button variant="destructive" onClick={handleClear} disabled={logoutMutation.isPending}>
-            <SignOut />
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => setConfirmingDisconnect(true)}
+            disabled={logoutMutation.isPending}
+          >
+            <SignOut aria-hidden="true" />
             {t('sync.tr.clearSession')}
           </Button>
 
@@ -150,6 +166,19 @@ export function TradeRepublicTab() {
           />
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logoutMutation.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t('sync.tr.clearSession')}
+        description={t('sync.disconnectSessionConfirm')}
+        confirmLabel={t('sync.tr.clearSession')}
+        variant="destructive"
+        loading={logoutMutation.isPending}
+        onConfirm={handleClear}
+      />
 
       {staleAccounts && !visibleError && (
         <p className="text-sm text-muted-foreground">{t('sync.tr.staleAccounts')}</p>

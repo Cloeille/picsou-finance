@@ -33,7 +33,8 @@
     "category": "Catégorie",
     "done": "Terminé",
     "labelColon": "{{label}} :",
-    "notFound": "Élément introuvable."
+    "notFound": "Élément introuvable.",
+    "actionsFor": "Actions pour {{name}}"
   },
   "nav": {
     "dashboard": "Tableau de bord",
@@ -116,7 +117,9 @@
     "fixConnections": "Corriger les connexions",
     "invested": "Capital investi",
     "portfolioPerformance": "performance portefeuille",
+    "favouriteAccounts": "Comptes favoris",
     "marketsClosed": "Marchés fermés : aucune donnée intraday disponible",
+    "noHistoryForRange": "Aucun historique sur cette période",
     "distribution": "Répartition",
     "accountsLabel": "comptes",
     "ranges": {
@@ -141,7 +144,6 @@
     "searchHoldings": "Rechercher des titres ou tickers...",
     "allHoldings": "Tout",
     "shares": "parts",
-    "gainLoss": "Plus ou moins-value",
     "totalLiabilities": "Total des dettes",
     "totalAssets": "Total des actifs",
     "liabilities": "Dettes",
@@ -176,7 +178,9 @@
     "allCategories": "Toutes les catégories",
     "empty": "Aucune transaction sur cette période.",
     "error": "Impossible de charger les transactions.",
-    "viewAll": "Voir toutes les transactions"
+    "viewAll": "Voir toutes les transactions",
+    "deleteTitle": "Supprimer la transaction",
+    "deleteConfirm": "Supprimer cette transaction ? Cette action est irréversible."
   },
   "accounts": {
     "corumLifeOperation": {
@@ -308,7 +312,8 @@
     "importError": "Erreur lors de l'import : {{message}}",
     "addSnapshot": "Enregistrer",
     "monthlyHistory": "Solde en fin de mois",
-    "pnl": "Plus ou moins-value",
+    "balanceHistory": "Évolution du solde",
+    "pnl": "Gain",
     "filters": {
       "ALL": "Tout",
       "STOCKS": "Actions et fonds",
@@ -329,6 +334,7 @@
     "moveUp": "Monter",
     "moveDown": "Descendre",
     "collapseAccount": "Replier le compte",
+    "pinToDashboard": "Épingler au tableau de bord",
     "expandAccount": "Déplier le compte",
     "collapsedRecap": "{{count}} compte replié",
     "collapsedRecap_other": "{{count}} comptes repliés",
@@ -351,7 +357,8 @@
       "amountDue": "Montant à payer",
       "dueDate": "Date de prélèvement",
       "miles": "Miles gagnés ce cycle"
-    }
+    },
+    "colorSwatch": "Couleur {{index}}"
   },
   "analysis": {
     "title": "Analyse",
@@ -378,8 +385,8 @@
       "leverageBonus": "Bonus de levier",
       "notRated": "Non évalué",
       "misplaced": "{{value}} de votre patrimoine est à déplacer pour atteindre vos cibles.",
-      "safetyNetUnknownHint": "Renseignez vos dépenses mensuelles obligatoires pour que le matelas de sécurité soit évalué.",
-      "notRatedYet": "Pas encore de score : renseignez vos dépenses mensuelles, ou investissez au-delà de votre matelas."
+      "safetyNetUnknownHint": "Renseignez vos dépenses mensuelles obligatoires dans « Mes cibles » pour que le matelas de sécurité soit évalué.",
+      "notRatedYet": "Pas encore de score : renseignez vos dépenses mensuelles dans « Mes cibles », ou investissez au-delà de votre matelas."
     },
     "safetyNet": {
       "title": "Matelas de sécurité et répartition",
@@ -388,7 +395,7 @@
       "covered": "Couvert",
       "excess": "Excédent",
       "excessHint": "Cet excédent dépasse votre matelas cible et peut être investi.",
-      "unknown": "Renseignez vos dépenses mensuelles obligatoires pour définir la cible de votre matelas.",
+      "unknown": "Renseignez vos dépenses mensuelles obligatoires dans « Mes cibles » pour définir la cible de votre matelas.",
       "dailyCash": "Vos comptes courants portent",
       "dailyCashHint": "non comptés dans le matelas ni dans la répartition.",
       "inPassbooks": "sur vos livrets d'épargne.",
@@ -402,8 +409,13 @@
       "expenses": "Dépenses mensuelles obligatoires",
       "expensesPlaceholder": "1 850",
       "expensesHint": "Indiquez vos dépenses fixes mensuelles (loyer, crédits, énergie et alimentation).",
+      "estimatePrefillHint_one": "Prérempli d'après vos dépenses du dernier mois. Ajustez-le : seules les dépenses obligatoires comptent.",
+      "estimatePrefillHint_other": "Prérempli d'après vos dépenses des {{count}} derniers mois. Ajustez-le : seules les dépenses obligatoires comptent.",
+      "recurringPrefillHint": "Prérempli d'après vos dépenses récurrentes. Ajustez-le : seules les dépenses obligatoires comptent.",
+      "recurringSuggestion": "D'après vos récurrents :",
       "suggestion": "Estimé à",
-      "suggestionBasis": "sur {{count}} mois observés",
+      "suggestionBasis_one": "sur {{count}} mois observé",
+      "suggestionBasis_other": "sur {{count}} mois observés",
       "useSuggestion": "Utiliser",
       "months": "Mois de dépenses à couvrir",
       "allocation": "Répartition du reste du patrimoine",
@@ -426,13 +438,31 @@
         "donut": "Anneau",
         "treemap": "Compartiments"
       },
-      "pendingProfiles": "La répartition sectorielle et géographique apparaîtra dès que les profils de vos titres auront été analysés. Cliquez sur « Actualiser les profils » ci-dessous ou classez-les manuellement."
+      "pendingProfiles": "La répartition sectorielle et géographique apparaîtra dès que les profils de vos titres auront été analysés. Cliquez sur « Actualiser les profils » ci-dessous ou classez-les manuellement.",
+      "unclassifiedAria": "Voir le détail du montant non classé",
+      "unclassifiedAxisAria": "Voir le détail du montant non classé pour {{dimension}}",
+      "unclassifiedDialogTitle": "Positions non classées",
+      "unclassifiedDialogDescription": "Positions qui contribuent au montant non classé sur cette répartition. Vous pouvez les classer manuellement.",
+      "unclassifiedDialogEmpty": "Toutes les positions sont classées sur cette dimension.",
+      "unclassifiedShare": "{{percent}} de la ligne",
+      "unclassifiedReasons": {
+        "NO_PROFILE": "Pas de profil (non encore recherché)",
+        "LOOKUP_FAILED": "Échec de la recherche du profil",
+        "NO_DATA": "Profil sans données pour cette dimension",
+        "INCOMPLETE_COMPOSITION": "Composition incomplète"
+      },
+      "incompleteCompositionHint": "Composition publiée partielle : le reste n'est pas connu"
     },
     "projection": {
       "title": "Projection du patrimoine",
       "years": "{{count}} ans",
       "basis": "Capital de départ",
       "monthly": "Versements mensuels",
+      "monthlySource": "Issu des objectifs « Investissement mensuel ».",
+      "createRecurringLink": "En créer un",
+      "detectedPrefix": "Détecté : environ",
+      "detectedSuffix": "/mois, d'après vos apports des derniers mois",
+      "detectedAction": "Créer un investissement mensuel",
       "nothingToProject": "Définissez un investissement mensuel dans Objectifs pour voir une projection.",
       "disclaimer": "Projection à partir de vos versements récurrents, capitalisée mensuellement. Hors immobilier, prêts et actifs alternatifs. Ce n'est pas une prévision.",
       "scenarios": {
@@ -458,7 +488,10 @@
       "customRateHint": "Saisissez un taux annuel (ex. 12 %) pour simuler votre propre rendement.",
       "customRateResult": "À {{count}} ans ({{value}}) :",
       "customRateGains": "de gains",
-      "customRateClear": "Effacer le taux personnalisé"
+      "customRateClear": "Effacer le taux personnalisé",
+      "planEnded": "Votre plan « {{name}} » s'est terminé le {{date}}.",
+      "planUpcoming": "Votre plan « {{name}} » commence le {{date}}.",
+      "editPlanLink": "Le modifier"
     },
     "classification": {
       "title": "Classer ce titre",
@@ -493,10 +526,61 @@
     "tabs": {
       "pyramid": "Pyramide",
       "diversification": "Diversification",
-      "projection": "Projection"
+      "projection": "Projection",
+      "simulation": "Simulations"
     },
     "alertsTitle": "Points d'attention",
-    "allocationCardTitle": "Répartition par classe d'actifs"
+    "allocationCardTitle": "Répartition par classe d'actifs",
+    "simulation": {
+      "title": "Scénario",
+      "presetsLabel": "Scénarios prédéfinis",
+      "presets": {
+        "equity20": "Bourse en baisse de 20 %",
+        "equity35": "Bourse en baisse de 35 %",
+        "equity50": "Bourse en baisse de 50 %",
+        "like2008": "Crise financière de 2008",
+        "like2020": "Krach du Covid en 2020",
+        "risingRates": "Hausse des taux d’intérêt",
+        "inflation": "Inflation de 6 % pendant 3 ans",
+        "cryptoCrash": "Crypto en baisse de 75 %",
+        "incomeLoss": "6 mois sans revenus",
+        "custom": "Personnalisé"
+      },
+      "before": "Patrimoine aujourd'hui",
+      "after": "Après le choc",
+      "recovery": "Retour au niveau actuel",
+      "months_one": "{{count}} mois",
+      "months_other": "{{count}} mois",
+      "unreachable": "Non atteint",
+      "byClass": "Par classe d'actifs",
+      "byAccount": "Par compte",
+      "goals": "Effet sur vos objectifs",
+      "noGoals": "Aucun objectif d'épargne à décaler.",
+      "slip_one": "+{{count}} mois",
+      "slip_other": "+{{count}} mois",
+      "classes": {
+        "EQUITY": "Actions et ETF",
+        "REAL_ESTATE": "Immobilier (net du crédit)",
+        "CRYPTO": "Crypto",
+        "ALTERNATIVE": "Actifs alternatifs",
+        "CASH": "Liquidités"
+      },
+      "rows": {
+        "cash": "Liquidités",
+        "propertyDebt": "Crédit immobilier",
+        "incomeLoss": "Dépenses sans revenus"
+      },
+      "expensesMissing": "Indiquez vos dépenses mensuelles essentielles pour simuler une perte de revenus.",
+      "configureExpenses": "Renseigner mes dépenses",
+      "custom": {
+        "shock": "{{label}} (%)",
+        "incomeLossMonths": "Mois sans revenus",
+        "monthlySavings": "Épargne mensuelle (€)",
+        "monthlyExpenses": "Dépenses mensuelles (€)",
+        "hint": "Un champ vide ne change rien. Un choc va de −100 % à +200 %, et les mois sans revenus sont un nombre entier de 0 à 120.",
+        "invalid": "Corrigez les champs signalés pour voir le résultat : un choc va de −100 % à +200 % et les mois sans revenus sont un nombre entier de 0 à 120."
+      }
+    }
   },
   "accountTypes": {
     "checking": "Compte courant",
@@ -520,7 +604,8 @@
     "brokerage": "Compte de courtage",
     "scpi": "SCPI",
     "creditCard": "Carte de crédit",
-    "peerLoan": "Prêt entre particuliers"
+    "peerLoan": "Prêt entre particuliers",
+    "crowdfunding": "Crowdfunding"
   },
   "peerLoan": {
     "termsDescription": "Le montant prêté, la date, et si besoin un taux et une prévision.",
@@ -792,11 +877,13 @@
   },
   "holdings": {
     "totalValue": "Valeur totale",
+    "deleteTitle": "Supprimer la position",
+    "deleteConfirm": "Supprimer « {{name}} » de ce compte ? Cette action est irréversible.",
     "ticker": "Ticker",
     "name": "Nom",
     "unitPrice": "Prix unitaire",
-    "pnl": "Plus ou moins-value",
-    "pnlPercent": "Plus ou moins-value (%)",
+    "pnl": "Gain",
+    "pnlPercent": "Gain (%)",
     "quantity": "Quantité",
     "account": "Compte",
     "lastUpdated": "Dernière mise à jour",
@@ -842,7 +929,8 @@
         "energy": "Énergie",
         "financial_services": "Services financiers",
         "real_estate": "Immobilier",
-        "private_equity": "Non coté"
+        "private_equity": "Non coté",
+        "other": "Autres"
       },
       "countryNames": {
         "US": "États-Unis",
@@ -870,7 +958,8 @@
         "FI": "Finlande",
         "NO": "Norvège",
         "SG": "Singapour",
-        "XU": "Non coté"
+        "XU": "Non coté",
+        "other": "Autres"
       }
     }
   },
@@ -889,6 +978,7 @@
     "addGoal": "Nouvel objectif",
     "editGoal": "Modifier l'objectif",
     "deleteGoal": "Supprimer l'objectif",
+    "deleteGoalConfirm": "Supprimer définitivement « {{name}} » ? Les comptes liés ne seront pas affectés.",
     "targetAmount": "Montant cible",
     "deadline": "Échéance",
     "currentTotal": "Solde actuel",
@@ -929,6 +1019,16 @@
     "startDate": "Début",
     "endDate": "Fin",
     "until": "Jusqu'au {{date}}",
+    "endedOn": "Terminé le {{date}}",
+    "startsOn": "Commence le {{date}}",
+    "endedHint": "Ne compte plus dans vos versements mensuels.",
+    "schedule": "Mois {{current}} sur {{total}}",
+    "perMonthSuffix": "/ mois",
+    "endDatePast": "Cette date de fin est passée : le plan ne comptera pas dans vos versements mensuels ni dans la projection.",
+    "planStatus": {
+      "upcoming": "À venir",
+      "ended": "Terminé"
+    },
     "recurringHint": "Sans date de fin, le versement est considéré comme indéfini. Le rendement attendu, s'il est renseigné, est celui appliqué à ce plan dans la projection ; sinon c'est celui du type de compte.",
     "types": {
       "SAVINGS_TARGET": "Épargne à échéance",
@@ -960,7 +1060,7 @@
       "benchmarkLabel": "À propos de la moyenne française",
       "benchmark": "Le taux d'épargne moyen des ménages en France s'établit autour de {{rate}} de leur revenu disponible brut",
       "needsIncome": "Renseignez votre net mensuel avant impôt et votre taux de prélèvement à la source pour voir votre taux d'épargne.",
-      "goToSettings": "Aller aux paramètres"
+      "setIncome": "Renseigner mes revenus"
     },
     "objectiveShort": "Objectif"
   },
@@ -1157,11 +1257,17 @@
         "transferFrom": "Virement de {{name}}",
         "transferIncoming": "Virement entrant de {{name}}",
         "transferOutgoing": "Virement sortant vers {{name}}"
-      }
+      },
+      "ignoreAction": "Ignorer",
+      "deleteTitle": "Supprimer le paiement récurrent",
+      "deleteDescription": "Supprimer « {{name}} » ? Les transactions associées sont conservées."
     },
     "categorize": {
       "subtitle": "Affectez une catégorie aux transactions non classées.",
       "recategorize": "Recatégoriser",
+      "recategorized_one": "{{count}} opération catégorisée automatiquement.",
+      "recategorized_other": "{{count}} opérations catégorisées automatiquement.",
+      "recategorizedNone": "Aucune opération en attente n'a pu être catégorisée automatiquement.",
       "categorizeAi": "Catégoriser par intelligence artificielle",
       "aiSuggested": "Suggestion d'intelligence artificielle : {{name}} ({{confidence}})",
       "selectCategory": "Choisir une catégorie",
@@ -1201,7 +1307,9 @@
       "parentHint": "Rattachez cette catégorie à une parente pour la regrouper comme sous-catégorie.",
       "parentLocked": "Cette catégorie a déjà des sous-catégories : elle ne peut pas en devenir une.",
       "formHint": "Le genre détermine si la catégorie compte comme revenu, dépense ou virement.",
-      "error": "Impossible de charger les catégories."
+      "error": "Impossible de charger les catégories.",
+      "archive": "Archiver",
+      "unarchive": "Restaurer"
     },
     "rule": {
       "title": "Règles de catégorisation",
@@ -1230,19 +1338,23 @@
       "previewCount_other": "{{count}} transactions seront modifiées",
       "previewCapped": "Affichage des 200 premières correspondances sur {{count}}",
       "createRule": "Créer une règle",
-      "ruleActive": "Règle : {{pattern}}"
+      "ruleActive": "Règle : {{pattern}}",
+      "deleteTitle": "Supprimer la règle",
+      "deleteDescription": "Supprimer la règle « {{pattern}} » ? Les transactions déjà catégorisées ne sont pas modifiées."
     },
     "settings": {
       "cycleTitle": "Jour de paie",
       "cycleHint": "Votre cycle budgétaire démarre ce jour-là chaque mois, pas le 1ᵉʳ.",
       "cycleStartDay": "Jour de début de cycle",
       "currentCycle": "Cycle en cours : du {{start}} au {{end}}",
-      "logoTitle": "Logos des marques",
-      "logoHint": "Affiche le logo des enseignes à la place de leurs initiales.",
+      "logoTitle": "Logos des marques et banques",
+      "logoHint": "Récupère en ligne, via votre serveur Picsou, le logo des enseignes et des banques à la place des initiales. Désactivé par défaut.",
       "logoFetchLabel": "Afficher les logos en ligne",
       "aiTitle": "Catégorisation par intelligence artificielle",
+      "aiAvailableHint": "Lancez-la depuis « Automatiser » dans l'onglet À catégoriser. Elle ne traite que les opérations que vos règles n'ont pas reconnues.",
+      "aiMissingAdmin": "Aucune intelligence artificielle n'est configurée. Configurez-en une pour catégoriser les opérations restantes.",
+      "aiMissingMember": "Aucune intelligence artificielle n'est configurée sur ce Picsou. L'administrateur peut en ajouter une.",
       "aiHint": "Laissez un modèle proposer une catégorie pour les opérations non reconnues par vos règles.",
-      "aiEnableLabel": "Activer l'intelligence artificielle",
       "aiModeLabel": "Comportement de l'intelligence artificielle",
       "aiModeOption": {
         "SUGGEST": "Seulement suggérer",
@@ -1288,7 +1400,7 @@
       "property": "Estimez et suivez vos biens immobiliers (maison, appartement ou terrain).",
       "fortuneo": "Synchronisez vos comptes courants, PEA et comptes-titres Fortuneo.",
       "caisseEpargne": "Compte courant, Livret A, LDDS, PEL, LEP, PER, assurance vie, prêts et cartes à la Caisse d'Epargne",
-      "banquePopulaire": "Compte courant, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, compte à terme, parts sociales, PER et prêts personnels et immobiliers à la Banque Populaire",
+      "banquePopulaire": "Compte courant, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, compte à terme, parts sociales, PER et prêts personnels et immobiliers à la Banque Populaire",
       "lbp": "Compte courant, Livret A et LEP à La Banque Postale",
       "bnp": "Synchronisez vos comptes courants, votre épargne et vos placements BNP Paribas ou Hello bank!."
     },
@@ -1318,6 +1430,7 @@
       "active": "Connecté",
       "EXPIRED": "Expiré",
       "FAILED": "Échec",
+      "NO_ACCOUNTS": "Aucun compte",
       "ERROR": "Erreur",
       "TOTP_REQUIRED": "Code 2FA requis"
     },
@@ -1341,6 +1454,8 @@
       "callbackCompleting": "Récupération des comptes...",
       "callbackDone": "Comptes synchronisés !",
       "callbackError": "Erreur de synchronisation",
+      "noAccountsError": "Enable Banking a autorisé la connexion mais n'a partagé aucun compte. Si votre application Enable Banking est en mode restreint, liez les comptes de cette banque dans le Control Panel Enable Banking, puis reconnectez-vous. Cela peut aussi arriver si aucun compte n'a été sélectionné sur l'écran de consentement de la banque.",
+      "restrictedModeNote": "En mode restreint, liez d'abord les comptes de chaque banque dans le Control Panel Enable Banking avant de l'ajouter ici.",
       "initiateError": "Échec de la connexion",
       "psd2ScopeNote": "Enable Banking synchronise vos comptes courants, et vos livrets quand votre banque les partage. Pour vos PEA et assurances-vie, utilisez les intégrations dédiées ou ajoutez-les manuellement.",
       "wiseJarsMissing": "Les Jars Wise ne passent par Enable Banking que s'ils sont sélectionnés dans le Control Panel Enable Banking. N'utilisez le connecteur Wise Jars que s'ils manquent ici, jamais les deux, sinon ils seront comptés en double.",
@@ -1536,6 +1651,7 @@
       "connect": "Connecter",
       "connectError": "Échec de la connexion. Vérifiez votre clé API et votre secret.",
       "connectErrorKeyOnly": "Échec de la connexion. Vérifiez votre clé API.",
+      "sync": "Synchroniser",
       "remove": "Supprimer",
       "removeConfirm": "Supprimer cette plateforme ?",
       "noExchanges": "Aucune plateforme connectée",
@@ -1551,6 +1667,7 @@
       "connectError": "Échec de l'ajout. Vérifiez l'adresse et réessayez.",
       "syncError": "Échec de la synchronisation. Vérifiez l'adresse ou réessayez plus tard.",
       "removeError": "Impossible de supprimer ce portefeuille. Veuillez réessayer.",
+      "sync": "Synchroniser",
       "remove": "Supprimer",
       "removeConfirm": "Supprimer ce portefeuille ?",
       "noWallets": "Aucun portefeuille suivi",
@@ -1725,7 +1842,8 @@
       "reconnect": "Se reconnecter depuis l'onglet du fournisseur",
       "trManualInfo": "Les sessions Trade Republic expirent au bout d'environ 24 heures. Pour vous reconnecter, ressaisissez votre PIN ou mot de passe ; le numéro est conservé.",
       "trSlowWarning": "La connexion peut prendre quelques instants, c'est normal.",
-      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants."
+      "revolutManualInfo": "Revolut nécessite une approbation sur votre téléphone. Cliquez sur l'icône pour saisir vos identifiants.",
+      "syncOne": "Synchroniser {{name}}"
     },
     "bourso": {
       "title": "BoursoBank",
@@ -1739,6 +1857,15 @@
       "queued": "Synchronisation en attente…",
       "syncing": "Synchronisation en cours…",
       "syncSuccess": "Comptes BoursoBank synchronisés.",
+      "skipped": {
+        "count_one": "{{count}} compte ignoré, détail ci-dessous.",
+        "count_other": "{{count}} comptes ignorés, détail ci-dessous.",
+        "title": "Ignorés lors de la dernière synchronisation",
+        "per": "{{name}} n'a pas pu être lu lors de la dernière synchronisation ; il affiche les valeurs du {{date}}.",
+        "perNew": "Un PER n'a pas pu être lu ; il n'est pas encore dans Picsou.",
+        "thirdParty_one": "{{count}} compte agrégé par BoursoBank depuis une autre banque n'est pas importé ; connectez cette banque directement.",
+        "thirdParty_other": "{{count}} comptes agrégés par BoursoBank depuis d'autres banques ne sont pas importés ; connectez ces banques directement."
+      },
       "clearSession": "Déconnecter",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
@@ -1837,7 +1964,7 @@
       "disconnectConfirmAction": "Supprimer la session conservée",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise à la demande vos comptes courants, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, comptes à terme, parts sociales, PER et prêts personnels et immobiliers Banque Populaire. Seuls la session et votre identifiant sont conservés, chiffrés ; jamais votre mot de passe. Les contrats que Picsou ne sait pas importer sont listés mais jamais créés.",
+      "scope": "Synchronise à la demande vos comptes courants, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, comptes à terme, parts sociales, PER et prêts personnels et immobiliers Banque Populaire. Seuls la session et votre identifiant sont conservés, chiffrés ; jamais votre mot de passe. Les contrats que Picsou ne sait pas importer sont listés mais jamais créés.",
       "notice": {
         "neverStored": "Picsou ne voit et ne conserve jamais votre mot de passe. Vous le saisissez vous-même sur le clavier de la banque ; seules les positions des touches sont envoyées, une seule fois.",
         "noRetry": "Picsou ne réessaie jamais une connexion. En cas d'échec, rien n'est renvoyé tant que vous ne validez pas le formulaire vous-même.",
@@ -2018,6 +2145,8 @@
       "title": "Natixis Interépargne",
       "login": "E-mail",
       "password": "Mot de passe",
+      "companyNumber": "Numéro d'entreprise (facultatif)",
+      "companyNumberHint": "À renseigner uniquement si votre adresse e-mail est rattachée à plusieurs entreprises chez Natixis Interépargne.",
       "otpCode": "Code de vérification",
       "otpPrompt": "Saisissez le code que Natixis Interépargne vous a envoyé par SMS, e-mail ou appel vocal.",
       "connect": "Se connecter",
@@ -2034,7 +2163,7 @@
       "scope": "Synchronise vos plans d'épargne salariale Natixis Interépargne (PEE, PERCO, PER…) et les fonds qu'ils contiennent : parts, valeur de la part et plus-value. Après cette première connexion, les synchronisations se font seules jusqu'à ce que Natixis mette fin à la session ; il faudra alors vous reconnecter.",
       "errors": {
         "tooManyAttempts": "Natixis Interépargne a bloqué les nouvelles tentatives. Réessayez plus tard.",
-        "invalidCredentials": "Natixis Interépargne a refusé l'e-mail ou le mot de passe.",
+        "invalidCredentials": "Natixis Interépargne a refusé l'e-mail, le mot de passe ou le numéro d'entreprise. Si votre adresse e-mail est rattachée à plusieurs entreprises, renseignez votre numéro d'entreprise.",
         "mfaTypeUnsupported": "Ce compte ne propose que la connexion par clé d'accès ou un second facteur que Picsou ne sait pas gérer. Picsou a besoin de la connexion par mot de passe et des codes par SMS, e-mail ou appel vocal : activez ces options dans les paramètres de sécurité de Natixis Interépargne.",
         "authAttemptExpired": "La tentative d'authentification a expiré. Recommencez.",
         "sessionExpired": "La session Natixis Interépargne a expiré. Reconnectez-vous pour reprendre la synchronisation.",
@@ -2402,7 +2531,8 @@
       "investing": "Bourse et épargne",
       "cryptoAndWealth": "Crypto et patrimoine",
       "imports": "Imports et visibilité"
-    }
+    },
+    "disconnectSessionConfirm": "Déconnecter cette session ? Les comptes déjà importés sont conservés, mais ne seront plus mis à jour automatiquement."
   },
   "settings": {
     "title": "Paramètres",
@@ -2426,6 +2556,26 @@
     "logoutError": "La déconnexion a échoué. Veuillez réessayer.",
     "about": "À propos",
     "aboutDescription": "Informations sur l'application",
+    "contributors": {
+      "profile": "Profil GitHub de {{name}}, s'ouvre dans un nouvel onglet",
+      "link": "Contributeurs",
+      "title": "Contributeurs",
+      "updatedAt": "Mis à jour le {{date}}",
+      "podium": "Les trois premiers contributeurs",
+      "rank": "N° {{rank}}",
+      "ranking": "Tous les contributeurs",
+      "lines": "{{additions}} lignes ajoutées, {{deletions}} lignes supprimées",
+      "commits_one": "{{value}} commit",
+      "commits_other": "{{value}} commits",
+      "mergedPullRequests_one": "{{value}} pull request fusionnée",
+      "mergedPullRequests_other": "{{value}} pull requests fusionnées",
+      "columns": {
+        "commits": "Commits",
+        "pullRequests": "PR fusionnées",
+        "added": "Ajoutées",
+        "removed": "Supprimées"
+      }
+    },
     "application": "Application",
     "version": "Version",
     "adminSection": "Administration",
@@ -2554,9 +2704,16 @@
     "tabs": {
       "appearance": "Apparence",
       "profile": "Profil et compte",
+      "sync": "Synchronisation",
       "security": "Sécurité",
       "api": "API et applications",
       "system": "Espace et système"
+    },
+    "sync": {
+      "connections": "Connexions bancaires",
+      "connectionsDescription": "Ajouter une banque, un courtier ou un import, et reconnecter une connexion expirée.",
+      "syncNow": "Synchroniser maintenant",
+      "syncNowDescription": "Mettre à jour tous vos comptes et voir ceux qui demandent une reconnexion."
     },
     "profilePhoto": "Photo de profil",
     "profilePhotoUpload": "Choisir une photo",
@@ -2565,7 +2722,24 @@
     "profilePhotoInvalid": "Veuillez sélectionner une image valide (PNG, JPG ou WebP).",
     "usernameTooShort": "Le nom d'utilisateur doit contenir au moins 3 caractères.",
     "usernameInvalidChars": "Utilisez uniquement des lettres, chiffres, tirets ou underscores.",
-    "usernameTaken": "Ce nom d'utilisateur est déjà utilisé."
+    "usernameTaken": "Ce nom d'utilisateur est déjà utilisé.",
+    "deletedAccounts": {
+      "title": "Comptes supprimés",
+      "description": "Restaurez un compte supprimé avec son historique et ses transactions. Les liens de prêts ou de fonds SCPI et les connexions supprimées devront être reconfigurés.",
+      "loading": "Chargement des comptes supprimés...",
+      "loadError": "Impossible de charger les comptes supprimés.",
+      "empty": "Aucun compte supprimé.",
+      "manual": "Compte manuel",
+      "deletedOn": "Supprimé le {{date}}",
+      "restore": "Restaurer",
+      "restoring": "Restauration...",
+      "restored": "Le compte « {{name}} » a été restauré.",
+      "duplicateError": "Impossible de restaurer ce compte : un compte actif avec le même identifiant ou IBAN existe déjà.",
+      "walletRemovedError": "Le wallet de ce compte a été retiré. Ajoutez de nouveau le wallet depuis la page Synchronisation.",
+      "restoreError": "Impossible de restaurer ce compte. Veuillez réessayer."
+    },
+    "sessionsRevokeAllOthersTitle": "Déconnecter les autres appareils",
+    "sessionsRevokeAllOthersDesc": "Toutes les autres sessions actives seront fermées et devront se reconnecter à Picsou."
   },
   "accessKeys": {
     "sectionTitle": "Clés d'accès et MCP",
@@ -2603,7 +2777,13 @@
     "connectTitle": "Connecter votre client MCP",
     "connectIntro": "Pointez n'importe quel client MCP vers cette URL et envoyez votre clé comme jeton Bearer :",
     "connectEndpointLabel": "URL MCP",
+    "connectClientLabel": "Client MCP",
     "connectSnippetLabel": "Claude Desktop (mcp-remote)",
+    "connectQuickTitle": "Connexion rapide",
+    "connectQuickHint": "Votre clé est déjà pré-remplie ci-dessous :",
+    "connectQuickEnvHint": "Copiez la clé ci-dessus dans la variable d'environnement PICSOU_API_KEY, puis exécutez la commande ci-dessous :",
+    "connectCodexHint": "Ajoutez la variable d'environnement PICSOU_API_KEY avec votre clé dans votre profil shell (~/.zshrc, ~/.bashrc ou variables système) avant de lancer Codex.",
+    "connectDesktopHint": "Ajoutez ce bloc dans votre fichier de configuration Claude Desktop (claude_desktop_config.json).",
     "connectHttpsWarning": "Servez MCP en HTTPS en production : en HTTP simple, votre clé circule en clair.",
     "revokeTitle": "Révoquer cette clé ?",
     "revokeDescription": "Tout client MCP utilisant cette clé perd l'accès immédiatement. Action irréversible.",
@@ -2832,6 +3012,7 @@
       "saved": "Enregistré",
       "ready": "Enable Banking est prêt.",
       "incomplete": "La configuration d'Enable Banking est incomplète : il manque {{fields}}. La recherche de banques et la synchronisation ne pourront pas fonctionner tant que ces éléments ne seront pas renseignés.",
+      "restrictedModeNote": "En mode restreint (« Activate by linking accounts »), Enable Banking ne peut lire que les comptes liés à cette application dans le Control Panel Enable Banking. Liez-y d'abord les comptes de chaque banque avant de l'ajouter dans Picsou.",
       "keypair": {
         "title": "Clé privée",
         "statusPresent": "Une clé privée est présente sur le serveur.",
@@ -2929,6 +3110,38 @@
       "integrations": "Banques et intégrations",
       "ai": "Intelligence artificielle",
       "system": "Diagnostics et système"
+    },
+    "syncSchedule": {
+      "title": "Synchronisation bancaire quotidienne",
+      "description": "De un à quatre horaires par jour, dans le fuseau {{timezone}}. Les changements s'appliquent sans redémarrage.",
+      "timeLabel": "Horaire {{index}}",
+      "addTime": "Ajouter un horaire",
+      "removeTime": "Retirer cet horaire",
+      "snapshotsNote": "Les soldes restent relevés une fois par jour, juste après la première synchronisation.",
+      "quotaNote": "Les banques autorisent souvent quatre accès automatiques par jour et par compte. Picsou lance au plus quatre synchronisations automatiques par jour, celle du démarrage comprise. Chaque synchronisation relance aussi les connexions en échec, ce qui puise dans le même quota.",
+      "invalid": "Renseignez chaque horaire, une seule fois chacun.",
+      "saved": "Horaires enregistrés"
+    },
+    "ebDebug": {
+      "title": "Diagnostic API Enable Banking",
+      "description": "Journal des appels HTTP échangés avec Enable Banking à des fins de diagnostic.",
+      "viewCalls": "Voir les appels",
+      "sheetTitle": "Appels API Enable Banking",
+      "callCount_one": "{{count}} appel en mémoire",
+      "callCount_other": "{{count}} appels en mémoire",
+      "noCallsShort": "Aucun appel",
+      "refresh": "Rafraîchir",
+      "exportTxt": "Export .txt",
+      "clear": "Vider",
+      "rawDataWarning": "Ces appels sont bruts : IBAN, titulaires, soldes, transactions et identifiants de session dans les URL et les réponses. Relisez et retirez-les avant de partager l'export publiquement.",
+      "loadError": "Erreur lors du chargement.",
+      "empty": "Aucun appel capturé pour le moment. Lancez une synchronisation Enable Banking pour afficher les échanges ici.",
+      "colTime": "Heure",
+      "colMethod": "Méthode",
+      "colEndpoint": "Point de terminaison",
+      "colStatus": "Statut",
+      "requestBody": "Corps de la requête",
+      "responseBody": "Corps de la réponse"
     }
   },
   "error": {
@@ -3180,6 +3393,7 @@
         "copied": "Copié !",
         "addedCta": "Application enregistrée et activée, continuer",
         "uriLabel": "URL de redirection",
+        "desktopNote": "Cette URL HTTPS fixe n’a pas besoin d’exister ni d’être joignable : Picsou Desktop intercepte la redirection de la banque directement dans sa fenêtre de connexion.",
         "checklistTitle": "Champs de l'application",
         "environment": "Environnement : Production. Sandbox ne propose que des banques de test fictives.",
         "name": "Nom : Picsou, ou un nom que vous reconnaissez.",
@@ -3605,8 +3819,8 @@
       "quoteCurrency": "Devise de cotation",
       "currentValueEur": "Valeur (EUR)",
       "costBasisEur": "Prix de revient (EUR)",
-      "pnlEur": "Gain / perte (EUR)",
-      "pnlPercent": "Gain / perte (%)",
+      "pnlEur": "Gain (EUR)",
+      "pnlPercent": "Gain (%)",
       "priceAsOf": "Cours au",
       "priceStale": "Cours périmé",
       "property": "Bien immobilier",
@@ -3756,7 +3970,8 @@
     "updateInstructions": "Pour mettre à jour votre instance Docker, exécutez :",
     "copied": "Copié",
     "copy": "Copier",
-    "cardTitle": "Découvrez Picsou {{version}}"
+    "cardTitle": "Découvrez Picsou {{version}}",
+    "seeMore": "Tout voir sur GitHub"
   },
   "desktop": {
     "unavailable": "Pas sur l’app desktop",

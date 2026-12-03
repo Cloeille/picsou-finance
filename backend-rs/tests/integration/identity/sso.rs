@@ -467,6 +467,30 @@ async fn the_sso_window_bounds_refresh_and_new_app_authorizations() {
     let stale_access = sso.app.state.jwt.access_token(&alice, Some(old));
     let expired = sso.authorize("picsou-ios", &stale_access).await;
     assert!(sso.path(&expired).starts_with("/login?redirect="));
+    // A POST authorization request carrying response_type=code must enforce the same SSO window.
+    let post_browser = sso.app.client();
+    post_browser.set_cookie("access_token", &stale_access);
+    let expired_post = post_browser
+        .post("/oauth2/authorize")
+        .body(
+            "application/x-www-form-urlencoded",
+            form(&[
+                ("response_type", "code"),
+                ("client_id", "picsou-ios"),
+                ("redirect_uri", "picsou://callback"),
+                ("scope", "read"),
+                ("state", "app-state"),
+                ("code_challenge", &s256(VERIFIER)),
+                ("code_challenge_method", "S256"),
+            ]),
+        )
+        .send()
+        .await;
+    assert!(
+        sso.path(&expired_post).starts_with("/login?redirect="),
+        "POST /oauth2/authorize with response_type=code must not bypass SSO revalidation: {:?}",
+        expired_post.header("location")
+    );
     let fresh = sso
         .authorize("picsou-ios", &sso.access("alice").await)
         .await;
@@ -972,4 +996,131 @@ async fn sso_routes_answer_like_the_api_while_sso_is_off() {
     assert_eq!(signed_in.status, StatusCode::NOT_FOUND);
     let info = app.client().get("/api/auth/sso").send().await.json();
     assert_eq!(info, json!({"enabled": false, "providerName": "SSO"}));
+}
+
+#[tokio::test]
+async fn forged_persistent_cookie_does_not_leak_or_stamp_sso_timestamp() {
+    let idp = FakeIdp::start().await;
+    let app = TestApp::builder()
+        .env("SSO_ISSUER_URI", idp.issuer())
+        .env("SSO_CLIENT_ID", "picsou-test")
+        .env("SSO_CLIENT_SECRET", "test-secret")
+        .env("SSO_ADMIN_GROUP", "picsou-admin")
+        .env("SSO_IDP_LOGOUT", "true")
+        .spawn()
+        .await;
+    idp.set_now(app.clock.now_utc());
+    let sso = Sso { app, idp };
+    let setup = sso.app.client();
+    sso.login(&setup, "setup", &[], "alice", true).await;
+    assert_eq!(
+        setup.post("/api/setup/complete").send().await.status,
+        StatusCode::NO_CONTENT
+    );
+
+    let alice = sso.app.client();
+    sso.login(&alice, "login", &[("rememberMe", "1")], "alice", true)
+        .await;
+    let alice_persistent = alice.cookie("persistent_token").unwrap();
+    let alice_series = alice_persistent.split(':').next().unwrap().to_owned();
+    let forged_cookie = format!("{alice_series}:forged-secret");
+
+    // 1. Forged cookie on PUT /api/auth/password (with a native OAuth Bearer token so
+    // current_sso_at reaches persistent_token) must not stamp alice's sso_at onto bob.
+    let bob_id = sso.local_user("bob").await;
+    let bob = sso.app.login("bob", LOCAL_PASSWORD).await;
+    let reauth = json!({"password": LOCAL_PASSWORD});
+    let r = bob.post("/api/auth/reauth").json(&reauth).send().await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let bob_proof = bob.cookie("reauth_proof").unwrap();
+    let bob_access = bob.cookie("access_token").unwrap();
+    picsou::db::query("UPDATE app_user SET password_hash = '' WHERE id = $1")
+        .bind(bob_id)
+        .execute(&sso.app.state.db)
+        .await
+        .unwrap();
+    let authz = sso.authorize("picsou-ios", &bob_access).await;
+    let code = query(authz.header("location").unwrap())["code"].clone();
+    let token_form = form(&[
+        ("grant_type", "authorization_code"),
+        ("code", &code),
+        ("client_id", "picsou-ios"),
+        ("redirect_uri", "picsou://callback"),
+        ("code_verifier", VERIFIER),
+    ]);
+    let tok = sso
+        .app
+        .client()
+        .post("/oauth2/token")
+        .body("application/x-www-form-urlencoded", token_form)
+        .send()
+        .await
+        .json();
+    let native = tok["access_token"].as_str().unwrap();
+    let forged = sso.app.client();
+    forged.set_cookie("reauth_proof", &bob_proof);
+    forged.set_cookie("persistent_token", &forged_cookie);
+    let pw = json!({"newPassword": "bob-new-password"});
+    let set = forged
+        .put("/api/auth/password")
+        .bearer(native)
+        .json(&pw)
+        .send()
+        .await;
+    assert_eq!(set.status, StatusCode::NO_CONTENT);
+    let bob_token = forged.cookie("access_token").unwrap();
+    let bob_claims = sso.app.state.jwt.parse(&bob_token).unwrap();
+    assert_eq!(bob_claims.sso_authenticated_at(), None);
+
+    // 2. Forged cookie on POST /api/auth/logout must not leak SSO status (204, not 200).
+    let probe = sso.app.client();
+    probe.set_cookie("persistent_token", &forged_cookie);
+    assert_eq!(
+        probe.post("/api/auth/logout").send().await.status,
+        StatusCode::NO_CONTENT
+    );
+
+    // 3. Legitimate SSO persistent cookie still triggers IdP logout and revokes its series.
+    let second = sso.app.client();
+    sso.login(&second, "login", &[("rememberMe", "1")], "alice", true)
+        .await;
+    let valid_persistent = second.cookie("persistent_token").unwrap();
+    let legit_logout = sso.app.client();
+    legit_logout.set_cookie("persistent_token", &valid_persistent);
+    let out = legit_logout.post("/api/auth/logout").send().await;
+    assert_eq!(out.status, StatusCode::OK, "{}", out.text());
+    let expected_prefix = format!("{}/logout?", sso.idp.issuer());
+    assert!(
+        out.json()["endSessionUrl"]
+            .as_str()
+            .is_some_and(|u| u.starts_with(&expected_prefix))
+    );
+    let replay = sso.app.client();
+    replay.set_cookie("persistent_token", &valid_persistent);
+    assert_eq!(
+        replay.post("/api/auth/refresh").send().await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // 4. Legitimate SSO persistent cookie preserves sso_at across PUT /api/auth/password.
+    let third = sso.app.client();
+    sso.login(&third, "login", &[("rememberMe", "1")], "alice", true)
+        .await;
+    let reauth = sso.app.client();
+    reauth.set_cookie("access_token", &sso.access("alice").await);
+    let flow = sso.begin(&reauth, "reauth", &[], "alice", true).await;
+    assert_eq!(sso.path(&sso.finish(&reauth, &flow).await), "/settings");
+    let alice_only = sso.app.client();
+    alice_only.set_cookie("reauth_proof", &reauth.cookie("reauth_proof").unwrap());
+    alice_only.set_cookie(
+        "persistent_token",
+        &third.cookie("persistent_token").unwrap(),
+    );
+    let pw = json!({"newPassword": "alice-new-password"});
+    let alice_set = alice_only.put("/api/auth/password").json(&pw).send().await;
+    assert_eq!(alice_set.status, StatusCode::NO_CONTENT);
+    let alice_token = alice_only.cookie("access_token").unwrap();
+    let alice_claims = sso.app.state.jwt.parse(&alice_token).unwrap();
+    assert_eq!(alice_claims.tv, Some(1));
+    assert!(alice_claims.sso_authenticated_at().is_some());
 }

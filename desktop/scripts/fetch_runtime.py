@@ -15,6 +15,7 @@ Windows on x86_64 (`--target windows`) and macOS on Apple Silicon (`--target mac
 import argparse
 import hashlib
 import io
+import http.client
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -78,17 +81,89 @@ def _open(url, timeout):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "picsou-desktop-build"}), timeout=timeout)
 
 
-def download(url, sha256):
-    with _open(url, 120) as response:
-        body = response.read()
-    if hashlib.sha256(body).hexdigest() != sha256.strip().split()[0]:
-        sys.exit(f"checksum mismatch for {url}")
-    return body
+# A GitHub release asset redirects to a short-lived signed URL. On a busy runner it can
+# expire before the request (HTTP 618 "jwt:expired"), and mirrors fail now and then: ask the
+# original URL again, which signs a fresh one. A missing file (404, 410) is not retried.
+RETRY_DELAYS = (5, 15)
+
+
+def _read(url, timeout, sleep=time.sleep):
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            with _open(url, timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if delay is None or error.code in (404, 410):
+                raise
+            print(f"{url}: HTTP {error.code}, retrying in {delay}s", file=sys.stderr)
+        except (urllib.error.URLError, OSError, http.client.IncompleteRead) as error:
+            # IncompleteRead (body cut short of its Content-Length) is an HTTPException, not an OSError.
+            if delay is None:
+                raise
+            print(f"{url}: {error}, retrying in {delay}s", file=sys.stderr)
+        sleep(delay)
+
+
+def download(url, sha256, sleep=time.sleep):
+    # A cut or garbled body fails the checksum like a tampered one: ask again before giving up.
+    for delay in (*RETRY_DELAYS, None):
+        body = _read(url, 120, sleep)
+        if hashlib.sha256(body).hexdigest() == sha256.strip().split()[0]:
+            return body
+        if delay is None:
+            sys.exit(f"checksum mismatch for {url}")
+        print(f"{url}: checksum mismatch, retrying in {delay}s", file=sys.stderr)
+        sleep(delay)
+
+
+# The NSIS toolset `tauri build --bundles nsis` downloads into %LOCALAPPDATA%\tauri\NSIS, once,
+# with no retry: a cut download fails the build with "hash mismatch of downloaded file". Placed
+# here first, through the retrying download, Tauri finds it complete and skips the download.
+# These are the files and hashes of @tauri-apps/cli 2.12.4; a CLI that wants another NSIS finds a
+# different NSIS.exe and downloads its own, as before.
+NSIS_ZIP = ("https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip",
+            "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8")
+NSIS_TAURI_UTILS = ("https://github.com/tauri-apps/nsis-tauri-utils/releases/download/"
+                    "nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll",
+                    "5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709")
+
+
+# What Tauri 2.12.4 (crates/tauri-bundler/.../nsis/mod.rs) checks in the cache before it builds: these
+# files exist, then NSIS.exe matches its hash, then the utility DLL does. Any miss and it wipes the
+# folder and downloads by itself, so the guard below asks for the same, with SHA-256.
+NSIS_EXE_SHA256 = "78e17de55fa013be7620487e85b6676c204c6c51d7ebabb74ee8a9cfce6252a0"
+NSIS_REQUIRED_FILES = (
+    "makensis.exe", "Bin/makensis.exe", "Stubs/lzma-x86-unicode", "Stubs/lzma_solid-x86-unicode",
+    "Plugins/x86-unicode/additional/nsis_tauri_utils.dll",
+    "Include/MUI2.nsh", "Include/FileFunc.nsh", "Include/x64.nsh", "Include/nsDialogs.nsh",
+    "Include/WinMessages.nsh", "Include/Win/COM.nsh", "Include/Win/Propkey.nsh",
+    "Include/Win/RestartManager.nsh",
+)
+
+
+def _has_sha256(path, sha256):
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256
+
+
+def nsis_toolset(tools):
+    """Tauri's NSIS toolset in `tools` (its cache folder), unless already there."""
+    nsis = tools / "NSIS"
+    utils = nsis / NSIS_REQUIRED_FILES[4]
+    # Same bar as Tauri's: an older NSIS (valid DLL, other NSIS.exe) or a cut file is replaced here,
+    # through the retrying download, instead of by Tauri's single try.
+    if all((nsis / name).is_file() for name in NSIS_REQUIRED_FILES) \
+            and _has_sha256(nsis / "NSIS.exe", NSIS_EXE_SHA256) \
+            and _has_sha256(utils, NSIS_TAURI_UTILS[1]):
+        return
+    # Both downloads first: a failed second one must not leave a wiped NSIS folder behind.
+    zipped, dll = download(*NSIS_ZIP), download(*NSIS_TAURI_UTILS)
+    extract(zipped, nsis, strip_top=True)
+    utils.parent.mkdir(parents=True, exist_ok=True)
+    utils.write_bytes(dll)
 
 
 def text(url):
-    with _open(url, 60) as response:
-        return response.read().decode()
+    return _read(url, 60).decode()
 
 
 def extract(archive, target, strip_top=False):
@@ -242,6 +317,8 @@ def main():
     if not native:
         print(f"warning: no sidecars, a {target['os']} runtime built elsewhere cannot install their wheels", file=sys.stderr)
     served = sidecars(manifest, target) if native else []
+    if target["os"] == "windows" and sys.platform == "win32":
+        nsis_toolset(Path(os.environ["LOCALAPPDATA"]) / "tauri")
     print(f"runtime ready: embedded SQLite, sidecars: {', '.join(served) or 'none'}")
 
 

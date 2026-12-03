@@ -31,6 +31,14 @@ export function useUpdateSecurity() {
   })
 }
 
+export function useUpdateSyncSchedule() {
+  return useInvalidatingMutation({
+    mutationFn: (times: string[]) => adminApi.updateSyncSchedule(times),
+    invalidates: [adminKeys.settings()],
+    awaitRefresh: true,
+  })
+}
+
 export function useUpdateEnableBanking() {
   return useInvalidatingMutation({
     mutationFn: (body: AdminEnableBankingCredentials) => adminApi.updateEnableBanking(body),
@@ -77,7 +85,8 @@ async function scrubApiKey<T extends { apiKey?: string }, R>(
 export function useUpdateAi() {
   return useInvalidatingMutation({
     mutationFn: (body: AdminAiRequest) => scrubApiKey(body, (p) => adminApi.updateAi(p)),
-    invalidates: [adminKeys.settings()],
+    // Budget settings carry `aiAvailable`, which decides whether "Categorize with AI" is offered.
+    invalidates: [adminKeys.settings(), ['budget', 'settings']],
     awaitRefresh: true,
   })
 }

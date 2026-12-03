@@ -4,8 +4,8 @@ import { useLocation, useNavigate } from 'react-router'
 import {
   Archive,
   ArrowCounterClockwise,
-  CaretRight,
   ArrowElbowDownRight,
+  DotsThree,
   PencilSimple,
   Plus,
   GearSix,
@@ -13,11 +13,21 @@ import {
 } from '@phosphor-icons/react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { ColorPicker } from '@/components/shared/ColorPicker'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { buildBackState } from '@/lib/back-navigation'
+import { formatApiError } from '@/lib/errors'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -58,8 +68,10 @@ const CYCLE_DAYS = Array.from({ length: 28 }, (_, i) => i + 1)
 function BudgetPreferencesCard() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN')
   const isAdvancedMode = useAppStore(selectIsAdvancedMode)
+  const setAdvancedMode = useAppStore((s) => s.setAdvancedMode)
   const { data, isLoading, isError, refetch } = useBudgetSettings()
   const update = useUpdateBudgetSettings()
 
@@ -73,7 +85,6 @@ function BudgetPreferencesCard() {
   function save(patch: {
     cycleStartDay?: number
     logoFetchEnabled?: boolean
-    aiCategorizationEnabled?: boolean
     aiMode?: AiCategorizationMode
     aiConfidenceThreshold?: number
   }) {
@@ -81,7 +92,6 @@ function BudgetPreferencesCard() {
     update.mutate({
       cycleStartDay: data.cycleStartDay,
       logoFetchEnabled: data.logoFetchEnabled,
-      aiCategorizationEnabled: data.aiCategorizationEnabled,
       aiMode: data.aiMode,
       aiConfidenceThreshold: data.aiConfidenceThreshold,
       ...patch,
@@ -129,11 +139,16 @@ function BudgetPreferencesCard() {
               </div>
             </div>
 
-            {/* Brand logos */}
+            {/* Brand and bank logos */}
             <div className="flex items-center justify-between gap-4 py-4">
-              <Label htmlFor="logo-fetch" className="text-sm font-medium text-foreground">
-                {t('budget.settings.logoTitle')}
-              </Label>
+              <div className="space-y-0.5">
+                <Label htmlFor="logo-fetch" className="text-sm font-medium text-foreground">
+                  {t('budget.settings.logoTitle')}
+                </Label>
+                <p className="text-sm text-muted-foreground">
+                  {t('budget.settings.logoHint')}
+                </p>
+              </div>
               <Switch
                 id="logo-fetch"
                 className="shrink-0 dark:data-unchecked:bg-muted-foreground/50"
@@ -145,41 +160,39 @@ function BudgetPreferencesCard() {
 
             {/* AI categorization */}
             <div className="py-4 last:pb-1">
+              {/* No on/off switch: the provider an administrator configures is what makes AI
+                  categorization available, and it only runs from the "Automate" menu. */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <Label htmlFor="ai-enabled" className="text-sm font-medium text-foreground">
-                  {t('budget.settings.aiTitle')}
-                </Label>
-                <div className="flex shrink-0 items-center gap-3">
-                  {isAdmin && isAdvancedMode && data.aiCategorizationEnabled && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => navigate('/admin?tab=ai')}
-                    >
-                      <GearSix className="size-3.5" aria-hidden="true" />
-                      {t('budget.categorize.aiSettings')}
-                    </Button>
-                  )}
-                  <Switch
-                    id="ai-enabled"
-                    aria-label={t('budget.settings.aiEnableLabel')}
-                    className="shrink-0"
-                    checked={data.aiCategorizationEnabled}
-                    disabled={update.isPending}
-                    onCheckedChange={(checked) => save({ aiCategorizationEnabled: checked })}
-                  />
+                <div className="space-y-0.5">
+                  <p className="text-sm font-medium text-foreground">{t('budget.settings.aiTitle')}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {data.aiAvailable
+                      ? t('budget.settings.aiAvailableHint')
+                      : isAdmin
+                        ? t('budget.settings.aiMissingAdmin')
+                        : t('budget.settings.aiMissingMember')}
+                  </p>
                 </div>
+                {isAdmin && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={() => {
+                      // The AI tab of /admin is an advanced-mode surface.
+                      if (!isAdvancedMode) setAdvancedMode(true)
+                      navigate('/admin?tab=ai', { state: buildBackState(location) })
+                    }}
+                  >
+                    <GearSix className="size-3.5" aria-hidden="true" />
+                    {data.aiAvailable ? t('budget.categorize.aiSettings') : t('budget.categorize.configureAi')}
+                  </Button>
+                )}
               </div>
 
-              {data.aiCategorizationEnabled && (
-                <div
-                  className={
-                    data.aiMode === 'AUTO_HIGH_CONFIDENCE'
-                      ? 'mt-4 grid gap-4 rounded-xl bg-muted/35 p-4 sm:grid-cols-2 sm:items-end'
-                      : 'mt-4 max-w-md rounded-xl bg-muted/35 p-4'
-                  }
-                >
+              {data.aiAvailable && (
+                <div className="mt-4 max-w-md space-y-4">
                   <div className="space-y-1.5">
                     <Label htmlFor="ai-mode">{t('budget.settings.aiModeLabel')}</Label>
                     <NativeSelect
@@ -195,7 +208,7 @@ function BudgetPreferencesCard() {
                   </div>
 
                   {data.aiMode === 'AUTO_HIGH_CONFIDENCE' && (
-                    <div className="space-y-2.5 pb-1">
+                    <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <Label htmlFor="ai-threshold">{t('budget.settings.aiThresholdLabel')}</Label>
                         <Badge variant="outline" className="bg-background tabular-nums">
@@ -262,7 +275,7 @@ function CategoryForm({ open, onOpenChange, editing }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" aria-describedby={undefined}>
+      <DialogContent size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             {editing ? t('budget.category.edit') : t('budget.category.add')}
@@ -375,36 +388,43 @@ function CategoriesCard() {
             </Badge>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => open(c)}
-            aria-label={t('budget.a11y.edit', { name: c.name })}
-          >
-            <PencilSimple className="size-4" />
-          </Button>
-          {c.archived ? (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t('budget.a11y.unarchive', { name: c.name })}
-              disabled={unarchive.isPending}
-              onClick={() => unarchive.mutate(c.id)}
-            >
-              <ArrowCounterClockwise className="size-4" />
-            </Button>
-          ) : (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t('budget.a11y.archive', { name: c.name })}
-              disabled={archive.isPending}
-              onClick={() => archive.mutate(c.id)}
-            >
-              <Archive className="size-4" />
-            </Button>
-          )}
+        <div className="flex shrink-0 items-center">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                className="text-muted-foreground hover:text-foreground"
+                aria-label={t('common.actionsFor', { name: c.name })}
+              >
+                <DotsThree className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => open(c)}>
+                <PencilSimple className="size-4" aria-hidden="true" />
+                {t('common.edit')}
+              </DropdownMenuItem>
+              {c.archived ? (
+                <DropdownMenuItem
+                  disabled={unarchive.isPending}
+                  onSelect={() => unarchive.mutate(c.id)}
+                >
+                  <ArrowCounterClockwise className="size-4" aria-hidden="true" />
+                  {t('budget.category.unarchive')}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={archive.isPending}
+                  onSelect={() => archive.mutate(c.id)}
+                >
+                  <Archive className="size-4" aria-hidden="true" />
+                  {t('budget.category.archive')}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     )
@@ -475,7 +495,7 @@ function RuleForm({ open, onOpenChange, editing }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" aria-describedby={undefined}>
+      <DialogContent size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             {editing ? t('budget.rule.edit') : t('budget.rule.add')}
@@ -537,9 +557,13 @@ function RulesCard() {
   const { t } = useTranslation()
   const { hash } = useLocation()
   const { data: rules, isLoading, isError, refetch } = useRules()
+  const { data: categories } = useCategories()
   const deleteRule = useDeleteRule()
+  const categoryColorById = new Map((categories ?? []).map((c) => [c.id, c.color]))
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<CategorizationRule | null>(null)
+  const [deletingRule, setDeletingRule] = useState<CategorizationRule | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [formKey, setFormKey] = useState(0)
   const cardRef = useRef<HTMLDivElement>(null)
 
@@ -553,6 +577,17 @@ function RulesCard() {
     setEditing(rule)
     setFormKey((k) => k + 1)
     setFormOpen(true)
+  }
+
+  async function handleConfirmDeleteRule() {
+    if (!deletingRule) return
+    setDeleteError(null)
+    try {
+      await deleteRule.mutateAsync(deletingRule.id)
+      setDeletingRule(null)
+    } catch (err) {
+      setDeleteError(formatApiError(err, t))
+    }
   }
 
   return (
@@ -580,49 +615,78 @@ function RulesCard() {
         )}
         {rules && rules.length > 0 && (
           <div className="divide-y divide-border/60">
-            {rules.map((r) => (
-              <div key={r.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                  <Badge variant="outline">{t(`budget.rule.match.${r.matchType.toLowerCase()}`)}</Badge>
-                  <span
-                    className="max-w-full truncate rounded-md bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground"
-                    title={r.pattern}
-                  >
-                    {r.pattern}
-                  </span>
-                  <CaretRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="truncate font-medium text-foreground">{r.categoryName}</span>
-                  {r.source === 'AUTO' && (
-                    <Badge variant="secondary" className="h-5 px-1.5 text-xs">
-                      {t('budget.rule.learned')}
+            {rules.map((r) => {
+              const categoryColor = categoryColorById.get(r.categoryId)
+              return (
+                <div key={r.id} className="flex items-center justify-between gap-4 py-3 text-sm">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="truncate text-sm font-medium text-foreground" title={r.pattern}>
+                      {r.pattern}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {t(`budget.rule.match.${r.matchType.toLowerCase()}`)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge variant="secondary" className="min-w-0 max-w-[10rem] gap-1.5 sm:max-w-[14rem]">
+                      {categoryColor && (
+                        <ColorDot color={categoryColor} className="size-2 shrink-0 rounded-full" />
+                      )}
+                      <span className="truncate">{r.categoryName}</span>
                     </Badge>
-                  )}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label={t('common.actionsFor', { name: r.pattern })}
+                        >
+                          <DotsThree className="size-4" aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => open(r)}>
+                          <PencilSimple className="size-4" aria-hidden="true" />
+                          {t('common.edit')}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={() => {
+                            setDeleteError(null)
+                            setDeletingRule(r)
+                          }}
+                        >
+                          <Trash className="size-4" aria-hidden="true" />
+                          {t('common.delete')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    onClick={() => open(r)}
-                    aria-label={t('budget.a11y.edit', { name: r.pattern })}
-                  >
-                    <PencilSimple className="size-4" />
-                  </Button>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t('budget.a11y.delete', { name: r.pattern })}
-                    disabled={deleteRule.isPending}
-                    onClick={() => deleteRule.mutate(r.id)}
-                  >
-                    <Trash className="size-4" />
-                  </Button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </CardContent>
       <RuleForm key={formKey} open={formOpen} onOpenChange={setFormOpen} editing={editing} />
+      <ConfirmDialog
+        open={deletingRule !== null}
+        onOpenChange={(openState) => {
+          if (!openState && !deleteRule.isPending) {
+            setDeletingRule(null)
+            setDeleteError(null)
+          }
+        }}
+        title={t('budget.rule.deleteTitle')}
+        description={t('budget.rule.deleteDescription', { pattern: deletingRule?.pattern ?? '' })}
+        variant="destructive"
+        loading={deleteRule.isPending}
+        error={deleteError ?? undefined}
+        onConfirm={() => void handleConfirmDeleteRule()}
+      />
     </Card>
   )
 }

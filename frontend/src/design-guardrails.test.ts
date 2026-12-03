@@ -1,7 +1,16 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import indexCss from './index.css?raw'
 import viteConfig from '../vite.config.ts?raw'
+import frontendIndexHtml from '../index.html?raw'
+import frontendPackageJson from '../package.json?raw'
+import desktopSplashHtml from '../../desktop/ui/index.html?raw'
 import fr from './i18n/locales/fr.json'
+
+// Read from disk: Vitest does not process CSS, so a `?raw` CSS import outside the app resolves empty.
+// Vitest runs from frontend/.
+const desktopSplashCss = readFileSync(`${process.cwd()}/../desktop/ui/style.css`, 'utf8')
 import { WHATS_NEW_RELEASES } from './lib/whats-new'
 
 const allTsxRaw = import.meta.glob<string>('./**/*.tsx', {
@@ -10,8 +19,18 @@ const allTsxRaw = import.meta.glob<string>('./**/*.tsx', {
   eager: true,
 })
 
+const allTsRaw = import.meta.glob<string>('./**/*.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+})
+
 const tsxEntries = Object.entries(allTsxRaw)
   .filter(([file]) => !file.includes('.test.'))
+  .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
+
+const sourceEntries = [...Object.entries(allTsxRaw), ...Object.entries(allTsRaw)]
+  .filter(([file]) => !file.includes('.test.') && !file.startsWith('./demo/'))
   .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
 
 function sourceOf(relPath: string): string {
@@ -29,21 +48,95 @@ function sourceOf(relPath: string): string {
  * z-index stacking, color restraint, or French copy standards.
  */
 describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () => {
-  it('keeps Plus Jakarta Sans as the single app font in index.css', () => {
-    expect(indexCss, 'Picsou uses Plus Jakarta Sans exclusively (see DESIGN.md §3)').toContain(
-      '@fontsource-variable/plus-jakarta-sans',
+  it('bundles exactly Libre Franklin for headings and DM Sans for everything else with no remote fonts', () => {
+    const fontsourceImports = [...indexCss.matchAll(/@import\s+["'](@fontsource[^"']+)["']/g)]
+      .map((m) => m[1])
+      .sort()
+    expect(
+      fontsourceImports,
+      'Picsou bundles exactly two font families: DM Sans and Libre Franklin (see DESIGN.md §3)',
+    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+
+    const pkg = JSON.parse(frontendPackageJson) as {
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }
+    const fontsourceDeps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
+      .filter((name) => name.startsWith('@fontsource'))
+      .sort()
+    expect(
+      fontsourceDeps,
+      'frontend/package.json must list only @fontsource-variable/dm-sans and @fontsource-variable/libre-franklin',
+    ).toEqual(['@fontsource-variable/dm-sans', '@fontsource-variable/libre-franklin'])
+
+    expect(indexCss, '--font-sans must stay set to DM Sans Variable').toMatch(
+      /--font-sans:\s*'DM Sans Variable',\s*sans-serif;/,
     )
-    expect(indexCss, '--font-sans must stay set to Plus Jakarta Sans Variable').toContain(
-      "'Plus Jakarta Sans Variable', sans-serif",
+    expect(indexCss, '--font-heading must stay set to Libre Franklin Variable').toMatch(
+      /--font-heading:\s*'Libre Franklin Variable',\s*sans-serif;/,
     )
-    expect(indexCss, 'Do not re-introduce Geist as the app font').not.toContain('Geist Variable')
+    expect(indexCss, '--font-mono must alias --font-sans (never a third family)').toMatch(
+      /--font-mono:\s*var\(--font-sans\);/,
+    )
+
+    expect(indexCss, 'h1..h6 must use var(--font-heading)').toMatch(
+      /h1,\s*h2,\s*h3\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(indexCss, 'cn-card-title must use var(--font-heading)').toMatch(
+      /@utility cn-card-title\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(indexCss, 'cn-font-heading must use var(--font-heading)').toMatch(
+      /@utility cn-font-heading\s*\{[^}]*font-family:\s*var\(--font-heading\)/,
+    )
+    expect(sourceOf('components/ui/card.tsx'), 'CardTitle must carry cn-card-title and cn-font-heading').toContain(
+      'cn-card-title cn-font-heading',
+    )
+    expect(sourceOf('components/ui/dialog.tsx'), 'DialogTitle must carry font-heading').toContain('font-heading')
+    expect(sourceOf('components/ui/sheet.tsx'), 'SheetTitle must carry font-heading').toContain('font-heading')
+
+    expect(indexCss, 'Do not declare ad-hoc @font-face rules in index.css').not.toContain('@font-face')
+    const rawFontFamilies = [...indexCss.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1].trim())
+    for (const family of rawFontFamilies) {
+      expect(
+        ['var(--font-sans)', 'var(--font-heading)'].includes(family),
+        `Unexpected font-family "${family}" in index.css (only var(--font-sans) and var(--font-heading) are allowed)`,
+      ).toBe(true)
+    }
+
+    const remoteFontRx =
+      /fonts\.googleapis\.com|fonts\.gstatic\.com|use\.typekit\.net|rsms\.me|@import\s+(?:url\()?["']?https?:\/\//i
+    expect(indexCss, 'Never load remote fonts in index.css').not.toMatch(remoteFontRx)
+    expect(frontendIndexHtml, 'Never load remote fonts in frontend/index.html').not.toMatch(remoteFontRx)
+    expect(desktopSplashHtml, 'Never load remote fonts in desktop/ui/index.html').not.toMatch(remoteFontRx)
+    expect(desktopSplashCss, 'Never load remote fonts in desktop/ui/style.css').not.toMatch(remoteFontRx)
+    const forbiddenFontClassRx = /\bfont-(?:\[|serif\b)/
+    expect(forbiddenFontClassRx.test("font-['Inter']")).toBe(true)
+    expect(forbiddenFontClassRx.test('font-serif')).toBe(true)
+    expect(forbiddenFontClassRx.test('font-heading')).toBe(false)
+    expect(forbiddenFontClassRx.test('font-sans')).toBe(false)
+
+    for (const [file, content] of sourceEntries) {
+      expect(content, `Never load remote fonts in ${file}`).not.toMatch(remoteFontRx)
+      expect(content, `Do not hardcode inline fontFamily in ${file}`).not.toMatch(/\bfontFamily\s*:/)
+    }
+    for (const [file, content] of tsxEntries) {
+      expect(
+        content,
+        `Do not use arbitrary font-[...] or font-serif classes in ${file} (use font-sans or font-heading)`,
+      ).not.toMatch(forbiddenFontClassRx)
+    }
+
+    expect(desktopSplashCss, 'desktop/ui/style.css body must use DM Sans Variable').toContain('"DM Sans Variable"')
+    expect(desktopSplashCss, 'desktop/ui/style.css h1 must use Libre Franklin Variable').toContain(
+      '"Libre Franklin Variable"',
+    )
   })
 
   it('lets buttons and fields inherit the word spacing of the page', () => {
-    // Plus Jakarta Sans has a narrow space, widened on html; browsers reset it on form controls.
+    // Browsers reset word-spacing on form controls; keep them aligned with the surrounding page.
     expect(
       indexCss.replace(/\s+/g, ' '),
-      'button labels and fields must keep the word spacing set on html',
+      'button labels and fields must inherit word spacing from the page',
     ).toContain('button, input, select, textarea { word-spacing: inherit; }')
   })
 
@@ -81,22 +174,180 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
   })
 
-  it('forbids yellow/amber Tailwind chrome classes outside the narrow semantic status dots', () => {
+  it('forbids yellow/amber/orange/violet/purple Tailwind chrome classes outside the narrow semantic status dots', () => {
     const allowlist = new Set([
       'components/loan/LoanMonthlyBreakdownCard.tsx',
       'components/shared/PriceFreshnessDot.tsx',
       'pages/setup/SetupStepAdmin.tsx',
     ])
-    const rx = /\b(?:bg|text|border|ring)-(?:amber|yellow)-\d/
+    const rx = /\b(?:bg|text|border|ring)-(?:amber|yellow|orange|violet|purple)-\d/
     const violations: string[] = []
-    for (const [file, content] of tsxEntries) {
+    for (const [file, content] of sourceEntries) {
       if (allowlist.has(file)) continue
       if (rx.test(content)) violations.push(file)
     }
     expect(
       violations,
-      'Yellow/amber UI chrome is forbidden in Picsou. Use neutral muted surfaces, Coffre Blue primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
+      'Yellow/amber/orange/violet/purple UI chrome is forbidden in Picsou. Use neutral muted surfaces, Emerald primary, or destructive red (see DESIGN.md & CONTRIBUTING.md).',
     ).toEqual([])
+  })
+
+  it('forbids low-contrast raw status palette classes, emerald progress overrides, and missing dark variants', () => {
+    const lowContrastRx = /\b(?:bg-green-\d|text-(?:green|emerald|red|rose)-(?:500|600))\b|progress-indicator\]\]:bg-emerald-/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (lowContrastRx.test(line)) {
+          violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+        }
+        if (/\btext-emerald-700\b/.test(line) && !/\bdark:text-emerald-/.test(line)) {
+          violations.push(`${file}:${idx + 1}: text-emerald-700 missing dark: variant`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'Use AA-compliant text-emerald-700 dark:text-emerald-400 (or text-primary / text-destructive) and default bg-primary Progress fills (see DESIGN.md §2).',
+    ).toEqual([])
+  })
+
+  it('forbids malformed leading-dot class typos such as ".5 animate-spin"', () => {
+    const brokenClassRx = /\bclassName=(?:["'`]|[^>]*?["'`])[^"'`]*?(?<=["'`\s])\.5\b/
+    expect(brokenClassRx.test('<CircleNotch size={14} className=".5 animate-spin" />')).toBe(true)
+    expect(brokenClassRx.test('<UploadSimple className=".5 size-4" />')).toBe(true)
+    expect(brokenClassRx.test('<CircleNotch className="size-3.5 animate-spin" />')).toBe(false)
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (brokenClassRx.test(line)) {
+          violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+        }
+      }
+    }
+    expect(violations, 'Remove broken leading-dot Tailwind class fragments (e.g. ".5 animate-spin").').toEqual([])
+  })
+
+  it('keeps CardTitle at its 1rem Small-Bold size without oversized or undersized overrides', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      for (const match of content.matchAll(/<CardTitle\b[^>]*className="([^"]*)"/g)) {
+        const cls = match[1]
+        if (/\btext-(?:xs|sm|lg|xl|2xl|3xl|4xl)\b/.test(cls)) {
+          violations.push(`${file}: ${cls}`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'CardTitle stays at 1rem (cn-card-title) per DESIGN.md "The Small-Bold Rule"; use <h1> for standalone page headings.',
+    ).toEqual([])
+  })
+
+  it('forbids passing text-muted-foreground directly to CurrencyDisplay', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      for (const match of content.matchAll(/<CurrencyDisplay\b([\s\S]*?)\/>/g)) {
+        if (/\btext-muted-foreground\b/.test(match[1])) {
+          violations.push(`${file}: <CurrencyDisplay> rendered in Quiet Slate`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'Critical financial figures must render in Ledger Ink (text-foreground), never Quiet Slate (see DESIGN.md "The Critical Ink Rule").',
+    ).toEqual([])
+  })
+
+  it('forbids resting shadows on non-floating cards and controls', () => {
+    // Floating surfaces (tooltips, fixed skip-link, raised switch thumb, unused vendor sidebar) are exempt.
+    const allowlist = new Set([
+      'components/ui/switch.tsx',
+      'components/ui/sidebar.tsx',
+      'components/layout/AppLayout.tsx',
+      'components/shared/CashflowSankey.tsx',
+      'pages/analysis/BreakdownChart.tsx',
+    ])
+    const shadowRx = /(?<!drop-)\b(?:hover:)?shadow-(?:xs|sm|md)\b/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (allowlist.has(file)) continue
+      if (shadowRx.test(content)) violations.push(file)
+    }
+    expect(
+      violations,
+      'Surfaces and controls are flat at rest (no shadow-xs/sm/hover:shadow-md) per DESIGN.md "The Flat-By-Default Rule".',
+    ).toEqual([])
+  })
+
+  it('forbids blue/indigo/sky/cyan chrome classes and keeps brand tokens emerald in index.css and desktop splash', () => {
+    const chromeBlueRx =
+      /\b(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|stroke|fill|from|to|via|outline|decoration|accent|caret|divide|shadow)-(?:blue|indigo|sky|cyan)-\d/
+
+    // Self-check that extended utility prefixes, directional border/ring-offset variants, and cyan are caught without matching emerald.
+    expect(chromeBlueRx.test('outline-blue-500')).toBe(true)
+    expect(chromeBlueRx.test('decoration-indigo-600')).toBe(true)
+    expect(chromeBlueRx.test('accent-sky-500')).toBe(true)
+    expect(chromeBlueRx.test('caret-cyan-600')).toBe(true)
+    expect(chromeBlueRx.test('divide-blue-200')).toBe(true)
+    expect(chromeBlueRx.test('shadow-cyan-500/20')).toBe(true)
+    expect(chromeBlueRx.test('border-t-blue-500')).toBe(true)
+    expect(chromeBlueRx.test('border-x-indigo-400')).toBe(true)
+    expect(chromeBlueRx.test('border-s-sky-500')).toBe(true)
+    expect(chromeBlueRx.test('ring-offset-cyan-500')).toBe(true)
+    expect(chromeBlueRx.test('text-emerald-700')).toBe(false)
+
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (chromeBlueRx.test(content)) violations.push(file)
+    }
+    expect(
+      violations,
+      'Blue/indigo/sky/cyan UI chrome is forbidden in Picsou. Use Emerald (primary) or neutral surfaces (see DESIGN.md & CONTRIBUTING.md).',
+    ).toEqual([])
+
+    const nonSliceCss = indexCss
+      .split('\n')
+      .filter((line) => !/^\s*--slice-\d+:/.test(line))
+      .join('\n')
+    const legacyBlueHueRx = /oklch\([\d.]+ [\d.]+ (?:254|259|262|264|265|267)\b/
+    expect(nonSliceCss, 'Do not re-introduce blue/indigo/sky/cyan utilities in index.css outside --slice-N').not.toMatch(
+      /\b(?:blue|indigo|sky|cyan)-\d/,
+    )
+    expect(nonSliceCss, 'Do not re-introduce legacy Coffre Blue hues in index.css').not.toMatch(
+      legacyBlueHueRx,
+    )
+
+    for (const token of ['primary', 'ring', 'sidebar-primary', 'sidebar-ring']) {
+      const matches = [...nonSliceCss.matchAll(new RegExp(`--${token}:\\s*oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`, 'g'))]
+      expect(matches.length, `Expected :root and .dark definitions for --${token}`).toBe(2)
+      for (const match of matches) {
+        const hue = Number(match[3])
+        expect(hue, `--${token} hue must stay in the emerald range (155..175)`).toBeGreaterThanOrEqual(155)
+        expect(hue, `--${token} hue must stay in the emerald range (155..175)`).toBeLessThanOrEqual(175)
+      }
+    }
+
+    expect(desktopSplashHtml, 'Do not keep legacy Coffre Blue hues in desktop/ui/index.html').not.toMatch(
+      legacyBlueHueRx,
+    )
+    expect(desktopSplashHtml, 'Do not refer to Coffre Blue in desktop/ui/index.html').not.toMatch(
+      /Coffre Blue/i,
+    )
+    expect(desktopSplashCss, 'Do not keep legacy Coffre Blue hues in desktop/ui/style.css').not.toMatch(
+      legacyBlueHueRx,
+    )
+    expect(desktopSplashCss, 'Do not refer to Coffre Blue in desktop/ui/style.css').not.toMatch(
+      /Coffre Blue/i,
+    )
+    const desktopPrimaryMatches = [
+      ...desktopSplashCss.matchAll(/--primary:\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g),
+    ]
+    expect(desktopPrimaryMatches.length, 'Expected light and dark --primary definitions in desktop/ui/style.css').toBe(2)
+    for (const match of desktopPrimaryMatches) {
+      const hue = Number(match[3])
+      expect(hue, 'desktop/ui/style.css --primary hue must stay in the emerald range (155..175)').toBeGreaterThanOrEqual(155)
+      expect(hue, 'desktop/ui/style.css --primary hue must stay in the emerald range (155..175)').toBeLessThanOrEqual(175)
+    }
   })
 
   it('forbids bare variant="link" buttons', () => {
@@ -313,5 +564,265 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       violations,
       'Every Recharts <Area> and <Line> series must set dot={false} so curves stay smooth without static dots (see DESIGN.md "Charts").',
     ).toEqual([])
+  })
+
+  it('never forces Recharts isAnimationActive={true} so built-in prefers-reduced-motion ("auto") stays active', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (!/from\s+['"]recharts['"]/.test(content)) continue
+      if (/\bisAnimationActive=\{\s*true\s*\}/.test(content)) {
+        violations.push(file)
+      }
+    }
+    expect(
+      violations,
+      'Leave Recharts isAnimationActive at its default ("auto") or false so prefers-reduced-motion is honoured.',
+    ).toEqual([])
+  })
+
+  it('routes red/green amount colouring through signedAmountClass or CurrencyDisplay colorBySign', () => {
+    const violations: string[] = []
+    const rawColorRx = /\btext-(?:emerald|green|red|rose)-\d+\b/
+    const ternarySignRx = /(?:>=?|<=?)\s*0\s*\?[^;<]{0,160}?\btext-(?:emerald|green|red|rose)-\d+\b/
+
+    // Self-check that the guardrail catches <= 0 and multiline class ternaries without matching JSX branches.
+    expect(ternarySignRx.test("val <= 0 ? 'text-red-500' : 'text-emerald-500'")).toBe(true)
+    expect(ternarySignRx.test("val >= 0\n  ? 'text-emerald-600'\n  : 'text-destructive'")).toBe(true)
+    expect(ternarySignRx.test('{applied > 0 ? (<p className="text-emerald-600">ok</p>) : null}')).toBe(false)
+
+    for (const [file, content] of tsxEntries) {
+      if (file === 'components/shared/CurrencyDisplay.tsx') continue
+      for (const match of content.matchAll(/<CurrencyDisplay\b([\s\S]*?)\/>/g)) {
+        if (rawColorRx.test(match[1])) {
+          violations.push(`${file} <CurrencyDisplay>: hardcoded red/green class`)
+        }
+      }
+      if (ternarySignRx.test(content)) {
+        violations.push(`${file}: ad-hoc sign ternary with hardcoded red/green class`)
+      }
+    }
+    expect(
+      violations,
+      'Use signedAmountClass() from @/lib/money or <CurrencyDisplay colorBySign /> instead of hardcoded red/green Tailwind classes on amounts (see DESIGN.md "The Green Is For Growth Rule").',
+    ).toEqual([])
+  })
+
+  it('requires an accessible name (aria-label, aria-labelledby, or sr-only) on every icon-only Button', () => {
+    function findUnlabeledIconButtons(content: string): string[] {
+      const hits: string[] = []
+      for (const m of content.matchAll(/<Button\b/g)) {
+        let i = m.index + m[0].length, depth = 0, quote: string | null = null
+        while (i < content.length) {
+          const [ch, next] = [content[i], content[i + 1]]
+          if (quote) {
+            if (ch === '\\') { i += 2; continue }
+            if (ch === quote) quote = null
+          } else if (ch === '/' && next === '/') { i = (content.indexOf('\n', i + 2) + 1) || content.length; continue }
+          else if (ch === '/' && next === '*') { const end = content.indexOf('*/', i + 2); i = end === -1 ? content.length : end + 2; continue }
+          else if (ch === '"' || ch === "'" || ch === '`') quote = ch
+          else if (ch === '{') depth++
+          else if (ch === '}') depth = Math.max(0, depth - 1)
+          else if (ch === '>' && depth === 0) {
+            const props = content.slice(m.index + m[0].length, i)
+            if (/\bsize=["']icon(?:-[^"']*)?["']/.test(props)) {
+              const closeIdx = props.trimEnd().endsWith('/') ? i : content.indexOf('</Button>', i + 1)
+              const body = closeIdx > i ? content.slice(i + 1, closeIdx) : ''
+              if (!/\baria-label(?:ledby)?=/.test(props) && !/\bsr-only\b/.test(body)) {
+                hits.push(`L${content.slice(0, m.index).split('\n').length}`)
+              }
+            }
+            break
+          }
+          i++
+        }
+      }
+      return hits
+    }
+
+    expect(findUnlabeledIconButtons('<Button size="icon" title="Edit"><Pencil /></Button>')).toEqual(['L1'])
+    expect(findUnlabeledIconButtons('<Button size="icon-sm" aria-label={t("common.edit")}><Pencil /></Button>')).toEqual([])
+    expect(findUnlabeledIconButtons('<Button size="icon-xs"><X /><span className="sr-only">Close</span></Button>')).toEqual([])
+
+    const violations = tsxEntries.flatMap(([file, content]) =>
+      findUnlabeledIconButtons(content).map((loc) => `${file}:${loc}`),
+    )
+    expect(
+      violations,
+      'Every icon-only <Button size="icon*"> must carry aria-label, aria-labelledby, or sr-only text (Phosphor icons default to aria-hidden="true"; title alone is not reliable for touch screen readers).',
+    ).toEqual([])
+  })
+
+  it('keeps the centralized :focus-visible outline intact on interactive primitives and custom controls', () => {
+    expect(indexCss, 'index.css must keep the centralized :focus-visible outline').toMatch(
+      /:where\([^)]+(?:\([^)]*\))*[^)]*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,
+    )
+
+    // Core interactive primitives must inherit the global :focus-visible style from index.css
+    // without suppressing outline or adding per-component focus rings.
+    const corePrimitives = [
+      'components/ui/button.tsx',
+      'components/ui/input.tsx',
+      'components/ui/switch.tsx',
+      'components/ui/checkbox.tsx',
+    ]
+    const primitiveViolations: string[] = []
+    for (const file of corePrimitives) {
+      const content = sourceOf(file)
+      if (/\boutline-(?:none|hidden)\b/.test(content)) {
+        primitiveViolations.push(`${file}: outline-none/outline-hidden overrides index.css :focus-visible`)
+      }
+      if (/\b(?:focus|focus-visible):ring-/.test(content)) {
+        primitiveViolations.push(`${file}: per-component focus ring doubles or weakens index.css`)
+      }
+    }
+
+    // SelectTrigger is an interactive combobox button; SelectItem (role="option") intentionally
+    // uses focus:bg-accent inside the popup listbox, so scope the strict check to SelectTrigger.
+    const selectSource = sourceOf('components/ui/select.tsx')
+    const selectTriggerMatch = selectSource.match(/function SelectTrigger[\s\S]*?^}/m)
+    expect(selectTriggerMatch, 'Expected SelectTrigger definition in components/ui/select.tsx').not.toBeNull()
+    if (selectTriggerMatch) {
+      if (/\boutline-(?:none|hidden)\b/.test(selectTriggerMatch[0])) {
+        primitiveViolations.push('components/ui/select.tsx (SelectTrigger): outline-none overrides index.css :focus-visible')
+      }
+      if (/\b(?:focus|focus-visible):ring-/.test(selectTriggerMatch[0])) {
+        primitiveViolations.push('components/ui/select.tsx (SelectTrigger): per-component focus ring doubles or weakens index.css')
+      }
+    }
+    expect(
+      primitiveViolations,
+      'Core interactive UI primitives must rely on the centralized :focus-visible rule in index.css (no outline-none or per-component focus-visible:ring-*).',
+    ).toEqual([])
+
+    // Across all source files, forbid bare `outline-none` on interactive controls (only non-control
+    // containers, OTP active-slot indicators, and listbox options are exempt) as well as one-off
+    // focus/focus-visible ring or outline-none overrides that either double or replace index.css.
+    const bareOutlineNoneRx = /(?<![:-])\boutline-none\b/
+    const hasScopedIndicatorRx = /\b(?:data-\[active=true\]:ring-2|focus:bg-accent)\b/
+    const oneOffFocusRingRx = /\b(?:focus|focus-visible):(?:outline-none|ring-)/
+    expect(bareOutlineNoneRx.test('rounded-lg outline-none')).toBe(true)
+    expect(bareOutlineNoneRx.test('focus-visible:outline-none')).toBe(false)
+    expect(oneOffFocusRingRx.test('focus-visible:ring-2 focus-visible:ring-ring')).toBe(true)
+
+    const containerAllowlist = new Set([
+      'components/ui/dialog.tsx',
+      'components/ui/tabs.tsx',
+      'components/ui/scroll-area.tsx',
+      'components/layout/AppLayout.tsx',
+    ])
+
+    const controlViolations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (containerAllowlist.has(file)) continue
+      const lines = content.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        if (bareOutlineNoneRx.test(line) && !hasScopedIndicatorRx.test(line)) {
+          controlViolations.push(`${file}:${i + 1}: bare outline-none suppresses global :focus-visible outline`)
+        }
+        if (oneOffFocusRingRx.test(line)) {
+          controlViolations.push(`${file}:${i + 1}: one-off focus ring/outline-none overrides or doubles index.css`)
+        }
+      }
+    }
+    expect(
+      controlViolations,
+      'Rely on the centralized :focus-visible rule in index.css instead of outline-none or per-component focus/focus-visible ring classes.',
+    ).toEqual([])
+  })
+
+  it('prevents near-fullscreen DialogContent overrides and preserves SheetContent scroll + size contract', () => {
+    const forbiddenWidthRx =
+      /(?:^|[\s"'`])(?:(?:sm|md|lg|xl|2xl):)?(?:w-\[(?:[89]\d|100)d?vw\]|w-screen|max-w-(?:[3-7]xl|none|screen(?:-[a-z0-9]+)?|\[[^\]]+\]))(?=[\s"'`]|$)/
+    expect(forbiddenWidthRx.test('w-[95vw]')).toBe(true)
+    expect(forbiddenWidthRx.test('w-[90vw]')).toBe(true)
+    expect(forbiddenWidthRx.test('sm:max-w-[90vw]')).toBe(true)
+    expect(forbiddenWidthRx.test('sm:max-w-3xl')).toBe(true)
+    expect(forbiddenWidthRx.test('max-w-5xl')).toBe(true)
+    expect(forbiddenWidthRx.test('w-screen')).toBe(true)
+    expect(forbiddenWidthRx.test('sm:max-w-2xl')).toBe(false)
+    expect(forbiddenWidthRx.test('max-w-lg')).toBe(false)
+
+    // Balanced-brace scanner so arrow functions (`=>`) inside JSX props before className don't terminate early.
+    function findDialogContentTags(src: string): Array<{ index: number; tag: string }> {
+      const results: Array<{ index: number; tag: string }> = []
+      const opener = /<DialogContent\b/g
+      let match: RegExpExecArray | null
+      while ((match = opener.exec(src)) !== null) {
+        let i = match.index + match[0].length
+        let braceDepth = 0
+        let quote: '"' | "'" | '`' | null = null
+        while (i < src.length) {
+          const ch = src[i]
+          if (quote) {
+            if (ch === '\\') {
+              i += 2
+              continue
+            }
+            if (ch === quote) quote = null
+          } else if (ch === '"' || ch === "'" || ch === '`') {
+            quote = ch
+          } else if (ch === '{') {
+            braceDepth++
+          } else if (ch === '}') {
+            braceDepth = Math.max(0, braceDepth - 1)
+          } else if (ch === '>' && braceDepth === 0) {
+            results.push({ index: match.index, tag: src.slice(match.index, i + 1) })
+            break
+          }
+          i++
+        }
+      }
+      return results
+    }
+
+    expect(
+      findDialogContentTags('<DialogContent onOpenAutoFocus={(e) => e.preventDefault()} className="w-[95vw]">')[0]?.tag,
+    ).toContain('w-[95vw]')
+
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (!file.endsWith('.tsx')) continue
+      for (const { index, tag } of findDialogContentTags(content)) {
+        if (forbiddenWidthRx.test(tag)) {
+          const line = content.slice(0, index).split('\n').length
+          violations.push(`${file}:${line}: ${tag.replace(/\s+/g, ' ').slice(0, 120)}`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'DialogContent must stay compact (use size="sm" | "md" | "lg"); wide inspectors and detail views belong in Sheet or a dedicated route.',
+    ).toEqual([])
+
+    const sheet = tsxEntries.find(([f]) => f === 'components/ui/sheet.tsx')?.[1] ?? ''
+    expect(sheet).toContain('overflow-y-auto')
+    expect(sheet).toContain('overscroll-contain')
+    const sizeMapMatch = sheet.match(/const SHEET_SIZE_CLASSES = \{([\s\S]*?)\} as const/)
+    expect(sizeMapMatch).not.toBeNull()
+    const sizeMapBody = sizeMapMatch?.[1] ?? ''
+    for (const sizeKey of ['sm:', 'md:', 'lg:', 'wide:']) {
+      expect(sizeMapBody).toContain(sizeKey)
+    }
+  })
+
+  it('enforces sentence-case headings by forbidding Tailwind uppercase utility classes in UI components', () => {
+    const uppercaseClassRx = /\buppercase\b/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (!file.endsWith('.tsx')) continue
+      const lines = content.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const stripped = lines[i].replace(/(?<!:)\/\/.*$/, '')
+        if (uppercaseClassRx.test(stripped)) {
+          violations.push(`${file}:${i + 1}: ${stripped.trim()}`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'UI headings and labels must use sentence case (no Tailwind `uppercase` utility class).',
+    ).toEqual([])
+    expect(indexCss).not.toMatch(/text-transform\s*:\s*uppercase/i)
   })
 })

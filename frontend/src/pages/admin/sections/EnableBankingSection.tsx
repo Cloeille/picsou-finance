@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -31,6 +31,11 @@ import {
   useUpdateEnableBanking,
 } from '@/features/admin/hooks'
 import type { AdminEnableBankingSettings } from '@/features/admin/api'
+import {
+  DESKTOP_ENABLE_BANKING_REDIRECT_URI,
+  isDesktopEnableBankingMode,
+} from '@/features/desktop/enable-banking'
+import { useAppStore } from '@/stores/app-store'
 
 const schema = z.object({
   applicationId: z.string().min(1),
@@ -42,21 +47,51 @@ type FormValues = z.infer<typeof schema>
 export function EnableBankingSection({ settings }: { settings: AdminEnableBankingSettings }) {
   const { t, i18n } = useTranslation()
   const update = useUpdateEnableBanking()
+  const desktopMode = isDesktopEnableBankingMode(useAppStore((s) => s.desktopMode))
 
-  const { register, handleSubmit, reset, formState } = useForm<FormValues>({
+  const { register, handleSubmit, getValues, reset, formState } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: settings,
+    defaultValues: {
+      applicationId: settings.applicationId,
+      redirectUri: settings.redirectUri,
+    },
   })
 
-  useEffect(() => { reset(settings) }, [settings, reset])
+  // Sync server refreshes into a pristine form without wiping unsaved edits on
+  // background refetches (60s staleness, keypair updates, or sibling saves).
+  const syncIfClean = useEffectEvent((next: FormValues) => {
+    if (formState.isDirty) return
+    const current = getValues()
+    if (current.applicationId === next.applicationId && current.redirectUri === next.redirectUri) {
+      return
+    }
+    reset(next)
+  })
+
+  useEffect(() => {
+    syncIfClean({
+      applicationId: settings.applicationId,
+      redirectUri: settings.redirectUri,
+    })
+  }, [settings.applicationId, settings.redirectUri])
 
   const onSubmit = handleSubmit(async (values) => {
-    await update.mutateAsync(values)
+    try {
+      await update.mutateAsync(values)
+    } catch {
+      return
+    }
+    reset(values)
   })
 
   const FIELDS: { name: keyof FormValues; labelKey: string; placeholder?: string; hintKey?: string }[] = [
     { name: 'applicationId', labelKey: 'admin.enableBanking.applicationId', hintKey: 'admin.enableBanking.applicationIdHint' },
-    { name: 'redirectUri', labelKey: 'admin.enableBanking.redirectUri', placeholder: 'https://app.com/sync/callback' },
+    {
+      name: 'redirectUri',
+      labelKey: 'admin.enableBanking.redirectUri',
+      placeholder: desktopMode ? DESKTOP_ENABLE_BANKING_REDIRECT_URI : 'https://app.com/sync/callback',
+      hintKey: desktopMode ? 'setup.enablebanking.redirect.desktopNote' : undefined,
+    },
   ]
 
   // Which of the required pieces are missing — computed from the persisted
@@ -92,6 +127,10 @@ export function EnableBankingSection({ settings }: { settings: AdminEnableBankin
           </div>
         )}
 
+        <p className="text-sm text-muted-foreground">
+          {t('admin.enableBanking.restrictedModeNote')}
+        </p>
+
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
           {FIELDS.map(({ name, labelKey, placeholder, hintKey }) => (
             <div key={name} className="space-y-1.5">
@@ -120,7 +159,7 @@ export function EnableBankingSection({ settings }: { settings: AdminEnableBankin
             {update.isPending ? t('admin.enableBanking.saving') : t('admin.enableBanking.save')}
           </Button>
           {update.isSuccess && !formState.isDirty && (
-            <span className="ml-3 text-sm text-emerald-600">{t('admin.enableBanking.saved')}</span>
+            <span className="ml-3 text-sm text-emerald-700 dark:text-emerald-400">{t('admin.enableBanking.saved')}</span>
           )}
         </form>
 

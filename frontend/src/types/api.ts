@@ -8,7 +8,7 @@ export interface PreciousMetalProduct {
 export type AccountType =
   | 'LEP' | 'LIVRET_A' | 'LDDS' | 'LIVRET_JEUNE' | 'PEL' | 'CEL'
   | 'PEA' | 'COMPTE_TITRES' | 'CRYPTO' | 'CHECKING' | 'SAVINGS'
-  | 'REAL_ESTATE' | 'SCPI' | 'LOAN' | 'CREDIT_CARD' | 'PEER_LOAN' | 'EMPLOYEE_SAVINGS' | 'ASSURANCE_VIE' | 'PER'
+  | 'REAL_ESTATE' | 'SCPI' | 'LOAN' | 'CREDIT_CARD' | 'PEER_LOAN' | 'CROWDFUNDING' | 'EMPLOYEE_SAVINGS' | 'ASSURANCE_VIE' | 'PER'
   | 'PRECIOUS_METALS' | 'BROKERAGE' | 'OTHER'
 
 export type PropertyKind = 'HOUSE' | 'APARTMENT' | 'BUILDING' | 'LAND' | 'PARKING' | 'COMMERCIAL'
@@ -356,6 +356,18 @@ export interface DebtInfo {
 /** How a bank card is debited; set by the Caisse d'Epargne sync on cards only. */
 export type CardNature = 'IMMEDIATE_DEBIT' | 'DEFERRED_DEBIT' | 'CREDIT'
 
+export interface DeletedAccount {
+  id: number
+  name: string
+  type: AccountType
+  provider?: string | null
+  institutionName?: string | null
+  currency: string
+  currentBalance: number
+  isManual: boolean
+  deletedAt: string
+}
+
 export interface Account {
   id: number
   name: string
@@ -404,6 +416,8 @@ export interface Account {
   listPosition: number | null
   /** Collapsed in the account list only; still counted in every total, budget and chart. */
   listCollapsed: boolean
+  /** Pinned to the viewer's dashboard as a favourite. Display-only; absent when not pinned. */
+  dashboardPinned?: boolean
   /** Set only when the member owns less than all of it — the co-ownership badge signal. */
   sharePercent?: number | null
   /** Whether the viewer administers the account. Holding a share does not grant write access. */
@@ -852,6 +866,14 @@ export interface Projection {
   /** Investable only: no property, no loans, no alternative assets. */
   baseValueEur: number
   monthlyInflowEur: number
+  /** Observed monthly net external inflow into investments (member-weighted, rounded to 10 €), omitted when none. */
+  detectedMonthlyInflowEur?: number | null
+  /** Unweighted monthly amount (rounded to 10 €) for the suggested account, used to prefill a recurring goal without double-weighting ownership shares. */
+  detectedInflowPrefillAmountEur?: number | null
+  /** Number of active months with positive net inflow in the 6-month rolling window. */
+  detectedInflowActiveMonths?: number | null
+  /** Primary owned investment account id to prefill when creating a recurring plan from the suggestion. */
+  detectedInflowAccountId?: number | null
   years: number
   scenarios: ProjectionScenario[]
   /** Where the mix is heading — the question the pyramid asks and a total could never answer. */
@@ -1211,7 +1233,17 @@ export interface RevolutWebviewCancelResponse {
   cancelled: boolean
 }
 
-export type BoursoSessionStatus = SidecarSessionStatusOf<BoursoErrorCode>
+/** An account the last BoursoBank sync listed but did not import or refresh (#632). */
+export interface BoursoSkippedAccount {
+  kind: 'PER_UNREADABLE' | 'THIRD_PARTY'
+  reason: string
+  /** The member's own account a skipped PER keeps stale; `null` when it is not in Picsou. */
+  accountName: string | null
+  lastSyncedAt: string | null
+}
+
+/** `skipped` comes with `GET /bourso/status` only. */
+export type BoursoSessionStatus = SidecarSessionStatusOf<BoursoErrorCode, { skipped?: BoursoSkippedAccount[] }>
 
 /**
  * No `INVALID_OTP`: BoursoBank's app validation is the only second factor the
@@ -2012,8 +2044,11 @@ export type AiCategorizationMode = 'SUGGEST' | 'AUTO_HIGH_CONFIDENCE' | 'AUTO_AL
 export interface BudgetSettings {
   cycleStartDay: number
   logoFetchEnabled: boolean
-  /** Master opt-in for the optional AI categorizer (OFF by default). */
-  aiCategorizationEnabled: boolean
+  /**
+   * An AI provider is configured, so "categorize with AI" is offered. There is no switch: the job
+   * runs only when the member asks for it.
+   */
+  aiAvailable: boolean
   /** How an AI suggestion is applied: suggest-only / auto on high confidence / auto-all. */
   aiMode: AiCategorizationMode
   /** Sensitivity gate (0–100) for AUTO_HIGH_CONFIDENCE. */
@@ -2025,7 +2060,6 @@ export interface BudgetSettings {
 export interface BudgetSettingsRequest {
   cycleStartDay: number
   logoFetchEnabled: boolean
-  aiCategorizationEnabled: boolean
   aiMode: AiCategorizationMode
   aiConfidenceThreshold: number
 }
@@ -2511,6 +2545,25 @@ export interface EssentialExpenseEstimate {
  */
 export type DiversificationBasis = 'EXPOSURE' | 'MIXED'
 
+export type UnclassifiedReason =
+  | 'NO_PROFILE'
+  | 'LOOKUP_FAILED'
+  | 'NO_DATA'
+  | 'INCOMPLETE_COMPOSITION'
+
+/** One position's unclassified contribution on a single diversification axis. */
+export interface AxisUnclassifiedItem {
+  ticker: string
+  isin?: string | null
+  name: string | null
+  accountId?: number | null
+  accountName?: string | null
+  totalValueEur: number
+  unclassifiedValueEur: number
+  unclassifiedPercent: number
+  reason: UnclassifiedReason
+}
+
 export interface DiversificationBreakdown {
   score: number
   effectiveCount: number
@@ -2522,8 +2575,10 @@ export interface DiversificationBreakdown {
    * its sectors. The top-level coveragePercent reports the more generous of the two.
    */
   classifiedValueEur: number
+  unclassifiedValueEur?: number
   coveragePercent: number
   slices: DiversificationSlice[]
+  unclassified?: AxisUnclassifiedItem[]
 }
 
 /**
@@ -2560,9 +2615,11 @@ export interface DiversificationSecurity {
 /** A holding a breakdown could not fully place, with what the editor needs to fix it. */
 export interface UnclassifiedLine {
   ticker: string
+  isin?: string | null
   name: string | null
-  /** An account holding it — the write is account-scoped because ownership authorises it. */
-  accountId: number | null
+  /** An owned account holding it — the write is account-scoped because ownership authorises it. */
+  accountId?: number | null
+  accountName?: string | null
   valueEur: number
   sectorMissing: boolean
   countryMissing: boolean

@@ -151,3 +151,9 @@
 151	155	crypto exchange session passphrase and region	SQL	V155__crypto_exchange_session_passphrase_and_region.sql	876488454	t
 152	156	account holding isin	SQL	V156__account_holding_isin.sql	-1854146818	t
 153	157	account tracked isin	SQL	V157__account_tracked_isin.sql	17838153	t
+154	158	requisition error code	SQL	V158__requisition_error_code.sql	611202424	t
+155	159	bourso skipped accounts	SQL	V159__bourso_skipped_accounts.sql	-297530346	t
+156	160	account dashboard pinned	SQL	V160__account_dashboard_pinned.sql	-820462699	t
+157	161	revolut session member cascade	SQL	V161__revolut_session_member_cascade.sql	-1948627928	t
+158	162	schema index cleanup	SQL	V162__schema_index_cleanup.sql	-1762165045	t
+159	163	account type crowdfunding	SQL	V163__account_type_crowdfunding.sql	-1065955138	t

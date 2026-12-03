@@ -195,7 +195,6 @@ impl Jwt {
             self.config.mfa_challenge_expiry,
         );
         claims.remember_me = Some(remember_me);
-        claims.tv = None;
         self.sign(&claims)
     }
 
@@ -247,5 +246,53 @@ impl Jwt {
 
     pub fn reauth_proof_max_age(&self) -> u64 {
         self.config.reauth_proof_expiry.as_secs()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::auth::Role;
+    use crate::clock::FixedClock;
+
+    #[test]
+    fn mfa_challenge_token_preserves_token_version() {
+        let now = DateTime::from_timestamp(1_700_000_000, 0).expect("fixed timestamp");
+        let clock = AppClock::new(Arc::new(FixedClock::new(now)), chrono_tz::UTC);
+        let jwt = Jwt::new(
+            &JwtConfig {
+                secret: "0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+                access_expiry: Duration::from_secs(900),
+                refresh_expiry: Duration::from_secs(604_800),
+                mfa_challenge_expiry: Duration::from_secs(300),
+                reauth_proof_expiry: Duration::from_secs(300),
+            },
+            clock,
+        )
+        .expect("jwt init");
+        let user = AppUser {
+            id: 42,
+            username: "jane".into(),
+            password_hash: String::new(),
+            role: Role::Member,
+            activated: true,
+            acknowledged_warning: true,
+            token_version: 7,
+            activation_token: None,
+            activation_token_expires: None,
+            member_id: 42,
+            display_name: "Jane Doe".into(),
+            avatar_color: "#0B6B4F".into(),
+            managed: false,
+        };
+
+        let token = jwt.mfa_challenge_token(&user, true);
+        let claims = jwt.parse(&token).expect("valid challenge token");
+        assert!(claims.is(TokenType::MfaChallenge));
+        assert_eq!(claims.uid, Some(42));
+        assert_eq!(claims.tv, Some(7));
+        assert_eq!(claims.remember_me, Some(true));
     }
 }

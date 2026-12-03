@@ -47,14 +47,14 @@ const MAPPING_FIELDS: Record<TransactionImportMode, { key: MappingField; optiona
 }
 
 const SELECT_CLASS =
-  'flex h-9 w-full rounded-md border border-input bg-background text-foreground px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring [color-scheme:light] dark:[color-scheme:dark]'
+  'flex h-9 w-full rounded-md border border-input bg-background text-foreground px-3 py-1 text-sm [color-scheme:light] dark:[color-scheme:dark]'
 
 export function ImportTransactionsModal({ open, onOpenChange, accountId }: ImportTransactionsModalProps) {
   const { t } = useTranslation()
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl" aria-describedby={undefined}>
+      <DialogContent size="lg" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('import.title')}</DialogTitle>
         </DialogHeader>
@@ -116,7 +116,7 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
   if (result) {
     return (
       <div className="space-y-4">
-        <div className="flex items-center gap-2 text-emerald-500">
+        <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
           <CheckCircle className="size-5" />
           <span className="font-medium">{t('import.rowsImported', { count: result.imported })}</span>
         </div>
@@ -125,7 +125,7 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
         )}
         {result.skipped > 0 && (
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-red-500">
+            <div className="flex items-center gap-2 text-destructive">
               <WarningCircle className="size-5" />
               <span className="font-medium">{t('import.rowsSkipped', { count: result.skipped })}</span>
             </div>

@@ -3,31 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
-import {
-  AmexLogo,
-  AmundiLogo,
-  BanquePopulaireLogo,
-  BitcoinLogo,
-  BnpParibasLogo,
-  BourseDirectLogo,
-  BoursoBankLogo,
-  CaisseEpargneLogo,
-  CorumLogo,
-  DegiroLogo,
-  EnableBankingLogo,
-  EthereumLogo,
-  FinaryLogo,
-  FortuneoLogo,
-  IbkrLogo,
-  LaBanquePostaleLogo,
-  NatixisLogo,
-  RevolutLogo,
-  SimplefinLogo,
-  SofidyLogo,
-  TradeRepublicLogo,
-  WiseLogo,
-} from '@/pages/setup/components/IntegrationLogos'
 import {
   BackButton,
   BankWizard,
@@ -58,15 +35,15 @@ import { SimplefinPanel } from '@/components/sync/SimplefinPanel'
 import { WisePanel } from '@/components/sync/WisePanel'
 import { useCreateAccount, useUpdateDebtMetadata } from '@/features/accounts/hooks'
 import { useDesktopUnavailable } from '@/features/desktop/hooks'
-import { Badge } from '@/components/ui/badge'
 import {
-  Buildings,
-  HouseLine,
-  PencilSimpleLine,
-  ArrowRight,
-  MagnifyingGlass,
-  X,
-} from '@phosphor-icons/react'
+  ADD_ACCOUNT_CATEGORIES,
+  ADD_ACCOUNT_SOURCES,
+  matchesConnectorSearch,
+  type AddAccountCategory,
+  type AddAccountSourceKey,
+} from '@/features/sync/connector-catalog'
+import { Badge } from '@/components/ui/badge'
+import { ArrowRight, MagnifyingGlass, X } from '@phosphor-icons/react'
 import type { Account, AccountRequest, AccountType } from '@/types/api'
 
 // ---------------------------------------------------------------------------
@@ -82,56 +59,11 @@ interface AddAccountModalProps {
   onCreated?: (account: Account) => void
 }
 
-type WizardStep =
-  | 'selector' | 'banks' | 'exchanges' | 'wallets' | 'tr' | 'revolut' | 'bourso' | 'caisseEpargne' | 'banquePopulaire'
-  | 'lbp' | 'bnp' | 'bourseDirect' | 'degiro' | 'ibkr' | 'simplefin' | 'wise' | 'amundi' | 'natixis' | 'fortuneo' | 'amex' | 'corum' | 'sofidy' | 'louve'
-  | 'finary' | 'property' | 'manual'
+type WizardStep = 'selector' | AddAccountSourceKey
 
 // ---------------------------------------------------------------------------
 // Source config
 // ---------------------------------------------------------------------------
-
-type SourceCategory = 'all' | 'banks' | 'investing' | 'crypto' | 'manual'
-
-const SOURCE_CATEGORIES: SourceCategory[] = ['all', 'banks', 'investing', 'crypto', 'manual']
-
-const SOURCES: Array<{
-  key: WizardStep
-  category: Exclude<SourceCategory, 'all'>
-  icon: ComponentType<{ className?: string }>
-  labelKey: string
-  descKey: string
-}> = [
-  { key: 'banks', category: 'banks', icon: EnableBankingLogo, labelKey: 'sync.banks.title', descKey: 'addAccount.desc.banks' },
-  { key: 'bnp', category: 'banks', icon: BnpParibasLogo, labelKey: 'sync.bnp.title', descKey: 'addAccount.desc.bnp' },
-  { key: 'bourso', category: 'banks', icon: BoursoBankLogo, labelKey: 'sync.bourso.title', descKey: 'addAccount.desc.bourso' },
-  { key: 'fortuneo', category: 'banks', icon: FortuneoLogo, labelKey: 'sync.fortuneo.title', descKey: 'addAccount.desc.fortuneo' },
-  { key: 'lbp', category: 'banks', icon: LaBanquePostaleLogo, labelKey: 'sync.lbp.title', descKey: 'addAccount.desc.lbp' },
-  { key: 'caisseEpargne', category: 'banks', icon: CaisseEpargneLogo, labelKey: 'sync.caisseEpargne.title', descKey: 'addAccount.desc.caisseEpargne' },
-  { key: 'banquePopulaire', category: 'banks', icon: BanquePopulaireLogo, labelKey: 'sync.banquePopulaire.title', descKey: 'addAccount.desc.banquePopulaire' },
-  { key: 'revolut', category: 'banks', icon: RevolutLogo, labelKey: 'sync.revolut.title', descKey: 'addAccount.desc.revolut' },
-  { key: 'amex', category: 'banks', icon: AmexLogo, labelKey: 'sync.amex.title', descKey: 'addAccount.desc.amex' },
-  { key: 'wise', category: 'banks', icon: WiseLogo, labelKey: 'sync.wise.title', descKey: 'addAccount.desc.wise' },
-  { key: 'simplefin', category: 'banks', icon: SimplefinLogo, labelKey: 'sync.simplefin.title', descKey: 'addAccount.desc.simplefin' },
-  { key: 'tr', category: 'investing', icon: TradeRepublicLogo, labelKey: 'sync.tr.title', descKey: 'addAccount.desc.tr' },
-  { key: 'bourseDirect', category: 'investing', icon: BourseDirectLogo, labelKey: 'sync.bourseDirect.title', descKey: 'addAccount.desc.bourseDirect' },
-  { key: 'degiro', category: 'investing', icon: DegiroLogo, labelKey: 'sync.degiro.title', descKey: 'addAccount.desc.degiro' },
-  { key: 'ibkr', category: 'investing', icon: IbkrLogo, labelKey: 'sync.ibkr.title', descKey: 'addAccount.desc.ibkr' },
-  { key: 'amundi', category: 'investing', icon: AmundiLogo, labelKey: 'sync.amundi.title', descKey: 'addAccount.desc.amundi' },
-  { key: 'natixis', category: 'investing', icon: NatixisLogo, labelKey: 'sync.natixis.title', descKey: 'addAccount.desc.natixis' },
-  { key: 'corum', category: 'investing', icon: CorumLogo, labelKey: 'sync.corum.title', descKey: 'addAccount.desc.corum' },
-  { key: 'sofidy', category: 'investing', icon: SofidyLogo, labelKey: 'sync.sofidy.title', descKey: 'addAccount.desc.sofidy' },
-  { key: 'louve', category: 'investing', icon: Buildings, labelKey: 'sync.louve.title', descKey: 'addAccount.desc.louve' },
-  { key: 'exchanges', category: 'crypto', icon: BitcoinLogo, labelKey: 'sync.exchanges.title', descKey: 'addAccount.desc.exchanges' },
-  { key: 'wallets', category: 'crypto', icon: EthereumLogo, labelKey: 'sync.wallets.title', descKey: 'addAccount.desc.wallets' },
-  { key: 'finary', category: 'manual', icon: FinaryLogo, labelKey: 'sync.finary.title', descKey: 'addAccount.desc.finary' },
-  { key: 'property', category: 'manual', icon: HouseLine, labelKey: 'property.add.source', descKey: 'addAccount.desc.property' },
-  { key: 'manual', category: 'manual', icon: PencilSimpleLine, labelKey: 'addAccount.manual', descKey: 'addAccount.desc.manual' },
-]
-
-function normalizeQuery(v: string): string {
-  return v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
-}
 
 // Steps that are nothing but a sync Panel behind a Back button.
 const PANEL_STEPS: Partial<Record<WizardStep, ComponentType<{ onConnected?: () => void }>>> = {
@@ -164,18 +96,16 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
   const updateDebt = useUpdateDebtMetadata()
   const [step, setStep] = useState<WizardStep>('selector')
   const [query, setQuery] = useState('')
-  const [category, setCategory] = useState<SourceCategory>('all')
+  const [category, setCategory] = useState<AddAccountCategory>('all')
   const manualDefaults = useMemo(
     () => (defaultType ? { type: defaultType } : undefined),
     [defaultType],
   )
 
   const filteredSources = useMemo(() => {
-    const q = normalizeQuery(query)
-    return SOURCES.filter((s) => {
+    return ADD_ACCOUNT_SOURCES.filter((s) => {
       if (category !== 'all' && s.category !== category) return false
-      if (!q) return true
-      return normalizeQuery(`${t(s.labelKey)} ${t(s.descKey)}`).includes(q)
+      return matchesConnectorSearch(s, query, t)
     })
   }, [category, query, t])
 
@@ -188,6 +118,7 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
   const manualOpen = showManualForm || (open && Boolean(defaultType))
 
   const desktopUnavailable = useDesktopUnavailable()
+  const tablist = useTablist({ ids: ADD_ACCOUNT_CATEGORIES, activeId: category, onChange: setCategory })
 
   function handleSourceClick(key: string) {
     if (desktopUnavailable(key)) return
@@ -329,15 +260,14 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
                     aria-label={t('sync.categoriesLabel')}
                     className="flex w-full shrink-0 flex-wrap items-center gap-1 rounded-lg bg-muted p-1"
                   >
-                    {SOURCE_CATEGORIES.map((cat) => {
+                    {ADD_ACCOUNT_CATEGORIES.map((cat, index) => {
                       const active = category === cat
                       return (
                         <button
                           key={cat}
                           role="tab"
                           type="button"
-                          aria-selected={active}
-                          onClick={() => setCategory(cat)}
+                          {...tablist.getTabProps(cat, index)}
                           className={cn(
                             'inline-flex h-8 flex-auto items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-[background-color,color]',
                             active
@@ -351,7 +281,7 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
                     })}
                   </div>
 
-                  <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                  <div {...tablist.getPanelProps()} className="min-h-0 flex-1 overflow-y-auto pr-1">
                     {filteredSources.length > 0 ? (
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {filteredSources.map(({ key, icon: Icon, labelKey, descKey }) => (

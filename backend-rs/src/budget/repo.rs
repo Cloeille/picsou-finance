@@ -15,9 +15,49 @@ use crate::ledger::accounts;
 use crate::ledger::categorize;
 use crate::ledger::manual_transactions::TransactionResponse;
 use crate::ledger::model::{Account, CATEGORY_COLUMNS, Category, TRANSACTION_COLUMNS, Transaction};
+use crate::ledger::prices::PriceRead;
 
 const TX: &str = TRANSACTION_COLUMNS;
 const CATEGORY: &str = CATEGORY_COLUMNS;
+
+/// The budget is in euros. A row in another currency (SimpleFIN, a manual or imported
+/// transaction) is converted with the current EUR rate, as account balances are; without a rate
+/// `PriceRead::to_eur` leaves it unconverted and logs it, like every other ledger total.
+fn is_eur(currency: &str) -> bool {
+    let currency = currency.trim();
+    currency.is_empty() || currency.eq_ignore_ascii_case("EUR")
+}
+
+/// Converts the amount of every non-EUR row to euros in place.
+pub async fn amounts_in_eur(prices: &dyn PriceRead, today: NaiveDate, rows: &mut [Transaction]) {
+    for row in rows.iter_mut() {
+        if !is_eur(&row.native_currency) {
+            row.amount = prices
+                .to_eur(Some(row.amount), row.native_currency.trim(), None, today)
+                .await
+                .round_dp(2);
+        }
+    }
+}
+
+async fn sum_in_eur(
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    per_currency: impl IntoIterator<Item = (String, Decimal)>,
+) -> Decimal {
+    let mut total = Decimal::ZERO;
+    for (currency, amount) in per_currency {
+        total += if is_eur(&currency) {
+            amount
+        } else {
+            prices
+                .to_eur(Some(amount), currency.trim(), None, today)
+                .await
+                .round_dp(2)
+        };
+    }
+    total
+}
 
 fn member_join() -> &'static str {
     "FROM \"transaction\" t JOIN account a ON a.id = t.account_id AND a.deleted_at IS NULL"
@@ -62,41 +102,24 @@ pub async fn member_transfers_between<'e>(
     .await
 }
 
-/// sumByCategoryIdInAndDateBetween: the signed sum over categories within [from, to].
+/// sumByCategoryIdInAndDateBetween: the signed sum over categories within [from, to], in euros.
 pub async fn sum_by_categories_between<'e>(
     db: impl DbExec<'e>,
+    prices: &dyn PriceRead,
+    today: NaiveDate,
     category_ids: &[i64],
     from: NaiveDate,
     to: NaiveDate,
 ) -> sqlx::Result<Decimal> {
-    if db.is_sqlite() {
-        let sum: Option<Decimal> = crate::db::query_scalar(&format!(
-            "SELECT dec_sum(t.amount) AS amount {} WHERE t.category_id = ANY($1) AND a.hidden = false \
-             AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3",
-            member_join()
-        ))
-        .bind(category_ids)
-        .bind(from)
-        .bind(to)
-        .fetch_one(db)
-        .await?;
-        return Ok(sum.unwrap_or(Decimal::ZERO));
-    }
-    crate::db::query_scalar::<Decimal>(&format!(
-        "SELECT COALESCE(SUM(t.amount), 0) {} WHERE t.category_id = ANY($1) AND a.hidden = false \
-         AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3",
-        member_join()
-    ))
-    .bind(category_ids)
-    .bind(from)
-    .bind(to)
-    .fetch_one(db)
-    .await
+    let sums = sums_by_categories_between(db, prices, today, category_ids, from, to).await?;
+    Ok(sums.values().copied().sum())
 }
 
-/// Signed sum per category_id over categories within [from, to].
+/// Signed sum per category_id over categories within [from, to], in euros.
 pub async fn sums_by_categories_between<'e>(
     db: impl DbExec<'e>,
+    prices: &dyn PriceRead,
+    today: NaiveDate,
     category_ids: &[i64],
     from: NaiveDate,
     to: NaiveDate,
@@ -104,31 +127,34 @@ pub async fn sums_by_categories_between<'e>(
     if category_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let sql = if db.is_sqlite() {
-        format!(
-            "SELECT t.category_id, dec_sum(t.amount) AS amount {} WHERE t.category_id = ANY($1) \
-             AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3 \
-             GROUP BY t.category_id",
-            member_join()
-        )
+    let sum = if db.is_sqlite() {
+        "dec_sum(t.amount)"
     } else {
-        format!(
-            "SELECT t.category_id, COALESCE(SUM(t.amount), 0) {} WHERE t.category_id = ANY($1) \
-             AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3 \
-             GROUP BY t.category_id",
-            member_join()
-        )
+        "COALESCE(SUM(t.amount), 0)"
     };
-    let rows: Vec<(i64, Option<Decimal>)> = crate::db::query_as(&sql)
+    let sql = format!(
+        "SELECT t.category_id, t.native_currency, {sum} AS amount {} WHERE t.category_id = ANY($1) \
+         AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3 \
+         GROUP BY t.category_id, t.native_currency",
+        member_join()
+    );
+    let rows: Vec<(i64, String, Option<Decimal>)> = crate::db::query_as(&sql)
         .bind(category_ids)
         .bind(from)
         .bind(to)
         .fetch_all(db)
         .await?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|(id, sum)| sum.map(|s| (id, s)))
-        .collect())
+    let mut per_category: HashMap<i64, Vec<(String, Decimal)>> = HashMap::new();
+    for (id, currency, amount) in rows {
+        if let Some(amount) = amount {
+            per_category.entry(id).or_default().push((currency, amount));
+        }
+    }
+    let mut out = HashMap::with_capacity(per_category.len());
+    for (id, parts) in per_category {
+        out.insert(id, sum_in_eur(prices, today, parts).await);
+    }
+    Ok(out)
 }
 
 /// findByMemberIdAndCategoryIdInAndDateBetween: newest first.
@@ -152,14 +178,16 @@ pub async fn member_in_categories_between<'e>(
     .await
 }
 
-/// findUncategorizedByMemberId: no managed category yet, newest first (hidden accounts included).
+/// findUncategorizedByMemberId: the categorization queue, rows with no managed category yet on
+/// visible accounts, newest first. A hidden account counts nowhere in the budget, so a category
+/// on its rows would move no figure (#838).
 pub async fn uncategorized<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
 ) -> sqlx::Result<Vec<Transaction>> {
     crate::db::query_as::<Transaction>(&format!(
-        "SELECT {TX} {} WHERE a.member_id = $1 AND t.category_id IS NULL AND t.budget_neutral = false \
-         ORDER BY t.date DESC, t.id DESC",
+        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false AND t.category_id IS NULL \
+         AND t.budget_neutral = false ORDER BY t.date DESC, t.id DESC",
         member_join()
     ))
     .bind(member_id)
@@ -167,10 +195,12 @@ pub async fn uncategorized<'e>(
     .await
 }
 
-/// findChangeable: rows a new rule could change (no category, or one not set by hand).
+/// findChangeable: rows on visible accounts a new rule could change (no category, or one not set
+/// by hand).
 pub async fn changeable<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result<Vec<Transaction>> {
     crate::db::query_as::<Transaction>(&format!(
-        "SELECT {TX} {} WHERE a.member_id = $1 AND (t.category_id IS NULL OR t.category_manual = false) \
+        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false \
+         AND (t.category_id IS NULL OR t.category_manual = false) \
          AND t.budget_neutral = false ORDER BY t.date DESC, t.id DESC",
         member_join()
     ))

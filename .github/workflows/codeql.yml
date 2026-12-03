@@ -3,7 +3,7 @@ name: CodeQL
 on:
   pull_request:
   push:
-    branches: [main, '1.1.0', 'release/**']
+    branches: [main, 'release/**']
   schedule:
     - cron: '23 4 * * 1'
 
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -76,6 +76,12 @@ jobs:
               - '**/dist/**'
               - '**/target/**'
               - 'frontend/public/**'
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+              # desktop/src-tauri requires Linux WebKitGTK/GTK/AppIndicator dev packages
+              # and desktop/runtime/ for tauri-build, so keep Rust analysis on backend-rs/.
+              - 'desktop/src-tauri/**'
+              # Integration tests seed fixed fake passwords and keys; scanning them only
+              # yields hard-coded-credential false positives.
+              - 'backend-rs/tests/**'
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -186,6 +186,9 @@ describe('CorumTab', () => {
     renderTab()
 
     fireEvent.click(await screen.findByText('sync.corum.clearSession'))
+    expect(apiDelete).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.corum.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/corum/session'))
   })
@@ -268,7 +271,8 @@ describe('CorumTab', () => {
       renderTab()
 
       expect(await screen.findByText('sync.corum.life.synced')).toBeInTheDocument()
-      expect(screen.getByText(/scpi.sync.found/)).toBeInTheDocument()
+      // The accounts and the SCPI funds load independently: wait for both.
+      expect(await screen.findByText(/scpi.sync.found/)).toBeInTheDocument()
     })
   })
 })

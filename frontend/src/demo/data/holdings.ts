@@ -1,4 +1,5 @@
 import type { HoldingResponse } from '@/types/api'
+import { isoDate } from './dates'
 
 export const mockHoldings: Record<number, HoldingResponse[]> = {
   2: [
@@ -15,7 +16,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 412.5,
       pnlPercent: 17.7,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
     {
@@ -31,7 +32,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 600.0,
       pnlPercent: 22.1,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
     {
@@ -47,7 +48,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 660.0,
       pnlPercent: 22.8,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
     {
@@ -63,7 +64,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 4000.0,
       pnlPercent: 83.3,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
   ],
@@ -81,7 +82,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 1040.0,
       pnlPercent: 62.5,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
     {
@@ -97,7 +98,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 360.0,
       pnlPercent: 16.7,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
     {
@@ -113,7 +114,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 795.0,
       pnlPercent: 55.8,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
   ],
@@ -131,7 +132,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 325.0,
       pnlPercent: 18.1,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
     {
@@ -147,7 +148,7 @@ export const mockHoldings: Record<number, HoldingResponse[]> = {
       pnlEur: 180.0,
       pnlPercent: 15.8,
       priceUpdatedAt: new Date().toISOString(),
-      priceAsOf: new Date().toISOString().slice(0, 10),
+      priceAsOf: isoDate(new Date()),
       priceStale: false,
     },
   ],

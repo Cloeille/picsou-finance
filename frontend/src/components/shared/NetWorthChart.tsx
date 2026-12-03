@@ -3,10 +3,12 @@ import { useTranslation } from 'react-i18next'
 import { Area, AreaChart, CartesianGrid, Legend, Line, ReferenceLine, XAxis, YAxis } from 'recharts'
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
 import { TimeRangeSelector, type TimeRange } from '@/components/shared/TimeRangeSelector'
-import { formatDate, localeFromLanguage, capitalizeFirst } from '@/lib/utils'
+import { signedAmountClass } from '@/lib/money'
+import { cn, formatDate, localeFromLanguage, capitalizeFirst, toDate } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
 import { yAxisWidth, AXIS_PROPS } from '@/lib/chart-axis'
 import { EmptyChartState } from '@/components/shared/EmptyChartState'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { IntradayPoint } from '@/features/dashboard/api'
 
 interface TrajectoryOverlay {
@@ -38,6 +40,13 @@ interface NetWorthChartProps {
   todayMs?: number
   // Optional label for the today reference line.
   todayLabel?: string
+  // Optional label for the primary total series (tooltip + legend). Defaults to `dashboard.netWorth`.
+  totalLabel?: string
+  // Ranges offered by the selector. Defaults to every range.
+  ranges?: readonly TimeRange[]
+  // True while the caller is still fetching `data`: an empty series then shows a
+  // placeholder instead of the "no history" state.
+  loading?: boolean
 }
 
 function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
@@ -47,7 +56,7 @@ function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
     dataKey: string
     payload: { date?: string; timestamp?: string; total: number | null; invested?: number | null; pnl?: number | null; target?: number; projection?: number }
   }>
-  labels: { total: string; invested: string; target: string; projection: string; gainLoss: string; locale: string; currency: string }
+  labels: { total: string; invested: string; target: string; projection: string; performance: string; locale: string; currency: string }
   is24H: boolean
   // Callers that hide investment info (showInvested={false}, e.g. goal charts)
   // must not surface a gain/loss row either.
@@ -72,7 +81,7 @@ function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
   // locally, so debt can't be read as an investment loss (issue #18). Intraday
   // points carry no pnl → the row is omitted.
   const rowPnl = anchorItem.payload?.pnl
-  const gainLoss = typeof rowPnl === 'number' ? rowPnl : null
+  const gainLoss = typeof rowPnl === 'number' ? (rowPnl === 0 ? 0 : rowPnl) : null
   const targetItem = payload.find(p => p.dataKey === 'target' && p.value != null)
   const target = targetItem?.value ?? null
   const projectionItem = payload.find(p => p.dataKey === 'projection' && p.value != null)
@@ -82,6 +91,7 @@ function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
   const formattedDate = is24H && dateStr
     ? new Date(dateStr).toLocaleString(labels.locale, { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })
     : formatDate(dateStr, labels.locale)
+  const hasSeriesRows = total != null || hasInvested || target != null || projection != null
 
   return (
     <div className="rounded-xl bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10">
@@ -136,12 +146,12 @@ function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
       )}
       {showGainLoss && gainLoss !== null && (
         <>
-          <div className="my-1.5 border-t border-border" />
-          <div className="flex items-center justify-between gap-3 py-0.5">
-            <span className={`font-mono font-medium tabular-nums ${gainLoss >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-              {gainLoss >= 0 ? '+' : ''}{money.amount(gainLoss, labels.currency)}
+          {hasSeriesRows && <div className="my-1.5 border-t border-border" />}
+          <div className="flex items-center justify-end py-0.5">
+            <span className="sr-only">{labels.performance}</span>
+            <span className={cn('font-mono font-medium tabular-nums', signedAmountClass(gainLoss))}>
+              {gainLoss > 0 ? '+' : ''}{money.amount(gainLoss, labels.currency)}
             </span>
-            <span className="text-muted-foreground">{labels.gainLoss}</span>
           </div>
         </>
       )}
@@ -162,33 +172,77 @@ function filterByRange(data: NetWorthChartProps['data'], range: TimeRange) {
     case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
     default: return data
   }
-  return data.filter(p => new Date(p.date) >= from)
+  return data.filter(p => toDate(p.date) >= from)
 }
+
+function toAxisDate(value: string | number): Date {
+  return typeof value === 'string' ? toDate(value) : new Date(value)
+}
+
+const DAY_MS = 86_400_000
+const MONTH_ONLY_SPAN_DAYS = 95
 
 // Span-aware formatter -- the X axis is now a time scale fed numeric
 // timestamps, so we pick the format based on the actual visible span rather
 // than the (potentially-misleading) range button. Goals can stretch a short
 // "ALL" view across many months once the projection to deadline is drawn,
 // for example.
-function getXAxisFormatter(range: TimeRange, locale: string, spanMs: number) {
+function getXAxisFormatter(range: TimeRange, locale: string, spanMs: number, includeYear: boolean) {
   if (range === '24H') {
     return (value: string | number) =>
-      new Date(value).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })
+      toAxisDate(value).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })
   }
-  const day = 86_400_000
-  if (spanMs <= 60 * day) {
+  if (spanMs <= MONTH_ONLY_SPAN_DAYS * DAY_MS) {
     return (value: string | number) =>
-      new Date(value).toLocaleDateString(locale, { day: 'numeric', month: 'short' })
+      toAxisDate(value).toLocaleDateString(locale, { day: 'numeric', month: 'short' })
   }
-  if (spanMs <= 2 * 365 * day) {
+  if (!includeYear) {
     return (value: string | number) =>
-      capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short' }), locale)
+      capitalizeFirst(toAxisDate(value).toLocaleDateString(locale, { month: 'short' }), locale)
   }
   return (value: string | number) =>
-    capitalizeFirst(new Date(value).toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
+    capitalizeFirst(toAxisDate(value).toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
 }
 
-export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel }: NetWorthChartProps) {
+/**
+ * Explicit first-of-month ticks for multi-month spans (> 95 days), so a month-only
+ * formatter never repeats the same month label across weekly/bi-weekly ticks.
+ * Whenever more than 12 month boundaries fall inside the span (including an exact
+ * 1Y span starting on the 1st of a month), `includeYear` switches labels to
+ * month + 2-digit year so endpoints such as Dec 25 and Dec 26 stay distinct.
+ */
+function buildMonthTicks(startMs: number, endMs: number): { ticks: number[]; includeYear: boolean } | undefined {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs - startMs <= MONTH_ONLY_SPAN_DAYS * DAY_MS) {
+    return undefined
+  }
+  const start = new Date(startMs)
+  let year = start.getFullYear()
+  let month = start.getMonth()
+  if (new Date(year, month, 1).getTime() < startMs) {
+    month += 1
+    if (month > 11) {
+      month = 0
+      year += 1
+    }
+  }
+  const all: number[] = []
+  while (all.length < 600) {
+    const ms = new Date(year, month, 1).getTime()
+    if (ms > endMs) break
+    all.push(ms)
+    month += 1
+    if (month > 11) {
+      month = 0
+      year += 1
+    }
+  }
+  if (all.length === 0) return undefined
+  if (all.length <= 12) return { ticks: all, includeYear: false }
+  const step = [2, 3, 6, 12, 24, 36, 60].find(s => Math.ceil(all.length / s) <= 12) ?? Math.ceil(all.length / 12)
+  return { ticks: all.filter((_, i) => i % step === 0), includeYear: true }
+}
+
+export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel, totalLabel, ranges, loading = false }: NetWorthChartProps) {
   const money = useMoney()
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -196,13 +250,13 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
 
   const targetAt = useMemo(() => {
     if (!target) return null
-    const startMs = new Date(target.startDate).getTime()
-    const endMs = new Date(target.endDate).getTime()
+    const startMs = toDate(target.startDate).getTime()
+    const endMs = toDate(target.endDate).getTime()
     const span = endMs - startMs
     if (!Number.isFinite(span) || span <= 0) return null
     const slope = (target.endValue - target.startValue) / span
     return (iso: string) => {
-      const t = new Date(iso).getTime()
+      const t = toDate(iso).getTime()
       if (!Number.isFinite(t)) return null
       const clamped = Math.min(Math.max(t, startMs), endMs)
       return target.startValue + slope * (clamped - startMs)
@@ -215,13 +269,13 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
   // so the line doesn't drift past the deadline).
   const projectionAt = useMemo(() => {
     if (!projection) return null
-    const startMs = new Date(projection.startDate).getTime()
-    const endMs = new Date(projection.endDate).getTime()
+    const startMs = toDate(projection.startDate).getTime()
+    const endMs = toDate(projection.endDate).getTime()
     const span = endMs - startMs
     if (!Number.isFinite(span) || span <= 0) return null
     const slope = (projection.endValue - projection.startValue) / span
     return (iso: string) => {
-      const t = new Date(iso).getTime()
+      const t = toDate(iso).getTime()
       if (!Number.isFinite(t) || t < startMs) return null
       const clamped = Math.min(t, endMs)
       return projection.startValue + slope * (clamped - startMs)
@@ -249,7 +303,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
         }))
       : filterByRange(data, range).map(p => ({
           ...p,
-          dateMs: new Date(p.date).getTime(),
+          dateMs: toDate(p.date).getTime(),
           total: p.total,
         }))
 
@@ -258,7 +312,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     // "savings progress" -- showing them would make the chart misleading.
     const cropped = (() => {
       if (!target) return base
-      const startMs = new Date(target.startDate).getTime()
+      const startMs = toDate(target.startDate).getTime()
       if (!Number.isFinite(startMs)) return base
       return base.filter(p => p.dateMs >= startMs)
     })()
@@ -278,7 +332,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     // category.
     if (target && range === 'ALL' && targetAt) {
       const last = decorated[decorated.length - 1]
-      const deadlineMs = new Date(target.endDate).getTime()
+      const deadlineMs = toDate(target.endDate).getTime()
       const lastMs = last?.dateMs ?? -Infinity
       if (Number.isFinite(deadlineMs) && deadlineMs > lastMs) {
         decorated.push({
@@ -304,9 +358,11 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     money.tick,
   ), [filteredData, showInvested, money])
 
+  const resolvedTotalLabel = totalLabel ?? t('dashboard.netWorth')
+
   const chartConfig = useMemo(() => ({
     total: {
-      label: t('dashboard.netWorth'),
+      label: resolvedTotalLabel,
       color: 'var(--chart-1)',
     },
     invested: {
@@ -324,24 +380,31 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
       label: projection?.label ?? '',
       color: 'var(--muted-foreground)',
     },
-  }) satisfies ChartConfig, [t, target?.label, projection?.label])
+  }) satisfies ChartConfig, [t, resolvedTotalLabel, target?.label, projection?.label])
 
   const labels = useMemo(() => ({
-    total: t('dashboard.netWorth'),
+    total: resolvedTotalLabel,
     invested: t('dashboard.invested'),
     target: target?.label ?? '',
     projection: projection?.label ?? '',
-    gainLoss: t('dashboard.gainLoss'),
+    performance: t('dashboard.portfolioPerformance'),
     locale,
-    currency: 'EUR',
-  }), [t, locale, target?.label, projection?.label])
+    currency: money.currency,
+  }), [money.currency, t, resolvedTotalLabel, locale, target?.label, projection?.label])
+
+  const monthTicks = useMemo(() => {
+    if (is24H || !xDomain) return undefined
+    return buildMonthTicks(xDomain[0], xDomain[1])
+  }, [is24H, xDomain])
 
   const xAxisFormatter = useMemo(() => {
     const spanMs = xDomain ? xDomain[1] - xDomain[0] : 0
-    return getXAxisFormatter(range, locale, spanMs)
-  }, [range, locale, xDomain])
+    return getXAxisFormatter(range, locale, spanMs, monthTicks?.includeYear ?? false)
+  }, [range, locale, xDomain, monthTicks])
 
-  const isEmpty24H = is24H && filteredData.length === 0
+  const xTicks = monthTicks?.ticks
+
+  const isEmpty = filteredData.length === 0
 
   // The dashed "Capital invested" line is only drawn when the caller opts in
   // AND the data actually carries an `invested` value -- prevents legend lies.
@@ -357,10 +420,12 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
   return (
     <div>
       <div className="flex justify-end mb-3">
-        <TimeRangeSelector value={range} onChange={onRangeChange} />
+        <TimeRangeSelector value={range} onChange={onRangeChange} ranges={ranges} />
       </div>
-      {isEmpty24H ? (
-        <EmptyChartState />
+      {isEmpty && loading ? (
+        <Skeleton className="h-[250px] w-full rounded-xl" data-testid="net-worth-chart-loading" />
+      ) : isEmpty ? (
+        <EmptyChartState title={is24H ? undefined : t('dashboard.noHistoryForRange')} />
       ) : (
       <ChartContainer config={chartConfig} className="h-[250px] w-full [&>div>div]:!w-full [&>div>div>svg]:!w-full">
         <AreaChart data={filteredData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
@@ -381,6 +446,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
           type="number"
           dataKey="dateMs"
           domain={xDomain ?? ['dataMin', 'dataMax']}
+          ticks={xTicks}
           scale="time"
           {...AXIS_PROPS}
           tickFormatter={xAxisFormatter}

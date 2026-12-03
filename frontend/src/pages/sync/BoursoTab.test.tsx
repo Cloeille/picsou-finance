@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
@@ -72,6 +72,31 @@ describe('BoursoTab', () => {
     await vi.waitFor(() =>
       expect(apiPost).toHaveBeenCalledWith('/bourso/auth/complete', { processId: 'p1' }),
     )
+  })
+
+  it('lists what the last sync skipped: each PER on its own line, other banks as a count', async () => {
+    apiGet.mockResolvedValue({
+      data: {
+        ...DISCONNECTED,
+        isActive: true,
+        syncStatus: 'SUCCESS',
+        lastSyncCompletedAt: '2026-11-20T08:00:00Z',
+        skipped: [
+          { kind: 'PER_UNREADABLE', reason: 'PORTFOLIO_INCOMPLETE', accountName: 'PER Bourso', lastSyncedAt: '2026-11-12T08:00:00Z' },
+          { kind: 'PER_UNREADABLE', reason: 'UPSTREAM_FORMAT_CHANGED', accountName: null, lastSyncedAt: null },
+          { kind: 'THIRD_PARTY', reason: 'OUT_OF_SCOPE', accountName: null, lastSyncedAt: null },
+          { kind: 'THIRD_PARTY', reason: 'OUT_OF_SCOPE', accountName: null, lastSyncedAt: null },
+        ],
+      },
+    })
+
+    renderTab()
+
+    expect(await screen.findByText('sync.bourso.skipped.title')).toBeInTheDocument()
+    expect(screen.getByText('sync.bourso.skipped.count')).toBeInTheDocument()
+    expect(screen.getByText('sync.bourso.skipped.per')).toBeInTheDocument()
+    expect(screen.getByText('sync.bourso.skipped.perNew')).toBeInTheDocument()
+    expect(screen.getAllByText('sync.bourso.skipped.thirdParty')).toHaveLength(1)
   })
 
   it('signs in directly when BoursoBank asks for no second factor', async () => {
@@ -182,6 +207,9 @@ describe('BoursoTab', () => {
     renderTab()
 
     fireEvent.click(await screen.findByText('sync.bourso.clearSession'))
+    expect(apiDelete).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.bourso.clearSession' }))
 
     await vi.waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/bourso/session'))
   })

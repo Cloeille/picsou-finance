@@ -15,7 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { NumericInput } from '@/components/shared/NumericInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
-import { parseAmount } from '@/lib/utils'
+import { parseAmount, toLocalIsoDate } from '@/lib/utils'
 import type { PeerLoanRepayment, PeerLoanRepaymentRequest } from '@/types/api'
 
 interface PeerLoanRepaymentDialogProps {
@@ -55,7 +55,7 @@ export function PeerLoanRepaymentDialog({
   if (open !== wasOpen) {
     setWasOpen(open)
     if (open) {
-      setPaidOn(initial?.paidOn ?? new Date().toISOString().slice(0, 10))
+      setPaidOn(initial?.paidOn ?? toLocalIsoDate())
       setAmount(initial ? String(initial.amount) : '')
       setNote(initial?.note ?? '')
       setWithCashLeg(initial?.hasCashLeg ?? true)
@@ -111,11 +111,11 @@ export function PeerLoanRepaymentDialog({
 
           {accruedInterest > 0 && (
             <p className="text-sm text-muted-foreground">
-              {t('peerLoan.forecast.accruedHint')} <CurrencyDisplay value={accruedInterest} />
+              {t('peerLoan.forecast.accruedHint')} <CurrencyDisplay value={accruedInterest} className="text-foreground" />
             </p>
           )}
           <p className="text-sm text-muted-foreground">
-            {t('peerLoan.forecast.remainingHint')} <CurrencyDisplay value={remainingDue} />
+            {t('peerLoan.forecast.remainingHint')} <CurrencyDisplay value={remainingDue} className="text-foreground" />
           </p>
 
           <div className="space-y-2">

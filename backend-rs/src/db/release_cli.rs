@@ -1,13 +1,16 @@
-//! `picsou migrate`, `picsou verify`, and `picsou export-sqlite <output.db>`: database
+//! `picsou migrate`, `picsou verify`, `picsou export-sqlite <output.db>`, and
+//! `picsou export-archive <out>` / `picsou import-archive <in> [--replace]`: database
 //! maintenance subcommands. `migrate` and `verify` mirror the Java ReleaseMigrationCli used by
 //! `docker/deploy.sh` and the Helm pre-upgrade job; `export-sqlite` exports a live PostgreSQL
-//! database into a verified single-file SQLite database.
+//! database into a verified single-file SQLite database; the archive commands move an instance
+//! between the Docker and the desktop install (see `db::archive`).
 
 use std::path::Path;
 
 use sqlx::{Connection, PgConnection};
 
 use crate::config::{DatabaseConfig, Datasource, Env, SqliteTarget};
+use crate::db::archive::{self, ArchiveError, ExportSource};
 use crate::db::sqlite::SqliteDb;
 use crate::db::sqlite::export_pg::{self, ExportError};
 use crate::db::{connect, connect_options, flyway, schema};
@@ -20,7 +23,8 @@ pub async fn run(command: &str, env: &Env) -> i32 {
     run_with_args(command, &[], env).await
 }
 
-/// Runs `migrate`, `verify`, or `export-sqlite <output.db>` against the same database
+/// Runs `migrate`, `verify`, `export-sqlite <output.db>`, `export-archive <out>`, or
+/// `import-archive <in> [--replace]` against the same database
 /// configuration the server reads (`DATABASE_URL` or `SPRING_DATASOURCE_URL`,
 /// `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` / `POSTGRES_PASSWORD` /
 /// `PICSOU_SECRETS_DIR/postgres_password`); returns the exit code.
@@ -28,13 +32,44 @@ pub async fn run(command: &str, env: &Env) -> i32 {
 /// Only messages built from migration names, table names, and SQLSTATE codes are printed: a driver
 /// error can carry the host, the user or SQL text.
 pub async fn run_with_args(command: &str, args: &[String], env: &Env) -> i32 {
-    if command != "migrate" && command != "verify" && command != "export-sqlite" {
-        eprintln!("Command must be migrate, verify, or export-sqlite.");
+    if !matches!(
+        command,
+        "migrate" | "verify" | "export-sqlite" | "export-archive" | "import-archive"
+    ) {
+        eprintln!(
+            "Command must be migrate, verify, export-sqlite, export-archive, or import-archive."
+        );
         return 1;
     }
-    if command == "export-sqlite" && args.len() != 1 {
-        eprintln!("Usage: picsou export-sqlite <output.db>");
-        return 1;
+    if command == "export-archive" {
+        if is_help_flag(args) {
+            println!("Usage: picsou export-archive <output.picsou-archive>");
+            return 0;
+        }
+        if args.len() != 1 {
+            eprintln!("Usage: picsou export-archive <output.picsou-archive>");
+            return 1;
+        }
+    }
+    if command == "import-archive" {
+        if is_help_flag(args) {
+            println!("Usage: picsou import-archive <input.picsou-archive> [--replace]");
+            return 0;
+        }
+        if !import_args_valid(args) {
+            eprintln!("Usage: picsou import-archive <input.picsou-archive> [--replace]");
+            return 1;
+        }
+    }
+    if command == "export-sqlite" {
+        if is_help_flag(args) {
+            println!("Usage: picsou export-sqlite <output.db>");
+            return 0;
+        }
+        if args.len() != 1 {
+            eprintln!("Usage: picsou export-sqlite <output.db>");
+            return 1;
+        }
     }
     let database = match resolve_database(env) {
         Ok(database) => database,
@@ -45,6 +80,14 @@ pub async fn run_with_args(command: &str, args: &[String], env: &Env) -> i32 {
             return 1;
         }
     };
+    if command == "export-archive" {
+        return run_export_archive(database, Path::new(&args[0]), env).await;
+    }
+    if command == "import-archive" {
+        let replace = args.iter().any(|a| a == "--replace");
+        let input = args.iter().find(|a| *a != "--replace").map(Path::new);
+        return run_import_archive(database, input.unwrap_or(Path::new("")), replace, env).await;
+    }
     if command == "export-sqlite" {
         return match database {
             DatabaseConfig::Postgres(datasource) => {
@@ -188,6 +231,118 @@ async fn run_export_sqlite(datasource: &Datasource, output: &Path) -> i32 {
     }
 }
 
+fn is_help_flag(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--help" || a == "-h")
+}
+
+fn import_args_valid(args: &[String]) -> bool {
+    let files = args.iter().filter(|a| *a != "--replace").count();
+    let flags = args.len() - files;
+    files == 1 && flags <= 1
+}
+
+fn report_archive_failure(what: &str, error: &ArchiveError) -> i32 {
+    eprintln!("{what} failed.");
+    match error {
+        ArchiveError::Export(ExportError::Postgres { table, source }) => {
+            for line in diagnose_sql(
+                source,
+                &format!("PostgreSQL read failed on table [{table}]"),
+            ) {
+                eprintln!("{line}");
+            }
+        }
+        other => eprintln!("Reason: {other}"),
+    }
+    1
+}
+
+async fn run_export_archive(database: DatabaseConfig, output: &Path, env: &Env) -> i32 {
+    const WHAT: &str = "Archive export";
+    let outcome = match database {
+        DatabaseConfig::Postgres(datasource) => {
+            let pool = match connect(&datasource).await {
+                Ok(pool) => pool,
+                Err(e) => {
+                    eprintln!("{WHAT} failed.");
+                    for line in diagnose_sql(&e, "the database is unreachable") {
+                        eprintln!("{line}");
+                    }
+                    return 1;
+                }
+            };
+            let outcome = archive::export_archive(ExportSource::Postgres(&pool), output, env).await;
+            pool.close().await;
+            outcome
+        }
+        DatabaseConfig::Sqlite(SqliteTarget::File(path)) => {
+            archive::export_archive(ExportSource::Sqlite(&path), output, env).await
+        }
+        DatabaseConfig::Sqlite(SqliteTarget::InMemory) => {
+            eprintln!("{WHAT} failed.");
+            eprintln!("Reason: SQLite maintenance commands require a file-backed database URL");
+            return 1;
+        }
+    };
+    match outcome {
+        Ok(report) => {
+            println!(
+                "Archived {} tables ({} rows, source {}, encryption key{}) to {}.",
+                report.tables,
+                report.rows,
+                report.source_engine.as_str(),
+                if report.enablebanking_key {
+                    " and Enable Banking key"
+                } else {
+                    ""
+                },
+                output.display(),
+            );
+            0
+        }
+        Err(err) => report_archive_failure(WHAT, &err),
+    }
+}
+
+async fn run_import_archive(
+    database: DatabaseConfig,
+    input: &Path,
+    replace: bool,
+    env: &Env,
+) -> i32 {
+    const WHAT: &str = "Archive import";
+    let path = match database {
+        DatabaseConfig::Sqlite(SqliteTarget::File(path)) => path,
+        DatabaseConfig::Sqlite(SqliteTarget::InMemory) => {
+            eprintln!("{WHAT} failed.");
+            eprintln!("Reason: SQLite maintenance commands require a file-backed database URL");
+            return 1;
+        }
+        DatabaseConfig::Postgres(_) => {
+            eprintln!("{WHAT} failed.");
+            eprintln!(
+                "Reason: importing into PostgreSQL is not supported yet, see #865; point DATABASE_URL at a SQLite file."
+            );
+            return 1;
+        }
+    };
+    match archive::import_archive(input, &path, replace, env).await {
+        Ok(report) => {
+            println!(
+                "Imported {} tables ({} rows) into {}.",
+                report.tables,
+                report.rows,
+                path.display()
+            );
+            if let Some(dir) = &report.backup_dir {
+                println!("Previous data moved to {}.", dir.display());
+            }
+            0
+        }
+        Err(err) => report_archive_failure(WHAT, &err),
+    }
+}
+
 fn diagnose_export(error: &ExportError) -> Vec<String> {
     match error {
         ExportError::Postgres { table, source } => diagnose_sql(
@@ -203,7 +358,8 @@ fn diagnose_export(error: &ExportError) -> Vec<String> {
         | ExportError::UnsupportedType { .. }
         | ExportError::RowCountMismatch { .. }
         | ExportError::ForeignKeyViolations(_)
-        | ExportError::IntegrityFailed(_) => vec![format!("Reason: {error}")],
+        | ExportError::IntegrityFailed(_)
+        | ExportError::SchemaMismatch(_) => vec![format!("Reason: {error}")],
     }
 }
 
@@ -320,5 +476,28 @@ mod tests {
         // Missing both URLs errors with a message naming both variables.
         let err = resolve_database(&Env::default()).expect_err("missing URL must fail");
         assert!(err.contains("DATABASE_URL") && err.contains("SPRING_DATASOURCE_URL"));
+    }
+
+    #[tokio::test]
+    async fn help_flag_prints_usage_without_touching_database_or_files() {
+        let empty_env = Env::default();
+        for cmd in ["export-archive", "import-archive", "export-sqlite"] {
+            assert_eq!(
+                run_with_args(cmd, &["--help".to_owned()], &empty_env).await,
+                0,
+                "{cmd} --help"
+            );
+            assert_eq!(
+                run_with_args(cmd, &["-h".to_owned()], &empty_env).await,
+                0,
+                "{cmd} -h"
+            );
+        }
+        // Explicit relative paths such as `./--help` are treated as filenames, not help flags.
+        assert!(!is_help_flag(&["./--help".to_owned()]));
+        assert_eq!(
+            run_with_args("export-archive", &["./--help".to_owned()], &empty_env).await,
+            1
+        );
     }
 }

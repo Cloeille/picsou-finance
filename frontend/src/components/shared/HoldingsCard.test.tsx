@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import type { PortfolioLine } from '@/features/accounts/hooks'
+import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
 import { StubImage } from '@/test/stubImage'
 const { modalRender } = vi.hoisted(() => ({ modalRender: vi.fn() }))
 
@@ -27,8 +29,8 @@ vi.mock('@/lib/utils', async (importOriginal) => ({
   formatDate: (value: string) => value,
   formatTimeAgo: (value: string) => value,
 }))
-vi.mock('@/components/shared/HoldingDetailModal', () => ({
-  HoldingDetailModal: ({ line }: { line: PortfolioLine | null }) => {
+vi.mock('@/components/shared/HoldingDetailSheet', () => ({
+  HoldingDetailSheet: ({ line }: { line: PortfolioLine | null }) => {
     modalRender(line)
     return line ? <div data-testid="holding-detail-modal">{line.ticker}</div> : null
   },
@@ -167,12 +169,24 @@ describe('HoldingsCard', () => {
     expect(screen.getByTestId('holding-detail-modal')).toHaveTextContent('AI.PA')
   })
 
+  it('opens a real holding via keyboard Enter while leaving cash rows non-interactive', () => {
+    setPortfolioData([perEuroLine, normalLine])
+    render(<HoldingsCard />)
+
+    const holdingRow = screen.getByRole('button', { name: /Air Liquide/ })
+    expect(holdingRow).toHaveAttribute('tabindex', '0')
+    expect(screen.queryByRole('button', { name: /PER euro fund/ })).not.toBeInTheDocument()
+
+    fireEvent.keyDown(holdingRow, { key: 'Enter' })
+    expect(screen.getByTestId('holding-detail-modal')).toHaveTextContent('AI.PA')
+  })
+
   it('shows the stale bank NAV date in amber on the portfolio value', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-08-19T12:00:00Z'))
     setPortfolioData([staleNavLine])
 
-    render(<HoldingsCard />)
+    render(<TooltipProvider><HoldingsCard /></TooltipProvider>)
 
     expect(screen.getByText('950')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'accounts.priceAsOf 2026-08-18' }))
@@ -184,7 +198,7 @@ describe('HoldingsCard', () => {
     vi.setSystemTime(new Date('2026-08-19T12:00:00Z'))
     setPortfolioData([freshQuoteLine])
 
-    render(<HoldingsCard />)
+    render(<TooltipProvider><HoldingsCard /></TooltipProvider>)
 
     expect(screen.getByRole('img', { name: 'accounts.priceLive' }))
       .toHaveClass('bg-emerald-500')
@@ -272,5 +286,28 @@ describe('HoldingsCard', () => {
 
     expect(screen.getByText('AI.P')).toBeInTheDocument()
     expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('colours non-zero P&L percentages by sign and keeps zero in Ledger Ink', () => {
+    setPortfolioData([
+      { ...normalLine, id: 'gain', name: 'GainCo', valueEur: 300, pnlPercent: 12.5 },
+      { ...normalLine, id: 'loss', name: 'LossCo', valueEur: 200, pnlPercent: -4.2 },
+      { ...normalLine, id: 'flat', name: 'FlatCo', valueEur: 100, pnlPercent: 0 },
+    ])
+
+    render(<HoldingsCard />)
+
+    const gainPct = screen.getByText(/\+12[.,]5\s?%/)
+    expect(gainPct).toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(gainPct).not.toHaveClass('text-muted-foreground')
+
+    const lossPct = screen.getByText(/-4[.,]2\s?%/)
+    expect(lossPct).toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(lossPct).not.toHaveClass('text-muted-foreground')
+
+    const flatPct = screen.getByText(/^0[.,]0\s?%$/)
+    expect(flatPct).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
+    expect(flatPct).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(flatPct).not.toHaveClass('text-muted-foreground')
   })
 })

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -20,6 +20,7 @@ import {
 } from '@phosphor-icons/react'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { extractErrorMessage, formatApiError } from '@/lib/errors'
+import { isHttpUrl } from '@/lib/utils'
 import {
   useBankSyncStatus,
   useCompleteBankSync,
@@ -30,24 +31,38 @@ import {
   useWiseStatus,
 } from '@/features/sync/hooks'
 import { useConnectorError } from '@/features/sync/use-connector-error'
+import {
+  buildEnableBankingCallbackPath,
+  openDesktopEnableBankingAuth,
+  shouldUseDesktopEnableBankingWindow,
+} from '@/features/desktop/enable-banking'
+import { useAppStore } from '@/stores/app-store'
 
 type CallbackStatus = 'completing' | 'done' | 'error'
+
+const NO_ACCOUNTS_CODE = 'ENABLE_BANKING_NO_ACCOUNTS'
+
+function redirectToAuthLink(authLink: string) {
+  if (!isHttpUrl(authLink)) return
+  window.location.href = authLink
+}
 
 function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
   switch (status) {
     case 'LINKED': return 'default'
     case 'CREATED': return 'secondary'
     case 'EXPIRED': return 'outline'
-    case 'FAILED': return 'destructive'
+    case 'FAILED':
+    case 'NO_ACCOUNTS': return 'destructive'
     default: return 'outline'
   }
 }
 
-// FAILED keeps a custom tint: the destructive variant measures about 3:1 in dark mode.
 function statusClasses(status: string): string {
   switch (status) {
     case 'EXPIRED': return 'bg-muted text-muted-foreground'
-    case 'FAILED': return 'bg-red-500/10 text-red-600 dark:text-red-400'
+    case 'FAILED':
+    case 'NO_ACCOUNTS': return 'bg-destructive/10 text-destructive'
     default: return ''
   }
 }
@@ -86,12 +101,6 @@ function WiseJarsHint({ onOpenWiseJars }: { onOpenWiseJars?: () => void }) {
   )
 }
 
-function cleanBankCallbackUrl() {
-  if (window.location.pathname.endsWith('/sync/callback')) {
-    window.history.replaceState(window.history.state, '', '/sync?tab=banks')
-  }
-}
-
 interface BankSyncTabProps {
   onOpenWiseJars?: () => void
 }
@@ -99,6 +108,9 @@ interface BankSyncTabProps {
 export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
   const { t } = useTranslation()
   const [searchParams] = useSearchParams()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const desktopMode = useAppStore((s) => s.desktopMode)
 
   const [deleteId, setDeleteId] = useState<number | null>(null)
   const [callbackStatus, setCallbackStatus] = useState<CallbackStatus | null>(null)
@@ -106,10 +118,21 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
   const initiateErr = useConnectorError()
   const retryErr = useConnectorError()
   const [retryingIds, setRetryingIds] = useState<Set<number>>(() => new Set())
+  const [authWindowOpen, setAuthWindowOpen] = useState(false)
+  const [reconnectingWindowId, setReconnectingWindowId] = useState<number | null>(null)
   const handledCode = useRef<string | null>(null)
+  const handledError = useRef<string | null>(null)
 
   const { mutate: completeSync } = useCompleteBankSync()
   const { setError: setCallbackError } = callbackErr
+
+  const cleanBankCallbackUrl = useCallback(() => {
+    if (location.pathname.endsWith('/sync/callback')) {
+      navigate('/sync?tab=banks', { replace: true })
+    } else if (window.location.pathname.endsWith('/sync/callback')) {
+      window.history.replaceState(window.history.state, '', '/sync?tab=banks')
+    }
+  }, [location.pathname, navigate])
 
   const completeCallback = useCallback((code: string, state: string | null) => {
     completeSync({ code, state }, {
@@ -119,11 +142,17 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         cleanBankCallbackUrl()
       },
       onError: (err: unknown) => {
+        const errorCode = extractTypedErrorCode(err)
         setCallbackStatus('error')
-        setCallbackError(extractErrorMessage(err), extractTypedErrorCode(err))
+        if (errorCode === NO_ACCOUNTS_CODE) {
+          setCallbackError(t('sync.banks.noAccountsError'), errorCode)
+          cleanBankCallbackUrl()
+        } else {
+          setCallbackError(extractErrorMessage(err), errorCode)
+        }
       },
     })
-  }, [completeSync, setCallbackError])
+  }, [completeSync, setCallbackError, cleanBankCallbackUrl, t])
 
   useEffect(() => {
     const code = searchParams.get('code')
@@ -131,18 +160,61 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
       handledCode.current = code
       setCallbackStatus('completing')
       completeCallback(code, searchParams.get('state'))
+      return
     }
-  }, [searchParams, completeCallback])
+    const oauthError = searchParams.get('error')
+    if (!oauthError) {
+      handledError.current = null
+      return
+    }
+    if (oauthError !== handledError.current) {
+      handledError.current = oauthError
+      const detail = searchParams.get('error_description') || oauthError
+      setCallbackStatus('error')
+      setCallbackError(detail, null)
+      cleanBankCallbackUrl()
+    }
+  }, [searchParams, completeCallback, setCallbackError, cleanBankCallbackUrl])
 
   const { data: connections, isLoading: connectionsLoading } = useBankSyncStatus()
   const initiateMutation = useInitiateBankSync()
   const retryMutation = useRetryBankSync()
 
+  async function openAuthLink(
+    authLink: string,
+    onError: (err: unknown) => void,
+    reconnectId?: number,
+  ) {
+    if (!isHttpUrl(authLink)) {
+      onError(new Error(t('sync.banks.initiateError')))
+      return
+    }
+    if (!shouldUseDesktopEnableBankingWindow(desktopMode)) {
+      redirectToAuthLink(authLink)
+      return
+    }
+    setAuthWindowOpen(true)
+    if (reconnectId !== undefined) setReconnectingWindowId(reconnectId)
+    try {
+      const outcome = await openDesktopEnableBankingAuth(authLink)
+      if (outcome.status === 'callback') {
+        navigate(buildEnableBankingCallbackPath(outcome.query), { replace: true })
+      }
+    } catch (err: unknown) {
+      onError(err)
+    } finally {
+      setAuthWindowOpen(false)
+      setReconnectingWindowId(null)
+    }
+  }
+
   function handleInitiate(institutionId: string, institutionName: string) {
     initiateMutation.mutate({ institutionId, institutionName }, {
       onSuccess: (data) => {
         initiateErr.setError(null)
-        window.location.href = data.authLink
+        void openAuthLink(data.authLink, (err) => {
+          initiateErr.setError(extractErrorMessage(err, t('sync.banks.initiateError')), extractTypedErrorCode(err))
+        })
       },
       onError: (err: unknown) => {
         initiateErr.setError(extractErrorMessage(err, t('sync.banks.initiateError')), extractTypedErrorCode(err))
@@ -156,7 +228,11 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
       await retryMutation.mutateAsync(id, {
         onSuccess: () => retryErr.setError(null),
         onError: (err: unknown) => {
-          retryErr.setError(formatApiError(err, t, 'sync.banks.callbackError'), extractTypedErrorCode(err))
+          const errorCode = extractTypedErrorCode(err)
+          const message = errorCode === NO_ACCOUNTS_CODE
+            ? t('sync.banks.noAccountsError')
+            : formatApiError(err, t, 'sync.banks.callbackError')
+          retryErr.setError(message, errorCode)
         },
       })
     } catch {
@@ -178,7 +254,15 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
     reconnectMutation.mutate(id, {
       onSuccess: (data) => {
         retryErr.setError(null)
-        if (data.authLink) window.location.href = data.authLink
+        if (data.authLink) {
+          void openAuthLink(
+            data.authLink,
+            (err) => {
+              retryErr.setError(formatApiError(err, t, 'sync.banks.initiateError'), extractTypedErrorCode(err))
+            },
+            id,
+          )
+        }
       },
       onError: (err: unknown) => {
         retryErr.setError(formatApiError(err, t, 'sync.banks.initiateError'), extractTypedErrorCode(err))
@@ -210,7 +294,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
               <CircleNotch className="size-4 animate-spin text-primary" />
             )}
             {callbackStatus === 'done' && (
-              <CheckCircle className="size-4 text-emerald-600 dark:text-emerald-400" />
+              <CheckCircle className="size-4 text-emerald-700 dark:text-emerald-400" />
             )}
             {callbackStatus === 'error' && (
               <Warning className="size-4 text-destructive" />
@@ -258,7 +342,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
       <InstitutionSearch
         layout="page"
         onConnect={handleInitiate}
-        connecting={initiateMutation.isPending}
+        connecting={initiateMutation.isPending || authWindowOpen}
       />
 
       {/* Active connections */}
@@ -285,62 +369,100 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
               {t('sync.banks.psd2ScopeNote')}
             </p>
             {connections.map(conn => {
+              const isNoAccounts = conn.errorCode === NO_ACCOUNTS_CODE
+              const displayStatus = isNoAccounts ? 'NO_ACCOUNTS' : conn.status
               const isRetrying = retryingIds.has(conn.id)
               const isReconnecting =
-                reconnectMutation.isPending && reconnectMutation.variables === conn.id
+                (reconnectMutation.isPending && reconnectMutation.variables === conn.id) ||
+                reconnectingWindowId === conn.id
 
               return <div key={conn.id} className="space-y-2">
                 <Card size="sm">
-                  <CardContent className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <span className="text-sm font-medium">{conn.institutionName}</span>
-                      <Badge
-                        variant={statusVariant(conn.status)}
-                        className={statusClasses(conn.status)}
-                      >
-                        {t(`sync.connectionStatus.${conn.status}`, { defaultValue: conn.status })}
-                      </Badge>
+                  <CardContent className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-3">
+                        <span className="text-sm font-medium">{conn.institutionName}</span>
+                        <Badge
+                          variant={statusVariant(displayStatus)}
+                          className={statusClasses(displayStatus)}
+                        >
+                          {t(`sync.connectionStatus.${displayStatus}`, { defaultValue: displayStatus })}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {isNoAccounts && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              title={t('sync.banks.reconnect')}
+                              onClick={() => handleReconnect(conn.id)}
+                              disabled={isReconnecting}
+                            >
+                              {isReconnecting
+                                ? <CircleNotch className="size-4 animate-spin" />
+                                : <ArrowSquareOut className="size-4" />}
+                              {t('sync.banks.reconnect')}
+                            </Button>
+                            <ReportConnectorIssueButton
+                              connectorId="enable-banking"
+                              errorCode={NO_ACCOUNTS_CODE}
+                              iconOnly
+                            />
+                          </>
+                        )}
+                        {conn.status === 'FAILED' && !isNoAccounts && (
+                          <>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              title={t('sync.banks.retry')}
+                              aria-label={t('sync.banks.retry')}
+                              onClick={() => void handleRetry(conn.id)}
+                              disabled={isRetrying || isReconnecting}
+                            >
+                              {isRetrying
+                                ? <CircleNotch className="size-4 animate-spin" />
+                                : <ArrowsClockwise className="size-4" />}
+                            </Button>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              title={t('sync.banks.reconnect')}
+                              aria-label={t('sync.banks.reconnect')}
+                              onClick={() => handleReconnect(conn.id)}
+                              disabled={isRetrying || isReconnecting}
+                            >
+                              {isReconnecting
+                                ? <CircleNotch className="size-4 animate-spin" />
+                                : <ArrowSquareOut className="size-4" />}
+                            </Button>
+                            <ReportConnectorIssueButton
+                              connectorId="enable-banking"
+                              errorCode="SYNC_FAILED"
+                              iconOnly
+                            />
+                          </>
+                        )}
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={t('sync.banks.delete')}
+                          onClick={() => setDeleteId(conn.id)}
+                        >
+                          <Trash className="size-4 text-destructive" />
+                        </Button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {conn.status === 'FAILED' && (
-                        <>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            title={t('sync.banks.retry')}
-                            onClick={() => void handleRetry(conn.id)}
-                            disabled={isRetrying || isReconnecting}
-                          >
-                            {isRetrying
-                              ? <CircleNotch className="size-4 animate-spin" />
-                              : <ArrowsClockwise className="size-4" />}
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            title={t('sync.banks.reconnect')}
-                            onClick={() => handleReconnect(conn.id)}
-                            disabled={isRetrying || isReconnecting}
-                          >
-                            {isReconnecting
-                              ? <CircleNotch className="size-4 animate-spin" />
-                              : <ArrowSquareOut className="size-4" />}
-                          </Button>
-                          <ReportConnectorIssueButton
-                            connectorId="enable-banking"
-                            errorCode="SYNC_FAILED"
-                            iconOnly
-                          />
-                        </>
-                      )}
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => setDeleteId(conn.id)}
+                    {isNoAccounts && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-sm text-foreground"
                       >
-                        <Trash className="size-4 text-destructive" />
-                      </Button>
-                    </div>
+                        <Warning className="mt-0.5 size-4 shrink-0 text-destructive" />
+                        <span>{t('sync.banks.noAccountsError')}</span>
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
                 {WISE_INSTITUTION.test(conn.institutionName) && <WiseJarsHint onOpenWiseJars={onOpenWiseJars} />}

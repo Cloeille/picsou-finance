@@ -72,6 +72,17 @@ If neither the authenticated page nor the one-time-code form appears before the
 login deadline, the attempt is reported as an upstream availability failure.
 A timeout is not treated as proof that the submitted credentials were invalid.
 
+The login is detected when the SPA's `/oauth-pkce/token` request fires, but the
+SPA writes the tokens the `api.fortuneo.fr` calls need to web storage only once
+that request's response is back. The sidecar therefore waits for the response,
+then for sessionStorage and localStorage to stop changing, before it saves the
+session (both waits are bounded). A snapshot taken earlier lacked the tokens and
+the first `/accounts` call got a 401 right after a successful login.
+`wait_for_load_state("networkidle")` does not cover this: the SPA does not
+navigate, so it returns at once. When `/accounts` reopens the session, the saved
+sessionStorage is installed by an init script before any page script runs, so the
+SPA boots signed in instead of finding no session.
+
 The authenticated browser state is encrypted by the backend before it is
 stored. Session status lookups are scoped to the current member. Startup
 recovery enumerates members at the system boundary, then repairs interrupted
@@ -203,10 +214,35 @@ to recover earlier closing balances. Days without activity carry the prior
 closing balance. Existing snapshots for the ledger range are loaded once before
 the replay, so long histories do not issue one repository query per movement.
 
+Only the synced ledger is walked: manual rows on a synced account are annotations
+and never move the balance. Account types whose balance is not a ledger sum, and
+liabilities (whose rows include pending card lines that are not settled
+movements), are skipped. A foreign-currency account is walked in its native
+currency (converting any row booked in another currency through EUR at the same
+rate) and each derived day is converted to EUR once, so the anchor and the
+derived days share the same rate basis. Before any row is written, the walk is
+reconciled against the snapshots already stored (0.01 EUR tolerance, allowing a
+past day's snapshot to reflect an intraday balance before that day's movements
+settled): the account is skipped when the walk disagrees with an existing
+snapshot. This check detects only inconsistencies exposed by existing snapshots
+-- with only the anchor stored it cannot establish ledger completeness -- and
+existing rows are never overwritten, so a wrong derived day would persist.
+
 For securities accounts, quantities are replayed forward from the first trade in
 the ledger and valued day by day against `price_snapshot`. A day where any held
 instrument has no price is skipped rather than valued at a stale one, so a gap
 in the curve means "not established", never "worth nothing".
+
+The replay is anchored to the holdings the account reports today. A reverse
+split, a conversion or a delisting reaches the ledger as movements that are
+neither BUY nor SELL (the old shares out, new ones in), so a forward replay never
+sees the old shares leave and would value them at the new line's price for every
+later day. For each traded ticker, the shares the replay still counts beyond
+today's holding are taken off every day, and the day's cost basis follows at the
+position's average. The date of such a movement is unknown, so the history before
+it understates rather than invents value. Shares held beyond the replay (a
+transfer in) are left alone, and an account that reports no holdings is replayed
+as before.
 
 Prices for every traded ticker and existing account snapshots are loaded in two
 range queries before the daily replay. The day loop performs no repository
@@ -303,7 +339,7 @@ They must be deleted after diagnosis and must not be attached to public issues.
   adapter and its typed transport records.
 - `backend-rs/src/connectors/fortuneo/sync.rs` — sync
   orchestration and persistence.
-- `backend-rs/src/connectors/fortuneo/history.rs` —
+- `backend-rs/src/ledger/reconstruct.rs` — shared
   historical balance reconstruction.
 - `frontend/src/components/sync/FortuneoPanel.tsx` — shared authentication and
   sync UI.

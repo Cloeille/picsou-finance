@@ -23,8 +23,8 @@ use picsou::native_sidecars::bourso::virtual_pad::{
 use picsou::native_sidecars::bourso::{
     BoursoConfig, MAX_MOVEMENT_PAGES, NativeBourso, extract_brs_config, extract_form_token,
     is_fraud_education_page, json_success_body, notice_dismiss_link,
-    redirects_to_identity_selector, redirects_to_profile_notice, same_origin_url,
-    strong_auth_params, validate_api_url,
+    redirects_to_identity_selector, redirects_to_logout, redirects_to_profile_notice,
+    same_origin_url, strong_auth_params, validate_api_url,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -1706,6 +1706,29 @@ fn operations_rib_and_page_extractors() {
     )));
 
     let base = "https://clients.boursobank.com";
+    for logout in [
+        "/se-deconnecter?expire=1",
+        "/se-deconnecter/",
+        "https://other.example/se-deconnecter",
+    ] {
+        assert!(redirects_to_logout(StatusCode::FOUND, Some(logout), base));
+    }
+    assert!(!redirects_to_logout(
+        StatusCode::OK,
+        Some("/se-deconnecter"),
+        base
+    ));
+    assert!(!redirects_to_logout(
+        StatusCode::FOUND,
+        Some("/se-deconnecter-x"),
+        base
+    ));
+    assert!(!redirects_to_logout(
+        StatusCode::FOUND,
+        Some("/?next=/se-deconnecter"),
+        base
+    ));
+    assert!(!redirects_to_logout(StatusCode::FOUND, None, base));
     assert!(redirects_to_identity_selector(
         StatusCode::FOUND,
         Some("/connexion/lister-identites"),
@@ -1769,6 +1792,18 @@ fn operations_rib_and_page_extractors() {
 }
 
 // ─── Wiremock End-to-End Flow Tests ─────────────────────────────────────────
+
+/// A page that sends the session to the logout page, over any mock of that page.
+async fn mount_logout_redirect(server: &MockServer, page: &str) {
+    Mock::given(method("GET"))
+        .and(path(page))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/se-deconnecter?expire=1"),
+        )
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
 
 async fn mount_standard_accounts(server: &MockServer, dashboard: &str, trading: Value) {
     let api_base = format!("{}/services/api/v1.7", server.uri());
@@ -2144,8 +2179,16 @@ async fn collect_accounts_full_flow_av_per_identity_notice_and_history_edges() {
         )
         .await
         .unwrap();
-    let list = accounts.as_array().unwrap();
+    let list = accounts["accounts"].as_array().unwrap();
     assert_eq!(list.len(), 3);
+    // The fixture dashboard aggregates two accounts from other banks: reported, never an id.
+    assert_eq!(
+        accounts["skipped"],
+        json!([
+            { "kind": "THIRD_PARTY", "reason": "OUT_OF_SCOPE", "externalId": null },
+            { "kind": "THIRD_PARTY", "reason": "OUT_OF_SCOPE", "externalId": null }
+        ])
+    );
 
     let checking = list.iter().find(|a| a["type"] == "CHECKING").unwrap();
     assert_eq!(checking["externalId"], format!("bourso_{CHECKING_ID}"));
@@ -2187,7 +2230,7 @@ async fn collect_accounts_full_flow_av_per_identity_notice_and_history_edges() {
         )
         .await
         .unwrap();
-    let av = av_res
+    let av = av_res["accounts"]
         .as_array()
         .unwrap()
         .iter()
@@ -2217,7 +2260,7 @@ async fn collect_accounts_full_flow_av_per_identity_notice_and_history_edges() {
         )
         .await
         .unwrap();
-    let per = per_res
+    let per = per_res["accounts"]
         .as_array()
         .unwrap()
         .iter()
@@ -2249,14 +2292,15 @@ async fn collect_accounts_full_flow_av_per_identity_notice_and_history_edges() {
         )
         .await
         .unwrap();
-    assert!(
-        !skipped
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|a| a["type"] == "PER")
-    );
-    assert_eq!(skipped.as_array().unwrap().len(), 3);
+    let synced = skipped["accounts"].as_array().unwrap();
+    assert!(!synced.iter().any(|a| a["type"] == "PER"));
+    assert_eq!(synced.len(), 3);
+    // Reported with its id, so the backend can name the account it keeps stale.
+    assert!(skipped["skipped"].as_array().unwrap().contains(&json!({
+        "kind": "PER_UNREADABLE",
+        "reason": "PORTFOLIO_INCOMPLETE",
+        "externalId": format!("bourso_{PER_ID}")
+    })));
 
     // 4. PER outage (503) fails whole sync; PER 401 expires session.
     let per_503_server = MockServer::start().await;
@@ -2356,7 +2400,7 @@ async fn identity_selector_and_profile_notice_flows() {
         )
         .await
         .unwrap();
-    assert_eq!(res.as_array().unwrap().len(), 3);
+    assert_eq!(res["accounts"].as_array().unwrap().len(), 3);
     assert_eq!(switched.load(Ordering::SeqCst), 1);
 
     // 2. Profile notice postponed once via /ignorer-bloquante/...
@@ -2431,7 +2475,7 @@ async fn identity_selector_and_profile_notice_flows() {
         )
         .await
         .unwrap();
-    assert_eq!(res2.as_array().unwrap().len(), 3);
+    assert_eq!(res2["accounts"].as_array().unwrap().len(), 3);
     assert_eq!(dismissed.load(Ordering::SeqCst), 1);
 }
 
@@ -2487,7 +2531,7 @@ async fn history_deadline_pagination_cap_and_session_expiry() {
         )
         .await
         .unwrap();
-    let list = res.as_array().unwrap();
+    let list = res["accounts"].as_array().unwrap();
     let checking = list.iter().find(|a| a["type"] == "CHECKING").unwrap();
     assert_eq!(checking["transactionWarning"], "TRANSACTIONS_UNAVAILABLE");
     assert_eq!(checking["iban"], "FR7630006000011234567890189");
@@ -2575,6 +2619,77 @@ async fn history_deadline_pagination_cap_and_session_expiry() {
             .unwrap_err(),
         (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".to_owned())
     );
+
+    // An expired session is redirected to the logout page, whose next hop leaves for another
+    // domain: SESSION_EXPIRED, not a format change, and the logout page is never requested.
+    let logout_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/se-deconnecter?expire=1"),
+        )
+        .mount(&logout_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/se-deconnecter"))
+        .respond_with(ResponseTemplate::new(302).insert_header(
+            "Location",
+            "https://other.example/x-domain-authentification/unset-cookie?expire=",
+        ))
+        .expect(0)
+        .mount(&logout_server)
+        .await;
+    assert_eq!(
+        bourso_for_server(&logout_server)
+            .call(
+                Method::POST,
+                "/accounts",
+                Some(json!({ "sessionState": state }))
+            )
+            .await
+            .unwrap_err(),
+        (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".to_owned())
+    );
+
+    // The same logout redirect as an absolute URL on another host, from the dashboard request,
+    // and from an assurance vie's positions page.
+    let absolute_logout = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", "https://other.example/se-deconnecter?expire=1"),
+        )
+        .mount(&absolute_logout)
+        .await;
+    let dashboard_logout = MockServer::start().await;
+    mount_logout_redirect(&dashboard_logout, "/dashboard/liste-comptes").await;
+    mount_standard_accounts(&dashboard_logout, DASHBOARD_HTML, default_trading_summary()).await;
+    let positions_logout = MockServer::start().await;
+    mount_logout_redirect(
+        &positions_logout,
+        &format!("/compte/assurance-vie/{LIFE_INSURANCE_ID}/positions"),
+    )
+    .await;
+    mount_standard_accounts(
+        &positions_logout,
+        &dashboard_with_life_insurance(),
+        default_trading_summary(),
+    )
+    .await;
+    for server in [&absolute_logout, &dashboard_logout, &positions_logout] {
+        assert_eq!(
+            bourso_for_server(server)
+                .call(
+                    Method::POST,
+                    "/accounts",
+                    Some(json!({ "sessionState": state }))
+                )
+                .await
+                .unwrap_err(),
+            (StatusCode::UNAUTHORIZED, "SESSION_EXPIRED".to_owned())
+        );
+    }
 
     let trading_401 = MockServer::start().await;
     let api401 = format!("{}/services/api/v1.7", trading_401.uri());
@@ -2861,7 +2976,7 @@ async fn every_livret_harvests_history_and_cross_origin_redirects_are_refused() 
             )
             .await
             .unwrap();
-        let livret = res
+        let livret = res["accounts"]
             .as_array()
             .unwrap()
             .iter()
@@ -2908,7 +3023,7 @@ async fn every_livret_harvests_history_and_cross_origin_redirects_are_refused() 
         )
         .await
         .unwrap();
-    let checking = res
+    let checking = res["accounts"]
         .as_array()
         .unwrap()
         .iter()

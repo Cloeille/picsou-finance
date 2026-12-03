@@ -7,14 +7,19 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useTablist } from '@/hooks/use-tablist'
 import { cn } from '@/lib/utils'
 import { useAllocationTargets, useDiversification, useWealthPyramid } from '@/features/analysis/hooks'
 import { PyramidSection } from './PyramidSection'
 import { DiversificationSection } from './DiversificationSection'
 import { ProjectionSection } from './ProjectionSection'
-import { AllocationTargetsModal } from './AllocationTargetsModal'
+import { SimulationSection } from './SimulationSection'
+import {
+  AllocationTargetsModal,
+  type AllocationTargetsFocusField,
+} from './AllocationTargetsModal'
 
-type AnalysisTab = 'pyramid' | 'diversification' | 'projection'
+type AnalysisTab = 'pyramid' | 'diversification' | 'projection' | 'simulation'
 
 export function AnalysisPage() {
   const { t } = useTranslation()
@@ -22,22 +27,42 @@ export function AnalysisPage() {
   const targets = useAllocationTargets()
   const diversification = useDiversification()
   const [editing, setEditing] = useState(false)
+  const [targetsInitialFocus, setTargetsInitialFocus] = useState<
+    AllocationTargetsFocusField | undefined
+  >(undefined)
   const [activeTab, setActiveTab] = useState<AnalysisTab>('pyramid')
 
-  const hasWealth = (pyramid.data?.totalAssetsEur ?? 0) !== 0
+  function openTargets(initialFocus?: AllocationTargetsFocusField) {
+    setTargetsInitialFocus(initialFocus)
+    setEditing(true)
+  }
+
+  function handleTargetsOpenChange(open: boolean) {
+    setEditing(open)
+    if (!open) setTargetsInitialFocus(undefined)
+  }
+
+  // Net of the mortgage, the total can be zero while a shock still moves the assets behind it.
+  const hasWealth = pyramid.data != null && (
+    pyramid.data.totalAssetsEur !== 0 ||
+    pyramid.data.safetyNet.valueEur + pyramid.data.safetyNet.dailyCashEur !== 0 ||
+    pyramid.data.tiers.some((tier) => tier.accounts.some((line) => line.valueEur !== 0))
+  )
 
   const tabs: Array<{ id: AnalysisTab; label: string }> = [
     { id: 'pyramid', label: t('analysis.tabs.pyramid') },
     { id: 'diversification', label: t('analysis.tabs.diversification') },
     { id: 'projection', label: t('analysis.tabs.projection') },
+    { id: 'simulation', label: t('analysis.tabs.simulation') },
   ]
+  const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: activeTab, onChange: setActiveTab })
 
   return (
     <div className="flex min-h-0 flex-1 flex-col space-y-6">
       <PageHeader
         title={t('analysis.title')}
         actions={
-          <Button variant="outline" onClick={() => setEditing(true)} disabled={!targets.data}>
+          <Button variant="outline" onClick={() => openTargets()} disabled={!targets.data}>
             <SlidersHorizontal className="size-4" aria-hidden="true" />
             {t('analysis.editTargets')}
           </Button>
@@ -78,15 +103,14 @@ export function AnalysisPage() {
             aria-label={t('analysis.title')}
             className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
           >
-            {tabs.map(({ id, label }) => {
+            {tabs.map(({ id, label }, index) => {
               const active = activeTab === id
               return (
                 <button
                   key={id}
                   role="tab"
                   type="button"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(id)}
+                  {...tablist.getTabProps(id, index)}
                   className={cn(
                     'inline-flex h-8 flex-auto items-center justify-center rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
                     active
@@ -100,26 +124,39 @@ export function AnalysisPage() {
             })}
           </div>
 
-          {activeTab === 'pyramid' && <PyramidSection pyramid={pyramid.data} />}
+          <div {...tablist.getPanelProps()}>
+            {activeTab === 'pyramid' && (
+              <PyramidSection
+                pyramid={pyramid.data}
+                onConfigureExpenses={targets.data ? () => openTargets('expenses') : undefined}
+              />
+            )}
 
-          {activeTab === 'diversification' && (
-            diversification.isError ? (
-              <ErrorState title={t('analysis.error')} onRetry={() => void diversification.refetch()} />
-            ) : diversification.isLoading ? (
-              <Skeleton className="h-72 w-full" />
-            ) : diversification.data ? (
-              <DiversificationSection data={diversification.data} />
-            ) : null
-          )}
+            {activeTab === 'diversification' && (
+              diversification.isError ? (
+                <ErrorState title={t('analysis.error')} onRetry={() => void diversification.refetch()} />
+              ) : diversification.isLoading ? (
+                <Skeleton className="h-72 w-full" />
+              ) : diversification.data ? (
+                <DiversificationSection data={diversification.data} />
+              ) : null
+            )}
 
-          {activeTab === 'projection' && <ProjectionSection />}
+            {activeTab === 'projection' && <ProjectionSection />}
+
+            {activeTab === 'simulation' && <SimulationSection
+                pyramid={pyramid.data}
+                onConfigureExpenses={targets.data ? () => openTargets('expenses') : undefined}
+              />}
+          </div>
         </div>
       )}
 
       <AllocationTargetsModal
         open={editing}
-        onOpenChange={setEditing}
+        onOpenChange={handleTargetsOpenChange}
         targets={targets.data}
+        initialFocus={targetsInitialFocus}
       />
     </div>
   )

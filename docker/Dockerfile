@@ -6,7 +6,8 @@
 # ---------- Stage 1: Build frontend ----------
 # Static assets are the same on every architecture, so both build stages run
 # natively on the builder instead of once per target platform under emulation.
-FROM --platform=$BUILDPLATFORM oven/bun:alpine AS frontend-build
+# 1.4.5-alpine, multi-arch index.
+FROM --platform=$BUILDPLATFORM oven/bun:1.4-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS frontend-build
 
 WORKDIR /build/frontend
 
@@ -25,7 +26,7 @@ RUN bun run build
 # ---------- Stage 2: Build backend ----------
 # Cross-compiled on the builder for the target architecture: rustc under emulation
 # would take most of an hour. The runtime stage's Debian release, so glibc matches.
-FROM --platform=$BUILDPLATFORM rust:1.99-bookworm AS backend-build
+FROM --platform=$BUILDPLATFORM rust:1.100-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS backend-build
 
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -76,7 +77,7 @@ RUN . /cross.env \
 # One non-root process: the Rust backend serves the SPA and the API on 8080 and is PID 1.
 # A shell and coreutils stay: Compose's data-permissions service runs chown in this image,
 # and the Helm migration job runs the release CLI through sh.
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN groupadd --gid 1000 picsou \
     && useradd --uid 1000 --gid 1000 --home-dir /app --no-create-home --shell /usr/sbin/nologin picsou \

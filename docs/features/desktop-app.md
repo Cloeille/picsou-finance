@@ -1,6 +1,6 @@
 # Feature: Desktop app
 
-> Last updated: 2026-11-26
+> Last updated: 2026-11-30
 
 ## Opening the unsigned desktop app (macOS Gatekeeper & Windows SmartScreen)
 
@@ -64,7 +64,8 @@ no external database process, and no bundled PostgreSQL server.
      data was kept and that a new database starts. The app does not convert it. Only a build
      from source ever stored data there: no desktop release shipped with PostgreSQL. To carry
      that data over, start the old cluster with PostgreSQL 16 and run `picsou export-sqlite`
-     from the server binary against it;
+     from the server binary against it. To move a whole instance, encryption key included, use
+     the encrypted archive ([docker-desktop-archive.md](./docker-desktop-archive.md));
    - binds `127.0.0.1` on the port of the last start when still free (`desktop-port`, so the
      window keeps its origin and local storage), builds the backend's `Config` from the process
      environment plus plain-HTTP cookies, `APP_DESKTOP_MODE=true`, `PICSOU_SECRETS_DIR`,
@@ -108,9 +109,11 @@ no external database process, and no bundled PostgreSQL server.
   `unknown`. The user then reinstalls the previous version.
 - The button calls the `restore_backup` command. App-level permissions live in
   `permissions/desktop-app.toml`: `capabilities/error-page.json` (bundled `ui/` origin only, no
-  remote URL) grants `allow-restore-backup`, while `capabilities/desktop-updater.json` (`local:
-  false`, remote `http://127.0.0.1:*` on the `main` window) grants only the updater commands and
-  event listen/unlisten, so backend pages can never call `restore_backup`.
+  remote URL) grants `allow-restore-backup`, while `update::capability(port)` (`local: false`,
+  registered at runtime via `add_capability` for the exact `http://127.0.0.1:<port>` bound by
+  `supervisor::start` on the `main` window) grants only the updater commands and event
+  listen/unlisten, so backend pages can never call `restore_backup` and unrelated loopback ports
+  have no Tauri IPC access.
 
 ### Windows (#591, unsigned)
 
@@ -120,6 +123,15 @@ no external database process, and no bundled PostgreSQL server.
   `picsou-windows-installer` artifact. The job installs it silently, starts the installed app,
   waits for readiness, checks that only loopback listens, kills the app hard, and checks no child
   process is left.
+- `fetch_runtime.py --target windows` also places Tauri's NSIS toolset in
+  `%LOCALAPPDATA%\tauri\NSIS`, through its retrying, checksum-verified download. Tauri then skips
+  its own single-try download, whose cut body failed the build with "hash mismatch of downloaded
+  file". The pinned files are the ones `@tauri-apps/cli` 2.12.4 checks; another CLI version that
+  wants a different NSIS downloads it itself. Both files are downloaded before the existing
+  `NSIS` folder is replaced. An existing cache is kept only if it passes the checks Tauri runs:
+  every file it requires is present, and `NSIS.exe` and `nsis_tauri_utils.dll` match the pinned
+  SHA-256. An older NSIS (for example the 3.11 that Tauri CLI 2.11.0 leaves) or a cut DLL is
+  fetched again here, not by Tauri.
 - Install per user (`%LOCALAPPDATA%\Picsou`, no admin prompt). Data in
   `%LOCALAPPDATA%\com.picsou.desktop` (local: a roaming profile never syncs the SQLite database).
   WebView2 ships with Windows 10 and 11.
@@ -155,7 +167,9 @@ no external database process, and no bundled PostgreSQL server.
   SHA-256 checked, Tk/IDLE/pip/headers trimmed, `bin/python3` flattened) and `runtime/sidecars/`
   (`picsou_sidecar`, `bpce`, pinned packages in `site/`, and each sidecar's files listed in
   `runtime/sidecars.json`). Wheels match the bundled interpreter, so the runtime is built on its
-  own OS.
+  own OS. Every Python child (the Chromium download and each sidecar) starts without
+  `PYTHONHOME`: the AppImage launcher exports `PYTHONHOME=$APPDIR/usr/`, which would point the
+  interpreter at a standard library outside the bundle.
 - `sidecars.rs` opens one loopback port per listed Chromium sidecar and hands the backend
   `<SERVICE>_URL` plus `APP_SIDECAR_API_KEY` (generated once in `secrets/sidecar_api_key`).
   Nothing runs at idle: the first connection starts the sidecar's `main:app` under uvicorn and
@@ -206,35 +220,43 @@ no external database process, and no bundled PostgreSQL server.
   `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` as secrets and pass them to the build step;
   Tauri then signs with the Developer ID and notarizes, and the Gatekeeper step goes away.
 
-### Enable Banking (#590, open: needs a real application)
+### Enable Banking (#590, callback intercepted in-app; real Production check pending)
 
 The backend sends `ENABLEBANKING_REDIRECT_URI` to Enable Banking, which must match a URL
-registered on its Control Panel. Docker installs use their public HTTPS host. The desktop
-backend listens on `127.0.0.1`, behind no TLS, on the port of the last start when it is still
-free (`desktop-port`), otherwise on a new random one.
+registered on its Control Panel. Docker and web installs use their public HTTPS host. On desktop,
+the embedded backend listens on plain HTTP (`127.0.0.1`, port reused from `desktop-port` when free,
+otherwise a new ephemeral port), so navigating the main window to the bank and waiting for a
+network redirect back fails: Production requires HTTPS, a port change breaks the registered URL,
+and a host mismatch (`localhost` vs `127.0.0.1`) drops the `SameSite=Strict` `picsou_desktop_gate`
+and session cookies.
 
-What is known, from Enable Banking's docs and third-party guides (not tested here):
-- A **Sandbox** application accepts plain `http://localhost` redirects.
-- A **Production** application requires HTTPS redirects. `http://127.0.0.1` is then expected to
-  be refused, which would rule out a loopback callback for real banks.
-- Production can run in restricted mode (the user links their own accounts), which is what a
-  self-hosted Picsou uses.
+What is implemented on desktop:
+- Launching an Enable Banking flow (`BankSyncTab`, `AddAccountWizards`, `SyncAllModal`) no longer
+  leaves the main window. Instead, the SPA invokes the `open_enable_banking_auth` Tauri command
+  (`desktop/src-tauri/src/enable_banking.rs`, gated by `allow-open-enable-banking-auth` via
+  `enable_banking::capability(port)`, registered at runtime for `main` on the exact bound
+  `http://127.0.0.1:<port>` origin).
+- The command opens `authLink` (validated as plain `https://` with no embedded credentials) in an
+  incognito `WebviewWindow` titled **Enable Banking**.
+- Its `on_navigation` hook inspects every navigation for a path ending with `/sync/callback`
+  (regardless of scheme, host, or port). When matched, it cancels the navigation before the
+  WebView makes any TCP/TLS connection, destroys the popup window, refocuses `main`, and returns
+  the raw query string (`code`, `state`, `error`) intact.
+- The main window navigates internally via React Router to `/sync/callback?<query>`, where
+  `BankSyncTab` completes the exchange on its existing authenticated loopback session. Closing the
+  popup window without completing resolves as cancelled so Sync stays responsive.
+- On desktop, the Enable Banking setup wizard (`EBStep4Redirect`, `EBStep2Credentials`) and Admin
+  section propose the fixed URL `https://localhost/sync/callback` and explain that it does not need
+  to exist or be reachable. Docker and web behaviour are unchanged.
 
-The spike to run, by someone with a Production application (about 15 min):
-1. Control Panel, the Production application, Allowed redirect URLs: try to add
-   `http://127.0.0.1:47823/sync/callback`. Note whether it is accepted.
-2. If it is: start the desktop app, set the redirect URL in Admin, Enable Banking to the same
-   value, and connect a bank. The backend would then need that fixed port (follow-up).
-3. If it is not: try `https://127.0.0.1:47823/sync/callback` (the app would need a local
-   certificate, which browsers distrust) and a custom scheme `picsou://sync/callback`.
-4. Write the result here and in the ADR.
-
-Until then Enable Banking is not supported on desktop. Docker keeps it. The desktop app does
-not hide it yet: it is not a sidecar, so `sidecars-unavailable.json` does not list it.
-Options once the result is known:
-- loopback accepted: a fixed backend port for the callback, with a fallback when taken;
-- custom scheme accepted: Tauri's deep-link plugin hands the code to the backend;
-- neither: keep it Docker-only, and show it with the "Not available on desktop" badge (#589).
+What remains to verify on a real Mac with a real Production Enable Banking application:
+1. Confirm the Enable Banking Control Panel accepts `https://localhost/sync/callback` in the
+   Allowed redirect URLs of a **Production** application (no public domain needed).
+2. Run a full end-to-end real bank authorization (including bank app/SMS 2FA and any intermediate
+   redirects) inside macOS `WKWebView` to confirm the final redirect triggers `on_navigation`
+   before any TLS error and that `BankSyncTab` exchanges the code and imports accounts cleanly.
+3. Verify how banks that attempt to open a new window/popup during 2FA behave with the popup's
+   `on_new_window` handoff to the system browser.
 
 ### Releases and updates (#591)
 
@@ -262,8 +284,13 @@ every 6 h, and offers "Install Picsou x.y.z" in the tray **and** inside the main
   shows its reason in the main window and re-enables retrying.
 
 - The version comes from the tag (`1.3.0` or `v1.3.0`): `desktop_release.py stamp` writes it to
-  `Cargo.toml`, which the bundle, the updater and the backups (#588) all read.
-  `tauri.conf.json` carries no version on purpose.
+  `desktop/src-tauri/Cargo.toml` (+ `Cargo.lock`) and `backend-rs/Cargo.toml` (+ `Cargo.lock`),
+  which the bundle, the updater, the backups (#588), and backend HTTP `User-Agent` / archive
+  fallbacks all read, and `desktop-release.yml` passes `VITE_APP_VERSION` to the SPA build so the
+  bundled frontend reports the same release version. `tauri.conf.json` carries no version on
+  purpose. CI (`test_desktop_release.py`) and `make release` (`desktop_release.py check-versions`)
+  keep `frontend/package.json` and both Rust crates aligned on `main`, so local `make desktop`
+  builds do not fall behind installed releases and trigger the downgrade guard.
 - Before uploading, the `publish` job copies each installer to a version-less name
   (`Picsou-macOS-arm64.dmg`, `Picsou-Windows-x64.exe`, `Picsou-Linux-x64.AppImage`, with no `.sig`
   file) while leaving the versioned files and `latest.json` untouched. The direct download links in
@@ -275,8 +302,15 @@ every 6 h, and offers "Install Picsou x.y.z" in the tray **and** inside the main
 - Windows: Picsou stops its stack, writes the verified installer to `%TEMP%`, starts it detached
   with `/P /UPDATE /R` (progress bar, no question, restarts Picsou) and exits. The plugin's own
   Windows install hung on CI between its exit hook and the installer start, so it is not used.
-- Linux: only the AppImage updates itself (the plugin rewrites the file, then Picsou restarts).
-  A `.deb` install never offers an update: the package manager owns it.
+- macOS: the plugin replaces the `.app` bundle in place, then `restart_after_update` cleans up
+  before relaunching the bundle with `/usr/bin/open -n` **without** `-g` whenever the main window
+  was open (or the app was not started with `--hidden`), so LaunchServices hands foreground focus
+  directly to the updated app instead of launching it behind other windows as Tauri's default
+  `open -n -g` does. One-shot `--install-update`, LaunchServices `-psn_*`, and `--hidden` (for
+  foreground relaunches) are stripped from the relaunched arguments.
+- Linux: only the AppImage updates itself (the plugin rewrites the file, then `restart_after_update`
+  restarts it with the same argument filtering). A `.deb` install never offers an update: the
+  package manager owns it.
 - Each step goes to `logs/update.log` in the data folder; a release build has no console.
 - The new version's first start copies the data before migrating it (#588), as for any update.
 - A prerelease is attached like any release, but `releases/latest` skips prereleases, so
@@ -311,11 +345,13 @@ SmartScreen still warns on the first install (see Windows above).
 - `desktop/src-tauri/src/upgrade.rs` — version marker, pre-upgrade `picsou.db` + `secrets/` backups (`0600`/`0700`), downgrade guard, restore, migration failure reading
 - `desktop/src-tauri/src/webview_bank/` — loopback HTTP bridge and native OS WebView bank connectors (Revolut, BNP Paribas / Hello bank!, Amex) with an `on_navigation` scheme filter and `on_page_load` main-frame host allowlists
 - `desktop/src-tauri/src/main.rs` — the window and the startup thread
+- `desktop/src-tauri/src/enable_banking.rs` — dedicated Enable Banking OAuth WebView window and `/sync/callback` navigation interception (#590)
 - `desktop/src-tauri/src/external.rs` — https links the page opens in a new window, handed to the system browser
 - `desktop/src-tauri/src/i18n.rs` — tray, restore and startup failure texts in the four languages
 - `desktop/src-tauri/src/sidecars.rs` — on-demand Chromium sidecars behind loopback ports
 - `desktop/scripts/fetch_runtime.py` — builds `desktop/runtime` from the Docker release pins (`--target linux|windows|macos`)
-- `desktop/ui/index.html` — the waiting and error page
+- `desktop/ui/index.html` and `desktop/ui/style.css` — the waiting and error page (served under
+  a `default-src 'self'` CSP without `'unsafe-inline'`)
 
 ## Technical choices
 
@@ -337,9 +373,14 @@ SmartScreen still warns on the first install (see Windows above).
 - A startup error can come before `ui/index.html` finished loading: it is kept and shown again
   from `on_page_load`.
 - **The main window is built in code** (`"create": false` in `tauri.conf.json`, `main_window`
-  in `main.rs`). A window Tauri creates from the config has no new-window handler, and
-  `target="_blank"` links and `window.open` then do nothing on any system. The handler hands
-  https links to the system browser (`external.rs`) and never opens a second window.
+  in `main.rs`). A window Tauri creates from the config has neither a new-window handler nor a
+  navigation guard. `on_new_window` hands `https://` links to the system browser (`external.rs`)
+  and never opens a second window; `on_navigation` restricts in-frame navigations to the bundled
+  loading/error origin (`tauri://localhost` / `http://tauri.localhost`) and the exact
+  `http://127.0.0.1:<port>` bound by `supervisor::start`, plus `https://` pages (OAuth, SSO and
+  bank consent flows that redirect back to the app; remote IPC is scoped to the bound port, so they
+  get no Tauri access, whatever their host or port), and denies every other scheme and every
+  plain-`http` loopback port other than the bound one.
 - `backend.log` rotates; sidecar logs grow without rotation.
 - Logout and shutdown send SIGTERM to the app, which skips `RunEvent::Exit`: the backend ends
   with the process, and any spawned sidecars stop through `PR_SET_PDEATHSIG` (Linux), the job
@@ -351,6 +392,16 @@ SmartScreen still warns on the first install (see Windows above).
 - A startup error shows the window, even after a hidden start.
 - The tray needs an AppIndicator host. GNOME shows none without the AppIndicator extension:
   the app still runs, and launching it again opens the window.
+- **macOS 26 and later put a plain `.icns` inside a grey frame.** The Dock shows the icon
+  full-bleed only from an Icon Composer asset catalog. `icons/Icon.icon` is the source (solid
+  emerald fill, the coin as one SVG layer drawn at 1024 pt); `icons/Assets.car` is compiled from
+  it and listed only in `tauri.macos.conf.json`, so Linux and Windows never see it. The bundler
+  copies it into `Contents/Resources` and sets `CFBundleIconName`; `icon.icns` stays for older
+  macOS. After editing the source, rebuild the catalog with Xcode 26 or later, from
+  `desktop/src-tauri`:
+  `xcrun actool icons/Icon.icon --compile /tmp/car --app-icon Icon --platform macosx
+  --target-device mac --minimum-deployment-target 11.0 --output-partial-info-plist /tmp/car/p.plist`
+  and copy `/tmp/car/Assets.car` over `icons/Assets.car`.
 
 ## Tests
 
@@ -358,7 +409,8 @@ SmartScreen still warns on the first install (see Windows above).
   backend environment (loopback, `DATABASE_URL=sqlite://...`,
   data paths, legacy `postgres/` detection), secret generated once and `0600`, port reuse,
   quitting during startup, pre-upgrade SQLite + `secrets/` backups (`0600`/`0700`, two kept),
-  downgrade guard, migration failure classification, the WebView navigation scheme filter and
+  downgrade guard, migration failure classification, the main-window navigation guard, runtime
+  port-scoped IPC capabilities, splash CSP, the WebView navigation scheme filter and
   main-frame host allowlists, the external link filter, and the shell texts in four languages.
 - `backend-rs`: `sqlite_foundation` and `desktop_mode` integration tests cover SQLite schema
   parity, exact `Decimal` precision, V1->V2 migrations, and Desktop auth/setup flows.

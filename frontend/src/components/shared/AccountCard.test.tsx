@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { fireEvent, render, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { AccountCard } from './AccountCard'
 import { StubImage } from '@/test/stubImage'
 import type { Account, RealEstateMetadata } from '@/types/api'
@@ -342,10 +343,10 @@ describe('AccountCard', () => {
     const dayAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString().slice(0, 10)
 
     it.each([
-      ['green under a day', 2 * HOUR, 'text-emerald-600'],
-      ['yellow in the second day', 30 * HOUR, 'text-yellow-600'],
-      ['orange past two days', 3 * DAY, 'text-orange-600'],
-      ['red past a week', 10 * DAY, 'text-red-600'],
+      ['emerald under a day', 2 * HOUR, 'text-emerald-700'],
+      ['muted in the second day', 30 * HOUR, 'text-muted-foreground'],
+      ['foreground past two days', 3 * DAY, 'text-foreground'],
+      ['destructive past a week', 10 * DAY, 'text-destructive'],
     ])('grades a sync date %s', async (_label, age, expectedClass) => {
       const account = { ...baseAccount, lastSyncedAt: isoAgo(age) }
       const { findByText } = render(<AccountCard account={account} />)
@@ -355,9 +356,9 @@ describe('AccountCard', () => {
     })
 
     it.each([
-      ['green in the first month', 10, 'text-emerald-600'],
-      ['yellow past 35 days', 45, 'text-yellow-600'],
-      ['red past 90 days', 100, 'text-red-600'],
+      ['emerald in the first month', 10, 'text-emerald-700'],
+      ['muted past 35 days', 45, 'text-muted-foreground'],
+      ['destructive past 90 days', 100, 'text-destructive'],
     ])('grades a valuation date %s on the monthly scale', async (_label, days, expectedClass) => {
       const account = realEstateAccount({}, { lastValuedAt: dayAgo(days) })
       const { findByText } = render(<AccountCard account={account} />)
@@ -381,7 +382,7 @@ describe('AccountCard', () => {
       const { queryByText, findByText } = render(<AccountCard account={account} />)
 
       const line = await findByText(/accounts\.lastSync/)
-      expect(line.className).toContain('text-red-600')
+      expect(line.className).toContain('text-destructive')
       expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
     })
 
@@ -416,6 +417,33 @@ describe('AccountCard', () => {
       fireEvent.click(getByRole('button', { name: 'Move up' }))
       expect(onActionClick).toHaveBeenCalledTimes(1)
       expect(onCardClick).not.toHaveBeenCalled()
+    })
+
+    it('renders a keyboard-focusable link when `to` is given and keeps footer actions separate', () => {
+      const onActionClick = vi.fn()
+      const { getByRole } = render(
+        <MemoryRouter>
+          <AccountCard
+            account={baseAccount}
+            to="/accounts/1"
+            footer={<button type="button" onClick={onActionClick}>Move up</button>}
+          />
+        </MemoryRouter>,
+      )
+
+      expect(getByRole('link', { name: baseAccount.name })).toHaveAttribute('href', '/accounts/1')
+      fireEvent.click(getByRole('button', { name: 'Move up' }))
+      expect(onActionClick).toHaveBeenCalledTimes(1)
+    })
+
+    it('activates an onClick-only card with Enter and Space', () => {
+      const onCardClick = vi.fn()
+      const { getByRole } = render(<AccountCard account={baseAccount} onClick={onCardClick} />)
+      const card = getByRole('button')
+      expect(card).toHaveAttribute('tabindex', '0')
+      fireEvent.keyDown(card, { key: 'Enter' })
+      fireEvent.keyDown(card, { key: ' ' })
+      expect(onCardClick).toHaveBeenCalledTimes(2)
     })
   })
 })

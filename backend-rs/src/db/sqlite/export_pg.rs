@@ -16,12 +16,13 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use rusqlite::Connection;
 use rusqlite::types::Value as SqliteValue;
-use sqlx::{PgPool, Row};
+use sqlx::{Connection as _, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::decimal::{self, DecimalCodecError};
 use super::migrate::{self, SqliteMigrationError};
 use super::{ForeignKeyViolation, SqliteDb, SqliteError};
+use crate::db::flyway;
 
 /// Summary of a completed PostgreSQL -> SQLite export.
 #[derive(Debug, Clone)]
@@ -71,6 +72,8 @@ pub enum ExportError {
     ForeignKeyViolations(Vec<ForeignKeyViolation>),
     #[error("SQLite integrity_check failed: {0}")]
     IntegrityFailed(String),
+    #[error("PostgreSQL migration history does not match this binary: {0}")]
+    SchemaMismatch(String),
 }
 
 /// Column decoding strategy derived directly from PostgreSQL `udt_name`.
@@ -134,6 +137,24 @@ pub async fn export_pg_to_sqlite(
     pg: &PgPool,
     sqlite_path: &Path,
 ) -> Result<ExportReport, ExportError> {
+    export_pg_to_sqlite_inner(pg, sqlite_path, false).await
+}
+
+/// Like [`export_pg_to_sqlite`], but holds Flyway's shared PostgreSQL advisory lock across the
+/// snapshot and runs `flyway::verify` inside the `REPEATABLE READ` transaction so a concurrent
+/// migration cannot change the schema between verification and table reads.
+pub(crate) async fn export_pg_to_sqlite_verified(
+    pg: &PgPool,
+    sqlite_path: &Path,
+) -> Result<ExportReport, ExportError> {
+    export_pg_to_sqlite_inner(pg, sqlite_path, true).await
+}
+
+async fn export_pg_to_sqlite_inner(
+    pg: &PgPool,
+    sqlite_path: &Path,
+    verify_history: bool,
+) -> Result<ExportReport, ExportError> {
     if sqlite_path.exists() {
         return Err(ExportError::OutputExists(sqlite_path.to_path_buf()));
     }
@@ -146,8 +167,78 @@ pub async fn export_pg_to_sqlite(
     let schema = migrate::expected_schema_from_tsv();
 
     // 1. Read every table from PostgreSQL inside a REPEATABLE READ read-only transaction so all
-    //    67 tables come from one consistent MVCC snapshot (no cross-table FK drift mid-export!).
-    let mut pg_tx = pg.begin().await.map_err(|source| ExportError::Postgres {
+    //    tables come from one consistent MVCC snapshot (no cross-table FK drift mid-export).
+    //    When `verify_history` is set, hold Flyway's shared advisory lock from before `BEGIN`
+    //    through `COMMIT` and run `flyway::verify` inside the same snapshot transaction so no
+    //    concurrent `migrate` can alter the schema between the check and the reads.
+    let mut conn = pg.acquire().await.map_err(|source| ExportError::Postgres {
+        table: "<transaction>".into(),
+        source,
+    })?;
+    let lock_id = flyway::advisory_lock_id();
+    if verify_history {
+        sqlx::query("SELECT pg_advisory_lock_shared($1)")
+            .bind(lock_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(|source| ExportError::Postgres {
+                table: "flyway_schema_history".into(),
+                source,
+            })?;
+    }
+
+    let staged_result = read_pg_snapshot(&mut conn, &schema, verify_history).await;
+
+    if verify_history {
+        let unlocked = sqlx::query("SELECT pg_advisory_unlock_shared($1)")
+            .bind(lock_id)
+            .execute(&mut *conn)
+            .await;
+        if unlocked.is_err() {
+            // Never return a connection still holding a session advisory lock to the pool.
+            let _ = conn.detach().close().await;
+        }
+    }
+    let staged = staged_result?;
+
+    // 2. Build the SQLite database in a temporary staging file in the same directory so the final
+    //    rename is atomic and failures never leave a corrupt target file behind.
+    let tmp_path = staging_path(sqlite_path);
+    let tmp_for_blocking = tmp_path.clone();
+
+    let load_result =
+        tokio::task::spawn_blocking(move || load_into_sqlite(&tmp_for_blocking, &staged))
+            .await
+            .map_err(|e| ExportError::Io(std::io::Error::other(e.to_string())))?;
+
+    let report = match load_result {
+        Ok(report) => report,
+        Err(err) => {
+            cleanup_sqlite_files(&tmp_path);
+            return Err(err);
+        }
+    };
+
+    // 3. Atomically promote the verified, single-file SQLite database to `sqlite_path`.
+    let _ = std::fs::remove_file(super::db_lock_path(&tmp_path));
+    #[cfg(unix)]
+    super::restrict_sqlite_permissions(&tmp_path)?;
+    if let Err(err) = std::fs::rename(&tmp_path, sqlite_path) {
+        cleanup_sqlite_files(&tmp_path);
+        return Err(ExportError::Io(err));
+    }
+    #[cfg(unix)]
+    super::restrict_sqlite_permissions(sqlite_path)?;
+
+    Ok(report)
+}
+
+async fn read_pg_snapshot(
+    conn: &mut PgConnection,
+    schema: &BTreeMap<String, BTreeMap<String, String>>,
+    verify_history: bool,
+) -> Result<Vec<StagedTable>, ExportError> {
+    let mut pg_tx = conn.begin().await.map_err(|source| ExportError::Postgres {
         table: "<transaction>".into(),
         source,
     })?;
@@ -159,8 +250,21 @@ pub async fn export_pg_to_sqlite(
             source,
         })?;
 
+    if verify_history {
+        match flyway::verify(&mut pg_tx).await {
+            Ok(()) => {}
+            Err(flyway::MigrationError::Database(source)) => {
+                return Err(ExportError::Postgres {
+                    table: "flyway_schema_history".into(),
+                    source,
+                });
+            }
+            Err(other) => return Err(ExportError::SchemaMismatch(other.to_string())),
+        }
+    }
+
     let mut staged = Vec::with_capacity(schema.len());
-    for (table, cols) in &schema {
+    for (table, cols) in schema {
         let mut col_names = Vec::with_capacity(cols.len());
         let mut col_kinds = Vec::with_capacity(cols.len());
         let mut select_exprs = Vec::with_capacity(cols.len());
@@ -210,36 +314,7 @@ pub async fn export_pg_to_sqlite(
             table: "<transaction>".into(),
             source,
         })?;
-
-    // 2. Build the SQLite database in a temporary staging file in the same directory so the final
-    //    rename is atomic and failures never leave a corrupt target file behind.
-    let tmp_path = staging_path(sqlite_path);
-    let tmp_for_blocking = tmp_path.clone();
-
-    let load_result =
-        tokio::task::spawn_blocking(move || load_into_sqlite(&tmp_for_blocking, &staged))
-            .await
-            .map_err(|e| ExportError::Io(std::io::Error::other(e.to_string())))?;
-
-    let report = match load_result {
-        Ok(report) => report,
-        Err(err) => {
-            cleanup_sqlite_files(&tmp_path);
-            return Err(err);
-        }
-    };
-
-    // 3. Atomically promote the verified, single-file SQLite database to `sqlite_path`.
-    #[cfg(unix)]
-    super::restrict_sqlite_permissions(&tmp_path)?;
-    if let Err(err) = std::fs::rename(&tmp_path, sqlite_path) {
-        cleanup_sqlite_files(&tmp_path);
-        return Err(ExportError::Io(err));
-    }
-    #[cfg(unix)]
-    super::restrict_sqlite_permissions(sqlite_path)?;
-
-    Ok(report)
+    Ok(staged)
 }
 
 fn load_into_sqlite(tmp_path: &Path, staged: &[StagedTable]) -> Result<ExportReport, ExportError> {
@@ -451,6 +526,7 @@ fn staging_path(target: &Path) -> PathBuf {
 
 fn cleanup_sqlite_files(base: &Path) {
     let _ = std::fs::remove_file(base);
+    let _ = std::fs::remove_file(super::db_lock_path(base));
     let mut wal = base.as_os_str().to_os_string();
     wal.push("-wal");
     let _ = std::fs::remove_file(&wal);

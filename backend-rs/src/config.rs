@@ -465,7 +465,7 @@ pub struct Config {
     /// APP_SIDECAR_API_KEY (app.sidecar.api-key), trimmed; None when blank.
     pub sidecar_api_key: Option<String>,
     pub mcp_enabled: bool,
-    pub mcp_protocol: String,
+    pub mcp_protocol: crate::mcp::ProtocolMode,
     pub mcp_keep_alive_interval: String,
     pub telemetry_dsn: String,
     pub telemetry_environment: String,
@@ -484,6 +484,7 @@ pub struct Config {
     pub precious_metals_base_url: String,
     pub openfigi_base_url: String,
     pub justetf_base_url: String,
+    pub boursorama_base_url: Option<String>,
     pub nasdaq_base_url: String,
     pub update_check_enabled: bool,
     pub meria_base_url: String,
@@ -688,6 +689,25 @@ impl Config {
                 env.non_blank("LOGGING_FILE_PATH")
                     .map(|dir| PathBuf::from(dir).join("spring.log"))
             })
+    }
+
+    /// Enable Banking private key path: `ENABLEBANKING_PRIVATE_KEY_PATH` when set (including an
+    /// explicit empty value, which disables the file lookup so inline `ENABLEBANKING_PRIVATE_KEY`
+    /// is used), otherwise `.local/keys/enablebanking-private.pem` under the `dev` profile or
+    /// `/data/keys/enablebanking-private.pem`. Shared by startup, export, and import.
+    pub fn enablebanking_private_key_path_of(env: &Env) -> String {
+        let dev = env
+            .get("SPRING_PROFILES_ACTIVE")
+            .is_some_and(|p| p.split(',').any(|p| p.trim() == "dev"));
+        env.or(
+            "ENABLEBANKING_PRIVATE_KEY_PATH",
+            if dev {
+                ".local/keys/enablebanking-private.pem"
+            } else {
+                "/data/keys/enablebanking-private.pem"
+            },
+        )
+        .to_owned()
     }
 
     pub fn load(env: &Env) -> Result<Self, ConfigError> {
@@ -907,16 +927,7 @@ impl Config {
                     )
                     .to_owned(),
                 private_key: env.or("ENABLEBANKING_PRIVATE_KEY", "").to_owned(),
-                private_key_path: env
-                    .or(
-                        "ENABLEBANKING_PRIVATE_KEY_PATH",
-                        if dev {
-                            ".local/keys/enablebanking-private.pem"
-                        } else {
-                            "/data/keys/enablebanking-private.pem"
-                        },
-                    )
-                    .to_owned(),
+                private_key_path: Self::enablebanking_private_key_path_of(env),
                 base_url: env
                     .or("ENABLEBANKING_BASE_URL", "https://api.enablebanking.com")
                     .to_owned(),
@@ -925,7 +936,8 @@ impl Config {
             native_sidecars,
             sidecar_api_key: env.non_blank("APP_SIDECAR_API_KEY"),
             mcp_enabled: bool_or(env, "MCP_ENABLED", true)?,
-            mcp_protocol: env.or("MCP_PROTOCOL", "SSE").to_owned(),
+            mcp_protocol: crate::mcp::ProtocolMode::parse(env.or("MCP_PROTOCOL", "AUTO"))
+                .map_err(invalid)?,
             mcp_keep_alive_interval: env.or("MCP_KEEP_ALIVE_INTERVAL", "60s").to_owned(),
             telemetry_dsn: env.or("APP_TELEMETRY_DSN", "").to_owned(),
             telemetry_environment: env.or("APP_TELEMETRY_ENVIRONMENT", "production").to_owned(),
@@ -961,6 +973,7 @@ impl Config {
             justetf_base_url: env
                 .or("JUSTETF_BASE_URL", "https://www.justetf.com")
                 .to_owned(),
+            boursorama_base_url: env.non_blank("BOURSORAMA_BASE_URL"),
             nasdaq_base_url: env
                 .or("NASDAQ_BASE_URL", "https://api.nasdaq.com")
                 .to_owned(),
@@ -1285,5 +1298,83 @@ mod tests {
         let cfg = Config::load(&env).unwrap();
         assert_eq!(cfg.desktop_token.as_deref(), Some("deadbeef0123"));
         assert!(cfg.desktop_legacy_postgres);
+    }
+
+    #[test]
+    fn empty_enablebanking_private_key_path_disables_default_file_lookup() {
+        let default_cfg = Config::load(&base_env()).unwrap();
+        assert_eq!(
+            default_cfg.enablebanking.private_key_path,
+            "/data/keys/enablebanking-private.pem"
+        );
+
+        let mut dev_env = base_env();
+        dev_env.set("SPRING_PROFILES_ACTIVE", "dev");
+        let dev_cfg = Config::load(&dev_env).unwrap();
+        assert_eq!(
+            dev_cfg.enablebanking.private_key_path,
+            ".local/keys/enablebanking-private.pem"
+        );
+
+        // An explicitly empty variable must stay empty (not fall back to the profile default)
+        // so the loader ignores any default PEM file and uses inline ENABLEBANKING_PRIVATE_KEY.
+        let mut empty_env = base_env();
+        empty_env.set("ENABLEBANKING_PRIVATE_KEY_PATH", "");
+        assert_eq!(Config::enablebanking_private_key_path_of(&empty_env), "");
+        assert_eq!(
+            Config::load(&empty_env)
+                .unwrap()
+                .enablebanking
+                .private_key_path,
+            ""
+        );
+
+        let mut empty_dev_env = dev_env;
+        empty_dev_env.set("ENABLEBANKING_PRIVATE_KEY_PATH", "");
+        assert_eq!(
+            Config::enablebanking_private_key_path_of(&empty_dev_env),
+            ""
+        );
+        assert_eq!(
+            Config::load(&empty_dev_env)
+                .unwrap()
+                .enablebanking
+                .private_key_path,
+            ""
+        );
+    }
+
+    #[test]
+    fn mcp_protocol_defaults_to_auto_and_rejects_unknown_values() {
+        use crate::mcp::ProtocolMode;
+
+        assert_eq!(
+            Config::load(&base_env()).unwrap().mcp_protocol,
+            ProtocolMode::Auto
+        );
+
+        for (raw, expected) in [
+            ("", ProtocolMode::Auto),
+            ("  ", ProtocolMode::Auto),
+            ("auto", ProtocolMode::Auto),
+            ("AUTO", ProtocolMode::Auto),
+            ("sse", ProtocolMode::Sse),
+            ("SSE", ProtocolMode::Sse),
+            ("streamable", ProtocolMode::Streamable),
+            ("STREAMABLE", ProtocolMode::Streamable),
+        ] {
+            let mut env = base_env();
+            env.set("MCP_PROTOCOL", raw);
+            assert_eq!(
+                Config::load(&env).unwrap().mcp_protocol,
+                expected,
+                "MCP_PROTOCOL={raw:?}"
+            );
+        }
+
+        let mut bad = base_env();
+        bad.set("MCP_PROTOCOL", "STREAM");
+        let err = Config::load(&bad).unwrap_err();
+        assert!(err.to_string().contains("MCP_PROTOCOL"), "{err}");
     }
 }

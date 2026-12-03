@@ -117,7 +117,6 @@ updates:
   # Includes the digest-pinned Python base and all application/sidecar images.
   - package-ecosystem: docker
     directories:
-      - /frontend
       - /docker
       - /services/*
     schedule:
@@ -145,7 +144,6 @@ updates:
   # Compose image references are a separate ecosystem from Dockerfiles.
   - package-ecosystem: docker-compose
     directories:
-      - /
       - /docker
     schedule:
       interval: weekly

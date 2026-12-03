@@ -68,45 +68,54 @@ fn request_access_claims(state: &AppState, headers: &HeaderMap) -> Option<Claims
         .filter(|c| c.is(TokenType::Access))
 }
 
+fn persistent_cookie(headers: &HeaderMap) -> Option<String> {
+    cookies::read(headers, cookies::PERSISTENT).filter(|c| !c.trim().is_empty())
+}
+
 fn current_series(headers: &HeaderMap) -> Option<Uuid> {
-    cookies::read(headers, cookies::PERSISTENT)
-        .filter(|c| !c.trim().is_empty())
-        .and_then(|c| persistent::series_from_cookie(&c))
+    persistent_cookie(headers).and_then(|c| persistent::series_from_cookie(&c))
 }
 
 /// SessionIssuer.currentSsoAt: the SSO sign-in time this browser's session carries, if any.
 pub async fn current_sso_at(
     state: &AppState,
     headers: &HeaderMap,
+    expected_user: Option<i64>,
 ) -> AppResult<Option<DateTime<Utc>>> {
     if let Some(refresh) = cookies::read(headers, cookies::REFRESH).filter(|r| !r.trim().is_empty())
         && let Ok(claims) = state.jwt.parse(&refresh)
         && claims.is(TokenType::Refresh)
+        && expected_user.is_none_or(|uid| claims.uid == Some(uid))
         && let Some(at) = claims.sso_authenticated_at()
     {
         return Ok(Some(at));
     }
-    if let Some(claims) =
-        request_access_claims(state, headers).filter(|c| !c.is_authorization_server_token())
+    if let Some(claims) = request_access_claims(state, headers)
+        .filter(|c| !c.is_authorization_server_token())
+        .filter(|c| expected_user.is_none_or(|uid| c.uid == Some(uid)))
     {
         return Ok(claims.sso_authenticated_at());
     }
-    match current_series(headers) {
-        Some(series) => Ok(persistent::find_by_series(&state.db, series)
+    match persistent_cookie(headers) {
+        Some(cookie) => Ok(persistent::find_verified_active(state, &cookie)
             .await?
+            .filter(|s| expected_user.is_none_or(|uid| s.user_id == uid))
             .and_then(|s| s.sso_authenticated_at)),
         None => Ok(None),
     }
 }
 
-async fn is_persistent_device(
+async fn verified_series_for(
     state: &AppState,
     headers: &HeaderMap,
     user: &AppUser,
-) -> AppResult<bool> {
-    match cookies::read(headers, cookies::PERSISTENT).filter(|c| !c.trim().is_empty()) {
-        Some(cookie) => Ok(persistent::owner_user_id(state, &cookie).await? == Some(user.id)),
-        None => Ok(false),
+) -> AppResult<Option<Uuid>> {
+    match persistent_cookie(headers) {
+        Some(cookie) => Ok(persistent::find_verified_active(state, &cookie)
+            .await?
+            .filter(|s| s.user_id == user.id)
+            .map(|s| s.series_id)),
+        None => Ok(None),
     }
 }
 
@@ -325,6 +334,15 @@ impl Validate for MfaVerifyRequest {
     }
 }
 
+fn mfa_verify_rate_limited(mut jar: Cookies) -> Response {
+    jar.clear_mfa_challenge();
+    let problem = Problem::with_detail(
+        StatusCode::TOO_MANY_REQUESTS,
+        "Too many verification attempts. Please log in again in 15 minutes.",
+    );
+    (jar, problem).into_response()
+}
+
 pub async fn mfa_verify(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -334,14 +352,9 @@ pub async fn mfa_verify(
     let mut jar = cookie_jar(&state).await;
     if !state
         .limits
-        .try_consume(&policies::MFA_VERIFY, &ip.as_java_string())
+        .try_consume(&policies::MFA_VERIFY_IP, &ip.as_java_string())
     {
-        jar.clear_mfa_challenge();
-        let problem = Problem::with_detail(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many verification attempts. Please log in again in 15 minutes.",
-        );
-        return Ok((jar, problem).into_response());
+        return Ok(mfa_verify_rate_limited(jar));
     }
     let Some(challenge) = cookies::read(&headers, cookies::MFA_CHALLENGE) else {
         return Ok(
@@ -364,8 +377,21 @@ pub async fn mfa_verify(
     let user = match claims.uid {
         Some(uid) => users::find_by_id(&state.db, uid).await?,
         None => None,
+    };
+    let Some(user) = user.filter(|u| u.activated && claims.tv == Some(u.token_version)) else {
+        jar.clear_mfa_challenge();
+        return Ok((
+            jar,
+            Problem::with_detail(StatusCode::UNAUTHORIZED, "Invalid MFA challenge"),
+        )
+            .into_response());
+    };
+    if !state
+        .limits
+        .try_consume(&policies::MFA_VERIFY, &user.id.to_string())
+    {
+        return Ok(mfa_verify_rate_limited(jar));
     }
-    .ok_or(AppError::BadCredentials)?;
     let recovery = req.is_recovery_code == Some(true);
     if !mfa::verify_totp_or_recovery(&state, &user, &req.code.unwrap_or_default(), recovery).await?
     {
@@ -413,8 +439,7 @@ pub async fn refresh(
     if revalidate.is_some() {
         return Ok(sso_revalidation_required(jar));
     }
-    let presented_series = current_series(&headers);
-    if let Some(series) = presented_series
+    if let Some(series) = current_series(&headers)
         && !persistent::is_series_active(&state, series).await?
     {
         return Ok(session_revoked(jar));
@@ -439,8 +464,9 @@ pub async fn refresh(
             {
                 return Ok(session_revoked(jar));
             }
-            let persistent_device = is_persistent_device(&state, &headers, &user).await?;
-            let series = bound.or(presented_series);
+            let verified_series = verified_series_for(&state, &headers, &user).await?;
+            let persistent_device = verified_series.is_some();
+            let series = bound.or(verified_series);
             let mut jar = jar;
             jar.access_and_refresh(
                 &state.jwt,
@@ -456,16 +482,17 @@ pub async fn refresh(
             .is_some_and(|c| c.is_authorization_server_token());
     if let Some(auth) = principal.filter(|_| !native_token) {
         let user = auth.user;
-        let sso_at = current_sso_at(&state, &headers).await?;
+        let sso_at = current_sso_at(&state, &headers, Some(user.id)).await?;
         if requires_sso_revalidation(&state, sso_at) {
             return Ok(sso_revalidation_required(jar));
         }
-        let persistent_device = is_persistent_device(&state, &headers, &user).await?;
+        let verified_series = verified_series_for(&state, &headers, &user).await?;
+        let persistent_device = verified_series.is_some();
         let mut jar = jar;
         jar.access_and_refresh(
             &state.jwt,
             &state.jwt.access_token(&user, sso_at),
-            &rotated_refresh(&state, &user, persistent_device, presented_series, sso_at),
+            &rotated_refresh(&state, &user, persistent_device, verified_series, sso_at),
             persistent_device,
         );
         return Ok((jar, user_payload(&user)).into_response());
@@ -487,14 +514,16 @@ struct LogoutResponse {
 
 pub async fn logout(
     State(state): State<AppState>,
+    principal: Option<Auth>,
     origin: RequestOrigin,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let sso_session = current_sso_at(&state, &headers).await?.is_some();
-    if let Some(series) = cookies::read(&headers, cookies::PERSISTENT)
-        .and_then(|c| persistent::series_from_cookie(&c))
-    {
-        persistent::revoke_by_series(&state, series).await?;
+    let expected_user = principal.as_ref().map(|a| a.user.id);
+    let sso_session = current_sso_at(&state, &headers, expected_user)
+        .await?
+        .is_some();
+    if let Some(cookie) = persistent_cookie(&headers) {
+        persistent::revoke_by_cookie(&state, &cookie).await?;
     }
     let mut jar = cookie_jar(&state).await;
     jar.clear_all();
@@ -562,12 +591,48 @@ pub async fn change_username(
             Problem::with_detail(StatusCode::CONFLICT, "Username already taken").into_response(),
         );
     }
-    let persistent_device = is_persistent_device(&state, &headers, &user).await?;
+    let verified_series = verified_series_for(&state, &headers, &user).await?;
+    let persistent_device = verified_series.is_some();
+    let mut tx = state.db.begin().await?;
+    let old_username: String =
+        crate::db::query_scalar("SELECT username FROM app_user WHERE id = $1 FOR UPDATE")
+            .bind(user.id)
+            .fetch_optional(&mut tx)
+            .await?
+            .ok_or(AppError::BadCredentials)?;
+    if new_username == old_username {
+        return Ok(axum::Json(UsernameResponse {
+            username: old_username,
+        })
+        .into_response());
+    }
+    if users::exists_by_username(&mut tx, &new_username).await? {
+        return Ok(
+            Problem::with_detail(StatusCode::CONFLICT, "Username already taken").into_response(),
+        );
+    }
     crate::db::query("UPDATE app_user SET username = $1, updated_at = now() WHERE id = $2")
         .bind(&new_username)
         .bind(user.id)
-        .execute(&state.db)
+        .execute(&mut tx)
         .await?;
+    // Clear any stale rows orphaned under the freed username before reassigning this user's rows.
+    crate::identity::oauth::apps::forget_principal(&mut tx.as_handle(), &new_username).await?;
+    crate::db::query(
+        "UPDATE oauth2_authorization SET principal_name = $1 WHERE principal_name = $2",
+    )
+    .bind(&new_username)
+    .bind(&old_username)
+    .execute(&mut tx)
+    .await?;
+    crate::db::query(
+        "UPDATE oauth2_authorization_consent SET principal_name = $1 WHERE principal_name = $2",
+    )
+    .bind(&new_username)
+    .bind(&old_username)
+    .execute(&mut tx)
+    .await?;
+    tx.commit().await?;
     user.username = new_username.clone();
     if state.config.sso.enabled()
         && request_access_claims(&state, &headers)
@@ -578,18 +643,12 @@ pub async fn change_username(
         })
         .into_response());
     }
-    let sso_at = current_sso_at(&state, &headers).await?;
+    let sso_at = current_sso_at(&state, &headers, Some(user.id)).await?;
     let mut jar = cookie_jar(&state).await;
     jar.access_and_refresh(
         &state.jwt,
         &state.jwt.access_token(&user, sso_at),
-        &rotated_refresh(
-            &state,
-            &user,
-            persistent_device,
-            current_series(&headers),
-            sso_at,
-        ),
+        &rotated_refresh(&state, &user, persistent_device, verified_series, sso_at),
         persistent_device,
     );
     Ok((
@@ -626,6 +685,15 @@ pub async fn change_password(
     auth: Auth,
     Json(req): Json<ChangePasswordRequest>,
 ) -> AppResult<Response> {
+    if !state
+        .limits
+        .try_consume(&policies::CHANGE_PASSWORD, &auth.user.id.to_string())
+    {
+        return Err(AppError::status(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many password change attempts. Try again in 15 minutes.",
+        ));
+    }
     let mut user = auth.user;
     if !password::matches(
         &req.current_password.unwrap_or_default(),
