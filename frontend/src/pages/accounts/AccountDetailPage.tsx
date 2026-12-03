@@ -72,6 +72,7 @@ import {
   UploadSimple,
 } from '@phosphor-icons/react'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
+import { useMoney } from '@/hooks/use-money'
 import { cn, formatLocalDate, formatNumber, formatPercent, localeFromLanguage } from '@/lib/utils'
 import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
@@ -84,6 +85,7 @@ import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
  */
 export function AccountDetailPage() {
   const referenceCurrency = useAppStore(state => state.referenceCurrency)
+  const money = useMoney()
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const location = useLocation()
@@ -523,7 +525,7 @@ export function AccountDetailPage() {
               <CardNatureField nature={account.cardNature} />
               {account.rewardPoints != null && <div>
                 <p className="mb-1 text-xs text-muted-foreground">{t('accounts.amex.miles')}</p>
-                <p className="text-xl font-semibold tabular-nums">{formatNumber(account.rewardPoints, locale)}</p>
+                <p className="text-xl font-semibold tabular-nums">{money.quantity(formatNumber(account.rewardPoints, locale))}</p>
               </div>}
             </div>
           ) : <>

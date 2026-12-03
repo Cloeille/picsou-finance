@@ -27,6 +27,7 @@ import {
   useRecurringCalendar,
 } from '@/features/budget/hooks'
 import { signedAmountClass } from '@/lib/money'
+import { useMoney } from '@/hooks/use-money'
 import { cn, formatNumber, getLocale, parseAmount, capitalizeFirst } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
 import type { RecurringCadence } from '@/types/api'
@@ -146,6 +147,7 @@ function useGroupedCalendar(horizonDays: number) {
 
 export function RecurringTab() {
   const { t, i18n } = useTranslation()
+  const money = useMoney()
   const locale = i18n?.resolvedLanguage ?? i18n?.language ?? getLocale()
   const { data: series, isLoading, isError: seriesError, refetch: refetchSeries } = useRecurring()
   const detect = useDetectRecurring()
@@ -293,7 +295,7 @@ export function RecurringTab() {
                       const { title, detail } = formatBankLabel(occ.label, locale, (key, opts) => t(key, opts))
                       const rewardSuffix =
                         occ.creditCardPayment && occ.rewardPoints != null
-                          ? ` · ${formatNumber(occ.rewardPoints)} ${t('accounts.amex.miles')}`
+                          ? ` · ${money.quantity(formatNumber(occ.rewardPoints))} ${t('accounts.amex.miles')}`
                           : ''
                       const fullLabel = `${occ.label}${rewardSuffix}`
                       const visibleTitle = `${title}${rewardSuffix}`
