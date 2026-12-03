@@ -774,3 +774,78 @@ async fn the_database_stays_writable_while_a_statement_import_converts_its_curre
     assert_eq!(r.status, 201, "{}", r.text());
     assert_eq!(lines(&app, checking.id).await.len(), 3);
 }
+
+#[tokio::test]
+async fn trade_import_rejects_fees_exceeding_amount_oversized_numbers_and_sanitizes_currency() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let cto = account(
+        &app,
+        admin_member(&app).await,
+        AccountType::CompteTitres,
+        true,
+    )
+    .await;
+
+    // Row 1: valid trade with an invalid/overlong currency cell -> falls back to account currency (EUR).
+    // Row 2: valid trade with case-sensitive pence currency "GBp" -> preserved verbatim (not uppercased to GBP).
+    // Row 3: BUY where fees (50) > amount (10) with feesIncludedInAmount=true -> row error (no negative unit price).
+    // Row 4: oversized quantity >= 10^12 -> row error (never aborts tx with HTTP 500).
+    let csv = concat!(
+        "Date;Sens;Ticker;Nom;Quantite;Montant;Frais;Devise\n",
+        "10/01/2026;ACHAT;CW8.PA;Amundi World;2;-205,00;5,00;NOT_A_VALID_CURRENCY_CODE\n",
+        "11/01/2026;ACHAT;VWRL.L;Vanguard FTSE;1;-100,00;0;GBp\n",
+        "12/01/2026;ACHAT;CW8.PA;Amundi World;1;-10,00;50,00;EUR\n",
+        "13/01/2026;ACHAT;CW8.PA;Amundi World;1000000000000;-100,00;0;EUR\n",
+    );
+    let prev = preview(&client, cto.id, csv).await;
+    assert_eq!(prev.status, 200, "{}", prev.text());
+    let prev_json = prev.json();
+
+    let payload = json!({
+        "fileToken": prev_json["fileToken"],
+        "mapping": {"date": 0, "side": 1, "tickerOrIsin": 2, "name": 3, "quantity": 4, "amount": 5, "fees": 6, "currency": 7},
+        "dialect": prev_json["dialect"],
+        "hasHeaderRow": true,
+        "feesIncludedInAmount": true,
+        "sideValueMap": {"ACHAT": "BUY", "VENTE": "SELL"},
+    });
+    let res = client
+        .post(&format!("/api/accounts/{}/transactions/import", cto.id))
+        .json(&payload)
+        .send()
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text());
+    let body = res.json();
+    assert_eq!(body["imported"], 2);
+    assert_eq!(body["skipped"], 2);
+    let errors: Vec<&str> = body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["message"].as_str().unwrap())
+        .collect();
+    assert!(
+        errors
+            .iter()
+            .any(|r| r.contains("Fees exceed transaction amount")),
+        "expected fees-exceed-amount row error, got {errors:?}"
+    );
+    assert!(
+        errors.iter().any(|r| r.contains("Amount out of range")),
+        "expected out-of-range row error, got {errors:?}"
+    );
+
+    let saved: Vec<(String, Decimal, String)> = picsou::db::query_as(
+        "SELECT tx_type, price_per_unit, native_currency FROM \"transaction\" WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(cto.id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0].0, "BUY");
+    assert_eq!(saved[0].1, "100".parse::<Decimal>().unwrap());
+    assert_eq!(saved[0].2, "EUR");
+    assert_eq!(saved[1].2, "GBp");
+}

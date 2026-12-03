@@ -16,7 +16,7 @@ use crate::accounts::classification::overrides_of;
 use crate::accounts::tracked_fund;
 use crate::db;
 use crate::ledger::access::{self, weigh};
-use crate::ledger::decimal::{HALF_UP, divide, round_significant};
+use crate::ledger::decimal::{HALF_UP, round_significant, set_scale};
 use crate::ledger::model::WealthTier;
 use crate::ledger::prices::PriceRead;
 
@@ -176,11 +176,11 @@ pub async fn project(
     let start = month_of(today);
     let base = INVESTABLE
         .iter()
-        .fold(Decimal::ZERO, |acc, t| acc + mix[index(*t)]);
+        .fold(Decimal::ZERO, |acc, t| sat_add(acc, mix[index(*t)]));
     let inflow = plans
         .iter()
         .filter(|p| p.active_in(start))
-        .fold(Decimal::ZERO, |acc, p| acc + p.monthly);
+        .fold(Decimal::ZERO, |acc, p| sat_add(acc, p.monthly));
     let scenarios = assumptions()
         .into_iter()
         .map(|(key, delta)| scenario(key, delta, &mix, &plans, start, years))
@@ -285,8 +285,33 @@ fn pots_of(mix: &[Decimal; 5], tiers: &[WealthTier]) -> Vec<Pot> {
         .collect()
 }
 
+/// Upper bound on projected EUR amounts (10^15 EUR): prevents `Decimal` overflow panics when
+/// extreme balances or recurring contributions compound over decades at high rates.
+const MAX_PROJECTED_EUR: Decimal = Decimal::from_parts(0xA4C6_8000, 0x0003_8D7E, 0, false, 0);
+
+fn clamp_projected(v: Decimal) -> Decimal {
+    v.clamp(-MAX_PROJECTED_EUR, MAX_PROJECTED_EUR)
+}
+
+fn sat_add(a: Decimal, b: Decimal) -> Decimal {
+    match a.checked_add(b) {
+        Some(sum) => clamp_projected(sum),
+        None if a.is_sign_negative() && b.is_sign_negative() => -MAX_PROJECTED_EUR,
+        None => MAX_PROJECTED_EUR,
+    }
+}
+
+fn sat_mul(a: Decimal, b: Decimal) -> Decimal {
+    match a.checked_mul(b) {
+        Some(prod) => clamp_projected(prod),
+        None if a.is_sign_negative() != b.is_sign_negative() => -MAX_PROJECTED_EUR,
+        None => MAX_PROJECTED_EUR,
+    }
+}
+
 fn total(pots: &[Pot]) -> Decimal {
-    pots.iter().fold(Decimal::ZERO, |acc, p| acc + p.amount)
+    pots.iter()
+        .fold(Decimal::ZERO, |acc, p| sat_add(acc, p.amount))
 }
 
 fn point(month: Month, value: Decimal, contributed: Decimal) -> Point {
@@ -327,11 +352,12 @@ fn scenario(
             if !plan.active_in(month) {
                 continue;
             }
-            pots[first_plan_pot + n].amount += plan.monthly;
-            contributed += plan.monthly;
+            pots[first_plan_pot + n].amount =
+                sat_add(pots[first_plan_pot + n].amount, plan.monthly);
+            contributed = sat_add(contributed, plan.monthly);
             match paid_in.iter_mut().find(|(k, _)| *k == n) {
-                Some((_, sum)) => *sum += plan.monthly,
-                None => paid_in.push((n, plan.monthly)),
+                Some((_, sum)) => *sum = sat_add(*sum, plan.monthly),
+                None => paid_in.push((n, clamp_projected(plan.monthly))),
             }
         }
         if i % 12 == 0 {
@@ -346,6 +372,12 @@ fn scenario(
     }
 }
 
+fn checked_divide(num: Decimal, den: Decimal, scale: u32) -> Decimal {
+    num.checked_div(den)
+        .map(|q| set_scale(q, scale, HALF_UP))
+        .unwrap_or(Decimal::ZERO)
+}
+
 /// The blended rate the scenario works out to, weighted by capital in.
 fn effective_rate(
     mix: &[Decimal; 5],
@@ -356,22 +388,40 @@ fn effective_rate(
     let mut weighted = Decimal::ZERO;
     let mut total = Decimal::ZERO;
     for tier in INVESTABLE {
-        let amount = mix[index(tier)];
+        let amount = clamp_projected(mix[index(tier)]);
         if amount <= Decimal::ZERO {
             continue;
         }
-        weighted += amount * adjust(tier_rate(tier), tier, delta);
-        total += amount;
+        let rate = adjust(tier_rate(tier), tier, delta);
+        let Some(term) = amount.checked_mul(rate) else {
+            continue;
+        };
+        if let (Some(next_w), Some(next_t)) =
+            (weighted.checked_add(term), total.checked_add(amount))
+        {
+            weighted = next_w;
+            total = next_t;
+        }
     }
     for (n, amount) in paid_in {
         let plan = funding[*n];
-        weighted += *amount * adjust(plan.annual_percent, plan.tier, delta);
-        total += *amount;
+        let amt = clamp_projected(*amount);
+        if amt <= Decimal::ZERO {
+            continue;
+        }
+        let rate = adjust(plan.annual_percent, plan.tier, delta);
+        let Some(term) = amt.checked_mul(rate) else {
+            continue;
+        };
+        if let (Some(next_w), Some(next_t)) = (weighted.checked_add(term), total.checked_add(amt)) {
+            weighted = next_w;
+            total = next_t;
+        }
     }
     if total.is_zero() {
         Decimal::ZERO
     } else {
-        divide(weighted, total, 2, HALF_UP)
+        checked_divide(weighted, total, 2)
     }
 }
 
@@ -395,7 +445,8 @@ fn allocation(
         grow(&mut pots, Decimal::ZERO);
         for (n, plan) in plans.iter().enumerate() {
             if plan.active_in(month) {
-                pots[first_plan_pot + n].amount += plan.monthly;
+                pots[first_plan_pot + n].amount =
+                    sat_add(pots[first_plan_pot + n].amount, plan.monthly);
             }
         }
         if i % 12 == 0 {
@@ -408,9 +459,11 @@ fn allocation(
 fn allocation_point(month: Month, pots: &[Pot], targets: &[Option<Decimal>; 5]) -> AllocationPoint {
     let mut by_tier = [Decimal::ZERO; 5];
     for pot in pots {
-        by_tier[index(pot.tier)] += pot.amount;
+        by_tier[index(pot.tier)] = sat_add(by_tier[index(pot.tier)], pot.amount);
     }
-    let total = by_tier.iter().fold(Decimal::ZERO, |acc, v| acc + *v);
+    let total = by_tier
+        .iter()
+        .fold(Decimal::ZERO, |acc, v| sat_add(acc, *v));
     let tiers = WealthTier::ALL
         .iter()
         .map(|tier| {
@@ -421,7 +474,11 @@ fn allocation_point(month: Month, pots: &[Pot], targets: &[Option<Decimal>; 5]) 
                 percent: if total.is_zero() {
                     Decimal::ZERO
                 } else {
-                    divide(amount * Decimal::ONE_HUNDRED, total, 2, HALF_UP)
+                    amount
+                        .checked_mul(Decimal::ONE_HUNDRED)
+                        .and_then(|num| num.checked_div(total))
+                        .map(|q| set_scale(q, 2, HALF_UP))
+                        .unwrap_or(Decimal::ZERO)
                 },
                 target_percent: targets[index(*tier)],
             }
@@ -443,17 +500,19 @@ fn grow(pots: &mut [Pot], delta: Decimal) {
         if rate.is_zero() {
             continue;
         }
-        pot.amount = round_significant(
-            pot.amount * (Decimal::ONE + monthly_rate(rate)),
-            DIGITS,
-            HALF_UP,
-        );
+        let grown = sat_mul(pot.amount, Decimal::ONE + monthly_rate(rate));
+        pot.amount = round_significant(grown, DIGITS, HALF_UP);
     }
 }
 
 fn adjust(rate: Decimal, tier: WealthTier, delta: Decimal) -> Decimal {
     if is_risky(tier) {
-        jmax(rate + delta, Decimal::ZERO)
+        let shifted = match rate.checked_add(delta) {
+            Some(v) => v,
+            None if delta.is_sign_negative() => Decimal::ZERO,
+            None => Decimal::MAX,
+        };
+        jmax(shifted, Decimal::ZERO)
     } else {
         rate
     }
@@ -489,5 +548,71 @@ mod tests {
                 "{annual}"
             );
         }
+    }
+
+    #[test]
+    fn extreme_compounding_saturates_without_overflow_panic() {
+        assert_eq!(MAX_PROJECTED_EUR, Decimal::from(1_000_000_000_000_000_i64));
+        let mix = [
+            Decimal::from(100_000_000_000_i64),
+            Decimal::ZERO,
+            Decimal::from(100_000_000_000_i64),
+            Decimal::ZERO,
+            Decimal::ZERO,
+        ];
+        let plan = Plan {
+            monthly: Decimal::from(1_000_000_000_000_i64),
+            tier: WealthTier::Equity,
+            annual_percent: Decimal::from(100),
+            start: None,
+            end: None,
+        };
+        let start = month_of(NaiveDate::from_ymd_opt(2026, 1, 15).unwrap());
+        let sc = scenario(
+            "optimistic",
+            Decimal::from(2),
+            &mix,
+            std::slice::from_ref(&plan),
+            start,
+            50,
+        );
+        assert_eq!(sc.points.len(), 51);
+        assert!(sc.points.last().unwrap().value_eur <= scale2(MAX_PROJECTED_EUR));
+
+        let alloc = allocation(&mix, &[None; 5], &[plan], start, 50);
+        assert_eq!(alloc.len(), 51);
+
+        // Near-zero cancelling total must not panic on percentage division.
+        let cancel_mix = [
+            MAX_PROJECTED_EUR,
+            -MAX_PROJECTED_EUR,
+            Decimal::new(1, 8),
+            Decimal::ZERO,
+            Decimal::ZERO,
+        ];
+        let cancel_alloc = allocation(&cancel_mix, &[None; 5], &[], start, 1);
+        assert_eq!(cancel_alloc.len(), 2);
+
+        // Two saturated tiers at the same rate must keep that blended rate (no doubling).
+        let eq_plan = Plan {
+            monthly: MAX_PROJECTED_EUR,
+            tier: WealthTier::Equity,
+            annual_percent: Decimal::new(75, 1),
+            start: None,
+            end: None,
+        };
+        let blended = effective_rate(
+            &[
+                Decimal::ZERO,
+                Decimal::ZERO,
+                MAX_PROJECTED_EUR,
+                Decimal::ZERO,
+                Decimal::ZERO,
+            ],
+            &[&eq_plan],
+            &[(0, MAX_PROJECTED_EUR)],
+            Decimal::ZERO,
+        );
+        assert_eq!(blended, Decimal::new(750, 2));
     }
 }
