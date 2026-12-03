@@ -1154,3 +1154,97 @@ async fn recover_interrupted_syncs_makes_zero_yahoo_calls_while_schedulers_run_m
         "spawn_schedulers must run ISIN repair followed by price backfill in the background"
     );
 }
+
+#[tokio::test]
+async fn isin_ticker_repair_does_not_overwrite_transaction_edited_concurrently() {
+    let openfigi = MockServer::start().await;
+    let yahoo = MockServer::start().await;
+
+    // Delay OpenFIGI so we can concurrently edit one manual transaction while the lookup is in flight.
+    Mock::given(method("POST"))
+        .and(path("/v3/mapping"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(120))
+                .set_body_json(json!([
+                    {"data": [{"ticker": "MWRD", "exchCode": "FP", "name": "AMUNDI CORE MSCI WORLD"}]}
+                ])),
+        )
+        .mount(&openfigi)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/MWRD.PA"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 125.0},
+                "timestamp": [1_768_478_400],
+                "indicators": {"quote": [{"close": [125.0]}]}
+            }]}
+        })))
+        .mount(&yahoo)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("OPENFIGI_BASE_URL", openfigi.uri())
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let member = admin_member_id(&app).await;
+    let now = app.state.clock.now();
+
+    let pea = accounts::insert(
+        &app.state.db,
+        &NewAccount::new(member, "PEA", AccountType::Pea),
+        now,
+    )
+    .await
+    .unwrap();
+    let edited_tx_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO transaction (account_id, date, amount, tx_type, is_manual, ticker, quantity, price_per_unit, created_at) \
+         VALUES ($1, '2026-01-10', -1000, 'BUY', true, 'IE000BI8OT95', 8, 125, $2) RETURNING id",
+    )
+    .bind(pea.id)
+    .bind(now)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let untouched_tx_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO transaction (account_id, date, amount, tx_type, is_manual, ticker, quantity, price_per_unit, created_at) \
+         VALUES ($1, '2026-01-11', -500, 'BUY', true, 'IE000BI8OT95', 4, 125, $2) RETURNING id",
+    )
+    .bind(pea.id)
+    .bind(now)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    // Start background maintenance, then edit the first transaction while OpenFIGI is still responding.
+    let repair_state = app.state.clone();
+    let repair_handle = tokio::spawn(async move {
+        startup::run_background_maintenance(&repair_state).await;
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    picsou::db::query("UPDATE transaction SET ticker = 'USER.PA' WHERE id = $1")
+        .bind(edited_tx_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    repair_handle.await.unwrap();
+
+    let edited_ticker: String =
+        picsou::db::query_scalar("SELECT ticker FROM transaction WHERE id = $1")
+            .bind(edited_tx_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    let untouched_ticker: String =
+        picsou::db::query_scalar("SELECT ticker FROM transaction WHERE id = $1")
+            .bind(untouched_tx_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(edited_ticker, "USER.PA", "concurrent user edit must survive background ISIN repair");
+    assert_eq!(untouched_ticker, "MWRD.PA", "untouched ISIN row must still be repaired");
+}

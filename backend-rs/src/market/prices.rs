@@ -6,7 +6,7 @@
 //! Routing as CompositePriceProvider: a precious-metals product, else a coin the crypto registry
 //! maps (CoinGecko), else Yahoo Finance.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -411,6 +411,7 @@ impl PriceService {
             BTreeSet::new()
         };
         let mut result = HashMap::new();
+        let mut cached_hits = HashMap::new();
         let mut to_fetch = BTreeSet::new();
         for upper in upper_all {
             if upper == "EUR" {
@@ -422,6 +423,7 @@ impl PriceService {
             }
             match self.cached(&upper) {
                 Some(Some(price)) => {
+                    cached_hits.insert(upper.clone(), price);
                     result.insert(upper, price);
                 }
                 Some(None) => {}
@@ -430,15 +432,40 @@ impl PriceService {
                 }
             }
         }
-        if to_fetch.is_empty() {
-            return result;
-        }
-        let fetched = self.fetch_live_coalesced(&to_fetch, false).await;
         let today = self.clock.today();
+        let fetched = if to_fetch.is_empty() {
+            HashMap::new()
+        } else {
+            self.fetch_live_coalesced(&to_fetch, false).await
+        };
+        let now = self.clock.now();
         for (ticker, price) in &fetched {
-            if let Err(e) = upsert_snapshot(&self.db, ticker, today, *price, self.clock.now()).await
-            {
+            if let Err(e) = upsert_snapshot(&self.db, ticker, today, *price, now).await {
                 tracing::warn!("Could not record the price of {ticker}: {e}");
+            }
+        }
+        // A fast-open dashboard/accounts read can warm `self.cache` via `quotes()` before the
+        // delayed cold-boot `refresh_prices` tick runs. Persist today's snapshot for cached hits
+        // that lack a row for `today` so offline/429 fallback and instrument logo resolution
+        // never miss a day's snapshot, while keeping steady-state polls write-free.
+        if !cached_hits.is_empty() {
+            let cached_tickers: Vec<String> = cached_hits.keys().cloned().collect();
+            let recorded_today: HashSet<String> = crate::db::query_scalar::<String>(
+                "SELECT ticker FROM price_snapshot WHERE date = $1 AND ticker = ANY($2)",
+            )
+            .bind(today)
+            .bind(&cached_tickers)
+            .fetch_all(&self.db)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+            for (ticker, price) in &cached_hits {
+                if !recorded_today.contains(ticker)
+                    && let Err(e) = upsert_snapshot(&self.db, ticker, today, *price, now).await
+                {
+                    tracing::warn!("Could not record the price of {ticker}: {e}");
+                }
             }
         }
         result.extend(fetched);
