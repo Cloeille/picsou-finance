@@ -34,8 +34,8 @@ const MAX_NAME_LEN: usize = 100;
 const MAX_DESCRIPTION_LEN: usize = 255;
 /// Prefix of the external id of an imported trade, followed by IBKR's tradeID.
 const TRADE_ID_PREFIX: &str = "ibkr_trade_";
-/// Days asked again before the newest imported trade: a sync that failed or was skipped, and a
-/// trade IBKR reports a day late, are caught up; the ids keep them from being imported twice.
+/// Days asked again before the day the history was last fetched through: a trade IBKR reports
+/// late is caught up; the ids keep it from being imported twice.
 const TRADE_OVERLAP_DAYS: u64 = 7;
 /// The asset categories priced and cost-based correctly; derivatives ignore the contract
 /// multiplier in their per-share cost basis and rarely price.
@@ -267,6 +267,8 @@ async fn do_sync(
     backfill_trade_prices(state, trades).await;
 
     let mut tx = state.db.begin().await?;
+    // Two overlapping syncs would both find a trade new and insert it twice.
+    members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
     let mut responses = Vec::with_capacity(statement.len());
     for (data, tickers) in statement.iter().zip(resolved) {
         if let Some(response) = upsert_account(
@@ -274,7 +276,6 @@ async fn do_sync(
             &mut tx.as_handle(),
             data,
             tickers,
-            &history,
             member_id,
             now,
             today,
@@ -284,9 +285,42 @@ async fn do_sync(
             responses.push(response);
         }
     }
+    for account_id in &history.accounts {
+        let external_id = format!("ibkr_{account_id}");
+        let Some(account) =
+            accounts::find_by_external_id_and_member(&mut tx.as_handle(), &external_id, member_id)
+                .await?
+        else {
+            continue;
+        };
+        if !apply_trades(&mut tx.as_handle(), &account, &history, now).await? {
+            continue;
+        }
+        // A sync writes one point dated today; the trades establish the days before. In its own
+        // savepoint and never fatal: the history is drawn from the trades, it is not the import.
+        let mut savepoint = tx.begin().await?;
+        let prices = &*state.ledger.prices;
+        let balance = account.current_balance;
+        match reconstruct::reconstruct(
+            &mut savepoint.as_handle(),
+            &account,
+            prices,
+            balance,
+            today,
+            now,
+        )
+        .await
+        {
+            Ok(_) => savepoint.commit().await?,
+            Err(e) => {
+                tracing::warn!("IBKR: could not rebuild the balance history: {e}");
+                savepoint.rollback().await?;
+            }
+        }
+    }
     connection::mark_synced(&mut tx, connection.id, now).await?;
-    if history.complete {
-        connection::mark_trades_fetched(&mut tx, connection.id, today).await?;
+    if let Some(through) = history.fetched_through {
+        connection::mark_trades_fetched(&mut tx, connection.id, through).await?;
     }
     tx.commit().await?;
     tracing::info!(
@@ -296,14 +330,12 @@ async fn do_sync(
     Ok(responses)
 }
 
-/// `tickers` is resolve_tickers' answer for `data`; `trades` may hold other accounts' trades.
-#[allow(clippy::too_many_arguments)]
+/// `tickers` is resolve_tickers' answer for `data`.
 async fn upsert_account(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     data: &IbkrAccountData,
     tickers: Vec<Option<Resolved>>,
-    history: &TradeHistory,
     member_id: i64,
     now: DateTime<Utc>,
     today: NaiveDate,
@@ -430,17 +462,6 @@ async fn upsert_account(
     account.current_balance = live_eur;
     let ctx = SnapshotContext { prices, today, now };
     valuation::upsert_snapshot(&mut *conn, &ctx, &account, live_eur, today).await?;
-    if history.accounts.contains(&data.account_id) {
-        let changed = apply_trades(&mut *conn, &account, history, now).await?;
-        // A sync writes one point dated today; the trades establish the days before. Never fatal:
-        // the history is drawn from the trades, it is not the import.
-        if changed
-            && let Err(e) =
-                reconstruct::reconstruct(&mut *conn, &account, prices, live_eur, today, now).await
-        {
-            tracing::warn!("IBKR: could not rebuild the balance history: {e}");
-        }
-    }
 
     let response = state
         .sync
@@ -466,13 +487,14 @@ struct TradeHistory {
     cancelled: HashSet<String>,
     /// The IBKR accounts the fetch covered.
     accounts: HashSet<String>,
-    /// Every window answered: the connection may record that it fetched through today.
-    complete: bool,
+    /// The last day asked, once every window answered: recorded on the connection.
+    fetched_through: Option<NaiveDate>,
 }
 
-/// The trades of every account whose query carries the Trades section, from a week before the
-/// day the history was last fetched through, or from the account's opening the first time, to
-/// today. Asked before any transaction opens, like the tickers they resolve to. Never fatal: a
+/// The trades of every account whose query carries the Trades section, to yesterday (a Flex
+/// statement is end of day): from a week before the day the history was last fetched through
+/// for an account with imported trades, from the account's opening otherwise (a first import,
+/// a new account, a reconnection). Asked before any transaction opens, like the tickers they resolve to. Never fatal: a
 /// failure is logged and the positions still sync. Trades of a non-EUR or deleted account, of a
 /// derivative or without a usable ticker are left out, as their positions are.
 async fn fetch_trade_history(
@@ -499,10 +521,11 @@ async fn fetch_trade_history(
         if !matches!(deleted, Ok(false)) {
             continue;
         }
+        let imported = has_imported_trades(state, &external_id, member_id).await;
         let start = match (connection.trades_fetched_through, data.date_opened) {
-            (Some(through), _) => through - Days::new(TRADE_OVERLAP_DAYS),
-            (None, Some(opened)) => opened,
-            (None, None) => {
+            (Some(through), _) if imported => through - Days::new(TRADE_OVERLAP_DAYS),
+            (_, Some(opened)) => opened,
+            (_, None) => {
                 // A partial history would draw the past far too low, and drawn days are kept.
                 tracing::warn!(
                     "IBKR: account {} reports no dateOpened; enable it in the Flex Query's \
@@ -515,11 +538,12 @@ async fn fetch_trade_history(
         from = Some(from.map_or(start, |from| from.min(start)));
         history.accounts.insert(data.account_id.clone());
     }
-    let Some(from) = from.filter(|from| *from <= today) else {
+    let to = today - Days::new(1);
+    let Some(from) = from.filter(|from| *from <= to) else {
         history.accounts.clear();
         return history;
     };
-    let trades = match flex::fetch_trades(state, token, query_id, from, today).await {
+    let trades = match flex::fetch_trades(state, token, query_id, from, to).await {
         Ok(trades) => trades,
         Err(e) => {
             tracing::warn!("IBKR: trade history not fetched, positions still synced: {e}");
@@ -557,8 +581,22 @@ async fn fetch_trade_history(
         "IBKR: {} trade(s) reported since {from} for member {member_id}",
         history.lines.len()
     );
-    history.complete = true;
+    history.fetched_through = Some(to);
     history
+}
+
+/// Whether trades were already imported into the account; a failed read counts as none.
+async fn has_imported_trades(state: &AppState, external_id: &str, member_id: i64) -> bool {
+    let found: sqlx::Result<bool> = crate::db::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+         WHERE a.member_id = $1 AND a.external_account_id = $2 AND a.deleted_at IS NULL \
+         AND t.external_id LIKE 'ibkr_trade_%')",
+    )
+    .bind(member_id)
+    .bind(external_id)
+    .fetch_one(&state.db)
+    .await;
+    found.unwrap_or(false)
 }
 
 /// The asset categories of is_reportable: a stock, a fund, a bond or a crypto, never cash.
@@ -969,6 +1007,61 @@ mod tests {
             in_base_currency(&no_rate, Some(d("40"))).unwrap(),
             Some(d("40"))
         );
+    }
+
+    fn trade(currency: &str, rate: Option<&str>, commission_currency: Option<&str>) -> TradeLine {
+        TradeLine {
+            trade: IbkrTrade {
+                trade_id: "1".into(),
+                account_id: "U1".into(),
+                trade_date: NaiveDate::from_ymd_opt(2025, 3, 3).unwrap(),
+                is_buy: true,
+                isin: None,
+                symbol: Some("AAPL".into()),
+                description: None,
+                currency: Some(currency.into()),
+                asset_category: Some("STK".into()),
+                quantity: d("2"),
+                trade_price: Some(d("150")),
+                commission: Some(d("1")),
+                commission_currency: commission_currency.map(str::to_owned),
+                net_cash: None,
+                fx_rate_to_base: rate.map(d),
+            },
+            ticker: "AAPL".into(),
+            name: None,
+        }
+    }
+
+    #[test]
+    fn a_trade_is_stored_in_eur_with_its_commission_in_the_right_currency() {
+        let row = trade_row(
+            7,
+            &trade("USD", Some("0.9"), Some("USD")),
+            "ibkr_trade_1".into(),
+        );
+        assert_eq!(row.native_currency, "EUR");
+        assert_eq!(row.price_per_unit, Some(d("135")));
+        assert_eq!(row.fees, Some(d("0.9")));
+        // No netCash: the gross plus the commission leaves the account.
+        assert_eq!(row.amount, d("-270.9"));
+        assert_eq!(row.tx_type, Some(TransactionType::Buy));
+        assert!(row.budget_neutral && !row.is_manual);
+        // A commission charged in EUR is kept as it is; in a third currency it is unknown.
+        let eur_fee = trade_row(7, &trade("USD", Some("0.9"), Some("EUR")), "x".into());
+        assert_eq!(eur_fee.fees, Some(d("1")));
+        let other = trade_row(7, &trade("USD", Some("0.9"), Some("GBP")), "x".into());
+        assert_eq!(other.fees, None);
+    }
+
+    #[test]
+    fn a_trade_without_rate_stays_in_its_own_currency() {
+        let row = trade_row(7, &trade("usd", None, None), "x".into());
+        assert_eq!(row.native_currency, "USD");
+        assert_eq!(row.price_per_unit, Some(d("150")));
+        assert_eq!(row.amount, d("-301"));
+        let eur = trade_row(7, &trade("EUR", None, None), "x".into());
+        assert_eq!(eur.native_currency, "EUR");
     }
 
     #[test]

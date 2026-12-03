@@ -69,20 +69,25 @@ at the account's opening rather than at the first sync, and sold lines stay visi
 
 - **Gate.** A query with the section reports `<Trades/>` even on a day without a trade; the
   positions statement is checked for it, so a query without the section costs no extra call.
-- **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`).
-  IBKR refuses a range longer than 366 days (error 1023), so it is asked a year at a time; a
-  range before the account opened answers error 1003 ("Statement is not available"), read as
-  no trade. The first import starts at `AccountInformation.dateOpened`; without it the
-  history is not imported at all (a partial history would draw the past far too low, and
-  drawn days are never redrawn). `ibkr_connection.trades_fetched_through` records the last
-  day fetched; later syncs start seven days before it, so a missed sync or a late trade is
-  caught up while an account that has not traded for years costs one request a day. An
-  account opened later under the same token starts at that date too: its older trades are
-  not fetched. Validated against a live account on
-  2026-12-03: past calendar years answered with their trades, an 18-month range answered 1023.
+- **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`),
+  up to yesterday (a Flex statement is end of day). IBKR refuses a range longer than 366
+  days (error 1023), so it is asked a year at a time; any error, 1003 ("Statement is not
+  available") included, fails the whole history rather than taking a window as empty.
+  `ibkr_connection.trades_fetched_through` records the last day fetched once every window
+  answered. An account with imported trades starts seven days before it (a late trade is
+  caught up, an account that has not traded for years costs one request a day); an account
+  without (first import, new account under the token, nothing ever traded) starts at
+  `AccountInformation.dateOpened`, and without it the history is not imported at all: a
+  partial history would draw the past far too low, and drawn days are never redrawn.
+  Reconnecting clears the marker. Validated against a live account on 2026-12-03: past
+  calendar years answered with their trades, an 18-month range answered 1023, a range before
+  the opening answered 1003.
 - **Best effort.** A failed history (rate limit, statement still generating, oversized) is
   logged and the positions sync anyway; `trades_fetched_through` is not moved, so the next
-  sync asks the same range again. A soft-deleted account is not fetched.
+  sync asks the same range again. A soft-deleted account is not fetched. The sync locks the
+  member row, so two overlapping syncs never insert a trade twice. A first import of many
+  years is several requests long (and longer when IBKR rate-limits): a manual sync can take
+  a minute or more.
 - **Rate limit.** IBKR allows about ten requests a minute per token; a `SendRequest` answered
   1018 waits and retries (up to three times), `GetStatement` already treats it as "try again".
 - **Rows.** One `transaction` per `EXECUTION` row, `external_id = ibkr_trade_<tradeID>`, never
@@ -98,8 +103,10 @@ at the account's opening rather than at the first sync, and sold lines stay visi
   holdings agree.
 - **History.** The prices of every traded line are backfilled from the oldest trade, then
   `ledger/reconstruct.rs` replays the trades into the holes of the balance history, anchored
-  on today's holdings, when the ledger changed; a failed reconstruction is logged, never
-  fatal. Shares transferred in from another broker have no trade, so the days before the
+  on today's holdings, when the ledger changed, in a savepoint after the account is written;
+  a failed reconstruction is rolled back and logged, never fatal. It only fills holes: a
+  trade cancelled after its days were drawn leaves them as they are, and a trade keeps the
+  ticker it resolved to at import (an OpenFIGI outage then falls back to the IBKR symbol). Shares transferred in from another broker have no trade, so the days before the
   transfer undervalue the account. Dividends and other cash movements are not imported yet.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.

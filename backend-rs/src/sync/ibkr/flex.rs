@@ -28,8 +28,6 @@ const WINDOW_DAYS: u64 = 365;
 const RATE_LIMITED: &str = "1018";
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 const RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
-/// "Statement is not available": nothing to report for the requested dates.
-const NOT_AVAILABLE: &str = "1003";
 
 /// One open position as IBKR reports it; amounts in the security's native currency, which
 /// fx_rate_to_base converts to the account's IBKR base currency.
@@ -92,9 +90,7 @@ pub async fn fetch_open_positions(
     query_id: &str,
 ) -> AppResult<Vec<IbkrAccountData>> {
     let base = state.config.sync_url("ibkr-flex");
-    let reference_code = send_request(state, base, token, query_id, None)
-        .await?
-        .ok_or_else(|| sync_error("Interactive Brokers: Statement is not available."))?;
+    let reference_code = send_request(state, base, token, query_id, None).await?;
     let statement = poll_statement(state, base, token, &reference_code).await?;
     parse_open_positions(&statement)
 }
@@ -111,12 +107,9 @@ pub async fn fetch_trades(
     let base = state.config.sync_url("ibkr-flex");
     let mut trades = IbkrTrades::default();
     for (start, end) in windows(from, to) {
-        // Error 1003: no statement for these dates, e.g. before the account opened.
-        let Some(reference_code) =
-            send_request(state, base, token, query_id, Some((start, end))).await?
-        else {
-            continue;
-        };
+        // Any error fails the whole history, 1003 ("Statement is not available") included: a
+        // window is never taken as empty, which would lose its trades for good.
+        let reference_code = send_request(state, base, token, query_id, Some((start, end))).await?;
         let statement = poll_statement(state, base, token, &reference_code).await?;
         let parsed = parse_trades(&statement)?;
         trades.executions.extend(parsed.executions);
@@ -137,14 +130,13 @@ fn windows(from: NaiveDate, to: NaiveDate) -> Vec<(NaiveDate, NaiveDate)> {
     windows
 }
 
-/// Ok(None) only for error 1003 on a dated request: IBKR has no statement for that range.
 async fn send_request(
     state: &AppState,
     base: &str,
     token: &str,
     query_id: &str,
     range: Option<(NaiveDate, NaiveDate)>,
-) -> AppResult<Option<String>> {
+) -> AppResult<String> {
     let mut url = format!(
         "{base}/SendRequest?t={}&q={}&v={VERSION}",
         url_encode(token),
@@ -183,10 +175,7 @@ async fn send_request(
                 sync_error("IBKR did not return a reference code. Check your token and query id.")
             })?;
         tracing::info!("IBKR Flex SendRequest OK");
-        return Ok(Some(reference_code));
-    }
-    if range.is_some() && child_text(&root, "ErrorCode").as_deref() == Some(NOT_AVAILABLE) {
-        return Ok(None);
+        return Ok(reference_code);
     }
     Err(fail_from_error(
         &root,

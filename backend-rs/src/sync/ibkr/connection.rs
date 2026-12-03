@@ -38,7 +38,8 @@ pub async fn find_by_member<'e>(
 }
 
 /// Stores or replaces the member's credentials (already encrypted) with status CONNECTED; the
-/// last sync instant of a replaced row is kept.
+/// last sync instant of a replaced row is kept, the trade history is fetched again from each
+/// account's opening (another login or query may cover other accounts or dates).
 pub async fn upsert_credentials<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
@@ -50,7 +51,7 @@ pub async fn upsert_credentials<'e>(
         "INSERT INTO ibkr_connection (member_id, token, query_id, status, created_at, updated_at) \
          VALUES ($1, $2, $3, 'CONNECTED', $4, $4) \
          ON CONFLICT (member_id) DO UPDATE SET token = EXCLUDED.token, query_id = EXCLUDED.query_id, \
-         status = 'CONNECTED', updated_at = EXCLUDED.updated_at",
+         status = 'CONNECTED', trades_fetched_through = NULL, updated_at = EXCLUDED.updated_at",
     )
     .bind(member_id)
     .bind(token)

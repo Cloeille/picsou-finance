@@ -922,12 +922,12 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let id = body[0]["id"].as_i64().unwrap();
-    // From the opening day to today (2026-01-15), a year per request.
+    // From the opening day to yesterday (today is 2026-01-15), a year per request.
     assert_eq!(
         f.history_ranges().await,
         vec![
             ("20241201".into(), "20251130".into()),
-            ("20251201".into(), "20260115".into()),
+            ("20251201".into(), "20260114".into()),
         ]
     );
     // Both windows answered the same statement: each trade is stored once, in EUR.
@@ -993,7 +993,7 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         f.history_ranges().await.last().cloned(),
-        Some(("20260108".into(), "20260115".into()))
+        Some(("20260107".into(), "20260114".into()))
     );
     assert_eq!(f.trades(id).await, expected);
 
@@ -1011,6 +1011,10 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(f.trades(id).await, expected[..3].to_vec());
+
+    // New credentials may cover other accounts or dates: the history is asked from the opening.
+    f.connect().await;
+    assert_eq!(f.trades_fetched_through().await, None);
 }
 
 const IWDA_5: &str = r#"<OpenPosition accountId="U1234567" currency="EUR" fxRateToBase="1"
@@ -1045,13 +1049,12 @@ const FAIL_1003: &str = "<FlexStatementResponse><Status>Fail</Status><ErrorCode>
     <ErrorMessage>Statement is not available.</ErrorMessage></FlexStatementResponse>";
 
 #[tokio::test]
-async fn a_window_without_statement_is_skipped_and_a_rate_limit_is_waited_out() {
+async fn a_rate_limited_window_is_asked_again() {
     let f = Fixture::new().await;
     f.connect().await;
     f.price("IWDA", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.flex_history(TRADES).await;
-    f.dated_answer("20241201", FAIL_1003, None).await;
     f.dated_answer(
         "20251201",
         "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1018</ErrorCode>\
@@ -1063,12 +1066,12 @@ async fn a_window_without_statement_is_skipped_and_a_rate_limit_is_waited_out() 
 
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The first window had nothing; the second was asked again after the wait.
+    // The second window was asked again after the wait.
     assert_eq!(f.history_ranges().await.len(), 3);
     assert_eq!(f.trades(body[0]["id"].as_i64().unwrap()).await.len(), 4);
     assert_eq!(
         f.trades_fetched_through().await,
-        Some(f.app.state.clock.today())
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 14)
     );
 }
 
@@ -1079,14 +1082,8 @@ async fn a_failed_history_still_syncs_the_positions() {
     f.price("IWDA", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.flex_history(TRADES).await;
-    f.dated_answer(
-        "20251201",
-        "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1020</ErrorCode>\
-         <ErrorMessage>Invalid request or unable to validate request.</ErrorMessage>\
-         </FlexStatementResponse>",
-        None,
-    )
-    .await;
+    // A window without statement is a failure, never an empty year.
+    f.dated_answer("20251201", FAIL_1003, None).await;
 
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");

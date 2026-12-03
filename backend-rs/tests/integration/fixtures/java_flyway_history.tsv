@@ -157,3 +157,4 @@
 157	161	revolut session member cascade	SQL	V161__revolut_session_member_cascade.sql	-1948627928	t
 158	162	schema index cleanup	SQL	V162__schema_index_cleanup.sql	-1762165045	t
 159	163	account type crowdfunding	SQL	V163__account_type_crowdfunding.sql	-1065955138	t
+160	164	ibkr trades fetched through	SQL	V164__ibkr_trades_fetched_through.sql	1035829790	t
