@@ -26,7 +26,7 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Path, Validate};
-use crate::ledger::decimal::{HALF_UP, set_scale};
+use crate::ledger::decimal::HALF_UP;
 use crate::ledger::manual_transactions::ManualEntryContext;
 use crate::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
 use crate::ledger::sync_values::{java_is_blank, java_trim};
@@ -719,7 +719,7 @@ fn resolve_price(
         }
     }
     let price = gross.checked_div(quantity).ok_or(OUT_OF_RANGE)?;
-    Ok(set_scale(price, 8, HALF_UP))
+    Ok(price)
 }
 
 /// Sanitizes a trade CSV currency cell while preserving case-sensitive sub-unit codes (`GBp` /

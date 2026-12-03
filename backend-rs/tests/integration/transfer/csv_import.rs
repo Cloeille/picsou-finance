@@ -864,10 +864,12 @@ async fn trade_import_preserves_derived_amount_and_rejects_price_underflow() {
 
     // Row 1: quantity rounds to 0.00000001 before deriving price from amount -0.014 -> saved amount stays -0.014.
     // Row 2: positive unit price 0.000000001 rounds to 0 at NUMERIC(20, 8) -> rejected instead of saving 0 cost.
+    // Row 3: derived unit price (400 / 100000000000 = 0.000000004) rounds to 0 -> rejected instead of saving 0 cost.
     let csv = concat!(
         "date,side,ticker,qty,price,fees,amount\n",
         "2026-01-10,buy,CW8.PA,0.000000014,,0,-0.014\n",
         "2026-01-11,buy,CW8.PA,100000000000,0.000000001,0,\n",
+        "2026-01-12,buy,CW8.PA,100000000000,,0,-400\n",
     );
     let prev = preview(&client, cto.id, csv).await;
     assert_eq!(prev.status, 200, "{}", prev.text());
@@ -888,8 +890,9 @@ async fn trade_import_preserves_derived_amount_and_rejects_price_underflow() {
     assert_eq!(res.status, 201, "{}", res.text());
     let body = res.json();
     assert_eq!(body["imported"], 1);
-    assert_eq!(body["skipped"], 1);
+    assert_eq!(body["skipped"], 2);
     assert_eq!(body["errors"][0]["message"], "Amount out of range");
+    assert_eq!(body["errors"][1]["message"], "Amount out of range");
 
     let saved: Vec<(Decimal, Decimal, Decimal)> = picsou::db::query_as(
         "SELECT quantity, price_per_unit, amount FROM \"transaction\" WHERE account_id = $1",
