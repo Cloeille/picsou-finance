@@ -496,7 +496,7 @@ export function useRecoverAmexHistory() {
   return useInvalidatingMutation({
     mutationFn: () => amexApi.recoverHistory(),
     when: 'settled',
-    invalidates: [sidecarProviders.amex.queryKey, ...ACCOUNT_VIEWS, ['history']],
+    invalidates: [sidecarProviders.amex.queryKey, ...ACCOUNT_VIEWS],
   })
 }
 

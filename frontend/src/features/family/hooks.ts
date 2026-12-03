@@ -34,7 +34,7 @@ export function useCreateMember() {
   return useInvalidatingMutation({
     mutationFn: (data: { displayName: string; avatarColor?: string }) =>
       familyApi.createMember(data),
-    invalidates: [['family', 'members']],
+    invalidates: [['family', 'members'], ['family', 'dashboard']],
     awaitRefresh: true,
   })
 }
@@ -51,7 +51,7 @@ export function useCreateUserWithLogin() {
       const { activationLink } = await familyApi.generateActivationLink(member.id)
       return { member, activationLink }
     },
-    invalidates: [['family', 'members']],
+    invalidates: [['family', 'members'], ['family', 'dashboard']],
     awaitRefresh: true,
   })
 }
@@ -59,7 +59,7 @@ export function useCreateUserWithLogin() {
 export function useDeleteMember() {
   return useInvalidatingMutation({
     mutationFn: (id: number) => familyApi.deleteMember(id),
-    invalidates: [['family', 'members']],
+    invalidates: [['family', 'members'], ['family', 'dashboard']],
     awaitRefresh: true,
   })
 }
@@ -81,7 +81,7 @@ export function useUpdateSharingSettings() {
   return useInvalidatingMutation({
     mutationFn: (data: { resourceType: string; sharingLevel: string; sharedResourceIds?: number[] }) =>
       familyApi.updateSharingSettings(data),
-    invalidates: (_, variables) => [['family', 'sharing', variables.resourceType]],
+    invalidates: (_, variables) => [['family', 'sharing', variables.resourceType], ['family', 'dashboard']],
     awaitRefresh: true,
   })
 }
