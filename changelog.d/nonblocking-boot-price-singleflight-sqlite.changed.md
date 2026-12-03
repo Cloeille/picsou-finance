@@ -1,0 +1,1 @@
+- Speed up startup and market-price lookups by moving startup maintenance runners off the blocking boot path, coalescing concurrent `PriceService` quote requests, bounding Yahoo Finance batch fetches with early 429 bailout, caching CoinGecko logo URLs, and skipping redundant SQLite seed passes via `PRAGMA user_version` alongside a 16 MiB SQLite page cache.

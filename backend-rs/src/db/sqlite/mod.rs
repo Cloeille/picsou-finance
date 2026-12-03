@@ -54,6 +54,10 @@ const PREPARED_STATEMENT_CACHE_CAPACITY: usize = 256;
 /// Default `PRAGMA busy_timeout` in milliseconds.
 pub const DEFAULT_BUSY_TIMEOUT_MS: u32 = 5_000;
 
+/// Per-connection SQLite page cache ceiling (`-16384` = 16 MiB, negative = KiB).
+/// Bounds memory growth while avoiding repeated disk reads on larger personal ledgers.
+const DEFAULT_CACHE_SIZE_KIB: i32 = -16_384;
+
 /// Maximum time a task waits to acquire the serialized SQLite `writer_gate` before failing fast
 /// with [`sqlx::Error::PoolTimedOut`] instead of hanging indefinitely on a re-entrant write lock.
 pub const WRITER_GATE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -236,6 +240,7 @@ impl SqliteReadPool {
         let conn = Connection::open_with_flags(path, flags)?;
         conn.pragma_update(None, "busy_timeout", DEFAULT_BUSY_TIMEOUT_MS)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "cache_size", DEFAULT_CACHE_SIZE_KIB)?;
         conn.set_prepared_statement_cache_capacity(PREPARED_STATEMENT_CACHE_CAPACITY);
         decimal::register_decimal_functions(&conn)?;
         register_now_function(&conn)?;
@@ -1236,6 +1241,7 @@ pub fn configure_connection(
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "cache_size", DEFAULT_CACHE_SIZE_KIB)?;
 
     let fk_enabled: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
     if fk_enabled != 1 {
@@ -1701,5 +1707,38 @@ mod tests {
         drop(second);
         let exclusive = try_lock_db_exclusive(&db_path).expect("exclusive lock after all close");
         drop(exclusive);
+    }
+
+    #[test]
+    fn sqlite_sets_16mb_page_cache_on_writer_and_reader() {
+        let dir = std::env::temp_dir().join(format!(
+            "picsou_sqlite_cache_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let db_path = dir.join("cache.db");
+
+        let db = SqliteDb::open(&db_path).expect("open sqlite");
+        let writer_cache: i32 = db
+            .with_conn(|conn| {
+                conn.pragma_query_value(None, "cache_size", |r| r.get(0))
+                    .map_err(Into::into)
+            })
+            .expect("writer cache_size");
+        assert_eq!(writer_cache, DEFAULT_CACHE_SIZE_KIB);
+
+        let reader = SqliteReadPool::open_reader(&db_path).expect("open reader");
+        let reader_cache: i32 = reader
+            .pragma_query_value(None, "cache_size", |r| r.get(0))
+            .expect("reader cache_size");
+        assert_eq!(reader_cache, DEFAULT_CACHE_SIZE_KIB);
     }
 }
