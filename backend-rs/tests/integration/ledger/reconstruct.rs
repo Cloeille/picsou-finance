@@ -850,18 +850,6 @@ async fn a_settlement_dated_buy_not_yet_in_holdings_does_not_understate_history(
     );
 }
 
-async fn price_on(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
-    picsou::db::query(
-        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
-    )
-    .bind(ticker)
-    .bind(date)
-    .bind(d(eur))
-    .execute(&app.state.db)
-    .await
-    .unwrap();
-}
-
 /// A synced row: a trade when `kind` is set, else an untyped zero-amount movement.
 async fn movement(
     app: &TestApp,
@@ -896,9 +884,9 @@ async fn history_after(
     .await;
     anchor(&app, pea.id, today(), "100").await;
     for day in 1..=4 {
-        price_on(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "OLD", days_ago(day), "10").await;
         if new_priced {
-            price_on(&app, "NEW", days_ago(day), "20").await;
+            price(&app, "NEW", days_ago(day), "20").await;
         }
     }
     movement(
@@ -975,7 +963,8 @@ async fn movements_that_are_not_an_unambiguous_conversion_change_nothing() {
 
 #[tokio::test]
 async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_then() {
-    // The new line's prices all predate the last year: the conversion still buys it.
+    // The new line's prices all predate the last year, but cover the time it is held: the
+    // conversion still buys it.
     let (app, member) = app().await;
     let pea = insert_account(
         &app,
@@ -984,8 +973,8 @@ async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_th
     .await;
     anchor(&app, pea.id, today(), "100").await;
     for day in 497..=500 {
-        price_on(&app, "OLD", days_ago(day), "10").await;
-        price_on(&app, "NEW", days_ago(day), "20").await;
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "NEW", days_ago(day), "20").await;
     }
     movement(
         &app,
@@ -998,6 +987,16 @@ async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_th
     .await;
     movement(&app, pea.id, days_ago(499), None, "OLD", "5").await;
     movement(&app, pea.id, days_ago(499), None, "NEW", "5").await;
+    // Sold two days later: held, and priced, only until then.
+    movement(
+        &app,
+        pea.id,
+        days_ago(497),
+        Some(TransactionType::Sell),
+        "NEW",
+        "5",
+    )
+    .await;
     let prices = FakePrices::with(&[]);
     let mut tx = app.state.db.begin().await.unwrap();
     reconstruct(&mut tx.as_handle(), &pea, &prices, d("100"), today(), now())
@@ -1006,14 +1005,15 @@ async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_th
     tx.commit().await.unwrap();
     let history = snapshots_of(&app, pea.id).await;
     assert_eq!(
-        &history[..4],
+        &history[..3],
         &[
             (days_ago(500).to_string(), d("50"), d("50")),
             (days_ago(499).to_string(), d("100"), d("100")),
             (days_ago(498).to_string(), d("100"), d("100")),
-            (days_ago(497).to_string(), d("100"), d("100")),
         ]
     );
+    // Sold on day 497: nothing held from then on.
+    assert_eq!(history[3].0, today().to_string());
 }
 
 #[tokio::test]
@@ -1027,10 +1027,10 @@ async fn a_new_line_priced_only_before_the_conversion_is_not_bought() {
     .await;
     anchor(&app, pea.id, today(), "100").await;
     for day in 1..=4 {
-        price_on(&app, "OLD", days_ago(day), "10").await;
-        price_on(&app, "KEPT", days_ago(day), "20").await;
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "KEPT", days_ago(day), "20").await;
     }
-    price_on(&app, "NEW", days_ago(4), "20").await;
+    price(&app, "NEW", days_ago(4), "20").await;
     movement(
         &app,
         pea.id,
@@ -1083,8 +1083,8 @@ async fn a_converted_line_held_today_is_not_taken_off_before_its_conversion() {
     .await;
     anchor(&app, pea.id, today(), "100").await;
     for day in 1..=4 {
-        price_on(&app, "OLD", days_ago(day), "10").await;
-        price_on(&app, "NEW", days_ago(day), "20").await;
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "NEW", days_ago(day), "20").await;
     }
     movement(
         &app,
@@ -1124,5 +1124,185 @@ async fn a_converted_line_held_today_is_not_taken_off_before_its_conversion() {
             (days_ago(1).to_string(), d("100"), d("100")),
             (today().to_string(), d("100"), d("100")),
         ]
+    );
+}
+
+/// A PEA holding 5 OLD and 1 KEPT (both priced every day of the last four), OLD converted into
+/// NEW two days ago; `new_prices` are the days NEW is priced on. Returns the history.
+async fn converted_next_to_a_kept_line(
+    new_prices: &[NaiveDate],
+) -> Vec<(String, Decimal, Decimal)> {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    for day in 1..=4 {
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "KEPT", days_ago(day), "20").await;
+    }
+    for day in new_prices {
+        price(&app, "NEW", *day, "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "KEPT",
+        "1",
+    )
+    .await;
+    movement(&app, pea.id, days_ago(2), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(2), None, "NEW", "5").await;
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("100"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    snapshots_of(&app, pea.id).await
+}
+
+/// OLD until the conversion, then KEPT alone: the new line is not bought, and the days after the
+/// conversion are still drawn for the line kept.
+fn kept_line_carries_on() -> Vec<(String, Decimal, Decimal)> {
+    vec![
+        (days_ago(4).to_string(), d("70"), d("60")),
+        (days_ago(3).to_string(), d("70"), d("60")),
+        (days_ago(2).to_string(), d("20"), d("10")),
+        (days_ago(1).to_string(), d("20"), d("10")),
+        (today().to_string(), d("100"), d("100")),
+    ]
+}
+
+#[tokio::test]
+async fn a_new_line_priced_only_today_is_not_bought() {
+    // Today's live quote is outside the replay, which stops the day before the anchor.
+    assert_eq!(
+        converted_next_to_a_kept_line(&[today()]).await,
+        kept_line_carries_on()
+    );
+}
+
+#[tokio::test]
+async fn a_new_line_whose_prices_stop_while_held_is_not_bought() {
+    // NEW is priced on the conversion day only, then held nine more days without a price (longer
+    // than the week a series may miss): bought, it would blank those days for the whole account.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    for day in 1..=12 {
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "KEPT", days_ago(day), "20").await;
+    }
+    price(&app, "NEW", days_ago(10), "20").await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(12),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(12),
+        Some(TransactionType::Buy),
+        "KEPT",
+        "1",
+    )
+    .await;
+    movement(&app, pea.id, days_ago(10), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(10), None, "NEW", "5").await;
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("100"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let history = snapshots_of(&app, pea.id).await;
+    // Every day is still drawn: OLD and KEPT before the conversion, KEPT alone after it.
+    assert_eq!(history.len(), 13);
+    assert_eq!(history[1], (days_ago(11).to_string(), d("70"), d("60")));
+    assert_eq!(history[2], (days_ago(10).to_string(), d("20"), d("10")));
+    assert_eq!(history[11], (days_ago(1).to_string(), d("20"), d("10")));
+}
+
+#[tokio::test]
+async fn a_same_day_sale_ordered_before_the_conversion_does_not_poison_later_purchases() {
+    // A sale of NEW on the conversion day is replayed before the synthetic purchase: the position
+    // goes below zero, then back to zero with an unknown basis. A later priced purchase must start
+    // from a known basis again.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    for day in 1..=4 {
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "NEW", days_ago(day), "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    movement(&app, pea.id, days_ago(2), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(2), None, "NEW", "5").await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(2),
+        Some(TransactionType::Sell),
+        "NEW",
+        "5",
+    )
+    .await;
+    // Bought at 10 a share (the helper's execution price): basis 20.
+    movement(
+        &app,
+        pea.id,
+        days_ago(1),
+        Some(TransactionType::Buy),
+        "NEW",
+        "2",
+    )
+    .await;
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("100"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let history = snapshots_of(&app, pea.id).await;
+    assert_eq!(
+        history
+            .iter()
+            .find(|(day, ..)| *day == days_ago(1).to_string()),
+        Some(&(days_ago(1).to_string(), d("40"), d("20")))
     );
 }

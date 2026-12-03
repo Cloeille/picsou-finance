@@ -358,28 +358,6 @@ async fn securities(
         .filter(|tx| tx.date <= as_of)
         .collect();
     trades.sort_by_key(|tx| tx.date);
-    let priced = super::prices::price_history(
-        &mut *conn,
-        &movement_tickers(ledger),
-        // The whole replay: a conversion and the new line's prices can both predate any recent
-        // window.
-        ledger.iter().map(|tx| tx.date).min().unwrap_or(as_of),
-        as_of,
-    )
-    .await?
-    .into_iter()
-    .fold(HashMap::new(), |mut last, p| {
-        let day = last.entry(p.ticker).or_insert(p.date);
-        *day = (*day).max(p.date);
-        last
-    });
-    let converted = conversions(ledger, &trades, as_of, &priced);
-    trades.extend(converted.iter());
-    // The holdings anchor sees the conversions too, or the converted line would also be taken off
-    // before its conversion day.
-    anchor_trades.extend(converted.iter());
-    // Stable: on a conversion day the trades come first, then the conversion.
-    trades.sort_by_key(|tx| tx.date);
     let Some(first_day) = trades.first().map(|tx| tx.date) else {
         return Ok(Vec::new());
     };
@@ -387,8 +365,11 @@ async fn securities(
         return Ok(Vec::new());
     }
     let last_day = as_of - Days::new(1);
+    // One price load for the traded lines and for the lines a conversion could bring in.
+    let movements = conversion_movements(ledger, last_day);
     let tickers: Vec<String> = trades
         .iter()
+        .chain(movements.iter())
         .filter_map(|tx| tx.ticker.clone())
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -399,6 +380,13 @@ async fn securities(
             .into_iter()
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
+    let converted = conversions(&movements, &trades, last_day, &prices_map);
+    trades.extend(converted.iter());
+    // The holdings anchor sees the conversions too, or the converted line would also be taken off
+    // before its conversion day.
+    anchor_trades.extend(converted.iter());
+    // Stable: on a conversion day the trades come first, then the conversion.
+    trades.sort_by_key(|tx| tx.date);
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
     let excess = unrecorded_exits(conn, account, &anchor_trades).await?;
 
@@ -468,15 +456,49 @@ async fn unrecorded_exits(
         .collect())
 }
 
-/// The tickers named by untyped movements: the candidates for a conversion's new line.
-fn movement_tickers(ledger: &[Transaction]) -> Vec<String> {
+/// The longest run of days without a price that still counts as a priced series: a week, as the
+/// market price backfill tolerates (weekends, holidays).
+const MAX_PRICE_GAP_DAYS: i64 = 7;
+
+/// The untyped zero-amount movements up to `last_day` that could be one leg of a conversion.
+fn conversion_movements(ledger: &[Transaction], last_day: NaiveDate) -> Vec<&Transaction> {
     ledger
         .iter()
-        .filter(|tx| tx.tx_type.is_none())
-        .filter_map(|tx| tx.ticker.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
+        .filter(|tx| {
+            tx.tx_type.is_none()
+                && tx.amount.is_zero()
+                && tx.date <= last_day
+                && tx.ticker.is_some()
+                && tx.quantity.is_some_and(|q| !q.is_zero())
+        })
         .collect()
+}
+
+/// Whether `ticker` is priced over `[from, to]` with no run of more than [`MAX_PRICE_GAP_DAYS`]
+/// without a price, at either end included: a line held there can be valued every trading day.
+fn priced_throughout(
+    prices_map: &HashMap<(String, NaiveDate), Decimal>,
+    ticker: &str,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> bool {
+    let mut days: Vec<NaiveDate> = prices_map
+        .keys()
+        .filter(|(t, d)| t == ticker && *d >= from && *d <= to)
+        .map(|(_, d)| *d)
+        .collect();
+    if days.is_empty() {
+        return false;
+    }
+    days.sort();
+    let mut cursor = from;
+    for day in days {
+        if (day - cursor).num_days() > MAX_PRICE_GAP_DAYS {
+            return false;
+        }
+        cursor = day;
+    }
+    (to - cursor).num_days() <= MAX_PRICE_GAP_DAYS
 }
 
 /// Conversions read from untyped movements, as synthetic trades. A provider may report a
@@ -486,30 +508,25 @@ fn movement_tickers(ledger: &[Transaction]) -> Vec<String> {
 /// holdings anchor) never; read, it is held exactly until the conversion day.
 ///
 /// Only the unambiguous shape is read: on one day, one untyped zero-amount movement whose
-/// quantity is exactly the position the trades hold in that ticker on that day (the whole line
-/// out), and at least one untyped zero-amount movement under another ticker (the new line in).
-/// A movement under the same ticker (a reverse split: old count out, new count in) is not a
+/// quantity (in absolute value, whatever sign a connector gives outflows) is exactly the position
+/// the trades hold in that ticker on that day (the whole line out), and at least one untyped
+/// zero-amount movement with a positive quantity under another ticker (the new line in). A
+/// movement under the same ticker (a reverse split: old count out, new count in) is not a
 /// conversion and is left as it was, and so is an "out" that does not match the position (a
-/// restructuring the ledger only partly shows). The new line is bought only when it is priced on
-/// or after the conversion day: a line the replay cannot value would otherwise blank every later
-/// day. The purchase carries no
-/// execution price, so its basis is unknown and the day claims no gain on it.
+/// restructuring the ledger only partly shows). The new line is bought only when its prices cover
+/// the whole time it is held (until its next sale, else `last_day`) without a longer gap than
+/// [`MAX_PRICE_GAP_DAYS`]: a held line without a price would blank every day it lacks one, for the
+/// whole account. The purchase carries no execution price, so its basis is unknown and the day's
+/// basis falls back to its value (no gain claimed for the day).
 fn conversions(
-    ledger: &[Transaction],
+    movements: &[&Transaction],
     trades: &[&Transaction],
-    as_of: NaiveDate,
-    priced: &HashMap<String, NaiveDate>,
+    last_day: NaiveDate,
+    prices_map: &HashMap<(String, NaiveDate), Decimal>,
 ) -> Vec<Transaction> {
     let mut by_day: BTreeMap<NaiveDate, Vec<&Transaction>> = BTreeMap::new();
-    for tx in ledger {
-        if tx.tx_type.is_none()
-            && tx.amount.is_zero()
-            && tx.date <= as_of
-            && tx.ticker.is_some()
-            && tx.quantity.is_some_and(|q| q > Decimal::ZERO)
-        {
-            by_day.entry(tx.date).or_default().push(tx);
-        }
+    for tx in movements {
+        by_day.entry(tx.date).or_default().push(tx);
     }
     let mut synthetic = Vec::new();
     let mut position: HashMap<&str, Decimal> = HashMap::new();
@@ -535,8 +552,8 @@ fn conversions(
             .iter()
             .copied()
             .filter(|tx| {
-                tx.quantity
-                    .is_some_and(|q| q == held(tx) && q > Decimal::ZERO)
+                let held = held(tx);
+                held > Decimal::ZERO && tx.quantity.is_some_and(|q| q.abs() == held)
             })
             .collect();
         let [exit] = exits.as_slice() else {
@@ -545,7 +562,7 @@ fn conversions(
         let entries: Vec<&Transaction> = movements
             .iter()
             .copied()
-            .filter(|tx| tx.ticker != exit.ticker)
+            .filter(|tx| tx.ticker != exit.ticker && tx.quantity.is_some_and(|q| q > Decimal::ZERO))
             .collect();
         if entries.is_empty()
             || movements
@@ -557,25 +574,34 @@ fn conversions(
         let mut sale = (*exit).clone();
         sale.tx_type = Some(TransactionType::Sell);
         sale.price_per_unit = None;
+        sale.quantity = sale.quantity.map(|q| q.abs());
         if let Some(ticker) = exit.ticker.as_deref() {
             position.insert(ticker, Decimal::ZERO);
         }
         synthetic.push(sale);
         for entry in entries {
-            // Priced from the conversion day on: a line whose prices all stop before it would
-            // be held with none and blank every later day.
-            if !entry
-                .ticker
-                .as_ref()
-                .and_then(|t| priced.get(t))
-                .is_some_and(|last| *last >= day)
-            {
+            let Some(ticker) = entry.ticker.as_deref() else {
+                continue;
+            };
+            // Held until its next sale, if the ledger has one, else through `last_day`.
+            let until = trades
+                .iter()
+                .filter(|tx| {
+                    tx.date > day
+                        && tx.tx_type == Some(TransactionType::Sell)
+                        && tx.ticker.as_deref() == Some(ticker)
+                })
+                .map(|tx| tx.date)
+                .min()
+                .unwrap_or(last_day)
+                .min(last_day);
+            if !priced_throughout(prices_map, ticker, day, until) {
                 continue;
             }
             let mut purchase = entry.clone();
             purchase.tx_type = Some(TransactionType::Buy);
             purchase.price_per_unit = None;
-            if let (Some(ticker), Some(quantity)) = (entry.ticker.as_deref(), entry.quantity) {
+            if let Some(quantity) = entry.quantity {
                 *position.entry(ticker).or_default() += quantity;
             }
             synthetic.push(purchase);
@@ -607,9 +633,16 @@ async fn apply(
             Some(cost) => Some(to_eur_or_fail(prices, cost, &tx.native_currency).await?),
             None => None,
         };
+        // A position back at zero (or below, after a same-day sale ordered first) starts afresh:
+        // an unknown basis from shares no longer held must not poison the next purchases.
+        let held_basis = if current.quantity <= Decimal::ZERO {
+            Some(Decimal::ZERO)
+        } else {
+            current.cost_basis
+        };
         Position {
             quantity: current.quantity + quantity,
-            cost_basis: current.cost_basis.zip(cost_eur).map(|(a, b)| a + b),
+            cost_basis: held_basis.zip(cost_eur).map(|(a, b)| a + b),
         }
     } else {
         let remaining = current.quantity - quantity;
