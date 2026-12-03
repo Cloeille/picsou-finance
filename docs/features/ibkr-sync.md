@@ -70,13 +70,14 @@ sync, and sold lines stay visible.
 
 - **Background.** The sync answers once the positions are committed; the history is then
   imported in a background task, one per connection at a time
-  (`service::start_trade_history`). A first import takes several Flex requests, rate-limit
+  (`service::start_trade_history`, guarded by `state.sync.ibkr.history_running`). A first import takes several Flex requests, rate-limit
   waits and a price backfill (a few minutes for three years); run inside the request, a page
   that gave up on the answer cancelled it with the request.
 - **Gate.** A query with the section reports `<Trades/>` even on a day without a trade; the
   positions statement is checked for it, so a query without the section costs no extra call.
 - **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`),
-  up to yesterday (a Flex statement is end of day). IBKR refuses a range longer than 366 days
+  up to two days ago (yesterday's end-of-day statement may not be published yet when an early
+  sync runs; the overlap asks those days again). IBKR refuses a range longer than 366 days
   (error 1023), so it is asked a year at a time, 3 s apart.
 - **Never a Saturday `td`.** IBKR answers 1003 ("Statement is not available") to any range
   ending on a Saturday, whatever the query's sections; a Sunday, a holiday or a Saturday `fd`
@@ -84,18 +85,24 @@ sync, and sold lines stay visible.
   asked. Any other error, 1003 included, fails the whole history rather than taking a window
   as empty, which would lose its trades for good.
 - **Where it starts.** `ibkr_connection.trades_fetched_through` records the last day fetched
-  once every window answered; later syncs start seven days before it (a late trade is caught
-  up, one request a day). The first import starts at `AccountInformation.dateOpened`; without
-  it the history is not imported and the marker not set: a partial history would draw the
-  past far too low, and drawn days are never redrawn. Reconnecting clears the marker, so the
-  history is asked again from the opening (another login or query may cover other accounts).
+  once every window answered; later syncs start seven days before it, never before the
+  account's opening (a late trade is caught up, one request a day). The first import starts at
+  `AccountInformation.dateOpened`; when any account lacks it nothing is fetched and the marker
+  is not set: a partial history would draw the past far too low (drawn days are never
+  redrawn), and fetching the other accounts alone would ask their whole history again every
+  day. Reconnecting clears the marker, so the history is asked again from the opening (another
+  login or query may cover other accounts); an import still running then does not write its
+  marker back (`mark_trades_fetched` only updates the value it read). A range that only
+  partly precedes the opening answers; one entirely before it answers 1003.
   An account opened later under the same token only gets its trades from the marker on, until
   a reconnection.
 - **Best effort.** A failed history is logged and changes nothing; the marker is not moved, so
-  the next sync asks the same range again. A soft-deleted account is not fetched. The import
-  locks the member row, so it never interleaves its writes with a sync of the same member.
-- **Rate limit.** IBKR allows about ten requests a minute per token; a `SendRequest` answered
-  1018 waits and retries (up to three times), `GetStatement` already treats it as "try again".
+  the next sync asks the same range again. A soft-deleted account is not fetched (restored
+  later, it only gets its trades from the marker on, until a reconnection). The import and the
+  positions sync both lock the member row, so their writes never interleave.
+- **Rate limit.** IBKR allows about ten requests a minute per token; a dated `SendRequest`
+  answered 1018 waits and retries (up to three times, 10/20/30 s), `GetStatement` already
+  treats it as "try again". The positions request does not wait: a page is waiting for it.
 - **Rows.** One `transaction` per `EXECUTION` row, `external_id = ibkr_trade_<tradeID>`, never
   rewritten: a dated request only covers part of the history. A cancellation (`BUY (Ca.)`,
   `SELL (Ca.)`) names the execution it reverses in `origTradeID`, which is dropped, or deleted

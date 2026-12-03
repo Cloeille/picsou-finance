@@ -87,13 +87,13 @@ impl Fixture {
                 .unwrap();
         if let Some(id) = connection {
             for _ in 0..1200 {
-                if !ibkr::trade_history_running(id) {
+                if !ibkr::trade_history_running(&self.app.state, id) {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
             assert!(
-                !ibkr::trade_history_running(id),
+                !ibkr::trade_history_running(&self.app.state, id),
                 "the trade history never finished"
             );
         }
@@ -941,12 +941,12 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let id = body[0]["id"].as_i64().unwrap();
-    // From the opening day to yesterday (today is 2026-01-15), a year per request.
+    // From the opening day to two days ago (today is 2026-01-15), a year per request.
     assert_eq!(
         f.history_ranges().await,
         vec![
             ("20241201".into(), "20251130".into()),
-            ("20251201".into(), "20260114".into()),
+            ("20251201".into(), "20260113".into()),
         ]
     );
     // Both windows answered the same statement: each trade is stored once, in EUR.
@@ -1012,7 +1012,7 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         f.history_ranges().await.last().cloned(),
-        Some(("20260107".into(), "20260114".into()))
+        Some(("20260106".into(), "20260113".into()))
     );
     assert_eq!(f.trades(id).await, expected);
 
@@ -1033,6 +1033,22 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
 
     // New credentials may cover other accounts or dates: the history is asked from the opening.
     f.connect().await;
+    assert_eq!(f.trades_fetched_through().await, None);
+    // An import started before the reconnection does not put its marker back.
+    let connection_id: i64 = picsou::db::query_scalar("SELECT id FROM ibkr_connection")
+        .fetch_one(&f.app.state.db)
+        .await
+        .unwrap();
+    let stale = chrono::NaiveDate::from_ymd_opt(2026, 1, 13);
+    let written = ibkr::connection::mark_trades_fetched(
+        &f.app.state.db,
+        connection_id,
+        stale,
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 14).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(!written);
     assert_eq!(f.trades_fetched_through().await, None);
 }
 
@@ -1090,15 +1106,15 @@ async fn a_rate_limited_window_is_asked_again() {
         ranges,
         vec![
             ("20241201".into(), "20251130".into()),
-            ("20251201".into(), "20260114".into()),
-            ("20251201".into(), "20260114".into()),
+            ("20251201".into(), "20260113".into()),
+            ("20251201".into(), "20260113".into()),
         ],
         "the rate-limited window is asked again"
     );
     assert_eq!(f.trades(body[0]["id"].as_i64().unwrap()).await.len(), 4);
     assert_eq!(
         f.trades_fetched_through().await,
-        chrono::NaiveDate::from_ymd_opt(2026, 1, 14)
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 13)
     );
 }
 

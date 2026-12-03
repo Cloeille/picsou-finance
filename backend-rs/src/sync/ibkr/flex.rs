@@ -169,7 +169,11 @@ async fn send_request(
     let root = loop {
         let root = parse(&get(state, &url).await?)?;
         let code = child_text(&root, "ErrorCode");
-        if code.as_deref() == Some(RATE_LIMITED) && attempt < MAX_RATE_LIMIT_RETRIES {
+        // Only the background history waits: the positions answer a page that is waiting.
+        if range.is_some()
+            && code.as_deref() == Some(RATE_LIMITED)
+            && attempt < MAX_RATE_LIMIT_RETRIES
+        {
             attempt += 1;
             tracing::info!(
                 "IBKR Flex answered {}, waiting {}s",

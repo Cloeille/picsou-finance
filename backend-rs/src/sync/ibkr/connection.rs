@@ -75,18 +75,25 @@ pub async fn mark_synced<'e>(db: impl DbExec<'e>, id: i64, now: DateTime<Utc>) -
     Ok(())
 }
 
-/// Records that the trade history was fetched through `date`.
+/// Records that the trade history was fetched through `date`, only if the marker is still the
+/// `previous` one read when the import started: a reconnection meanwhile cleared it. Whether
+/// the row was updated.
 pub async fn mark_trades_fetched<'e>(
     db: impl DbExec<'e>,
     id: i64,
+    previous: Option<NaiveDate>,
     date: NaiveDate,
-) -> sqlx::Result<()> {
-    db::query("UPDATE ibkr_connection SET trades_fetched_through = $2 WHERE id = $1")
-        .bind(id)
-        .bind(date)
-        .execute(db)
-        .await?;
-    Ok(())
+) -> sqlx::Result<bool> {
+    let result = db::query(
+        "UPDATE ibkr_connection SET trades_fetched_through = $3 WHERE id = $1 \
+         AND (trades_fetched_through = $2 OR (trades_fetched_through IS NULL AND $2 IS NULL))",
+    )
+    .bind(id)
+    .bind(previous)
+    .bind(date)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 /// IbkrStatusWriter.markError: false when the row is gone (deleted mid-sync).
