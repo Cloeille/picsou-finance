@@ -466,12 +466,12 @@ before the credentials form. **Request activation** is the commercial path. The 
 is the downloaded PEM filename without `.pem`. Import that application's private key instead
 of generating an unrelated server key. See [setup-wizard.md](./setup-wizard.md).
 
-In restricted mode, the application can access only accounts linked to it in the Enable
-Banking Control Panel. Because Enable Banking credentials are instance-wide, every family
-member's bank accounts must be linked in the Control Panel under the exact application
-configured by the Picsou administrator (linking them in a separate Enable Banking account does
-not whitelist them for this instance). Link another bank's accounts there before adding that
-bank in Picsou.
+In restricted mode, the application can access only the Control Panel holder's own accounts
+linked to that specific application in the Enable Banking Control Panel. Because Enable Banking
+credentials are instance-wide, linking accounts in a separate Enable Banking account does not
+expose them to this Picsou instance; syncing individually owned accounts of other family
+members requires lifting the restriction with Enable Banking (or using a dedicated integration
+or manual entry). Link another eligible bank's accounts there before adding that bank in Picsou.
 If a bank is authorized before its accounts are linked there (or if no account was selected on
 the bank's consent screen), Enable Banking returns an `AUTHORIZED` session with `accounts: []`:
 after polling, Picsou marks the requisition with `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'`,
