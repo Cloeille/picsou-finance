@@ -17,8 +17,8 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{Predicate, SizeAbove};
+use tower_http::compression::{CompressionLayer, CompressionLevel};
 
 use crate::AppState;
 use crate::auth::cookies;
@@ -45,6 +45,7 @@ const COMPRESSIBLE: &[&str] = &[
     "application/javascript",
     "application/json",
     "application/manifest+json",
+    "image/svg+xml",
 ];
 
 /// SpaPaths.isBackend: the URL space the SPA never answers.
@@ -704,7 +705,13 @@ pub fn build(routes: crate::routes::Routes, state: AppState) -> Router {
         .layer(from_fn_with_state(state.clone(), desktop_host_guard))
         .layer(from_fn_with_state(state.clone(), client_ip::resolve))
         .layer(from_fn(render_problems))
-        .layer(CompressionLayer::new().compress_when(SizeAbove::new(20).and(CompressibleType)))
+        // Brotli's Default quality in async-compression is 11 (archival), which adds tens of
+        // milliseconds of CPU per response; Precise(4) keeps high compression at dynamic speed.
+        .layer(
+            CompressionLayer::new()
+                .quality(CompressionLevel::Precise(4))
+                .compress_when(SizeAbove::new(20).and(CompressibleType)),
+        )
         .with_state(state)
 }
 
@@ -909,5 +916,20 @@ mod tests {
                 "expected {bad:?} to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn compressible_type_includes_svg_and_excludes_raster_images() {
+        let with_ct = |ct: &str| {
+            axum::http::Response::builder()
+                .header(header::CONTENT_TYPE, ct)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        assert!(CompressibleType.should_compress(&with_ct("image/svg+xml")));
+        assert!(CompressibleType.should_compress(&with_ct("image/svg+xml; charset=utf-8")));
+        assert!(CompressibleType.should_compress(&with_ct("application/json; charset=utf-8")));
+        assert!(!CompressibleType.should_compress(&with_ct("image/png")));
+        assert!(!CompressibleType.should_compress(&with_ct("application/octet-stream")));
     }
 }

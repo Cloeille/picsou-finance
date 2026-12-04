@@ -1,16 +1,34 @@
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowUpRight } from '@phosphor-icons/react'
-import { WhatsNewDialog } from '@/components/shared/WhatsNewDialog'
+import { isSaveDataEnabled } from '@/app/route-prefetch'
+import { lazyWithRetry, runSpeculativePrefetch } from '@/lib/chunk-reload'
 import { useAppStore } from '@/stores/app-store'
 import {
   getLatestWhatsNew,
   resolveWhatsNewLocale,
-} from '@/lib/whats-new'
+} from '@/lib/whats-new-latest'
+
+const loadWhatsNewDialog = () =>
+  import('@/components/shared/WhatsNewDialog').then((m) => ({
+    default: m.WhatsNewDialog,
+  }))
+
+const LazyWhatsNewDialog = lazyWithRetry(loadWhatsNewDialog)
+
+let whatsNewPreloaded = false
+function preloadWhatsNewDialog() {
+  if (whatsNewPreloaded || isSaveDataEnabled()) return
+  whatsNewPreloaded = true
+  void runSpeculativePrefetch(loadWhatsNewDialog).catch(() => {
+    whatsNewPreloaded = false
+  })
+}
 
 export function SidebarWhatsNewCard() {
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
+  const [hasOpened, setHasOpened] = useState(false)
   const lastSeen = useAppStore((s) => s.lastSeenWhatsNewVersion)
   const markSeen = useAppStore((s) => s.markWhatsNewSeen)
 
@@ -20,6 +38,7 @@ export function SidebarWhatsNewCard() {
 
   function handleOpen() {
     markSeen(latest.version)
+    setHasOpened(true)
     setOpen(true)
   }
 
@@ -28,6 +47,8 @@ export function SidebarWhatsNewCard() {
       <button
         type="button"
         onClick={handleOpen}
+        onMouseEnter={preloadWhatsNewDialog}
+        onFocus={preloadWhatsNewDialog}
         className="group flex w-full cursor-pointer flex-col gap-2.5 rounded-xl border border-border/60 bg-muted/50 px-3 py-3 text-left transition-colors hover:bg-muted/80"
       >
         <div className="flex w-full items-center justify-between gap-2">
@@ -57,7 +78,11 @@ export function SidebarWhatsNewCard() {
         </div>
       </button>
 
-      <WhatsNewDialog open={open} onOpenChange={setOpen} />
+      {hasOpened && (
+        <Suspense fallback={null}>
+          <LazyWhatsNewDialog open={open} onOpenChange={setOpen} />
+        </Suspense>
+      )}
     </div>
   )
 }

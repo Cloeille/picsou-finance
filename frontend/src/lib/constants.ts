@@ -165,6 +165,7 @@ export const EXCHANGE_API_PASSPHRASE_MAX_LENGTH = 200
  * "success" can eventually be garbage-collected as a backstop, even if some
  * future logout path forgot to explicitly clear it via queryClient.clear().
  */
+export const SESSION_PROBE_KEY = ['session-probe'] as const
 export const SESSION_PROBE_GC_TIME = 5 * 60 * 1000
 
 const HOUR_MS = 60 * 60 * 1000

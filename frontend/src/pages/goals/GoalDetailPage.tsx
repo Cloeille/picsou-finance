@@ -27,6 +27,8 @@ import { DotsThree, PencilSimple, Trash } from '@phosphor-icons/react'
 
 type GoalDetailTab = 'overview' | 'calendar'
 
+const GOAL_HISTORY_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
+
 interface GoalDetailPageProps {
   initialTab?: GoalDetailTab
 }
@@ -64,7 +66,8 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
     hasValidGoalId ? goalId : 0,
   )
   const accountIds = useMemo(() => goal?.accounts.map((a) => a.id) ?? [], [goal])
-  const { data: history, isLoading: historyLoading } = useHistory(accountIds, 12)
+  // Always fetch full history so the goal creation baseline stays anchored even when zooming to shorter ranges.
+  const { data: history, isLoading: historyLoading } = useHistory(accountIds, 1200)
   const deleteGoal = useDeleteGoal()
 
   // Baseline = balance at goal creation so the ideal trajectory starts in the same reference
@@ -184,6 +187,7 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
           <NetWorthChart
             data={history}
             range={range}
+            ranges={GOAL_HISTORY_RANGES}
             onRangeChange={setRange}
             showInvested={false}
             totalLabel={t('goals.currentTotal')}
@@ -209,19 +213,19 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t">
             <div>
               <p className="text-xs text-muted-foreground mb-0.5">{t('goals.progress')}</p>
-              <p className="text-sm font-semibold">{formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })}</p>
+              <p className="text-sm font-semibold tabular-nums">{formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })}</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-0.5">{t('goals.monthsLeft')}</p>
-              <p className="text-sm font-semibold">{goal.monthsLeft}</p>
+              <p className="text-sm font-semibold tabular-nums">{goal.monthsLeft}</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-0.5">{t('goals.monthlyNeeded')}</p>
-              <p className="text-sm font-semibold"><CurrencyDisplay value={goal.monthlyNeeded ?? 0} /></p>
+              <p className="text-sm font-semibold tabular-nums"><CurrencyDisplay value={goal.monthlyNeeded ?? 0} /></p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground mb-0.5">{t('goals.avgContribution')}</p>
-              <p className="text-sm font-semibold">
+              <p className="text-sm font-semibold tabular-nums">
                 {goal.avgMonthlyContribution != null ? (
                   <CurrencyDisplay value={goal.avgMonthlyContribution} />
                 ) : (

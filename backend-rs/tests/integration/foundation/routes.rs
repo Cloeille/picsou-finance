@@ -45,6 +45,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     // Additive Rust endpoints (not in Java).
     ("POST", "/api/admin/settings/ai/models"),
     ("GET", "/api/accounts/deleted"),
+    ("GET", "/api/accounts/holdings"),
     ("POST", "/api/accounts/{}/restore"),
     ("PUT", "/api/admin/settings/sync-schedule"),
     ("PUT", "/api/accounts/{}/pinned"),
