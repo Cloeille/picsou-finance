@@ -571,12 +571,27 @@ pub async fn update(
     }
 
     let ctx = snapshot_ctx(&state);
-    // A synced cash account the member takes over by hand (issue #560): its last imported balance
-    // becomes the statement the ledger is anchored on, so the manual rows count from there.
-    let taken_over = !account.is_manual && req.is_manual && account.account_type.is_ledger();
+    // A synced Enable Banking cash account the member takes over by hand (issue #560): its last
+    // imported balance becomes the statement the ledger is anchored on, so manual rows count from
+    // there. Synced loans ignore req.is_manual (legacy form submits always sent true for LOAN);
+    // any other synced account rejects take-over explicitly because only Enable Banking skips
+    // manual accounts on re-sync.
+    let taken_over =
+        if !account.is_manual && req.is_manual && account.account_type != AccountType::Loan {
+            if !account.can_be_taken_over() {
+                return Err(AppError::coded(
+                    StatusCode::BAD_REQUEST,
+                    "ACCOUNT_TAKE_OVER_UNSUPPORTED",
+                    "Only synced Enable Banking cash accounts can be switched to manual",
+                ));
+            }
+            true
+        } else {
+            false
+        };
     if taken_over {
         account.is_manual = true;
-        take_over_synced_history(&mut tx.as_handle(), &ctx, &account).await?;
+        take_over_synced_history(&mut tx.as_handle(), &ctx, state.clock.zone(), &account).await?;
     }
     if previous_type != AccountType::Scpi && account.account_type == AccountType::Scpi {
         account.current_balance = Decimal::ZERO;
@@ -668,6 +683,7 @@ pub async fn update(
 async fn take_over_synced_history(
     conn: &mut DbHandle<'_>,
     ctx: &SnapshotContext<'_>,
+    zone: chrono_tz::Tz,
     account: &Account,
 ) -> AppResult<()> {
     let balance = account.current_balance;
@@ -686,14 +702,25 @@ async fn take_over_synced_history(
                 .take_while(|s| s.balance == latest.balance)
                 .last()
                 .unwrap_or(latest);
-            (anchor.id, anchor.date, anchor.created_at)
+            (
+                anchor.id,
+                anchor.date,
+                anchor.statement_entered_at.unwrap_or(anchor.created_at),
+            )
         }
+        None if balance.is_zero() => return Ok(()),
         None => {
+            let anchored_at = account.last_synced_at.unwrap_or(account.created_at);
+            let anchor_date = anchored_at.with_timezone(&zone).date_naive().min(ctx.today);
             let snap = valuation::upsert_snapshot_from_native(
-                &mut *conn, ctx, account, balance, ctx.today,
+                &mut *conn,
+                ctx,
+                account,
+                balance,
+                anchor_date,
             )
             .await?;
-            (snap.id, snap.date, ctx.now)
+            (snap.id, snap.date, anchored_at)
         }
     };
     mark_manual(&mut *conn, anchor_id, balance, entered_at).await?;

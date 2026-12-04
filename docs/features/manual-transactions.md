@@ -115,12 +115,23 @@ inherits the rule.
 
 A bank can keep listing an account it no longer refreshes: Enable Banking shows French livrets
 (Livret A, LDDS) under PSD2 without serving their balance or movements. Ticking **Manual** in the
-edit form of a synced cash account (`isLedger()`) turns it into a manual ledger:
+edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS NOT NULL`,
+`AccountType.isLedger()`, excluding `LOAN`) turns it into a manual ledger:
 
-- The first day of the newest run of equal snapshots becomes a `MANUAL` statement carrying the
-  imported balance, entered at the instant it was recorded. The daily job copies a balance the
-  bank stopped refreshing onto every later day; those copies stay `DERIVED` for the rebuild.
-- Every older snapshot becomes `MANUAL` too, so the rebuild keeps the history the bank reported.
+- Eligibility is computed on the backend (`Account::can_be_taken_over`) and exposed on
+  `AccountResponse.canTakeOver`. Other connectors do not skip `is_manual` accounts on re-sync, so
+  the edit form hides the **Manual** checkbox and hint on non-Enable-Banking and non-ledger synced
+  accounts. Sending `isManual: true` on any other synced account returns HTTP `400`
+  (`ACCOUNT_TAKE_OVER_UNSUPPORTED`); editing a synced `LOAN` ignores `isManual` and keeps the loan
+  synced.
+- When snapshots exist, the first day of the newest run of equal snapshots becomes a `MANUAL`
+  statement carrying the imported balance, preserving its `statement_entered_at` (or `created_at`
+  when unset). The daily job copies a balance the bank stopped refreshing onto every later day;
+  those copies stay `DERIVED` for the rebuild. Every older snapshot becomes `MANUAL` too, so the
+  rebuild keeps the history the bank reported.
+- When no snapshot exists yet: a zero-balance account inserts no statement (so manual deposits
+  entered before the switch count from zero); a non-zero balance anchors on `last_synced_at`
+  (falling back to `created_at`) instead of `now`.
 - The balance is recomputed with `computeManualLedgerBalance`: the statement plus every row booked
   after it, the annotations entered before the switch included. The history is rebuilt from there.
 - Enable Banking skips a manual account it still lists: no balance overwrite, no row import.

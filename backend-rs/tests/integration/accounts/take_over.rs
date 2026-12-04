@@ -1,22 +1,40 @@
-//! A synced cash account taken over by hand (issue #560): a livret Enable Banking lists but no
-//! longer refreshes, kept up to date with manual deposits. The TestApp clock is 2026-01-15.
+//! A synced Enable Banking cash account taken over by hand (issue #560): a livret Enable Banking
+//! lists but no longer refreshes, kept up to date with manual deposits. The TestApp clock is
+//! 2026-01-15.
 
+use axum::http::StatusCode;
 use picsou::testing::TestApp;
 use serde_json::json;
 
 use super::support::{admin_member, d, exec, num};
 
-/// A savings account the bank last valued at 1000 on 2026-01-08, after 900 on 2026-01-05; the
-/// daily job copied that figure onto 2026-01-10.
+async fn enable_banking_requisition(app: &TestApp, member_id: i64, ext_id: &str) -> i64 {
+    picsou::db::query_scalar(
+        "INSERT INTO requisition (member_id, requisition_id, institution_id, institution_name, status, \
+         created_at, updated_at) \
+         VALUES ($1, $2, 'Synthetic Bank::FR::personal', 'Synthetic Bank', 'LINKED', now(), now()) \
+         RETURNING id",
+    )
+    .bind(member_id)
+    .bind(ext_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// An Enable Banking savings account the bank last valued at 1000 on 2026-01-08, after 900 on
+/// 2026-01-05; the daily job copied that figure onto 2026-01-10.
 async fn synced_livret(app: &TestApp) -> i64 {
     let me = admin_member(app).await;
+    let req_id = enable_banking_requisition(app, me, "req-livret").await;
     let id: i64 = picsou::db::query_scalar(
         "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
-         external_account_id, last_synced_at, created_at, updated_at) \
-         VALUES ($1, 'Livret A', 'SAVINGS', 'EUR', 1000, false, '#000000', 'uid-livret', \
-         '2026-01-14 08:00:00+00', now(), now()) RETURNING id",
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Livret A', 'SAVINGS', 'EUR', 1000, false, '#000000', 'uid-livret', $2, \
+         '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
     )
     .bind(me)
+    .bind(req_id)
     .fetch_one(&app.state.db)
     .await
     .unwrap();
@@ -29,7 +47,7 @@ async fn synced_livret(app: &TestApp) -> i64 {
             app,
             &format!(
                 "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
-                 VALUES ({id}, '{date}', {balance}, {balance}, '{date} 08:00:00+00', 'DERIVED')"
+                 VALUES ({id}, '{date}', {balance}, {balance}, '{date}T08:00:00Z', 'DERIVED')"
             ),
         )
         .await;
@@ -79,6 +97,13 @@ async fn a_synced_livret_taken_over_by_hand_adds_its_deposits_to_the_imported_ba
     let app = TestApp::with_admin().await;
     let admin = app.login_admin().await;
     let id = synced_livret(&app).await;
+    let before = admin
+        .get(&format!("/api/accounts/{id}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(before["canTakeOver"], true);
+
     deposit(&admin, id, "2026-01-12", 100).await;
     deposit(&admin, id, "2026-01-14", 250).await;
     // Still synced: the rows are annotations, the bank owns the figure.
@@ -95,6 +120,7 @@ async fn a_synced_livret_taken_over_by_hand_adds_its_deposits_to_the_imported_ba
         .json();
 
     assert_eq!(updated["isManual"], true);
+    assert!(updated.get("canTakeOver").is_none());
     assert_eq!(balance(&admin, id).await, d("1350"));
     assert_eq!(
         history(&admin, id).await,
@@ -140,6 +166,7 @@ async fn saving_a_synced_account_without_ticking_manual_leaves_it_synced() {
         .json();
 
     assert_eq!(updated["isManual"], false);
+    assert_eq!(updated["canTakeOver"], true);
     assert_eq!(balance(&admin, id).await, d("1000"));
     let sources: Vec<String> = picsou::db::query_scalar(
         "SELECT source FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
@@ -149,4 +176,311 @@ async fn saving_a_synced_account_without_ticking_manual_leaves_it_synced() {
     .await
     .unwrap();
     assert_eq!(sources, ["DERIVED", "DERIVED", "DERIVED"]);
+}
+
+#[tokio::test]
+async fn editing_a_synced_loan_with_is_manual_true_keeps_it_synced() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let me = admin_member(&app).await;
+    let req_id = enable_banking_requisition(&app, me, "req-loan").await;
+
+    for (name, ext_id, requisition_id) in [
+        ("BNP Loan", "bnp_loan_1", None),
+        ("EB Loan", "uid-eb-loan", Some(req_id)),
+    ] {
+        let id: i64 = picsou::db::query_scalar(
+            "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+             external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+             VALUES ($1, $2, 'LOAN', 'EUR', -120000, false, '#64748b', $3, $4, \
+             '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
+        )
+        .bind(me)
+        .bind(name)
+        .bind(ext_id)
+        .bind(requisition_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        exec(
+            &app,
+            &format!(
+                "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+                 VALUES ({id}, '2026-01-10', -120000, -120000, '2026-01-10T08:00:00Z', 'DERIVED')"
+            ),
+        )
+        .await;
+
+        let fetched = admin
+            .get(&format!("/api/accounts/{id}"))
+            .send()
+            .await
+            .json();
+        assert!(fetched.get("canTakeOver").is_none());
+
+        let resp = admin
+            .put(&format!("/api/accounts/{id}"))
+            .json(&json!({
+                "name": format!("{name} renamed"),
+                "type": "LOAN",
+                "currency": "EUR",
+                "isManual": true,
+                "currentBalance": 120000
+            }))
+            .send()
+            .await;
+        assert_eq!(resp.status, StatusCode::OK);
+        let updated = resp.json();
+        assert_eq!(updated["isManual"], false);
+        assert!(updated.get("canTakeOver").is_none());
+
+        let sources: Vec<String> =
+            picsou::db::query_scalar("SELECT source FROM balance_snapshot WHERE account_id = $1")
+                .bind(id)
+                .fetch_all(&app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(sources, ["DERIVED"]);
+    }
+}
+
+#[tokio::test]
+async fn taking_over_a_non_enable_banking_synced_account_returns_400() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let me = admin_member(&app).await;
+    let id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Bourso Livret', 'SAVINGS', 'EUR', 1000, false, '#000000', 'bourso_livret_1', \
+         '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
+    )
+    .bind(me)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+             VALUES ({id}, '2026-01-10', 1000, 1000, '2026-01-10T08:00:00Z', 'DERIVED')"
+        ),
+    )
+    .await;
+
+    let fetched = admin
+        .get(&format!("/api/accounts/{id}"))
+        .send()
+        .await
+        .json();
+    assert!(fetched.get("canTakeOver").is_none());
+
+    let resp = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name": "Bourso Livret",
+            "type": "SAVINGS",
+            "currency": "EUR",
+            "isManual": true,
+            "currentBalance": 1000
+        }))
+        .send()
+        .await;
+    assert_eq!(resp.status, StatusCode::BAD_REQUEST);
+    let body = resp.json();
+    assert_eq!(body["code"], "ACCOUNT_TAKE_OVER_UNSUPPORTED");
+
+    let after = admin
+        .get(&format!("/api/accounts/{id}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(after["isManual"], false);
+    let sources: Vec<String> =
+        picsou::db::query_scalar("SELECT source FROM balance_snapshot WHERE account_id = $1")
+            .bind(id)
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(sources, ["DERIVED"]);
+}
+
+#[tokio::test]
+async fn taking_over_a_synced_investment_account_returns_400() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let me = admin_member(&app).await;
+    let req_id = enable_banking_requisition(&app, me, "req-pea").await;
+    let id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'PEA', 'PEA', 'EUR', 5000, false, '#000000', 'uid-pea', $2, \
+         '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
+    )
+    .bind(me)
+    .bind(req_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    let fetched = admin
+        .get(&format!("/api/accounts/{id}"))
+        .send()
+        .await
+        .json();
+    assert!(fetched.get("canTakeOver").is_none());
+
+    let resp = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name": "PEA",
+            "type": "PEA",
+            "currency": "EUR",
+            "isManual": true,
+            "currentBalance": 5000
+        }))
+        .send()
+        .await;
+    assert_eq!(resp.status, StatusCode::BAD_REQUEST);
+    assert_eq!(resp.json()["code"], "ACCOUNT_TAKE_OVER_UNSUPPORTED");
+    assert_eq!(
+        admin
+            .get(&format!("/api/accounts/{id}"))
+            .send()
+            .await
+            .json()["isManual"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn take_over_without_snapshots_and_zero_balance_counts_prior_deposits() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let me = admin_member(&app).await;
+    let req_id = enable_banking_requisition(&app, me, "req-zero").await;
+    // Enable Banking listed the livret without ever reporting a balance: balance=0, no snapshots.
+    let id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Livret Sans Solde', 'SAVINGS', 'EUR', 0, false, '#000000', 'uid-zero', $2, \
+         '2026-01-14T08:00:00Z', '2026-01-01T08:00:00Z', now()) RETURNING id",
+    )
+    .bind(me)
+    .bind(req_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    deposit(&admin, id, "2026-01-10", 100).await;
+    deposit(&admin, id, "2026-01-12", 250).await;
+
+    let resp = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name": "Livret Sans Solde",
+            "type": "SAVINGS",
+            "currency": "EUR",
+            "isManual": true,
+            "currentBalance": 0
+        }))
+        .send()
+        .await;
+    assert_eq!(resp.status, StatusCode::OK);
+    assert_eq!(resp.json()["isManual"], true);
+    assert_eq!(balance(&admin, id).await, d("350"));
+    assert_eq!(
+        history(&admin, id).await,
+        [
+            ("2026-01-10", "100"),
+            ("2026-01-12", "350"),
+            ("2026-01-15", "350"),
+        ]
+        .map(|(date, b)| (date.to_owned(), b.to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn take_over_without_snapshots_and_nonzero_balance_anchors_on_last_synced_at() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let me = admin_member(&app).await;
+    let req_id = enable_banking_requisition(&app, me, "req-nosnap").await;
+    let id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Livret Sans Historique', 'SAVINGS', 'EUR', 500, false, '#000000', 'uid-nosnap', $2, \
+         '2026-01-08T08:00:00Z', '2026-01-01T08:00:00Z', now()) RETURNING id",
+    )
+    .bind(me)
+    .bind(req_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    deposit(&admin, id, "2026-01-12", 100).await;
+
+    let resp = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name": "Livret Sans Historique",
+            "type": "SAVINGS",
+            "currency": "EUR",
+            "isManual": true,
+            "currentBalance": 500
+        }))
+        .send()
+        .await;
+    assert_eq!(resp.status, StatusCode::OK);
+    assert_eq!(balance(&admin, id).await, d("600"));
+    assert_eq!(
+        history(&admin, id).await,
+        [
+            ("2026-01-08", "500"),
+            ("2026-01-12", "600"),
+            ("2026-01-15", "600"),
+        ]
+        .map(|(date, b)| (date.to_owned(), b.to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn take_over_preserves_existing_statement_entered_at_on_anchor_snapshot() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let id = synced_livret(&app).await;
+    let preserved = "2026-01-08T15:30:00Z";
+    exec(
+        &app,
+        &format!(
+            "UPDATE balance_snapshot SET statement_entered_at = '{preserved}' \
+             WHERE account_id = {id} AND date = '2026-01-08'"
+        ),
+    )
+    .await;
+
+    let resp = admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name": "Livret A",
+            "type": "SAVINGS",
+            "currency": "EUR",
+            "isManual": true,
+            "currentBalance": 1000
+        }))
+        .send()
+        .await;
+    assert_eq!(resp.status, StatusCode::OK);
+
+    let entered_at: Option<chrono::DateTime<chrono::Utc>> = picsou::db::query_scalar(
+        "SELECT statement_entered_at FROM balance_snapshot WHERE account_id = $1 AND date = '2026-01-08'",
+    )
+    .bind(id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        entered_at,
+        Some(preserved.parse::<chrono::DateTime<chrono::Utc>>().unwrap())
+    );
 }

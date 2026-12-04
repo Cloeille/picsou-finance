@@ -326,6 +326,16 @@ impl Account {
                 .as_deref()
                 .is_some_and(|id| id.starts_with(CORUM_LIFE_EXTERNAL_ID_PREFIX))
     }
+
+    /// Whether a synced account can be switched to a hand-kept manual ledger (#560).
+    /// Only synced Enable Banking cash-ledger accounts (excluding loans) qualify: Enable Banking
+    /// is the connector that skips manual accounts on re-sync.
+    pub fn can_be_taken_over(&self) -> bool {
+        !self.is_manual
+            && self.requisition_id.is_some()
+            && self.account_type.is_ledger()
+            && self.account_type != AccountType::Loan
+    }
 }
 
 pub(crate) const ACCOUNT_COLUMNS: &str = "a.id, a.member_id, a.name, a.type::text AS type, a.provider, a.currency, \
