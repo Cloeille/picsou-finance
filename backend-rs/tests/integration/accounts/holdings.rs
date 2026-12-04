@@ -707,3 +707,67 @@ async fn batch_holdings_enforces_owner_only_404_and_query_validation() {
         404
     );
 }
+
+#[tokio::test]
+async fn long_holding_ticker_persists_across_classification_and_downstream_tables() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let cto = simple(&app, alice, "COMPTE_TITRES", "0").await;
+    let long_ticker = "FINARY_REALTOKEN_S_12345_EXAMPLE_STREET_DETROIT_MI";
+    assert_eq!(long_ticker.len(), 50);
+    holding(&app, cto, long_ticker, "1", Some("50")).await;
+
+    let path = format!("/api/accounts/{cto}/holdings/{long_ticker}/classification");
+    let resp = client
+        .put(&path)
+        .json(&json!({"wealthTier": "REAL_ESTATE", "countryKey": "US"}))
+        .send()
+        .await;
+    assert_eq!(resp.status, 200, "{}", resp.text());
+    assert_eq!(resp.json()["ticker"], long_ticker);
+
+    // Downstream ticker-keyed tables must also accept 31..=100 char holding tickers on PostgreSQL.
+    let now = app.state.clock.now();
+    picsou::db::query(
+        "INSERT INTO security_profile (ticker, asset_type, status, created_at, updated_at) \
+         VALUES ($1, 'STOCK', 'NO_DATA', $2, $2)",
+    )
+    .bind(long_ticker)
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .expect("security_profile insert");
+
+    picsou::db::query(
+        "INSERT INTO dividend_source (ticker, status, created_at, updated_at) \
+         VALUES ($1, 'NEVER_FETCHED', $2, $2)",
+    )
+    .bind(long_ticker)
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .expect("dividend_source insert");
+
+    picsou::db::query(
+        "INSERT INTO instrument_logo (ticker, status, attempted_at) \
+         VALUES ($1, 'ABSENT', $2)",
+    )
+    .bind(long_ticker)
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .expect("instrument_logo insert");
+
+    price(&app, long_ticker, "52.00000000").await;
+
+    // Tickers longer than 100 chars are rejected cleanly with 400 rather than 500.
+    let too_long = "A".repeat(101);
+    let bad = client
+        .put(&format!(
+            "/api/accounts/{cto}/holdings/{too_long}/classification"
+        ))
+        .json(&json!({"wealthTier": "EQUITY"}))
+        .send()
+        .await;
+    assert_eq!(bad.status, 400, "{}", bad.text());
+}
