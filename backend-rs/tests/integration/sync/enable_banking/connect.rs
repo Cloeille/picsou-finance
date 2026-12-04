@@ -623,6 +623,7 @@ async fn the_callback_completes_for_the_member_the_nonce_was_issued_to() {
 }
 
 #[tokio::test]
+
 async fn complete_rejects_cross_member_and_independent_member_oauth_states() {
     let b = bank().await;
     let (_, partner_member) = b.app.create_member("partner", "partner-password-1").await;
@@ -713,4 +714,80 @@ async fn complete_rejects_cross_member_and_independent_member_oauth_states() {
         .await;
     assert_eq!(own_resp.status, StatusCode::OK, "{}", own_resp.text());
     assert_eq!(status_of(&b_own.app, own_req).await.0, "LINKED");
+}
+
+#[tokio::test]
+async fn complete_does_not_reconstruct_history_from_truncated_90_day_ledger() {
+    let b = bank().await;
+    let id = requisition(
+        &b.app,
+        b.member_id,
+        "auth-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-1"),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .and(body_partial_json(json!({"code": "code-1"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"session_id": "sess-1"})))
+        .mount(&b.server)
+        .await;
+    session(
+        &b.server,
+        "sess-1",
+        "uid-1",
+        "FR7630006000011234567890189",
+        "1234.50",
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/accounts/uid-1/transactions"))
+        .and(query_param("date_from", "2025-10-17"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": [
+            {"entry_reference": "E1", "transaction_amount": {"amount": "-12.34", "currency": "EUR"},
+             "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-10",
+             "remittance_information": ["CARTE BOULANGERIE"]},
+            {"entry_reference": "E2", "transaction_amount": {"amount": 100, "currency": "EUR"},
+             "credit_debit_indicator": "CRDT", "status": "BOOK", "value_date": "2026-01-11",
+             "debtor": {"name": "Employeur SA"}},
+            {"entry_reference": "E3", "transaction_amount": {"amount": "-50.00", "currency": "EUR"},
+             "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-12",
+             "remittance_information": ["LOYER"]}
+        ]})))
+        .mount(&b.server)
+        .await;
+    empty_catalog(&b.server).await;
+
+    let response = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "code-1", "state": "nonce-1"}))
+        .send()
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+
+    let tx_count: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM \"transaction\"")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(tx_count, 3, "transactions are still imported for Budget");
+
+    // Enable Banking's 90-day windowed, EUR-only, booked-only feed is intentionally excluded from
+    // balance-history reconstruction so truncated or skewed ledgers cannot distort balance curves.
+    let snapshots: Vec<(String, rust_decimal::Decimal, rust_decimal::Decimal)> =
+        picsou::db::query_as(
+            "SELECT date::text, balance, invested_amount FROM balance_snapshot ORDER BY date",
+        )
+        .fetch_all(&b.app.state.db)
+        .await
+        .unwrap();
+    let d = |s: &str| s.parse::<rust_decimal::Decimal>().unwrap();
+    assert_eq!(
+        snapshots,
+        vec![("2026-01-15".to_string(), d("1234.50"), d("1234.50"))],
+        "only today's anchor snapshot is stored"
+    );
 }

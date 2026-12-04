@@ -8,7 +8,7 @@ use picsou::db::AsDbHandle;
 use picsou::error::AppError;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
-use picsou::ledger::reconstruct::{reconstruct, reconstruct_member_accounts};
+use picsou::ledger::reconstruct::{reconstruct, reconstruct_accounts, reconstruct_member_accounts};
 use picsou::ledger::snapshots::{self, NewSnapshot};
 use picsou::ledger::transactions;
 use picsou::testing::TestApp;
@@ -196,6 +196,7 @@ async fn a_foreign_account_is_walked_native_and_converted_at_one_rate() {
         &account,
         &prices,
         d("120"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -315,6 +316,7 @@ async fn mixed_currency_rows_on_a_foreign_account_are_converted_into_account_cur
         &account,
         &prices,
         d("200"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -416,6 +418,15 @@ async fn eur_cash_and_securities_round_derived_values_consistently_across_engine
     .execute(&app.state.db)
     .await
     .unwrap();
+    // The anchor date is priced too, so the sweep can value the holdings and derive the cash.
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ('ACME', $1, $2, now())",
+    )
+    .bind(today())
+    .bind(d("123.456789"))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
     let mut buy = NewTransaction::new(cto.id, days_ago(2), "BUY ACME", d("-123.456789"));
     buy.is_manual = false;
     buy.tx_type = Some(TransactionType::Buy);
@@ -434,6 +445,7 @@ async fn eur_cash_and_securities_round_derived_values_consistently_across_engine
         &cash_account,
         &prices,
         d("100"),
+        false,
         today(),
         now(),
         app.state.clock.zone(),
@@ -445,6 +457,7 @@ async fn eur_cash_and_securities_round_derived_values_consistently_across_engine
         &cto,
         &prices,
         d("500"),
+        false,
         today(),
         now(),
         app.state.clock.zone(),
@@ -466,14 +479,11 @@ async fn eur_cash_and_securities_round_derived_values_consistently_across_engine
     );
     // value: 1.234567 * 123.456789 = 152.415677634263 -> 152.41567763
     // cost:  1.234567 * 100.123456 * 0.91234567 = 112.77424057... -> 112.77424057
+    // balance: securities 152.41567763 + cash 347.58432237 (anchor 500 minus holdings) = 500
     assert_eq!(
         snapshots_of(&app, cto.id).await,
         vec![
-            (
-                days_ago(2).to_string(),
-                d("152.41567763"),
-                d("112.77424057")
-            ),
+            (days_ago(2).to_string(), d("500"), d("460.35856295")),
             (today().to_string(), d("500"), d("500")),
         ]
     );
@@ -540,6 +550,7 @@ async fn non_positive_fx_rate_skips_the_account_without_failing() {
             &account,
             &prices,
             d("100"),
+            true,
             today(),
             now(),
             app.state.clock.zone(),
@@ -555,6 +566,7 @@ async fn non_positive_fx_rate_skips_the_account_without_failing() {
         &account,
         &FakePrices::default(),
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -705,6 +717,7 @@ async fn shares_that_left_without_a_trade_are_not_valued() {
         &pea,
         &prices,
         d("800"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -794,6 +807,7 @@ async fn a_settlement_dated_sell_does_not_erase_historical_holdings() {
         &pea,
         &prices,
         d("800"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -869,6 +883,7 @@ async fn a_settlement_dated_buy_not_yet_in_holdings_does_not_understate_history(
         &pea,
         &prices,
         d("800"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -956,6 +971,7 @@ async fn lines_without_prices_join_the_history_at_todays_value_and_the_cash_stay
         &pea,
         &prices,
         d("1350"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -1049,6 +1065,7 @@ async fn a_line_without_prices_that_was_bought_is_not_also_a_position_to_price()
         &pea,
         &prices,
         d("1350"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -1125,6 +1142,7 @@ async fn an_unknown_cost_on_a_priced_line_keeps_the_fixed_lines_known_basis() {
         &pea,
         &prices,
         d("1350"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -1211,6 +1229,7 @@ async fn rebuilt(app: &TestApp, pea: &Account) -> Vec<(String, Decimal, Decimal)
         pea,
         &prices,
         d("1000"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -1814,6 +1833,7 @@ async fn last_synced_at_comparison_uses_the_application_timezone_around_midnight
         &paris_pea,
         &prices,
         d("800"),
+        true,
         today(),
         paris_synced,
         chrono_tz::Europe::Paris,
@@ -1864,6 +1884,7 @@ async fn last_synced_at_comparison_uses_the_application_timezone_around_midnight
         &ny_pea,
         &prices,
         d("1300"),
+        true,
         today(),
         ny_synced,
         chrono_tz::America::New_York,
@@ -1937,6 +1958,7 @@ async fn history_after(
         &pea,
         &prices,
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -2041,6 +2063,7 @@ async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_th
         &pea,
         &prices,
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -2103,6 +2126,7 @@ async fn a_new_line_priced_only_before_the_conversion_is_not_bought() {
         &pea,
         &prices,
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -2169,6 +2193,7 @@ async fn a_converted_line_held_today_is_not_taken_off_before_its_conversion() {
         &pea,
         &prices,
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -2234,6 +2259,7 @@ async fn converted_next_to_a_kept_line(
         &pea,
         &prices,
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -2308,6 +2334,7 @@ async fn a_new_line_whose_prices_stop_while_held_is_not_bought() {
         &pea,
         &prices,
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -2376,6 +2403,7 @@ async fn a_same_day_sale_ordered_before_the_conversion_does_not_poison_later_pur
         &pea,
         &prices,
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -2400,6 +2428,7 @@ async fn rebuild(app: &TestApp, pea: &Account) -> Vec<(String, Decimal, Decimal)
         pea,
         &prices,
         d("100"),
+        true,
         today(),
         now(),
         app.state.clock.zone(),
@@ -3088,6 +3117,7 @@ async fn older_anchor_ignores_later_conversion_after_as_of() {
         &pea,
         &prices,
         d("120"),
+        true,
         days_ago(5),
         now(),
         app.state.clock.zone(),
@@ -3200,4 +3230,390 @@ async fn a_same_day_conversion_and_full_sale_on_an_unpriced_day_stays_balanced()
             .find(|(day, ..)| *day == days_ago(1).to_string()),
         Some(&(days_ago(1).to_string(), d("120"), d("60")))
     );
+}
+
+#[tokio::test]
+async fn a_missing_deposit_skips_the_securities_account() {
+    let (app, member) = app().await;
+    let account = pea_with_trade(&app, member).await;
+    for day in [days_ago(2), days_ago(1), today()] {
+        price_acme(&app, day, "100").await;
+    }
+    // Same as above but the D2 deposit never reached the ledger: the implied opening
+    // balance (150 - 100 - (-100) = 150) contradicts the stored 100.
+    anchor(&app, account.id, days_ago(3), "100").await;
+    book_trade(
+        &app,
+        account.id,
+        days_ago(2),
+        picsou::ledger::model::TransactionType::Buy,
+        "-100",
+        Some("1"),
+        Some("100"),
+    )
+    .await;
+    anchor(&app, account.id, today(), "150").await;
+
+    let prices = FakePrices::default();
+    let mut tx = app.state.db.begin().await.unwrap();
+    let created = reconstruct(
+        &mut tx.as_handle(),
+        &account,
+        &prices,
+        d("150"),
+        false,
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        created, 0,
+        "the account is skipped, no wrong derived day persists"
+    );
+    assert_eq!(snapshots_of(&app, account.id).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_reconciliation_mismatch_skips_only_that_account() {
+    let (app, member) = app().await;
+    let mut accounts = Vec::new();
+    for name in ["A", "B", "C"] {
+        accounts.push(
+            insert_account(
+                &app,
+                &synced_account(member, name, AccountType::Checking, "EUR"),
+            )
+            .await,
+        );
+    }
+    for account in &accounts {
+        anchor(&app, account.id, today(), "100").await;
+        book_synced(&app, account.id, days_ago(2), "10", "EUR").await;
+    }
+    // The middle account's stored snapshot contradicts its ledger: it must be skipped alone.
+    snapshots::insert(
+        &app.state.db,
+        &NewSnapshot::derived(accounts[1].id, days_ago(2), d("999"), d("999")),
+        now(),
+    )
+    .await
+    .unwrap();
+
+    let created = reconstruct_member_accounts(&app.state, member)
+        .await
+        .unwrap();
+
+    assert_eq!(created, 2, "the two consistent accounts were reconstructed");
+    assert_eq!(snapshots_of(&app, accounts[0].id).await.len(), 2);
+    assert_eq!(
+        snapshots_of(&app, accounts[1].id).await,
+        vec![
+            (days_ago(2).to_string(), d("999"), d("999")),
+            (today().to_string(), d("100"), d("100")),
+        ],
+        "the conflicting account kept its stored rows untouched"
+    );
+    assert_eq!(snapshots_of(&app, accounts[2].id).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_recorded_deposit_reconciles_the_opening_balance() {
+    let (app, member) = app().await;
+    let account = pea_with_trade(&app, member).await;
+    for day in [days_ago(2), days_ago(1), today()] {
+        price_acme(&app, day, "100").await;
+    }
+    // D0 stored snapshot: 100 EUR cash. D1: buy 1 share for 100. D2: deposit 50. Anchor D3: 150.
+    anchor(&app, account.id, days_ago(3), "100").await;
+    book_trade(
+        &app,
+        account.id,
+        days_ago(2),
+        picsou::ledger::model::TransactionType::Buy,
+        "-100",
+        Some("1"),
+        Some("100"),
+    )
+    .await;
+    book_trade(
+        &app,
+        account.id,
+        days_ago(1),
+        picsou::ledger::model::TransactionType::Deposit,
+        "50",
+        None,
+        None,
+    )
+    .await;
+    anchor(&app, account.id, today(), "150").await;
+
+    let prices = FakePrices::default();
+    let mut tx = app.state.db.begin().await.unwrap();
+    let created = reconstruct(
+        &mut tx.as_handle(),
+        &account,
+        &prices,
+        d("150"),
+        false,
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(created, 2, "the opening balance reconciles, the holes fill");
+    assert_eq!(
+        snapshots_of(&app, account.id).await,
+        vec![
+            (days_ago(3).to_string(), d("100"), d("100")),
+            (days_ago(2).to_string(), d("100"), d("100")), // buy day: 100 shares, 0 cash
+            (days_ago(1).to_string(), d("150"), d("150")), // deposit day: 100 shares + 50 cash, invested carries the cash
+            (today().to_string(), d("150"), d("150")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn batch_insert_reconstructs_over_one_hundred_days_and_preserves_manual_snapshots() {
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "Long History", AccountType::Checking, "EUR"),
+    )
+    .await;
+    anchor(&app, account.id, today(), "500").await;
+
+    // 125 daily movements of +1 EUR (exceeds CHUNK_SIZE = 100 so multi-chunk batching runs).
+    for offset in 1..=125u64 {
+        book_synced(&app, account.id, days_ago(offset), "1", "EUR").await;
+    }
+    // Pre-existing MANUAL snapshot on day -60: exact EOD balance = 500 - 59 = 441, custom invested = 777.
+    let manual_day = days_ago(60);
+    let mut manual = NewSnapshot::derived(account.id, manual_day, d("441"), d("777"));
+    manual.source = picsou::ledger::model::SnapshotSource::Manual;
+    snapshots::insert(&app.state.db, &manual, now())
+        .await
+        .unwrap();
+
+    let created = reconstruct_accounts(&app.state, member, &[account.id])
+        .await
+        .unwrap();
+    assert_eq!(
+        created, 124,
+        "125 movement days minus 1 existing MANUAL day"
+    );
+
+    // Re-running is idempotent.
+    assert_eq!(
+        reconstruct_accounts(&app.state, member, &[account.id])
+            .await
+            .unwrap(),
+        0
+    );
+
+    let snaps = snapshots_of(&app, account.id).await;
+    assert_eq!(snaps.len(), 126, "125 movement days + today anchor");
+    // Oldest day (-125): 500 - 124 = 376.
+    assert_eq!(snaps[0], (days_ago(125).to_string(), d("376"), d("376")));
+    // MANUAL snapshot on day -60 preserved intact (source and invested_amount untouched).
+    let manual_row: (String, Decimal, Decimal) = picsou::db::query_as(
+        "SELECT source, balance, invested_amount FROM balance_snapshot \
+         WHERE account_id = $1 AND date = $2",
+    )
+    .bind(account.id)
+    .bind(manual_day)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(manual_row, ("MANUAL".to_owned(), d("441"), d("777")));
+}
+
+#[tokio::test]
+async fn reconstruct_accounts_scopes_to_requested_ids_and_owner_only() {
+    let (app, alice) = app().await;
+    let (_, bob) = app.create_member("bob", "pw-bob-123").await;
+    let alice_target = insert_account(
+        &app,
+        &synced_account(alice, "Alice Fortuneo", AccountType::Checking, "EUR"),
+    )
+    .await;
+    let alice_other = insert_account(
+        &app,
+        &synced_account(alice, "Alice Other", AccountType::Checking, "EUR"),
+    )
+    .await;
+    let bob_shared = insert_account(
+        &app,
+        &synced_account(bob, "Bob Shared", AccountType::Checking, "EUR"),
+    )
+    .await;
+    // Share Bob's account 50/50 with Alice: Alice can read it, but Alice's sweep must never touch it.
+    for (member, pct) in [(bob, d("50")), (alice, d("50"))] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(bob_shared.id)
+        .bind(member)
+        .bind(pct)
+        .bind(now())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    for acc in [&alice_target, &alice_other, &bob_shared] {
+        anchor(&app, acc.id, today(), "100").await;
+        book_synced(&app, acc.id, days_ago(3), "-10", "EUR").await;
+    }
+
+    assert_eq!(
+        reconstruct_accounts(&app.state, alice, &[]).await.unwrap(),
+        0
+    );
+
+    let created = reconstruct_accounts(&app.state, alice, &[alice_target.id, bob_shared.id])
+        .await
+        .unwrap();
+
+    assert_eq!(created, 1);
+    assert_eq!(snapshots_of(&app, alice_target.id).await.len(), 2);
+    assert_eq!(
+        snapshots_of(&app, alice_other.id).await.len(),
+        1,
+        "unlisted account of the same member stays untouched"
+    );
+    assert_eq!(
+        snapshots_of(&app, bob_shared.id).await.len(),
+        1,
+        "shared account owned by another member stays untouched"
+    );
+}
+
+#[tokio::test]
+async fn waiting_sweep_sees_movements_committed_by_concurrent_member_lock_holder() {
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "Concurrent", AccountType::Checking, "EUR"),
+    )
+    .await;
+    // Pre-commit state: today anchor = 100, day -5 movement = +20.
+    // A stale read would reconstruct day -5 = 100 and omit day -2.
+    anchor(&app, account.id, today(), "100").await;
+    book_synced(&app, account.id, days_ago(5), "20", "EUR").await;
+
+    // Simulate a Fortuneo commit transaction holding the member row lock while writing
+    // a newly settled movement (day -2 = -30) and updating today's anchor to 120.
+    let mut writer_tx = app.state.db.begin().await.unwrap();
+    picsou::ledger::members::lock_or_throw(&mut writer_tx.as_handle(), member)
+        .await
+        .unwrap();
+    let mut new_tx = NewTransaction::new(account.id, days_ago(2), "LATE DEBIT", d("-30"));
+    new_tx.native_currency = "EUR".to_owned();
+    new_tx.is_manual = false;
+    transactions::insert(&mut writer_tx.as_handle(), &new_tx, now())
+        .await
+        .unwrap();
+    snapshots::upsert(
+        &mut writer_tx.as_handle(),
+        account.id,
+        d("120"),
+        d("120"),
+        today(),
+        now(),
+    )
+    .await
+    .unwrap();
+
+    // Launch the sweep while the writer still holds the member lock.
+    let state = app.state.clone();
+    let account_id = account.id;
+    let sweep_task =
+        tokio::spawn(async move { reconstruct_accounts(&state, member, &[account_id]).await });
+
+    if !app.state.db.is_sqlite() {
+        // Wait deterministically until the sweep is actively blocked on PostgreSQL's row lock.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let waiting: bool = picsou::db::query_scalar(
+                "SELECT EXISTS( \
+                    SELECT 1 FROM pg_locks l \
+                    JOIN pg_stat_activity a ON a.pid = l.pid \
+                    WHERE NOT l.granted AND a.datname = current_database() \
+                )",
+            )
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for sweep to block on family_member FOR UPDATE"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    } else {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    writer_tx.commit().await.unwrap();
+    let created = sweep_task.await.unwrap().unwrap();
+    assert_eq!(created, 2);
+    assert_eq!(
+        snapshots_of(&app, account.id).await,
+        vec![
+            // Day -5 EOD = 120 - (-30) = 150 (NOT stale 100).
+            (days_ago(5).to_string(), d("150"), d("150")),
+            // Day -2 EOD = 120.
+            (days_ago(2).to_string(), d("120"), d("120")),
+            (today().to_string(), d("120"), d("120")),
+        ],
+        "waiting sweep must observe the freshly committed movement and anchor after lock release"
+    );
+}
+
+async fn pea_with_trade(app: &TestApp, member: i64) -> Account {
+    insert_account(app, &synced_account(member, "PEA", AccountType::Pea, "EUR")).await
+}
+
+async fn book_trade(
+    app: &TestApp,
+    account_id: i64,
+    date: NaiveDate,
+    tx_type: picsou::ledger::model::TransactionType,
+    amount: &str,
+    quantity: Option<&str>,
+    price: Option<&str>,
+) {
+    let mut tx = NewTransaction::new(account_id, date, "Op", d(amount));
+    tx.native_currency = "EUR".to_owned();
+    tx.is_manual = false;
+    tx.tx_type = Some(tx_type);
+    if quantity.is_some() || price.is_some() {
+        tx.ticker = Some("ACME".to_owned());
+        tx.quantity = quantity.map(d);
+        tx.price_per_unit = price.map(d);
+    }
+    transactions::insert(&app.state.db, &tx, now())
+        .await
+        .unwrap();
+}
+
+async fn price_acme(app: &TestApp, date: NaiveDate, price: &str) {
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ('ACME', $1, $2, now())",
+    )
+    .bind(date)
+    .bind(d(price))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
 }
