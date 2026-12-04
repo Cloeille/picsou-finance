@@ -470,44 +470,48 @@ describe('usePortfolio', () => {
 
   it('never quotes a non-crypto ISIN line through its ticker (#706)', async () => {
     list.mockResolvedValue([brokerage])
-    holdings.mockResolvedValue([
-    {
-      ticker: 'MULYF',
-      isin: 'LU1829219390',
-      name: 'Amundi Euro Stoxx Banks',
-      quantity: 80,
-      averageBuyIn: 3.81,
-      currentPrice: 4.41,
-      quoteCurrency: 'EUR',
-      currentValueEur: 352.8,
-      costBasisEur: 304.8,
-      pnlEur: 48,
-      pnlPercent: 15.75,
-      priceUpdatedAt: '2026-01-14T08:00:00Z',
-      priceAsOf: null,
-      priceStale: false,
-    },
-    {
-      ticker: 'AAPL',
-      name: 'Apple',
-      quantity: 1,
-      averageBuyIn: 180,
-      currentPrice: 200,
-      quoteCurrency: 'EUR',
-      currentValueEur: 200,
-      costBasisEur: 180,
-      pnlEur: 20,
-      pnlPercent: 11.11,
-      priceUpdatedAt: '2026-01-14T08:00:00Z',
-      priceAsOf: null,
-      priceStale: false,
-    },
-    ])
+    holdingsBatch.mockResolvedValue({
+      [brokerage.id]: [
+        {
+          ticker: 'MULYF',
+          isin: 'LU1829219390',
+          name: 'Amundi Euro Stoxx Banks',
+          quantity: 80,
+          averageBuyIn: 3.81,
+          currentPrice: 4.41,
+          quoteCurrency: 'EUR',
+          currentValueEur: 352.8,
+          costBasisEur: 304.8,
+          pnlEur: 48,
+          pnlPercent: 15.75,
+          priceUpdatedAt: '2026-01-14T08:00:00Z',
+          priceAsOf: null,
+          priceStale: false,
+        },
+        {
+          ticker: 'AAPL',
+          name: 'Apple',
+          quantity: 1,
+          averageBuyIn: 180,
+          currentPrice: 200,
+          quoteCurrency: 'EUR',
+          currentValueEur: 200,
+          costBasisEur: 180,
+          pnlEur: 20,
+          pnlPercent: 11.11,
+          priceUpdatedAt: '2026-01-14T08:00:00Z',
+          priceAsOf: null,
+          priceStale: false,
+        },
+      ],
+    })
     prices.mockResolvedValue({ MULYF: 99, AAPL: 210 })
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(holdingsBatch).toHaveBeenCalledWith([brokerage.id])
+    expect(holdings).not.toHaveBeenCalled()
     expect(prices).toHaveBeenCalledWith(['AAPL'])
     expect(result.current.data?.find(l => l.ticker === 'MULYF')).toMatchObject({
       valueEur: 352.8,
