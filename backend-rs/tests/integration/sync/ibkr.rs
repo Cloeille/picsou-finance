@@ -820,10 +820,11 @@ async fn duplicate_ticker_merge_keeps_the_first_valid_isin() {
 }
 
 /// Positions of a query that also carries the Trades section (empty on the last business day),
-/// for an account opened on 2024-12-01.
+/// for an account opened on 2024-12-01, as of Tuesday 2026-01-13.
 fn statement_with_trades(positions: &str) -> String {
     format!(
-        "<FlexQueryResponse><FlexStatements count=\"1\"><FlexStatement accountId=\"U1234567\">\
+        "<FlexQueryResponse><FlexStatements count=\"1\"><FlexStatement accountId=\"U1234567\" \
+         fromDate=\"20260113\" toDate=\"20260113\">\
          <AccountInformation accountId=\"U1234567\" currency=\"EUR\" dateOpened=\"20241201\"/>\
          <OpenPositions>{positions}</OpenPositions><Trades/></FlexStatement></FlexStatements>\
          </FlexQueryResponse>"
@@ -1200,10 +1201,10 @@ async fn an_account_without_opening_date_does_not_block_the_others() {
     // U1234567 reports its opening, U7654321 does not.
     let two_accounts = format!(
         "<FlexQueryResponse><FlexStatements count=\"2\">\
-         <FlexStatement accountId=\"U1234567\">\
+         <FlexStatement accountId=\"U1234567\" toDate=\"20260113\">\
          <AccountInformation accountId=\"U1234567\" currency=\"EUR\" dateOpened=\"20241201\"/>\
          <OpenPositions>{IWDA_5}</OpenPositions><Trades/></FlexStatement>\
-         <FlexStatement accountId=\"U7654321\">\
+         <FlexStatement accountId=\"U7654321\" toDate=\"20260113\">\
          <AccountInformation accountId=\"U7654321\" currency=\"EUR\"/>\
          <OpenPositions/><Trades/></FlexStatement></FlexStatements></FlexQueryResponse>"
     );
@@ -1231,62 +1232,125 @@ async fn an_account_without_opening_date_does_not_block_the_others() {
     assert_eq!(other_progress, 0, "U7654321 waits for its opening date");
 }
 
+impl Fixture {
+    /// The trade history answers `trades` after two seconds, long enough for the test's own
+    /// requests to land first. A response held until the test releases it would block the
+    /// others: wiremock answers on a single thread.
+    async fn delayed_history(&self, trades: &str) {
+        Mock::given(method("GET"))
+            .and(path("/SendRequest"))
+            .and(|request: &wiremock::Request| request.url.query_pairs().any(|(k, _)| k == "fd"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "<FlexStatementResponse><Status>Success</Status>\
+                 <ReferenceCode>5550002</ReferenceCode></FlexStatementResponse>",
+            ))
+            .with_priority(2)
+            .mount(&self.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/GetStatement"))
+            .and(query_param("q", "5550002"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(trades)
+                    .set_delay(std::time::Duration::from_secs(2)),
+            )
+            .mount(&self.server)
+            .await;
+    }
+
+    async fn connection_id(&self) -> i64 {
+        picsou::db::query_scalar("SELECT id FROM ibkr_connection")
+            .fetch_one(&self.app.state.db)
+            .await
+            .unwrap()
+    }
+
+    /// Waits for every background import of the connection.
+    async fn wait_for_history(&self, connection_id: i64) {
+        for _ in 0..600 {
+            if !ibkr::trade_history_running(&self.app.state, connection_id) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the trade history never finished");
+    }
+}
+
 #[tokio::test]
 async fn an_import_overtaken_by_a_reconnection_writes_nothing() {
     let f = Fixture::new().await;
     f.connect().await;
     f.price("IWDA", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
-    // The history answers slowly enough for a reconnection to land meanwhile.
-    Mock::given(method("GET"))
-        .and(path("/SendRequest"))
-        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(k, _)| k == "fd"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            "<FlexStatementResponse><Status>Success</Status>\
-             <ReferenceCode>5550002</ReferenceCode></FlexStatementResponse>",
-        ))
-        .with_priority(2)
-        .mount(&f.server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/GetStatement"))
-        .and(query_param("q", "5550002"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_string(TRADES)
-                .set_delay(std::time::Duration::from_secs(2)),
-        )
-        .mount(&f.server)
-        .await;
+    // The history answers after the reconnection.
+    f.delayed_history(TRADES).await;
 
     let response = f.admin.post("/api/ibkr/sync").send().await;
     assert_eq!(response.status, StatusCode::OK);
     let id = response.json()[0]["id"].as_i64().unwrap();
     f.connect().await;
-    let connection_id: i64 = picsou::db::query_scalar("SELECT id FROM ibkr_connection")
-        .fetch_one(&f.app.state.db)
-        .await
-        .unwrap();
+    let connection_id = f.connection_id().await;
     assert!(
         ibkr::trade_history_running(&f.app.state, connection_id),
         "the reconnection landed while the import was still fetching"
     );
-    // Now wait for the import the first sync started.
-    for _ in 0..600 {
-        if !ibkr::trade_history_running(&f.app.state, connection_id) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(
-        !ibkr::trade_history_running(&f.app.state, connection_id),
-        "the previous import never finished"
-    );
+    f.wait_for_history(connection_id).await;
     assert!(
         f.trades(id).await.is_empty(),
         "no trade from the previous credentials"
     );
     assert_eq!(f.trades_fetched_through().await, None);
+}
+
+#[tokio::test]
+async fn positions_synced_again_during_an_import_defer_its_history() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    // The second sync reports 2 IWDA: 3 sold after the day the first import fetches through.
+    f.flex(&[
+        &statement_with_trades(IWDA_5),
+        &statement_with_trades(&IWDA_5.replace("position=\"5\"", "position=\"2\"")),
+    ])
+    .await;
+    f.delayed_history(TRADES).await;
+
+    let response = f.admin.post("/api/ibkr/sync").send().await;
+    assert_eq!(response.status, StatusCode::OK);
+    let id = response.json()[0]["id"].as_i64().unwrap();
+    f.app.clock.advance(std::time::Duration::from_secs(60));
+    let response = f.admin.post("/api/ibkr/sync").send().await;
+    assert_eq!(response.status, StatusCode::OK);
+    let connection_id = f.connection_id().await;
+    assert!(
+        ibkr::trade_history_running(&f.app.state, connection_id),
+        "the first import was still fetching"
+    );
+    f.wait_for_history(connection_id).await;
+
+    // The trades are stored, but compared with the newer holdings they would take 3 IWDA off
+    // every day: nothing is drawn until an import fetched for those holdings.
+    assert_eq!(f.trades(id).await.len(), 4);
+    assert_eq!(f.balance_on(id, "2025-03-05").await, None);
+}
+
+#[tokio::test]
+async fn no_history_for_a_statement_without_its_date() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    let undated =
+        statement_with_trades(IWDA_5).replace(" fromDate=\"20260113\" toDate=\"20260113\"", "");
+    assert_ne!(undated, statement_with_trades(IWDA_5));
+    f.flex(&[&undated]).await;
+    f.flex_history(TRADES).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(f.history_ranges().await.is_empty());
 }
 
 #[tokio::test]
@@ -1322,30 +1386,6 @@ async fn the_past_is_drawn_again_when_a_price_arrives_later() {
 }
 
 impl Fixture {
-    /// The trade history answers `trades` after `delay`.
-    async fn slow_history(&self, trades: &str, delay: std::time::Duration) {
-        Mock::given(method("GET"))
-            .and(path("/SendRequest"))
-            .and(|request: &wiremock::Request| request.url.query_pairs().any(|(k, _)| k == "fd"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(
-                "<FlexStatementResponse><Status>Success</Status>\
-                 <ReferenceCode>5550002</ReferenceCode></FlexStatementResponse>",
-            ))
-            .with_priority(2)
-            .mount(&self.server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/GetStatement"))
-            .and(query_param("q", "5550002"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_string(trades)
-                    .set_delay(delay),
-            )
-            .mount(&self.server)
-            .await;
-    }
-
     async fn balance_on(&self, account_id: i64, day: &str) -> Option<Decimal> {
         picsou::db::query_scalar(
             "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
@@ -1364,16 +1404,22 @@ async fn a_sync_after_a_reconnection_imports_while_the_previous_import_runs() {
     f.connect().await;
     f.price("IWDA", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
-    f.slow_history(TRADES, std::time::Duration::from_secs(2))
-        .await;
+    f.delayed_history(TRADES).await;
 
     let response = f.admin.post("/api/ibkr/sync").send().await;
     assert_eq!(response.status, StatusCode::OK);
     let id = response.json()[0]["id"].as_i64().unwrap();
     f.connect().await;
-    // The new credentials' sync starts its own import; the previous one writes nothing.
-    let (status, body) = f.sync().await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    // The new credentials' sync starts its own import while the previous one still waits; that
+    // one then writes nothing.
+    let response = f.admin.post("/api/ibkr/sync").send().await;
+    assert_eq!(response.status, StatusCode::OK);
+    let connection_id = f.connection_id().await;
+    assert!(
+        ibkr::trade_history_running(&f.app.state, connection_id),
+        "the previous import was still fetching"
+    );
+    f.wait_for_history(connection_id).await;
     assert_eq!(f.trades(id).await.len(), 4);
     assert_eq!(
         f.trades_fetched_through().await,
@@ -1404,10 +1450,7 @@ async fn the_history_is_fetched_through_the_day_the_positions_describe() {
     f.price("IWDA", "90").await;
     f.price_on("IWDA", "2026-01-13", "90").await;
     // The positions are those of 2026-01-14, after the sale.
-    let dated = statement_with_trades(IWDA_5).replace(
-        "<FlexStatement accountId=\"U1234567\">",
-        "<FlexStatement accountId=\"U1234567\" fromDate=\"20260114\" toDate=\"20260114\">",
-    );
+    let dated = statement_with_trades(IWDA_5).replace("20260113", "20260114");
     f.flex(&[&dated]).await;
     // Only a window through 2026-01-14 reports the sale.
     f.flex_history(&trades_statement(IWDA_BOUGHT_IN_2025)).await;
@@ -1455,7 +1498,7 @@ async fn no_day_is_drawn_past_the_day_the_trades_were_fetched_through() {
     f.price("IWDA", "90").await;
     f.price_on("IWDA", "2026-01-13", "90").await;
     f.price_on("IWDA", "2026-01-14", "90").await;
-    // A statement without toDate: the trades are fetched through 2026-01-13.
+    // Positions of 2026-01-13: the trades are fetched through that day.
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.flex_history(TRADES).await;
 

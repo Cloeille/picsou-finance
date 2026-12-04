@@ -384,7 +384,7 @@ async fn import_trade_history(
         tx.rollback().await?;
         return Ok(());
     }
-    for (account_id, picsou_id) in &history.accounts {
+    for (account_id, picsou_id, synced_at) in &history.accounts {
         let Some(account) =
             accounts::find_by_id_and_member(&mut tx.as_handle(), *picsou_id, member_id)
                 .await?
@@ -395,6 +395,18 @@ async fn import_trade_history(
             continue;
         };
         apply_trades(&mut tx.as_handle(), &account, &history, now).await?;
+        connection::mark_trades_fetched(&mut tx, account.id, history.fetched_through).await?;
+        // The replay compares the trades with the stored holdings: those of the statement the
+        // trades were fetched for, unless a sync replaced them meanwhile. Then a sale after
+        // `fetched_through` would read as shares gone without a trade; the next import, fetched
+        // for the newer statement, draws the history instead.
+        if account.last_synced_at != *synced_at {
+            tracing::info!(
+                "IBKR: positions synced again during the trade history import; the history is \
+                 drawn at the next import"
+            );
+            continue;
+        }
         // A sync writes one point dated today; the trades establish the days before. Asked on
         // every import, not only when the ledger changed, so a rebuild that failed (or a price
         // that arrived since) is retried: it only fills holes. In its own savepoint and never
@@ -418,7 +430,6 @@ async fn import_trade_history(
                 savepoint.rollback().await?;
             }
         }
-        connection::mark_trades_fetched(&mut tx, account.id, history.fetched_through).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -578,18 +589,20 @@ struct TradeHistory {
     lines: Vec<TradeLine>,
     /// tradeIDs IBKR cancelled: dropped from `lines` and from the stored history.
     cancelled: HashSet<String>,
-    /// The IBKR accounts the fetch covered, with their Picsou account id.
-    accounts: Vec<(String, i64)>,
+    /// The IBKR accounts the fetch covered, with their Picsou account id and the positions sync
+    /// whose statement the fetch matches (the account's `last_synced_at` then).
+    accounts: Vec<(String, i64, Option<DateTime<Utc>>)>,
     /// The last day asked: recorded on each covered account.
     fetched_through: NaiveDate,
 }
 
 /// The trades of every account whose query carries the Trades section, through the day the
-/// positions describe (the statement's toDate; two days ago when a statement has none), each
-/// account from a week before the day its own history was last fetched through (never before
-/// its opening), or from its opening before its first import (or after a reconnection). An
-/// account without `dateOpened` and no progress yet is left out: a partial history would draw its
-/// past far too low, and drawn days are never redrawn. Asked before any transaction opens, like
+/// positions describe (the statement's toDate), each account from a week before the day its own
+/// history was last fetched through (never before its opening, when exported), or from its
+/// opening before its first import (or after a reconnection). An account without `dateOpened`
+/// and no progress yet is left out: a partial history would draw its past far too low, and drawn
+/// days are never redrawn. So is an account whose statement has no toDate: the trades could not
+/// be matched with the positions. Asked before any transaction opens, like
 /// the tickers they resolve to. None when there is nothing to fetch or the fetch failed (logged,
 /// nothing recorded, the next sync asks again). Trades of a non-EUR or deleted account, of a
 /// derivative or without a usable ticker are left out, as their positions are.
@@ -601,13 +614,20 @@ async fn fetch_trade_history(
     today: NaiveDate,
 ) -> Option<TradeHistory> {
     let mut accounts = Vec::new();
-    // Option orders None first: one statement without a date makes the minimum None.
-    let mut statement_days: Vec<Option<NaiveDate>> = Vec::new();
+    let mut statement_days: Vec<NaiveDate> = Vec::new();
     let mut from: Option<NaiveDate> = None;
     for data in statement {
         if !data.reports_trades || require_eur_base_currency(data).is_err() {
             continue;
         }
+        let Some(statement_day) = data.statement_date else {
+            tracing::warn!(
+                "IBKR: the statement of account {} has no toDate; its trade history is not \
+                 imported",
+                masked_account(&data.account_id)
+            );
+            continue;
+        };
         let external_id = format!("ibkr_{}", data.account_id);
         let mut conn = state.db.pool_handle();
         let found: sqlx::Result<(Option<Account>, Option<NaiveDate>)> = async {
@@ -647,19 +667,13 @@ async fn fetch_trade_history(
             }
         };
         from = Some(from.map_or(start, |from| from.min(start)));
-        accounts.push((data.account_id.clone(), account.id));
-        statement_days.push(data.statement_date);
+        accounts.push((data.account_id.clone(), account.id, account.last_synced_at));
+        statement_days.push(statement_day);
     }
     // Through the day the positions describe: the replay compares the trades with those
     // positions, and a sale of a later day missing from the trades would read as shares that
-    // left without a trade, taken off every earlier day. Without a statement date, two days back
-    // (yesterday's statement may not be published yet when an early sync runs); the overlap
-    // asks those days again next time. Never today, whose trades are not final.
-    let to = statement_days
-        .into_iter()
-        .min()
-        .flatten()
-        .map_or(today - Days::new(2), |day| day.min(today - Days::new(1)));
+    // left without a trade, taken off every earlier day. Never today, whose trades are not final.
+    let to = statement_days.into_iter().min()?.min(today - Days::new(1));
     let from = from.filter(|from| *from <= to)?;
     let trades = match flex::fetch_trades(state, token, query_id, from, to).await {
         Ok(trades) => trades,
@@ -671,7 +685,7 @@ async fn fetch_trade_history(
     let cancelled: HashSet<String> = trades.cancelled.into_iter().collect();
     let mut lines = Vec::new();
     for trade in trades.executions {
-        if !accounts.iter().any(|(id, _)| *id == trade.account_id)
+        if !accounts.iter().any(|(id, _, _)| *id == trade.account_id)
             || cancelled.contains(&trade.trade_id)
             || !is_reportable_trade(&trade)
         {
@@ -727,7 +741,7 @@ async fn backfill_trade_prices(state: &AppState, history: &TradeHistory) {
         note_first_trade(&mut first, &line.ticker, line.trade.trade_date);
     }
     let mut conn = state.db.pool_handle();
-    for (_, account_id) in &history.accounts {
+    for (_, account_id, _) in &history.accounts {
         match transactions::find_synced_by_account(&mut conn, *account_id, None).await {
             Ok(rows) => {
                 for row in rows.iter().filter(|row| {

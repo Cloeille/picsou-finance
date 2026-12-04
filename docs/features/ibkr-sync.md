@@ -78,11 +78,10 @@ sync, and sold lines stay visible.
 - **Gate.** A query with the section reports `<Trades/>` even on a day without a trade; the
   positions statement is checked for it, so a query without the section costs no extra call.
 - **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`),
-  through the day the positions describe (the positions statement's `toDate`), so the replay
-  compares trades and holdings of the same day: a sale missing from the trades would otherwise
-  read as shares that left without a trade and be taken off every earlier day. Without a
-  `toDate`, up to two days ago (yesterday's end-of-day statement may not be published yet when
-  an early sync runs; the overlap asks those days again). IBKR refuses a range longer than 366 days
+  through the day the positions describe (the positions statement's `toDate`, never today), so
+  the replay compares trades and holdings of the same day: a sale missing from the trades would
+  otherwise read as shares that left without a trade and be taken off every earlier day. A
+  statement without `toDate` (a Flex statement always has one) gets no history. IBKR refuses a range longer than 366 days
   (error 1023), so it is asked a year at a time, 3 s apart.
 - **Never a Saturday `td`.** IBKR answers 1003 ("Statement is not available") to any range
   ending on a Saturday, whatever the query's sections; a Sunday, a holiday or a Saturday `fd`
@@ -90,16 +89,21 @@ sync, and sold lines stay visible.
   asked. Any other error, 1003 included, fails the whole history rather than taking a window
   as empty, which would lose its trades for good.
 - **Where it starts.** `ibkr_trade_history` records, per IBKR account, the last day its history
-  was fetched through. An account with progress starts seven days before it, never before its
-  opening (a late trade is caught up, one request a day). An account without progress (first
+  was fetched through. An account with progress starts seven days before it (a late trade is
+  caught up, one request a day), and never before its opening when `dateOpened` is exported. An account without progress (first
   import, an account added to the query later, a reconnection) starts at
   `AccountInformation.dateOpened`; without it that account alone is left out until the date is
   exported: a partial history would draw its past far too low, and drawn days are never redrawn.
-  Once an account has progress, its start no longer depends on `dateOpened`. Reconnecting clears
+  Once an account has progress, it no longer needs `dateOpened`; when exported, the date
+  still bounds the start. Reconnecting clears
   the progress of every IBKR account of the member and bumps
   `ibkr_connection.credentials_generation`: an import started before checks it in its write
   transaction (`still_owned`, a row lock on PostgreSQL) and rolls everything back. A range that
   only partly precedes the opening answers; one entirely before it answers 1003.
+- **Holdings of the same statement.** The replay reads the stored holdings. If a sync replaced
+  them while the trades were being fetched (the account's `last_synced_at` moved), the trades
+  and the progress are stored but nothing is drawn: the next import, fetched for the newer
+  statement, draws the history.
 - **Best effort.** A failed history is logged and changes nothing; the marker is not moved, so
   the next sync asks the same range again. A soft-deleted account is not fetched (restored
   later, it only gets its trades from the marker on, until a reconnection). The import and the
