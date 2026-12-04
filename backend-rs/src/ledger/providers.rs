@@ -21,6 +21,32 @@ pub const BANQUE_POPULAIRE: &str = "Banque Populaire";
 /// The externalAccountId prefix of Banque Populaire accounts.
 pub const BANQUE_POPULAIRE_ID_PREFIX: &str = "bp_";
 
+/// The account `provider` values of the sidecar-bank connectors (the sources track T6 runs as
+/// queued jobs, each with its own post-commit history sweep). The member-wide sweep after a sync
+/// cycle leaves their accounts to that per-job sweep, so no account is reconstructed twice by
+/// two different sweeps.
+pub const SIDECAR_PROVIDERS: &[&str] = &[
+    "Revolut",
+    "Trade Republic",
+    BOURSO,
+    "Boursorama",
+    "Boursorama Banque",
+    BOURSE_DIRECT,
+    AMUNDI,
+    FORTUNEO,
+    "American Express",
+    "DEGIRO",
+    CMES,
+    "CIC",
+    "CORUM",
+    NATIXIS,
+    "La Banque Postale",
+    BNP,
+    HELLO_BANK,
+    "Hello bank",
+    "Hello Bank",
+];
+
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
 /// would understate them, so their own total wins when a line cannot be priced.
 pub const PROVIDER_VALUED: &[&str] = &[
