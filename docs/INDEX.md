@@ -106,6 +106,7 @@
 | 2026-11-30 | [Changelog fragments instead of edits to CHANGELOG.md](./decisions/2026-11-30-changelog-fragments.md) | Active |
 | 2026-12-01 | [AI categorization without a member switch](./decisions/2026-12-01-ai-categorization-without-member-switch.md) | Active |
 | 2026-12-02 | [Dual-transport MCP (`AUTO`) by default](./decisions/2026-12-02-mcp-auto-dual-transport.md) | Active |
+| 2026-12-03 | [The transaction hook lives under /mcp, behind the access key](./decisions/2026-12-03-transaction-hook-under-mcp.md) | Active |
 
 ## Feature notes
 
@@ -120,7 +121,8 @@
 | Desktop app (Linux shell) | 2026-12-03 | [desktop-app.md](./features/desktop-app.md) |
 | Encrypted archive Docker ⇄ desktop | 2026-11-28 | [docker-desktop-archive.md](./features/docker-desktop-archive.md) |
 | Scheduler catch-up after a missed slot | 2026-11-15 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |
-| MCP server + scoped access-keys | 2026-12-02 | [mcp-server.md](./features/mcp-server.md) |
+| MCP server + scoped access-keys | 2026-12-03 | [mcp-server.md](./features/mcp-server.md) |
+| Transaction hook for automations | 2026-12-03 | [transaction-hook.md](./features/transaction-hook.md) |
 | Budget + OAuth2 tools in MCP | 2026-07-06 | [mcp-budget-oauth2.md](./features/mcp-budget-oauth2.md) |
 | Remote-MCP OAuth (claude.ai connector) | 2026-11-30 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
 | Internationalization (FR/EN/DE/ES) | 2026-11-03 | [i18n.md](./features/i18n.md) |

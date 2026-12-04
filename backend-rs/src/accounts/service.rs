@@ -1022,7 +1022,7 @@ async fn pre_resolve_isin(
 
 /// The prices a manual entry reads, asked before its transaction opens: those of the account
 /// as it stands, the rate of the entry's currency and the quote of the ticker it trades.
-async fn prefetch_entry_prices(
+pub(crate) async fn prefetch_entry_prices(
     state: &AppState,
     account_id: i64,
     member_id: i64,
