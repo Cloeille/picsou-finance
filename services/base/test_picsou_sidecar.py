@@ -94,6 +94,11 @@ class ProxyFromEnvTest(unittest.TestCase):
             with self.subTest(value=value), self.env(HTTPS_PROXY=value):
                 self.assertIsNone(proxy_from_env())
 
+    def test_no_proxy_star_means_a_direct_browser(self):
+        for env in ({"NO_PROXY": "*"}, {"no_proxy": " * "}):
+            with self.subTest(env=env), self.env(HTTPS_PROXY="http://egress:3128", **env):
+                self.assertIsNone(proxy_from_env())
+
     def test_an_ipv6_proxy_keeps_its_brackets(self):
         with self.env(HTTPS_PROXY="http://[::1]:3128"):
             self.assertEqual(proxy_from_env(), {"server": "http://[::1]:3128"})

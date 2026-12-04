@@ -36,6 +36,10 @@ def proxy_from_env() -> dict[str, str] | None:
         proxy["username"] = unquote(parts.username)
         proxy["password"] = unquote(parts.password or "")
     bypass = (os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or "").strip()
+    if bypass == "*":
+        # "Bypass everything". Playwright reads each entry as a domain suffix,
+        # so a lone "*" would match nothing: launch without a proxy instead.
+        return None
     if bypass:
         proxy["bypass"] = bypass
     return proxy
