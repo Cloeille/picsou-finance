@@ -288,6 +288,64 @@ pub async fn insert_if_absent<'e>(
     .rows_affected())
 }
 
+/// Inserts a batch of snapshots only where no row exists for `(account_id, date)`.
+/// Chunked to stay well under both PostgreSQL and SQLite bind-parameter limits while avoiding
+/// one SQL round-trip per reconstructed day. Returns the total number of rows written.
+pub async fn insert_if_absent_batch(
+    conn: &mut DbHandle<'_>,
+    snapshots: &[NewSnapshot],
+    now: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    use std::fmt::Write as _;
+
+    if snapshots.is_empty() {
+        return Ok(0);
+    }
+    const COLS: usize = 8;
+    // 100 rows x 8 columns = 800 bind parameters (< SQLite's historical 999 parameter limit).
+    const CHUNK_SIZE: usize = 100;
+    let mut written = 0u64;
+    for chunk in snapshots.chunks(CHUNK_SIZE) {
+        let mut sql = String::from(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, \
+             created_at, source, native_balance, statement_entered_at) VALUES ",
+        );
+        for (i, _) in chunk.iter().enumerate() {
+            if i > 0 {
+                sql.push_str(", ");
+            }
+            let b = i * COLS;
+            let _ = write!(
+                sql,
+                "(${}, ${}, ${}, ${}, ${}, ${}, ${}, ${})",
+                b + 1,
+                b + 2,
+                b + 3,
+                b + 4,
+                b + 5,
+                b + 6,
+                b + 7,
+                b + 8
+            );
+        }
+        sql.push_str(" ON CONFLICT (account_id, date) DO NOTHING");
+        let mut query = crate::db::query(&sql);
+        for snapshot in chunk {
+            query = query
+                .bind(snapshot.account_id)
+                .bind(snapshot.date)
+                .bind(snapshot.balance)
+                .bind(snapshot.invested_amount)
+                .bind(now)
+                .bind(snapshot.source)
+                .bind(snapshot.native_balance)
+                .bind(snapshot.statement_entered_at);
+        }
+        written += query.execute(&mut *conn).await?.rows_affected();
+    }
+    Ok(written)
+}
+
 /// Writes the native figure of a MANUAL row and the instant it was typed.
 pub async fn set_native_balance<'e>(
     db: impl DbExec<'e>,

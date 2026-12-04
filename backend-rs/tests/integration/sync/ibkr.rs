@@ -1018,6 +1018,8 @@ async fn the_trade_history_is_imported_once_and_draws_the_past_balances() {
     f.price("IWDA", "90").await;
     f.price_on("IWDA", "2025-03-05", "85").await;
     f.price_on("IWDA", "2025-07-01", "95").await;
+    // The reconstruction anchors on the day the trades were fetched through + 1.
+    f.price_on("IWDA", "2026-01-14", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.flex_history(TRADES).await;
 
@@ -1689,6 +1691,8 @@ async fn a_sync_writing_the_same_holdings_during_an_import_still_draws_its_histo
     f.connect().await;
     f.price("IWDA", "90").await;
     f.price_on("IWDA", "2025-03-05", "85").await;
+    // The reconstruction anchors on the day the trades were fetched through + 1.
+    f.price_on("IWDA", "2026-01-14", "90").await;
     f.flex(&[&statement_with_trades(IWDA_5)]).await;
     f.delayed_history(TRADES).await;
 

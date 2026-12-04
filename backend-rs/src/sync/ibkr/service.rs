@@ -476,6 +476,8 @@ async fn import_trade_history(
             &account,
             &*state.ledger.prices,
             account.current_balance,
+            // IBKR's balance is exactly the holdings value: no cash pocket to walk back.
+            true,
             history.fetched_through + Days::new(1),
             now,
             state.clock.zone(),

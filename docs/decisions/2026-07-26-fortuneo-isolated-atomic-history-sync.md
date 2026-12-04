@@ -1,4 +1,4 @@
-# ADR: Fortuneo uses an isolated browser sidecar and complete atomic history sync
+# ADR: Fortuneo uses an isolated browser sidecar and complete history sync
 
 > Date: 2026-07-26
 > Status: ✅ Active
@@ -44,7 +44,17 @@ snapshots without issuing one database query per ticker and day.
    preserving all previous data when any write fails.
 8. Backfill required market prices before reconstructing securities history.
    Batch-load prices and existing snapshots once, then replay daily quantity,
-   value and invested amount from memory.
+   value and invested amount from memory. The reconstruction itself runs after
+   the import commits (`Fortuneo::Strategy::after_commit`, via
+   `ledger::reconstruct::reconstruct_accounts`), scoped to the Fortuneo accounts
+   whose ledger was reconciled in full (skipping the id-less 90-day fallback and
+   never touching other connectors' accounts). Both Fortuneo's commit
+   (`locks_member = true`) and the post-commit sweep acquire the member row lock
+   (`family_member FOR UPDATE`) under `READ COMMITTED`, so a waiting sweep sees
+   the freshly committed ledger and cannot overlap with a Fortuneo import,
+   per-account savepoints isolate failures, and batched `ON CONFLICT DO NOTHING`
+   inserts never overwrite existing or manual snapshots. A reconstruction failure
+   never rolls back the import.
 
 ## Alternatives considered
 
