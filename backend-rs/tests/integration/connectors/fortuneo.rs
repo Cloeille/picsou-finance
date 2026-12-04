@@ -699,7 +699,8 @@ async fn the_cash_history_is_reconstructed_from_the_ledger_without_overwriting()
 async fn the_securities_history_is_valued_from_recorded_prices() {
     let s = Synced::new().await;
     let today = s.today();
-    for (days_ago, price) in [(3, "100"), (2, "110"), (1, "120")] {
+    // The anchor date is priced too: the sweep values the holdings there to derive the cash.
+    for (days_ago, price) in [(3, "100"), (2, "110"), (1, "120"), (0, "120")] {
         picsou::db::query(
             "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ('FR0000120271', $1, $2, now())",
         )
@@ -979,7 +980,8 @@ async fn securities_reconstruction_handles_missing_prices_unknown_basis_and_rebu
     let s = Synced::new().await;
     let today = s.today();
     // Day -4 intentionally has no price_snapshot and must be skipped (never valued at 0).
-    for (days_ago, price) in [(5, "100"), (3, "120"), (2, "130"), (1, "140")] {
+    // The anchor date is priced too: the sweep values the holdings there to derive the cash.
+    for (days_ago, price) in [(5, "100"), (3, "120"), (2, "130"), (1, "140"), (0, "140")] {
         picsou::db::query(
             "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ('FR0000120271', $1, $2, now())",
         )
@@ -1269,4 +1271,219 @@ async fn securities_reconstruction_ignores_an_exchange_cancelled_later() {
             .map(|n| (day(today, n), d("70")))
             .collect::<Vec<_>>()
     );
+}
+
+#[tokio::test]
+async fn post_commit_reconstruction_reaches_every_source_of_the_member() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let now = s.app.state.clock.now();
+
+    // Seed an unrelated synced Enable Banking account on the same member with a 90-day ledger.
+    let mut eb_draft = picsou::ledger::accounts::NewAccount::new(
+        s.member_id,
+        "Enable Banking Checking",
+        picsou::ledger::model::AccountType::Checking,
+    );
+    eb_draft.is_manual = false;
+    eb_draft.provider = Some("Enable Banking".to_owned());
+    eb_draft.external_account_id = Some("eb-uid-1".to_owned());
+    eb_draft.current_balance = d("500");
+    let eb_account = picsou::ledger::accounts::insert(&s.app.state.db, &eb_draft, now)
+        .await
+        .unwrap();
+    picsou::ledger::snapshots::insert(
+        &s.app.state.db,
+        &picsou::ledger::snapshots::NewSnapshot::derived(eb_account.id, today, d("500"), d("500")),
+        now,
+    )
+    .await
+    .unwrap();
+    let mut eb_tx = picsou::ledger::model::NewTransaction::new(
+        eb_account.id,
+        today - chrono::Days::new(4),
+        "CARD",
+        d("-50"),
+    );
+    eb_tx.is_manual = false;
+    picsou::ledger::transactions::insert(&s.app.state.db, &eb_tx, now)
+        .await
+        .unwrap();
+
+    // Sync Fortuneo: the post-commit sweep reconstructs every synced account of the member.
+    let rows = vec![
+        tx(Some("op-1"), &day(today, 4), "IN", "50"),
+        tx(Some("op-2"), &day(today, 2), "OUT", "-20"),
+    ];
+    assert_eq!(
+        s.sync(json!([checking("100", rows)])).await["syncStatus"],
+        "SUCCESS"
+    );
+
+    // A sidecar bank's post-commit job sweeps only sidecar accounts: the Enable Banking account
+    // is left to the once-per-cycle member-wide sweep.
+    let eb_snaps: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(eb_account.id)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(eb_snaps, vec![(today.to_string(), d("500"))]);
+    picsou::ledger::reconstruct::reconstruct_member_accounts(&s.app.state, s.member_id)
+        .await
+        .unwrap();
+    let eb_snaps: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(eb_account.id)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        eb_snaps,
+        vec![(day(today, 4), d("500")), (today.to_string(), d("500"))],
+        "the once-per-cycle sweep reconstructs the non-sidecar accounts of every source"
+    );
+
+    let ft_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND external_account_id = 'ft_chk-1'",
+    )
+    .bind(s.member_id)
+    .fetch_one(&s.app.state.db)
+    .await
+    .unwrap();
+    let ft_snaps: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(ft_id)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        ft_snaps,
+        vec![
+            (day(today, 4), d("120")),
+            (day(today, 2), d("100")),
+            (today.to_string(), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn window_fallback_without_stable_ids_does_not_reconstruct_history() {
+    let s = Synced::new().await;
+    let today = s.today();
+    // Missing externalId triggers Fortuneo's 90-day rolling-window fallback (truncated ledger).
+    let rows = vec![
+        tx(None, &day(today, 10), "IN", "50"),
+        tx(None, &day(today, 3), "OUT", "-20"),
+    ];
+    assert_eq!(
+        s.sync(json!([checking("100", rows)])).await["syncStatus"],
+        "SUCCESS"
+    );
+
+    let snapshots: Vec<(String, Decimal)> =
+        picsou::db::query_as("SELECT date::text, balance FROM balance_snapshot ORDER BY date")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        snapshots,
+        vec![(today.to_string(), d("100"))],
+        "a truncated rolling-window fallback is excluded both from Fortuneo's complete-ledger after_commit pass and from the member-wide sweep, so it never back-propagates"
+    );
+}
+
+#[tokio::test]
+async fn shared_fortuneo_account_reconstructs_at_full_balance_and_weights_reads_by_share() {
+    let s = Synced::new().await;
+    let today = s.today();
+    let (_, partner_id) = s.app.create_member("partner", "pw-partner-123").await;
+    let partner_client = s.app.login("partner", "pw-partner-123").await;
+    let now = s.app.state.clock.now();
+
+    assert_eq!(
+        s.sync(json!([checking("200", vec![])])).await["syncStatus"],
+        "SUCCESS"
+    );
+    let account_id = s.account_id().await;
+
+    // Share the account 50/50 between owner and partner.
+    for (member, pct) in [(s.member_id, d("50")), (partner_id, d("50"))] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(account_id)
+        .bind(member)
+        .bind(pct)
+        .bind(now)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    // Owner syncs with full ledger: stored snapshots stay at 100% of the account.
+    let rows = vec![
+        tx(Some("op-1"), &day(today, 4), "INIT", "100"),
+        tx(Some("op-2"), &day(today, 2), "OUT", "-40"),
+    ];
+    assert_eq!(
+        s.sync(json!([checking("200", rows)])).await["syncStatus"],
+        "SUCCESS"
+    );
+
+    let stored: Vec<(String, Decimal)> = picsou::db::query_as(
+        "SELECT date::text, balance FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        vec![
+            (day(today, 4), d("240")),
+            (day(today, 2), d("200")),
+            (today.to_string(), d("200")),
+        ],
+        "stored snapshots are always at 100% of the shared account"
+    );
+
+    // Partner's sweep never touches an account owned by the first member.
+    let partner_created =
+        picsou::ledger::reconstruct::reconstruct_member_accounts(&s.app.state, partner_id)
+            .await
+            .unwrap();
+    assert_eq!(partner_created, 0);
+
+    // Both owner and partner read the reconstructed curve weighted at their 50% share.
+    for client in [&s.client, &partner_client] {
+        let resp = client
+            .get(&format!("/api/history?accountIds={account_id}&months=1"))
+            .send()
+            .await;
+        assert_eq!(resp.status, 200, "{}", resp.text());
+        let body = resp.json();
+        let points = body.as_array().expect("history array");
+        let by_date: std::collections::HashMap<&str, Decimal> = points
+            .iter()
+            .filter_map(|p| {
+                let date = p["date"].as_str()?;
+                let raw = p["total"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| p["total"].as_number().map(std::string::ToString::to_string))?;
+                Some((date, raw.parse::<Decimal>().ok()?))
+            })
+            .collect();
+        assert_eq!(by_date.get(day(today, 4).as_str()).copied(), Some(d("120")));
+        assert_eq!(by_date.get(day(today, 2).as_str()).copied(), Some(d("100")));
+        assert_eq!(
+            by_date.get(today.to_string().as_str()).copied(),
+            Some(d("100"))
+        );
+    }
 }
