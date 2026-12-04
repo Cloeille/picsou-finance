@@ -18,6 +18,7 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_ENTRIES = 200
 MAX_UNCOMPRESSED_BYTES = 80 * 1024 * 1024
 MAX_ROWS = 50_000
+MAX_COLUMNS = 200
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -34,7 +35,8 @@ def _xml(archive: zipfile.ZipFile, name: str) -> ElementTree.Element:
         data = archive.read(name)
     except KeyError as exc:
         raise XlsxError(f"missing {name}") from exc
-    if b"<!DOCTYPE" in data[:2048].upper():
+    upper = data.upper()
+    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
         raise XlsxError("document type declaration refused")
     try:
         return ElementTree.fromstring(data)
@@ -98,6 +100,8 @@ def _rows(root: ElementTree.Element, shared: list[str]) -> list[list[str]]:
             # LPB omits empty cells, so a cell's column comes from its reference.
             reference = cell.get("r")
             column = _column_index(reference) if reference else position
+            if column >= MAX_COLUMNS:
+                raise XlsxError("too many columns")
             kind = cell.get("t")
             if kind == "s":
                 try:

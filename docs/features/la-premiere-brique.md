@@ -27,8 +27,9 @@ runs a headful Camoufox (Firefox, `humanize=True`) under the shared Xvfb entrypo
 2. `POST /portfolio` (`sessionState`) restores the cookies, reads the wallet balance ("Solde") on the
    dashboard, then clicks the export button on `/fr/investissements` (`#export-button`). LPB answers
    that `POST /fr/investissements/exports` with 204, builds the `.xlsx` and pushes a short-lived signed
-   S3 URL over ActionCable (`/cable`, `ExportChannel`, `message.export_url`). The sidecar reads that
-   frame from the page's WebSocket, downloads the file outside the page (no redirect, only from LPB's
+   S3 URL over ActionCable (`/cable`, `ExportChannel`, `message.export_url`) to the channel's current
+   listeners, so the sidecar clicks once the page's subscription is confirmed (or after 15 s). It reads
+   that frame from the page's WebSocket, downloads the file outside the page (no redirect, only from LPB's
    bucket under `/store/export/`) and parses it. A redirect back to the sign-in page is
    `SESSION_EXPIRED`.
 
@@ -39,10 +40,12 @@ The export has three sheets, each a note line, a header line, then rows; columns
 - **Mes revenus**: every instalment, paid or scheduled. A loan whose project has a scheduled instalment
   already past due is late (LPB keeps the status "Finalisée" on such a project). For every other
   running loan, the capital owed must equal the "Capital restant dû avant paiement" of its project's
-  next scheduled instalment, or nothing is returned (`PORTFOLIO_INCOMPLETE`).
+  next scheduled instalment, or nothing is returned (`PORTFOLIO_INCOMPLETE`). A project with no
+  scheduled instalment yet (its collection still open) is left out of that check.
 
 The export carries no loan id: `loanId` is a hash of the product, the project name and the collection
-date, so it is stable from one export to the next. Two subscriptions to one project on one day are one
+date (the member's own subscription date, set on every row), so it is stable from one export to the
+next. Two subscriptions to one project on one day are one
 loan. One browser runs at a time.
 
 ### Key files

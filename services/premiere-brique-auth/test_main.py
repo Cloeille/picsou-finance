@@ -187,6 +187,26 @@ class SignInRefusalTest(unittest.TestCase):
                 self.assertEqual(main.sign_in_refusal(message).detail, detail)
 
 
+class ExportWatchTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_subscription_and_the_url_are_both_seen(self):
+        watch = main._ExportWatch()
+        watch.frame(json.dumps({"identifier": json.dumps({"channel": "ExportChannel", "profile_id": 1}),
+                                "type": "confirm_subscription"}))
+        self.assertTrue(watch.subscribed.done())
+        watch.frame(frame(EXPORT_URL))
+        self.assertEqual(await watch.url, EXPORT_URL)
+
+    async def test_a_closed_page_fails_the_wait_at_once(self):
+        watch = main._ExportWatch()
+        watch.closed()
+        with self.assertRaises(HTTPException) as caught:
+            await watch.url
+        self.assertEqual(caught.exception.detail, "UPSTREAM_UNAVAILABLE")
+
+    def test_a_malformed_export_url_is_ignored(self):
+        self.assertIsNone(main.export_url_from_frame(frame("https://[la-premiere-brique-production")))
+
+
 class SessionStateTest(unittest.TestCase):
     def test_a_state_without_cookies_is_refused(self):
         for raw in ("not json", "[]", '{"origins": []}'):

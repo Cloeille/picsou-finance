@@ -150,6 +150,35 @@ class PortfolioExportTest(unittest.TestCase):
         [only] = snapshot["loans"]
         self.assertEqual((only["kind"], only["valueEur"]), ("RENTAL", Decimal("290.00")))
 
+    def test_a_loan_whose_project_has_no_schedule_yet_does_not_block_the_read(self):
+        # A project still collecting has a row but no instalment in "Mes revenus" yet.
+        data = export(
+            [loan("Projet Alpha", "Finalisée", 1000.0, 250.0), loan("Projet Zeta", "En cours de collecte", 500.0, 0.0)],
+            [instalment("Projet Alpha", "Programmée", 750.0, "01/07/2026")],
+        )
+        snapshot = parse_portfolio_export(data, TODAY)
+        self.assertTrue(snapshot["scheduleMatches"])
+        self.assertEqual(snapshot["loansTotalEur"], Decimal("1250.00"))
+
+    def test_a_rental_sheet_without_its_note_line_still_counts(self):
+        rental = ["01/01/2025", "Résidence Epsilon", "En cours", 300.0, 6.0, 5.5, "05/01/2025",
+                  "01/01/2030", 40.0, 30.0, 10.0]
+        data = workbook({
+            OPERATION_SHEET: [],
+            RENTAL_SHEET: [RENTAL_HEADER, rental],
+            SCHEDULE_SHEET: [SCHEDULE_HEADER],
+        })
+        [only] = parse_portfolio_export(data, TODAY)["loans"]
+        self.assertEqual((only["kind"], only["valueEur"]), ("RENTAL", Decimal("290.00")))
+
+    def test_rows_under_an_unknown_header_are_a_format_change(self):
+        data = workbook({
+            OPERATION_SHEET: [[NOTE], ["Autre", "Entête"], ["x", "y"]],
+            SCHEDULE_SHEET: [SCHEDULE_HEADER],
+        })
+        with self.assertRaises(PortfolioFormatError):
+            parse_portfolio_export(data, TODAY)
+
     def test_columns_are_found_by_header_not_position(self):
         header = list(reversed(OPERATION_HEADER))
         row = list(reversed(loan("Projet Alpha", "Finalisée", 1000.0, 250.0)))
@@ -198,7 +227,19 @@ class XlsxReaderTest(unittest.TestCase):
             for name in source.namelist():
                 content = source.read(name)
                 if name == "xl/sharedStrings.xml":
-                    content = b'<!DOCTYPE x [<!ENTITY a "aaaa">]>' + content
+                    # Past a long comment, so a check of the first bytes only would miss it.
+                    content = b"<!--" + b"x" * 4096 + b'--><!DOCTYPE x [<!ENTITY a "aaaa">]>' + content
+                out.writestr(name, content)
+        with self.assertRaises(XlsxError):
+            read_sheets(buffer.getvalue())
+
+    def test_a_cell_far_to_the_right_is_refused(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(workbook({"S": [["a"]]}))) as source, zipfile.ZipFile(buffer, "w") as out:
+            for name in source.namelist():
+                content = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    content = content.replace(b'r="A1"', b'r="ZZZ1"')
                 out.writestr(name, content)
         with self.assertRaises(XlsxError):
             read_sheets(buffer.getvalue())

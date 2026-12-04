@@ -71,6 +71,7 @@ SIGN_IN_TIMEOUT_MS = 30_000
 NAVIGATION_TIMEOUT_MS = 30_000
 TOKEN_TIMEOUT_MS = 15_000
 EXPORT_TIMEOUT_SECONDS = 90
+SUBSCRIBE_TIMEOUT_SECONDS = 15
 DOWNLOAD_TIMEOUT_MS = 30_000
 RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
 TYPING_DELAY_MS = 90
@@ -495,7 +496,10 @@ def export_url_from_frame(payload: str | bytes) -> str | None:
 
 
 def _is_export_url(url: str) -> bool:
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
     return (
         _https_host(url) == EXPORT_HOST
         and parsed.path.startswith(EXPORT_PATH_PREFIX)
@@ -503,32 +507,60 @@ def _is_export_url(url: str) -> bool:
     )
 
 
+def subscribed_to_exports(payload: str | bytes) -> bool:
+    """True for ActionCable's confirmation that the page listens on `ExportChannel`."""
+    try:
+        frame = json.loads(payload)
+        identifier = json.loads(frame.get("identifier") or "{}")
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return (
+        frame.get("type") == "confirm_subscription"
+        and isinstance(identifier, dict)
+        and identifier.get("channel") == "ExportChannel"
+    )
+
+
 class _ExportWatch:
     """Collects the export URL LPB pushes over the page's ActionCable socket."""
 
     def __init__(self) -> None:
-        self.url: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        self.subscribed: asyncio.Future[None] = loop.create_future()
+        self.url: asyncio.Future[str] = loop.create_future()
 
     def attach(self, socket: WebSocket) -> None:
         socket.on("framereceived", self.frame)
 
     def frame(self, payload: str | bytes) -> None:
+        if subscribed_to_exports(payload) and not self.subscribed.done():
+            self.subscribed.set_result(None)
         url = export_url_from_frame(payload)
         if url and not self.url.done():
             self.url.set_result(url)
+
+    def closed(self, *_: Any) -> None:
+        # The guard closed the browser, or it died: nothing will push the URL any more.
+        if not self.url.done():
+            self.url.set_exception(HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE"))
 
 
 async def _download_export(page: Page, context: BrowserContext) -> bytes:
     watch = _ExportWatch()
     page.on("websocket", watch.attach)
+    page.on("close", watch.closed)
     await _goto(page, INVESTMENTS_URL)
     if _on_sign_in(page.url):
         raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
     button = page.locator("#export-button")
     if not await button.count():
         raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-    # The socket subscribes to ExportChannel on load; give it a moment before asking.
-    await page.wait_for_timeout(2_000)
+    # LPB broadcasts the URL once, to the channel's current listeners: ask only once the page
+    # listens. If no confirmation comes, ask anyway (the page may subscribe on the click).
+    try:
+        await asyncio.wait_for(asyncio.shield(watch.subscribed), timeout=SUBSCRIBE_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        log.info("LPB export channel not confirmed before the click")
     # The button sits in a `max-md:visually-hidden` block, which Camoufox's window may fall
     # into: Playwright then refuses a mouse click. rails-ujs listens for the click event on
     # the document, so dispatching it sends the same POST, visible or not.

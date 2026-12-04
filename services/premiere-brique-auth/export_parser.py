@@ -92,7 +92,13 @@ def _date(value: str) -> date | None:
 
 
 def _table(rows: list[list[str]], required: tuple[str, ...]) -> tuple[dict[str, int], list[list[str]]]:
-    """The header line (the first one carrying every required column) and the rows below it."""
+    """The header line (the first one carrying every required column) and the rows below it.
+
+    A sheet with nothing in it is an empty table; one with rows but no such header has
+    changed format.
+    """
+    if not any(any(cell for cell in row) for row in rows):
+        return {}, []
     for index, row in enumerate(rows[:5]):
         columns = {name: position for position, name in enumerate(row) if name}
         if all(name in columns for name in required):
@@ -107,7 +113,8 @@ def _cell(row: list[str], columns: dict[str, int], name: str) -> str:
 
 
 def _loan_id(kind: str, project: str, collected_on: date | None) -> str:
-    # LPB's export carries no loan id: a loan is its product, project and collection date.
+    # LPB's export carries no loan id: a loan is its product, project and collection date,
+    # which is the member's own subscription date (filled on every row of a live export).
     key = f"{kind}|{project.casefold()}|{collected_on.isoformat() if collected_on else ''}"
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
@@ -192,9 +199,7 @@ def parse_portfolio_export(data: bytes, today: date) -> dict[str, Any]:
         raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED") from exc
     if OPERATION_SHEET not in sheets or SCHEDULE_SHEET not in sheets:
         raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
-    loans = _loans(sheets[OPERATION_SHEET], "OPERATION")
-    if RENTAL_SHEET in sheets:
-        loans += _loans(sheets[RENTAL_SHEET], "RENTAL") if _has_rows(sheets[RENTAL_SHEET]) else []
+    loans = _loans(sheets[OPERATION_SHEET], "OPERATION") + _loans(sheets.get(RENTAL_SHEET, []), "RENTAL")
 
     scheduled, overdue = _schedule(sheets[SCHEDULE_SHEET], today)
     owed_by_project: dict[str, Decimal] = {}
@@ -204,7 +209,11 @@ def parse_portfolio_export(data: bytes, today: date) -> dict[str, Any]:
         if loan["kind"] == "OPERATION" and not loan["repaid"] and not loan["late"]:
             key = loan["name"].casefold()
             owed_by_project[key] = owed_by_project.get(key, Decimal("0.00")) + loan["valueEur"]
-    matches = all(scheduled.get(project) == owed for project, owed in owed_by_project.items() if owed > 0)
+    # A project with no scheduled instalment yet (its collection still open) has nothing to
+    # compare against; every other one must agree to the cent.
+    matches = all(
+        scheduled[project] == owed for project, owed in owed_by_project.items() if owed > 0 and project in scheduled
+    )
 
     return {
         "currency": "EUR",
@@ -212,11 +221,6 @@ def parse_portfolio_export(data: bytes, today: date) -> dict[str, Any]:
         "loansTotalEur": sum((loan["valueEur"] for loan in loans), Decimal("0.00")),
         "scheduleMatches": matches,
     }
-
-
-def _has_rows(rows: list[list[str]]) -> bool:
-    """A sheet with only its note and header lines (or less) holds no loan."""
-    return sum(1 for row in rows if any(row)) > 2
 
 
 def parse_wallet_balance(text: str) -> Decimal:
