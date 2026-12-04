@@ -1,1 +1,0 @@
-- Speed up the Dashboard and Goals pages by batching goal progress, monthly contribution, and account valuation queries.

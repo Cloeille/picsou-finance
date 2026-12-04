@@ -1,1 +1,0 @@
-- Fixed a potential SQLite deadlock when deleting the last account of a CMES, CIC, Natixis, or Trade Republic connection concurrently with a connector login or disconnect.

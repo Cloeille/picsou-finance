@@ -1,1 +1,0 @@
-- Batch `/api/history/pnl` and `/api/history/net-worth/intraday` database and price lookups across accounts, and enforce crypto-only isolation and case-insensitive snapshot keys in range P&L.
