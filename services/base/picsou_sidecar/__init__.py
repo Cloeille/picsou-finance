@@ -3,6 +3,7 @@
 from .app import CHALLENGE, KEY_ENV, KEY_HEADER, create_app, otp_field_detail
 from .logs import SafeFormatter, configure_logging, safe
 from .pending import PendingStore
+from .proxy import proxy_from_env
 
 __all__ = [
     "CHALLENGE",
@@ -13,5 +14,6 @@ __all__ = [
     "configure_logging",
     "create_app",
     "otp_field_detail",
+    "proxy_from_env",
     "safe",
 ]
