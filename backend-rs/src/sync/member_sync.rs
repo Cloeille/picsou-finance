@@ -10,6 +10,7 @@ use futures::FutureExt;
 
 use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise};
 use crate::AppState;
+use crate::ledger::reconstruct;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::transfers;
 
@@ -83,7 +84,7 @@ pub async fn resync_scheduled(state: &AppState, member_id: i64) -> Vec<SourceSyn
             results.push(execute_source(state, source, member_id).await);
         }
     }
-    after_import(state, member_id).await;
+    after_import(state, member_id, &results).await;
     results
 }
 
@@ -99,11 +100,11 @@ pub async fn resync_for_user(
             results.push(execute_source(state, source, member_id).await);
         }
     }
-    after_import(state, member_id).await;
+    after_import(state, member_id, &results).await;
     results
 }
 
-async fn after_import(state: &AppState, member_id: i64) {
+async fn after_import(state: &AppState, member_id: i64, results: &[SourceSyncResult]) {
     transfers::after_import(
         &state.db,
         &*state.ledger.dividends,
@@ -112,6 +113,15 @@ async fn after_import(state: &AppState, member_id: i64) {
         state.clock.now(),
     )
     .await;
+    // Back-propagate the ledger into the balance curves of the member's non-sidecar accounts
+    // once per cycle, and only when a source actually imported something (sidecar banks are
+    // swept by their own queued job): a failure is logged and never fails the sync.
+    if !results.iter().any(|r| r.status == SyncStatus::Synced) {
+        return;
+    }
+    if let Err(e) = reconstruct::reconstruct_member_accounts(state, member_id).await {
+        tracing::warn!("History reconstruction failed (member={member_id}): {e}");
+    }
 }
 
 async fn execute_source(
