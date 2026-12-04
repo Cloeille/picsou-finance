@@ -254,8 +254,8 @@ async fn do_sync(
     // Never interleaved with a background trade-history import of the same member.
     members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
     let mut responses = Vec::with_capacity(statement.len());
-    // Each written account's `last_synced_at` as stored: the revision of the holdings this
-    // statement wrote, which the background trade history compares before drawing.
+    // The holdings each written account received from this statement, which the background
+    // trade history compares with the holdings in place before drawing.
     let mut revisions = Vec::new();
     for (data, tickers) in statement.iter().zip(resolved) {
         if let Some(response) = upsert_account(
@@ -278,7 +278,8 @@ async fn do_sync(
             )
             .await?
             {
-                revisions.push((data.account_id.clone(), account.last_synced_at));
+                let held = holdings_revision(&mut tx.as_handle(), account.id).await?;
+                revisions.push((data.account_id.clone(), held));
             }
         }
     }
@@ -327,11 +328,24 @@ impl Drop for HistoryRun {
 /// would abandon, cancelling the work with it. One import per connection and credentials at a
 /// time: after a reconnection, the new credentials' import starts even while the previous one
 /// runs (that one then writes nothing).
-/// What a positions sync wrote: its statement, and the revision (`last_synced_at`) of each
-/// account it wrote.
+/// What a positions sync wrote: its statement, and the holdings of each account it wrote.
 struct Written {
     statement: Vec<IbkrAccountData>,
-    revisions: Vec<(String, Option<DateTime<Utc>>)>,
+    revisions: Vec<(String, HoldingsRevision)>,
+}
+
+/// An account's holdings as quantity per ticker: what the replay compares the trades with.
+type HoldingsRevision = BTreeMap<String, Decimal>;
+
+async fn holdings_revision(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+) -> AppResult<HoldingsRevision> {
+    let mut held = HoldingsRevision::new();
+    for holding in holdings::find_by_account(&mut *conn, account_id).await? {
+        *held.entry(holding.ticker).or_default() += holding.quantity;
+    }
+    Ok(held)
 }
 
 fn start_trade_history(
@@ -421,11 +435,12 @@ async fn import_trade_history(
         };
         apply_trades(&mut tx.as_handle(), &account, &history, now).await?;
         connection::mark_trades_fetched(&mut tx, account.id, history.fetched_through).await?;
-        // The replay compares the trades with the stored holdings: those of the statement the
-        // trades were fetched for, unless a sync replaced them meanwhile. Then a sale after
-        // `fetched_through` would read as shares gone without a trade; the next import, fetched
-        // for the newer statement, draws the history instead.
-        if account.last_synced_at != covered.revision {
+        // The replay compares the trades with the stored holdings: they must be the ones the
+        // statement the trades were fetched for wrote. If a sync changed them meanwhile, a sale
+        // after `fetched_through` would read as shares gone without a trade; the next import,
+        // fetched for the newer statement, draws the history instead. Compared by content, so a
+        // sync that wrote the same holdings changes nothing.
+        if holdings_revision(&mut tx.as_handle(), account.id).await? != covered.revision {
             tracing::info!(
                 "IBKR: positions synced again during the trade history import; the history is \
                  drawn at the next import"
@@ -623,8 +638,8 @@ struct TradeLine {
 struct Covered {
     ibkr_id: String,
     picsou_id: i64,
-    /// The `last_synced_at` the positions sync wrote: the holdings the trades are for.
-    revision: Option<DateTime<Utc>>,
+    /// The holdings the positions sync wrote: those the trades are for.
+    revision: HoldingsRevision,
     /// The day its positions describe.
     statement_day: NaiveDate,
 }
@@ -723,7 +738,7 @@ async fn fetch_trade_history(
         accounts.push(Covered {
             ibkr_id: data.account_id.clone(),
             picsou_id: account.id,
-            revision: *revision,
+            revision: revision.clone(),
             statement_day,
         });
         statement_days.push(statement_day);

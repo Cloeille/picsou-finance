@@ -1324,7 +1324,7 @@ async fn positions_synced_again_during_an_import_defer_its_history() {
     let response = f.admin.post("/api/ibkr/sync").send().await;
     assert_eq!(response.status, StatusCode::OK);
     let id = response.json()[0]["id"].as_i64().unwrap();
-    f.app.clock.advance(std::time::Duration::from_secs(60));
+    // Same clock: the two syncs write the same timestamp, only the holdings differ.
     let response = f.admin.post("/api/ibkr/sync").send().await;
     assert_eq!(response.status, StatusCode::OK);
     let connection_id = f.connection_id().await;
@@ -1607,4 +1607,25 @@ async fn an_account_whose_positions_pass_the_fetched_day_is_not_drawn() {
         None,
         "a sale on 2026-01-13 would be missing from them"
     );
+}
+
+#[tokio::test]
+async fn a_sync_writing_the_same_holdings_during_an_import_still_draws_its_history() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    f.delayed_history(TRADES).await;
+
+    let response = f.admin.post("/api/ibkr/sync").send().await;
+    assert_eq!(response.status, StatusCode::OK);
+    let id = response.json()[0]["id"].as_i64().unwrap();
+    f.app.clock.advance(std::time::Duration::from_secs(60));
+    let response = f.admin.post("/api/ibkr/sync").send().await;
+    assert_eq!(response.status, StatusCode::OK);
+    f.wait_for_history(f.connection_id().await).await;
+
+    // The holdings are those the trades were fetched for: the past is drawn.
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("680")));
 }
