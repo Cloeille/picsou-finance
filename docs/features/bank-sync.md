@@ -392,6 +392,42 @@ Known gaps (#664 follow-ups):
   stored before the card was recognised is cleared on its next sync. A rotated card uid therefore
   creates a second card. This predates #664 (the rows were `CHECKING` without an IBAN too).
 
+### Balance-history reconstruction by source
+
+After a sync commits, past balance snapshots are rebuilt from the synced ledger (see
+[fortuneo.md](./fortuneo.md) for the securities replay). Which sources take part, and why their
+ledger is complete enough for the walk-back to be exact:
+
+- **Sidecar banks with a per-job sweep** (Amex, Amundi, Banque Populaire, BNP Paribas — the `bnp_`
+  prefix also covers Hello bank!, same platform —, Bourse Direct, BoursoBank, Caisse d'Epargne, La
+  Banque Postale, CIC, CMES, CORUM, Natixis, Sofidy, Trade Republic): each bank's own job sweeps its
+  accounts post-commit. Source identity is the stable `external_account_id` prefix (or the
+  requisition id for Enable Banking), never the display `provider` label, which is user-editable and
+  can collide with an institution name.
+- **Enable Banking**: the feed is a 90-day, booked-only window. Within that window the walk-back
+  from today's balance is exact (each day = anchor minus everything booked after it), so the first
+  connection and the scheduled cycle both reconstruct it the same way. Days before the window are
+  never invented: no anchor, no row.
+- **Revolut**: no per-job sweep, so the member-wide cycle sweep covers it. EUR pockets import the
+  full 90-day window (exact walk-back); non-EUR pockets import no transactions at all, so their
+  ledger is empty and nothing is drawn for them.
+- **DEGIRO**: imports holdings but no transaction history by design (degiro-sync.md), so there is
+  no ledger to reconstruct from and the sweep is a no-op for it.
+- **Fortuneo**: its own post-commit pass, scoped to complete ledgers (`ft_` external-id prefix).
+- **IBKR**: excluded from the shared sweep; its guarded trade-history importer
+  (`fetched_through`, holdings revision) is the only writer of its history.
+
+Only sources whose feed is complete over its window are reconstructed — that is the opt-in rule
+above; a feed that silently drops rows (e.g. Revolut's non-EUR legs) would offset every earlier
+day, which is why such accounts are left out instead.
+
+Safety guards common to every source, on both the cash and the securities path: derived days that
+already have a stored snapshot are reconciled against it within 0.01 EUR (a mismatch skips the
+whole account), the opening balance is checked against the last snapshot before the first movement,
+a securities account whose implied cash at the anchor is negative is skipped, and backfill inserts
+never overwrite a stored snapshot (`ON CONFLICT DO NOTHING` — a same-day sync upsert can still
+update that day's stored row, only the backfill is fill-only).
+
 ### Key files
 
 - `backend-rs/src/sync/enable_banking/connector.rs` -- PSD2 adapter (RSA JWT, async account linking)

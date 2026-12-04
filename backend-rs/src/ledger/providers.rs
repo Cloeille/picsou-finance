@@ -18,6 +18,18 @@ pub const BANQUE_POPULAIRE: &str = "Banque Populaire";
 /// The externalAccountId prefix of Banque Populaire accounts.
 pub const BANQUE_POPULAIRE_ID_PREFIX: &str = "bp_";
 
+/// The `external_account_id` prefixes of the sidecar-bank connectors that run as queued jobs with
+/// their own post-commit history sweep. Source identity is the prefix (or the requisition id for
+/// Enable Banking), never the display `provider` label: `bnp_` covers both BNP Paribas and
+/// Hello bank! (one platform, two labels), and a label like "Hello Bank" can be user-edited. The
+/// member-wide sweep after a sync cycle leaves prefixed accounts to their per-job sweep, so no
+/// account is reconstructed twice by two different sweeps. Revolut, DEGIRO and Enable Banking have
+/// no prefixed job sweep and stay in the member-wide sweep.
+pub const SIDECAR_ID_PREFIXES: &[&str] = &[
+    "amex_", "amundi_", "bp_", "bnp_", "bd_", "bourso_", "ce_", "lbp_", "cic_", "cmes_", "corum",
+    "natixis_", "tr_",
+];
+
 /// Providers that report an authoritative EUR valuation of every holding: a partial market total
 /// would understate them, so their own total wins when a line cannot be priced.
 pub const PROVIDER_VALUED: &[&str] = &[

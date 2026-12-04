@@ -225,6 +225,17 @@ async fn link_session(
     requisitions::save(&mut tx, &requisition, now).await?;
     tx.commit().await?;
     detect_recurring(state, requisition.member_id).await;
+    // A first connection writes one point dated today; back-propagate the imported 90-day window
+    // into the balance curves right away, exactly as the scheduled cycle sweep does. A failure is
+    // logged and never fails the connection.
+    if let Err(e) =
+        crate::ledger::reconstruct::reconstruct_member_accounts(state, requisition.member_id).await
+    {
+        tracing::warn!(
+            "Enable Banking post-connect history reconstruction failed (member={}): {e}",
+            requisition.member_id
+        );
+    }
     tracing::info!(
         "Completed Enable Banking sync for {}: {} accounts linked",
         requisition.institution_name.as_deref().unwrap_or("null"),
