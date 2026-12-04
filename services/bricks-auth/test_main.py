@@ -138,6 +138,22 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
         self.guard.observe(request("https://app.bricks.co/", "https://api.bricks.co/x"))
         self.assertIsNone(self.guard.closing)
 
+    async def test_guard_requests_closes_every_websocket(self):
+        context = SimpleNamespace(
+            route=AsyncMock(),
+            route_web_socket=AsyncMock(),
+            on=lambda _event, _listener: None,
+        )
+        await main._guard_requests(context)
+        context.route_web_socket.assert_awaited_once()
+        pattern, handler = context.route_web_socket.await_args.args
+        self.assertEqual(pattern, "**/*")
+        ws = SimpleNamespace(close=AsyncMock())
+        task = handler(ws)
+        if task is not None:
+            await task
+        ws.close.assert_awaited_once()
+
 
 class ChallengedCallTest(unittest.IsolatedAsyncioTestCase):
     """Cloudflare's challenge has no CORS header: the page sees a failed fetch, Playwright the 403."""
@@ -162,6 +178,20 @@ class ChallengedCallTest(unittest.IsolatedAsyncioTestCase):
         page = self.Page(challenged=True)
         with self.assertRaises(main.HTTPException) as caught:
             await main._call(page, "POST", main.SIGN_IN_PATH, {})
+        self.assertEqual((caught.exception.status_code, caught.exception.detail), (403, "CAPTCHA_BLOCKED"))
+        self.assertEqual(page.listeners, [])
+
+    async def test_a_resolved_challenged_call_is_captcha_blocked(self):
+        class Page(self.Page):
+            async def evaluate(self, _script, args):
+                response = SimpleNamespace(url=args[0], headers={"cf-mitigated": "challenge"})
+                for listener in list(self.listeners):
+                    listener(response)
+                return {"status": 403, "body": None, "parsed": False, "challenged": False}
+
+        page = Page(challenged=True)
+        with self.assertRaises(main.HTTPException) as caught:
+            await main._call(page, "POST", main.VERIFY_OTP_PATH, {"code": "123456"})
         self.assertEqual((caught.exception.status_code, caught.exception.detail), (403, "CAPTCHA_BLOCKED"))
         self.assertEqual(page.listeners, [])
 

@@ -1,6 +1,6 @@
 # Feature: Bricks.co sidecar (`bricks-auth`)
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-04
 
 ## Context
 
@@ -62,10 +62,11 @@ A session lived 30 days on the account this was verified against (better-auth `e
   past the timeout stays `UPSTREAM_UNAVAILABLE`, and a page that closes during the challenge wait is a
   browser failure, not `CAPTCHA_BLOCKED`.
 - Firefox's routing lets some sub-resource loads past the route handler. The route aborts every
-  off-list request; afterwards, an off-list request that could carry secrets (navigation, write verb,
-  body, or a query on anything but a script or stylesheet) closes the browser, while a passive script
-  load (Bricks loads `static.cloudflareinsights.com` and `cdp-eu.customer.io`) is only logged by host.
-  A request the guard cannot read is judged by the strictest rule and closes the browser.
+  off-list request and `route_web_socket` closes every WebSocket; afterwards, an off-list request
+  that could carry secrets (navigation, write verb, body, or a query on anything but a script or
+  stylesheet) closes the browser, while a passive script load (Bricks loads
+  `static.cloudflareinsights.com` and `cdp-eu.customer.io`) is only logged by host. A request the
+  guard cannot read is judged by the strictest rule and closes the browser.
 - The browser slot is freed only once Firefox is closed. The teardown runs in its own shielded task,
   so a client that hangs up mid-close cannot free the slot while the old browser still holds its
   memory and let a second one start.

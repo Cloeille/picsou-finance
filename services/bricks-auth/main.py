@@ -362,6 +362,7 @@ class _Guard:
 async def _guard_requests(context: BrowserContext) -> None:
     guard = _Guard(context)
     await context.route("**/*", guard.route)
+    await context.route_web_socket("**/*", lambda ws: asyncio.ensure_future(ws.close()))
     context.on("requestfinished", guard.observe)
     context.on("requestfailed", guard.observe)
 
@@ -445,7 +446,7 @@ async def _call(
     if result.get("timedOut"):
         log.warning("Bricks request timed out")
         raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
-    if result.get("challenged"):
+    if challenged or result.get("challenged"):
         raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
     status = result.get("status")
     if status == 429:
