@@ -483,6 +483,7 @@ async fn import_trade_history(
             account.current_balance,
             history.fetched_through + Days::new(1),
             now,
+            state.clock.zone(),
         )
         .await
         {

@@ -249,6 +249,8 @@
     "priceStale": "Prix datant de {{time}}",
     "priceAsOf": "Cours du {{date}} (le fournisseur de prix n'a pas répondu)",
     "manual": "Manuel",
+    "takeOverHint": "Cochez pour tenir ce compte à la main quand la banque ne le met plus à jour. Le dernier solde importé devient le point de départ, et les transactions saisies ensuite s'y ajoutent. La synchronisation ne touchera plus ce compte.",
+    "takeOverUnsupported": "Seuls les comptes de liquidités synchronisés via Enable Banking peuvent passer en gestion manuelle.",
     "accountName": "Nom du compte",
     "beneficiary": "Bénéficiaire",
     "beneficiaryPlaceholder": "Jean, Marie…",
