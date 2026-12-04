@@ -68,10 +68,13 @@ function EnvelopeForm({
     .filter((c) => (editing != null ? c.id === editing.categoryId : !budgetedIds.has(c.id)))
 
   const pending = createBudget.isPending || updateBudget.isPending
+  const parsedLimit = parseAmount(limit)
+  const limitValid = limit.trim() !== '' && Number.isFinite(parsedLimit) && parsedLimit > 0
+  const mutationError = editing ? updateBudget.error : createBudget.error
 
   function submit() {
-    if (categoryId === '' || limit.trim() === '') return
-    const payload = { categoryId: Number(categoryId), monthlyLimit: parseAmount(limit) }
+    if (categoryId === '' || !limitValid) return
+    const payload = { categoryId: Number(categoryId), monthlyLimit: parsedLimit }
     const onDone = { onSuccess: () => onOpenChange(false) }
     if (editing) updateBudget.mutate({ id: editing.id, data: payload }, onDone)
     else createBudget.mutate(payload, onDone)
@@ -110,12 +113,17 @@ function EnvelopeForm({
               placeholder="400"
             />
           </div>
+          {mutationError && (
+            <p role="alert" className="text-sm text-destructive">
+              {formatApiError(mutationError, t, 'common.error')}
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={submit} disabled={pending || categoryId === '' || limit.trim() === ''}>
+          <Button onClick={submit} disabled={pending || categoryId === '' || !limitValid}>
             {pending ? t('common.loading') : t('common.save')}
           </Button>
         </DialogFooter>

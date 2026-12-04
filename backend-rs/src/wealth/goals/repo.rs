@@ -1,7 +1,7 @@
 //! GoalRepository, GoalMonthOverrideRepository, GoalManualContributionRepository and the
 //! goal_account / goal_allocation rows a Goal owns.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -9,6 +9,7 @@ use rust_decimal::Decimal;
 use super::dto::GoalType;
 use crate::db::{DbExec, DbFromRow, DbHandle};
 use crate::error::AppError;
+use crate::ledger::accounts;
 use crate::ledger::model::{ACCOUNT_COLUMNS, Account};
 
 /// A goal with the accounts it tracks (live ones only, as the entity's @SQLRestriction reads
@@ -113,7 +114,94 @@ pub async fn find(conn: &mut DbHandle<'_>, id: i64, member_id: i64) -> sqlx::Res
     }
 }
 
-/// findAllByMemberIdOrderByCreatedAtAsc.
+async fn hydrate_all(
+    conn: &mut DbHandle<'_>,
+    rows: Vec<GoalRow>,
+    load_allocations: bool,
+) -> sqlx::Result<Vec<Goal>> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let goal_ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let link_rows: Vec<(i64, i64)> =
+        crate::db::query_as("SELECT goal_id, account_id FROM goal_account WHERE goal_id = ANY($1)")
+            .bind(&goal_ids)
+            .fetch_all(&mut *conn)
+            .await?;
+
+    let mut account_ids_by_goal: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut seen_account_ids = HashSet::new();
+    let mut unique_account_ids = Vec::new();
+    for (goal_id, account_id) in link_rows {
+        account_ids_by_goal
+            .entry(goal_id)
+            .or_default()
+            .push(account_id);
+        if seen_account_ids.insert(account_id) {
+            unique_account_ids.push(account_id);
+        }
+    }
+    let accounts_by_id: HashMap<i64, Account> = if unique_account_ids.is_empty() {
+        HashMap::new()
+    } else {
+        accounts::find_by_ids(&mut *conn, &unique_account_ids)
+            .await?
+            .into_iter()
+            .map(|a| (a.id, a))
+            .collect()
+    };
+
+    let mut allocations_by_goal: HashMap<i64, Vec<Allocation>> = HashMap::new();
+    if load_allocations {
+        let alloc_rows: Vec<(i64, String, Decimal)> = crate::db::query_as(
+            "SELECT goal_id, ticker, monthly_amount FROM goal_allocation \
+             WHERE goal_id = ANY($1) ORDER BY goal_id, id",
+        )
+        .bind(&goal_ids)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (goal_id, ticker, monthly_amount) in alloc_rows {
+            allocations_by_goal
+                .entry(goal_id)
+                .or_default()
+                .push(Allocation {
+                    ticker,
+                    monthly_amount,
+                });
+        }
+    }
+
+    let mut goals = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut goal_accounts: Vec<Account> = account_ids_by_goal
+            .remove(&row.id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| accounts_by_id.get(&id).cloned())
+            .collect();
+        goal_accounts.sort_by_key(|a| (a.created_at, a.id));
+        let allocations = allocations_by_goal.remove(&row.id).unwrap_or_default();
+        goals.push(Goal {
+            id: row.id,
+            member_id: row.member_id,
+            name: row.name,
+            goal_type: GoalType::from_db(&row.goal_type),
+            target_amount: row.target_amount,
+            deadline: row.deadline,
+            monthly_amount: row.monthly_amount,
+            expected_return: row.expected_return,
+            start_date: row.start_date,
+            end_date: row.end_date,
+            history_start_month: row.history_start_month,
+            created_at: row.created_at,
+            accounts: goal_accounts,
+            allocations,
+        });
+    }
+    Ok(goals)
+}
+
+/// findAllByMemberIdOrderByCreatedAtAsc, batched across goal_account, account, and goal_allocation.
 pub async fn find_all(conn: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<Vec<Goal>> {
     let rows: Vec<GoalRow> = crate::db::query_as::<GoalRow>(&format!(
         "SELECT {GOAL_COLUMNS} FROM goal WHERE member_id = $1 ORDER BY created_at, id"
@@ -121,11 +209,20 @@ pub async fn find_all(conn: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<V
     .bind(member_id)
     .fetch_all(&mut *conn)
     .await?;
-    let mut goals = Vec::with_capacity(rows.len());
-    for row in rows {
-        goals.push(hydrate(&mut *conn, row).await?);
-    }
-    Ok(goals)
+    hydrate_all(conn, rows, true).await
+}
+
+/// Savings-target goals for a member (excludes `RECURRING_INVESTMENT`), oldest first, batched.
+pub async fn find_all_savings(conn: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<Vec<Goal>> {
+    let rows: Vec<GoalRow> = crate::db::query_as::<GoalRow>(&format!(
+        "SELECT {GOAL_COLUMNS} FROM goal \
+         WHERE member_id = $1 AND type <> 'RECURRING_INVESTMENT' \
+         ORDER BY created_at, id"
+    ))
+    .bind(member_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    hydrate_all(conn, rows, false).await
 }
 
 /// Inserts the goal row and returns its id and creation instant.
@@ -259,6 +356,29 @@ pub async fn month_amounts(
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().collect())
+}
+
+/// Batched counterpart of [`month_amounts`]: `goal_id -> (year_month -> amount)`.
+pub async fn month_amounts_for_goals(
+    db: impl DbExec<'_>,
+    table: MonthTable,
+    goal_ids: &[i64],
+) -> sqlx::Result<HashMap<i64, HashMap<String, Decimal>>> {
+    if goal_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(i64, String, Decimal)> = crate::db::query_as(&format!(
+        "SELECT goal_id, year_month, amount FROM {} WHERE goal_id = ANY($1)",
+        table.name()
+    ))
+    .bind(goal_ids)
+    .fetch_all(db)
+    .await?;
+    let mut out: HashMap<i64, HashMap<String, Decimal>> = HashMap::new();
+    for (goal_id, ym, amount) in rows {
+        out.entry(goal_id).or_default().insert(ym, amount);
+    }
+    Ok(out)
 }
 
 /// findByGoalIdAndYearMonth.

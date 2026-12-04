@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::dto::AccountResponse;
 use super::jdecimal;
 use super::meta::detach_scpi_funds;
-use super::seams::{ConnectionKind, ConnectionRef};
+use super::seams::{ConnectionKind, ConnectionRef, RemovalLock};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::db::{self, AsDbHandle, DbExec, DbHandle};
@@ -267,10 +267,40 @@ pub async fn delete_account_with_impact(
     member_id: i64,
     id: i64,
 ) -> AppResult<DeletionImpact> {
-    let mut tx = state.db.begin().await?;
-    let account = find_owned(&mut tx.as_handle(), id, member_id).await?;
-    let mut links = scpi_links(&mut tx, member_id).await?;
-    let connection = resolve(&account, &links);
+    // Inspect the account's connection kind BEFORE opening a DB write transaction so any
+    // in-process connector write lock is acquired before SQLite's `writer_gate`, matching the
+    // lock order of connector login/disconnect handlers (connector write lock -> DB transaction).
+    let pre_kind = {
+        let mut read = state.db.pool_handle();
+        if let Some(account) = accounts::find_by_id_and_member(&mut read, id, member_id).await? {
+            let links = scpi_links(&mut read, member_id).await?;
+            resolve(&account, &links).map(|c| c.kind)
+        } else {
+            None
+        }
+    };
+    let mut removal_lock = match pre_kind {
+        Some(kind) => state.accounts.connections.lock_for_removal(kind).await,
+        None => RemovalLock::none(),
+    };
+    let (mut tx, account, mut links, connection) =
+        loop {
+            let mut tx = state.db.begin().await?;
+            let account = find_owned(&mut tx.as_handle(), id, member_id).await?;
+            let links = scpi_links(&mut tx, member_id).await?;
+            let connection = resolve(&account, &links);
+            if let Some(kind) = connection.as_ref().map(|c| c.kind).filter(|k| {
+                state.accounts.connections.requires_lock(*k) && !removal_lock.covers(*k)
+            }) {
+                // Account became live or changed kind between pre-read and `tx`: release `tx`
+                // (and SQLite's `writer_gate`) before acquiring the connector write lock, then retry.
+                drop(tx);
+                drop(removal_lock);
+                removal_lock = state.accounts.connections.lock_for_removal(kind).await;
+                continue;
+            }
+            break (tx, account, links, connection);
+        };
     let locked = match connection.as_ref().map(|c| c.kind) {
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
@@ -320,7 +350,7 @@ pub async fn delete_account_with_impact(
             let outcome = state
                 .accounts
                 .connections
-                .remove(&mut tx.as_handle(), &connection, member_id)
+                .remove(&mut tx.as_handle(), &connection, member_id, &removal_lock)
                 .await?;
             after_commit = outcome.after_commit;
             outcome.removed
@@ -333,6 +363,7 @@ pub async fn delete_account_with_impact(
         }
     }
     tx.commit().await?;
+    drop(removal_lock);
     if let Some(run) = after_commit {
         run();
     }

@@ -1,3 +1,4 @@
+import { useEffect, useMemo } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
@@ -29,6 +30,7 @@ import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { useLogout } from '@/features/auth/hooks'
 import { useProfileStore } from '@/stores/profile-store'
 import { cn } from '@/lib/utils'
+import { prefetchRoute } from '@/app/route-prefetch'
 import { NAV_ITEMS, FAMILY_NAV_ITEM } from './sidebar-nav-items'
 import { SidebarWhatsNewCard } from './SidebarWhatsNewCard'
 import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
@@ -56,14 +58,24 @@ function AccountMenuFooterItems({
   const syncActive = location.pathname.startsWith('/sync')
   return (
     <>
-      <DropdownMenuItem asChild className={cn(settingsActive && 'bg-muted text-foreground')}>
+      <DropdownMenuItem
+        asChild
+        className={cn(settingsActive && 'bg-muted text-foreground')}
+        onMouseEnter={() => prefetchRoute('/settings')}
+        onFocus={() => prefetchRoute('/settings')}
+      >
         <NavLink to="/settings">
           <GearSix className="size-4" aria-hidden="true" />
           <span>{t('nav.settings')}</span>
         </NavLink>
       </DropdownMenuItem>
 
-      <DropdownMenuItem asChild className={cn(syncActive && 'bg-muted text-foreground')}>
+      <DropdownMenuItem
+        asChild
+        className={cn(syncActive && 'bg-muted text-foreground')}
+        onMouseEnter={() => prefetchRoute('/sync')}
+        onFocus={() => prefetchRoute('/sync')}
+      >
         <NavLink to="/sync">
           <ArrowsClockwise className="size-4" aria-hidden="true" />
           <span>{t('nav.sync')}</span>
@@ -78,7 +90,11 @@ function AccountMenuFooterItems({
       </DropdownMenuItem>
 
       {showAdmin && (
-        <DropdownMenuItem onClick={onAdminClick}>
+        <DropdownMenuItem
+          onClick={onAdminClick}
+          onMouseEnter={() => prefetchRoute('/admin')}
+          onFocus={() => prefetchRoute('/admin')}
+        >
           <Shield className="size-4" aria-hidden="true" />
           <span>{t('nav.admin')}</span>
         </DropdownMenuItem>
@@ -125,7 +141,12 @@ function NavItem({
         isActive && 'border-border bg-muted',
       )}
     >
-      <NavLink to={to} end={end}>
+      <NavLink
+        to={to}
+        end={end}
+        onMouseEnter={() => prefetchRoute(to)}
+        onFocus={() => prefetchRoute(to)}
+      >
         <ItemMedia
           variant="icon"
           className={cn(
@@ -161,8 +182,11 @@ export function AppSidebar() {
   const canSwitchProfile = !demoMode && user?.role === 'ADMIN'
   const showAdmin = user?.role === 'ADMIN' && isAdvancedMode
   const showLogout = !desktopMode || desktopLockEnabled
-  const { data: familyMembers = [] } = useFamilyMembers({ enabled: canSwitchProfile })
-  const switchableMembers = selectSwitchableMembers(familyMembers)
+  const { data: familyMembers, isSuccess: familyMembersLoaded } = useFamilyMembers({ enabled: canSwitchProfile })
+  const switchableMembers = useMemo(
+    () => selectSwitchableMembers(familyMembers ?? []),
+    [familyMembers],
+  )
   const activeMember = switchableMembers.find((member) => member.id === activeMemberId)
   const displayName = demoMode
     ? 'Demo'
@@ -176,6 +200,14 @@ export function AppSidebar() {
   const activePhoto = activeMemberId != null ? profilePhotos[String(activeMemberId)] : ownPhoto
   const activeProfileValue = activeMemberId == null ? 'own' : `member-${activeMemberId}`
   const logoutMutation = useLogout()
+
+  useEffect(() => {
+    if (!canSwitchProfile || !familyMembersLoaded || activeMemberId == null) return
+    if (!switchableMembers.some((member) => member.id === activeMemberId)) {
+      setActiveMember(null)
+      void queryClient.invalidateQueries()
+    }
+  }, [canSwitchProfile, familyMembersLoaded, activeMemberId, switchableMembers, setActiveMember, queryClient])
 
   function handleProfileValueChange(value: string) {
     const nextMemberId = value === 'own'
@@ -252,7 +284,7 @@ export function AppSidebar() {
           </DropdownMenuTrigger>
 
           <DropdownMenuContent side="top" align="start" className="w-64">
-            {canSwitchProfile && switchableMembers.length > 0 && (
+            {canSwitchProfile && (switchableMembers.length > 0 || activeMemberId != null) && (
               <>
                 <DropdownMenuRadioGroup value={activeProfileValue} onValueChange={handleProfileValueChange}>
                   <DropdownMenuRadioItem value="own">

@@ -413,13 +413,19 @@ async fn multiple_forwarded_for_headers_use_the_trusted_proxy_value() {
 #[tokio::test]
 async fn json_responses_are_compressed() {
     let app = TestApp::spawn().await;
-    let response = app
-        .client()
-        .get("/api/setup/status")
-        .header("accept-encoding", "gzip")
-        .send()
-        .await;
-    assert_eq!(response.header("content-encoding"), Some("gzip"));
+    for encoding in ["gzip", "br"] {
+        let response = app
+            .client()
+            .get("/api/setup/status")
+            .header("accept-encoding", encoding)
+            .send()
+            .await;
+        assert_eq!(
+            response.header("content-encoding"),
+            Some(encoding),
+            "encoding={encoding}"
+        );
+    }
 }
 
 #[test]

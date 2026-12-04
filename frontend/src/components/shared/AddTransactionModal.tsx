@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { NativeSelect } from '@/components/shared/NativeSelect'
-import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -13,10 +12,9 @@ import { formatCurrencyUnmasked } from '@/lib/money'
 import { extractErrorMessage } from '@/lib/errors'
 import { CircleNotch } from '@phosphor-icons/react'
 import type { AccountType, TransactionRequest } from '@/types/api'
-import { accountsApi } from '@/features/accounts/api'
-import { budgetApi } from '@/features/budget/api'
-import { INVESTMENT_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
-import { usePreciousMetals } from '@/features/accounts/hooks'
+import { INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
+import { useHoldingsWithLivePrices, usePreciousMetals } from '@/features/accounts/hooks'
+import { useCategories } from '@/features/budget/hooks'
 
 const SELECT_CLS =
   'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm'
@@ -76,20 +74,11 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
   const isInvestment = INVESTMENT_ACCOUNT_TYPES.includes(accountType) && (!initialValues || isInvestmentTx)
   const isPreciousMetals = accountType === 'PRECIOUS_METALS'
 
-  const { data: holdings } = useQuery({
-    queryKey: ['accounts', accountId, 'holdings'],
-    queryFn: () => accountsApi.holdings(accountId),
-    staleTime: QUERY_STALE_TIMES.accountDetail,
-    enabled: isInvestment && !!accountId,
-  })
+  const { data: holdings } = useHoldingsWithLivePrices(accountId, isInvestment && !!accountId)
 
   const { data: preciousMetals, isError: catalogueFailed, refetch: retryCatalogue } = usePreciousMetals(isPreciousMetals)
 
-  const { data: categories } = useQuery({
-    queryKey: ['categories'],
-    queryFn: budgetApi.listCategories,
-    staleTime: QUERY_STALE_TIMES.accountDetail,
-  })
+  const { data: categories } = useCategories()
 
   // Shared state — initialized from initialValues (edit) or sensible defaults (add)
   const [date, setDate] = useState(() => (initialValues?.date ? String(initialValues.date) : toLocalIsoDate()))
@@ -304,13 +293,16 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
             <NumericInput value={cashAmount} onChange={e => setCashAmount(e.target.value)} required />
           </div>
           <div className="space-y-1">
-            <Label>Catégorie <span className="text-muted-foreground text-xs">(optionnelle)</span></Label>
+            <Label>
+              {t('budget.recurring.category')}{' '}
+              <span className="text-muted-foreground text-xs">({t('common.optional')})</span>
+            </Label>
             <NativeSelect
               value={categoryId}
               onChange={e => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
               className={SELECT_CLS}
             >
-              <option value="">Sans catégorie</option>
+              <option value="">{t('budget.recurring.noCategory')}</option>
               {(categories ?? []).filter(c => !c.archived).map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
