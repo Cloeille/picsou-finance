@@ -35,6 +35,9 @@ pub struct TransactionRequest {
     pub currency: Option<String>,
     pub category_id: Option<i64>,
     pub fees: Option<Decimal>,
+    /// Set by the transaction hook for its idempotency key; never read from a request body.
+    #[serde(skip)]
+    pub external_id: Option<String>,
 }
 
 /// The @NotNull and @NotBlank fields once validated.
@@ -295,7 +298,7 @@ async fn find_manual_transaction<'e>(
     Ok(tx)
 }
 
-async fn respond<'e>(
+pub(crate) async fn respond<'e>(
     db: impl DbExec<'e>,
     tx: &Transaction,
     account: &Account,
@@ -341,6 +344,7 @@ pub async fn add_transaction(
     tx.price_per_unit = req.price_per_unit;
     tx.fees = req.fees;
     tx.is_manual = true;
+    tx.external_id = req.external_id.clone();
     tx.native_currency = resolved_currency(req.currency.as_deref(), &account.currency);
     if let Some(resolved) = instrument_fields(account.account_type, req, lookup).await? {
         remember_isin(&mut *conn, &account, &resolved, ctx.now).await?;
