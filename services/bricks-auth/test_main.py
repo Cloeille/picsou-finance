@@ -149,9 +149,11 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
         pattern, handler = context.route_web_socket.await_args.args
         self.assertEqual(pattern, "**/*")
         ws = SimpleNamespace(close=AsyncMock())
-        task = handler(ws)
-        if task is not None:
-            await task
+        closing = handler(ws)
+        # Playwright awaits the handler only when it returns a coroutine; a Task would let
+        # the mock open before the close.
+        self.assertTrue(asyncio.iscoroutine(closing))
+        await closing
         ws.close.assert_awaited_once()
 
 
@@ -208,6 +210,20 @@ class ChallengedCallTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caught.exception.detail, "UPSTREAM_UNAVAILABLE")
         self.assertIn("redirect: 'error'", scripts[0])
         self.assertIn("if (controller.signal.aborted) throw e;", scripts[0])
+
+    async def test_a_challenged_call_whose_body_stalls_is_captcha_blocked(self):
+        class Page(self.Page):
+            async def evaluate(self, _script, args):
+                response = SimpleNamespace(url=args[0], headers={"cf-mitigated": "challenge"})
+                for listener in list(self.listeners):
+                    listener(response)
+                return {"timedOut": True}
+
+        page = Page(challenged=True)
+        with self.assertRaises(main.HTTPException) as caught:
+            await main._call(page, "POST", main.SIGN_IN_PATH, {})
+        self.assertEqual((caught.exception.status_code, caught.exception.detail), (403, "CAPTCHA_BLOCKED"))
+        self.assertEqual(page.listeners, [])
 
     async def test_any_other_failed_fetch_stays_a_browser_error(self):
         page = self.Page(challenged=False)

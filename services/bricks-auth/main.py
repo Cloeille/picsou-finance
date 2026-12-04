@@ -359,10 +359,16 @@ class _Guard:
             pass  # already closed: the call in flight fails either way
 
 
+async def _close_websocket(ws: Any) -> None:
+    # A coroutine, not a scheduled task: Playwright awaits it before opening the mock,
+    # so the page never sees a spurious `open` before the close.
+    await ws.close()
+
+
 async def _guard_requests(context: BrowserContext) -> None:
     guard = _Guard(context)
     await context.route("**/*", guard.route)
-    await context.route_web_socket("**/*", lambda ws: asyncio.ensure_future(ws.close()))
+    await context.route_web_socket("**/*", _close_websocket)
     context.on("requestfinished", guard.observe)
     context.on("requestfailed", guard.observe)
 
@@ -435,6 +441,8 @@ async def _call(
             timeout=REQUEST_TIMEOUT_SECONDS + REQUEST_EVALUATE_GRACE_SECONDS,
         )
     except asyncio.TimeoutError as exc:
+        if challenged:
+            raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED") from None
         log.warning("Bricks request timed out")
         raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
     except PlaywrightError:
@@ -443,11 +451,11 @@ async def _call(
         raise
     finally:
         page.remove_listener("response", watch)
+    if challenged or result.get("challenged"):
+        raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
     if result.get("timedOut"):
         log.warning("Bricks request timed out")
         raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
-    if challenged or result.get("challenged"):
-        raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
     status = result.get("status")
     if status == 429:
         raise HTTPException(status_code=429, detail="RATE_LIMITED")
