@@ -51,7 +51,7 @@ A shortcut can show `envelope.categoryName: envelope.percent% used` as a local n
 |--------|------|
 | 201 | Booked |
 | 200 | The same `idempotencyKey` was already booked on this account: the first row, nothing written |
-| 400 | The account is synced, or a manual investment or valued asset (not a cash ledger); or the body is not JSON |
+| 400 | The account is synced, a loan, or a manual investment or valued asset (not a cash ledger); or the body is not JSON |
 | 401 | No key, an unknown, revoked or expired key, or a browser session |
 | 403 | The key lacks `transactions:write` |
 | 404 | The account is not the key owner's, or `MCP_ENABLED=false` |
@@ -71,7 +71,7 @@ A shortcut can show `envelope.categoryName: envelope.percent% used` as a local n
 | Route under `/mcp/**` | Access keys still authenticate only `/mcp/**` (Property A of the [access-key ADR](../decisions/2026-06-05-access-key-auth-and-embedded-mcp.md)); no change to the auth layer | `/api/hooks/…`, which would open `/api/**` to keys (see the [hook ADR](../decisions/2026-12-03-transaction-hook-under-mcp.md)) |
 | Existing `transactions:write` scope | It already grants the same write through the `add_transaction` tool; a hook-only key is just a key with that one scope | A new `transactions:hook` scope (new vocabulary in the backend, the frontend list and four locales, for no extra restriction) |
 | Required `idempotencyKey`, stored as `hook:<key>` in `transaction.external_id` | Shortcuts triggers can fire twice; the unique `(account_id, external_id)` index makes a replay, even a concurrent one, book once | A content hash (two real payments of the same amount at the same merchant would merge) |
-| Manual cash accounts only | A synced account gets the same payment from the bank later; an investment or valued asset has no cash ledger to move | Accepting any account |
+| Manual cash accounts only | A synced account gets the same payment from the bank later; an investment or valued asset has no cash ledger to move; a loan tracks the principal owed, not a sum of payments (the CSV and Actual imports refuse it too) | Accepting any account |
 | No "raw SMS" parsing | Bank SMS formats differ per bank and country; Shortcuts extracts the amount and merchant with a regex on the phone | A server-side parser per bank |
 
 ## Gotchas / Pitfalls
@@ -97,5 +97,6 @@ A shortcut can show `envelope.categoryName: envelope.percent% used` as a local n
 - `concurrent_replays_book_one_row`: four parallel calls, one 201, one row.
 - `the_hook_needs_a_transactions_write_key`: no key, a bad key, the wrong scope, a cookie session.
 - `the_hook_writes_only_to_the_key_owners_manual_accounts`: another member's account, a synced one, a PEA.
+- `the_hook_refuses_manual_loan_accounts`: 400, no row, the loan balance unchanged.
 - `a_foreign_payment_reads_its_rate_before_the_writer_opens`: an AED row; the database stays writable while the rate is fetched.
 - `the_hook_validates_its_body_and_follows_mcp_enabled`: 422 without `idempotencyKey`, with a zero or oversized amount or a bad currency; 404 when disabled.
