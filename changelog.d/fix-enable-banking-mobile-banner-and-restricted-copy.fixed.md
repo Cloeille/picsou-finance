@@ -1,1 +1,0 @@
-- Stack Enable Banking error banners vertically on narrow mobile screens and clarify restricted-mode scope in multi-member instances.

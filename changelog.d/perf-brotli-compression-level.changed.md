@@ -1,1 +1,0 @@
-- Cap HTTP response compression to level 4 (`CompressionLevel::Precise(4)`) instead of Brotli's archival default (quality 11), and include `image/svg+xml` in compressible MIME types.

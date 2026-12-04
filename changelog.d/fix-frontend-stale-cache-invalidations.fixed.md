@@ -1,1 +1,0 @@
-- Refresh cached history, PnL, budget, goals, dividends, analysis, real-estate, family dashboard, and account transaction views after syncs, HomeBank imports, visibility toggles, goal overrides, peer-loan updates, and category edits, and reuse the shared live-priced holdings and categories queries inside the transaction modal.

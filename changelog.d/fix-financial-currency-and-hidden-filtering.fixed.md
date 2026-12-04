@@ -1,3 +1,0 @@
-- Fixed foreign-currency linked mortgages not being converted to EUR in Real Estate summary and Wealth Pyramid LTV calculations.
-- Fixed hidden accounts and child pockets leaking into Portfolio Diversification and global Upcoming Dividends forecasts.
-- Fixed savings interest projections mixing EUR snapshots with native-currency movements on non-EUR savings accounts.

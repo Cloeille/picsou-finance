@@ -1,1 +1,0 @@
-- Batch portfolio holdings loading into a single `/api/accounts/holdings` request across all investment and crypto accounts.
