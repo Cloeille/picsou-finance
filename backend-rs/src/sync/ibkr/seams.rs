@@ -1,7 +1,8 @@
 //! The calls IbkrSyncService makes into other tracks, each behind a narrow trait whose default
 //! is what Java does when that side has nothing to offer. The coordinator wires the real ones.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use crate::db::DbHandle;
 use async_trait::async_trait;
@@ -89,6 +90,9 @@ pub struct Hooks {
     pub isin_resolver: Arc<dyn IsinResolver>,
     pub security_identities: Arc<dyn SecurityIdentities>,
     pub account_responses: Arc<dyn AccountResponses>,
+    /// The (connection, credentials generation) pairs whose trade history is being imported in
+    /// the background.
+    pub history_running: Arc<Mutex<HashSet<(i64, i32)>>>,
 }
 
 impl Default for Hooks {
@@ -97,6 +101,7 @@ impl Default for Hooks {
             isin_resolver: Arc::new(UnresolvedIsins),
             security_identities: Arc::new(NoSecurityIdentities),
             account_responses: Arc::new(LedgerAccountResponses),
+            history_running: Arc::default(),
         }
     }
 }

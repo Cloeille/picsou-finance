@@ -5,6 +5,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use axum::http::header::USER_AGENT;
+use chrono::{Datelike, Days, NaiveDate, Weekday};
 use rust_decimal::Decimal;
 
 use super::sync_error;
@@ -21,6 +22,14 @@ const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_POLLS: u32 = 8;
 /// Base wait between polls; IBKR needs a few seconds and rate-limits to about one request a second.
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
+/// The longest fd/td range IBKR accepts in one request is 366 days; a year is asked at a time.
+const WINDOW_DAYS: u64 = 365;
+/// Too many requests from this token (about ten a minute); the trade history takes several.
+const RATE_LIMITED: &str = "1018";
+const MAX_RATE_LIMIT_RETRIES: u32 = 3;
+/// Pause between two dated requests, to stay under the rate limit.
+const WINDOW_PAUSE: Duration = Duration::from_secs(3);
+const RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
 
 /// One open position as IBKR reports it; amounts in the security's native currency, which
 /// fx_rate_to_base converts to the account's IBKR base currency.
@@ -46,6 +55,37 @@ pub struct IbkrAccountData {
     pub positions: Vec<IbkrPosition>,
     /// From the optional AccountInformation section; None when the query does not enable it.
     pub base_currency: Option<String>,
+    /// AccountInformation's dateOpened: where the trade history starts.
+    pub date_opened: Option<NaiveDate>,
+    /// Whether the query carries the Trades section, so the trade history can be fetched.
+    pub reports_trades: bool,
+    /// The FlexStatement's toDate: the day the positions describe, so the day the trade history
+    /// must be fetched through for the two to match.
+    pub statement_date: Option<NaiveDate>,
+}
+
+/// One executed purchase or sale. Amounts are in the trade currency, which fx_rate_to_base
+/// converts to the account's IBKR base currency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IbkrTrade {
+    pub trade_id: String,
+    pub account_id: String,
+    pub trade_date: NaiveDate,
+    pub is_buy: bool,
+    pub isin: Option<String>,
+    pub symbol: Option<String>,
+    pub description: Option<String>,
+    pub currency: Option<String>,
+    pub asset_category: Option<String>,
+    /// Always positive; the side says which way the shares moved.
+    pub quantity: Decimal,
+    pub trade_price: Option<Decimal>,
+    /// IBKR's commission, as the positive amount paid, in commission_currency.
+    pub commission: Option<Decimal>,
+    pub commission_currency: Option<String>,
+    /// What the trade moved in cash, commission included: negative for a purchase.
+    pub net_cash: Option<Decimal>,
+    pub fx_rate_to_base: Option<Decimal>,
 }
 
 /// Runs the Open Positions Flex Query and returns the positions grouped by IBKR account.
@@ -55,9 +95,58 @@ pub async fn fetch_open_positions(
     query_id: &str,
 ) -> AppResult<Vec<IbkrAccountData>> {
     let base = state.config.sync_url("ibkr-flex");
-    let reference_code = send_request(state, base, token, query_id).await?;
+    let reference_code = send_request(state, base, token, query_id, None).await?;
     let statement = poll_statement(state, base, token, &reference_code).await?;
     parse_open_positions(&statement)
+}
+
+/// Runs the same query over `from..=to` with the fd/td override, one request per window of at
+/// most a year (IBKR refuses longer ranges), and returns every reported trade.
+pub async fn fetch_trades(
+    state: &AppState,
+    token: &str,
+    query_id: &str,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> AppResult<IbkrTrades> {
+    let base = state.config.sync_url("ibkr-flex");
+    let mut trades = IbkrTrades::default();
+    for (index, (start, end)) in windows(from, to).into_iter().enumerate() {
+        if index > 0 {
+            tokio::time::sleep(WINDOW_PAUSE).await;
+        }
+        // Any error fails the whole history, 1003 ("Statement is not available") included: a
+        // window is never taken as empty, which would lose its trades for good.
+        let reference_code = send_request(state, base, token, query_id, Some((start, end))).await?;
+        let statement = poll_statement(state, base, token, &reference_code).await?;
+        let parsed = parse_trades(&statement)?;
+        trades.executions.extend(parsed.executions);
+        trades.cancelled.extend(parsed.cancelled);
+    }
+    Ok(trades)
+}
+
+/// `from..=to` cut into consecutive windows of at most WINDOW_DAYS days, oldest first. No window
+/// ends on a Saturday: IBKR answers 1003 ("Statement is not available") to any range whose `td`
+/// is a Saturday, whatever the query (checked live on 2026-12-03; a Sunday, a holiday or a
+/// Saturday `fd` answer). The window ends the Friday before; a lone Saturday, which has no
+/// trade, is not asked.
+fn windows(from: NaiveDate, to: NaiveDate) -> Vec<(NaiveDate, NaiveDate)> {
+    let mut windows = Vec::new();
+    let mut start = from;
+    while start <= to {
+        let mut end = (start + Days::new(WINDOW_DAYS - 1)).min(to);
+        if end.weekday() == Weekday::Sat {
+            if end == start {
+                start = end + Days::new(1);
+                continue;
+            }
+            end = end - Days::new(1);
+        }
+        windows.push((start, end));
+        start = end + Days::new(1);
+    }
+    windows
 }
 
 async fn send_request(
@@ -65,13 +154,40 @@ async fn send_request(
     base: &str,
     token: &str,
     query_id: &str,
+    range: Option<(NaiveDate, NaiveDate)>,
 ) -> AppResult<String> {
-    let url = format!(
+    let mut url = format!(
         "{base}/SendRequest?t={}&q={}&v={VERSION}",
         url_encode(token),
         url_encode(query_id)
     );
-    let root = parse(&get(state, &url).await?)?;
+    if let Some((from, to)) = range {
+        url.push_str(&format!(
+            "&fd={}&td={}",
+            from.format("%Y%m%d"),
+            to.format("%Y%m%d")
+        ));
+    }
+    let mut attempt = 0;
+    let root = loop {
+        let root = parse(&get(state, &url).await?)?;
+        let code = child_text(&root, "ErrorCode");
+        // Only the background history waits: the positions answer a page that is waiting.
+        if range.is_some()
+            && code.as_deref() == Some(RATE_LIMITED)
+            && attempt < MAX_RATE_LIMIT_RETRIES
+        {
+            attempt += 1;
+            tracing::info!(
+                "IBKR Flex answered {}, waiting {}s",
+                code.as_deref().unwrap_or_default(),
+                (RATE_LIMIT_WAIT * attempt).as_secs()
+            );
+            tokio::time::sleep(RATE_LIMIT_WAIT * attempt).await;
+            continue;
+        }
+        break root;
+    };
     let status = child_text(&root, "Status");
     if status
         .as_deref()
@@ -314,6 +430,28 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
         .into_iter()
         .filter_map(|info| Some((non_blank(info, "accountId")?, non_blank(info, "currency")?)))
         .collect();
+    let opened_dates: Vec<(String, NaiveDate)> = root
+        .self_and_descendants("AccountInformation")
+        .into_iter()
+        .filter_map(|info| Some((non_blank(info, "accountId")?, date(info, "dateOpened")?)))
+        .collect();
+    let statement_dates: Vec<(String, NaiveDate)> = root
+        .self_and_descendants("FlexStatement")
+        .into_iter()
+        .filter_map(|statement| {
+            Some((
+                non_blank(statement, "accountId")?,
+                date(statement, "toDate")?,
+            ))
+        })
+        .collect();
+    // A query with the Trades section reports <Trades/> even on a day without any.
+    let with_trades: Vec<String> = root
+        .self_and_descendants("FlexStatement")
+        .into_iter()
+        .filter(|statement| !statement.descendants("Trades").is_empty())
+        .filter_map(|statement| non_blank(statement, "accountId"))
+        .collect();
 
     let mut accounts: Vec<(String, Vec<IbkrPosition>)> = Vec::new();
     // A row without its own accountId (the column is optional on the query) belongs to the
@@ -377,10 +515,23 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
                 .rev()
                 .find(|(id, _)| *id == account_id)
                 .map(|(_, currency)| currency.clone());
+            let date_opened = opened_dates
+                .iter()
+                .rev()
+                .find(|(id, _)| *id == account_id)
+                .map(|(_, date)| *date);
+            let reports_trades = with_trades.contains(&account_id);
+            let statement_date = statement_dates
+                .iter()
+                .find(|(id, _)| *id == account_id)
+                .map(|(_, date)| *date);
             IbkrAccountData {
                 account_id,
                 positions,
                 base_currency,
+                date_opened,
+                reports_trades,
+                statement_date,
             }
         })
         .collect();
@@ -390,6 +541,99 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
         result.len()
     );
     Ok(result)
+}
+
+/// The trades of a statement: the executions, and the ids of the executions IBKR cancelled.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IbkrTrades {
+    pub executions: Vec<IbkrTrade>,
+    /// origTradeID of every cancellation row ("BUY (Ca.)"): the execution it reverses.
+    pub cancelled: Vec<String>,
+}
+
+/// The executed purchases and sales of a statement, in document order. Order and summary rows
+/// (another levelOfDetail than EXECUTION) and rows missing an id, a date or a quantity are left
+/// out; a cancellation ("BUY (Ca.)", "SELL (Ca.)") names the execution it reverses, which the
+/// caller drops. A correction is a cancellation followed by a new execution.
+pub fn parse_trades(statement: &str) -> AppResult<IbkrTrades> {
+    let root = parse(statement)?;
+    let mut trades = Vec::new();
+    let mut cancelled = Vec::new();
+    for row in root.self_and_descendants("Trade") {
+        if non_blank(row, "levelOfDetail")
+            .is_some_and(|level| !level.eq_ignore_ascii_case("EXECUTION"))
+        {
+            continue;
+        }
+        let side = non_blank(row, "buySell").unwrap_or_default();
+        if side.to_uppercase().contains("(CA.)") {
+            match non_blank(row, "origTradeID") {
+                Some(original) => cancelled.push(original),
+                None => tracing::warn!(
+                    "IBKR: a cancelled trade has no origTradeID; enable the 'Orig Trade ID' \
+                     column on the Flex Query so the cancelled execution is not imported"
+                ),
+            }
+            continue;
+        }
+        let is_buy = match Some(side.as_str()).filter(|s| !s.is_empty()) {
+            Some(side) if side.eq_ignore_ascii_case("BUY") => true,
+            Some(side) if side.eq_ignore_ascii_case("SELL") => false,
+            other => {
+                tracing::warn!(
+                    "IBKR: skipping trade with buySell '{}'",
+                    other.unwrap_or("null")
+                );
+                continue;
+            }
+        };
+        let (Some(trade_id), Some(account_id), Some(trade_date), Some(quantity)) = (
+            non_blank(row, "tradeID"),
+            non_blank(row, "accountId"),
+            date(row, "tradeDate"),
+            decimal(row, "quantity").filter(|q| !q.is_zero()),
+        ) else {
+            tracing::warn!("IBKR: skipping trade without id, account, date or quantity");
+            continue;
+        };
+        trades.push(IbkrTrade {
+            trade_id,
+            account_id,
+            trade_date,
+            is_buy,
+            isin: non_blank(row, "isin"),
+            symbol: non_blank(row, "symbol"),
+            description: non_blank(row, "description"),
+            currency: non_blank(row, "currency"),
+            asset_category: non_blank(row, "assetCategory"),
+            quantity: quantity.abs(),
+            trade_price: decimal(row, "tradePrice"),
+            commission: decimal(row, "ibCommission").map(|c| c.abs()),
+            commission_currency: non_blank(row, "ibCommissionCurrency"),
+            net_cash: decimal(row, "netCash"),
+            fx_rate_to_base: decimal(row, "fxRateToBase"),
+        });
+    }
+    Ok(IbkrTrades {
+        executions: trades,
+        cancelled,
+    })
+}
+
+/// A Flex date: yyyyMMdd (IBKR's default) or yyyy-MM-dd; a time after ';' is ignored. The
+/// day-first and month-first formats are ambiguous and read as absent.
+fn date(element: &Element, name: &str) -> Option<NaiveDate> {
+    let raw = attr(element, name).filter(|v| !java_is_blank(v))?;
+    let day = raw.split([';', ' ', ',']).next().unwrap_or_default();
+    let parsed = NaiveDate::parse_from_str(day, "%Y%m%d")
+        .or_else(|_| NaiveDate::parse_from_str(day, "%Y-%m-%d"))
+        .ok();
+    if parsed.is_none() {
+        tracing::warn!(
+            "IBKR: unreadable {name}='{raw}', set the Flex Query date format to yyyyMMdd"
+        );
+    }
+    parsed
 }
 
 #[cfg(test)]
@@ -538,6 +782,87 @@ mod tests {
     #[test]
     fn encodes_like_url_encoder() {
         assert_eq!(url_encode("a b&c=d/é*~"), "a+b%26c%3Dd%2F%C3%A9*%7E");
+    }
+
+    fn day(value: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d").expect("date")
+    }
+
+    #[test]
+    fn a_range_is_asked_a_year_at_a_time() {
+        assert_eq!(
+            windows(day("2023-06-15"), day("2025-01-10")),
+            vec![
+                (day("2023-06-15"), day("2024-06-13")),
+                (day("2024-06-14"), day("2025-01-10")),
+            ]
+        );
+        assert_eq!(
+            windows(day("2026-01-15"), day("2026-01-15")),
+            vec![(day("2026-01-15"), day("2026-01-15"))]
+        );
+        assert!(windows(day("2026-01-16"), day("2026-01-15")).is_empty());
+        // 2025-06-14 + 364 days is Saturday 2026-06-13: the window ends the Friday before.
+        assert_eq!(
+            windows(day("2025-06-14"), day("2026-07-01")),
+            vec![
+                (day("2025-06-14"), day("2026-06-12")),
+                (day("2026-06-13"), day("2026-07-01")),
+            ]
+        );
+        // Up to a Saturday: the Friday; a lone Saturday is not asked.
+        assert_eq!(
+            windows(day("2026-11-30"), day("2026-12-05")),
+            vec![(day("2026-11-30"), day("2026-12-04"))]
+        );
+        assert!(windows(day("2026-12-05"), day("2026-12-05")).is_empty());
+    }
+
+    #[test]
+    fn reads_the_opening_date_and_whether_the_query_reports_trades() {
+        let xml = r#"<FlexQueryResponse><FlexStatements count="2">
+            <FlexStatement accountId="U1" fromDate="20260114" toDate="20260114">
+                <AccountInformation accountId="U1" currency="EUR"
+                dateOpened="2023-06-15"/><OpenPositions/><Trades/></FlexStatement>
+            <FlexStatement accountId="U2"><OpenPositions/></FlexStatement>
+            </FlexStatements></FlexQueryResponse>"#;
+        let accounts = parse_open_positions(xml).expect("parsed");
+        assert_eq!(accounts[0].date_opened, Some(day("2023-06-15")));
+        assert!(accounts[0].reports_trades);
+        assert_eq!(accounts[0].statement_date, Some(day("2026-01-14")));
+        assert_eq!(accounts[1].date_opened, None);
+        assert!(!accounts[1].reports_trades);
+        assert_eq!(accounts[1].statement_date, None);
+    }
+
+    #[test]
+    fn keeps_only_executed_purchases_and_sales() {
+        let xml = r#"<FlexQueryResponse><FlexStatements count="1"><FlexStatement accountId="U1">
+            <Trades>
+              <Trade accountId="U1" tradeID="1" tradeDate="20250303;093512" buySell="SELL"
+                  quantity="-3" tradePrice="90" ibCommission="-2" netCash="268" currency="EUR"
+                  assetCategory="STK" symbol="IWDA" levelOfDetail="EXECUTION"/>
+              <Trade accountId="U1" tradeDate="20250303" buySell="SELL" quantity="-3"
+                  levelOfDetail="ORDER"/>
+              <Trade accountId="U1" tradeID="2" tradeDate="20250304" buySell="BUY (Ca.)"
+                  quantity="-1" origTradeID="5"/>
+              <Trade accountId="U1" tradeID="3" tradeDate="03/05/2025" buySell="BUY" quantity="1"/>
+              <Trade accountId="U1" tradeID="4" tradeDate="2025-03-06" buySell="buy" quantity="1"/>
+            </Trades></FlexStatement></FlexStatements></FlexQueryResponse>"#;
+        let parsed = parse_trades(xml).expect("parsed");
+        assert_eq!(parsed.cancelled, vec!["5".to_owned()]);
+        let trades = parsed.executions;
+        assert_eq!(trades.len(), 2);
+        let sale = &trades[0];
+        assert_eq!(sale.trade_id, "1");
+        assert_eq!(sale.trade_date, day("2025-03-03"));
+        assert!(!sale.is_buy);
+        assert_eq!(sale.quantity, d("3"));
+        assert_eq!(sale.commission, Some(d("2")));
+        assert_eq!(sale.net_cash, Some(d("268")));
+        assert_eq!(sale.asset_category.as_deref(), Some("STK"));
+        assert_eq!(trades[1].trade_id, "4");
+        assert!(trades[1].is_buy);
     }
 
     #[test]
