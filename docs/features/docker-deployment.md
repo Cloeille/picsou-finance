@@ -122,9 +122,10 @@ browser launch and page operations, not provider login compatibility.
 
 Retain Camoufox 0.4.11 and Playwright 1.64.1 in `services/base/targets/camoufox/requirements.txt`
 until one migration updates the installer and its tests, the Firefox and Playwright pins,
-and persistent-profile fingerprint handling. Camoufox 0.5.8 requires Playwright below 1.63
-and removes `camoufox.locale`, which the current installer imports; Playwright 1.65 sends
-a Juggler field (`downloadOptions.legacyInterceptor`) that the pinned Firefox rejects.
+and persistent-profile fingerprint handling. Camoufox 0.5.8 requires Playwright below 1.63,
+changes the installer base class that `pin_camoufox.py` subclasses, and removes
+`camoufox.locale` (still patched in `services/base/test_pin_camoufox.py`); Playwright 1.65
+sends a Juggler field (`downloadOptions.legacyInterceptor`) that the pinned Firefox rejects.
 Keeping the Camoufox requirements file two levels below `services/base/` isolates it from
 Dependabot's `/services/base` pip entry (which also scans immediate subdirectories) so
 `.github/dependabot.yml` can ignore `camoufox >= 0.5` and `playwright >= 1.65` for Camoufox
