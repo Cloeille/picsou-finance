@@ -137,6 +137,17 @@ enum Report {
     StatusAndBody,
 }
 
+tokio::task_local! {
+    static CALL_MEMBER_ID: i64;
+}
+
+/// Tags all outbound Enable Banking calls recorded to `state.admin.eb_calls` within `fut` with the
+/// member whose bank data is being accessed, so the admin call log can filter out independent
+/// family members' private responses.
+pub(crate) async fn with_member_scope<F: std::future::Future>(member_id: i64, fut: F) -> F::Output {
+    CALL_MEMBER_ID.scope(member_id, fut).await
+}
+
 /// One authenticated call. The JWT is built first, so a configuration gap surfaces as itself
 /// rather than as a failed call. An empty body is None, like an empty Mono.
 async fn call<T: DeserializeOwned>(
@@ -178,7 +189,9 @@ async fn call<T: DeserializeOwned>(
                 failed(format!("response body exceeds {limit} bytes"))
             }
         })?;
-    state.admin.eb_calls.record(
+    let call_member_id = CALL_MEMBER_ID.try_with(|id| *id).ok();
+    state.admin.eb_calls.record_for(
+        call_member_id,
         state.clock.now(),
         method_name.as_str(),
         &called,

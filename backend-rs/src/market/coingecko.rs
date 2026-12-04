@@ -2,11 +2,11 @@
 //! coin logo URLs, and dominance-gated symbol learning over CoinGecko's public API.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::db::Db;
-use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -26,6 +26,10 @@ const DOMINANCE_RATIO: Decimal = Decimal::TEN;
 /// HTTP 401 (error 10012). Keep a 24 h margin (364 days) for clock skew, leap years, and local
 /// midnight offsets so a 12-month startup backfill never trips the cutoff.
 const PUBLIC_HISTORY_MAX_LOOKBACK_SECS: i64 = 364 * 86_400;
+/// Coin logos rarely change; cache hits for 6 hours and explicit misses for 5 minutes so
+/// repeated holdings/positions polls do not hammer `/coins/markets`.
+const LOGO_CACHE_TTL: chrono::Duration = chrono::Duration::hours(6);
+const LOGO_MISS_CACHE_TTL: chrono::Duration = chrono::Duration::minutes(5);
 
 /// A CoinGecko coin id and display name stored in crypto_asset.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +56,8 @@ struct MarketEntry {
     market_cap: Option<Decimal>,
 }
 
+type CachedLogo = (Option<String>, DateTime<Utc>);
+
 pub struct CoinGecko {
     http: reqwest::Client,
     base_url: String,
@@ -60,6 +66,8 @@ pub struct CoinGecko {
     clock: AppClock,
     /// Armed by a 429; while active nothing is asked.
     cooldown: Arc<YahooCooldown>,
+    /// Per-CoinGecko-id logo URL cache (hit for 6 h, explicit miss for 5 min).
+    logo_cache: Mutex<HashMap<String, CachedLogo>>,
 }
 
 impl CoinGecko {
@@ -77,6 +85,7 @@ impl CoinGecko {
             db,
             clock,
             cooldown,
+            logo_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -200,24 +209,60 @@ impl CoinGecko {
         result
     }
 
-    /// getLogoUrls over the registry's coins (LogoProviderPort).
+    /// getLogoUrls over the registry's coins (LogoProviderPort), with an in-memory TTL cache
+    /// keyed by CoinGecko coin id so repeated holdings/positions reads skip `/coins/markets`.
     pub async fn logo_urls(&self, tickers: &BTreeSet<String>) -> HashMap<String, String> {
         let upper: BTreeSet<String> = tickers.iter().map(|t| t.to_uppercase()).collect();
         let ids = self.coin_ids(&upper).await;
-        if ids.is_empty() || self.cooldown.active() {
+        if ids.is_empty() {
             return HashMap::new();
         }
-        let joined: BTreeSet<&str> = ids.values().map(String::as_str).collect();
-        let joined = joined.into_iter().collect::<Vec<_>>().join(",");
+        let now = self.clock.now();
+        let mut result = HashMap::new();
+        let mut missing_ids: BTreeSet<String> = BTreeSet::new();
+        {
+            let cache = self.logo_cache.lock().unwrap_or_else(|e| e.into_inner());
+            for (ticker, id) in &ids {
+                let cached = cache.get(id).and_then(|(url, at)| {
+                    let ttl = if url.is_some() {
+                        LOGO_CACHE_TTL
+                    } else {
+                        LOGO_MISS_CACHE_TTL
+                    };
+                    (now <= *at + ttl).then(|| url.clone())
+                });
+                match cached {
+                    Some(Some(url)) => {
+                        result.insert(ticker.clone(), url);
+                    }
+                    Some(None) => {}
+                    None => {
+                        missing_ids.insert(id.clone());
+                    }
+                }
+            }
+        }
+        if missing_ids.is_empty() || self.cooldown.active() {
+            return result;
+        }
+        let joined = missing_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(",");
         let url = format!(
             "{}/coins/markets?vs_currency=eur&ids={}&per_page={}",
             self.base_url,
             percent_encoding::utf8_percent_encode(&joined, QUERY_VALUE),
-            ids.len().max(1)
+            missing_ids.len().max(1)
         );
         let Some(body) = self.get_json(&url, TIMEOUT, "logos").await else {
-            return HashMap::new();
+            return result;
         };
+        if !body.is_array() {
+            tracing::warn!("CoinGecko logos returned unexpected non-array JSON");
+            return result;
+        }
         let by_id: HashMap<String, String> = parse_market_entries(&body)
             .into_iter()
             .filter_map(|e| {
@@ -226,10 +271,19 @@ impl CoinGecko {
                 Some((id, image))
             })
             .collect();
-        if by_id.is_empty() {
-            return HashMap::new();
+        let fetched_at = self.clock.now();
+        {
+            let mut cache = self.logo_cache.lock().unwrap_or_else(|e| e.into_inner());
+            for id in &missing_ids {
+                let url = by_id.get(id).cloned();
+                if url.is_none()
+                    && matches!(cache.get(id), Some((Some(_), at)) if fetched_at <= *at + LOGO_CACHE_TTL)
+                {
+                    continue;
+                }
+                cache.insert(id.clone(), (url, fetched_at));
+            }
         }
-        let mut result = HashMap::new();
         for (ticker, id) in &ids {
             if let Some(url) = by_id.get(id) {
                 result.insert(ticker.clone(), url.clone());

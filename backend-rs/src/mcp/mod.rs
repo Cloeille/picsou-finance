@@ -1,6 +1,7 @@
 //! Embedded MCP server (SSE and Streamable HTTP transports, protocol 2025-11-25) and the curated
 //! member-scoped tool catalog (track T8).
 
+pub mod hook;
 pub mod protocol;
 pub mod sync_status;
 pub mod tools;
@@ -32,7 +33,8 @@ pub fn register(routes: &mut Routes) {
         .get("/mcp", transport::get_mcp)
         .post("/mcp", transport::post_mcp)
         .delete("/mcp", transport::delete_mcp)
-        .post("/mcp/message", transport::post_message);
+        .post("/mcp/message", transport::post_message)
+        .post(hook::PATH, hook::add);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

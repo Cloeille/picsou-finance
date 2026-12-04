@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Account } from '@/types/api'
 import { chooseSelectOption } from '@/test/radix-select'
+import { useAppStore } from '@/stores/app-store'
 import { ScpiDetailSection } from './ScpiDetailSection'
 
 const { mutateAsync, ignoreMutate } = vi.hoisted(() => ({ mutateAsync: vi.fn(), ignoreMutate: vi.fn() }))
@@ -34,6 +35,12 @@ const account: Account = {
 
 beforeEach(() => {
   mutateAsync.mockReset().mockResolvedValue({})
+  useAppStore.getState().setHideAmounts(false)
+})
+
+afterEach(() => {
+  cleanup()
+  useAppStore.getState().setHideAmounts(false)
 })
 
 describe('ScpiDetailSection fund links', () => {
@@ -155,5 +162,13 @@ describe('ScpiDetailSection fund links', () => {
         dividendPolicy: 'REINVEST',
       }),
     }))
+  })
+
+  it('masks share count when privacy mode hides amounts', () => {
+    useAppStore.getState().setHideAmounts(true)
+    render(<ScpiDetailSection account={account} />)
+    const shareTerm = screen.getByText('scpi.shareCount')
+    const shareValue = shareTerm.nextElementSibling
+    expect(shareValue).toHaveTextContent('*****')
   })
 })

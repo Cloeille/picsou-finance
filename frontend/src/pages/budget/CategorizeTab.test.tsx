@@ -411,4 +411,38 @@ describe('CategorizeTab — RuleWordPicker integration', () => {
     expect(screen.getByText('budget.rule.ruleActive')).toHaveClass('truncate')
     expect(screen.getByText('(+2)')).toHaveClass('shrink-0')
   })
+
+  it('attaches a single window resize listener regardless of row count and scopes hoisted rule picker per row', async () => {
+    const addSpy = vi.spyOn(window, 'addEventListener')
+    state.txs = [
+      tx({ id: 9101, merchantLabel: 'Alpha Bakery' }),
+      tx({ id: 9102, merchantLabel: 'Beta Cinema' }),
+      tx({ id: 9103, merchantLabel: 'Gamma Transit' }),
+      tx({ id: 9104, merchantLabel: 'Delta Market' }),
+      tx({ id: 9105, merchantLabel: 'Epsilon Books' }),
+    ]
+    mocks.usePreviewRule.mockReturnValue({
+      data: { matchCount: 0, transactions: [] },
+      isPending: false,
+      isFetching: false,
+      isError: false,
+    })
+
+    try {
+      renderTab()
+      const resizeAdds = addSpy.mock.calls.filter(([event]) => event === 'resize')
+      expect(resizeAdds).toHaveLength(1)
+
+      // Open rule picker specifically for row 2 ("Beta Cinema") and confirm.
+      const ruleButtons = screen.getAllByRole('button', { name: 'budget.categorize.createRule' })
+      fireEvent.click(ruleButtons[1])
+      expect(mocks.usePreviewRule).toHaveBeenCalledWith('KEYWORDS_ALL', 'beta cinema')
+      fireEvent.click(screen.getByRole('button', { name: 'budget.rule.createRule' }))
+
+      // Only row 2 gets the active-rule badge; other rows stay untouched.
+      expect(await screen.findAllByText('budget.rule.ruleActive')).toHaveLength(1)
+    } finally {
+      addSpy.mockRestore()
+    }
+  })
 })

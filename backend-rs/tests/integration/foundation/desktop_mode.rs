@@ -1395,3 +1395,89 @@ async fn update_lock_rolls_back_password_and_sessions_when_setting_write_fails()
     assert_eq!(ok.status, StatusCode::OK);
     assert_eq!(ok.json()["enabled"], true);
 }
+
+#[tokio::test]
+async fn desktop_bootstrap_issues_session_cookies_when_setup_complete_and_unlocked() {
+    let app = TestApp::builder()
+        .env("APP_DESKTOP_MODE", "true")
+        .spawn()
+        .await;
+
+    // Complete setup via quick-start (header-gated before bootstrap is consumed).
+    let qs = app
+        .desktop_client()
+        .post("/api/setup/desktop-quick-start")
+        .json(&json!({"displayName": "Camille"}))
+        .send()
+        .await;
+    assert_eq!(qs.status, StatusCode::OK);
+
+    // Fresh WebView bootstrapping on relaunch gets both the gate cookie AND session cookies.
+    let webview = app.client();
+    let token = app.desktop_token().expect("a launch token");
+    let boot = webview
+        .get(&format!("/api/auth/desktop-bootstrap?token={token}"))
+        .send()
+        .await;
+    assert_eq!(boot.status, StatusCode::SEE_OTHER);
+    assert_eq!(boot.header("location"), Some("/"));
+    let cookies = boot.set_cookies();
+    assert!(
+        cookies
+            .iter()
+            .any(|c| c.starts_with("picsou_desktop_gate=")),
+        "expected gate cookie in {cookies:?}"
+    );
+    assert!(
+        cookies.iter().any(|c| c.starts_with("access_token=")),
+        "expected access_token cookie in {cookies:?}"
+    );
+    assert!(
+        cookies.iter().any(|c| c.starts_with("refresh_token=")),
+        "expected refresh_token cookie in {cookies:?}"
+    );
+
+    // The frontend's first /api/auth/refresh succeeds immediately without a 401 -> autologin hop.
+    let refresh = webview.post("/api/auth/refresh").send().await;
+    assert_eq!(refresh.status, StatusCode::OK, "{}", refresh.text());
+    assert_eq!(refresh.json()["username"], "camille");
+}
+
+#[tokio::test]
+async fn desktop_bootstrap_omits_session_cookies_when_password_lock_is_enabled() {
+    let app = TestApp::builder()
+        .env("APP_DESKTOP_MODE", "true")
+        .spawn()
+        .await;
+
+    let admin = app.desktop_client();
+    let qs = admin
+        .post("/api/setup/desktop-quick-start")
+        .json(&json!({"displayName": "Camille"}))
+        .send()
+        .await;
+    assert_eq!(qs.status, StatusCode::OK);
+
+    let lock = admin
+        .put("/api/desktop/lock")
+        .json(&json!({"enabled": true, "newPassword": "strong-password-123"}))
+        .send()
+        .await;
+    assert_eq!(lock.status, StatusCode::OK);
+
+    // Locked Desktop relaunch must emit ONLY the gate cookie (never auto-sign-in).
+    let webview = app.client();
+    let token = app.desktop_token().expect("a launch token");
+    let boot = webview
+        .get(&format!("/api/auth/desktop-bootstrap?token={token}"))
+        .send()
+        .await;
+    assert_eq!(boot.status, StatusCode::SEE_OTHER);
+    let cookies = boot.set_cookies();
+    assert_eq!(cookies.len(), 1, "expected only gate cookie: {cookies:?}");
+    assert!(cookies[0].starts_with("picsou_desktop_gate="));
+    assert_eq!(
+        webview.post("/api/auth/refresh").send().await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}

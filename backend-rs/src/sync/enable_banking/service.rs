@@ -48,6 +48,19 @@ pub async fn initiate_connection(
     institution_name: &str,
     member_id: i64,
 ) -> Result<InitiateResponse, EbError> {
+    connector::with_member_scope(
+        member_id,
+        initiate_connection_inner(state, institution_id, institution_name, member_id),
+    )
+    .await
+}
+
+async fn initiate_connection_inner(
+    state: &AppState,
+    institution_id: &str,
+    institution_name: &str,
+    member_id: i64,
+) -> Result<InitiateResponse, EbError> {
     members::find_by_id(&state.db, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Family member not found".to_owned()))?;
@@ -95,15 +108,25 @@ pub async fn initiate_connection(
     })
 }
 
-/// Step 2: exchange the OAuth code, fetch the balances and upsert the accounts. The member is
-/// the one the state nonce was issued for, not the caller's (admin impersonation).
+/// Step 2: exchange the OAuth code, fetch the balances and upsert the accounts. The requisition
+/// resolved from `oauth_state` must belong to the caller (or to a managed, non-independent profile
+/// when the caller is an admin), preventing cross-member OAuth callback hijacking.
 pub async fn complete_connection(
     state: &AppState,
     code: &str,
     oauth_state: Option<&str>,
-    member_id: i64,
+    auth: &crate::auth::Auth,
 ) -> Result<Vec<serde_json::Value>, EbError> {
-    let requisition = resolve_callback(state, oauth_state, member_id).await?;
+    let requisition = resolve_callback(state, oauth_state, auth).await?;
+    let target = requisition.member_id;
+    connector::with_member_scope(target, complete_connection_inner(state, code, requisition)).await
+}
+
+async fn complete_connection_inner(
+    state: &AppState,
+    code: &str,
+    requisition: Requisition,
+) -> Result<Vec<serde_json::Value>, EbError> {
     let target = requisition.member_id;
     let session_id = match connector::exchange_code(state, code).await {
         Ok(session_id) => session_id,
@@ -233,6 +256,14 @@ pub async fn retry_sync(
     id: i64,
     member_id: i64,
 ) -> Result<Vec<serde_json::Value>, EbError> {
+    connector::with_member_scope(member_id, retry_sync_inner(state, id, member_id)).await
+}
+
+async fn retry_sync_inner(
+    state: &AppState,
+    id: i64,
+    member_id: i64,
+) -> Result<Vec<serde_json::Value>, EbError> {
     let mut req = requisitions::find_by_id_and_member(&state.db, id, member_id)
         .await?
         .ok_or_else(requisitions::not_found)?;
@@ -296,6 +327,14 @@ pub async fn retry_sync(
 /// Re-initiates the OAuth flow of a dead requisition, reusing the row: accounts stay attached
 /// because the upsert matches on the external account id.
 pub async fn reconnect(
+    state: &AppState,
+    id: i64,
+    member_id: i64,
+) -> Result<InitiateResponse, EbError> {
+    connector::with_member_scope(member_id, reconnect_inner(state, id, member_id)).await
+}
+
+async fn reconnect_inner(
     state: &AppState,
     id: i64,
     member_id: i64,
@@ -431,6 +470,11 @@ pub async fn resync_all_reporting(state: &AppState, member_id: i64) -> SourceSyn
 }
 
 async fn resync_one(state: &AppState, req: &mut Requisition) -> Result<(), EbError> {
+    let member_id = req.member_id;
+    connector::with_member_scope(member_id, resync_one_inner(state, req)).await
+}
+
+async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<(), EbError> {
     ensure_logo_url(state, req).await;
     let data = match connector::fetch_balances(state, &req.requisition_id).await? {
         FetchedBalances::Accounts(data) if !data.is_empty() => data,
@@ -477,15 +521,30 @@ fn unexpected(source: &str, member_id: i64, error: &sqlx::Error) -> SourceSyncRe
 
 /// The requisition an OAuth callback belongs to: by state nonce, else (a state never stored by a
 /// pre-nonce install, or none) the latest CREATED requisition of the member without a nonce.
+///
+/// A requisition resolved by `oauth_state` is accepted only if it belongs to `auth.member_id`
+/// or, when `auth.is_admin()`, to a managed (non-independent) profile.
 async fn resolve_callback(
     state: &AppState,
     oauth_state: Option<&str>,
-    member_id: i64,
+    auth: &crate::auth::Auth,
 ) -> Result<Requisition, EbError> {
+    let member_id = auth.member_id;
     match oauth_state.filter(|s| !crate::ledger::sync_values::java_is_blank(s)) {
         Some(nonce) => {
             if let Some(req) = requisitions::find_by_oauth_state(&state.db, nonce).await? {
-                return Ok(req);
+                if can_complete_requisition(state, auth, req.member_id).await? {
+                    return Ok(req);
+                }
+                tracing::warn!(
+                    "Rejected Enable Banking OAuth callback: caller member {} is not authorized for requisition #{} (owner member {})",
+                    auth.user.member_id,
+                    req.id,
+                    req.member_id
+                );
+                return Err(EbError::sync(
+                    "Unknown or expired bank connection. Please initiate a new connection.",
+                ));
             }
             tracing::warn!(
                 "OAuth callback state not found — trying legacy (pre-nonce) requisitions for member {member_id}"
@@ -502,6 +561,24 @@ async fn resolve_callback(
         .ok_or_else(|| {
             EbError::sync("Unknown or expired bank connection. Please initiate a new connection.")
         })
+}
+
+async fn can_complete_requisition(
+    state: &AppState,
+    auth: &crate::auth::Auth,
+    target_member_id: i64,
+) -> AppResult<bool> {
+    if target_member_id == auth.user.member_id || target_member_id == auth.member_id {
+        return Ok(true);
+    }
+    if !auth.is_admin() {
+        return Ok(false);
+    }
+    let independent = crate::auth::users::find_by_member_id(&state.db, target_member_id)
+        .await?
+        .as_ref()
+        .is_some_and(crate::auth::is_independent_user);
+    Ok(!independent)
 }
 
 /// A replayed callback refreshes the latest LINKED session of the same institution only.

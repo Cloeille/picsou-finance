@@ -321,3 +321,54 @@ describe.each([true, false])('fresh admin navigation with demoMode=%s', (demoMod
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 })
+
+describe('useSessionProbe retryOnMount policy', () => {
+  beforeEach(() => {
+    refresh.mockReset()
+    useAuthStore.setState({ user: null, isAuthenticated: false })
+    useAppStore.setState({ demoMode: false, desktopMode: false, desktopLockEnabled: false })
+  })
+
+  it('retries a cached transient 502 error on a subsequent RequireAuth mount, while keeping a confirmed 401 cached', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { authKeys } = await import('@/features/auth/hooks')
+
+    // Simulate a transient 502 left in cache (e.g. from ErrorLayout).
+    refresh.mockRejectedValueOnce({ response: { status: 502 } })
+    await qc.prefetchQuery({ queryKey: authKeys.sessionProbe, queryFn: () => refresh() })
+    expect(qc.getQueryState(authKeys.sessionProbe)?.status).toBe('error')
+
+    // Mounting RequireAuth retries the transient error and restores the session.
+    refresh.mockResolvedValueOnce(USER)
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/']}>
+          <RequireAuth><div>app-page</div></RequireAuth>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('app-page')).toBeInTheDocument()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    unmount()
+
+    // Confirmed 401 from boot prefetch stays cached without re-firing refresh on mount.
+    qc.clear()
+    useAuthStore.setState({ user: null, isAuthenticated: false })
+    refresh.mockReset()
+    refresh.mockRejectedValueOnce({ response: { status: 401 } })
+    await qc.prefetchQuery({ queryKey: authKeys.sessionProbe, queryFn: () => refresh() })
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<RequireAuth><div>app-page</div></RequireAuth>} />
+            <Route path="/login" element={<div>login-form</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('login-form')).toBeInTheDocument()
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+})

@@ -424,3 +424,75 @@ async fn estimate_handles_non_ascii_insee_code_without_panicking() {
         "non-ASCII INSEE code must not panic: {resp:?}"
     );
 }
+
+#[tokio::test]
+async fn foreign_currency_linked_loan_is_converted_to_eur_in_real_estate_and_pyramid() {
+    let yahoo = MockServer::start().await;
+    // Seed FX rate: 1 USD = 0.80 EUR (so 100,000 USD mortgage = 80,000 EUR, 1,000 USD/mo = 800 EUR).
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/USDEUR=X"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chart": {"result": [{
+                "meta": {"currency": "EUR", "regularMarketPrice": 0.80},
+                "timestamp": [1768471200],
+                "indicators": {"quote": [{"close": [0.80]}]}
+            }], "error": null}
+        })))
+        .mount(&yahoo)
+        .await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .spawn()
+        .await;
+    let member = admin_member(&app).await;
+    let admin = app.login_admin().await;
+
+    let mut prop = NewAccount::new(member, "Appartement", AccountType::RealEstate);
+    prop.is_manual = true;
+    prop.currency = "USD".to_owned();
+    prop.current_balance = d("250000"); // 250,000 USD * 0.80 = 200,000 EUR
+    let prop_id = account(&app, prop).await.id;
+    picsou::db::query(
+        "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, rental_income, valuation_mode) \
+         VALUES ($1, $2, 200000, 1500, 'MANUAL')",
+    )
+    .bind(prop_id)
+    .bind(member)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let mut loan = NewAccount::new(member, "USD Mortgage", AccountType::Loan);
+    loan.is_manual = true;
+    loan.currency = "USD".to_owned();
+    loan.current_balance = d("100000");
+    let loan_id = account(&app, loan).await.id;
+
+    picsou::db::query(
+        "INSERT INTO debt (member_id, account_id, linked_account_id, borrowed_amount, lender_name, monthly_payment) \
+         VALUES ($1, $2, $3, 100000, 'USD Bank', 1000)",
+    )
+    .bind(member)
+    .bind(loan_id)
+    .bind(prop_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let summary = admin.get("/api/real-estate/summary").send().await.json();
+    assert_eq!(summary["grossValue"].to_string(), "200000.00");
+    assert_eq!(summary["costBasis"].to_string(), "160000.00");
+    assert_eq!(summary["unrealizedGain"].to_string(), "40000.00");
+    assert_eq!(summary["monthlyRentalIncome"].to_string(), "1200.00");
+    assert_eq!(summary["outstandingDebt"].to_string(), "80000.00");
+    assert_eq!(summary["netValue"].to_string(), "120000.00");
+    assert_eq!(summary["loanToValue"].to_string(), "40.00");
+    assert_eq!(
+        summary["properties"][0]["loans"][0]["monthlyPayment"].to_string(),
+        "800.00"
+    );
+
+    let pyramid = admin.get("/api/analysis/pyramid").send().await.json();
+    assert_eq!(pyramid["score"]["loanToValue"].to_string(), "40.00");
+}

@@ -59,11 +59,13 @@ export const router = createBrowserRouter([
   {
     path: '/login',
     element: (
-      <PublicOnly>
-        <SuspensePage>
-          <LoginPage />
-        </SuspensePage>
-      </PublicOnly>
+      <RequireSetup>
+        <PublicOnly>
+          <SuspensePage>
+            <LoginPage />
+          </SuspensePage>
+        </PublicOnly>
+      </RequireSetup>
     ),
   },
   {
@@ -73,11 +75,13 @@ export const router = createBrowserRouter([
     // 401 and just flash a skeleton over the challenge form).
     path: '/login/mfa',
     element: (
-      <PublicOnly probe={false}>
-        <SuspensePage>
-          <MfaChallengePage />
-        </SuspensePage>
-      </PublicOnly>
+      <RequireSetup>
+        <PublicOnly probe={false}>
+          <SuspensePage>
+            <MfaChallengePage />
+          </SuspensePage>
+        </PublicOnly>
+      </RequireSetup>
     ),
   },
   {

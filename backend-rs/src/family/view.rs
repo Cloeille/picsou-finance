@@ -213,6 +213,7 @@ async fn signed_live_balances(
     today: chrono::NaiveDate,
 ) -> sqlx::Result<HashMap<i64, Decimal>> {
     let batch = valuation::ValuationBatch::load(conn, accounts).await?;
+    valuation::prefetch_batch(prices, accounts, &batch, today).await;
     let mut out = HashMap::with_capacity(accounts.len());
     for account in accounts {
         let live = valuation::valuation_from_batch(prices, account, &batch, today)

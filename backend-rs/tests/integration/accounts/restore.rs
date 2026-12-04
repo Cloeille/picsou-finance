@@ -218,3 +218,72 @@ async fn restore_refuses_a_wallet_account_whose_wallet_was_removed() {
     assert_eq!(refused.json()["code"], "ACCOUNT_RESTORE_WALLET_REMOVED");
     assert_eq!(count(&admin, "/api/accounts/deleted").await, 1);
 }
+
+#[tokio::test]
+async fn deleting_a_sidecar_account_never_deadlocks_against_connector_write_lock() {
+    use std::time::Duration;
+
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+
+    let cmes_id = account(&app, me, "PEE CMES", "SAVINGS", "100").await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET is_manual = false, provider = 'CMES', \
+             external_account_id = 'cmes_pee_1' WHERE id = {cmes_id}; \
+             INSERT INTO sidecar_session (bank, member_id, session_state) \
+             VALUES ('CMES', {me}, 'enc')"
+        ),
+    )
+    .await;
+
+    // Hold the connector write lock (as a CMES login/disconnect handler does), start deleting the
+    // account, and then open a DB write transaction locking the account row while still holding
+    // the connector lock. If account deletion acquired `db.begin()` before
+    // `cmes_logins.write_lock()`, this deterministically AB-BA deadlocks on both SQLite
+    // (`writer_gate`) and PostgreSQL (`account` row lock).
+    let guard = app.state.connectors.cmes_logins.write_lock().await;
+    let state = app.state.clone();
+    let delete_task = tokio::spawn(async move {
+        picsou::accounts::connection::delete_account_with_impact(&state, me, cmes_id).await
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !delete_task.is_finished(),
+        "delete must wait for the connector write lock"
+    );
+
+    let mut tx = tokio::time::timeout(Duration::from_secs(3), app.state.db.begin())
+        .await
+        .expect("db.begin() must not deadlock while connector write lock is held")
+        .expect("begin tx");
+    let locked_id: i64 = tokio::time::timeout(
+        Duration::from_secs(3),
+        picsou::db::query_scalar("SELECT id FROM account WHERE id = $1 FOR UPDATE")
+            .bind(cmes_id)
+            .fetch_one(&mut tx),
+    )
+    .await
+    .expect("locking the account row must not deadlock while connector write lock is held")
+    .expect("lock account row");
+    assert_eq!(locked_id, cmes_id);
+    drop(tx);
+    drop(guard);
+
+    let impact = tokio::time::timeout(Duration::from_secs(3), delete_task)
+        .await
+        .expect("account delete must complete once connector write lock is released")
+        .expect("delete task panicked")
+        .expect("account delete succeeded");
+    assert!(impact.removes_connection);
+
+    let remaining_sessions: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM sidecar_session WHERE bank = 'CMES' AND member_id = $1",
+    )
+    .bind(me)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(remaining_sessions, 0);
+}

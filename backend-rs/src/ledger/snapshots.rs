@@ -1,6 +1,8 @@
 //! BalanceSnapshotRepository and the snapshot writes that need no valuation. The writes that
 //! derive the invested amount or convert a native balance are in valuation.rs.
 
+use std::collections::HashMap;
+
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -24,6 +26,25 @@ pub async fn find_by_account_and_date<'e>(
         .await
 }
 
+/// Batched counterpart of [`find_by_account_and_date`]: the snapshot on `date` for each account
+/// in `account_ids` that has one, keyed by `account_id`.
+pub async fn find_by_accounts_and_date<'e>(
+    db: impl DbExec<'e>,
+    account_ids: &[i64],
+    date: NaiveDate,
+) -> sqlx::Result<HashMap<i64, BalanceSnapshot>> {
+    if account_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<BalanceSnapshot> =
+        crate::db::query_as(&select("s.account_id = ANY($1) AND s.date = $2"))
+            .bind(account_ids)
+            .bind(date)
+            .fetch_all(db)
+            .await?;
+    Ok(rows.into_iter().map(|r| (r.account_id, r)).collect())
+}
+
 pub async fn find_by_account<'e>(
     db: impl DbExec<'e>,
     account_id: i64,
@@ -32,6 +53,24 @@ pub async fn find_by_account<'e>(
         .bind(account_id)
         .fetch_all(db)
         .await
+}
+
+/// Batched counterpart of [`find_by_account`]: all snapshots of `account_ids`, ordered by
+/// `account_id` then `date`.
+pub async fn find_by_accounts<'e>(
+    db: impl DbExec<'e>,
+    account_ids: &[i64],
+) -> sqlx::Result<Vec<BalanceSnapshot>> {
+    if account_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::db::query_as(&format!(
+        "{} ORDER BY s.account_id, s.date",
+        select("s.account_id = ANY($1)")
+    ))
+    .bind(account_ids)
+    .fetch_all(db)
+    .await
 }
 
 /// Rows of the account dated within [from, to], oldest first.

@@ -98,7 +98,11 @@ pub async fn received(
     days: i32,
 ) -> AppResult<Vec<ReceivedDividendResponse>> {
     let mut conn = state.db.pool_handle();
-    let readable = access::readable_accounts(&mut conn, member_id).await?;
+    let readable: Vec<Account> = access::readable_accounts(&mut conn, member_id)
+        .await?
+        .into_iter()
+        .filter(|a| !a.hidden && a.parent_account_id.is_none())
+        .collect();
     if readable.is_empty() {
         return Ok(Vec::new());
     }

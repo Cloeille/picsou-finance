@@ -31,5 +31,14 @@ export const syncKeys = {
   finary: () => [...syncKeys.all, 'finary'] as const,
 }
 
-/** Views fed by the accounts a sync imports. */
-export const ACCOUNT_VIEWS = [['accounts'], ['dashboard']] as const satisfies readonly QueryKey[]
+/** Views fed by the accounts and transactions a sync imports. */
+export const ACCOUNT_VIEWS = [
+  ['accounts'],
+  ['dashboard'],
+  ['history'],
+  ['pnl'],
+  ['net-worth-intraday'],
+  ['budget'],
+  ['goals'],
+  ['dividends'],
+] as const satisfies readonly QueryKey[]
