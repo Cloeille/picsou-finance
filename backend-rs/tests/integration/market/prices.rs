@@ -614,3 +614,47 @@ async fn yahoo_concurrent_usd_prices_coalesce_fx_lookup_into_single_request() {
         assert_eq!(prices.get(symbol), Some(&d("90.0")));
     }
 }
+
+#[tokio::test]
+async fn refresh_prices_records_todays_snapshot_even_when_quotes_already_warmed_cache() {
+    use picsou::ledger::prices::PriceRead;
+
+    let yahoo = MockServer::start().await;
+    let coingecko = MockServer::start().await;
+    stub_chart(&yahoo, "CW8.PA", "EUR", 540.0, 1).await;
+    let app = app(&yahoo, &coingecko).await;
+    let tickers = BTreeSet::from(["CW8.PA".to_owned()]);
+
+    // Simulate a fast-open Dashboard read populating the in-memory price cache via `quotes()`
+    // before the delayed cold-boot `refresh_prices` scheduler tick runs.
+    let quotes = app
+        .state
+        .market
+        .prices()
+        .quotes(&tickers, false, app.state.clock.today())
+        .await;
+    assert_eq!(quotes.get("CW8.PA").map(|q| q.price), Some(d("540.0")));
+    let before: i64 =
+        picsou::db::query_scalar("SELECT count(*) FROM price_snapshot WHERE ticker = 'CW8.PA'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(before, 0, "quotes() must not write price_snapshot directly");
+
+    // First refresh_prices must persist today's snapshot from the warm cache without a 2nd Yahoo call.
+    let refreshed = app.state.market.prices().refresh_prices(&tickers).await;
+    assert_eq!(refreshed.get("CW8.PA"), Some(&d("540.0")));
+    let after: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT date::text, price_eur::text FROM price_snapshot WHERE ticker = 'CW8.PA'",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].0, "2026-01-15");
+    assert_eq!(d(&after[0].1), d("540.0"));
+
+    // Repeat refresh_prices still hits cache (Yahoo stub expects exactly 1 total request).
+    let repeat = app.state.market.prices().refresh_prices(&tickers).await;
+    assert_eq!(repeat.get("CW8.PA"), Some(&d("540.0")));
+}

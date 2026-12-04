@@ -18,8 +18,10 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-/// Mints a valid OAuth2 MCP JWT (`type=mcp`, `aud=picsou-mcp`) for the given user and scopes.
-fn mint_mcp_jwt(
+/// Mints a valid OAuth2 MCP JWT (`type=mcp`, `aud=picsou-mcp`) and records its active
+/// `oauth2_authorization` row for the given user and scopes.
+async fn mint_mcp_jwt(
+    app: &TestApp,
     user_id: i64,
     username: &str,
     token_version: i64,
@@ -37,7 +39,20 @@ fn mint_mcp_jwt(
         "exp": now + 3600,
     });
     let key = EncodingKey::from_secret(JWT_SECRET.as_bytes()).expect("jwt key");
-    jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &key).expect("encode mcp jwt")
+    let token = jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &key)
+        .expect("encode mcp jwt");
+    picsou::db::query(
+        "INSERT INTO oauth2_authorization \
+         (id, registered_client_id, principal_name, authorization_grant_type, access_token_value, access_token_metadata) \
+         VALUES ($1, 'test-mcp-client', $2, 'authorization_code', $3, '{\"metadata.token.invalidated\":false}')",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(username)
+    .bind(&token)
+    .execute(&app.state.db)
+    .await
+    .expect("seed oauth2_authorization for test mcp jwt");
+    token
 }
 
 async fn admin_ids(app: &TestApp) -> (i64, i64) {
@@ -479,7 +494,7 @@ async fn security_properties_a_b_and_cookie_defense_in_depth() {
     .unwrap();
 
     let key = app.create_access_key(admin_uid, &["accounts:read"]).await;
-    let jwt = mint_mcp_jwt(admin_uid, "admin", 0, &["accounts:read"]);
+    let jwt = mint_mcp_jwt(&app, admin_uid, "admin", 0, &["accounts:read"]).await;
     let http = reqwest::Client::new();
 
     // Property A: neither access key nor MCP JWT can call /api/**.
@@ -566,7 +581,7 @@ async fn streamable_http_works_with_access_key_and_oauth2_jwt_and_enforces_isola
     .unwrap();
 
     let alice_key = app.create_access_key(alice_uid, &["accounts:read"]).await;
-    let alice_jwt = mint_mcp_jwt(alice_uid, "alice", 0, &["accounts:read"]);
+    let alice_jwt = mint_mcp_jwt(&app, alice_uid, "alice", 0, &["accounts:read"]).await;
     let bob_key = app.create_access_key(bob_uid, &["accounts:read"]).await;
 
     for (label, bearer) in [("access-key", alice_key), ("oauth2", alice_jwt)] {
@@ -785,7 +800,7 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
     .unwrap();
 
     let alice_key = app.create_access_key(alice_uid, &["accounts:read"]).await;
-    let alice_jwt = mint_mcp_jwt(alice_uid, "sse-alice", 0, &["accounts:read"]);
+    let alice_jwt = mint_mcp_jwt(&app, alice_uid, "sse-alice", 0, &["accounts:read"]).await;
     let bob_key = app.create_access_key(bob_uid, &["accounts:read"]).await;
     let http = reqwest::Client::new();
 
@@ -1771,11 +1786,13 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
         )
         .await;
     let jwt = mint_mcp_jwt(
+        &app,
         uid,
         "sync-alice",
         0,
         &["oauth2:discover", "oauth2:session-status"],
-    );
+    )
+    .await;
 
     let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
 
@@ -2127,11 +2144,13 @@ async fn budget_tools_full_lifecycle_and_cross_scope_card_filtering() {
 
     // With accounts:read, credit-card payment IS included.
     let jwt_with_accounts = mint_mcp_jwt(
+        &app,
         uid,
         "budget-alice",
         0,
         &["budget:recurring-read", "accounts:read"],
-    );
+    )
+    .await;
     let (mcp_acc, _) = StreamableClient::connect(&app, &jwt_with_accounts, "2025-11-25").await;
     let cal_with_card = mcp_acc
         .call_tool_json(25, "get_recurring_calendar", json!({ "horizonDays": 30 }))

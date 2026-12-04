@@ -7,12 +7,13 @@ import { QUERY_STALE_TIMES } from '@/lib/constants'
 import type { DashboardData } from '@/types/api'
 
 const {
-  holdings, prices, list, updateScpiPosition, updateOwnership, get, accountHistory,
+  holdings, holdingsBatch, prices, list, updateScpiPosition, updateOwnership, get, accountHistory,
   importExecute, setVisibility, positions, addTransaction, deleteTransaction, updateTransaction,
   addSnapshot, updateHolding, deleteHolding, createAccount, updateAccount, deleteAccount,
   restore, importTRTransactions, updateDebtMetadata, updateRealEstateMetadata, refreshValuation,
 } = vi.hoisted(() => ({
   holdings: vi.fn(),
+  holdingsBatch: vi.fn(),
   prices: vi.fn(),
   list: vi.fn(),
   updateScpiPosition: vi.fn(),
@@ -50,7 +51,7 @@ const { dashboardGet, dashboardGetPnl, dashboardGetIntraday } = vi.hoisted(() =>
 
 vi.mock('./api', () => ({
   accountsApi: {
-    holdings, prices, list, updateScpiPosition, updateOwnership, get, history: accountHistory,
+    holdings, holdingsBatch, prices, list, updateScpiPosition, updateOwnership, get, history: accountHistory,
     importExecute, setVisibility, positions, addTransaction, deleteTransaction, updateTransaction,
     addSnapshot, updateHolding, deleteHolding, create: createAccount, update: updateAccount,
     delete: deleteAccount, restore, importTRTransactions, updateDebtMetadata,
@@ -339,6 +340,7 @@ describe('useHoldingsWithLivePrices price polling', () => {
 describe('usePortfolio', () => {
   beforeEach(() => {
     holdings.mockReset()
+    holdingsBatch.mockReset()
     prices.mockReset()
     list.mockReset()
     getHistory.mockReset()
@@ -371,14 +373,18 @@ describe('usePortfolio', () => {
       pnlPercent: 0,
       priceUpdatedAt: '2026-10-31T08:00:00Z',
     })
-    holdings.mockImplementation(async (id: number) => id === wallet.id
-      ? [line('RealToken', 1, 10)]
-      : [line('Regency Centers', 55, 2)])
+    holdingsBatch.mockResolvedValue({
+      [brokerage.id]: [line('Regency Centers', 55, 2)],
+      [wallet.id]: [line('RealToken', 1, 10)],
+    })
     prices.mockResolvedValue({ REG: 60 })
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(holdingsBatch).toHaveBeenCalledTimes(1)
+    expect(holdingsBatch).toHaveBeenCalledWith([brokerage.id, wallet.id])
+    expect(holdings).not.toHaveBeenCalled()
     const byAccount = (id: number) => result.current.data?.find(l => l.accountId === id)
     expect(byAccount(brokerage.id)).toMatchObject({ valueEur: 120, pnlEur: 10 })
     expect(byAccount(wallet.id)).toMatchObject({ valueEur: 10, costBasisEur: 10, pnlEur: 0 })
@@ -386,35 +392,37 @@ describe('usePortfolio', () => {
 
   it('exposes the holding ISIN on portfolio lines and null when absent', async () => {
     list.mockResolvedValue([brokerage])
-    holdings.mockResolvedValue([
-      {
-        ticker: 'MULYF',
-        isin: 'LU1829219390',
-        name: 'Amundi Euro Stoxx Banks',
-        quantity: 80,
-        averageBuyIn: 3.81,
-        currentPrice: 4.41,
-        quoteCurrency: 'EUR',
-        currentValueEur: 352.8,
-        costBasisEur: 304.8,
-        pnlEur: 48,
-        pnlPercent: 15.75,
-        priceUpdatedAt: '2026-01-14T08:00:00Z',
-      },
-      {
-        ticker: 'AAPL',
-        name: 'Apple',
-        quantity: 1,
-        averageBuyIn: 180,
-        currentPrice: 200,
-        quoteCurrency: 'EUR',
-        currentValueEur: 200,
-        costBasisEur: 180,
-        pnlEur: 20,
-        pnlPercent: 11.11,
-        priceUpdatedAt: '2026-01-14T08:00:00Z',
-      },
-    ])
+    holdingsBatch.mockResolvedValue({
+      [brokerage.id]: [
+        {
+          ticker: 'MULYF',
+          isin: 'LU1829219390',
+          name: 'Amundi Euro Stoxx Banks',
+          quantity: 80,
+          averageBuyIn: 3.81,
+          currentPrice: 4.41,
+          quoteCurrency: 'EUR',
+          currentValueEur: 352.8,
+          costBasisEur: 304.8,
+          pnlEur: 48,
+          pnlPercent: 15.75,
+          priceUpdatedAt: '2026-01-14T08:00:00Z',
+        },
+        {
+          ticker: 'AAPL',
+          name: 'Apple',
+          quantity: 1,
+          averageBuyIn: 180,
+          currentPrice: 200,
+          quoteCurrency: 'EUR',
+          currentValueEur: 200,
+          costBasisEur: 180,
+          pnlEur: 20,
+          pnlPercent: 11.11,
+          priceUpdatedAt: '2026-01-14T08:00:00Z',
+        },
+      ],
+    })
     prices.mockResolvedValue({})
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
@@ -426,7 +434,7 @@ describe('usePortfolio', () => {
 
   it('fails the query when an account\'s holdings cannot be loaded', async () => {
     list.mockResolvedValue([brokerage])
-    holdings.mockRejectedValue(new Error('boom'))
+    holdingsBatch.mockRejectedValue(new Error('boom'))
     prices.mockResolvedValue({})
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
@@ -437,21 +445,23 @@ describe('usePortfolio', () => {
 
   it('keeps backend values when only the live-price call fails', async () => {
     list.mockResolvedValue([brokerage])
-    holdings.mockResolvedValue([
-      {
-        ticker: 'AAA',
-        name: 'Fund',
-        quantity: 1,
-        averageBuyIn: 10,
-        currentPrice: 12,
-        quoteCurrency: 'EUR',
-        currentValueEur: 12,
-        costBasisEur: 10,
-        pnlEur: 2,
-        pnlPercent: 20,
-        priceUpdatedAt: '2026-07-20T08:00:00Z',
-      },
-    ])
+    holdingsBatch.mockResolvedValue({
+      [brokerage.id]: [
+        {
+          ticker: 'AAA',
+          name: 'Fund',
+          quantity: 1,
+          averageBuyIn: 10,
+          currentPrice: 12,
+          quoteCurrency: 'EUR',
+          currentValueEur: 12,
+          costBasisEur: 10,
+          pnlEur: 2,
+          pnlPercent: 20,
+          priceUpdatedAt: '2026-07-20T08:00:00Z',
+        },
+      ],
+    })
     prices.mockRejectedValue(new Error('price provider down'))
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
@@ -468,21 +478,23 @@ describe('usePortfolio', () => {
       color: '#000',
       currentBalanceEur: 950,
     }])
-    holdings.mockResolvedValue([{
-      ticker: 'EURO-FUND',
-      name: 'PER euro fund',
-      quantity: 10,
-      averageBuyIn: null,
-      currentPrice: 95,
-      quoteCurrency: 'EUR',
-      currentValueEur: 950,
-      costBasisEur: null,
-      pnlEur: null,
-      pnlPercent: null,
-      priceUpdatedAt: '2026-08-19T08:00:00Z',
-      priceAsOf: '2026-08-18',
-      priceStale: true,
-    }])
+    holdingsBatch.mockResolvedValue({
+      8: [{
+        ticker: 'EURO-FUND',
+        name: 'PER euro fund',
+        quantity: 10,
+        averageBuyIn: null,
+        currentPrice: 95,
+        quoteCurrency: 'EUR',
+        currentValueEur: 950,
+        costBasisEur: null,
+        pnlEur: null,
+        pnlPercent: null,
+        priceUpdatedAt: '2026-08-19T08:00:00Z',
+        priceAsOf: '2026-08-18',
+        priceStale: true,
+      }],
+    })
     prices.mockResolvedValue({})
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
@@ -505,21 +517,23 @@ describe('usePortfolio', () => {
       color: '#000',
       currentBalanceEur: 950,
     }])
-    holdings.mockResolvedValue([{
-      ticker: 'EURO-FUND',
-      name: 'PER euro fund',
-      quantity: 10,
-      averageBuyIn: null,
-      currentPrice: 95,
-      quoteCurrency: 'USD',
-      currentValueEur: 950,
-      costBasisEur: 800,
-      pnlEur: 150,
-      pnlPercent: 18.75,
-      priceUpdatedAt: '2026-08-19T08:00:00Z',
-      priceAsOf: '2026-08-18',
-      priceStale: true,
-    }])
+    holdingsBatch.mockResolvedValue({
+      9: [{
+        ticker: 'EURO-FUND',
+        name: 'PER euro fund',
+        quantity: 10,
+        averageBuyIn: null,
+        currentPrice: 95,
+        quoteCurrency: 'USD',
+        currentValueEur: 950,
+        costBasisEur: 800,
+        pnlEur: 150,
+        pnlPercent: 18.75,
+        priceUpdatedAt: '2026-08-19T08:00:00Z',
+        priceAsOf: '2026-08-18',
+        priceStale: true,
+      }],
+    })
     prices.mockResolvedValue({ 'EURO-FUND': 110 })
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
@@ -545,7 +559,7 @@ describe('usePortfolio', () => {
       { id: 15, name: 'AV CORUM', type: 'ASSURANCE_VIE', provider: 'CORUM', isManual: false, color: '#000', currentBalanceEur: 500, cashBalance: 300 },
       { id: 12, name: 'AV manual', type: 'ASSURANCE_VIE', provider: null, isManual: true, color: '#000', currentBalanceEur: 500, cashBalance: 300 },
     ])
-    holdings.mockResolvedValue([])
+    holdingsBatch.mockResolvedValue({})
     prices.mockResolvedValue({})
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
@@ -570,23 +584,25 @@ describe('usePortfolio', () => {
       },
       { id: 6, name: 'Checking', type: 'CHECKING', color: '#000', currentBalanceEur: 1500 },
     ])
-    holdings.mockResolvedValue([
-      {
-        ticker: 'UC-1',
-        name: 'Unit-linked fund',
-        quantity: 6,
-        averageBuyIn: null,
-        currentPrice: 100,
-        quoteCurrency: 'EUR',
-        currentValueEur: 600,
-        costBasisEur: null,
-        pnlEur: null,
-        pnlPercent: null,
-        priceUpdatedAt: '2026-08-19T08:00:00Z',
-        priceAsOf: null,
-        priceStale: false,
-      },
-    ])
+    holdingsBatch.mockResolvedValue({
+      5: [
+        {
+          ticker: 'UC-1',
+          name: 'Unit-linked fund',
+          quantity: 6,
+          averageBuyIn: null,
+          currentPrice: 100,
+          quoteCurrency: 'EUR',
+          currentValueEur: 600,
+          costBasisEur: null,
+          pnlEur: null,
+          pnlPercent: null,
+          priceUpdatedAt: '2026-08-19T08:00:00Z',
+          priceAsOf: null,
+          priceStale: false,
+        },
+      ],
+    })
     prices.mockResolvedValue({})
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
@@ -628,7 +644,7 @@ describe('usePortfolio', () => {
       currentBalanceEur: 350,
       cashBalance: 350,
     }])
-    holdings.mockResolvedValue([])
+    holdingsBatch.mockResolvedValue({ 7: [] })
 
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
 
@@ -648,6 +664,7 @@ describe('usePortfolio', () => {
     const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(holdingsBatch).not.toHaveBeenCalled()
     expect(result.current.data).toEqual([
       expect.objectContaining({ id: 'cash-aggregated', accountName: 'Checking', valueEur: 1500 }),
     ])
@@ -683,19 +700,21 @@ describe('usePortfolio', () => {
     vi.useFakeTimers()
     let livePrice = 10
     list.mockResolvedValue([brokerage])
-    holdings.mockResolvedValue([{
-      ticker: 'AAA',
-      name: 'Fund',
-      quantity: 1,
-      averageBuyIn: 10,
-      currentPrice: 10,
-      quoteCurrency: 'EUR',
-      currentValueEur: 10,
-      costBasisEur: 10,
-      pnlEur: 0,
-      pnlPercent: 0,
-      priceUpdatedAt: '2026-08-19T08:00:00Z',
-    }])
+    holdingsBatch.mockResolvedValue({
+      [brokerage.id]: [{
+        ticker: 'AAA',
+        name: 'Fund',
+        quantity: 1,
+        averageBuyIn: 10,
+        currentPrice: 10,
+        quoteCurrency: 'EUR',
+        currentValueEur: 10,
+        costBasisEur: 10,
+        pnlEur: 0,
+        pnlPercent: 0,
+        priceUpdatedAt: '2026-08-19T08:00:00Z',
+      }],
+    })
     prices.mockImplementation(async () => ({ AAA: livePrice }))
     dashboardGet.mockImplementation(async () => ({
       totalNetWorth: livePrice,
@@ -762,14 +781,14 @@ describe('usePortfolio', () => {
     expect(result.current.unrelatedHistory.data?.[0].total).toBe(1)
     expect(result.current.unrelatedDashboardPnl.data?.total).toBe(1)
     expect(list).toHaveBeenCalledTimes(2)
-    expect(holdings).toHaveBeenCalledTimes(2)
+    expect(holdingsBatch).toHaveBeenCalledTimes(2)
     expect(prices).toHaveBeenCalledTimes(2)
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(QUERY_STALE_TIMES.accountDetail)
     })
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3))
-    expect(holdings).toHaveBeenCalledTimes(3)
+    expect(holdingsBatch).toHaveBeenCalledTimes(3)
     expect(prices).toHaveBeenCalledTimes(3)
     expect(dashboardGet).toHaveBeenCalledTimes(2)
     expect(getHistory).toHaveBeenCalledTimes(3)

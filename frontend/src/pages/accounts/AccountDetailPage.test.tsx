@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, type InitialEntry } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAppStore } from '@/stores/app-store'
 import type { Account } from '@/types/api'
 
 const hooks = vi.hoisted(() => ({
@@ -82,7 +83,19 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
   CurrencyDisplay: ({ value }: { value: number }) => <span>{value}</span>,
 }))
 vi.mock('@/components/shared/BalanceHistoryChart', () => ({ BalanceHistoryChart: () => null }))
-vi.mock('@/components/shared/NetWorthChart', () => ({ NetWorthChart: () => null }))
+vi.mock('@/components/shared/NetWorthChart', () => ({
+  NetWorthChart: ({
+    ranges,
+    onRangeChange,
+  }: {
+    ranges?: string[]
+    onRangeChange?: (r: '7D' | '1M' | '3M' | 'YTD' | '1Y' | 'ALL') => void
+  }) => (
+    <div data-testid="account-net-worth-chart" data-ranges={ranges?.join(',') ?? ''}>
+      <button type="button" onClick={() => onRangeChange?.('ALL')}>switch-all</button>
+    </div>
+  ),
+}))
 vi.mock('@/components/shared/HoldingsTable', () => ({
   HoldingsTable: ({
     holdings,
@@ -797,5 +810,48 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
 
     expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'common.actions' })).not.toBeInTheDocument()
+  })
+
+  it('masks credit card reward points when privacy mode hides amounts', () => {
+    try {
+      useAppStore.getState().setHideAmounts(true)
+      hooks.useAccount.mockReturnValue({
+        data: {
+          ...PER_ACCOUNT,
+          type: 'CREDIT_CARD',
+          name: 'Gold Card',
+          rewardPoints: 14500,
+          rewardUnit: 'POINTS',
+        },
+        isLoading: false,
+      })
+      renderPath('/accounts/42')
+
+      const label = screen.getByText('accounts.amex.miles')
+      const valueEl = label.nextElementSibling
+      expect(valueEl).toHaveTextContent('*****')
+      expect(valueEl?.textContent).not.toMatch(/\d/)
+    } finally {
+      cleanup()
+      useAppStore.getState().setHideAmounts(false)
+    }
+  })
+
+  it('omits 24H from account history chart ranges and fetches 1200 months when switching to ALL', () => {
+    hooks.useAccount.mockReturnValue({ data: PER_ACCOUNT, isLoading: false })
+    hooks.useHistory.mockReturnValue({
+      data: [
+        { date: '2025-01-01', total: 8000, invested: 7000, pnl: 1000 },
+        { date: '2026-01-01', total: 9987, invested: 8000, pnl: 1987 },
+      ],
+    })
+    renderPath('/accounts/42')
+
+    const chart = screen.getByTestId('account-net-worth-chart')
+    expect(chart.getAttribute('data-ranges')).not.toContain('24H')
+    expect(hooks.useHistory).toHaveBeenCalledWith([42], 12)
+
+    fireEvent.click(screen.getByRole('button', { name: 'switch-all' }))
+    expect(hooks.useHistory).toHaveBeenCalledWith([42], 1200)
   })
 })

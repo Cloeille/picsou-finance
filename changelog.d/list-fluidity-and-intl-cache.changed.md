@@ -1,1 +1,0 @@
-- Improve list fluidity and reduce per-render overhead by hoisting the resize listener, category grouping, and rule-picker modal out of each `CategorizeTab` row, memoizing `TransactionsList` filtering/grouping and `TransactionRow`, and caching `Intl` formatters and locale checks in bounded maps.

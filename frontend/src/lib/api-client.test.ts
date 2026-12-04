@@ -17,7 +17,7 @@ function memoryStorage(): Storage {
 vi.stubGlobal('localStorage', memoryStorage())
 vi.stubGlobal('sessionStorage', memoryStorage())
 
-const { api, isSetupRequiredResponse } = await import('./api-client')
+const { api, isSetupRequiredResponse, registerImpersonationResetHandler } = await import('./api-client')
 const { useAppStore } = await import('@/stores/app-store')
 const { useAuthStore } = await import('@/stores/auth-store')
 const { useConnectivityStore } = await import('@/stores/connectivity-store')
@@ -98,6 +98,66 @@ describe('api-client memberId interceptor', () => {
     useProfileStore.getState().reset()
     await api.get('/dashboard')
     expect(captured?.memberId).toBeUndefined()
+  })
+
+  it('does NOT attach memberId to admin family member management or instance admin endpoints', async () => {
+    asUser('ADMIN')
+    useProfileStore.getState().setActiveMember(5)
+    await api.get('/family/members')
+    expect(captured?.memberId).toBeUndefined()
+    await api.delete('/family/members/5')
+    expect(captured?.memberId).toBeUndefined()
+    await api.get('/admin/telemetry')
+    expect(captured?.memberId).toBeUndefined()
+  })
+
+  it('resets activeMemberId on concurrent impersonated 403s without redirecting to /error/403', async () => {
+    const original = window.location
+    const hrefs: string[] = []
+    Object.defineProperty(window, 'location', {
+      value: {
+        pathname: '/accounts',
+        get href() { return hrefs[hrefs.length - 1] ?? 'http://localhost/accounts' },
+        set href(next: string) { hrefs.push(next) },
+      },
+      configurable: true,
+      writable: true,
+    })
+    try {
+      asUser('ADMIN')
+      useProfileStore.getState().setActiveMember(5)
+      api.defaults.adapter = async (config) => Promise.reject({
+        config,
+        response: { status: 403, data: { detail: "Cannot access an independent member's data" } },
+      })
+
+      const [first, second] = await Promise.allSettled([api.get('/dashboard'), api.get('/accounts')])
+      expect(first.status).toBe('rejected')
+      expect(second.status).toBe('rejected')
+      expect(useProfileStore.getState().activeMemberId).toBeNull()
+      expect(hrefs).toEqual(['/'])
+    } finally {
+      Object.defineProperty(window, 'location', { value: original, configurable: true })
+    }
+  })
+
+  it('invalidates cached queries when an impersonated write returns 403', async () => {
+    const onReset = vi.fn()
+    const unregister = registerImpersonationResetHandler(onReset)
+    try {
+      asUser('ADMIN')
+      useProfileStore.getState().setActiveMember(5)
+      api.defaults.adapter = async (config) => Promise.reject({
+        config,
+        response: { status: 403, data: { detail: "Cannot access an independent member's data" } },
+      })
+
+      await expect(api.post('/accounts', { name: 'Test' })).rejects.toMatchObject({ response: { status: 403 } })
+      expect(useProfileStore.getState().activeMemberId).toBeNull()
+      expect(onReset).toHaveBeenCalledTimes(1)
+    } finally {
+      unregister()
+    }
   })
 
   it('does not redirect global 5xx errors when a GET opts out', async () => {

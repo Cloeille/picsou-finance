@@ -1,4 +1,4 @@
--- PostgreSQL V164__ibkr_trade_history: the credentials generation of the IBKR connection, and
+-- PostgreSQL V165__ibkr_trade_history: the credentials generation of the IBKR connection, and
 -- the day each IBKR account's trade history was fetched through.
 ALTER TABLE ibkr_connection ADD COLUMN credentials_generation INTEGER NOT NULL DEFAULT 0;
 

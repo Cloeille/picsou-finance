@@ -109,7 +109,7 @@ pub async fn upcoming(
     let readable = access::readable_accounts(&mut conn, member_id).await?;
     let scoped: Vec<Account> = readable
         .iter()
-        .filter(|a| account_id.is_none_or(|id| a.id == id))
+        .filter(|a| account_id.map_or(!a.hidden && a.parent_account_id.is_none(), |id| a.id == id))
         .cloned()
         .collect();
     if scoped.is_empty() {

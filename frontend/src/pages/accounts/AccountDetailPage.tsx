@@ -72,6 +72,7 @@ import {
   UploadSimple,
 } from '@phosphor-icons/react'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
+import { useMoney } from '@/hooks/use-money'
 import { cn, formatLocalDate, formatNumber, formatPercent, localeFromLanguage } from '@/lib/utils'
 import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
@@ -82,8 +83,11 @@ import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
  * One account's page: value history, holdings and positions, transactions, and the sections that
  * only apply to its type (property, SCPI, a synced CORUM Life contract, dividends).
  */
+const ACCOUNT_HISTORY_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
+
 export function AccountDetailPage() {
   const referenceCurrency = useAppStore(state => state.referenceCurrency)
+  const money = useMoney()
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const location = useLocation()
@@ -113,7 +117,8 @@ export function AccountDetailPage() {
   const createPeerLoan = useCreatePeerLoanFromTransaction()
   const assignRepayment = useAssignPeerLoanRepayment()
   const openLoans = useOpenPeerLoans()
-  const { data: pnlData } = useHistory(hasValidAccountId ? [accountId] : [], 12)
+  const [range, setRange] = useState<TimeRange>('1Y')
+  const { data: pnlData } = useHistory(hasValidAccountId ? [accountId] : [], range === 'ALL' ? 1200 : 12)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
@@ -236,12 +241,12 @@ export function AccountDetailPage() {
     setClassifyingHolding(null)
     setDeletingHolding(null)
     setDeleteHoldingError(null)
+    setRange('1Y')
   }
   const selectedHolding = selectedTicker ? (holdings?.find((h) => h.ticker === selectedTicker) ?? null) : null
   const canManageHoldings = account?.isOwner !== false
   const [peerLoanTx, setPeerLoanTx] = useState<Transaction | null>(null)
   const [repaymentTx, setRepaymentTx] = useState<Transaction | null>(null)
-  const [range, setRange] = useState<TimeRange>('1Y')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -341,7 +346,7 @@ export function AccountDetailPage() {
             <CardTitle className="text-base">{t('accounts.valueAndInvested')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <NetWorthChart data={pnlData} range={range} onRangeChange={setRange} totalLabel={t('accounts.balance')} />
+            <NetWorthChart data={pnlData} range={range} ranges={ACCOUNT_HISTORY_RANGES} onRangeChange={setRange} totalLabel={t('accounts.balance')} />
           </CardContent>
         </Card>
       ) : !hidesLedger && chartData.length > 1 ? (
@@ -523,7 +528,7 @@ export function AccountDetailPage() {
               <CardNatureField nature={account.cardNature} />
               {account.rewardPoints != null && <div>
                 <p className="mb-1 text-xs text-muted-foreground">{t('accounts.amex.miles')}</p>
-                <p className="text-xl font-semibold tabular-nums">{formatNumber(account.rewardPoints, locale)}</p>
+                <p className="text-xl font-semibold tabular-nums">{money.quantity(formatNumber(account.rewardPoints, locale))}</p>
               </div>}
             </div>
           ) : <>
@@ -576,12 +581,12 @@ export function AccountDetailPage() {
       )}
 
       {/* Peer loan detail: nominal receivable, dated ledger, forecast and closure */}
-      {isPeerLoan && account && <PeerLoanDetailSection accountId={account.id} />}
+      {isPeerLoan && account && <PeerLoanDetailSection key={`peer-loan-${account.id}`} accountId={account.id} />}
 
       {/* Property detail: description, valuation, financing and ownership split */}
-      {isRealEstate && account && <PropertyDetailSection account={account} />}
+      {isRealEstate && account && <PropertyDetailSection key={`property-${account.id}`} account={account} />}
 
-      {isScpi && account && <ScpiDetailSection account={account} />}
+      {isScpi && account && <ScpiDetailSection key={`scpi-${account.id}`} account={account} />}
 
       {/* Contract figures the insurer reports (a synced assurance-vie). */}
       {account?.type === 'ASSURANCE_VIE' && account.contract && <LifeContractSection account={account} />}
@@ -649,6 +654,7 @@ export function AccountDetailPage() {
           </TabsContent>
           <TabsContent value="config" className="mt-4">
             <SavingsConfigSection
+              key={`savings-${account.id}`}
               accountId={account.id}
               initialConfig={account.savingsConfig}
               suggestedProduct={savingsSuggestion?.suggestedProduct}
