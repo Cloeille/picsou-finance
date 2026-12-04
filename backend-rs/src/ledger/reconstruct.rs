@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::db::{AsDbHandle, DbHandle, DbTx};
+use crate::db::{AsDbHandle, DbHandle};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
 use http::StatusCode;
@@ -16,21 +16,37 @@ use unicode_normalization::UnicodeNormalization;
 use super::decimal::{HALF_UP, divide};
 use super::manual_ledger::to_eur_or_fail;
 use super::model::{Account, AccountHolding, AccountType, Transaction, TransactionType};
-use super::prices::PriceRead;
+use super::prices::{PriceNeeds, PriceRead};
 use super::snapshots::{self, NewSnapshot};
 use super::transactions;
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 
+/// Whether this account type can be reconstructed from a complete synced ledger: cash accounts
+/// whose balance is a ledger sum (excluding liabilities, whose rows include pending card lines)
+/// and securities wrappers (`Pea`, `CompteTitres`) replayed from their trade stream.
+fn is_reconstructable_type(account_type: AccountType) -> bool {
+    matches!(account_type, AccountType::Pea | AccountType::CompteTitres)
+        || (account_type.is_ledger() && !account_type.is_liability())
+}
+
+fn is_reconstructable_account(account: &Account) -> bool {
+    !account.is_manual && is_reconstructable_type(account.account_type)
+}
+
 /// Rebuilds the holes of one account's history inside the caller's transaction: a failed
 /// reconstruction rolls back with the import. `balance_as_of_eur` is the balance recorded at
 /// `as_of`; only ledger rows dated on or before `as_of` are walked back from it. Returns how many
-/// snapshots were created.
+/// snapshots were created. `holdings_only_anchor` states that the anchor balance is exactly the
+/// holdings value (IBKR/TR securities accounts): trades are then internal share/cash conversions
+/// and are not walked as cash movements.
+#[allow(clippy::too_many_arguments)]
 pub async fn reconstruct(
     conn: &mut DbHandle<'_>,
     account: &Account,
     prices: &dyn PriceRead,
     balance_as_of_eur: Decimal,
+    holdings_only_anchor: bool,
     as_of: NaiveDate,
     now: DateTime<Utc>,
     zone: Tz,
@@ -53,7 +69,17 @@ pub async fn reconstruct(
         return Ok(0);
     }
     let created = if securities_replay {
-        securities(conn, account, prices, &ledger, as_of, zone).await?
+        securities(
+            conn,
+            account,
+            prices,
+            &ledger,
+            balance_as_of_eur,
+            holdings_only_anchor,
+            as_of,
+            zone,
+        )
+        .await?
     } else {
         cash(conn, account, prices, &ledger, balance_as_of_eur, as_of).await?
     };
@@ -88,21 +114,94 @@ impl PriceRead for FrozenRates {
 
 /// Rebuilds the history holes of every synced (non-manual) account of a member, anchored on each
 /// account's latest snapshot. Runs after an import, in its own transaction that takes the member
-/// row lock and, on PostgreSQL, runs at REPEATABLE READ so the anchor, existing snapshots and
-/// ledger are read from one consistent MVCC snapshot (no torn reads). Because PostgreSQL
-/// establishes a REPEATABLE READ snapshot before waiting on `FOR UPDATE`, callers should invoke
-/// the sweep after the sync transaction has committed. Each account is wrapped in a savepoint, so
+/// row lock at READ COMMITTED: under PostgreSQL REPEATABLE READ the snapshot would be fixed before
+/// waiting on `FOR UPDATE`, reading stale pre-commit data from a concurrent sync. Each account is
+/// wrapped in a savepoint, so
 /// one account's failure rolls back only its own writes. Every FX rate the sweep can need is
 /// resolved before the write transaction opens and served from a frozen in-memory view, so no
 /// provider is awaited while the transaction is held. A failure is logged by the callers and
 /// never fails the sync. Returns how many snapshots were created.
+pub async fn reconstruct_accounts(
+    state: &AppState,
+    member_id: i64,
+    account_ids: &[i64],
+) -> AppResult<usize> {
+    if account_ids.is_empty() {
+        return Ok(0);
+    }
+    sweep(state, member_id, Some(account_ids)).await
+}
+
+/// Fortuneo's stable provenance: its external account ids carry the `ft_` prefix, which survives
+/// a provider-label rename (the provider column is user-editable).
+pub fn is_fortuneo_account(account: &Account) -> bool {
+    account
+        .external_account_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("ft_"))
+        || account.provider.as_deref() == Some(super::providers::FORTUNEO)
+}
+
+/// Whether the once-per-cycle member sweep covers this account. Sidecar-bank accounts are
+/// reconstructed by their own job's post-commit sweep, Fortuneo by its own after_commit pass
+/// (scoped to complete ledgers) and IBKR by its guarded trade-history importer, so the sweep
+/// leaves them out to never reconstruct an account twice.
+fn kept_by_member_sweep(account: &Account, explicit_ids: bool) -> bool {
+    if explicit_ids {
+        return true;
+    }
+    if is_fortuneo_account(account) || account.provider.as_deref() == Some("Interactive Brokers") {
+        return false;
+    }
+    !account
+        .provider
+        .as_deref()
+        .is_some_and(|p| super::providers::SIDECAR_PROVIDERS.contains(&p))
+}
+
+/// Rebuilds the history holes of every eligible synced (non-manual) account owned by `member_id`,
+/// anchored on each account's latest snapshot. Runs after an import, in its own transaction that
+/// takes the member row lock (`family_member FOR UPDATE`) at `READ COMMITTED` isolation: a waiting
+/// sweep blocks until any in-flight member-locking sync commits, then reads the freshly committed
+/// anchor and ledger while holding the lock through commit (under PostgreSQL `REPEATABLE READ`,
+/// the snapshot is fixed before waiting on `FOR UPDATE`, which would read stale pre-commit data).
+/// Each eligible account is wrapped in a savepoint, so one account's failure rolls back only its
+/// own writes. Every FX rate the sweep can need is resolved before the write transaction opens and
+/// served from a frozen in-memory view, so no provider is awaited while the transaction is held.
+/// A failure is logged by the callers and never fails the sync. Returns how many snapshots were
+/// created. Sidecar-bank accounts are left out: their own queued job sweeps them after its
+/// commit, so an account is never reconstructed by two sweeps.
 pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> AppResult<usize> {
+    sweep(state, member_id, None).await
+}
+
+/// Rebuilds the history holes of the accounts `provider` wrote for `member_id`, after that
+/// provider's own job committed — scoped to the job's bank, not to every sidecar account of the
+/// member. Same transaction discipline as [`reconstruct_member_accounts`].
+pub async fn reconstruct_provider_accounts(
+    state: &AppState,
+    member_id: i64,
+    provider: &str,
+) -> AppResult<usize> {
+    let ids: Vec<i64> = crate::db::query_scalar(
+        "SELECT a.id FROM account a \
+         WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
+           AND a.provider = $2",
+    )
+    .bind(member_id)
+    .bind(provider)
+    .fetch_all(&mut state.db.pool_handle())
+    .await?;
+    reconstruct_accounts(state, member_id, &ids).await
+}
+
+async fn sweep(state: &AppState, member_id: i64, account_ids: Option<&[i64]>) -> AppResult<usize> {
     let today = state.clock.today();
     let now = state.clock.now();
     let zone = state.clock.zone();
-    // Resolve the rates of every account and transaction currency of the member first.
-    let needs =
-        super::valuation::currency_needs_of_member(&mut state.db.pool_handle(), member_id).await?;
+    // Resolve only the currencies of live, synced target accounts (and their synced rows) before
+    // opening the write transaction.
+    let needs = currency_needs(&mut state.db.pool_handle(), member_id, account_ids).await?;
     state.ledger.prices.prefetch(&needs, today).await;
     let mut rates = HashMap::new();
     for currency in needs.currencies() {
@@ -113,16 +212,23 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
         );
     }
     let prices = FrozenRates { rates };
+    // READ COMMITTED on purpose: under PostgreSQL REPEATABLE READ the snapshot is fixed before
+    // waiting on `FOR UPDATE`, which would read stale pre-commit data from a concurrent sync.
     let mut tx = state.db.begin().await?;
-    if matches!(tx, DbTx::Postgres(_)) {
-        crate::db::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            .execute(&mut tx.as_handle())
-            .await?;
-    }
     super::members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
-    let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
+    let list = match account_ids {
+        Some(ids) => {
+            super::accounts::find_by_ids_and_member(&mut tx.as_handle(), ids, member_id).await?
+        }
+        None => super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?,
+    };
     let mut total = 0usize;
-    for account in list.iter().filter(|a| !a.is_manual) {
+    // Skip manual, liability and non-ledger accounts before opening savepoints or querying
+    // anchors, avoiding N+1 queries on accounts that reconstruct() would immediately ignore.
+    for account in list
+        .iter()
+        .filter(|a| is_reconstructable_account(a) && kept_by_member_sweep(a, account_ids.is_some()))
+    {
         // A nested savepoint per account: a failed account rolls back alone, the others keep
         // their results.
         let mut savepoint = tx.begin().await?;
@@ -144,6 +250,12 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
                 account,
                 &prices,
                 anchor.balance,
+                // Explicit signal: a securities account whose connector reports no cash balance
+                // has a holdings-only anchor (IBKR/TR-style); one with a cash balance carries
+                // the pocket in its anchor.
+                // None means the connector never reports a cash pocket (IBKR/TR);
+                // Some(0) is a real, emptied pocket whose deposits must still replay.
+                account.cash_balance.is_none(),
                 anchor.date,
                 now,
                 zone,
@@ -171,6 +283,71 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
     }
     tx.commit().await?;
     Ok(total)
+}
+
+async fn currency_needs(
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    account_ids: Option<&[i64]>,
+) -> sqlx::Result<PriceNeeds> {
+    // Only account types the sweep can actually reconstruct: an excluded account must not add
+    // provider work to the FX prefetch.
+    let eligible_types: Vec<String> = AccountType::ALL
+        .iter()
+        .filter(|t| is_reconstructable_type(**t))
+        .map(|t| t.as_str().to_owned())
+        .collect();
+    let currencies: Vec<String> = match account_ids {
+        Some(ids) => {
+            crate::db::query_scalar(
+                "SELECT DISTINCT a.currency FROM account a \n                 WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
+                   AND a.id = ANY($2) AND a.type::text = ANY($3) \
+                 UNION SELECT DISTINCT t.native_currency FROM \"transaction\" t \
+                 JOIN account a ON a.id = t.account_id \
+                 WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false \
+                   AND a.id = ANY($2) AND a.type::text = ANY($3) \
+                   AND t.is_manual = false AND t.native_currency IS NOT NULL",
+            )
+            .bind(member_id)
+            .bind(ids)
+            .bind(&eligible_types)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+        None => {
+            let providers: Vec<String> = super::providers::SIDECAR_PROVIDERS
+                .iter()
+                .map(|p| p.to_string())
+                .collect();
+            let provider_sql = concat!(
+                "AND (a.provider IS NULL OR (a.provider <> ALL($3) AND a.provider <> 'Interactive Brokers')) ",
+                "AND (a.external_account_id IS NULL OR substr(a.external_account_id, 1, 3) <> 'ft_')"
+            );
+            let query = format!(
+                "SELECT DISTINCT a.currency FROM account a
+                 WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false
+                   AND a.type::text = ANY($2)
+                   {provider_sql}
+                 UNION SELECT DISTINCT t.native_currency FROM \"transaction\" t
+                 JOIN account a ON a.id = t.account_id
+                 WHERE a.member_id = $1 AND a.deleted_at IS NULL AND a.is_manual = false
+                   AND a.type::text = ANY($2)
+                   {provider_sql}
+                   AND t.is_manual = false AND t.native_currency IS NOT NULL"
+            );
+            crate::db::query_scalar(&query)
+            .bind(member_id)
+            .bind(&eligible_types)
+            .bind(&providers)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+    };
+    let mut needs = PriceNeeds::default();
+    for currency in &currencies {
+        needs.currency(currency);
+    }
+    Ok(needs)
 }
 
 /// Net movement and positive/negative legs booked on one calendar day, in the walk's currency.
@@ -255,7 +432,8 @@ async fn cash(
     };
     let existing_snaps =
         snapshots::find_by_account_between(conn, account.id, oldest, as_of).await?;
-    let mut existing: HashSet<NaiveDate> = existing_snaps.iter().map(|s| s.date).collect();
+    let mut existing: HashMap<NaiveDate, Decimal> =
+        existing_snaps.iter().map(|s| (s.date, s.balance)).collect();
     let anchor_walk = match rate {
         Some(r) => divide(balance_as_of_eur, r, 8, HALF_UP),
         None => balance_as_of_eur,
@@ -337,11 +515,14 @@ struct Position {
 /// when the new one is priced from that day on, a purchase of it: see [`conversions`]. The
 /// holdings anchor is computed after those, so a converted line is not also taken off before its
 /// conversion day.
+#[allow(clippy::too_many_arguments)]
 async fn securities(
     conn: &mut DbHandle<'_>,
     account: &Account,
     prices: &dyn PriceRead,
     ledger: &[Transaction],
+    balance_as_of_eur: Decimal,
+    holdings_only_anchor: bool,
     as_of: NaiveDate,
     zone: Tz,
 ) -> AppResult<Vec<NewSnapshot>> {
@@ -380,23 +561,30 @@ async fn securities(
     // bring in. A conversion on `as_of` itself is read too: the replay never applies it (it stops
     // the day before), but today's holdings already show it, so the anchor must count its sale.
     let movements = conversion_movements(ledger, as_of);
+    // Both spellings of every ticker: price_snapshot may store the upper-cased one.
     let tickers: Vec<String> = trades
         .iter()
         .chain(movements.iter())
         .filter_map(|tx| tx.ticker.clone())
         .chain(holdings.iter().map(|h| h.ticker.clone()))
+        .flat_map(|t| [t.clone(), t.to_uppercase()])
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    // The anchor date is priced too, to value the holdings there and derive the cash at anchor.
     let prices_map: HashMap<(String, NaiveDate), Decimal> =
-        super::prices::price_history(&mut *conn, &tickers, first_day, last_day)
+        super::prices::price_history(&mut *conn, &tickers, first_day, as_of)
             .await?
             .into_iter()
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
     // No price data at all over the replay window (empty price_snapshot, or a failed backfill):
     // draw nothing rather than freezing flat fixed-line values a later sync could never overwrite.
-    if prices_map.is_empty() {
+    // The anchor date's own price does not count: it is outside the replayed days.
+    let window_has_prices = prices_map
+        .keys()
+        .any(|(_, d)| *d >= first_day && *d <= last_day);
+    if !window_has_prices {
         return Ok(Vec::new());
     }
     // "Without a price" means never priced, at any date and under any key: a listed line priced
@@ -451,15 +639,179 @@ async fn securities(
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
     let excess = unrecorded_exits(&holdings, &anchor_trades);
 
+    // Cash pocket: every synced row dated on or before the anchor is a cash event -- trades move
+    // cash through their execution price and fees, any other row (deposit, dividend, fee...) by
+    // its amount. A BUY/SELL row without ticker or quantity cannot be replayed: skip the account
+    // rather than write history from an incomplete trade stream.
+    let is_trade = |tx: &&Transaction| {
+        matches!(
+            tx.tx_type,
+            Some(TransactionType::Buy | TransactionType::Sell)
+        ) && tx.ticker.is_some()
+            && tx.quantity.is_some()
+    };
+    let mut events: Vec<&Transaction> = ledger.iter().filter(|tx| tx.date <= as_of).collect();
+    events.sort_by_key(|tx| tx.date);
+    if events.iter().any(|tx| {
+        matches!(
+            tx.tx_type,
+            Some(TransactionType::Buy | TransactionType::Sell)
+        ) && (tx.ticker.is_none() || tx.quantity.is_none())
+    }) {
+        tracing::warn!(
+            "History reconstruction skipped account {}: a synced trade lacks ticker or quantity, the position replay is unknown",
+            account.id
+        );
+        return Ok(Vec::new());
+    }
+    // Replay the whole trade stream once to value the holdings at the anchor; a held line with no
+    // price on the anchor date makes the cash at anchor unknown: skip the account. A holdings-only
+    // anchor has no cash to derive, so it needs no anchor price.
+    let mut final_held: BTreeMap<String, Position> = BTreeMap::new();
+    for trade in &trades {
+        apply(&mut final_held, trade, prices).await?;
+    }
+    let mut anchor_value = Decimal::ZERO;
+    for (ticker, position) in &final_held {
+        if holdings_only_anchor {
+            break;
+        }
+        let upper = ticker.to_uppercase();
+        let quantity = position.quantity - excess.get(&upper).copied().unwrap_or_default();
+        if quantity <= Decimal::ZERO || fixed_tickers.contains(&upper) {
+            continue;
+        }
+        // The anchor date is priced when it has a snapshot; otherwise the latest price on or
+        // before it stands in for it.
+        // The anchor date is priced when it has a snapshot; otherwise the latest price on or
+        // before it stands in for it (both spellings of the ticker).
+        let upper = ticker.to_uppercase();
+        let price = prices_map
+            .get(&(ticker.clone(), as_of))
+            .copied()
+            .or_else(|| {
+                prices_map
+                    .iter()
+                    .filter(|((t, d), _)| t.to_uppercase() == upper && *d <= as_of)
+                    .max_by_key(|((_, d), _)| *d)
+                    .map(|(_, p)| *p)
+            });
+        let Some(price) = price else {
+            tracing::warn!(
+                "History reconstruction skipped account {}: no price for {} on or before the anchor date, the cash is unknown",
+                account.id,
+                ticker
+            );
+            return Ok(Vec::new());
+        };
+        anchor_value = anchor_value
+            .checked_add(quantity.checked_mul(price).ok_or_else(overflow)?)
+            .ok_or_else(overflow)?;
+    }
+    anchor_value = anchor_value
+        .checked_add(fixed_on(&fixed, as_of, &final_held, &excess, &traded)?.0)
+        .ok_or_else(overflow)?;
+    // A holdings-only anchor has no cash pocket to derive: the balance is the securities value.
+    let cash_at_anchor = if holdings_only_anchor {
+        Decimal::ZERO
+    } else {
+        balance_as_of_eur - anchor_value
+    };
+
+    let mut effects: Vec<Decimal> = Vec::with_capacity(events.len());
+    for event in &events {
+        if holdings_only_anchor && is_trade(event) {
+            // No cash pocket: the trade's cash leg is discarded, not converted.
+            effects.push(Decimal::ZERO);
+            continue;
+        }
+        if is_trade(event) {
+            // A trade without an execution price still moved cash by its recorded amount.
+            let effect = match event.price_per_unit {
+                Some(price) => {
+                    let quantity = event.quantity.unwrap_or(Decimal::ZERO).abs();
+                    let gross = to_eur_or_fail(
+                        prices,
+                        quantity.checked_mul(price).ok_or_else(overflow)?,
+                        &event.native_currency,
+                    )
+                    .await?;
+                    let fees = to_eur_or_fail(
+                        prices,
+                        event.fees.map(|f| f.abs()).unwrap_or(Decimal::ZERO),
+                        &event.native_currency,
+                    )
+                    .await?;
+                    if event.tx_type == Some(TransactionType::Buy) {
+                        Decimal::ZERO
+                            .checked_sub(gross.checked_add(fees).ok_or_else(overflow)?)
+                            .ok_or_else(overflow)?
+                    } else {
+                        gross.checked_sub(fees).ok_or_else(overflow)?
+                    }
+                }
+                None => to_eur_or_fail(prices, event.amount, &event.native_currency).await?,
+            };
+            effects.push(effect);
+        } else {
+            effects.push(to_eur_or_fail(prices, event.amount, &event.native_currency).await?);
+        }
+    }
+    // A holdings-only anchor has no cash pocket: trades are internal share/cash conversions and
+    // must not be walked as cash movements, or earlier days would be double-counted.
+    if holdings_only_anchor {
+        for (event, effect) in events.iter().zip(effects.iter_mut()) {
+            if is_trade(event) {
+                *effect = Decimal::ZERO;
+            }
+        }
+    }
+    // Walk the cash backward: before the first event the account held only that cash.
+    let effects_total = effects.iter().try_fold(Decimal::ZERO, |acc, e| {
+        acc.checked_add(*e).ok_or_else(overflow)
+    })?;
+    let mut cash = cash_at_anchor
+        .checked_sub(effects_total)
+        .ok_or_else(overflow)?;
+    // Reconcile against the latest stored snapshot before the first event too: a movement
+    // missing between it and the anchor would otherwise go unnoticed.
+    let first_event_day = events.first().map(|tx| tx.date).unwrap_or(first_day);
+    if let Some(pre) =
+        snapshots::find_latest_on_or_before(conn, account.id, first_event_day - Days::new(1), None)
+            .await?
+    {
+        let implied = round8(cash);
+        if (implied - pre.balance).abs() > Decimal::new(1, 2) {
+            tracing::warn!(
+                "History reconstruction skipped account {}: its ledger does not reconcile with the snapshot of {} before the first movement (implied {}, stored {})",
+                account.id,
+                pre.date,
+                implied,
+                pre.balance
+            );
+            return Ok(Vec::new());
+        }
+    }
+
     let mut created = Vec::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
     let mut next = 0;
+    let mut ev = 0;
     let mut day = first_day;
     while day < as_of {
         while next < trades.len() && trades[next].date <= day {
             apply(&mut held, trades[next], prices).await?;
             next += 1;
         }
+        while ev < events.len() && events[ev].date <= day {
+            cash = cash.checked_add(effects[ev]).ok_or_else(overflow)?;
+            ev += 1;
+        }
+        // The derived balance is the full account value: securities plus the cash pocket. A
+        // stored day the replay cannot reconcile skips the whole account instead of filling
+        // holes from an unreconciled replay.
+        // A stored day the replay cannot value (e.g. a weekend or holiday with no
+        // price_snapshot) is skipped, not reconciled: it cannot contradict the replay.
         if let Some((value, invested)) = value_on(
             day,
             &held,
@@ -467,8 +819,20 @@ async fn securities(
             &fixed_tickers,
             fixed_on(&fixed, day, &held, &excess, &traded)?,
             &prices_map,
+            cash,
         )? {
-            add_if_absent(&mut created, account, day, value, invested, &mut existing);
+            if let Some(stored) = existing.get(&day) {
+                if (value - stored).abs() > Decimal::new(1, 2) {
+                    tracing::warn!(
+                        "History reconstruction skipped account {}: its ledger does not reconcile with the stored snapshot of {}",
+                        account.id,
+                        day
+                    );
+                    return Ok(Vec::new());
+                }
+            } else if value > Decimal::ZERO {
+                add_if_absent(&mut created, account, day, value, invested, &mut existing);
+            }
         }
         day = day + Days::new(1);
     }
@@ -1098,6 +1462,7 @@ fn value_on(
     fixed_tickers: &HashSet<String>,
     (fixed_value, fixed_basis): (Decimal, Decimal),
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
+    cash: Decimal,
 ) -> AppResult<Option<(Decimal, Decimal)>> {
     // The priced positions keep their rule (an unknown cost makes their basis their value, so no
     // gain is claimed on them); the fixed lines' basis is known and added apart, so one unknown
@@ -1132,13 +1497,18 @@ fn value_on(
             _ => None,
         };
     }
-    let value = priced_value.checked_add(fixed_value).ok_or_else(overflow)?;
+    // The derived balance is the full account value: securities plus the cash pocket, rounded
+    // once so both engines agree.
+    let value = priced_value
+        .checked_add(fixed_value)
+        .and_then(|v| v.checked_add(cash))
+        .ok_or_else(overflow)?;
     let invested = basis
         .unwrap_or(priced_value)
         .checked_add(fixed_basis)
+        .and_then(|v| v.checked_add(cash))
         .ok_or_else(overflow)?;
-    let value = round8(value);
-    Ok((value > Decimal::ZERO).then(|| (value, round8(invested))))
+    Ok(Some((round8(value), round8(invested))))
 }
 
 async fn existing_dates(
@@ -1146,12 +1516,12 @@ async fn existing_dates(
     account_id: i64,
     from: NaiveDate,
     to: NaiveDate,
-) -> sqlx::Result<HashSet<NaiveDate>> {
+) -> sqlx::Result<HashMap<NaiveDate, Decimal>> {
     Ok(
         snapshots::find_by_account_between(conn, account_id, from, to)
             .await?
             .into_iter()
-            .map(|s| s.date)
+            .map(|s| (s.date, s.balance))
             .collect(),
     )
 }
@@ -1167,9 +1537,10 @@ fn add_if_absent(
     date: NaiveDate,
     balance: Decimal,
     invested: Decimal,
-    existing: &mut HashSet<NaiveDate>,
+    existing: &mut HashMap<NaiveDate, Decimal>,
 ) {
-    if existing.insert(date) {
+    if let std::collections::hash_map::Entry::Vacant(entry) = existing.entry(date) {
+        entry.insert(balance);
         created.push(NewSnapshot::derived(account.id, date, balance, invested));
     }
 }
@@ -1184,11 +1555,9 @@ async fn persist(
         return Ok(0);
     }
     // ON CONFLICT DO NOTHING: a concurrent sync may have written the same date first, and a plain
-    // INSERT conflict would abort the enclosing PostgreSQL transaction.
-    let mut written = 0u64;
-    for snapshot in created {
-        written += snapshots::insert_if_absent(&mut *conn, snapshot, now).await?;
-    }
+    // INSERT conflict would abort the enclosing PostgreSQL transaction; batching avoids one SQL
+    // round-trip per reconstructed day.
+    let written = snapshots::insert_if_absent_batch(&mut *conn, created, now).await?;
     tracing::info!(
         "Reconstructed {} balance snapshot(s) from the ledger (account={})",
         written,
