@@ -5,12 +5,13 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::db::DbHandle;
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use super::query::Params;
 use super::scale::column;
 use crate::AppState;
 use crate::accounts::instrument_logo::{self, LogoUrls};
@@ -28,6 +29,7 @@ use crate::routes::Routes;
 
 pub fn register(routes: &mut Routes) {
     routes
+        .get("/api/accounts/holdings", list_batch)
         .get("/api/accounts/{id}/holdings", list)
         .put("/api/accounts/{id}/holdings/{ticker}", update)
         .delete("/api/accounts/{id}/holdings/{ticker}", remove);
@@ -118,6 +120,162 @@ pub async fn owned_holdings(
     Ok(holdings_of(conn, prices, crypto_logos, &account, today).await?)
 }
 
+/// Batched `owned_holdings` across several accounts owned by `member_id`.
+/// Returns 404 if any requested account does not exist, is soft-deleted, or is not owned by
+/// `member_id` (same owner-only rule as `GET /api/accounts/{id}/holdings`).
+pub async fn owned_holdings_batch(
+    conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
+    crypto_logos: &dyn crate::accounts::positions::CryptoLogoRead,
+    account_ids: &[i64],
+    member_id: i64,
+    today: NaiveDate,
+) -> AppResult<HashMap<i64, Vec<HoldingResponse>>> {
+    let requested: BTreeSet<i64> = account_ids.iter().copied().collect();
+    if requested.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let unique_ids: Vec<i64> = requested.iter().copied().collect();
+    let accounts_list =
+        accounts::find_by_ids_and_member(&mut *conn, &unique_ids, member_id).await?;
+    if accounts_list.len() != requested.len() {
+        return Err(accounts::account_not_found());
+    }
+
+    let lines_by_account = by_price_desc_for_accounts(&mut *conn, &unique_ids).await?;
+
+    let mut non_crypto_isins = BTreeSet::new();
+    let mut non_crypto_tickers = BTreeSet::new();
+    let mut crypto_tickers = BTreeSet::new();
+    let mut non_crypto_logo_tickers = BTreeSet::new();
+    let mut crypto_logo_tickers = BTreeSet::new();
+
+    for account in &accounts_list {
+        let Some(lines) = lines_by_account.get(&account.id) else {
+            continue;
+        };
+        let is_crypto = account.account_type == AccountType::Crypto;
+        if is_crypto {
+            crypto_logo_tickers.extend(valuation::tickers_of(lines));
+        } else {
+            non_crypto_logo_tickers.extend(valuation::tickers_of(lines));
+        }
+        if providers::is_never_market_priced(account) {
+            continue;
+        }
+        for h in lines {
+            match (is_crypto, &h.isin) {
+                (false, Some(isin)) => {
+                    non_crypto_isins.insert(isin.clone());
+                }
+                (true, _) if !java_is_blank(&h.ticker) => {
+                    crypto_tickers.insert(h.ticker.to_uppercase());
+                }
+                (false, None) if !java_is_blank(&h.ticker) => {
+                    non_crypto_tickers.insert(h.ticker.to_uppercase());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let isin_quotes = if non_crypto_isins.is_empty() {
+        HashMap::new()
+    } else {
+        prices.isin_quotes(&non_crypto_isins, today).await
+    };
+    for account in &accounts_list {
+        if account.account_type == AccountType::Crypto || providers::is_never_market_priced(account)
+        {
+            continue;
+        }
+        let Some(lines) = lines_by_account.get(&account.id) else {
+            continue;
+        };
+        for h in lines {
+            if let Some(isin) = &h.isin
+                && !isin_quotes.contains_key(isin)
+                && !java_is_blank(&h.ticker)
+            {
+                non_crypto_tickers.insert(h.ticker.to_uppercase());
+            }
+        }
+    }
+
+    let non_crypto_logos = if non_crypto_logo_tickers.is_empty() {
+        HashMap::new()
+    } else {
+        instrument_logo::stored_urls(&mut *conn, &non_crypto_logo_tickers).await?
+    };
+
+    let (mut non_crypto_quotes, crypto_quotes, crypto_logos_raw) = tokio::join!(
+        async {
+            if non_crypto_tickers.is_empty() {
+                HashMap::new()
+            } else {
+                prices.quotes(&non_crypto_tickers, false, today).await
+            }
+        },
+        async {
+            if crypto_tickers.is_empty() {
+                HashMap::new()
+            } else {
+                prices.quotes(&crypto_tickers, true, today).await
+            }
+        },
+        async {
+            if crypto_logo_tickers.is_empty() {
+                HashMap::new()
+            } else {
+                crypto_logos.logo_urls(&crypto_logo_tickers).await
+            }
+        },
+    );
+    non_crypto_quotes.extend(isin_quotes);
+
+    let crypto_logos_map: HashMap<String, LogoUrls> = crypto_logos_raw
+        .into_iter()
+        .map(|(ticker, url)| {
+            (
+                ticker,
+                LogoUrls {
+                    light: Some(url),
+                    dark: None,
+                },
+            )
+        })
+        .collect();
+    let empty_quotes = HashMap::new();
+
+    let mut result = HashMap::with_capacity(accounts_list.len());
+    for account in &accounts_list {
+        let lines = lines_by_account
+            .get(&account.id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let quotes = if providers::is_never_market_priced(account) {
+            &empty_quotes
+        } else if account.account_type == AccountType::Crypto {
+            &crypto_quotes
+        } else {
+            &non_crypto_quotes
+        };
+        let logos = if account.account_type == AccountType::Crypto {
+            &crypto_logos_map
+        } else {
+            &non_crypto_logos
+        };
+        result.insert(
+            account.id,
+            lines
+                .iter()
+                .map(|h| to_response(account, h, quotes, logos))
+                .collect(),
+        );
+    }
+    Ok(result)
+}
+
 /// findByAccountIdOrderByCurrentPriceDesc as PostgreSQL answers it for Java:
 /// `ORDER BY current_price DESC NULLS FIRST, ticker ASC`, sorted in Rust with exact `Decimal`
 /// comparison so SQLite (which stores `NUMERIC` as canonical `TEXT`) produces identical ordering.
@@ -132,6 +290,31 @@ async fn by_price_desc(db: impl DbExec<'_>, account_id: i64) -> sqlx::Result<Vec
     rows.iter_mut().for_each(fix_holding);
     sort_by_price_desc(&mut rows);
     Ok(rows)
+}
+
+async fn by_price_desc_for_accounts(
+    db: impl DbExec<'_>,
+    account_ids: &[i64],
+) -> sqlx::Result<HashMap<i64, Vec<AccountHolding>>> {
+    if account_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut rows: Vec<AccountHolding> = db::query_as(&format!(
+        "SELECT {HOLDING_COLUMNS} FROM account_holding h WHERE h.account_id = ANY($1) \
+         ORDER BY h.account_id, h.ticker"
+    ))
+    .bind(account_ids)
+    .fetch_all(db)
+    .await?;
+    rows.iter_mut().for_each(fix_holding);
+    let mut grouped: HashMap<i64, Vec<AccountHolding>> = HashMap::new();
+    for row in rows {
+        grouped.entry(row.account_id).or_default().push(row);
+    }
+    for lines in grouped.values_mut() {
+        sort_by_price_desc(lines);
+    }
+    Ok(grouped)
 }
 
 fn sort_by_price_desc(rows: &mut [AccountHolding]) {
@@ -217,6 +400,25 @@ fn to_response(
         price_stale: valued.price_stale,
         provider_wealth_tier: holding.provider_wealth_tier,
     }
+}
+
+async fn list_batch(
+    State(state): State<AppState>,
+    auth: Auth,
+    RawQuery(query): RawQuery,
+) -> AppResult<axum::Json<HashMap<i64, Vec<HoldingResponse>>>> {
+    let ids = Params::parse(query.as_deref()).required_longs("accountIds")?;
+    let mut conn = state.db.pool_handle();
+    let lines = owned_holdings_batch(
+        &mut conn,
+        &*state.ledger.prices,
+        &*state.accounts.crypto_logos,
+        &ids,
+        auth.member_id,
+        state.clock.today(),
+    )
+    .await?;
+    Ok(axum::Json(lines))
 }
 
 async fn list(

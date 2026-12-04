@@ -393,4 +393,33 @@ describe('AllocationTargetsModal', () => {
     expect(screen.getByText(masked, { normalizer: (s) => s })).toBeInTheDocument()
     expect(screen.queryByText(/1\s234/)).not.toBeInTheDocument()
   })
+
+  it('disables Save on negative expenses or out-of-range tier percentages and surfaces save errors', () => {
+    useSaveAllocationTargets.mockReturnValue({
+      mutate,
+      reset: vi.fn(),
+      isPending: false,
+      error: new Error('Server rejected targets'),
+    })
+
+    render(
+      <AllocationTargetsModal open onOpenChange={vi.fn()} targets={baseTargets} />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Server rejected targets')
+
+    const expensesInput = screen.getByLabelText('analysis.targets.expenses')
+    fireEvent.change(expensesInput, { target: { value: '-500' } })
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled()
+
+    fireEvent.change(expensesInput, { target: { value: '1500' } })
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled()
+
+    // Negative tier (-10) balanced by 110 still sums to 100, but must stay disabled.
+    const cryptoInput = screen.getByLabelText('analysis.tiers.CRYPTO')
+    const equityInput = screen.getByLabelText('analysis.tiers.EQUITY')
+    fireEvent.change(cryptoInput, { target: { value: '-10' } })
+    fireEvent.change(equityInput, { target: { value: '70' } })
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled()
+  })
 })

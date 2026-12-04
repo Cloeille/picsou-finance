@@ -16,6 +16,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '
 import { Separator } from '@/components/ui/separator'
 import { ArrowCounterClockwise, CircleNotch, Plus, X } from '@phosphor-icons/react'
 import { cn, formatPercent, localeFromLanguage, parseAmount } from '@/lib/utils'
+import { extractErrorMessage } from '@/lib/errors'
 import { useMoney } from '@/hooks/use-money'
 import type { GoalMonthEntry, GoalProgress } from '@/types/api'
 
@@ -464,8 +465,16 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
 
   const [overrideValue, setOverrideValue] = useState(entry.override?.toString() ?? '')
   const [manualValue, setManualValue] = useState(entry.manualActual?.toString() ?? '')
+  const [overrideValidationError, setOverrideValidationError] = useState<string | null>(null)
+  const [manualValidationError, setManualValidationError] = useState<string | null>(null)
 
   const busy = setOverride.isPending || deleteOverride.isPending || setManual.isPending || deleteManual.isPending
+  const overrideError = overrideValidationError
+    ?? (setOverride.error ? extractErrorMessage(setOverride.error, t('common.error')) : null)
+    ?? (deleteOverride.error ? extractErrorMessage(deleteOverride.error, t('common.error')) : null)
+  const manualError = manualValidationError
+    ?? (setManual.error ? extractErrorMessage(setManual.error, t('common.error')) : null)
+    ?? (deleteManual.error ? extractErrorMessage(deleteManual.error, t('common.error')) : null)
 
   return (
     <Card className={className}>
@@ -497,17 +506,34 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
             <div className="relative">
               <NumericInput
                 value={overrideValue}
-                onChange={e => setOverrideValue(e.target.value)}
+                onChange={e => {
+                  setOverrideValue(e.target.value)
+                  setOverrideValidationError(null)
+                  if (!busy) {
+                    setOverride.reset?.()
+                    deleteOverride.reset?.()
+                  }
+                }}
                 placeholder={money.quantity(entry.objective)}
                 className="pr-8"
               />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">€</span>
             </div>
+            {overrideError && (
+              <p role="alert" className="text-sm text-destructive">{overrideError}</p>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setOverrideValue(String(entry.objective))}
+                onClick={() => {
+                  setOverrideValue(String(entry.objective))
+                  setOverrideValidationError(null)
+                  if (!busy) {
+                    setOverride.reset?.()
+                    deleteOverride.reset?.()
+                  }
+                }}
               >
                 {t('goals.calculatedObjective')}
               </Button>
@@ -516,7 +542,12 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
                 disabled={busy}
                 onClick={() => {
                   const amount = parseAmount(overrideValue)
-                  if (isNaN(amount) || amount < 0) return
+                  if (!Number.isFinite(amount) || amount < 0) {
+                    setOverrideValidationError(t('common.error'))
+                    return
+                  }
+                  setOverrideValidationError(null)
+                  deleteOverride.reset?.()
                   setOverride.mutate({ id: goalId, ym: entry.yearMonth, amount })
                 }}
               >
@@ -529,7 +560,11 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
                   size="sm"
                   className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
                   disabled={busy}
-                  onClick={() => deleteOverride.mutate({ id: goalId, ym: entry.yearMonth })}
+                  onClick={() => {
+                    setOverrideValidationError(null)
+                    setOverride.reset?.()
+                    deleteOverride.mutate({ id: goalId, ym: entry.yearMonth })
+                  }}
                 >
                   <ArrowCounterClockwise className="size-3.5" aria-hidden="true" />
                   {t('goals.resetOverride')}
@@ -547,18 +582,35 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
             <div className="relative">
               <NumericInput
                 value={manualValue}
-                onChange={e => setManualValue(e.target.value)}
+                onChange={e => {
+                  setManualValue(e.target.value)
+                  setManualValidationError(null)
+                  if (!busy) {
+                    setManual.reset?.()
+                    deleteManual.reset?.()
+                  }
+                }}
                 placeholder={entry.actual != null ? money.quantity(entry.actual) : ''}
                 className="pr-8"
               />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">€</span>
             </div>
+            {manualError && (
+              <p role="alert" className="text-sm text-destructive">{manualError}</p>
+            )}
             <div className="flex flex-wrap gap-2">
               {entry.actual != null && (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setManualValue(entry.actual!.toString())}
+                  onClick={() => {
+                    setManualValue(entry.actual!.toString())
+                    setManualValidationError(null)
+                    if (!busy) {
+                      setManual.reset?.()
+                      deleteManual.reset?.()
+                    }
+                  }}
                 >
                   {t('goals.fromAccounts')}
                 </Button>
@@ -568,7 +620,12 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
                 disabled={busy}
                 onClick={() => {
                   const amount = parseAmount(manualValue)
-                  if (isNaN(amount) || amount < 0) return
+                  if (!Number.isFinite(amount) || amount < 0) {
+                    setManualValidationError(t('common.error'))
+                    return
+                  }
+                  setManualValidationError(null)
+                  deleteManual.reset?.()
                   setManual.mutate({ id: goalId, ym: entry.yearMonth, amount })
                 }}
               >
@@ -581,7 +638,11 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
                   size="sm"
                   className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
                   disabled={busy}
-                  onClick={() => deleteManual.mutate({ id: goalId, ym: entry.yearMonth })}
+                  onClick={() => {
+                    setManualValidationError(null)
+                    setManual.reset?.()
+                    deleteManual.mutate({ id: goalId, ym: entry.yearMonth })
+                  }}
                 >
                   <ArrowCounterClockwise className="size-3.5" aria-hidden="true" />
                   {t('goals.resetManual')}

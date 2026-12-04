@@ -19,7 +19,7 @@ use crate::accounts::positions::CryptoLogoRead;
 use crate::accounts::seams::{
     BankLogos as AccountBankLogos, ConnectionKind, ConnectionRef, ConnectionRemoval,
     DashboardGoals, IntradayPrices, IsinResolver as AccountIsinResolver, PropertyValuer,
-    RemovedConnection,
+    RemovalLock, RemovedConnection,
 };
 use crate::accounts::security::{
     AmbiguousSectorCollision as AccountAmbiguousSectorCollision,
@@ -232,7 +232,7 @@ impl WealthAccountResponses for AccountsToResponse {
         conn: &mut DbHandle<'_>,
         accounts: &[Account],
         preloaded_batch: Option<&crate::ledger::valuation::ValuationBatch>,
-    ) -> AppResult<std::collections::HashMap<i64, Value>> {
+    ) -> AppResult<std::collections::HashMap<i64, (Value, Option<rust_decimal::Decimal>)>> {
         let responses = crate::accounts::dto::to_responses_batch(
             conn,
             &*state.ledger.prices,
@@ -243,9 +243,13 @@ impl WealthAccountResponses for AccountsToResponse {
         .await?;
         let mut out = std::collections::HashMap::with_capacity(responses.len());
         for (id, response) in responses {
+            let live_eur = response.current_balance_eur;
             out.insert(
                 id,
-                serde_json::to_value(response).map_err(AppError::internal)?,
+                (
+                    serde_json::to_value(response).map_err(AppError::internal)?,
+                    Some(live_eur),
+                ),
             );
         }
         Ok(out)
@@ -533,11 +537,48 @@ struct SyncConnectionRemoval(StateRef);
 
 #[async_trait]
 impl ConnectionRemoval for SyncConnectionRemoval {
+    fn requires_lock(&self, kind: ConnectionKind) -> bool {
+        matches!(
+            kind,
+            ConnectionKind::Cmes
+                | ConnectionKind::Cic
+                | ConnectionKind::Natixis
+                | ConnectionKind::TradeRepublic
+        )
+    }
+
+    async fn lock_for_removal(&self, kind: ConnectionKind) -> RemovalLock {
+        let Some(state) = self.0.get() else {
+            return RemovalLock::none();
+        };
+        use ConnectionKind as K;
+        match kind {
+            K::Cmes => {
+                RemovalLock::new(kind, state.connectors.cmes_logins.write_lock_owned().await)
+            }
+            K::Cic => RemovalLock::new(kind, state.connectors.cic_logins.write_lock_owned().await),
+            K::Natixis => RemovalLock::new(
+                kind,
+                state.connectors.natixis_logins.write_lock_owned().await,
+            ),
+            K::TradeRepublic => RemovalLock::new(
+                kind,
+                state
+                    .connectors
+                    .trade_republic
+                    .session_write_lock_owned()
+                    .await,
+            ),
+            _ => RemovalLock::none(),
+        }
+    }
+
     async fn remove(
         &self,
         conn: &mut DbHandle<'_>,
         connection: &ConnectionRef,
         member_id: i64,
+        lock: &RemovalLock,
     ) -> AppResult<RemovedConnection> {
         use ConnectionKind as K;
         let state = self
@@ -582,22 +623,22 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             }
             K::Amundi => delete_sidecar(&mut *conn, SidecarBank::Amundi, member_id).await?,
             K::Cmes => {
-                let _guard = state.connectors.cmes_logins.write_lock().await;
+                debug_assert!(lock.covers(K::Cmes));
                 state.connectors.cmes_logins.forget_member(member_id);
                 delete_sidecar(&mut *conn, SidecarBank::Cmes, member_id).await?
             }
             K::Cic => {
-                let _guard = state.connectors.cic_logins.write_lock().await;
+                debug_assert!(lock.covers(K::Cic));
                 state.connectors.cic_logins.forget_member(member_id);
                 delete_sidecar(&mut *conn, SidecarBank::Cic, member_id).await?
             }
             K::Natixis => {
-                let _guard = state.connectors.natixis_logins.write_lock().await;
+                debug_assert!(lock.covers(K::Natixis));
                 state.connectors.natixis_logins.forget_member(member_id);
                 delete_sidecar(&mut *conn, SidecarBank::Natixis, member_id).await?
             }
             K::TradeRepublic => {
-                let _guard = state.connectors.trade_republic.session_write.lock().await;
+                debug_assert!(lock.covers(K::TradeRepublic));
                 state.connectors.trade_republic.bump_generation(member_id);
                 delete_sidecar(&mut *conn, SidecarBank::TradeRepublic, member_id).await?
             }

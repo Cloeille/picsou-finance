@@ -25,7 +25,10 @@ const invalidatesFor = (accountId: number) => [
   ['accounts'],
   ['dashboard'],
   ['history'],
+  ['pnl'],
   ['net-worth-intraday'],
+  ['analysis'],
+  ['goals'],
   // The cash leg is a budget transaction: the transaction list and cashflow follow it.
   ['budget'],
 ]
@@ -96,7 +99,10 @@ export function useCreatePeerLoanFromTransaction() {
       ['accounts'],
       ['dashboard'],
       ['history'],
+      ['pnl'],
       ['net-worth-intraday'],
+      ['analysis'],
+      ['goals'],
       ['budget'],
       ['peer-loans', 'open'],
       ['peer-loans', 'overview'],

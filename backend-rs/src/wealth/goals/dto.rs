@@ -74,12 +74,26 @@ impl GoalRequest {
         errors.not_blank("name", self.name.as_deref());
         errors.size("name", self.name.as_deref(), 0, 200);
         decimal_min(errors, "targetAmount", self.target_amount, "0.01");
+        decimal_max_msg(
+            errors,
+            "targetAmount",
+            self.target_amount,
+            "999999999999.99",
+            None,
+        );
         if self.deadline.is_some_and(|d| d <= today) {
             let message =
                 errors.default_message("must be a future date", "doit être dans le futur");
             errors.add("deadline", message);
         }
         decimal_min(errors, "monthlyAmount", self.monthly_amount, "0.01");
+        decimal_max_msg(
+            errors,
+            "monthlyAmount",
+            self.monthly_amount,
+            "999999999999.99",
+            None,
+        );
         decimal_min(errors, "expectedReturn", self.expected_return, "-100.0");
         decimal_max_msg(
             errors,
@@ -173,6 +187,7 @@ impl Validate for MonthAmountRequest {
     fn validate(&self, errors: &mut Errors) {
         errors.not_null("amount", self.amount.as_ref());
         decimal_min(errors, "amount", self.amount, "0");
+        decimal_max_msg(errors, "amount", self.amount, "999999999999.99", None);
     }
 }
 

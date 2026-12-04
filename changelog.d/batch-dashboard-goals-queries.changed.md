@@ -1,1 +1,0 @@
-- Batch `wealth/goals` queries on `GET /api/dashboard` and `GET /api/goals`, reusing the dashboard's preloaded `ValuationBatch` and account shares and collapsing per-goal/per-account lookups into batched `ANY($1)` queries.

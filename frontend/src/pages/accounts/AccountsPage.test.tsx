@@ -717,5 +717,6 @@ describe('AccountsPage lazy AddAccountModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'accounts.addAccount' }))
     const modal = await screen.findByTestId('add-account-modal')
     expect(modal).toHaveAttribute('data-open', 'true')
+    expect(useHistory).toHaveBeenCalledWith([1], 1200, true)
   })
 })
