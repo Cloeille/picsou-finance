@@ -1,5 +1,6 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
+import { useProfileStore } from '@/stores/profile-store'
 import { familyApi } from './api'
 
 /**
@@ -34,7 +35,7 @@ export function useCreateMember() {
   return useInvalidatingMutation({
     mutationFn: (data: { displayName: string; avatarColor?: string }) =>
       familyApi.createMember(data),
-    invalidates: [['family', 'members']],
+    invalidates: [['family', 'members'], ['family', 'dashboard']],
     awaitRefresh: true,
   })
 }
@@ -51,22 +52,30 @@ export function useCreateUserWithLogin() {
       const { activationLink } = await familyApi.generateActivationLink(member.id)
       return { member, activationLink }
     },
-    invalidates: [['family', 'members']],
+    invalidates: [['family', 'members'], ['family', 'dashboard']],
     awaitRefresh: true,
   })
 }
 
 export function useDeleteMember() {
+  const queryClient = useQueryClient()
   return useInvalidatingMutation({
     mutationFn: (id: number) => familyApi.deleteMember(id),
-    invalidates: [['family', 'members']],
+    onSuccess: (_, id) => {
+      if (useProfileStore.getState().activeMemberId === id) {
+        useProfileStore.getState().reset()
+        void queryClient.invalidateQueries()
+      }
+    },
+    invalidates: [['family', 'members'], ['family', 'dashboard']],
     awaitRefresh: true,
   })
 }
 
 export function useGenerateActivationLink() {
-  return useMutation({
+  return useInvalidatingMutation({
     mutationFn: (id: number) => familyApi.generateActivationLink(id),
+    invalidates: [['family', 'members']],
   })
 }
 
@@ -80,7 +89,7 @@ export function useUpdateSharingSettings() {
   return useInvalidatingMutation({
     mutationFn: (data: { resourceType: string; sharingLevel: string; sharedResourceIds?: number[] }) =>
       familyApi.updateSharingSettings(data),
-    invalidates: (_, variables) => [['family', 'sharing', variables.resourceType]],
+    invalidates: (_, variables) => [['family', 'sharing', variables.resourceType], ['family', 'dashboard']],
     awaitRefresh: true,
   })
 }

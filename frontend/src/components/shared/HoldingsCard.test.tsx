@@ -29,8 +29,8 @@ vi.mock('@/lib/utils', async (importOriginal) => ({
   formatDate: (value: string) => value,
   formatTimeAgo: (value: string) => value,
 }))
-vi.mock('@/components/shared/HoldingDetailModal', () => ({
-  HoldingDetailModal: ({ line }: { line: PortfolioLine | null }) => {
+vi.mock('@/components/shared/HoldingDetailSheet', () => ({
+  HoldingDetailSheet: ({ line }: { line: PortfolioLine | null }) => {
     modalRender(line)
     return line ? <div data-testid="holding-detail-modal">{line.ticker}</div> : null
   },
@@ -309,5 +309,26 @@ describe('HoldingsCard', () => {
     expect(flatPct).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
     expect(flatPct).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
     expect(flatPct).not.toHaveClass('text-muted-foreground')
+  })
+
+  it('lazy-decodes holding logos without mix-blend-mode and applies content-visibility to rows', async () => {
+    vi.stubGlobal('Image', StubImage)
+    setPortfolioData([{ ...normalLine, logoUrl: '/api/instrument-logos/AI.PA' }])
+
+    const { container } = render(<HoldingsCard />)
+
+    await waitFor(() => {
+      const img = container.querySelector('img')
+      expect(img).not.toBeNull()
+      expect(img).toHaveAttribute('loading', 'lazy')
+      expect(img).toHaveAttribute('decoding', 'async')
+    })
+
+    const avatar = container.querySelector('[data-slot="avatar"]')
+    expect(avatar).not.toBeNull()
+    expect(avatar!.className).not.toMatch(/mix-blend-/)
+
+    const listItem = screen.getByRole('listitem')
+    expect(listItem.className).toContain('[content-visibility:auto]')
   })
 })

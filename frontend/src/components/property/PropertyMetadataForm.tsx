@@ -64,9 +64,10 @@ interface PropertyMetadataFormProps {
   accountId: number
   metadata?: RealEstateMetadata
   onSaved?: () => void
+  onCancel?: () => void
 }
 
-export function PropertyMetadataForm({ accountId, metadata, onSaved }: PropertyMetadataFormProps) {
+export function PropertyMetadataForm({ accountId, metadata, onSaved, onCancel }: PropertyMetadataFormProps) {
   const { t } = useTranslation()
   const update = useUpdateRealEstateMetadata()
 
@@ -318,7 +319,12 @@ export function PropertyMetadataForm({ accountId, metadata, onSaved }: PropertyM
         </p>
       )}
 
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        {onCancel && (
+          <Button type="button" variant="outline" onClick={onCancel}>
+            {t('common.cancel')}
+          </Button>
+        )}
         <Button type="submit" disabled={update.isPending || formState.isSubmitting}>
           {update.isPending ? t('common.loading') : t('common.save')}
         </Button>
@@ -331,7 +337,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   return (
     <fieldset className="space-y-3">
       <legend className="text-sm font-medium text-muted-foreground">{title}</legend>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{children}</div>
+      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">{children}</div>
     </fieldset>
   )
 }

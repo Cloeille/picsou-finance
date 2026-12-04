@@ -5,7 +5,7 @@ import unittest
 from decimal import Decimal
 
 from fixtures import EMPLOYEE_ID
-from op_fixtures import INVESTMENT_DEMAND, PAYMENT_DEMAND, TRANSACTIONS
+from op_fixtures import CANCELED_PAYMENT, INVESTMENT_DEMAND, PAYMENT_DEMAND, TRANSACTIONS
 from operations_parser import (
     EMPLOYER_TOP_UP,
     external_id,
@@ -29,6 +29,22 @@ class DemandsTest(unittest.TestCase):
         transactions["items"][0]["finished"] = False
         transactions["items"][1]["type"] = "ARBITRATION_DEMANDS"
         self.assertEqual(len(finished_demands(transactions, EMPLOYEE_ID)), 1)
+
+    def test_canceled_demand_without_detail_link_is_skipped(self):
+        transactions = copy.deepcopy(TRANSACTIONS)
+        transactions["items"].insert(1, copy.deepcopy(CANCELED_PAYMENT))
+        # A canceled demand that still has a detail is read like any other.
+        transactions["items"][0]["status"] = "CANCELED"
+        demands = finished_demands(transactions, EMPLOYEE_ID)
+        self.assertEqual([d["type"] for d in demands], ["INVESTMENT_DEMANDS", "PAYMENT_DEMANDS", "INVESTMENT_DEMANDS"])
+
+    def test_any_other_finished_demand_without_detail_link_is_format_changed(self):
+        for status in ("PAID", "CANCELED_AFTER_EXECUTION", None):
+            transactions = copy.deepcopy(TRANSACTIONS)
+            transactions["items"].append({**CANCELED_PAYMENT, "status": status})
+            with self.subTest(status=status), self.assertRaises(SavingsFormatError) as caught:
+                finished_demands(transactions, EMPLOYEE_ID)
+            self.assertEqual(caught.exception.code, "UPSTREAM_FORMAT_CHANGED")
 
     def test_listing_without_items_is_format_changed(self):
         with self.assertRaises(SavingsFormatError):

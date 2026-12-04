@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from 'react'
+import { useEffect, useState, useRef, useMemo } from 'react'
 import { toast } from 'sonner'
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
@@ -7,7 +7,7 @@ import {
   useAccount, useAccounts, useAccountDeletionImpact, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
   useAccountTransactions, useAddTransaction, useDeleteTransaction,
   useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
-  useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata
+  useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, holdingToPortfolioLine,
 } from '@/features/accounts/hooks'
 import { euroFundLabelKey, hasSyncedEuroFund } from '@/features/accounts/euro-fund'
 import { useCategories, useCategorize, useMerchantLogoUrl } from '@/features/budget/hooks'
@@ -15,6 +15,8 @@ import { useHistory } from '@/features/history/hooks'
 import { BalanceHistoryChart } from '@/components/shared/BalanceHistoryChart'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
 import { HoldingsTable } from '@/components/shared/HoldingsTable'
+import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
+import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificationModal'
 import { PositionsByProduct } from '@/components/shared/PositionsByProduct'
 import { RealizedPnlSection } from '@/components/shared/RealizedPnlSection'
 import { TransactionsList } from '@/components/shared/TransactionsList'
@@ -40,7 +42,7 @@ import {
   useCreatePeerLoanFromTransaction,
   useOpenPeerLoans,
 } from '@/features/peer-loans/hooks'
-import { extractErrorMessage } from '@/lib/errors'
+import { extractErrorMessage, formatApiError, getErrorCode } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
 import { SavingsConfigSection } from '@/features/savings/SavingsConfigSection'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
@@ -52,9 +54,17 @@ import { PinToDashboardButton } from '@/components/accounts/PinToDashboardButton
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   CalendarBlank,
+  DotsThree,
   PencilSimple,
   Trash,
   TrendUp,
@@ -62,6 +72,7 @@ import {
   UploadSimple,
 } from '@phosphor-icons/react'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
+import { useMoney } from '@/hooks/use-money'
 import { cn, formatLocalDate, formatNumber, formatPercent, localeFromLanguage } from '@/lib/utils'
 import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES } from '@/lib/constants'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
@@ -72,8 +83,11 @@ import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
  * One account's page: value history, holdings and positions, transactions, and the sections that
  * only apply to its type (property, SCPI, a synced CORUM Life contract, dividends).
  */
+const ACCOUNT_HISTORY_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
+
 export function AccountDetailPage() {
   const referenceCurrency = useAppStore(state => state.referenceCurrency)
+  const money = useMoney()
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const location = useLocation()
@@ -103,7 +117,8 @@ export function AccountDetailPage() {
   const createPeerLoan = useCreatePeerLoanFromTransaction()
   const assignRepayment = useAssignPeerLoanRepayment()
   const openLoans = useOpenPeerLoans()
-  const { data: pnlData } = useHistory(hasValidAccountId ? [accountId] : [], 12)
+  const [range, setRange] = useState<TimeRange>('1Y')
+  const { data: pnlData } = useHistory(hasValidAccountId ? [accountId] : [], range === 'ALL' ? 1200 : 12)
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
@@ -162,38 +177,80 @@ export function AccountDetailPage() {
       institutionId: data.institutionId,
       openedAt: data.openedAt || undefined,
     }
-    await updateAccount.mutateAsync({ id: account.id, data: request })
-    if (data.type === 'LOAN' && data.borrowedAmount && data.borrowedAmount > 0) {
-      await updateDebt.mutateAsync({
-        id: account.id,
-        data: {
-          borrowedAmount: data.borrowedAmount,
-          interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
-          monthlyPayment: data.monthlyPayment,
-          insuranceMonthly: data.insuranceMonthly,
-          fileFees: data.fileFees,
-          lenderName: data.provider || undefined,
-          startDate: data.startDate || undefined,
-          endDate: data.endDate || undefined,
-          linkedAccountId: data.linkedAccountId ?? null,
-        },
-      })
+    try {
+      await updateAccount.mutateAsync({ id: account.id, data: request })
+      if (data.type === 'LOAN' && data.borrowedAmount && data.borrowedAmount > 0) {
+        await updateDebt.mutateAsync({
+          id: account.id,
+          data: {
+            borrowedAmount: data.borrowedAmount,
+            interestRate: data.interestRatePct != null ? data.interestRatePct / 100 : undefined,
+            monthlyPayment: data.monthlyPayment,
+            insuranceMonthly: data.insuranceMonthly,
+            fileFees: data.fileFees,
+            lenderName: data.provider || undefined,
+            startDate: data.startDate || undefined,
+            endDate: data.endDate || undefined,
+            linkedAccountId: data.linkedAccountId ?? null,
+          },
+        })
+      }
+      setShowEditForm(false)
+    } catch (err) {
+      toast.error(
+        getErrorCode(err) === 'ACCOUNT_TAKE_OVER_UNSUPPORTED'
+          ? t('accounts.takeOverUnsupported')
+          : formatApiError(err, t),
+      )
     }
-    setShowEditForm(false)
   }
+
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null)
+  const activeAccountIdRef = useRef(accountId)
+  useEffect(() => {
+    activeAccountIdRef.current = accountId
+  }, [accountId])
 
   async function handleConfirmDelete() {
     if (!account) return
-    await deleteAccount.mutateAsync(account.id)
-    setShowDeleteConfirm(false)
-    navigate('/accounts')
+    const targetAccountId = account.id
+    setDeleteAccountError(null)
+    try {
+      await deleteAccount.mutateAsync(targetAccountId)
+      if (!Object.is(activeAccountIdRef.current, targetAccountId)) return
+      setShowDeleteConfirm(false)
+      navigate('/accounts')
+    } catch (err) {
+      if (!Object.is(activeAccountIdRef.current, targetAccountId)) return
+      setDeleteAccountError(formatApiError(err, t))
+    }
   }
   const [showImport, setShowImport] = useState(false)
   const [editingTx, setEditingTx] = useState<Transaction | null>(null)
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(null)
   const [editingHolding, setEditingHolding] = useState<HoldingResponse | null>(null)
+  const [classifyingHolding, setClassifyingHolding] = useState<HoldingResponse | null>(null)
+  const [deletingHolding, setDeletingHolding] = useState<HoldingResponse | null>(null)
+  const [deleteHoldingError, setDeleteHoldingError] = useState<string | null>(null)
+  // AccountDetailPage is reused across /accounts/:id changes: clear overlays when switching accounts.
+  const [prevAccountId, setPrevAccountId] = useState(accountId)
+  if (!Object.is(accountId, prevAccountId)) {
+    setPrevAccountId(accountId)
+    setShowHistory(false)
+    setShowEditForm(false)
+    setShowDeleteConfirm(false)
+    setDeleteAccountError(null)
+    setSelectedTicker(null)
+    setEditingHolding(null)
+    setClassifyingHolding(null)
+    setDeletingHolding(null)
+    setDeleteHoldingError(null)
+    setRange('1Y')
+  }
+  const selectedHolding = selectedTicker ? (holdings?.find((h) => h.ticker === selectedTicker) ?? null) : null
+  const canManageHoldings = account?.isOwner !== false
   const [peerLoanTx, setPeerLoanTx] = useState<Transaction | null>(null)
   const [repaymentTx, setRepaymentTx] = useState<Transaction | null>(null)
-  const [range, setRange] = useState<TimeRange>('1Y')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -293,7 +350,7 @@ export function AccountDetailPage() {
             <CardTitle className="text-base">{t('accounts.valueAndInvested')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <NetWorthChart data={pnlData} range={range} onRangeChange={setRange} />
+            <NetWorthChart data={pnlData} range={range} ranges={ACCOUNT_HISTORY_RANGES} onRangeChange={setRange} totalLabel={t('accounts.balance')} />
           </CardContent>
         </Card>
       ) : !hidesLedger && chartData.length > 1 ? (
@@ -339,7 +396,7 @@ export function AccountDetailPage() {
             transactions={transactions}
             logoUrlFor={logoUrlFor}
             accountProvider={account?.provider}
-            onDelete={(txId) => deleteTxMutation.mutate(txId)}
+            onDelete={(txId) => deleteTxMutation.mutateAsync(txId)}
             onEdit={(tx) => setEditingTx(tx)}
             categories={categories}
             onCategorize={handleCategorize}
@@ -391,6 +448,7 @@ export function AccountDetailPage() {
             {account && account.isOwner !== false && (
               <>
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => setShowEditForm(true)}
@@ -398,24 +456,41 @@ export function AccountDetailPage() {
                   <PencilSimple className="size-3.5" aria-hidden="true" />
                   {t('common.edit')}
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-destructive hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive"
-                  onClick={() => setShowDeleteConfirm(true)}
-                >
-                  <Trash className="size-3.5" aria-hidden="true" />
-                  {t('common.delete')}
-                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      aria-label={t('common.actions')}
+                    >
+                      <DotsThree className="size-4" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {!isPeerLoan && (
+                      <>
+                        <DropdownMenuItem onSelect={() => setShowHistory(true)}>
+                          <CalendarBlank className="size-4" aria-hidden="true" />
+                          {t('accounts.snapshots')}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onSelect={() => {
+                        setDeleteAccountError(null)
+                        setShowDeleteConfirm(true)
+                      }}
+                    >
+                      <Trash className="size-4" aria-hidden="true" />
+                      {t('common.delete')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </>
             )}
-            <Button
-              size="sm"
-              onClick={() => setShowHistory(true)}
-            >
-              <CalendarBlank className="size-3.5" aria-hidden="true" />
-              {t('accounts.snapshots')}
-            </Button>
           </div>
         }
       />
@@ -457,7 +532,7 @@ export function AccountDetailPage() {
               <CardNatureField nature={account.cardNature} />
               {account.rewardPoints != null && <div>
                 <p className="mb-1 text-xs text-muted-foreground">{t('accounts.amex.miles')}</p>
-                <p className="text-xl font-semibold tabular-nums">{formatNumber(account.rewardPoints, locale)}</p>
+                <p className="text-xl font-semibold tabular-nums">{money.quantity(formatNumber(account.rewardPoints, locale))}</p>
               </div>}
             </div>
           ) : <>
@@ -510,12 +585,12 @@ export function AccountDetailPage() {
       )}
 
       {/* Peer loan detail: nominal receivable, dated ledger, forecast and closure */}
-      {isPeerLoan && account && <PeerLoanDetailSection accountId={account.id} />}
+      {isPeerLoan && account && <PeerLoanDetailSection key={`peer-loan-${account.id}`} accountId={account.id} />}
 
       {/* Property detail: description, valuation, financing and ownership split */}
-      {isRealEstate && account && <PropertyDetailSection account={account} />}
+      {isRealEstate && account && <PropertyDetailSection key={`property-${account.id}`} account={account} />}
 
-      {isScpi && account && <ScpiDetailSection account={account} />}
+      {isScpi && account && <ScpiDetailSection key={`scpi-${account.id}`} account={account} />}
 
       {/* Contract figures the insurer reports (a synced assurance-vie). */}
       {account?.type === 'ASSURANCE_VIE' && account.contract && <LifeContractSection account={account} />}
@@ -547,8 +622,13 @@ export function AccountDetailPage() {
             <HoldingsTable
               key={`holdings-${accountId}`}
               holdings={holdings}
-              onEdit={setEditingHolding}
-              onDelete={(h) => deleteHoldingMutation.mutate(h.ticker)}
+              onSelect={(h) => setSelectedTicker(h.ticker)}
+              onEdit={canManageHoldings ? setEditingHolding : undefined}
+              onClassify={canManageHoldings ? setClassifyingHolding : undefined}
+              onDelete={canManageHoldings ? (h) => {
+                setDeleteHoldingError(null)
+                setDeletingHolding(h)
+              } : undefined}
             />
           )
         ) : (
@@ -578,6 +658,7 @@ export function AccountDetailPage() {
           </TabsContent>
           <TabsContent value="config" className="mt-4">
             <SavingsConfigSection
+              key={`savings-${account.id}`}
               accountId={account.id}
               initialConfig={account.savingsConfig}
               suggestedProduct={savingsSuggestion?.suggestedProduct}
@@ -637,6 +718,53 @@ export function AccountDetailPage() {
           isLoading={updateTxMutation.isPending}
         />
       )}
+
+      {/* Holding detail drawer — same sheet as Dashboard */}
+      {selectedHolding && account && (
+        <HoldingDetailSheet
+          line={holdingToPortfolioLine(selectedHolding, account)}
+          onClose={() => setSelectedTicker(null)}
+        />
+      )}
+
+      {/* Classify holding modal */}
+      {classifyingHolding && (
+        <HoldingClassificationModal
+          open
+          accountId={account?.id ?? null}
+          ticker={classifyingHolding.ticker}
+          name={classifyingHolding.name ?? classifyingHolding.ticker}
+          onClose={() => setClassifyingHolding(null)}
+        />
+      )}
+
+      {/* Delete holding confirmation */}
+      <ConfirmDialog
+        open={!!deletingHolding}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletingHolding(null)
+            setDeleteHoldingError(null)
+          }
+        }}
+        title={t('holdings.deleteTitle')}
+        description={t('holdings.deleteConfirm', {
+          name: deletingHolding?.name ?? deletingHolding?.ticker ?? '',
+        })}
+        error={deleteHoldingError ?? undefined}
+        onConfirm={async () => {
+          if (!deletingHolding) return
+          setDeleteHoldingError(null)
+          try {
+            await deleteHoldingMutation.mutateAsync(deletingHolding.ticker)
+            setDeletingHolding(null)
+          } catch (err) {
+            setDeleteHoldingError(formatApiError(err, t))
+          }
+        }}
+        loading={deleteHoldingMutation.isPending}
+        variant="destructive"
+      />
 
       {/* Edit Holding modal */}
       <EditHoldingModal
@@ -708,6 +836,7 @@ export function AccountDetailPage() {
         onOpenChange={setShowEditForm}
         onSubmit={handleEditSubmit}
         defaultValues={editDefaultValues}
+        canTakeOver={account?.canTakeOver}
         accounts={accounts}
         title={t('accounts.editAccount')}
         loading={updateAccount.isPending || updateDebt.isPending}
@@ -715,15 +844,21 @@ export function AccountDetailPage() {
 
       <ConfirmDialog
         open={showDeleteConfirm}
-        onOpenChange={setShowDeleteConfirm}
+        onOpenChange={(open) => {
+          if (!open && !deleteAccount.isPending) {
+            setShowDeleteConfirm(false)
+            setDeleteAccountError(null)
+          }
+        }}
         title={t('accounts.deleteAccount')}
         description={
           deletionImpact?.removesConnection
             ? `${t('accounts.deleteConfirm')} ${t('accounts.deleteRemovesConnection', { connection: deletionImpact.connectionLabel })}`
             : t('accounts.deleteConfirm')
         }
-        onConfirm={handleConfirmDelete}
+        onConfirm={() => void handleConfirmDelete()}
         loading={deleteAccount.isPending}
+        error={deleteAccountError ?? undefined}
         variant="destructive"
       />
     </div>

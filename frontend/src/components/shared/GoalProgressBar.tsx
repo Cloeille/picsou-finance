@@ -25,7 +25,7 @@ export function GoalProgressBar({ goal }: GoalProgressBarProps) {
       <Progress value={percentComplete} />
       <div className="flex items-center justify-end text-xs text-muted-foreground">
         <span>
-          {goal.monthsLeft} {t('goals.monthsLeft')}
+          {t('common.labelColon', { label: t('goals.monthsLeft') })} {goal.monthsLeft}
         </span>
       </div>
     </div>

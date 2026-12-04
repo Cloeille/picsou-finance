@@ -70,6 +70,14 @@ describe('ContributorsPage', () => {
     expect(within(dave).getByText('DA')).toBeInTheDocument()
   })
 
+  it('keeps uniform top spacing below the desktop column header on the first ranking row', () => {
+    render(<MemoryRouter><ContributorsPage data={DATA} /></MemoryRouter>)
+
+    const rankingList = list('settings.contributors.ranking')
+    expect(rankingList).not.toHaveClass('-my-2')
+    expect(rankingList).toHaveClass('xl:mt-0')
+  })
+
   it('links back to the System tab of Settings', () => {
     render(<MemoryRouter><ContributorsPage data={DATA} /></MemoryRouter>)
 

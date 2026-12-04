@@ -592,3 +592,260 @@ async fn member_sweep_uses_civil_today_from_app_timezone() {
         ]
     );
 }
+
+async fn price(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
+    )
+    .bind(ticker)
+    .bind(date)
+    .bind(d(eur))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+async fn trade(
+    app: &TestApp,
+    account_id: i64,
+    date: NaiveDate,
+    kind: TransactionType,
+    ticker: &str,
+    quantity: &str,
+    unit_price: &str,
+) {
+    let mut tx = NewTransaction::new(account_id, date, ticker, d("0"));
+    tx.is_manual = false;
+    tx.tx_type = Some(kind);
+    tx.ticker = Some(ticker.to_owned());
+    tx.quantity = Some(d(quantity));
+    tx.price_per_unit = Some(d(unit_price));
+    transactions::insert(&app.state.db, &tx, now())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn shares_that_left_without_a_trade_are_not_valued() {
+    // A reverse split reaches the ledger as two movements that are neither a purchase nor a
+    // sale: the replay buys 1,000 old shares, never sees them leave, sells the 1 new share, and
+    // used to value the 999 left over at the new share's price for ever after.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "800").await;
+    for day in 1..=3 {
+        price(&app, "SPLIT", days_ago(day), "30").await;
+        price(&app, "KEPT", days_ago(day), "80").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "SPLIT",
+        "1000",
+        "0.004",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Sell,
+        "SPLIT",
+        "1",
+        "58",
+    )
+    .await;
+    // Today the account holds the kept line only.
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "KEPT".to_owned(),
+            quantity: d("10"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("800"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // Day 3 holds the 1 share that was sold the next day (basis 4 * 1/1000), never the 999.
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("830"), d("800.004")),
+            (days_ago(2).to_string(), d("800"), d("800")),
+            (days_ago(1).to_string(), d("800"), d("800")),
+            (today().to_string(), d("800"), d("800")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_settlement_dated_sell_does_not_erase_historical_holdings() {
+    // A broker can drop a sold position from live holdings immediately while booking the SELL
+    // row with a T+2 settlement date (`today + 2`). Comparing only trades `<= today` against
+    // today's holdings would treat the whole sold line as an unrecorded exit and omit it from
+    // every reconstructed past day.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "800").await;
+    for day in 1..=3 {
+        price(&app, "SOLD", days_ago(day), "50").await;
+        price(&app, "KEPT", days_ago(day), "80").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "SOLD",
+        "4",
+        "40",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        days_ago(3),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    let settlement_day = today() + chrono::Days::new(2);
+    trade(
+        &app,
+        pea.id,
+        settlement_day,
+        TransactionType::Sell,
+        "SOLD",
+        "4",
+        "50",
+    )
+    .await;
+    // Live holdings already show only KEPT.
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "KEPT".to_owned(),
+            quantity: d("10"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("800"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // Past days still include the 4 SOLD shares (4 * 50 = 200 value, 4 * 40 = 160 basis).
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("1000"), d("960")),
+            (days_ago(2).to_string(), d("1000"), d("960")),
+            (days_ago(1).to_string(), d("1000"), d("960")),
+            (today().to_string(), d("800"), d("800")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_settlement_dated_buy_not_yet_in_holdings_does_not_understate_history() {
+    // Symmetrically, a pending T+2 BUY not yet reflected in live holdings must not inflate the
+    // replayed total and subtract a false excess from historical days.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "800").await;
+    for day in 1..=2 {
+        price(&app, "KEPT", days_ago(day), "80").await;
+    }
+    trade(
+        &app,
+        pea.id,
+        days_ago(2),
+        TransactionType::Buy,
+        "KEPT",
+        "10",
+        "80",
+    )
+    .await;
+    trade(
+        &app,
+        pea.id,
+        today() + chrono::Days::new(2),
+        TransactionType::Buy,
+        "KEPT",
+        "4",
+        "80",
+    )
+    .await;
+    // Live holdings still show only the 10 settled shares.
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "KEPT".to_owned(),
+            quantity: d("10"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(&mut tx.as_handle(), &pea, &prices, d("800"), today(), now())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(2).to_string(), d("800"), d("800")),
+            (days_ago(1).to_string(), d("800"), d("800")),
+            (today().to_string(), d("800"), d("800")),
+        ]
+    );
+}

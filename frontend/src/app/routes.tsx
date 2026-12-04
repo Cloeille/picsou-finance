@@ -15,7 +15,7 @@ import {
   AccountDetailPage,
   AnalysisPage,
   GoalsPage,
-  GoalCalendarPage,
+  GoalDetailPage,
   BudgetLayout,
   BudgetOverviewPage,
   SpendingPage,
@@ -59,11 +59,13 @@ export const router = createBrowserRouter([
   {
     path: '/login',
     element: (
-      <PublicOnly>
-        <SuspensePage>
-          <LoginPage />
-        </SuspensePage>
-      </PublicOnly>
+      <RequireSetup>
+        <PublicOnly>
+          <SuspensePage>
+            <LoginPage />
+          </SuspensePage>
+        </PublicOnly>
+      </RequireSetup>
     ),
   },
   {
@@ -73,11 +75,13 @@ export const router = createBrowserRouter([
     // 401 and just flash a skeleton over the challenge form).
     path: '/login/mfa',
     element: (
-      <PublicOnly probe={false}>
-        <SuspensePage>
-          <MfaChallengePage />
-        </SuspensePage>
-      </PublicOnly>
+      <RequireSetup>
+        <PublicOnly probe={false}>
+          <SuspensePage>
+            <MfaChallengePage />
+          </SuspensePage>
+        </PublicOnly>
+      </RequireSetup>
     ),
   },
   {
@@ -158,7 +162,8 @@ export const router = createBrowserRouter([
       { path: 'accounts/:id', element: <SuspensePage><AccountDetailPage /></SuspensePage> },
       { path: 'analysis', element: <SuspensePage><AnalysisPage /></SuspensePage> },
       { path: 'goals', element: <SuspensePage><GoalsPage /></SuspensePage> },
-      { path: 'goals/:id/calendar', element: <SuspensePage><GoalCalendarPage /></SuspensePage> },
+      { path: 'goals/:id', element: <SuspensePage><GoalDetailPage /></SuspensePage> },
+      { path: 'goals/:id/calendar', element: <SuspensePage><GoalDetailPage initialTab="calendar" /></SuspensePage> },
       {
         path: 'budget',
         element: <SuspensePage><BudgetLayout /></SuspensePage>,

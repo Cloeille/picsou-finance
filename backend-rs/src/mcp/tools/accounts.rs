@@ -317,7 +317,11 @@ pub async fn call(
         }
         "update_account" => {
             let id = req_i64(args, "accountId")?;
-            let req = parse_account_request(args)?;
+            // An edit through the tool never takes a synced account over by hand (#560).
+            let req = AccountRequest {
+                is_manual: false,
+                ..parse_account_request(args)?
+            };
             validate_at(&req, state.clock.today())?;
             let axum::Json(updated) = crate::accounts::service::update(
                 State(state.clone()),

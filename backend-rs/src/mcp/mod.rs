@@ -1,6 +1,7 @@
 //! Embedded MCP server (SSE and Streamable HTTP transports, protocol 2025-11-25) and the curated
 //! member-scoped tool catalog (track T8).
 
+pub mod hook;
 pub mod protocol;
 pub mod sync_status;
 pub mod tools;
@@ -32,22 +33,47 @@ pub fn register(routes: &mut Routes) {
         .get("/mcp", transport::get_mcp)
         .post("/mcp", transport::post_mcp)
         .delete("/mcp", transport::delete_mcp)
-        .post("/mcp/message", transport::post_message);
+        .post("/mcp/message", transport::post_message)
+        .post(hook::PATH, hook::add);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtocolMode {
+    /// Serve both Streamable HTTP (`/mcp`) and legacy SSE (`GET /mcp` + `/mcp/message`).
+    Auto,
+    Sse,
+    Streamable,
+}
+
+/// The concrete wire transport handling a single MCP request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportKind {
     Sse,
     Streamable,
 }
 
 impl ProtocolMode {
-    pub fn from_config(value: &str) -> Self {
-        if value.trim().eq_ignore_ascii_case("STREAMABLE") {
-            Self::Streamable
+    pub fn parse(value: &str) -> Result<Self, String> {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("AUTO") {
+            Ok(Self::Auto)
+        } else if trimmed.eq_ignore_ascii_case("SSE") {
+            Ok(Self::Sse)
+        } else if trimmed.eq_ignore_ascii_case("STREAMABLE") {
+            Ok(Self::Streamable)
         } else {
-            Self::Sse
+            Err(format!(
+                "MCP_PROTOCOL must be one of AUTO, SSE, or STREAMABLE (got '{trimmed}')"
+            ))
         }
+    }
+
+    pub fn allows_streamable(self) -> bool {
+        matches!(self, Self::Auto | Self::Streamable)
+    }
+
+    pub fn allows_sse(self) -> bool {
+        matches!(self, Self::Auto | Self::Sse)
     }
 }
 

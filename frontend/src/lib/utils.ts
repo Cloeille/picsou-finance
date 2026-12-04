@@ -53,13 +53,64 @@ export function localeFromLanguage(language: string | null | undefined): string 
   return resolveLocale(language).intlLocale
 }
 
+const MAX_INTL_CACHE_SIZE = 64
+
+function getCached<T>(cache: Map<string, T>, key: string, create: () => T): T {
+  const hit = cache.get(key)
+  if (hit !== undefined) return hit
+  const value = create()
+  if (cache.size >= MAX_INTL_CACHE_SIZE) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, value)
+  return value
+}
+
+const normalizedLocaleCache = new Map<string, string>()
+const numberFormatCache = new Map<string, Intl.NumberFormat>()
+const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>()
+const regionDisplayNamesCache = new Map<string, Intl.DisplayNames>()
+
 /** Exported for `lib/money.ts`, the only other place allowed to build an Intl currency format. */
 export function normalizeIntlLocale(locale: string): string {
-  try {
-    return Intl.NumberFormat.supportedLocalesOf(locale).length > 0 ? locale : DEFAULT_LOCALE.intlLocale
-  } catch {
-    return DEFAULT_LOCALE.intlLocale
-  }
+  return getCached(normalizedLocaleCache, locale, () => {
+    try {
+      return Intl.NumberFormat.supportedLocalesOf(locale).length > 0 ? locale : DEFAULT_LOCALE.intlLocale
+    } catch {
+      return DEFAULT_LOCALE.intlLocale
+    }
+  })
+}
+
+/** Bounded cache of `Intl.NumberFormat` instances keyed by caller-defined shape + normalized locale. */
+export function getCachedNumberFormat(
+  locale: string,
+  shapeKey: string,
+  options?: Intl.NumberFormatOptions,
+): Intl.NumberFormat {
+  const safeLocale = normalizeIntlLocale(locale)
+  return getCached(numberFormatCache, `${safeLocale}|${shapeKey}`, () => new Intl.NumberFormat(safeLocale, options))
+}
+
+/**
+ * Bounded cache of `Intl.DateTimeFormat` instances keyed by locale, active timezone signature,
+ * and caller-defined shape. Including the Jan/Jul offset pair avoids freezing the host timezone
+ * across OS timezone changes or `TZ` env switches while staying immune to fake system clocks.
+ */
+export function getCachedDateTimeFormat(
+  locale: string,
+  shapeKey: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const safeLocale = normalizeIntlLocale(locale)
+  const tzKey = options.timeZone
+    ?? `${new Date(2026, 0, 1).getTimezoneOffset()}:${new Date(2026, 6, 1).getTimezoneOffset()}`
+  return getCached(
+    dateTimeFormatCache,
+    `${safeLocale}|${tzKey}|${shapeKey}`,
+    () => new Intl.DateTimeFormat(safeLocale, options),
+  )
 }
 
 /**
@@ -80,7 +131,13 @@ const ISO_COUNTRY_CODE = /^[A-Z]{2}$/
 /** ISO 3166-1 alpha-2 code → localized country name (e.g. "EE" → "Estonia"). Falls back to the raw code for an unknown/invalid one. */
 export function formatCountryName(code: string, locale = getLocale()): string {
   try {
-    const name = new Intl.DisplayNames([normalizeIntlLocale(locale)], { type: 'region' }).of(code)
+    const safeLocale = normalizeIntlLocale(locale)
+    const displayNames = getCached(
+      regionDisplayNamesCache,
+      safeLocale,
+      () => new Intl.DisplayNames([safeLocale], { type: 'region' }),
+    )
+    const name = displayNames.of(code)
     return name && name !== code ? name : code
   } catch {
     return code
@@ -158,7 +215,7 @@ export function formatDate(dateStr: string | null | undefined, locale = getLocal
     const year = d.getFullYear()
     return `${day}-${month}-${year}`
   }
-  return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric' }).format(toDate(dateStr))
+  return getCachedDateTimeFormat(locale, 'dmy', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(toDate(dateStr))
 }
 
 /**
@@ -208,7 +265,9 @@ export function formatDateTime(dateStr: string | null | undefined, locale = getL
     const minutes = String(d.getMinutes()).padStart(2, '0')
     return `${day}-${month}-${year} ${hours}:${minutes}`
   }
-  return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d)
+  return getCachedDateTimeFormat(locale, 'dmyhm', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).format(d)
 }
 
 /**
@@ -220,7 +279,7 @@ export function formatPercent(
   { fractionDigits = 1, signed = false }: { fractionDigits?: number; signed?: boolean } = {},
   locale = getLocale(),
 ): string {
-  return withDrawableSpaces(new Intl.NumberFormat(normalizeIntlLocale(locale), {
+  return withDrawableSpaces(getCachedNumberFormat(locale, `pct:${fractionDigits}:${signed ? 1 : 0}`, {
     style: 'percent',
     minimumFractionDigits: fractionDigits,
     maximumFractionDigits: fractionDigits,
@@ -230,7 +289,7 @@ export function formatPercent(
 
 /** A plain decimal at a fixed precision, with the locale's separator. */
 export function formatDecimal(value: number, fractionDigits: number, locale = getLocale()): string {
-  return withDrawableSpaces(new Intl.NumberFormat(normalizeIntlLocale(locale), {
+  return withDrawableSpaces(getCachedNumberFormat(locale, `dec:${fractionDigits}`, {
     minimumFractionDigits: fractionDigits,
     maximumFractionDigits: fractionDigits,
   }).format(value))
@@ -238,12 +297,12 @@ export function formatDecimal(value: number, fractionDigits: number, locale = ge
 
 /** A count or a quantity at Intl's default precision (up to three decimals), grouped by the locale. */
 export function formatNumber(value: number, locale = getLocale()): string {
-  return withDrawableSpaces(new Intl.NumberFormat(normalizeIntlLocale(locale)).format(value))
+  return withDrawableSpaces(getCachedNumberFormat(locale, 'num').format(value))
 }
 
 /** A holding quantity, up to eight decimals so a small crypto position such as 0.0001 does not show as 0. */
 export function formatQuantity(value: number, locale = getLocale()): string {
-  return withDrawableSpaces(new Intl.NumberFormat(normalizeIntlLocale(locale), { maximumFractionDigits: 8 }).format(value))
+  return withDrawableSpaces(getCachedNumberFormat(locale, 'qty:8', { maximumFractionDigits: 8 }).format(value))
 }
 
 export function capitalizeFirst(value: string, locale = getLocale()): string {
@@ -270,16 +329,20 @@ export function firstGraphemes(value: string, count: number): string {
   return parts.slice(0, count).join('')
 }
 
-/** First character of up to two words, else the first two characters (user-perceived, not UTF-16 units). Always uppercase. At most two characters. */
+const EDGE_PUNCT = /^[\p{P}|<>~=`^]+|[\p{P}|<>~=`^]+$/gu
+
+/** First character of up to two words (ignoring surrounding punctuation), else the first two characters (user-perceived, not UTF-16 units). Always uppercase. At most two characters. */
 export function deriveMonogram(label: string | null | undefined): string {
   const clean = (label ?? '').trim()
   if (!clean) return '•'
-  const words = clean.split(/\s+/).filter(Boolean)
-  const letters =
-    words.length >= 2
-      ? firstGraphemes(words[0]!.toUpperCase(), 1) + firstGraphemes(words[1]!.toUpperCase(), 1)
-      : firstGraphemes(clean.toUpperCase(), 2)
-  return letters
+  const rawWords = clean.split(/\s+/).filter(Boolean)
+  const strippedWords = rawWords
+    .map((word) => word.replace(EDGE_PUNCT, ''))
+    .filter(Boolean)
+  const words = strippedWords.length > 0 ? strippedWords : rawWords
+  return words.length >= 2
+    ? firstGraphemes(words[0]!.toUpperCase(), 1) + firstGraphemes(words[1]!.toUpperCase(), 1)
+    : firstGraphemes(words[0]!.toUpperCase(), 2)
 }
 
 export function formatLocalDate(

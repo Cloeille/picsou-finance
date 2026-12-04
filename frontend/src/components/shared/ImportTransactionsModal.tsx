@@ -54,7 +54,7 @@ export function ImportTransactionsModal({ open, onOpenChange, accountId }: Impor
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl" aria-describedby={undefined}>
+      <DialogContent size="lg" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('import.title')}</DialogTitle>
         </DialogHeader>
@@ -205,7 +205,7 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
   return (
     <div className="space-y-4">
       {/* Dialect controls */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
         <div className="space-y-1">
           <Label>{t('import.delimiter')}</Label>
           <NativeSelect
@@ -247,7 +247,7 @@ function ImportWizard({ accountId, onOpenChange }: { accountId: number; onOpenCh
       <div>
         <p className="mb-2 text-sm font-medium">{t('import.mapColumns')}</p>
         {mode === 'CASH' && <p className="mb-2 text-sm text-muted-foreground">{t('import.cashHint')}</p>}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
           {MAPPING_FIELDS[mode].map(({ key, optional }) => (
             <div key={key} className="space-y-1">
               <Label className="text-xs">

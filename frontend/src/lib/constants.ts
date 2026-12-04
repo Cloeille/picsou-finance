@@ -74,7 +74,7 @@ export const LIABILITY_ACCOUNT_TYPES: AccountType[] = ['LOAN', 'CREDIT_CARD']
 export const HOLDINGS_CASH_ACCOUNT_TYPES: AccountType[] = [...CASH_ACCOUNT_TYPES, 'OTHER']
 
 /** Translation key for an account type's display label. */
-export function accountTypeLabelKey(type: AccountType): string {
+export function accountTypeLabelKey(type: AccountType | string): string {
   return ACCOUNT_TYPES.find((t) => t.value === type)?.labelKey ?? 'accountTypes.other'
 }
 
@@ -165,6 +165,7 @@ export const EXCHANGE_API_PASSPHRASE_MAX_LENGTH = 200
  * "success" can eventually be garbage-collected as a backstop, even if some
  * future logout path forgot to explicitly clear it via queryClient.clear().
  */
+export const SESSION_PROBE_KEY = ['session-probe'] as const
 export const SESSION_PROBE_GC_TIME = 5 * 60 * 1000
 
 const HOUR_MS = 60 * 60 * 1000

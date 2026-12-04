@@ -10,6 +10,7 @@ import { DateInput } from '@/components/shared/DateInput'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { useIgnoreScpiFund, useUpdateScpiPosition } from '@/features/accounts/hooks'
+import { useMoney } from '@/hooks/use-money'
 import { CaretDown } from '@phosphor-icons/react'
 import { formatApiError } from '@/lib/errors'
 import { cn, parseAmount } from '@/lib/utils'
@@ -32,6 +33,7 @@ function distributionFrequencyKey(frequency: DistributionFrequency | null | unde
  */
 export function ScpiDetailSection({ account }: { account: Account }) {
   const { t } = useTranslation()
+  const money = useMoney()
   const updatePosition = useUpdateScpiPosition()
   const ignoreFund = useIgnoreScpiFund()
   const [fundToIgnore, setFundToIgnore] = useState<{ provider: ScpiProvider; fundCode: string } | null>(null)
@@ -115,7 +117,7 @@ export function ScpiDetailSection({ account }: { account: Account }) {
           <dl className="grid grid-cols-2 gap-4 text-sm">
             <div>
               <dt className="text-muted-foreground">{t('scpi.shareCount')}</dt>
-              <dd className="tabular-nums font-medium">{position.shareCount}</dd>
+              <dd className="tabular-nums font-medium">{money.quantity(position.shareCount)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">{t('scpi.withdrawalValue')}</dt>
@@ -296,15 +298,15 @@ export function ScpiDetailSection({ account }: { account: Account }) {
             {updatePosition.error && (
               <p className="text-sm text-destructive">{formatApiError(updatePosition.error, t, 'common.error')}</p>
             )}
-            <div className="flex gap-2">
-              <Button type="button" onClick={save} disabled={!canSave || updatePosition.isPending}>
-                {t('scpi.save')}
-              </Button>
+            <div className="flex justify-end gap-2">
               {position && (
                 <Button type="button" variant="outline" onClick={() => setEditing(false)}>
                   {t('common.cancel')}
                 </Button>
               )}
+              <Button type="button" onClick={save} disabled={!canSave || updatePosition.isPending}>
+                {t('scpi.save')}
+              </Button>
             </div>
           </div>
         )}

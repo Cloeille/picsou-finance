@@ -61,7 +61,7 @@ export function AccountsVisibilityTab() {
       {providers.map((provider) => (
         <Card key={provider}>
           <CardContent className="divide-y">
-            <p className="pb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <p className="pb-2 text-xs font-medium text-muted-foreground">
               {provider}
             </p>
             {(walletsByProvider.get(provider) ?? []).map(({ wallet, pockets }) => (

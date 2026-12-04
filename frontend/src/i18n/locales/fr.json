@@ -33,7 +33,8 @@
     "category": "Catégorie",
     "done": "Terminé",
     "labelColon": "{{label}} :",
-    "notFound": "Élément introuvable."
+    "notFound": "Élément introuvable.",
+    "actionsFor": "Actions pour {{name}}"
   },
   "nav": {
     "dashboard": "Tableau de bord",
@@ -177,7 +178,9 @@
     "allCategories": "Toutes les catégories",
     "empty": "Aucune transaction sur cette période.",
     "error": "Impossible de charger les transactions.",
-    "viewAll": "Voir toutes les transactions"
+    "viewAll": "Voir toutes les transactions",
+    "deleteTitle": "Supprimer la transaction",
+    "deleteConfirm": "Supprimer cette transaction ? Cette action est irréversible."
   },
   "accounts": {
     "corumLifeOperation": {
@@ -246,6 +249,8 @@
     "priceStale": "Prix datant de {{time}}",
     "priceAsOf": "Cours du {{date}} (le fournisseur de prix n'a pas répondu)",
     "manual": "Manuel",
+    "takeOverHint": "Cochez pour tenir ce compte à la main quand la banque ne le met plus à jour. Le dernier solde importé devient le point de départ, et les transactions saisies ensuite s'y ajoutent. La synchronisation ne touchera plus ce compte.",
+    "takeOverUnsupported": "Seuls les comptes de liquidités synchronisés via Enable Banking peuvent passer en gestion manuelle.",
     "accountName": "Nom du compte",
     "beneficiary": "Bénéficiaire",
     "beneficiaryPlaceholder": "Jean, Marie…",
@@ -540,7 +545,8 @@
         "risingRates": "Hausse des taux d’intérêt",
         "inflation": "Inflation de 6 % pendant 3 ans",
         "cryptoCrash": "Crypto en baisse de 75 %",
-        "incomeLoss": "6 mois sans revenus"
+        "incomeLoss": "6 mois sans revenus",
+        "custom": "Personnalisé"
       },
       "before": "Patrimoine aujourd'hui",
       "after": "Après le choc",
@@ -567,7 +573,14 @@
         "incomeLoss": "Dépenses sans revenus"
       },
       "expensesMissing": "Indiquez vos dépenses mensuelles essentielles pour simuler une perte de revenus.",
-      "configureExpenses": "Renseigner mes dépenses"
+      "configureExpenses": "Renseigner mes dépenses",
+      "custom": {
+        "shock": "{{label}} (%)",
+        "incomeLossMonths": "Mois sans revenus",
+        "monthlySavings": "Épargne mensuelle (€)",
+        "monthlyExpenses": "Dépenses mensuelles (€)",
+        "invalid": "Corrigez les champs signalés pour voir le résultat : un choc va de −100 % à +200 % et les mois sans revenus sont un nombre entier de 0 à 120."
+      }
     }
   },
   "accountTypes": {
@@ -865,6 +878,8 @@
   },
   "holdings": {
     "totalValue": "Valeur totale",
+    "deleteTitle": "Supprimer la position",
+    "deleteConfirm": "Supprimer « {{name}} » de ce compte ? Cette action est irréversible.",
     "ticker": "Ticker",
     "name": "Nom",
     "unitPrice": "Prix unitaire",
@@ -964,13 +979,14 @@
     "addGoal": "Nouvel objectif",
     "editGoal": "Modifier l'objectif",
     "deleteGoal": "Supprimer l'objectif",
+    "deleteGoalConfirm": "Supprimer définitivement « {{name}} » ? Les comptes liés ne seront pas affectés.",
     "targetAmount": "Montant cible",
     "deadline": "Échéance",
     "currentTotal": "Solde actuel",
     "progress": "Progression",
-    "monthsLeft": "mois restants",
-    "monthlyNeeded": "nécessaire/mois",
-    "avgContribution": "contribution moy./mois",
+    "monthsLeft": "Mois restants",
+    "monthlyNeeded": "Nécessaire / mois",
+    "avgContribution": "Contribution moy. / mois",
     "noGoals": "Aucun objectif défini",
     "calendar": "Calendrier",
     "legendProgress": "Part de l'objectif du mois atteinte (ex. 94 %)",
@@ -981,13 +997,13 @@
     "monthlyObjective": "Objectif mensuel",
     "calculatedObjective": "Objectif calculé",
     "actual": "Montant épargné",
-    "fromAccounts": "via comptes",
+    "fromAccounts": "Via comptes",
     "saveManual": "Enregistrer",
     "saveOverride": "Appliquer",
     "resetManual": "Réinitialiser",
     "resetOverride": "Réinitialiser l'objectif",
-    "modified": "modifié",
-    "declared": "déclaré",
+    "modified": "Modifié",
+    "declared": "Déclaré",
     "achieved": "Atteint",
     "clickMonthHint": "Cliquez sur un mois pour voir les détails",
     "backfillHint": "Ajoutez d'anciennes contributions antérieures à la création de l'objectif.",
@@ -1242,7 +1258,10 @@
         "transferFrom": "Virement de {{name}}",
         "transferIncoming": "Virement entrant de {{name}}",
         "transferOutgoing": "Virement sortant vers {{name}}"
-      }
+      },
+      "ignoreAction": "Ignorer",
+      "deleteTitle": "Supprimer le paiement récurrent",
+      "deleteDescription": "Supprimer « {{name}} » ? Les transactions associées sont conservées."
     },
     "categorize": {
       "subtitle": "Affectez une catégorie aux transactions non classées.",
@@ -1289,7 +1308,9 @@
       "parentHint": "Rattachez cette catégorie à une parente pour la regrouper comme sous-catégorie.",
       "parentLocked": "Cette catégorie a déjà des sous-catégories : elle ne peut pas en devenir une.",
       "formHint": "Le genre détermine si la catégorie compte comme revenu, dépense ou virement.",
-      "error": "Impossible de charger les catégories."
+      "error": "Impossible de charger les catégories.",
+      "archive": "Archiver",
+      "unarchive": "Restaurer"
     },
     "rule": {
       "title": "Règles de catégorisation",
@@ -1318,15 +1339,17 @@
       "previewCount_other": "{{count}} transactions seront modifiées",
       "previewCapped": "Affichage des 200 premières correspondances sur {{count}}",
       "createRule": "Créer une règle",
-      "ruleActive": "Règle : {{pattern}}"
+      "ruleActive": "Règle : {{pattern}}",
+      "deleteTitle": "Supprimer la règle",
+      "deleteDescription": "Supprimer la règle « {{pattern}} » ? Les transactions déjà catégorisées ne sont pas modifiées."
     },
     "settings": {
       "cycleTitle": "Jour de paie",
       "cycleHint": "Votre cycle budgétaire démarre ce jour-là chaque mois, pas le 1ᵉʳ.",
       "cycleStartDay": "Jour de début de cycle",
       "currentCycle": "Cycle en cours : du {{start}} au {{end}}",
-      "logoTitle": "Logos des marques",
-      "logoHint": "Affiche le logo des enseignes à la place de leurs initiales.",
+      "logoTitle": "Logos des marques et banques",
+      "logoHint": "Récupère en ligne, via votre serveur Picsou, le logo des enseignes et des banques à la place des initiales. Désactivé par défaut.",
       "logoFetchLabel": "Afficher les logos en ligne",
       "aiTitle": "Catégorisation par intelligence artificielle",
       "aiAvailableHint": "Lancez-la depuis « Automatiser » dans l'onglet À catégoriser. Elle ne traite que les opérations que vos règles n'ont pas reconnues.",
@@ -1432,8 +1455,8 @@
       "callbackCompleting": "Récupération des comptes...",
       "callbackDone": "Comptes synchronisés !",
       "callbackError": "Erreur de synchronisation",
-      "noAccountsError": "Enable Banking a autorisé la connexion mais n'a partagé aucun compte. Si votre application Enable Banking est en mode restreint, liez les comptes de cette banque dans le Control Panel Enable Banking, puis reconnectez-vous. Cela peut aussi arriver si aucun compte n'a été sélectionné sur l'écran de consentement de la banque.",
-      "restrictedModeNote": "En mode restreint, liez d'abord les comptes de chaque banque dans le Control Panel Enable Banking avant de l'ajouter ici.",
+      "noAccountsError": "Enable Banking a autorisé la connexion mais n'a partagé aucun compte. En mode restreint, Enable Banking ne renvoie que les comptes liés dans le Control Panel Enable Banking à l'application configurée pour cette instance Picsou (un compte Enable Banking séparé ne fonctionne pas ; pour les comptes personnels d'autres membres, un accès production non restreint auprès d'Enable Banking est nécessaire). Liez les comptes éligibles puis reconnectez-vous. Cela peut aussi arriver si aucun compte n'a été sélectionné sur l'écran de consentement de la banque.",
+      "restrictedModeNote": "En mode restreint, seuls les comptes liés dans le Control Panel Enable Banking à l'application configurée par l'administrateur Picsou sont accessibles ici.",
       "initiateError": "Échec de la connexion",
       "psd2ScopeNote": "Enable Banking synchronise vos comptes courants, et vos livrets quand votre banque les partage. Pour vos PEA et assurances-vie, utilisez les intégrations dédiées ou ajoutez-les manuellement.",
       "wiseJarsMissing": "Les Jars Wise ne passent par Enable Banking que s'ils sont sélectionnés dans le Control Panel Enable Banking. N'utilisez le connecteur Wise Jars que s'ils manquent ici, jamais les deux, sinon ils seront comptés en double.",
@@ -1530,7 +1553,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "Dans le Client Portal IBKR, créez une requête Flex « Open Positions » et générez un jeton Flex Web Service, puis collez les deux ci-dessous.",
+      "setupHint": "Dans le Client Portal IBKR, créez une requête Flex « Open Positions » et générez un jeton Flex Web Service, puis collez les deux ci-dessous. Pour importer les achats et ventes depuis l'ouverture du compte, ajoutez la section « Trades » (avec le champ « Orig Trade ID », qui retire les ordres annulés) et, dans « Account Information », le champ « Date Opened ».",
       "token": "Jeton Flex Web Service",
       "tokenPlaceholder": "ex. 123456789012345678901234",
       "queryId": "ID de la requête Flex",
@@ -1549,6 +1572,15 @@
         "connectFailed": "Impossible d'enregistrer la connexion. Vérifiez le jeton et l'ID de requête.",
         "syncFailed": "Échec de la synchronisation Interactive Brokers. Vérifiez votre jeton ou réessayez.",
         "disconnectFailed": "Impossible de supprimer la connexion. Réessayez."
+      },
+      "guide": {
+        "title": "Configurer la requête Flex",
+        "open": "Dans le Client Portal IBKR, ouvrez le menu Performance & Reports puis Flex Queries, et créez une Activity Flex Query avec le bouton +.",
+        "openPositions": "Dans la section Open Positions, choisissez l'option Summary et cochez au moins ces champs : Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price et Level Of Detail.",
+        "accountInformation": "Dans la section Account Information, cochez Account ID, Currency et Date Opened (point de départ de l'historique des opérations). La devise de base du compte doit être l'euro.",
+        "trades": "Pour importer aussi l'historique des opérations, ajoutez la section Trades avec l'option Execution et cochez au moins : Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash et Level Of Detail. Sans elle, seules les positions actuelles sont synchronisées.",
+        "delivery": "En bas de la page, choisissez le format XML et la période Last Business Day, sans découpage par jour (Breakout by Day sur No). Enregistrez, puis notez l'identifiant de la requête (Query ID) affiché dans la liste.",
+        "token": "Sur la même page, dans Flex Web Service Configuration, activez le service et générez un jeton. Par défaut, IBKR le fait expirer au bout de 6 heures : dans Expires After, choisissez une durée longue (jusqu'à un an) pour que la synchronisation quotidienne continue de fonctionner, et générez-en un nouveau avant son expiration. Collez ensuite le jeton et l'ID de la requête Flex dans le formulaire de Picsou."
       }
     },
     "simplefin": {
@@ -2495,7 +2527,8 @@
       "investing": "Bourse et épargne",
       "cryptoAndWealth": "Crypto et patrimoine",
       "imports": "Imports et visibilité"
-    }
+    },
+    "disconnectSessionConfirm": "Déconnecter cette session ? Les comptes déjà importés sont conservés, mais ne seront plus mis à jour automatiquement."
   },
   "settings": {
     "title": "Paramètres",
@@ -2700,7 +2733,9 @@
       "duplicateError": "Impossible de restaurer ce compte : un compte actif avec le même identifiant ou IBAN existe déjà.",
       "walletRemovedError": "Le wallet de ce compte a été retiré. Ajoutez de nouveau le wallet depuis la page Synchronisation.",
       "restoreError": "Impossible de restaurer ce compte. Veuillez réessayer."
-    }
+    },
+    "sessionsRevokeAllOthersTitle": "Déconnecter les autres appareils",
+    "sessionsRevokeAllOthersDesc": "Toutes les autres sessions actives seront fermées et devront se reconnecter à Picsou."
   },
   "accessKeys": {
     "sectionTitle": "Clés d'accès et MCP",
@@ -2723,9 +2758,12 @@
     "permissionsLabel": "Permissions",
     "groupRead": "Lecture",
     "groupWrite": "Écriture et actions",
+    "selectAll": "Tout sélectionner",
+    "selectNone": "Tout désélectionner",
     "selectScopeHint": "Sélectionnez au moins une permission.",
-    "expiryLabel": "Expiration (facultatif)",
-    "expiryHint": "Laissez vide pour une clé qui n'expire jamais.",
+    "expiryLabel": "Expiration",
+    "expiryDays": "{{count}} jours",
+    "expiryNever": "Jamais",
     "cancel": "Annuler",
     "create": "Créer la clé",
     "creating": "Création…",
@@ -2738,7 +2776,13 @@
     "connectTitle": "Connecter votre client MCP",
     "connectIntro": "Pointez n'importe quel client MCP vers cette URL et envoyez votre clé comme jeton Bearer :",
     "connectEndpointLabel": "URL MCP",
+    "connectClientLabel": "Client MCP",
     "connectSnippetLabel": "Claude Desktop (mcp-remote)",
+    "connectQuickTitle": "Connexion rapide",
+    "connectQuickHint": "Votre clé est déjà pré-remplie ci-dessous :",
+    "connectQuickEnvHint": "Copiez la clé ci-dessus dans la variable d'environnement PICSOU_API_KEY, puis exécutez la commande ci-dessous :",
+    "connectCodexHint": "Ajoutez la variable d'environnement PICSOU_API_KEY avec votre clé dans votre profil shell (~/.zshrc, ~/.bashrc ou variables système) avant de lancer Codex.",
+    "connectDesktopHint": "Ajoutez ce bloc dans votre fichier de configuration Claude Desktop (claude_desktop_config.json).",
     "connectHttpsWarning": "Servez MCP en HTTPS en production : en HTTP simple, votre clé circule en clair.",
     "revokeTitle": "Révoquer cette clé ?",
     "revokeDescription": "Tout client MCP utilisant cette clé perd l'accès immédiatement. Action irréversible.",
@@ -2967,7 +3011,7 @@
       "saved": "Enregistré",
       "ready": "Enable Banking est prêt.",
       "incomplete": "La configuration d'Enable Banking est incomplète : il manque {{fields}}. La recherche de banques et la synchronisation ne pourront pas fonctionner tant que ces éléments ne seront pas renseignés.",
-      "restrictedModeNote": "En mode restreint (« Activate by linking accounts »), Enable Banking ne peut lire que les comptes liés à cette application dans le Control Panel Enable Banking. Liez-y d'abord les comptes de chaque banque avant de l'ajouter dans Picsou.",
+      "restrictedModeNote": "En mode restreint (« Activate by linking accounts »), Enable Banking ne peut lire que vos propres comptes liés à cette application dans le Control Panel Enable Banking (un compte Enable Banking séparé ne peut pas alimenter cette instance ; synchroniser les comptes personnels d'autres membres nécessite de lever la restriction auprès d'Enable Banking).",
       "keypair": {
         "title": "Clé privée",
         "statusPresent": "Une clé privée est présente sur le serveur.",
@@ -3076,6 +3120,27 @@
       "quotaNote": "Les banques autorisent souvent quatre accès automatiques par jour et par compte. Picsou lance au plus quatre synchronisations automatiques par jour, celle du démarrage comprise. Chaque synchronisation relance aussi les connexions en échec, ce qui puise dans le même quota.",
       "invalid": "Renseignez chaque horaire, une seule fois chacun.",
       "saved": "Horaires enregistrés"
+    },
+    "ebDebug": {
+      "title": "Diagnostic API Enable Banking",
+      "description": "Journal des appels HTTP échangés avec Enable Banking à des fins de diagnostic.",
+      "viewCalls": "Voir les appels",
+      "sheetTitle": "Appels API Enable Banking",
+      "callCount_one": "{{count}} appel en mémoire",
+      "callCount_other": "{{count}} appels en mémoire",
+      "noCallsShort": "Aucun appel",
+      "refresh": "Rafraîchir",
+      "exportTxt": "Export .txt",
+      "clear": "Vider",
+      "rawDataWarning": "Ces appels sont bruts : IBAN, titulaires, soldes, transactions et identifiants de session dans les URL et les réponses. Relisez et retirez-les avant de partager l'export publiquement.",
+      "loadError": "Erreur lors du chargement.",
+      "empty": "Aucun appel capturé pour le moment. Lancez une synchronisation Enable Banking pour afficher les échanges ici.",
+      "colTime": "Heure",
+      "colMethod": "Méthode",
+      "colEndpoint": "Point de terminaison",
+      "colStatus": "Statut",
+      "requestBody": "Corps de la requête",
+      "responseBody": "Corps de la réponse"
     }
   },
   "error": {

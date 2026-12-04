@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Receipt } from '@phosphor-icons/react'
 import type { Category, Transaction } from '@/types/api'
@@ -8,12 +8,12 @@ import { TransactionDetailSheet } from '@/components/shared/TransactionDetailShe
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
-import { localeFromLanguage } from '@/lib/utils'
+import { getCachedDateTimeFormat, localeFromLanguage } from '@/lib/utils'
 import { transactionDescription } from '@/lib/transactions'
 
 interface TransactionsListProps {
   transactions: Transaction[]
-  onDelete?: (txId: number) => void
+  onDelete?: (txId: number) => void | Promise<unknown>
   onEdit?: (tx: Transaction) => void
   logoUrlFor?: (brandId: number | null | undefined) => string | null
   categories?: Category[]
@@ -52,29 +52,43 @@ export function TransactionsList({
 }: TransactionsListProps) {
   const { t, i18n } = useTranslation()
   const [search, setSearch] = useState('')
+  const deferredSearch = useDeferredValue(search)
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null)
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const handleCloseSheet = useCallback(() => setSelectedTx(null), [])
 
-  const filtered = search
-    ? transactions.filter(tr => {
-        const normalizedSearch = search.toLocaleLowerCase(locale)
-        const displayedDescription = transactionDescription(tr, t, accountProvider).toLocaleLowerCase(locale)
-        return (
-          displayedDescription.includes(normalizedSearch) ||
-          tr.description.toLocaleLowerCase(locale).includes(normalizedSearch) ||
-          (tr.merchantLabel ?? '').toLocaleLowerCase(locale).includes(normalizedSearch)
-        )
-      })
-    : transactions
-  const showYear = new Set(filtered.map(tr => tr.date.slice(0, 4))).size > 1
+  const { filtered, showYear, grouped, sortedDates } = useMemo(() => {
+    const normalizedSearch = deferredSearch ? deferredSearch.toLocaleLowerCase(locale) : ''
+    const nextFiltered = normalizedSearch
+      ? transactions.filter(tr => {
+          const displayedDescription = transactionDescription(tr, t, accountProvider).toLocaleLowerCase(locale)
+          return (
+            displayedDescription.includes(normalizedSearch) ||
+            tr.description.toLocaleLowerCase(locale).includes(normalizedSearch) ||
+            (tr.merchantLabel ?? '').toLocaleLowerCase(locale).includes(normalizedSearch)
+          )
+        })
+      : transactions
 
-  const grouped = filtered.reduce<Record<string, Transaction[]>>((acc, tr) => {
-    if (!acc[tr.date]) acc[tr.date] = []
-    acc[tr.date].push(tr)
-    return acc
-  }, {})
+    const years = new Set<string>()
+    const nextGrouped: Record<string, Transaction[]> = {}
+    for (const tr of nextFiltered) {
+      years.add(tr.date.slice(0, 4))
+      let bucket = nextGrouped[tr.date]
+      if (!bucket) {
+        bucket = []
+        nextGrouped[tr.date] = bucket
+      }
+      bucket.push(tr)
+    }
 
-  const sortedDates = Object.keys(grouped).sort((a, b) => b.localeCompare(a))
+    return {
+      filtered: nextFiltered,
+      showYear: years.size > 1,
+      grouped: nextGrouped,
+      sortedDates: Object.keys(nextGrouped).sort((a, b) => b.localeCompare(a)),
+    }
+  }, [transactions, deferredSearch, locale, t, accountProvider])
 
   if (transactions.length === 0 && !actions) return null
 
@@ -100,9 +114,12 @@ export function TransactionsList({
             />
           )}
           {sortedDates.map((date, dateIdx) => (
-            <div key={date}>
-              {dateIdx > 0 && <Separator className="my-3" />}
-              <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <div
+              key={date}
+              className="-mx-1.5 px-1.5 pb-1.5 last:-mb-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_180px]"
+            >
+              {dateIdx > 0 && <Separator className="mt-1.5 mb-3" />}
+              <p className="mb-2 text-xs font-medium text-muted-foreground">
                 {formatTransactionDate(date, locale, showYear)}
               </p>
               <div className="space-y-0.5">
@@ -125,7 +142,7 @@ export function TransactionsList({
       <TransactionDetailSheet
         transaction={selectedTx}
         open={selectedTx != null}
-        onClose={() => setSelectedTx(null)}
+        onClose={handleCloseSheet}
         logoUrlFor={logoUrlFor}
         categories={categories}
         onCategorize={onCategorize}
@@ -143,7 +160,7 @@ export function TransactionsList({
 
 function formatTransactionDate(date: string, locale: string, showYear: boolean): string {
   const transactionDate = new Date(`${date}T00:00:00`)
-  const label = new Intl.DateTimeFormat(locale, {
+  const label = getCachedDateTimeFormat(locale, showYear ? 'tx-day-y' : 'tx-day', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',

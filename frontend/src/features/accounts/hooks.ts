@@ -49,6 +49,41 @@ export interface PortfolioLine {
   priceStale?: boolean
 }
 
+/** Maps a single account holding row into the PortfolioLine shape expected by HoldingDetailSheet. */
+export function holdingToPortfolioLine(
+  holding: HoldingResponse,
+  account: Pick<Account, 'id' | 'name' | 'type' | 'color'>,
+): PortfolioLine {
+  // Never multiply an unqualified non-EUR native quote as EUR (see docs/features/live-prices-holdings.md).
+  const valueEur = holding.currentValueEur ?? (
+    holding.currentPrice != null && holding.quoteCurrency === 'EUR'
+      ? holding.currentPrice * holding.quantity
+      : 0
+  )
+  return {
+    id: `${account.id}-${holding.ticker}`,
+    name: holding.name ?? holding.ticker,
+    ticker: holding.ticker,
+    isin: holding.isin ?? null,
+    logoUrl: holding.logoUrl,
+    logoUrlDark: holding.logoUrlDark ?? null,
+    quantity: holding.quantity,
+    accountId: account.id,
+    accountName: account.name,
+    accountType: account.type,
+    accountColor: account.color,
+    valueEur,
+    costBasisEur: holding.costBasisEur,
+    averageBuyIn: holding.averageBuyIn,
+    quoteCurrency: holding.quoteCurrency ?? null,
+    pnlEur: holding.pnlEur,
+    pnlPercent: holding.pnlPercent,
+    priceUpdatedAt: holding.priceUpdatedAt,
+    priceAsOf: holding.priceAsOf ?? null,
+    priceStale: holding.priceStale ?? false,
+  }
+}
+
 
 // Single source of truth: recompute the (value, cost, pnl, pct) trio from a live price.
 // Keeps all four derived numbers consistent with the same price snapshot.
@@ -168,43 +203,53 @@ export function usePortfolio() {
   const query = useQuery({
     queryKey: ['accounts', 'portfolio'],
     queryFn: async (): Promise<PortfolioLine[]> => {
-      const accounts = await accountsApi.list()
+      // Share the ['accounts'] query cache/in-flight request with useAccounts() (e.g.
+      // FavouriteAccounts on Dashboard) instead of issuing a second parallel GET /api/accounts,
+      // while still refreshing stale data on the 2-minute portfolio poll.
+      const accounts = await queryClient.fetchQuery({
+        queryKey: ['accounts'],
+        queryFn: accountsApi.list,
+        staleTime: QUERY_STALE_TIMES.accounts,
+        retry: false,
+      })
       const lines: PortfolioLine[] = []
 
-      // Accounts with holdings — expand each holding as a line
+      // Accounts with holdings — expand each holding as a line in one batched request.
       const holdingAccounts = accounts.filter(a => HOLDING_ACCOUNT_TYPES.includes(a.type))
-      // No per-account catch: dropping a failed account's holdings silently understated
+      // No partial fallback: dropping a failed account's holdings silently understated
       // every total built from these lines (portfolio value, allocation, P&L) with nothing
-      // on screen saying so. A failure now rejects the query and the surfaces render their
+      // on screen saying so. A failure rejects the query and the surfaces render their
       // error state instead of a plausible-looking wrong number.
-      const holdingResults = await Promise.all(
-        holdingAccounts.map(async (account): Promise<PortfolioLine[]> => {
-          const holdings = await accountsApi.holdings(account.id)
-          return holdings.map(h => ({
-            id: `${account.id}-${h.ticker}`,
-            name: h.name ?? h.ticker,
-            ticker: h.ticker,
-            isin: h.isin ?? null,
-            logoUrl: h.logoUrl,
-            logoUrlDark: h.logoUrlDark,
-            quantity: h.quantity,
-            accountId: account.id,
-            accountName: account.name,
-            accountType: account.type,
-            accountColor: account.color,
-            valueEur: h.currentValueEur ?? 0,
-            costBasisEur: h.costBasisEur,
-            averageBuyIn: h.averageBuyIn,
-            quoteCurrency: h.quoteCurrency ?? null,
-            pnlEur: h.pnlEur,
-            pnlPercent: h.pnlPercent,
-            priceUpdatedAt: h.priceUpdatedAt,
-            priceAsOf: h.priceAsOf ?? null,
-            priceStale: h.priceStale ?? false,
-          }))
-        }),
-      )
-      lines.push(...holdingResults.flat())
+      if (holdingAccounts.length > 0) {
+        const holdingsByAccount = await accountsApi.holdingsBatch(holdingAccounts.map(a => a.id))
+        for (const account of holdingAccounts) {
+          const holdings = holdingsByAccount[String(account.id)] ?? []
+          for (const h of holdings) {
+            lines.push({
+              id: `${account.id}-${h.ticker}`,
+              name: h.name ?? h.ticker,
+              ticker: h.ticker,
+              isin: h.isin ?? null,
+              logoUrl: h.logoUrl,
+              logoUrlDark: h.logoUrlDark,
+              quantity: h.quantity,
+              accountId: account.id,
+              accountName: account.name,
+              accountType: account.type,
+              accountColor: account.color,
+              valueEur: h.currentValueEur ?? 0,
+              costBasisEur: h.costBasisEur,
+              averageBuyIn: h.averageBuyIn,
+              quoteCurrency: h.quoteCurrency ?? null,
+              pnlEur: h.pnlEur,
+              pnlPercent: h.pnlPercent,
+              priceUpdatedAt: h.priceUpdatedAt,
+              priceAsOf: h.priceAsOf ?? null,
+              priceStale: h.priceStale ?? false,
+            })
+          }
+        }
+      }
 
       // PER accounts, and synced BPCE insurer assurance vie contracts, keep the euro-fund
       // balance separately from their account total. Do not use currentBalanceEur here: it
@@ -395,6 +440,7 @@ const ACCOUNT_LIFECYCLE_VIEWS = [
   scpiFundsKey,
   ['peer-loans', 'open'],
   ['peer-loans', 'overview'],
+  ['sync'],
 ] as const satisfies readonly QueryKey[]
 
 export function useAccount(id: number) {
@@ -862,7 +908,7 @@ export function useAllAccounts() {
 export function useToggleAccountVisibility() {
   return useInvalidatingMutation({
     mutationFn: ({ id, hidden }: { id: number; hidden: boolean }) => accountsApi.setVisibility(id, hidden),
-    // Budget figures, categorization queue, and portfolio charts leave hidden accounts out.
-    invalidates: TRANSACTION_VIEWS,
+    // Hiding or showing an account affects budget, portfolio, real-estate, SCPI, peer-loan, and sync views.
+    invalidates: ACCOUNT_LIFECYCLE_VIEWS,
   })
 }

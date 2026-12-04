@@ -6,14 +6,17 @@
 //! 60 seconds). London pence (GBp, GBX) is GBP/100.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use futures::stream::{self, StreamExt};
 use percent_encoding::{AsciiSet, CONTROLS, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use rust_decimal::Decimal;
 use serde_json::Value;
+use tokio::sync::watch;
 
 use crate::clock::AppClock;
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
@@ -30,6 +33,9 @@ const SERIES_TIMEOUT: Duration = Duration::from_secs(15);
 pub const MAX_DIVIDEND_EVENTS: usize = 200;
 const FX_CACHE_TTL: chrono::Duration = chrono::Duration::minutes(15);
 const FX_MISS_CACHE_TTL: chrono::Duration = chrono::Duration::seconds(60);
+/// Maximum concurrent Yahoo chart fetches inside one `prices_eur` batch.
+/// Keeps latency low on multi-ticker portfolios without triggering Yahoo burst rate limits.
+const PRICE_LOOKUPS_IN_FLIGHT: usize = 4;
 
 /// The tickers Yahoo defers to CoinGecko.
 const CRYPTO_TICKERS: [&str; 10] = [
@@ -126,6 +132,40 @@ pub struct ListingQuote {
     pub as_of: Option<NaiveDate>,
 }
 
+#[derive(Clone, Debug)]
+enum FxFlight {
+    Pending,
+    Done(Option<Decimal>),
+    RateLimited(Option<String>),
+    Cancelled,
+}
+
+struct FxFlightGuard<'a> {
+    map: &'a Mutex<HashMap<String, watch::Sender<FxFlight>>>,
+    currency: String,
+    tx: Option<watch::Sender<FxFlight>>,
+}
+
+impl<'a> FxFlightGuard<'a> {
+    fn complete(mut self, state: FxFlight) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&self.currency);
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(state);
+        }
+    }
+}
+
+impl Drop for FxFlightGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+            map.remove(&self.currency);
+            let _ = tx.send(FxFlight::Cancelled);
+        }
+    }
+}
+
 /// The instance's Yahoo Finance client (state.market.yahoo()).
 #[derive(Debug)]
 pub struct YahooFinance {
@@ -134,6 +174,7 @@ pub struct YahooFinance {
     cooldown: Arc<YahooCooldown>,
     clock: AppClock,
     fx_cache: Mutex<HashMap<String, CachedRate>>,
+    fx_in_flight: Mutex<HashMap<String, watch::Sender<FxFlight>>>,
 }
 
 impl YahooFinance {
@@ -149,6 +190,7 @@ impl YahooFinance {
             cooldown,
             clock,
             fx_cache: Mutex::new(HashMap::new()),
+            fx_in_flight: Mutex::new(HashMap::new()),
         }
     }
 
@@ -225,34 +267,60 @@ impl YahooFinance {
             .cloned())
     }
 
-    /// getPricesEur: EUR prices of the supported tickers, one chart call each; a failure is a
-    /// missing price, and a 429 arms the cooldown without the price path ever reading it.
+    /// getPricesEur: EUR prices of the supported tickers, up to `PRICE_LOOKUPS_IN_FLIGHT`
+    /// chart calls in flight at once. A failure is a missing price; a 429 arms the shared
+    /// cooldown (which `prices_eur` never reads on entry so logo lookups cannot block prices)
+    /// and stops dispatching the remaining tickers in this batch.
     pub async fn prices_eur(&self, tickers: &BTreeSet<String>) -> HashMap<String, Decimal> {
-        let supported: BTreeSet<String> = tickers
+        let supported: Vec<String> = tickers
             .iter()
             .filter(|t| Self::supports(t))
             .map(|t| t.to_uppercase())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect();
         let mut result = HashMap::new();
-        for ticker in supported {
-            match self.single_price(&ticker).await {
-                Ok(Some(price)) => {
-                    result.insert(ticker, price);
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    if let YahooError::Status {
-                        status: 429,
-                        retry_after,
-                    } = &e
-                    {
-                        self.cooldown.arm(retry_after.as_deref());
+        if supported.is_empty() {
+            return result;
+        }
+        let rate_limited = AtomicBool::new(false);
+        let mut fetches = stream::iter(supported)
+            .map(|ticker| {
+                let rate_limited = &rate_limited;
+                async move {
+                    if rate_limited.load(Ordering::Acquire) {
+                        return (ticker, None, false);
                     }
-                    tracing::warn!(
-                        "Yahoo Finance price fetch failed for {}: {e}",
-                        safe(&ticker)
-                    );
+                    match self.single_price(&ticker).await {
+                        Ok(price) => (ticker, price, false),
+                        Err(e) => {
+                            let is_429 = if let YahooError::Status {
+                                status: 429,
+                                retry_after,
+                            } = &e
+                            {
+                                self.cooldown.arm(retry_after.as_deref());
+                                rate_limited.store(true, Ordering::Release);
+                                true
+                            } else {
+                                false
+                            };
+                            tracing::warn!(
+                                "Yahoo Finance price fetch failed for {}: {e}",
+                                safe(&ticker)
+                            );
+                            (ticker, None, is_429)
+                        }
+                    }
                 }
+            })
+            .buffer_unordered(PRICE_LOOKUPS_IN_FLIGHT);
+        while let Some((ticker, price, is_429)) = fetches.next().await {
+            if let Some(price) = price {
+                result.insert(ticker, price);
+            }
+            if is_429 || rate_limited.load(Ordering::Acquire) {
+                break;
             }
         }
         result
@@ -272,7 +340,7 @@ impl YahooFinance {
             return Ok(None);
         };
         let currency = meta.get("currency").and_then(Value::as_str);
-        match self.fx_rate_to_eur(currency).await {
+        match self.fx_rate_to_eur_checked(currency).await? {
             Some(rate) => Ok(Some(price * rate)),
             None => {
                 tracing::warn!(
@@ -551,57 +619,149 @@ impl YahooFinance {
     /// getFxRateToEur: EUR per unit of the currency. One for EUR, a blank or absent currency;
     /// GBp and GBX are GBP/100 at scale 10 half-up; None when the pair cannot be read.
     pub async fn fx_rate_to_eur(&self, currency: Option<&str>) -> Option<Decimal> {
-        let Some(currency) = currency.filter(|c| !c.trim().is_empty()) else {
-            return Some(Decimal::ONE);
-        };
-        if currency.eq_ignore_ascii_case("EUR") {
-            return Some(Decimal::ONE);
-        }
-        if currency == "GBp" || currency.eq_ignore_ascii_case("GBX") {
-            let gbp = self.cached_fx("GBP").await?;
-            return Some(divide(gbp, Decimal::from(100), 10, HALF_UP));
-        }
-        self.cached_fx(&currency.to_uppercase()).await
+        self.fx_rate_to_eur_checked(currency).await.ok().flatten()
     }
 
-    async fn cached_fx(&self, upper: &str) -> Option<Decimal> {
-        let now = self.clock.now();
-        {
-            let cache = self.fx_cache.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((rate, at)) = cache.get(upper) {
-                let ttl = if rate.is_some() {
-                    FX_CACHE_TTL
-                } else {
-                    FX_MISS_CACHE_TTL
-                };
-                if now < *at + ttl {
-                    return *rate;
-                }
-            }
+    async fn fx_rate_to_eur_checked(
+        &self,
+        currency: Option<&str>,
+    ) -> Result<Option<Decimal>, YahooError> {
+        let Some(currency) = currency.filter(|c| !c.trim().is_empty()) else {
+            return Ok(Some(Decimal::ONE));
+        };
+        if currency.eq_ignore_ascii_case("EUR") {
+            return Ok(Some(Decimal::ONE));
         }
-        let rate = self.fetch_fx_rate(upper).await;
-        self.fx_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(upper.to_owned(), (rate, self.clock.now()));
+        if currency == "GBp" || currency.eq_ignore_ascii_case("GBX") {
+            let Some(gbp) = self.cached_fx_checked("GBP").await? else {
+                return Ok(None);
+            };
+            return Ok(Some(divide(gbp, Decimal::from(100), 10, HALF_UP)));
+        }
+        self.cached_fx_checked(&currency.to_uppercase()).await
+    }
+
+    fn store_fx_cache(&self, upper: &str, rate: Option<Decimal>) -> Option<Decimal> {
+        let fetched_at = self.clock.now();
+        let mut cache = self.fx_cache.lock().unwrap_or_else(|e| e.into_inner());
+        // Never let a late miss overwrite a fresh hit written by a concurrent caller.
+        if rate.is_none()
+            && let Some((Some(existing), at)) = cache.get(upper)
+            && fetched_at < *at + FX_CACHE_TTL
+        {
+            return Some(*existing);
+        }
+        cache.insert(upper.to_owned(), (rate, fetched_at));
         rate
     }
 
-    async fn fetch_fx_rate(&self, currency: &str) -> Option<Decimal> {
+    async fn cached_fx_checked(&self, upper: &str) -> Result<Option<Decimal>, YahooError> {
+        loop {
+            let role = {
+                // Lock order is strictly `fx_in_flight` -> `fx_cache`.
+                let mut flights = self.fx_in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(tx) = flights.get(upper) {
+                    Err(tx.subscribe())
+                } else {
+                    let now = self.clock.now();
+                    let cached = {
+                        let cache = self.fx_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        cache.get(upper).and_then(|(rate, at)| {
+                            let ttl = if rate.is_some() {
+                                FX_CACHE_TTL
+                            } else {
+                                FX_MISS_CACHE_TTL
+                            };
+                            (now < *at + ttl).then_some(*rate)
+                        })
+                    };
+                    if let Some(rate) = cached {
+                        return Ok(rate);
+                    }
+                    let (tx, _rx) = watch::channel(FxFlight::Pending);
+                    flights.insert(upper.to_owned(), tx.clone());
+                    Ok(tx)
+                }
+            };
+
+            let tx = match role {
+                Ok(tx) => tx,
+                Err(mut rx) => {
+                    let state = rx
+                        .wait_for(|s| !matches!(s, FxFlight::Pending))
+                        .await
+                        .map(|s| s.clone())
+                        .unwrap_or(FxFlight::Cancelled);
+                    match state {
+                        FxFlight::Done(rate) => return Ok(rate),
+                        FxFlight::RateLimited(retry_after) => {
+                            return Err(YahooError::Status {
+                                status: 429,
+                                retry_after,
+                            });
+                        }
+                        FxFlight::Cancelled | FxFlight::Pending => continue,
+                    }
+                }
+            };
+
+            let guard = FxFlightGuard {
+                map: &self.fx_in_flight,
+                currency: upper.to_owned(),
+                tx: Some(tx),
+            };
+            match self.fetch_fx_rate(upper).await {
+                Ok(rate) => {
+                    let stored = self.store_fx_cache(upper, rate);
+                    guard.complete(FxFlight::Done(stored));
+                    return Ok(stored);
+                }
+                Err(YahooError::Status {
+                    status: 429,
+                    retry_after,
+                }) => {
+                    // Cache the miss for `FX_MISS_CACHE_TTL` so follow-up calls (e.g.
+                    // `close_series_eur`) do not keep hitting the rate-limited FX pair, while
+                    // still propagating 429 so `prices_eur` bails out early.
+                    let _ = self.store_fx_cache(upper, None);
+                    guard.complete(FxFlight::RateLimited(retry_after.clone()));
+                    return Err(YahooError::Status {
+                        status: 429,
+                        retry_after,
+                    });
+                }
+                Err(e) => {
+                    guard.complete(FxFlight::Done(None));
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    async fn fetch_fx_rate(&self, currency: &str) -> Result<Option<Decimal>, YahooError> {
         let pair = format!("{currency}EUR=X");
         match self
             .fetch_chart(&pair, "range=1d&interval=1d", TIMEOUT)
             .await
         {
-            Ok(chart) => chart
+            Ok(chart) => Ok(chart
                 .as_ref()
                 .and_then(|c| c.get("meta"))
                 .filter(|m| m.is_object())
                 .and_then(market_price)
-                .filter(|r| *r > Decimal::ZERO),
+                .filter(|r| *r > Decimal::ZERO)),
             Err(e) => {
+                if let YahooError::Status {
+                    status: 429,
+                    retry_after,
+                } = &e
+                {
+                    self.cooldown.arm(retry_after.as_deref());
+                    tracing::warn!("FX fetch rate-limited for {pair}: {e}");
+                    return Err(e);
+                }
                 tracing::debug!("FX fetch failed for {pair}: {e}");
-                None
+                Ok(None)
             }
         }
     }

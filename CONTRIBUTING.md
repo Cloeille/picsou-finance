@@ -207,9 +207,11 @@ is rejected with the matching rule and expected pattern.
     `et` instead of `&`; keep labels natural and complete (no telegraphic keyword chains).
   - **GitHub stars**: keep the word **star** across all locales (`Laisser une star sur GitHub`,
     `Star on GitHub`, `Star auf GitHub geben`, `Dar una star en GitHub`).
-- **Release highlights (`frontend/src/lib/whats-new.ts`)**: when cutting a new release, add the
-  version summary and highlights at the top of `WHATS_NEW_RELEASES` in all 4 locales (`fr`, `en`,
-  `de`, `es`) alongside `CHANGELOG.md` so the sidebar "Nouveautés" card updates automatically.
+- **Release highlights (`frontend/src/lib/whats-new-latest.ts` & `whats-new-archive.ts`)**: when
+  cutting a new release, move the previous `LATEST_WHATS_NEW` entry to the top of
+  `WHATS_NEW_ARCHIVE` in `whats-new-archive.ts` and replace `LATEST_WHATS_NEW` in
+  `whats-new-latest.ts` in all 4 locales (`fr`, `en`, `de`, `es`) alongside `CHANGELOG.md` so the
+  sidebar "Nouveautés" card updates automatically while archived notes stay out of the entry bundle.
 
 ## Documentation
 
@@ -245,8 +247,8 @@ Documentation lives in `docs/` and is written in **English**:
   1. Merge what is ready on `main`.
   2. Run `make changelog VERSION=x.y.z`: it moves the `changelog.d/` fragments and any entry
      still under `[Unreleased]` into a new `## [x.y.z]` section (leaving an empty
-     `## [Unreleased]` above it) and deletes the fragments. Add the release entry to `frontend/src/lib/whats-new.ts` (all
-     four locales), bump `frontend/package.json`, and run
+     `## [Unreleased]` above it) and deletes the fragments. Update `frontend/src/lib/whats-new-latest.ts`
+     (moving the previous release into `whats-new-archive.ts`, all four locales), bump `frontend/package.json`, and run
      `python3 .github/scripts/desktop_release.py stamp x.y.z` to align `desktop/src-tauri` and
      `backend-rs` (`Cargo.toml` and `Cargo.lock`). Merge that commit to `main`.
   3. Pull `main` and run `make release VERSION=x.y.z` (`HEAD` must be on `origin/main`). Pushing

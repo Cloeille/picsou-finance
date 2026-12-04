@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMoney } from '@/hooks/use-money'
 import { usePortfolio, type PortfolioLine } from '@/features/accounts/hooks'
@@ -27,7 +27,7 @@ import { cn, formatPercent, formatQuantity } from '@/lib/utils'
 import { HOLDINGS_CASH_ACCOUNT_TYPES, accountTypeLabelKey } from '@/lib/constants'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { formatApiError } from '@/lib/errors'
-import { HoldingDetailModal } from '@/components/shared/HoldingDetailModal'
+import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import type { Account } from '@/types/api'
 
@@ -42,7 +42,13 @@ const FILTER_TABS: { value: FilterType; labelKey: string; match: (type: Account[
   { value: 'cash', labelKey: 'portfolio.cash', match: (t) => HOLDINGS_CASH_ACCOUNT_TYPES.includes(t) },
 ]
 
-function HoldingsItem({ line, onClick }: { line: PortfolioLine; onClick?: () => void }) {
+const HoldingsItem = memo(function HoldingsItem({
+  line,
+  onSelect,
+}: {
+  line: PortfolioLine
+  onSelect?: (line: PortfolioLine) => void
+}) {
   const money = useMoney()
   const { t } = useTranslation()
   const displayName = line.nameKey ? t(line.nameKey) : line.name
@@ -53,18 +59,23 @@ function HoldingsItem({ line, onClick }: { line: PortfolioLine; onClick?: () => 
     line.quantity > 0 ? `${money.quantity(formatQuantity(line.quantity))} ${t('dashboard.shares')}` : null,
     line.accountName,
   ].filter(Boolean).join(' · ')
+  const handleActivate = onSelect ? () => onSelect(line) : undefined
 
   return (
-    <Item
-      variant="muted"
-      role={onClick ? 'button' : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      className={cn(onClick && 'cursor-pointer hover:bg-muted/50 transition-colors')}
-      onClick={onClick}
-      onKeyDown={onClick ? (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick() }
-      } : undefined}
+    <div
+      role="listitem"
+      className="-m-1.5 p-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_76px]"
     >
+      <Item
+        variant="muted"
+        role={handleActivate ? 'button' : undefined}
+        tabIndex={handleActivate ? 0 : undefined}
+        className={cn(handleActivate && 'cursor-pointer hover:bg-muted/50 transition-colors')}
+        onClick={handleActivate}
+        onKeyDown={handleActivate ? (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleActivate() }
+        } : undefined}
+      >
       <ItemMedia>
         {logoTicker ? (
           <HoldingLogo
@@ -114,16 +125,19 @@ function HoldingsItem({ line, onClick }: { line: PortfolioLine; onClick?: () => 
           )}
         </div>
       </div>
-    </Item>
+      </Item>
+    </div>
   )
-}
+})
 
 export function HoldingsCard() {
   const { t } = useTranslation()
   const { data: lines, isLoading, isError, error, refetch } = usePortfolio()
   const [search, setSearch] = useState('')
+  const deferredSearch = useDeferredValue(search)
   const [filter, setFilter] = useState<FilterType>('all')
   const [selectedLine, setSelectedLine] = useState<PortfolioLine | null>(null)
+  const handleSelectLine = useCallback((line: PortfolioLine) => setSelectedLine(line), [])
 
   const filtered = useMemo(() => {
     let result = lines ?? []
@@ -131,16 +145,16 @@ export function HoldingsCard() {
     if (tab) {
       result = result.filter(l => tab.match(l.accountType))
     }
-    if (search) {
-      const q = search.toLowerCase()
+    if (deferredSearch) {
+      const q = deferredSearch.toLowerCase()
       result = result.filter(l =>
         (l.nameKey ? t(l.nameKey) : l.name).toLowerCase().includes(q) ||
         (l.ticker ?? '').toLowerCase().includes(q) ||
         l.accountName.toLowerCase().includes(q),
       )
     }
-    return result.sort((a, b) => b.valueEur - a.valueEur)
-  }, [lines, filter, search, t])
+    return [...result].sort((a, b) => b.valueEur - a.valueEur)
+  }, [lines, filter, deferredSearch, t])
 
   if (isLoading) {
     return (
@@ -232,7 +246,7 @@ export function HoldingsCard() {
             <HoldingsItem
               key={line.id}
               line={line}
-              onClick={line.isCash ? undefined : () => setSelectedLine(line)}
+              onSelect={line.isCash ? undefined : handleSelectLine}
             />
           ))}
         </ItemGroup>
@@ -242,7 +256,7 @@ export function HoldingsCard() {
       </CardContent>
 
       {selectedLine && (
-        <HoldingDetailModal line={selectedLine} onClose={() => setSelectedLine(null)} />
+        <HoldingDetailSheet line={selectedLine} onClose={() => setSelectedLine(null)} />
       )}
     </Card>
   )

@@ -130,6 +130,17 @@ async fn the_ios_app_signs_in_with_pkce_and_calls_the_api() {
     let replay = exchange(&app, &params["code"], "picsou-ios", "picsou://callback").await;
     assert_eq!(replay.status, StatusCode::BAD_REQUEST);
     assert_eq!(replay.json(), json!({"error": "invalid_grant"}));
+    let after_replay = app
+        .client()
+        .get("/api/auth/sign-in-methods")
+        .bearer(&access)
+        .send()
+        .await;
+    assert_eq!(
+        after_replay.status,
+        StatusCode::UNAUTHORIZED,
+        "replaying an authorization code must immediately invalidate the minted access token"
+    );
     let apps = admin.get("/api/connected-apps").send().await.json();
     assert_eq!(apps[0]["scopes"], json!(["read"]));
     assert_eq!(apps[0]["issuedAt"], "2026-01-15T10:00:00Z");
@@ -384,6 +395,17 @@ async fn an_mcp_client_registers_gets_consent_and_calls_mcp() {
             .await
             .status,
         StatusCode::NO_CONTENT
+    );
+    let after_revoke = app
+        .client()
+        .get("/mcp/anything")
+        .bearer(&access)
+        .send()
+        .await;
+    assert_eq!(
+        after_revoke.status,
+        StatusCode::UNAUTHORIZED,
+        "revoking a connected app must immediately reject its MCP access token"
     );
     let remaining: i64 =
         picsou::db::query_scalar("SELECT count(*) FROM oauth2_authorization WHERE id = $1")
@@ -1116,5 +1138,166 @@ async fn a_new_login_never_inherits_oauth2_rows_orphaned_under_its_username() {
     assert_eq!(
         leftovers, 0,
         "the new login must not inherit another login's grants"
+    );
+}
+
+#[tokio::test]
+async fn oauth_mcp_bearer_tokens_are_rate_limited_like_access_keys() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let client_id = register(&app, "accounts:read").await;
+    let parked = authorize(&admin, &client_id, MCP_REDIRECT, "accounts:read").await;
+    let state = query(&location(&parked))["state"].clone();
+    let approved = admin
+        .post("/oauth2/authorize")
+        .body(
+            "application/x-www-form-urlencoded",
+            form(&[
+                ("client_id", &client_id),
+                ("state", &state),
+                ("scope", "accounts:read"),
+            ]),
+        )
+        .send()
+        .await;
+    let code = query(&location(&approved))["code"].clone();
+    let issued = exchange(&app, &code, &client_id, MCP_REDIRECT).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.text());
+    let mcp_token = issued.json()["access_token"].as_str().unwrap().to_owned();
+
+    let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+    for _ in 0..120 {
+        let res = app
+            .client()
+            .post("/mcp")
+            .allow_decimal_strings()
+            .bearer(&mcp_token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&ping)
+            .send()
+            .await;
+        assert_ne!(
+            res.status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "first 120 requests must stay within the MCP_KEY budget"
+        );
+    }
+    let limited = app
+        .client()
+        .post("/mcp")
+        .allow_decimal_strings()
+        .bearer(&mcp_token)
+        .header("accept", "application/json, text/event-stream")
+        .json(&ping)
+        .send()
+        .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn revoking_connected_app_immediately_rejects_ios_access_token_and_mcp_code_replay_invalidates_token()
+ {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+
+    // 1. Connected-app revocation immediately invalidates a picsou-ios access token on /api.
+    let granted = authorize(&admin, "picsou-ios", "picsou://callback", "read").await;
+    let ios_code = query(&location(&granted))["code"].clone();
+    let ios_token = exchange(&app, &ios_code, "picsou-ios", "picsou://callback")
+        .await
+        .json()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        app.client()
+            .get("/api/auth/sign-in-methods")
+            .bearer(&ios_token)
+            .send()
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let apps = admin.get("/api/connected-apps").send().await.json();
+    let ios_app_id = apps[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        admin
+            .delete(&format!("/api/connected-apps/{ios_app_id}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.client()
+            .get("/api/auth/sign-in-methods")
+            .bearer(&ios_token)
+            .send()
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED,
+        "revoking a connected app must immediately reject its picsou-ios access token"
+    );
+
+    // 2. Replaying an MCP authorization code immediately invalidates its minted MCP token on /mcp.
+    let client_id = register(&app, "accounts:read").await;
+    let parked = authorize(&admin, &client_id, MCP_REDIRECT, "accounts:read").await;
+    let state = query(&location(&parked))["state"].clone();
+    let approved = admin
+        .post("/oauth2/authorize")
+        .body(
+            "application/x-www-form-urlencoded",
+            form(&[
+                ("client_id", &client_id),
+                ("state", &state),
+                ("scope", "accounts:read"),
+            ]),
+        )
+        .send()
+        .await;
+    let mcp_code = query(&location(&approved))["code"].clone();
+    let mcp_token = exchange(&app, &mcp_code, &client_id, MCP_REDIRECT)
+        .await
+        .json()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1.0"}
+        }
+    });
+    assert_eq!(
+        app.client()
+            .post("/mcp")
+            .allow_decimal_strings()
+            .bearer(&mcp_token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&init)
+            .send()
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let replayed = exchange(&app, &mcp_code, &client_id, MCP_REDIRECT).await;
+    assert_eq!(replayed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(replayed.json(), json!({"error": "invalid_grant"}));
+    assert_eq!(
+        app.client()
+            .post("/mcp")
+            .allow_decimal_strings()
+            .bearer(&mcp_token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&init)
+            .send()
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED,
+        "replaying an MCP authorization code must immediately invalidate its minted MCP token"
     );
 }

@@ -1,6 +1,6 @@
 # Feature: Desktop app
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-03
 
 ## Opening the unsigned desktop app (macOS Gatekeeper & Windows SmartScreen)
 
@@ -56,8 +56,9 @@ no external database process, and no bundled PostgreSQL server.
      `%LOCALAPPDATA%\com.picsou.desktop` on Windows) and `secrets/`, both `0700` on POSIX;
    - opens the embedded SQLite database at `<data>/picsou.db` (`DATABASE_URL=sqlite://...`),
      configured with `0600` file permissions on POSIX, `PRAGMA journal_mode = WAL`,
-     `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, and exact `rust_decimal::Decimal`
-     UDFs over canonical `TEXT` columns (zero binary floats);
+     `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, `PRAGMA cache_size = -16384`
+     (16 MiB lazy page cache), and exact `rust_decimal::Decimal` UDFs over canonical `TEXT`
+     columns (zero binary floats);
    - checks whether an older embedded-PostgreSQL folder (`postgres/`) exists alongside a fresh
      SQLite install: `postgres/` is preserved untouched and the backend flags
      `legacyPostgresDetected` on `/api/setup/status`, so the welcome screen says the earlier
@@ -70,10 +71,14 @@ no external database process, and no bundled PostgreSQL server.
      window keeps its origin and local storage), builds the backend's `Config` from the process
      environment plus plain-HTTP cookies, `APP_DESKTOP_MODE=true`, `PICSOU_SECRETS_DIR`,
      `APP_VERSION` (the shell's), and startup sync off (#585 catches up instead), and runs
-     `picsou::start` (open SQLite, run `db::sqlite::migrate`, seed reference data) on a tokio
-     runtime of its own;
+     `picsou::start` (open SQLite, run `db::sqlite::migrate`, skip unchanged reference seeds via
+     `PRAGMA user_version`, and run pure-DB startup recovery without external network calls) on a
+     tokio runtime of its own;
    - once `start` returns, the backend is ready: no polling. The window navigates to the local
-     backend and the thread serves (`picsou::run`) until Quit.
+     backend's `/api/auth/desktop-bootstrap` URL (which issues both `picsou_desktop_gate` and,
+     when unlocked with setup complete and MFA off, the session cookies directly on the redirect
+     to `/`), and the thread serves (`picsou::run`) while background maintenance and schedulers
+     run asynchronously until Quit.
    - The shell and the backend log to `logs/backend.log` (rolling, 10 MB, seven kept), with
      "window shown", "Started Picsou", and "the app page loaded" timings.
 3. The tray menu has Open Picsou, Launch at login and Quit Picsou. Its labels, the loading page
@@ -123,6 +128,15 @@ no external database process, and no bundled PostgreSQL server.
   `picsou-windows-installer` artifact. The job installs it silently, starts the installed app,
   waits for readiness, checks that only loopback listens, kills the app hard, and checks no child
   process is left.
+- `fetch_runtime.py --target windows` also places Tauri's NSIS toolset in
+  `%LOCALAPPDATA%\tauri\NSIS`, through its retrying, checksum-verified download. Tauri then skips
+  its own single-try download, whose cut body failed the build with "hash mismatch of downloaded
+  file". The pinned files are the ones `@tauri-apps/cli` 2.12.4 checks; another CLI version that
+  wants a different NSIS downloads it itself. Both files are downloaded before the existing
+  `NSIS` folder is replaced. An existing cache is kept only if it passes the checks Tauri runs:
+  every file it requires is present, and `NSIS.exe` and `nsis_tauri_utils.dll` match the pinned
+  SHA-256. An older NSIS (for example the 3.11 that Tauri CLI 2.11.0 leaves) or a cut DLL is
+  fetched again here, not by Tauri.
 - Install per user (`%LOCALAPPDATA%\Picsou`, no admin prompt). Data in
   `%LOCALAPPDATA%\com.picsou.desktop` (local: a roaming profile never syncs the SQLite database).
   WebView2 ships with Windows 10 and 11.
@@ -293,8 +307,15 @@ every 6 h, and offers "Install Picsou x.y.z" in the tray **and** inside the main
 - Windows: Picsou stops its stack, writes the verified installer to `%TEMP%`, starts it detached
   with `/P /UPDATE /R` (progress bar, no question, restarts Picsou) and exits. The plugin's own
   Windows install hung on CI between its exit hook and the installer start, so it is not used.
-- Linux: only the AppImage updates itself (the plugin rewrites the file, then Picsou restarts).
-  A `.deb` install never offers an update: the package manager owns it.
+- macOS: the plugin replaces the `.app` bundle in place, then `restart_after_update` cleans up
+  before relaunching the bundle with `/usr/bin/open -n` **without** `-g` whenever the main window
+  was open (or the app was not started with `--hidden`), so LaunchServices hands foreground focus
+  directly to the updated app instead of launching it behind other windows as Tauri's default
+  `open -n -g` does. One-shot `--install-update`, LaunchServices `-psn_*`, and `--hidden` (for
+  foreground relaunches) are stripped from the relaunched arguments.
+- Linux: only the AppImage updates itself (the plugin rewrites the file, then `restart_after_update`
+  restarts it with the same argument filtering). A `.deb` install never offers an update: the
+  package manager owns it.
 - Each step goes to `logs/update.log` in the data folder; a release build has no console.
 - The new version's first start copies the data before migrating it (#588), as for any update.
 - A prerelease is attached like any release, but `releases/latest` skips prereleases, so

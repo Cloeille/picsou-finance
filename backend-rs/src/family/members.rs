@@ -265,6 +265,7 @@ async fn delete(
         .execute(&mut tx)
         .await?;
     tx.commit().await?;
+    state.admin.eb_calls.remove_member(id);
     Ok(StatusCode::NO_CONTENT)
 }
 

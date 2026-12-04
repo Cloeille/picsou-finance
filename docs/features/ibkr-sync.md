@@ -1,6 +1,6 @@
 # Feature: Interactive Brokers (IBKR) sync
 
-> Last updated: 2026-09-03
+> Last updated: 2026-12-03
 
 ## Context
 
@@ -37,6 +37,7 @@ trusted for EUR valuation.
   shifted to `V59` when merged into `1.1.0`, which already had `V57`/`V58` published)
 - Reuses: `OpenFigiIsinConverter` (ISIN→ticker), `HoldingDedup` (VWAP), `CryptoEncryption`,
   `AccountService.liveBalanceEur` (net-worth valuation), `SchedulerService` (daily auto-sync)
+- `frontend/src/components/sync/IbkrFlexGuide.tsx` — collapsible Flex Query setup guide shown under the panel, connected or not (`sync.ibkr.guide.*`): the sections and fields the sync reads, the Last Business Day period without day-by-day breakout.
 - `frontend/src/components/sync/IbkrPanel.tsx` — **source of truth** for the IBKR connection UI (token + query id form → connect, status card, sync/disconnect, ConfirmDialog); `sync.ibkr.*` i18n keys in all four locales. Accepts optional `onConnected?: () => void` called on successful connect.
 - `frontend/src/pages/sync/IbkrTab.tsx` — one-line re-export: `export { IbkrPanel as IbkrTab }`. `SyncPage` imports unchanged; `onConnected` is left `undefined` on the Sync tab (no-op).
 - `frontend/src/components/shared/AddAccountModal.tsx` — imports `IbkrPanel`, exposes it via `ADD_ACCOUNT_SOURCES` (derived from `frontend/src/features/sync/connector-catalog.ts`) between DEGIRO and Amundi; `IbkrPanel onConnected={handleDone}` closes the modal on successful connect.
@@ -60,6 +61,96 @@ POST /api/ibkr/sync ─► IbkrFlexClient
         ▼
    liveBalanceEur (Yahoo/CoinGecko) ─► currentBalance + daily snapshot
 ```
+
+## Trade history (optional)
+
+When the Flex Query also carries the **Trades** section (and `Date Opened` in Account
+Information), every sync imports the executed purchases and sales and rebuilds the account's
+past balances from them, so the curve starts at the account's opening rather than at the first
+sync, and sold lines stay visible.
+
+- **Background.** The sync answers once the positions are committed; the history is then
+  imported in a background task, one per connection and credentials generation at a time
+  (`service::start_trade_history`, guarded by `state.sync.ibkr.history_running`): after a
+  reconnection, the new credentials' import starts even while the previous one still runs (that
+  one then writes nothing). A first import takes several Flex requests, rate-limit
+  waits and a price backfill (a few minutes for three years); run inside the request, a page
+  that gave up on the answer cancelled it with the request.
+- **Gate.** A query with the section reports `<Trades/>` even on a day without a trade; the
+  positions statement is checked for it, so a query without the section costs no extra call.
+- **Range.** The same query is asked again with the `fd`/`td` override (`yyyyMMdd`, `v=3`),
+  through the day the positions describe (the positions statement's `toDate`, never today), so
+  the replay compares trades and holdings of the same day: a sale missing from the trades would
+  otherwise read as shares that left without a trade and be taken off every earlier day. A
+  statement without `toDate` (a Flex statement always has one) gets no history. IBKR refuses a range longer than 366 days
+  (error 1023), so it is asked a year at a time, 3 s apart.
+- **Never a Saturday `td`.** IBKR answers 1003 ("Statement is not available") to any range
+  ending on a Saturday, whatever the query's sections; a Sunday, a holiday or a Saturday `fd`
+  answer. A window that would end on a Saturday ends the Friday before; a lone Saturday is not
+  asked. A history cut at a Saturday is recorded as fetched through the Friday, so an account
+  whose positions describe that Saturday waits for a later import. Any other error, 1003 included, fails the whole history rather than taking a window
+  as empty, which would lose its trades for good.
+- **Where it starts.** `ibkr_trade_history` records, per IBKR account, the last day its history
+  was fetched through. An account with progress starts seven days before it (a late trade is
+  caught up, one request a day), and never before its opening when `dateOpened` is exported. An account without progress (first
+  import, an account added to the query later, a reconnection) starts at
+  `AccountInformation.dateOpened`; without it that account alone is left out until the date is
+  exported: a partial history would draw its past far too low, and drawn days are never redrawn.
+  Once an account has progress, it no longer needs `dateOpened`; when exported, the date
+  still bounds the start. Reconnecting clears
+  the progress of every IBKR account of the member and bumps
+  `ibkr_connection.credentials_generation`: an import started before checks it in its write
+  transaction (`still_owned`, a row lock on PostgreSQL) and rolls everything back. A range that
+  only partly precedes the opening answers; one entirely before it answers 1003.
+- **Holdings of the same statement.** The replay reads the stored holdings. The positions sync
+  hands the import the holdings it wrote for each account (quantity per ticker); if they differ
+  from the holdings in place when the import writes (another sync changed them meanwhile), the
+  trades and the progress are stored but nothing is drawn: the next import, fetched for the
+  newer statement, draws the history. A sync that wrote the same holdings changes nothing. An
+  account whose statement describes a later day than the trades reach (another account's
+  statement ends earlier) is not drawn either.
+- **Best effort.** A failed history is logged and changes nothing; the marker is not moved, so
+  the next sync asks the same range again. A soft-deleted account is not fetched (restored
+  later, it only gets its trades from the marker on, until a reconnection). The import and the
+  positions sync both lock the member row, so their writes never interleave.
+- **Rate limit.** IBKR allows about ten requests a minute per token; a dated `SendRequest`
+  answered 1018 waits and retries (up to three times, 10/20/30 s), `GetStatement` already
+  treats it as "try again". The positions request does not wait: a page is waiting for it.
+- **Rows.** One `transaction` per `EXECUTION` row, `external_id = ibkr_trade_<tradeID>`, never
+  rewritten: a dated request only covers part of the history. A cancellation (`BUY (Ca.)`,
+  `SELL (Ca.)`) names the execution it reverses in `origTradeID`, which is dropped, or deleted
+  when already stored (a correction is a cancellation plus a new execution); without the
+  `Orig Trade ID` column the cancelled execution stays. Order and summary rows, rows without
+  an asset category, forex conversions (`CASH`) and derivatives are skipped. Amounts are
+  converted with the trade's `fxRateToBase` (the base currency is EUR); `netCash` is the
+  amount (commission included), `ibCommission` the fees, left unknown when
+  `ibCommissionCurrency` is neither the trade currency nor EUR (a EUR commission on a foreign
+  trade is taken out of `netCash`). Without a rate a non-EUR trade stays in its own currency,
+  prefetched before the write transaction. The ticker is resolved like the holding's (ISIN,
+  then symbol), so the replay and the holdings agree. A row whose amounts would overflow a
+  decimal, here or in the replay (a malformed price, rate or quantity), is skipped with a
+  warning rather than stopping the import; the account's progress still moves past it, so it is
+  not asked again before a reconnection.
+- **History.** The prices of every line the account traded (this import's trades and the stored
+  ones, so a backfill that failed earlier is asked again; a complete series is skipped) are
+  backfilled, each from its own first trade, then `ledger/reconstruct.rs` replays the trades into
+  the holes of the balance history, up to the day the trades were fetched through (never a later
+  day, which could miss its trades), anchored on today's holdings, on every import (not only when the ledger changed, so a failed rebuild
+  or a price that arrived since is retried), in a savepoint; a failed reconstruction is rolled
+  back and logged. It only fills holes: a trade cancelled after its days were drawn
+  leaves them as they are, and a trade keeps the ticker it resolved to at import (an OpenFIGI
+  outage then falls back to the IBKR symbol). A day where a held line has no price (a delisted
+  or acquired stock) is skipped. Shares transferred in from another broker have no trade, so
+  the days before the transfer undervalue the account.
+- **Cash is not modelled.** Like today's balance, the history values the securities only: a
+  sale moves value into cash the account does not show, so the curve drops until the money is
+  invested again. Dividends and other cash movements are not imported.
+- **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
+  and month-first formats are ambiguous and the trade is skipped.
+- **Validated against a live account (2026-12-03),** on a copy of a real database: three and a
+  half years imported from the opening in a few minutes, the positions answered in two
+  seconds, a second sync asked the last week only; past calendar years answered, an 18-month
+  range answered 1023, a range before the opening or ending on a Saturday answered 1003.
 
 ## Technical choices
 
@@ -89,6 +180,16 @@ See the [ADR](../decisions/2026-07-19-ibkr-flex-web-service.md) for the full API
   as before, logging one WARN per account per sync so this is visible on day 1. **Owner
   operational note:** choosing EUR as the IBKR account base currency at account opening
   neutralizes this entirely.
+- **Positions without Account ID.** The Account ID column of Open Positions is optional on the
+  query: a row without it belongs to the `FlexStatement` it sits in, which always names its
+  account (`flex::parse_open_positions`). An older parser keyed such rows to an empty id, which
+  emptied the real `ibkr_<accountId>` account and created an `ibkr_` account with no number.
+  Once every statement account is written in the same transaction, the sync empties that `ibkr_`
+  account like a liquidated one (no holding, worth zero from today) so it no longer counts twice;
+  it is not deleted, so its history, name and goal links stay and the connection is never at
+  stake. While a real account is not written (for example soft-deleted by the user, who kept the
+  numberless one), the numberless account is left as it is: restore the real account to move the
+  positions. No IBKR account has an empty id.
 - **LOT vs SUMMARY rows.** If the Flex Query has lots enabled, IBKR emits both a `SUMMARY`
   row and per-tax-lot `LOT` rows. The service keeps `SUMMARY`/absent and drops `LOT` to
   avoid double counting (`IbkrSyncService.isReportable`).

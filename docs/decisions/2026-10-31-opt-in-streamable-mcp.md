@@ -1,7 +1,7 @@
 # ADR: Opt-in Streamable HTTP for modern MCP clients
 
 > Date: 2026-10-31
-> Status: Active
+> Status: Superseded by [Dual-transport MCP (`AUTO`) by default](./2026-12-02-mcp-auto-dual-transport.md)
 > Supersedes: [Deferred MCP protocol upgrade](./2026-09-17-defer-mcp-protocol-upgrade.md)
 
 ## Context
@@ -32,7 +32,7 @@ Keep the starter's synchronous server, curated tools, scope enforcement, and aut
 
 Transport selection applies to the whole instance. In Streamable mode the legacy `/mcp/message`
 endpoint is absent, so administrators must update SSE-only clients. The
-[feature guide](../features/mcp-server.md#use-protocol-2025-11-25-with-a-hosted-connector) documents
+[feature guide](../features/mcp-server.md#transport-selection-mcp_protocol) documents
 activation, client configuration, verification, and rollback.
 
 ## Alternatives considered

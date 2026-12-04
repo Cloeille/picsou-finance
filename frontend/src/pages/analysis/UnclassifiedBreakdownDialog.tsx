@@ -3,12 +3,13 @@ import { useTranslation } from 'react-i18next'
 import { ArrowsClockwise, Tag } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
@@ -37,6 +38,7 @@ export function UnclassifiedBreakdownDialog({
   onClose: () => void
 }) {
   const { t } = useTranslation()
+  const isMobile = useIsMobile()
   const refresh = useRefreshSecurityProfiles()
   const idBase = useId()
   const tabRefs = useRef<Partial<Record<DiversificationAxis, HTMLButtonElement | null>>>({})
@@ -77,14 +79,15 @@ export function UnclassifiedBreakdownDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{t('analysis.diversification.unclassifiedDialogTitle')}</DialogTitle>
-          <DialogDescription>
-            {t('analysis.diversification.unclassifiedDialogDescription')}
-          </DialogDescription>
-        </DialogHeader>
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
+      <SheetContent side={isMobile ? 'bottom' : 'right'} size="lg" className="p-0">
+        <div className="space-y-4 p-6">
+          <SheetHeader className="p-0 pr-8">
+            <SheetTitle>{t('analysis.diversification.unclassifiedDialogTitle')}</SheetTitle>
+            <SheetDescription>
+              {t('analysis.diversification.unclassifiedDialogDescription')}
+            </SheetDescription>
+          </SheetHeader>
 
         <div
           role="tablist"
@@ -258,7 +261,8 @@ export function UnclassifiedBreakdownDialog({
             </ul>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </SheetContent>
+    </Sheet>
   )
 }

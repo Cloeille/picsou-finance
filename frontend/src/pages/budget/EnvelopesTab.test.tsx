@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import type { Budget } from '@/types/api'
 
-const deleteMutate = vi.fn()
+const deleteMutateAsync = vi.fn()
 const budgetsData: Budget[] = [
   {
     id: 1,
@@ -25,7 +26,8 @@ const budgetsData: Budget[] = [
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts && 'name' in opts ? `${key}:${String(opts.name)}` : key,
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
@@ -45,29 +47,67 @@ vi.mock('@/features/budget/hooks', () => ({
   }),
   useCreateBudget: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateBudget: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteBudget: () => ({ mutate: deleteMutate, isPending: false }),
+  useDeleteBudget: () => ({ mutateAsync: deleteMutateAsync, isPending: false }),
 }))
 
 const { EnvelopesTab } = await import('./EnvelopesTab')
 
+function renderTab() {
+  return render(
+    <MemoryRouter initialEntries={['/budget/envelopes']}>
+      <EnvelopesTab />
+    </MemoryRouter>,
+  )
+}
+
+function openActionsMenu() {
+  fireEvent.pointerDown(
+    screen.getByRole('button', { name: 'common.actionsFor:Abonnements' }),
+    { button: 0, ctrlKey: false },
+  )
+}
+
 describe('EnvelopesTab', () => {
-  it('opens the edit dialog on card click and exposes delete inside the dialog', () => {
-    deleteMutate.mockReset()
-    render(<EnvelopesTab />)
+  it('links each envelope card to category spending and exposes Edit / Delete in its actions menu', async () => {
+    deleteMutateAsync.mockReset().mockResolvedValue(undefined)
+    renderTab()
 
-    // No separate delete button cluttering the card itself.
-    expect(screen.queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument()
+    // Clicking the card navigates to the category spending detail page.
+    expect(screen.getByRole('link', { name: 'Abonnements' })).toHaveAttribute(
+      'href',
+      '/budget/spending/10',
+    )
 
-    // Clicking the card opens the edit dialog with a Delete action inside the footer.
-    fireEvent.click(screen.getByRole('button', { name: 'budget.a11y.edit' }))
+    // Edit dialog opens from the actions menu and no longer hides Delete in its footer.
+    openActionsMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    const deleteBtn = screen.getByRole('button', { name: 'common.delete' })
-    expect(deleteBtn).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
 
-    // Clicking Delete opens the confirmation dialog and confirms deletion.
-    fireEvent.click(deleteBtn)
+    // Delete opens the confirmation dialog and confirms via mutateAsync.
+    openActionsMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }))
     expect(screen.getByText('budget.envelope.deleteTitle')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
-    expect(deleteMutate).toHaveBeenCalledWith(1, expect.any(Object))
+    await waitFor(() => expect(deleteMutateAsync).toHaveBeenCalledWith(1))
+  })
+
+  it('blocks non-finite or zero envelope limits from submitting', () => {
+    renderTab()
+    openActionsMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
+
+    const input = screen.getByLabelText('budget.envelope.monthlyLimit')
+    const save = screen.getByRole('button', { name: 'common.save' })
+
+    fireEvent.change(input, { target: { value: '.' } })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(input, { target: { value: '0' } })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(input, { target: { value: '250,5' } })
+    expect(save).toBeEnabled()
   })
 })

@@ -179,27 +179,67 @@ function toAxisDate(value: string | number): Date {
   return typeof value === 'string' ? toDate(value) : new Date(value)
 }
 
+const DAY_MS = 86_400_000
+const MONTH_ONLY_SPAN_DAYS = 95
+
 // Span-aware formatter -- the X axis is now a time scale fed numeric
 // timestamps, so we pick the format based on the actual visible span rather
 // than the (potentially-misleading) range button. Goals can stretch a short
 // "ALL" view across many months once the projection to deadline is drawn,
 // for example.
-function getXAxisFormatter(range: TimeRange, locale: string, spanMs: number) {
+function getXAxisFormatter(range: TimeRange, locale: string, spanMs: number, includeYear: boolean) {
   if (range === '24H') {
     return (value: string | number) =>
       toAxisDate(value).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })
   }
-  const day = 86_400_000
-  if (spanMs <= 60 * day) {
+  if (spanMs <= MONTH_ONLY_SPAN_DAYS * DAY_MS) {
     return (value: string | number) =>
       toAxisDate(value).toLocaleDateString(locale, { day: 'numeric', month: 'short' })
   }
-  if (spanMs <= 2 * 365 * day) {
+  if (!includeYear) {
     return (value: string | number) =>
       capitalizeFirst(toAxisDate(value).toLocaleDateString(locale, { month: 'short' }), locale)
   }
   return (value: string | number) =>
     capitalizeFirst(toAxisDate(value).toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
+}
+
+/**
+ * Explicit first-of-month ticks for multi-month spans (> 95 days), so a month-only
+ * formatter never repeats the same month label across weekly/bi-weekly ticks.
+ * Whenever more than 12 month boundaries fall inside the span (including an exact
+ * 1Y span starting on the 1st of a month), `includeYear` switches labels to
+ * month + 2-digit year so endpoints such as Dec 25 and Dec 26 stay distinct.
+ */
+function buildMonthTicks(startMs: number, endMs: number): { ticks: number[]; includeYear: boolean } | undefined {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs - startMs <= MONTH_ONLY_SPAN_DAYS * DAY_MS) {
+    return undefined
+  }
+  const start = new Date(startMs)
+  let year = start.getFullYear()
+  let month = start.getMonth()
+  if (new Date(year, month, 1).getTime() < startMs) {
+    month += 1
+    if (month > 11) {
+      month = 0
+      year += 1
+    }
+  }
+  const all: number[] = []
+  while (all.length < 600) {
+    const ms = new Date(year, month, 1).getTime()
+    if (ms > endMs) break
+    all.push(ms)
+    month += 1
+    if (month > 11) {
+      month = 0
+      year += 1
+    }
+  }
+  if (all.length === 0) return undefined
+  if (all.length <= 12) return { ticks: all, includeYear: false }
+  const step = [2, 3, 6, 12, 24, 36, 60].find(s => Math.ceil(all.length / s) <= 12) ?? Math.ceil(all.length / 12)
+  return { ticks: all.filter((_, i) => i % step === 0), includeYear: true }
 }
 
 export function NetWorthChart({ data, intraday = [], range, onRangeChange, showInvested = true, target, projection, todayMs, todayLabel, totalLabel, ranges, loading = false }: NetWorthChartProps) {
@@ -352,10 +392,17 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
     currency: money.currency,
   }), [money.currency, t, resolvedTotalLabel, locale, target?.label, projection?.label])
 
+  const monthTicks = useMemo(() => {
+    if (is24H || !xDomain) return undefined
+    return buildMonthTicks(xDomain[0], xDomain[1])
+  }, [is24H, xDomain])
+
   const xAxisFormatter = useMemo(() => {
     const spanMs = xDomain ? xDomain[1] - xDomain[0] : 0
-    return getXAxisFormatter(range, locale, spanMs)
-  }, [range, locale, xDomain])
+    return getXAxisFormatter(range, locale, spanMs, monthTicks?.includeYear ?? false)
+  }, [range, locale, xDomain, monthTicks])
+
+  const xTicks = monthTicks?.ticks
 
   const isEmpty = filteredData.length === 0
 
@@ -399,6 +446,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
           type="number"
           dataKey="dateMs"
           domain={xDomain ?? ['dataMin', 'dataMax']}
+          ticks={xTicks}
           scale="time"
           {...AXIS_PROPS}
           tickFormatter={xAxisFormatter}

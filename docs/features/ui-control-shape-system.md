@@ -1,6 +1,6 @@
 # Feature: UI control shape (shadcn theme radius)
 
-> Last updated: 2026-08-10
+> Last updated: 2026-12-02
 
 ## Context
 
@@ -58,8 +58,7 @@ code must not re-shape a control with a local `rounded-*` className.
   match controls; cards are deliberately rounder than controls.
 - **The rule is honoured by the primitives, not yet by every call site.** Roughly 19 hardcoded
   `rounded-xl`/`rounded-2xl` controls predate the 2026-07-12 revert and are still there:
-  `AccountForm`, `AddAccountModal` and `FinaryTab` selects, the `SettingsPage` /
-  `HoldingDetailModal` / `HoldingInsightSection` segmented controls, `AccessKeysSection` code
+  `AccountForm`, `AddAccountModal` and `FinaryTab` selects, `SettingsPage` controls, `AccessKeysSection` code
   rows, and the setup layout. So `rounded-xl` on a select is what most of the app currently
   *does*, while `rounded-md` is what the charter *says* — copying a neighbouring form is how a
   new screen inherits the deviation, which is exactly how the property flow got it. Judge a new
@@ -70,12 +69,11 @@ code must not re-shape a control with a local `rounded-*` className.
 
 ## Tests
 
-- No dedicated unit test (pure styling). `frontend/src/components/layout/AppSidebar.test.tsx` and the
-  Playwright E2E suite exercise the components that consume these primitives.
-- Conformance is enforced by review + the grep-able Don'ts in `docs/conventions/frontend.md`
-  (no `rounded-full`/`rounded-xl`/`rounded-2xl` on interactive text controls). Review is the
-  only gate, and the backlog above is what it has let through — a lint rule would catch it,
-  but none exists today.
+- `frontend/src/design-guardrails.test.ts` enforces design-system invariants in CI, including:
+  - Compact `DialogContent` widths (banning `95vw`/`90vw`/`max-w-3xl`/`max-w-4xl`/`max-w-none` so wide detail views and inspectors live in `Sheet` drawers or dedicated routes).
+  - `SheetContent` scroll containment (`overflow-y-auto`, `overscroll-contain`) and typed `size` presets (`sm` / `md` / `lg` / `wide`).
+  - Sentence-case UI headings and labels (banning Tailwind `uppercase` utility classes in `.tsx` components).
+- `frontend/src/components/layout/AppSidebar.test.tsx`, `frontend/src/components/ui/sheet.test.tsx`, and the Playwright E2E suite exercise the components that consume these primitives.
 
 ## Links
 

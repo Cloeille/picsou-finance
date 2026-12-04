@@ -1,4 +1,5 @@
 import type { AccountType, GoalProgress, WealthPyramid } from '@/types/api'
+import { parseAmount } from '@/lib/utils'
 
 /** The classes a shock applies to: the pyramid's tiers, the cushion and current accounts as cash. */
 export type ShockClass = 'EQUITY' | 'REAL_ESTATE' | 'CRYPTO' | 'ALTERNATIVE' | 'CASH'
@@ -102,6 +103,78 @@ export function classOfAccountType(type: AccountType): ShockClass | null {
       return 'ALTERNATIVE'
     default:
       return null
+  }
+}
+
+export const MAX_INCOME_LOSS_MONTHS = 120
+
+/** A shock typed by the member, in percent: empty is no shock, null is invalid (below −100 or above +200). */
+export function parseShock(raw: string): number | null {
+  const trimmed = raw.trim().replace(',', '.')
+  if (trimmed === '') return 0
+  if (!/^[-+]?\d+(?:\.\d*)?$/.test(trimmed)) return null
+  const value = Number(trimmed)
+  return value < -100 || value > 200 ? null : value
+}
+
+/** A whole, non-negative number up to `max`: empty is 0, anything else is null. */
+export function parseWhole(raw: string, max: number): number | null {
+  const trimmed = raw.trim()
+  if (trimmed === '') return 0
+  if (!/^\d+$/.test(trimmed)) return null
+  const value = Number(trimmed)
+  return value > max ? null : value
+}
+
+/** What the member typed, kept as text so a half-typed "-1" is not rewritten under them. */
+export interface CustomDraft {
+  shocks: Record<ShockClass, string>
+  incomeLossMonths: string
+  monthlySavings: string
+  monthlyExpenses: string
+}
+
+export const EMPTY_DRAFT: CustomDraft = {
+  shocks: { EQUITY: '', REAL_ESTATE: '', CRYPTO: '', ALTERNATIVE: '', CASH: '' },
+  incomeLossMonths: '',
+  monthlySavings: '',
+  monthlyExpenses: '',
+}
+
+/**
+ * The amount syntaxes `parseAmount` reads without guessing, so "1,2,3" and "1..2" are not amounts:
+ * digits with at most one decimal separator ("12,50"), one separator kind repeated between groups
+ * of three ("1.000.000"), or one kind grouping the digits before the other as decimal ("12.500,50").
+ */
+const AMOUNT = /^(?:\d+(?:[.,]\d*)?|[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})+|[1-9]\d{0,2}(?:\.\d{3})+,\d*|[1-9]\d{0,2}(?:,\d{3})+\.\d*)$/
+
+export function parseEuros(raw: string, fallback: number): number | null {
+  if (raw.trim() === '') return fallback
+  const trimmed = raw.trim()
+  if (!AMOUNT.test(trimmed)) return null
+  return parseAmount(trimmed)
+}
+
+export interface ParsedDraft {
+  scenario: Scenario
+  assumptions: Assumptions
+}
+
+/** Null while any field is invalid; empty fields fall back to no shock and to the detected figures. */
+export function parseDraft(draft: CustomDraft, defaults: Assumptions): ParsedDraft | null {
+  const shocks: Partial<Record<ShockClass, number>> = {}
+  for (const cls of SHOCK_CLASSES) {
+    const value = parseShock(draft.shocks[cls])
+    if (value == null) return null
+    if (value !== 0) shocks[cls] = value
+  }
+  const incomeLossMonths = parseWhole(draft.incomeLossMonths, MAX_INCOME_LOSS_MONTHS)
+  const monthlySavingsEur = parseEuros(draft.monthlySavings, defaults.monthlySavingsEur)
+  const monthlyExpensesEur = parseEuros(draft.monthlyExpenses, defaults.monthlyExpensesEur)
+  if (incomeLossMonths == null || monthlySavingsEur == null || monthlyExpensesEur == null) return null
+  return {
+    scenario: { shocks, incomeLossMonths },
+    assumptions: { ...defaults, monthlySavingsEur, monthlyExpensesEur },
   }
 }
 

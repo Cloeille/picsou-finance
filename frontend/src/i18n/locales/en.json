@@ -33,7 +33,8 @@
     "category": "Category",
     "done": "Done",
     "labelColon": "{{label}}:",
-    "notFound": "Item not found."
+    "notFound": "Item not found.",
+    "actionsFor": "Actions for {{name}}"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -177,7 +178,9 @@
     "allCategories": "All categories",
     "empty": "No transactions for this period.",
     "error": "Could not load transactions.",
-    "viewAll": "View all transactions"
+    "viewAll": "View all transactions",
+    "deleteTitle": "Delete transaction",
+    "deleteConfirm": "Delete this transaction? This action cannot be undone."
   },
   "accounts": {
     "corumLifeOperation": {
@@ -246,6 +249,8 @@
     "history": "History",
     "valueAndInvested": "Value and invested capital",
     "manual": "Manual",
+    "takeOverHint": "Tick to keep this account by hand when the bank no longer updates it. The last imported balance becomes the starting point, and the transactions entered afterwards add to it. Syncs will no longer touch this account.",
+    "takeOverUnsupported": "Only cash accounts synced through Enable Banking can be switched to manual.",
     "accountName": "Account name",
     "beneficiary": "Borrower",
     "beneficiaryPlaceholder": "Jean, Marie…",
@@ -540,7 +545,8 @@
         "risingRates": "Interest rates rise",
         "inflation": "6% inflation for 3 years",
         "cryptoCrash": "Crypto down 75%",
-        "incomeLoss": "6 months without income"
+        "incomeLoss": "6 months without income",
+        "custom": "Custom"
       },
       "before": "Net worth today",
       "after": "After the shock",
@@ -567,7 +573,14 @@
         "incomeLoss": "Expenses with no income"
       },
       "expensesMissing": "State your essential monthly expenses to simulate a loss of income.",
-      "configureExpenses": "Set my expenses"
+      "configureExpenses": "Set my expenses",
+      "custom": {
+        "shock": "{{label}} (%)",
+        "incomeLossMonths": "Months without income",
+        "monthlySavings": "Monthly savings (€)",
+        "monthlyExpenses": "Monthly expenses (€)",
+        "invalid": "Fix the highlighted fields to see the result: a shock is between −100% and +200%, and months without income are a whole number from 0 to 120."
+      }
     }
   },
   "accountTypes": {
@@ -865,6 +878,8 @@
   },
   "holdings": {
     "totalValue": "Total value",
+    "deleteTitle": "Delete holding",
+    "deleteConfirm": "Delete \"{{name}}\" from this account? This action cannot be undone.",
     "ticker": "Ticker",
     "name": "Name",
     "unitPrice": "Unit price",
@@ -964,13 +979,14 @@
     "addGoal": "New goal",
     "editGoal": "Edit goal",
     "deleteGoal": "Delete goal",
+    "deleteGoalConfirm": "Permanently delete “{{name}}”? Linked accounts will not be affected.",
     "targetAmount": "Target amount",
     "deadline": "Deadline",
     "currentTotal": "Current",
     "progress": "Progress",
-    "monthsLeft": "months left",
-    "monthlyNeeded": "needed/month",
-    "avgContribution": "avg. contribution/month",
+    "monthsLeft": "Months left",
+    "monthlyNeeded": "Needed / month",
+    "avgContribution": "Avg. contribution / month",
     "noGoals": "No goals defined",
     "calendar": "Calendar",
     "legendProgress": "Share of the month's objective reached (e.g. 94%)",
@@ -981,13 +997,13 @@
     "monthlyObjective": "Monthly objective",
     "calculatedObjective": "Calculated objective",
     "actual": "Actual",
-    "fromAccounts": "from accounts",
+    "fromAccounts": "From accounts",
     "saveManual": "Save",
     "saveOverride": "Apply",
     "resetManual": "Reset",
     "resetOverride": "Reset objective",
-    "modified": "modified",
-    "declared": "declared",
+    "modified": "Modified",
+    "declared": "Declared",
     "achieved": "Achieved",
     "clickMonthHint": "Click a month to see details",
     "backfillHint": "Add past contributions from before the goal was created.",
@@ -1242,7 +1258,10 @@
         "transferFrom": "Transfer from {{name}}",
         "transferIncoming": "Incoming transfer from {{name}}",
         "transferOutgoing": "Outgoing transfer to {{name}}"
-      }
+      },
+      "ignoreAction": "Ignore",
+      "deleteTitle": "Delete recurring payment",
+      "deleteDescription": "Delete \"{{name}}\"? Associated transactions are kept."
     },
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
@@ -1289,7 +1308,9 @@
       "parentHint": "Attach this category to a parent to group it as a sub-category.",
       "parentLocked": "This category already has sub-categories, so it can't become one itself.",
       "formHint": "The kind sets whether the category counts as income, expense or transfer.",
-      "error": "Couldn't load categories."
+      "error": "Couldn't load categories.",
+      "archive": "Archive",
+      "unarchive": "Restore"
     },
     "rule": {
       "title": "Categorization rules",
@@ -1318,15 +1339,17 @@
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
-      "ruleActive": "Rule: {{pattern}}"
+      "ruleActive": "Rule: {{pattern}}",
+      "deleteTitle": "Delete rule",
+      "deleteDescription": "Delete rule \"{{pattern}}\"? Already categorized transactions are not changed."
     },
     "settings": {
       "cycleTitle": "Payday",
       "cycleHint": "Your budget cycle starts on this day each month, not the 1st.",
       "cycleStartDay": "Cycle start day",
       "currentCycle": "Current cycle: {{start}} – {{end}}",
-      "logoTitle": "Brand logos",
-      "logoHint": "Fetch brand logos online to show instead of monograms. Off by default and purely cosmetic — it never influences categorization.",
+      "logoTitle": "Brand and bank logos",
+      "logoHint": "Fetch brand and bank logos online through your Picsou server instead of monograms. Off by default and purely cosmetic.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
       "aiAvailableHint": "Run it from \"Automate\" in the To categorize tab. It only handles transactions your rules did not recognize.",
@@ -1432,8 +1455,8 @@
       "callbackCompleting": "Fetching accounts...",
       "callbackDone": "Accounts synced!",
       "callbackError": "Sync error",
-      "noAccountsError": "Enable Banking authorized the connection but shared no accounts. If your Enable Banking application is in restricted mode, link this bank's accounts in the Enable Banking Control Panel, then reconnect. This can also happen if no account was selected on the bank's consent screen.",
-      "restrictedModeNote": "In restricted mode, link each bank's accounts in the Enable Banking Control Panel before adding it here.",
+      "noAccountsError": "Enable Banking authorized the connection but shared no accounts. In restricted mode, Enable Banking only returns accounts linked in the Enable Banking Control Panel to the application configured for this Picsou instance (a separate Enable Banking account will not work, and syncing other members' personal accounts requires lifting the restriction with Enable Banking). Link eligible accounts there, then reconnect. This can also happen if no account was selected on the bank's consent screen.",
+      "restrictedModeNote": "In restricted mode, only accounts linked in the Enable Banking Control Panel to the application configured by the Picsou administrator are accessible here.",
       "initiateError": "Connection failed",
       "psd2ScopeNote": "Enable Banking syncs current accounts, and savings accounts when your bank shares them. For PEA and life insurance: use Trade Republic, Boursobank, Finary, or add them manually.",
       "wiseJarsMissing": "Wise Jars only come through Enable Banking when selected in the Enable Banking Control Panel. Use the Wise Jars connector only if they are missing here, not both, or they will be counted twice.",
@@ -1530,7 +1553,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "In IBKR Client Portal, create an \"Open Positions\" Flex Query and generate a Flex Web Service token, then paste both below.",
+      "setupHint": "In IBKR Client Portal, create an \"Open Positions\" Flex Query and generate a Flex Web Service token, then paste both below. To import the purchases and sales since the account opened, add the \"Trades\" section (with the \"Orig Trade ID\" field, which drops cancelled trades) and the \"Date Opened\" field of \"Account Information\".",
       "token": "Flex Web Service token",
       "tokenPlaceholder": "e.g. 123456789012345678901234",
       "queryId": "Flex Query ID",
@@ -1549,6 +1572,15 @@
         "connectFailed": "Could not save the connection. Check the token and query id.",
         "syncFailed": "Interactive Brokers sync failed. Check your token or try again.",
         "disconnectFailed": "Could not remove the connection. Please try again."
+      },
+      "guide": {
+        "title": "Set up the Flex Query",
+        "open": "In IBKR Client Portal, open the Performance & Reports menu, then Flex Queries, and create an Activity Flex Query with the + button.",
+        "openPositions": "In the Open Positions section, choose the Summary option and tick at least these fields: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price and Level Of Detail.",
+        "accountInformation": "In the Account Information section, tick Account ID, Currency and Date Opened (where the trade history starts). The account's base currency must be the euro.",
+        "trades": "To also import the trade history, add the Trades section with the Execution option and tick at least: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash and Level Of Detail. Without it, only the current positions are synced.",
+        "delivery": "At the bottom of the page, choose the XML format and the Last Business Day period, with no day-by-day breakout (Breakout by Day set to No). Save, then note the query's identifier (Query ID) shown in the list.",
+        "token": "On the same page, under Flex Web Service Configuration, enable the service and generate a token. IBKR's default lifetime is only 6 hours: in Expires After, choose a long one (up to a year) so the daily sync keeps working, and generate a new token before it runs out. Then paste the token and the Flex Query ID into the Picsou form."
       }
     },
     "simplefin": {
@@ -2495,7 +2527,8 @@
       "investing": "Brokerage & Savings",
       "cryptoAndWealth": "Crypto & Wealth",
       "imports": "Imports & Visibility"
-    }
+    },
+    "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
   },
   "settings": {
     "title": "Settings",
@@ -2700,7 +2733,9 @@
       "duplicateError": "Cannot restore this account: an active account with the same identifier or IBAN already exists.",
       "walletRemovedError": "The wallet behind this account was removed. Add the wallet again from the Sync page instead.",
       "restoreError": "Could not restore this account. Please try again."
-    }
+    },
+    "sessionsRevokeAllOthersTitle": "Sign out other devices",
+    "sessionsRevokeAllOthersDesc": "All other active sessions will be signed out and will need to sign in again."
   },
   "accessKeys": {
     "sectionTitle": "Access keys & MCP",
@@ -2723,9 +2758,12 @@
     "permissionsLabel": "Permissions",
     "groupRead": "Read",
     "groupWrite": "Write & actions",
+    "selectAll": "Select all",
+    "selectNone": "Clear selection",
     "selectScopeHint": "Select at least one permission.",
-    "expiryLabel": "Expiration (optional)",
-    "expiryHint": "Leave empty for a key that never expires.",
+    "expiryLabel": "Expiration",
+    "expiryDays": "{{count}} days",
+    "expiryNever": "Never",
     "cancel": "Cancel",
     "create": "Create key",
     "creating": "Creating…",
@@ -2738,7 +2776,13 @@
     "connectTitle": "Connect your MCP client",
     "connectIntro": "Point any MCP client at this endpoint and send your key as a Bearer token:",
     "connectEndpointLabel": "MCP endpoint",
+    "connectClientLabel": "MCP client",
     "connectSnippetLabel": "Claude Desktop (mcp-remote)",
+    "connectQuickTitle": "Quick connect",
+    "connectQuickHint": "Your key is already filled in below:",
+    "connectQuickEnvHint": "Copy the key above into the PICSOU_API_KEY environment variable, then run the command below:",
+    "connectCodexHint": "Set the PICSOU_API_KEY environment variable with your key in your shell profile (~/.zshrc, ~/.bashrc, or system environment variables) before running Codex.",
+    "connectDesktopHint": "Add this block to your Claude Desktop configuration file (claude_desktop_config.json).",
     "connectHttpsWarning": "Serve MCP over HTTPS in production — on plain HTTP your key travels in clear text.",
     "revokeTitle": "Revoke this key?",
     "revokeDescription": "Any MCP client using this key loses access immediately. This can't be undone.",
@@ -2967,7 +3011,7 @@
       "saved": "Saved",
       "ready": "Enable Banking is ready.",
       "incomplete": "Enable Banking is not fully configured. Missing: {{fields}}. Bank search and sync will fail until this is resolved.",
-      "restrictedModeNote": "In restricted mode (\"Activate by linking accounts\"), Enable Banking can only read accounts linked to this application in the Enable Banking Control Panel. Link each bank's accounts there before adding it in Picsou.",
+      "restrictedModeNote": "In restricted mode (\"Activate by linking accounts\"), Enable Banking can only read your own accounts linked to this application in the Enable Banking Control Panel (a separate Enable Banking account cannot feed this instance, and syncing other members' personal accounts requires lifting the restriction with Enable Banking).",
       "keypair": {
         "title": "Private key",
         "statusPresent": "A private key is present on the server.",
@@ -3076,6 +3120,27 @@
       "quotaNote": "Banks commonly allow four automatic accesses a day per account. Picsou runs at most four automatic syncs a day, the startup sync included. Each sync also retries failed connections, which uses the same quota.",
       "invalid": "Fill in every time and use each one only once.",
       "saved": "Sync times saved"
+    },
+    "ebDebug": {
+      "title": "Enable Banking API diagnostics",
+      "description": "Log of HTTP calls exchanged with Enable Banking for diagnostic purposes.",
+      "viewCalls": "View calls",
+      "sheetTitle": "Enable Banking API calls",
+      "callCount_one": "{{count}} call in memory",
+      "callCount_other": "{{count}} calls in memory",
+      "noCallsShort": "No calls",
+      "refresh": "Refresh",
+      "exportTxt": "Export .txt",
+      "clear": "Clear",
+      "rawDataWarning": "These calls contain raw data: IBANs, account holders, balances, transactions, and session IDs in URLs and responses. Review and redact them before sharing the export publicly.",
+      "loadError": "Failed to load calls.",
+      "empty": "No calls captured yet. Run an Enable Banking sync to inspect requests and responses here.",
+      "colTime": "Time",
+      "colMethod": "Method",
+      "colEndpoint": "Endpoint",
+      "colStatus": "Status",
+      "requestBody": "Request body",
+      "responseBody": "Response body"
     }
   },
   "error": {

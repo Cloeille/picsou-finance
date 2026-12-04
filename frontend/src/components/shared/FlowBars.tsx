@@ -61,7 +61,7 @@ function FlowBarSection({
   const sideTotal = bars.reduce((acc, b) => acc + b.value, 0)
   return (
     <div className="space-y-3">
-      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+      <p className="text-xs font-medium text-muted-foreground">
         {t(titleKey)}
       </p>
       <div className="space-y-3">

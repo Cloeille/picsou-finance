@@ -730,4 +730,118 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       'Rely on the centralized :focus-visible rule in index.css instead of outline-none or per-component focus/focus-visible ring classes.',
     ).toEqual([])
   })
+
+  it('prevents near-fullscreen DialogContent overrides and preserves SheetContent scroll + size contract', () => {
+    const forbiddenWidthRx =
+      /(?:^|[\s"'`])(?:(?:sm|md|lg|xl|2xl):)?(?:w-\[(?:[89]\d|100)d?vw\]|w-screen|max-w-(?:[3-7]xl|none|screen(?:-[a-z0-9]+)?|\[[^\]]+\]))(?=[\s"'`]|$)/
+    expect(forbiddenWidthRx.test('w-[95vw]')).toBe(true)
+    expect(forbiddenWidthRx.test('w-[90vw]')).toBe(true)
+    expect(forbiddenWidthRx.test('sm:max-w-[90vw]')).toBe(true)
+    expect(forbiddenWidthRx.test('sm:max-w-3xl')).toBe(true)
+    expect(forbiddenWidthRx.test('max-w-5xl')).toBe(true)
+    expect(forbiddenWidthRx.test('w-screen')).toBe(true)
+    expect(forbiddenWidthRx.test('sm:max-w-2xl')).toBe(false)
+    expect(forbiddenWidthRx.test('max-w-lg')).toBe(false)
+
+    // Balanced-brace scanner so arrow functions (`=>`) inside JSX props before className don't terminate early.
+    function findDialogContentTags(src: string): Array<{ index: number; tag: string }> {
+      const results: Array<{ index: number; tag: string }> = []
+      const opener = /<DialogContent\b/g
+      let match: RegExpExecArray | null
+      while ((match = opener.exec(src)) !== null) {
+        let i = match.index + match[0].length
+        let braceDepth = 0
+        let quote: '"' | "'" | '`' | null = null
+        while (i < src.length) {
+          const ch = src[i]
+          if (quote) {
+            if (ch === '\\') {
+              i += 2
+              continue
+            }
+            if (ch === quote) quote = null
+          } else if (ch === '"' || ch === "'" || ch === '`') {
+            quote = ch
+          } else if (ch === '{') {
+            braceDepth++
+          } else if (ch === '}') {
+            braceDepth = Math.max(0, braceDepth - 1)
+          } else if (ch === '>' && braceDepth === 0) {
+            results.push({ index: match.index, tag: src.slice(match.index, i + 1) })
+            break
+          }
+          i++
+        }
+      }
+      return results
+    }
+
+    expect(
+      findDialogContentTags('<DialogContent onOpenAutoFocus={(e) => e.preventDefault()} className="w-[95vw]">')[0]?.tag,
+    ).toContain('w-[95vw]')
+
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (!file.endsWith('.tsx')) continue
+      for (const { index, tag } of findDialogContentTags(content)) {
+        if (forbiddenWidthRx.test(tag)) {
+          const line = content.slice(0, index).split('\n').length
+          violations.push(`${file}:${line}: ${tag.replace(/\s+/g, ' ').slice(0, 120)}`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'DialogContent must stay compact (use size="sm" | "md" | "lg"); wide inspectors and detail views belong in Sheet or a dedicated route.',
+    ).toEqual([])
+
+    const sheet = tsxEntries.find(([f]) => f === 'components/ui/sheet.tsx')?.[1] ?? ''
+    expect(sheet).toContain('overflow-y-auto')
+    expect(sheet).toContain('overscroll-contain')
+    const sizeMapMatch = sheet.match(/const SHEET_SIZE_CLASSES = \{([\s\S]*?)\} as const/)
+    expect(sizeMapMatch).not.toBeNull()
+    const sizeMapBody = sizeMapMatch?.[1] ?? ''
+    for (const sizeKey of ['sm:', 'md:', 'lg:', 'wide:']) {
+      expect(sizeMapBody).toContain(sizeKey)
+    }
+  })
+
+  it('enforces sentence-case headings by forbidding Tailwind uppercase utility classes in UI components', () => {
+    const uppercaseClassRx = /\buppercase\b/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (!file.endsWith('.tsx')) continue
+      const lines = content.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const stripped = lines[i].replace(/(?<!:)\/\/.*$/, '')
+        if (uppercaseClassRx.test(stripped)) {
+          violations.push(`${file}:${i + 1}: ${stripped.trim()}`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'UI headings and labels must use sentence case (no Tailwind `uppercase` utility class).',
+    ).toEqual([])
+    expect(indexCss).not.toMatch(/text-transform\s*:\s*uppercase/i)
+  })
+
+  it('forbids mix-blend-* utilities in UI components so scrolling lists never trigger GPU backdrop readbacks', () => {
+    const mixBlendRx = /\bmix-blend-/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (!file.endsWith('.tsx')) continue
+      const lines = content.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const stripped = lines[i].replace(/(?<!:)\/\/.*$/, '')
+        if (mixBlendRx.test(stripped)) {
+          violations.push(`${file}:${i + 1}: ${stripped.trim()}`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'Avoid mix-blend-* utilities on repeating UI elements such as Avatar: they force GPU backdrop readbacks during scroll.',
+    ).toEqual([])
+  })
 })

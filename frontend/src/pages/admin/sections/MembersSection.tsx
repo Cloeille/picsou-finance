@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link as LinkIcon, Key, Trash, Copy, Check, ShieldSlash, LinkBreak, UserPlus } from '@phosphor-icons/react'
+import { Link as LinkIcon, Key, Trash, Copy, Check, DotsThree, ShieldSlash, LinkBreak, UserPlus } from '@phosphor-icons/react'
 import {
   Card,
   CardContent,
@@ -9,6 +9,13 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { formatApiError } from '@/lib/errors'
@@ -123,89 +130,94 @@ export function MembersSection() {
           <ul className="@container divide-y rounded-lg border">
             {members.map((m) => {
               const isSelf = m.id === currentUser?.memberId
+              const canManageLogin = m.managed && !m.activated
+              const canResetPassword = m.activated && !isSelf
+              const canResetMfa = m.mfaEnabled && !isSelf
+              const canUnlinkSso = m.ssoLinked && !isSelf
+              const canDelete = !isSelf && m.managed
+              const hasPrimaryActions = canManageLogin || canResetPassword
+              const hasDestructiveActions = canResetMfa || canUnlinkSso || canDelete
 
               return (
                 <li
                   key={m.id}
-                  className="flex flex-col gap-3 p-3 @xl:flex-row @xl:items-center @xl:justify-between"
+                  className="flex items-center justify-between gap-3 p-3"
                 >
                   <MemberSummary member={m} isSelf={isSelf} />
 
-                  <div className="flex flex-wrap gap-2 @xl:justify-end">
-                    {/* Create login OR regenerate activation link (non-activated) */}
-                    {m.managed && !m.activated && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={generateActivation.isPending}
-                        onClick={() => {
-                          generateActivation.mutate(m.id, {
-                            onSuccess: (d) => showLink(m.id, d.activationLink),
-                          })
-                        }}
-                      >
-                        <LinkIcon className="size-3.5" />
-                        {m.hasLogin
-                          ? t('admin.members.regenerateLink')
-                          : t('admin.members.createLogin')}
-                      </Button>
-                    )}
-
-                    {/* Reset password (only for active accounts that the admin doesn't own) */}
-                    {m.activated && !isSelf && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={resetPassword.isPending}
-                        onClick={() => {
-                          resetPassword.mutate(m.id, {
-                            onSuccess: (d) => showLink(m.id, d.resetLink),
-                          })
-                        }}
-                      >
-                        <Key className="size-3.5" />
-                        {t('admin.members.resetPassword')}
-                      </Button>
-                    )}
-
-                    {/* Reset 2FA — locked-out account recovery */}
-                    {m.mfaEnabled && !isSelf && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => setResetMfaId(m.id)}
-                      >
-                        <ShieldSlash className="size-3.5" />
-                        {t('admin.members.resetMfa')}
-                      </Button>
-                    )}
-
-                    {m.ssoLinked && !isSelf && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => setUnlinkSsoMember(m)}
-                      >
-                        <LinkBreak className="size-3.5" />
-                        {t('admin.members.unlinkSso')}
-                      </Button>
-                    )}
-
-                    {/* Delete (anyone but self and the seed admin) */}
-                    {!isSelf && m.managed && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => setDeletingId(m.id)}
-                      >
-                        <Trash className="size-3.5" />
-                        {t('admin.members.delete')}
-                      </Button>
-                    )}
-                  </div>
+                  {(hasPrimaryActions || hasDestructiveActions) && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                          aria-label={t('common.actionsFor', { name: m.displayName })}
+                        >
+                          <DotsThree className="size-4" aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {canManageLogin && (
+                          <DropdownMenuItem
+                            disabled={generateActivation.isPending}
+                            onSelect={() => {
+                              generateActivation.mutate(m.id, {
+                                onSuccess: (d) => showLink(m.id, d.activationLink),
+                              })
+                            }}
+                          >
+                            <LinkIcon className="size-4" aria-hidden="true" />
+                            {m.hasLogin
+                              ? t('admin.members.regenerateLink')
+                              : t('admin.members.createLogin')}
+                          </DropdownMenuItem>
+                        )}
+                        {canResetPassword && (
+                          <DropdownMenuItem
+                            disabled={resetPassword.isPending}
+                            onSelect={() => {
+                              resetPassword.mutate(m.id, {
+                                onSuccess: (d) => showLink(m.id, d.resetLink),
+                              })
+                            }}
+                          >
+                            <Key className="size-4" aria-hidden="true" />
+                            {t('admin.members.resetPassword')}
+                          </DropdownMenuItem>
+                        )}
+                        {hasPrimaryActions && hasDestructiveActions && <DropdownMenuSeparator />}
+                        {canResetMfa && (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => setResetMfaId(m.id)}
+                          >
+                            <ShieldSlash className="size-4" aria-hidden="true" />
+                            {t('admin.members.resetMfa')}
+                          </DropdownMenuItem>
+                        )}
+                        {canUnlinkSso && (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => setUnlinkSsoMember(m)}
+                          >
+                            <LinkBreak className="size-4" aria-hidden="true" />
+                            {t('admin.members.unlinkSso')}
+                          </DropdownMenuItem>
+                        )}
+                        {canDelete && (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => setDeletingId(m.id)}
+                          >
+                            <Trash className="size-4" aria-hidden="true" />
+                            {t('admin.members.delete')}
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
                 </li>
               )
             })}
@@ -230,7 +242,12 @@ export function MembersSection() {
 
       <ConfirmDialog
         open={deletingId !== null}
-        onOpenChange={(o) => { if (!o) { setDeletingId(null); deleteMember.reset() } }}
+        onOpenChange={(o) => {
+          if (!o && !deleteMember.isPending) {
+            setDeletingId(null)
+            deleteMember.reset()
+          }
+        }}
         title={t('admin.members.deleteConfirmTitle')}
         description={t('admin.members.deleteConfirmDesc')}
         onConfirm={handleConfirmDelete}
@@ -247,11 +264,17 @@ export function MembersSection() {
 
       <ConfirmDialog
         open={resetMfaId !== null}
-        onOpenChange={(o) => { if (!o) setResetMfaId(null) }}
+        onOpenChange={(o) => {
+          if (!o && !forceDisableMfa.isPending) {
+            setResetMfaId(null)
+            forceDisableMfa.reset()
+          }
+        }}
         title={t('admin.members.resetMfaConfirmTitle')}
         description={t('admin.members.resetMfaConfirmDesc')}
         onConfirm={handleConfirmResetMfa}
         loading={forceDisableMfa.isPending}
+        error={forceDisableMfa.isError ? formatApiError(forceDisableMfa.error, t) : undefined}
         variant="destructive"
       />
 

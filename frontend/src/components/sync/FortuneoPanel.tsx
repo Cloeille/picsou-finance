@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
 import {
   useProviderClear,
@@ -39,6 +40,7 @@ export function FortuneoPanel({ onConnected }: FortuneoPanelProps = {}) {
   const [code, setCode] = useState("")
   const [processId, setProcessId] = useState<string | null>(null)
   const { error, errorCode, setError } = useConnectorError()
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const notifyConnectedOnSuccess = useRef(false)
 
   const status = useProviderStatus("fortuneo")
@@ -53,6 +55,9 @@ export function FortuneoPanel({ onConnected }: FortuneoPanelProps = {}) {
   const formatError = (value: unknown) => formatFortuneoError(value, t)
 
   const connected = status.data?.isActive === true
+  if (confirmingDisconnect && !connected && !logout.isPending) {
+    setConfirmingDisconnect(false)
+  }
   const syncStatus = status.data?.syncStatus ?? "IDLE"
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
   const requestingSync = sync.isPending || isSyncing
@@ -160,26 +165,44 @@ export function FortuneoPanel({ onConnected }: FortuneoPanelProps = {}) {
               : t("sync.fortuneo.sync")}
           </Button>
           <Button
+            type="button"
             variant="destructive"
-            onClick={() => {
-              setError(null)
-              logout.mutate(undefined, {
-                onSuccess: () => {
-                  notifyConnectedOnSuccess.current = false
-                  setAuthState("IDLE")
-                  setProcessId(null)
-                  setCode("")
-                },
-                onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
-              })
-            }}
+            onClick={() => setConfirmingDisconnect(true)}
             disabled={logout.isPending}
           >
-            <SignOut />
+            <SignOut aria-hidden="true" />
             {t("sync.fortuneo.clearSession")}
           </Button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmingDisconnect}
+        onOpenChange={(open) => {
+          if (!open && !logout.isPending) setConfirmingDisconnect(false)
+        }}
+        title={t("sync.fortuneo.clearSession")}
+        description={t("sync.disconnectSessionConfirm")}
+        confirmLabel={t("sync.fortuneo.clearSession")}
+        variant="destructive"
+        loading={logout.isPending}
+        onConfirm={() => {
+          setError(null)
+          logout.mutate(undefined, {
+            onSuccess: () => {
+              setConfirmingDisconnect(false)
+              notifyConnectedOnSuccess.current = false
+              setAuthState("IDLE")
+              setProcessId(null)
+              setCode("")
+            },
+            onError: (value) => {
+              setConfirmingDisconnect(false)
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
+          })
+        }}
+      />
 
       {!connected && authState === "IDLE" && (
         <form

@@ -488,3 +488,94 @@ async fn classify_recent_rolls_back_all_updates_when_one_update_fails() {
         "first credit must be rolled back when the second update fails"
     );
 }
+
+#[tokio::test]
+async fn global_upcoming_dividends_exclude_hidden_accounts_and_child_pockets() {
+    let f = Fixture::new().await;
+    let visible = f.cto("Visible CTO", None).await;
+    let hidden = f.cto("Hidden CTO", None).await;
+    let pocket = f.cto("Child Pocket", None).await;
+    f.sql(&format!(
+        "UPDATE account SET hidden = true WHERE id = {hidden}"
+    ))
+    .await;
+    f.sql(&format!(
+        "UPDATE account SET parent_account_id = {visible} WHERE id = {pocket}"
+    ))
+    .await;
+    f.holding(visible, "VIS.PA", "Visible Corp", "10").await;
+    f.holding(hidden, "HID.PA", "Hidden Corp", "10").await;
+    f.holding(pocket, "PKT.PA", "Pocket Corp", "10").await;
+    for ticker in ["VIS.PA", "HID.PA", "PKT.PA"] {
+        f.source(
+            ticker,
+            &[
+                ("2025-07-15", "1.00", None, false),
+                ("2025-10-15", "1.00", None, false),
+                ("2026-01-15", "1.00", None, false),
+            ],
+        )
+        .await;
+    }
+
+    let global = f
+        .admin
+        .get("/api/dividends/upcoming?horizonDays=180")
+        .send()
+        .await
+        .json();
+    let global_tickers: Vec<&str> = global
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["ticker"].as_str().unwrap())
+        .collect();
+    assert!(global_tickers.contains(&"VIS.PA"));
+    assert!(
+        !global_tickers.contains(&"HID.PA"),
+        "hidden account must not leak into global upcoming dividends"
+    );
+    assert!(
+        !global_tickers.contains(&"PKT.PA"),
+        "child pocket must not leak into global upcoming dividends"
+    );
+
+    // Explicitly requesting the hidden account by id still works.
+    let explicit = f
+        .admin
+        .get(&format!(
+            "/api/dividends/upcoming?horizonDays=180&accountId={hidden}"
+        ))
+        .send()
+        .await
+        .json();
+    let explicit_tickers: Vec<&str> = explicit
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["ticker"].as_str().unwrap())
+        .collect();
+    assert!(explicit_tickers.contains(&"HID.PA"));
+
+    // Received dividends also exclude hidden accounts and child pockets.
+    for (acct, ticker) in [(visible, "VIS.PA"), (hidden, "HID.PA"), (pocket, "PKT.PA")] {
+        f.sql(&format!(
+            "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, tx_type, ticker, created_at, is_manual) \
+             VALUES ({acct}, '2026-01-10', 'DIV {ticker}', 10.00, 'EUR', 'DIVIDEND', '{ticker}', now(), false)"
+        ))
+        .await;
+    }
+    let received = f
+        .admin
+        .get("/api/dividends/received?days=30")
+        .send()
+        .await
+        .json();
+    let received_tickers: Vec<&str> = received
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["ticker"].as_str().unwrap())
+        .collect();
+    assert_eq!(received_tickers, vec!["VIS.PA"]);
+}
