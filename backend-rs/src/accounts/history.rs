@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::db::DbHandle;
 use axum::extract::{RawQuery, State};
 use chrono::{Duration, Months, NaiveDate, NaiveDateTime, Timelike};
+use futures::stream::{self, StreamExt};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::Serialize;
 
@@ -18,7 +19,8 @@ use crate::auth::Auth;
 use crate::error::AppResult;
 use crate::ledger::decimal::divide;
 use crate::ledger::model::{Account, AccountHolding, AccountType, BalanceSnapshot};
-use crate::ledger::{access, accounts, holdings, prices, providers, snapshots, valuation};
+use crate::ledger::sync_values::java_is_blank;
+use crate::ledger::{access, accounts, prices, providers, snapshots, valuation};
 
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -198,6 +200,7 @@ pub async fn build_history(
     let today = state.clock.today();
     let prices = &*state.ledger.prices;
     let batch = valuation::ValuationBatch::load(&mut *conn, &list).await?;
+    valuation::prefetch_batch(prices, &list, &batch, today).await;
     let mut valuations = HashMap::with_capacity(list.len());
     for account in &list {
         valuations.insert(
@@ -416,11 +419,60 @@ pub async fn get_intraday(
     let from = now - Duration::hours(24);
     let today = state.clock.today();
 
+    let batch = valuation::ValuationBatch::load(&mut conn, &list).await?;
+
+    let mut insurer_ids = Vec::new();
+    let mut empty_holding_ids = Vec::new();
+    for account in &list {
+        if providers::is_insurer_contract(account) {
+            insurer_ids.push(account.id);
+        } else if batch.holdings.get(&account.id).is_none_or(Vec::is_empty) {
+            empty_holding_ids.push(account.id);
+        }
+    }
+
+    let mut per_snapshots: HashMap<i64, BTreeMap<NaiveDate, BalanceSnapshot>> = HashMap::new();
+    for mut s in snapshots::find_by_accounts(&mut conn, &insurer_ids).await? {
+        super::scale::fix_snapshot(&mut s);
+        per_snapshots
+            .entry(s.account_id)
+            .or_default()
+            .insert(s.date, s);
+    }
+    let today_empty_snaps =
+        snapshots::find_by_accounts_and_date(&mut conn, &empty_holding_ids, today).await?;
+
+    // Warm prices only for accounts that actually query `prices` during intraday construction.
+    let prefetch_accounts: Vec<Account> = list
+        .iter()
+        .filter(|account| {
+            if providers::is_insurer_contract(account) {
+                return true;
+            }
+            let lines = batch
+                .holdings
+                .get(&account.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if lines.is_empty() {
+                return !today_empty_snaps.contains_key(&account.id);
+            }
+            let crypto = account.account_type == AccountType::Crypto;
+            let never_market_priced = providers::is_never_market_priced(account);
+            let by_isin = !crypto && !never_market_priced && lines.iter().any(|h| h.isin.is_some());
+            let any_cost_unknown = lines.iter().any(|h| {
+                valuation::provider_cost_basis_eur(h).is_none() && h.average_buy_in.is_none()
+            });
+            by_isin || any_cost_unknown || account.provider_invested_eur.is_some()
+        })
+        .cloned()
+        .collect();
+    valuation::prefetch_batch(prices, &prefetch_accounts, &batch, today).await;
+
     let mut account_holdings: HashMap<i64, Vec<HoldingData>> = HashMap::new();
     let mut holdings_invested: HashMap<i64, Decimal> = HashMap::new();
     let mut cash: HashMap<i64, Decimal> = HashMap::new();
     let mut bank_balance: HashMap<i64, Decimal> = HashMap::new();
-    let mut per_snapshots: HashMap<i64, BTreeMap<NaiveDate, BalanceSnapshot>> = HashMap::new();
     let mut per_live_balance: HashMap<i64, Decimal> = HashMap::new();
     let mut per_live_invested: HashMap<i64, Decimal> = HashMap::new();
     let mut all_series: BTreeSet<(String, bool)> = BTreeSet::new();
@@ -429,32 +481,27 @@ pub async fn get_intraday(
 
     for account in &list {
         let id = account.id;
+        let lines = batch.holdings.get(&id).map(Vec::as_slice).unwrap_or(&[]);
         if providers::is_insurer_contract(account) {
             per_ids.insert(id);
-            let lines = holdings::find_by_account(&mut conn, id).await?;
-            if share_of(&shares, id) > Decimal::ZERO && !has_complete_cost_basis(account, &lines) {
+            if share_of(&shares, id) > Decimal::ZERO && !has_complete_cost_basis(account, lines) {
                 unknown_basis.insert(id);
             }
-            let by_date = snapshots::find_by_account(&mut conn, id)
-                .await?
-                .into_iter()
-                .map(|mut s| {
-                    super::scale::fix_snapshot(&mut s);
-                    (s.date, s)
-                })
-                .collect();
-            per_snapshots.insert(id, by_date);
-            let v = valuation::valuation(&mut conn, prices, account, today).await?;
+            per_snapshots.entry(id).or_default();
+            let v = valuation::valuation_from_batch(prices, account, &batch, today).await;
             per_live_balance.insert(id, weigh(v.live_eur, &shares, id));
             per_live_invested.insert(id, weigh(v.invested_eur, &shares, id));
             account_holdings.insert(id, Vec::new());
             continue;
         }
-        let lines = holdings::find_by_account(&mut conn, id).await?;
         if lines.is_empty() {
-            let balance = match snapshots::find_by_account_and_date(&mut conn, id, today).await? {
+            let balance = match today_empty_snaps.get(&id) {
                 Some(s) => s.balance,
-                None => valuation::live_balance_eur(&mut conn, prices, account, today).await?,
+                None => {
+                    valuation::valuation_from_batch(prices, account, &batch, today)
+                        .await
+                        .live_eur
+                }
             };
             bank_balance.insert(id, weigh(balance, &shares, id));
             account_holdings.insert(id, Vec::new());
@@ -465,14 +512,14 @@ pub async fn get_intraday(
         let never_market_priced = providers::is_never_market_priced(account);
         let by_isin = !crypto && !never_market_priced && lines.iter().any(|h| h.isin.is_some());
         let quotes = if by_isin {
-            valuation::quotes_for(prices, account, &lines, today).await
+            valuation::quotes_for(prices, account, lines, today).await
         } else {
             HashMap::new()
         };
         let mut data = Vec::with_capacity(lines.len());
         let mut invested = Decimal::ZERO;
         let mut any_cost_unknown = false;
-        for h in &lines {
+        for h in lines {
             // An ISIN line is never priced through a ticker's hourly series (#702), and a
             // never-market-priced account is never priced from market quotes at all: both stay
             // flat at the value the daily chart gives them now (the ISIN quote or the bank's
@@ -507,8 +554,8 @@ pub async fn get_intraday(
         account_holdings.insert(id, data);
         let invested = if any_cost_unknown || account.provider_invested_eur.is_some() {
             weigh(
-                valuation::valuation(&mut conn, prices, account, today)
-                    .await?
+                valuation::valuation_from_batch(prices, account, &batch, today)
+                    .await
                     .invested_eur,
                 &shares,
                 id,
@@ -519,18 +566,19 @@ pub async fn get_intraday(
         holdings_invested.insert(id, invested);
     }
 
-    let mut series_prices: HashMap<(String, bool), BTreeMap<NaiveDateTime, Decimal>> =
-        HashMap::new();
-    for series in &all_series {
-        let found = state
-            .accounts
-            .intraday
-            .prices_eur(&series.0, series.1, from, now)
+    let intraday = &*state.accounts.intraday;
+    let series_prices: HashMap<(String, bool), BTreeMap<NaiveDateTime, Decimal>> =
+        stream::iter(all_series)
+            .map(|series| async move {
+                let found = intraday.prices_eur(&series.0, series.1, from, now).await;
+                (series, found)
+            })
+            .buffer_unordered(4)
+            .filter_map(
+                |(series, found)| async move { (!found.is_empty()).then_some((series, found)) },
+            )
+            .collect()
             .await;
-        if !found.is_empty() {
-            series_prices.insert(series.clone(), found);
-        }
-    }
 
     let truncate = |t: NaiveDateTime| {
         t.with_minute(0)
@@ -685,15 +733,21 @@ pub async fn get_pnl(
     let shares = assert_readable(&mut conn, &list, auth.member_id).await?;
     let prices = &*state.ledger.prices;
     let today = state.clock.today();
+    let batch = valuation::ValuationBatch::load(&mut conn, &list).await?;
+    valuation::prefetch_batch(prices, &list, &batch, today).await;
     let mut live_total = Decimal::ZERO;
     let mut live_invested = Decimal::ZERO;
     let mut live_value = Decimal::ZERO;
-    let mut range_holdings: Vec<(&Account, AccountHolding)> = Vec::new();
+    let mut range_holdings: Vec<(&Account, &AccountHolding)> = Vec::new();
     let mut unknown_basis = false;
     for account in &list {
-        let lines = holdings::find_by_account(&mut conn, account.id).await?;
+        let lines = batch
+            .holdings
+            .get(&account.id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         let per = providers::is_insurer_contract(account);
-        let v = valuation::valuation(&mut conn, prices, account, today).await?;
+        let v = valuation::valuation_from_batch(prices, account, &batch, today).await;
         let live = weigh(v.live_eur, &shares, account.id);
         if account.account_type == AccountType::Loan {
             live_total = sub(live_total, live);
@@ -705,7 +759,7 @@ pub async fn get_pnl(
             live_total = add(live_total, live);
             if per
                 && share_of(&shares, account.id) > Decimal::ZERO
-                && !has_complete_cost_basis(account, &lines)
+                && !has_complete_cost_basis(account, lines)
             {
                 unknown_basis = true;
             } else {
@@ -715,7 +769,7 @@ pub async fn get_pnl(
         }
         // A never-market-priced line has no move of its own, like an unmatched one.
         if !per && !providers::is_never_market_priced(account) {
-            range_holdings.extend(lines.into_iter().map(|h| (account, h)));
+            range_holdings.extend(lines.iter().map(|h| (account, h)));
         }
     }
     let pnl = sub(live_value, live_invested);
@@ -749,45 +803,87 @@ pub async fn get_pnl(
     if range_holdings.is_empty() || unknown_basis {
         return Ok(axum::Json(response));
     }
+
+    let mut snap_keys: BTreeSet<String> = BTreeSet::new();
+    let mut distinct_isins: BTreeSet<String> = BTreeSet::new();
+    let mut equity_tickers: BTreeSet<String> = BTreeSet::new();
+    let mut crypto_tickers: BTreeSet<String> = BTreeSet::new();
+    for &(account, h) in &range_holdings {
+        let is_crypto = account.account_type == AccountType::Crypto;
+        let isin = h.isin.as_ref().filter(|_| !is_crypto);
+        if let Some(isin) = isin {
+            snap_keys.insert(isin.clone());
+            distinct_isins.insert(isin.clone());
+        } else if !java_is_blank(&h.ticker) {
+            let upper = h.ticker.to_uppercase();
+            snap_keys.insert(upper.clone());
+            if is_crypto {
+                crypto_tickers.insert(upper);
+            } else {
+                equity_tickers.insert(upper);
+            }
+        }
+    }
+
+    let snaps = if snap_keys.is_empty() {
+        HashMap::new()
+    } else {
+        prices::latest_prices_on_or_before(&mut conn, &snap_keys, from_date).await?
+    };
+    // Both sides of an ISIN line are ISIN prices (#702): never mixed with a ticker's quote.
+    // Crypto lines stay crypto-only so an unmapped token is never valued at an equity's price.
+    let (isin_lives, equity_lives, crypto_lives) = tokio::join!(
+        async {
+            if distinct_isins.is_empty() {
+                HashMap::new()
+            } else {
+                prices.isin_quotes(&distinct_isins, today).await
+            }
+        },
+        async {
+            if equity_tickers.is_empty() {
+                HashMap::new()
+            } else {
+                prices.quotes(&equity_tickers, false, today).await
+            }
+        },
+        async {
+            if crypto_tickers.is_empty() {
+                HashMap::new()
+            } else {
+                prices.quotes(&crypto_tickers, true, today).await
+            }
+        },
+    );
+
     let mut value_at_from = Decimal::ZERO;
     let mut live_matched = Decimal::ZERO;
     let mut matched = 0;
-    let mut snaps: HashMap<String, Option<Decimal>> = HashMap::new();
-    let distinct_isins: BTreeSet<String> = range_holdings
-        .iter()
-        .filter(|(account, _)| account.account_type != AccountType::Crypto)
-        .filter_map(|(_, h)| h.isin.clone())
-        .collect();
-    let isin_lives = if distinct_isins.is_empty() {
-        HashMap::new()
-    } else {
-        prices.isin_quotes(&distinct_isins, today).await
-    };
-    let mut lives: HashMap<String, Option<Decimal>> = HashMap::new();
-    for (account, h) in &range_holdings {
-        // Both sides of an ISIN line are ISIN prices (#702): the price recorded under the ISIN,
-        // and the ISIN quote. A line missing either stays out, never mixed with a ticker's.
-        let isin = h
-            .isin
-            .as_ref()
-            .filter(|_| account.account_type != AccountType::Crypto);
-        let key = isin.unwrap_or(&h.ticker);
-        if !snaps.contains_key(key) {
-            let snap = prices::latest_price_on_or_before(&mut conn, key, from_date).await?;
-            snaps.insert(key.clone(), snap.map(|s| s.price_eur));
-        }
-        let Some(then) = snaps[key] else { continue };
-        let now_price = match isin {
-            Some(isin) => isin_lives.get(isin).map(|q| q.price),
+    for &(account, h) in &range_holdings {
+        let is_crypto = account.account_type == AccountType::Crypto;
+        let isin = h.isin.as_ref().filter(|_| !is_crypto);
+        let (then, now_price) = match isin {
+            Some(isin) => (
+                snaps.get(isin).map(|s| s.price_eur),
+                isin_lives.get(isin).map(|q| q.price),
+            ),
             None => {
-                if !lives.contains_key(&h.ticker) {
-                    let quote = prices.quote(&h.ticker, false, today).await;
-                    lives.insert(h.ticker.clone(), quote.map(|q| q.price));
+                if java_is_blank(&h.ticker) {
+                    continue;
                 }
-                lives[&h.ticker]
+                let upper = h.ticker.to_uppercase();
+                let live_map = if is_crypto {
+                    &crypto_lives
+                } else {
+                    &equity_lives
+                };
+                (
+                    snaps.get(&upper).map(|s| s.price_eur),
+                    live_map.get(&upper).map(|q| q.price),
+                )
             }
         };
-        let Some(now_price) = now_price else {
+        let (Some(then), Some(now_price)) = (then, now_price) else {
             continue;
         };
         // Another listing's price, as valuation() judges it (#683): its move is not the

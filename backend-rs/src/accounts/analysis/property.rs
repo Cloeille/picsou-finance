@@ -40,14 +40,14 @@ pub async fn visible_property_debt(
         let share = shares.get(&account.id).copied().unwrap_or_default();
         match account.account_type {
             AccountType::Scpi if share > Decimal::ZERO => {
-                paper_debt += loans_for(conn, account, member_id, today).await?;
+                paper_debt += loans_for(conn, prices, account, member_id, today).await?;
             }
             AccountType::RealEstate if share > Decimal::ZERO => {
                 let live = valuation::valuation_from_batch(prices, account, batch, today)
                     .await
                     .live_eur;
                 gross_total += weigh(live, share);
-                debt_total += loans_for(conn, account, member_id, today).await?;
+                debt_total += loans_for(conn, prices, account, member_id, today).await?;
             }
             _ => {}
         }
@@ -61,9 +61,11 @@ pub async fn visible_property_debt(
     })
 }
 
-/// The visible loans pointing at the property, each weighted by the member's share of the loan.
+/// The visible loans pointing at the property, each converted to EUR and weighted by the member's
+/// share of the loan.
 async fn loans_for(
     conn: &mut DbHandle<'_>,
+    prices: &dyn PriceRead,
     property: &Account,
     member_id: i64,
     today: NaiveDate,
@@ -90,7 +92,10 @@ async fn loans_for(
         } else {
             loan.current_balance
         };
-        total += weigh(remaining, share);
+        let remaining_eur = prices
+            .to_eur(Some(remaining), &loan.currency, None, today)
+            .await;
+        total += weigh(remaining_eur, share);
     }
     Ok(total)
 }

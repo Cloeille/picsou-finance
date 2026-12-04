@@ -204,40 +204,42 @@ export function usePortfolio() {
       })
       const lines: PortfolioLine[] = []
 
-      // Accounts with holdings — expand each holding as a line
+      // Accounts with holdings — expand each holding as a line in one batched request.
       const holdingAccounts = accounts.filter(a => HOLDING_ACCOUNT_TYPES.includes(a.type))
-      // No per-account catch: dropping a failed account's holdings silently understated
+      // No partial fallback: dropping a failed account's holdings silently understated
       // every total built from these lines (portfolio value, allocation, P&L) with nothing
-      // on screen saying so. A failure now rejects the query and the surfaces render their
+      // on screen saying so. A failure rejects the query and the surfaces render their
       // error state instead of a plausible-looking wrong number.
-      const holdingResults = await Promise.all(
-        holdingAccounts.map(async (account): Promise<PortfolioLine[]> => {
-          const holdings = await accountsApi.holdings(account.id)
-          return holdings.map(h => ({
-            id: `${account.id}-${h.ticker}`,
-            name: h.name ?? h.ticker,
-            ticker: h.ticker,
-            isin: h.isin ?? null,
-            logoUrl: h.logoUrl,
-            logoUrlDark: h.logoUrlDark,
-            quantity: h.quantity,
-            accountId: account.id,
-            accountName: account.name,
-            accountType: account.type,
-            accountColor: account.color,
-            valueEur: h.currentValueEur ?? 0,
-            costBasisEur: h.costBasisEur,
-            averageBuyIn: h.averageBuyIn,
-            quoteCurrency: h.quoteCurrency ?? null,
-            pnlEur: h.pnlEur,
-            pnlPercent: h.pnlPercent,
-            priceUpdatedAt: h.priceUpdatedAt,
-            priceAsOf: h.priceAsOf ?? null,
-            priceStale: h.priceStale ?? false,
-          }))
-        }),
-      )
-      lines.push(...holdingResults.flat())
+      if (holdingAccounts.length > 0) {
+        const holdingsByAccount = await accountsApi.holdingsBatch(holdingAccounts.map(a => a.id))
+        for (const account of holdingAccounts) {
+          const holdings = holdingsByAccount[String(account.id)] ?? []
+          for (const h of holdings) {
+            lines.push({
+              id: `${account.id}-${h.ticker}`,
+              name: h.name ?? h.ticker,
+              ticker: h.ticker,
+              isin: h.isin ?? null,
+              logoUrl: h.logoUrl,
+              logoUrlDark: h.logoUrlDark,
+              quantity: h.quantity,
+              accountId: account.id,
+              accountName: account.name,
+              accountType: account.type,
+              accountColor: account.color,
+              valueEur: h.currentValueEur ?? 0,
+              costBasisEur: h.costBasisEur,
+              averageBuyIn: h.averageBuyIn,
+              quoteCurrency: h.quoteCurrency ?? null,
+              pnlEur: h.pnlEur,
+              pnlPercent: h.pnlPercent,
+              priceUpdatedAt: h.priceUpdatedAt,
+              priceAsOf: h.priceAsOf ?? null,
+              priceStale: h.priceStale ?? false,
+            })
+          }
+        }
+      }
 
       // PER accounts, and synced BPCE insurer assurance vie contracts, keep the euro-fund
       // balance separately from their account total. Do not use currentBalanceEur here: it
@@ -428,6 +430,7 @@ const ACCOUNT_LIFECYCLE_VIEWS = [
   scpiFundsKey,
   ['peer-loans', 'open'],
   ['peer-loans', 'overview'],
+  ['sync'],
 ] as const satisfies readonly QueryKey[]
 
 export function useAccount(id: number) {
@@ -894,7 +897,7 @@ export function useAllAccounts() {
 export function useToggleAccountVisibility() {
   return useInvalidatingMutation({
     mutationFn: ({ id, hidden }: { id: number; hidden: boolean }) => accountsApi.setVisibility(id, hidden),
-    // Budget figures, categorization queue, and portfolio charts leave hidden accounts out.
-    invalidates: TRANSACTION_VIEWS,
+    // Hiding or showing an account affects budget, portfolio, real-estate, SCPI, peer-loan, and sync views.
+    invalidates: ACCOUNT_LIFECYCLE_VIEWS,
   })
 }

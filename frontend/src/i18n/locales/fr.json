@@ -1453,8 +1453,8 @@
       "callbackCompleting": "Récupération des comptes...",
       "callbackDone": "Comptes synchronisés !",
       "callbackError": "Erreur de synchronisation",
-      "noAccountsError": "Enable Banking a autorisé la connexion mais n'a partagé aucun compte. Si votre application Enable Banking est en mode restreint, liez les comptes de cette banque dans le Control Panel Enable Banking, puis reconnectez-vous. Cela peut aussi arriver si aucun compte n'a été sélectionné sur l'écran de consentement de la banque.",
-      "restrictedModeNote": "En mode restreint, liez d'abord les comptes de chaque banque dans le Control Panel Enable Banking avant de l'ajouter ici.",
+      "noAccountsError": "Enable Banking a autorisé la connexion mais n'a partagé aucun compte. En mode restreint, Enable Banking ne renvoie que les comptes liés dans le Control Panel Enable Banking à l'application configurée pour cette instance Picsou (un compte Enable Banking séparé ne fonctionne pas ; pour les comptes personnels d'autres membres, un accès production non restreint auprès d'Enable Banking est nécessaire). Liez les comptes éligibles puis reconnectez-vous. Cela peut aussi arriver si aucun compte n'a été sélectionné sur l'écran de consentement de la banque.",
+      "restrictedModeNote": "En mode restreint, seuls les comptes liés dans le Control Panel Enable Banking à l'application configurée par l'administrateur Picsou sont accessibles ici.",
       "initiateError": "Échec de la connexion",
       "psd2ScopeNote": "Enable Banking synchronise vos comptes courants, et vos livrets quand votre banque les partage. Pour vos PEA et assurances-vie, utilisez les intégrations dédiées ou ajoutez-les manuellement.",
       "wiseJarsMissing": "Les Jars Wise ne passent par Enable Banking que s'ils sont sélectionnés dans le Control Panel Enable Banking. N'utilisez le connecteur Wise Jars que s'ils manquent ici, jamais les deux, sinon ils seront comptés en double.",
@@ -1551,7 +1551,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "Dans le Client Portal IBKR, créez une requête Flex « Open Positions » et générez un jeton Flex Web Service, puis collez les deux ci-dessous.",
+      "setupHint": "Dans le Client Portal IBKR, créez une requête Flex « Open Positions » et générez un jeton Flex Web Service, puis collez les deux ci-dessous. Pour importer les achats et ventes depuis l'ouverture du compte, ajoutez la section « Trades » (avec le champ « Orig Trade ID », qui retire les ordres annulés) et, dans « Account Information », le champ « Date Opened ».",
       "token": "Jeton Flex Web Service",
       "tokenPlaceholder": "ex. 123456789012345678901234",
       "queryId": "ID de la requête Flex",
@@ -1570,6 +1570,15 @@
         "connectFailed": "Impossible d'enregistrer la connexion. Vérifiez le jeton et l'ID de requête.",
         "syncFailed": "Échec de la synchronisation Interactive Brokers. Vérifiez votre jeton ou réessayez.",
         "disconnectFailed": "Impossible de supprimer la connexion. Réessayez."
+      },
+      "guide": {
+        "title": "Configurer la requête Flex",
+        "open": "Dans le Client Portal IBKR, ouvrez le menu Performance & Reports puis Flex Queries, et créez une Activity Flex Query avec le bouton +.",
+        "openPositions": "Dans la section Open Positions, choisissez l'option Summary et cochez au moins ces champs : Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price et Level Of Detail.",
+        "accountInformation": "Dans la section Account Information, cochez Account ID, Currency et Date Opened (point de départ de l'historique des opérations). La devise de base du compte doit être l'euro.",
+        "trades": "Pour importer aussi l'historique des opérations, ajoutez la section Trades avec l'option Execution et cochez au moins : Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash et Level Of Detail. Sans elle, seules les positions actuelles sont synchronisées.",
+        "delivery": "En bas de la page, choisissez le format XML et la période Last Business Day, sans découpage par jour (Breakout by Day sur No). Enregistrez, puis notez l'identifiant de la requête (Query ID) affiché dans la liste.",
+        "token": "Sur la même page, dans Flex Web Service Configuration, activez le service et générez un jeton. Par défaut, IBKR le fait expirer au bout de 6 heures : dans Expires After, choisissez une durée longue (jusqu'à un an) pour que la synchronisation quotidienne continue de fonctionner, et générez-en un nouveau avant son expiration. Collez ensuite le jeton et l'ID de la requête Flex dans le formulaire de Picsou."
       }
     },
     "simplefin": {
@@ -3000,7 +3009,7 @@
       "saved": "Enregistré",
       "ready": "Enable Banking est prêt.",
       "incomplete": "La configuration d'Enable Banking est incomplète : il manque {{fields}}. La recherche de banques et la synchronisation ne pourront pas fonctionner tant que ces éléments ne seront pas renseignés.",
-      "restrictedModeNote": "En mode restreint (« Activate by linking accounts »), Enable Banking ne peut lire que les comptes liés à cette application dans le Control Panel Enable Banking. Liez-y d'abord les comptes de chaque banque avant de l'ajouter dans Picsou.",
+      "restrictedModeNote": "En mode restreint (« Activate by linking accounts »), Enable Banking ne peut lire que vos propres comptes liés à cette application dans le Control Panel Enable Banking (un compte Enable Banking séparé ne peut pas alimenter cette instance ; synchroniser les comptes personnels d'autres membres nécessite de lever la restriction auprès d'Enable Banking).",
       "keypair": {
         "title": "Clé privée",
         "statusPresent": "Une clé privée est présente sur le serveur.",
