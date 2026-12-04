@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-04
 
 ## Context
 
@@ -205,7 +205,9 @@ Unexpected responses or states report `UPSTREAM_FORMAT_CHANGED`.
 no remembered device. The daily 08:00 re-login therefore only gets through within a day of the
 last confirmation; otherwise it withdraws the request at once (no notification left on the phone)
 and the session turns inactive until the customer reconnects. Savings balances move rarely, so
-reconnecting now and then is enough.
+reconnecting now and then is enough. Crédit Mutuel, observed on one account: a re-login 8 minutes
+after a confirmation was asked for a new one, and the scheduled sync 16 hours after another
+confirmation ended as expired too, so its daily sync may need a reconnection every time.
 
 **Confirmation polling and closed connections**: the phone confirmation is polled every 2 s, and
 CIC closes a keep-alive connection after about 2 s idle, so a poll regularly goes out on a
