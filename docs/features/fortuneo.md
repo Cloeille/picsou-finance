@@ -236,18 +236,27 @@ in the curve means "not established", never "worth nothing".
 A conversion the provider reports as untyped, zero-amount movements (the old
 shares out under one ticker, a new line in under another, the same day: e.g.
 shares turned into a loyalty-bonus line under its own ISIN) is replayed as a sale
-of the old line on that day and, when the new line is priced for the whole time
-it is held (until its next sale, else the day before the anchor, with no gap
-longer than a week), a purchase of it with no execution price. Its basis is then
-unknown, so on those days the account's basis falls back to its value (no gain
-claimed for the day). Only the unambiguous shape is read: exactly one movement
-whose quantity, in absolute value, is the whole position the trades hold in that
-ticker that day, and at least one movement with a positive quantity under another
-ticker. The same ticker out and in (a reverse split) and an "out" that does not
-match the position (a restructuring the ledger only partly shows) are left as
-they were. A new line priced only partly is not bought: held without a price, it
-would blank every day it lacks one for the whole account. The candidate tickers
-join the replay's single price load, which stops the day before the anchor.
+of the old line on that day and, when the new line is priced over the days the
+replay actually values it (up to the day before its position closes, else the
+day before the anchor, with no gap longer than a week), a purchase of it with no
+execution price. A line closed by the end of its conversion day or converted on
+the anchor day is never valued by the replay and keeps its synthetic purchase
+without needing a price, so a same-day sale stays balanced. Its basis is then
+unknown, so on valued days the priced positions' basis falls back to their value
+(no gain claimed for those lines). Only the unambiguous shape is read: exactly
+one movement whose quantity (in absolute value, or negative when that day
+carries any signed outflow) is the whole position the trades hold in that ticker
+that day, and at least one movement with a positive quantity under another
+ticker. When live holdings are present, unsigned movements are also checked
+against them: an unsigned exit that would drop replayed shares below today's
+holding (such as a bonus share or split inflow) and an entry that would push
+replayed shares above today's holding (such as an unsigned transfer-out) are
+rejected. The same ticker out and in (a reverse split) and an "out" that does
+not match the position (a restructuring the ledger only partly shows) are left
+as they were. A new line priced only partly is not bought: held without a price,
+it would blank every day it lacks one for the whole account. The candidate
+tickers join the replay's single price load, which stops the day before the
+anchor.
 
 The replay is anchored to the holdings the account reports today. A reverse
 split, a conversion or a delisting reaches the ledger as movements that are

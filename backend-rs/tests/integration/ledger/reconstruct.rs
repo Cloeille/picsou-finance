@@ -1877,7 +1877,6 @@ async fn last_synced_at_comparison_uses_the_application_timezone_around_midnight
     );
 }
 
-
 /// A synced row: a trade when `kind` is set, else an untyped zero-amount movement.
 async fn movement(
     app: &TestApp,
@@ -1940,8 +1939,8 @@ async fn history_after(
         now(),
         app.state.clock.zone(),
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     snapshots_of(&app, pea.id).await
 }
@@ -2044,8 +2043,8 @@ async fn an_old_conversion_still_carries_on_under_a_new_line_priced_only_back_th
         now(),
         app.state.clock.zone(),
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let history = snapshots_of(&app, pea.id).await;
     assert_eq!(
@@ -2106,8 +2105,8 @@ async fn a_new_line_priced_only_before_the_conversion_is_not_bought() {
         now(),
         app.state.clock.zone(),
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(
         snapshots_of(&app, pea.id).await,
@@ -2172,8 +2171,8 @@ async fn a_converted_line_held_today_is_not_taken_off_before_its_conversion() {
         now(),
         app.state.clock.zone(),
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(
         snapshots_of(&app, pea.id).await,
@@ -2237,8 +2236,8 @@ async fn converted_next_to_a_kept_line(
         now(),
         app.state.clock.zone(),
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     snapshots_of(&app, pea.id).await
 }
@@ -2311,8 +2310,8 @@ async fn a_new_line_whose_prices_stop_while_held_is_not_bought() {
         now(),
         app.state.clock.zone(),
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let history = snapshots_of(&app, pea.id).await;
     // Every day is still drawn: OLD and KEPT before the conversion, KEPT alone after it.
@@ -2379,8 +2378,8 @@ async fn a_same_day_sale_ordered_before_the_conversion_does_not_poison_later_pur
         now(),
         app.state.clock.zone(),
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let history = snapshots_of(&app, pea.id).await;
     assert_eq!(
@@ -2403,8 +2402,8 @@ async fn rebuild(app: &TestApp, pea: &Account) -> Vec<(String, Decimal, Decimal)
         now(),
         app.state.clock.zone(),
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     snapshots_of(app, pea.id).await
 }
@@ -2569,4 +2568,212 @@ async fn an_ambiguous_later_day_does_not_end_a_converted_lines_holding() {
     let history = rebuild(&app, &pea).await;
     assert_eq!(value_on(&history, 20), Some(d("20")), "KEPT alone");
     assert_eq!(value_on(&history, 5), Some(d("20")), "KEPT alone");
+}
+
+#[tokio::test]
+async fn unsigned_outflows_on_the_same_day_are_not_misread_as_a_conversion() {
+    // Fortuneo reports untyped movement quantities without a sign: transferring out all 10 A and
+    // 6 of 10 B on the same day must not turn B's +6 outflow into a synthetic BUY (which would
+    // push B's excess to 12 and wipe B from every earlier day).
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "80").await;
+    for day in 1..=4 {
+        price(&app, "AAA", days_ago(day), "10").await;
+        price(&app, "BBB", days_ago(day), "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "AAA",
+        "10",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "BBB",
+        "10",
+    )
+    .await;
+    movement(&app, pea.id, days_ago(2), None, "AAA", "10").await;
+    movement(&app, pea.id, days_ago(2), None, "BBB", "6").await;
+    hold_today(&app, pea.id, "BBB", "4").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(
+        history,
+        vec![
+            (days_ago(4).to_string(), d("80"), d("40")),
+            (days_ago(3).to_string(), d("80"), d("40")),
+            (days_ago(2).to_string(), d("80"), d("40")),
+            (days_ago(1).to_string(), d("80"), d("40")),
+            (today().to_string(), d("80"), d("80")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_unsigned_inflow_matching_held_shares_is_not_misread_as_a_conversion_exit() {
+    // A 1-for-1 bonus share or doubling split reported without a sign (+10 A on 10 held A) on the
+    // same day as another untyped movement (+2 B) must not be read as a full exit of A when live
+    // holdings still show 20 A today.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "440").await;
+    for day in 1..=4 {
+        price(&app, "AAA", days_ago(day), "10").await;
+        price(&app, "BBB", days_ago(day), "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "AAA",
+        "10",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "BBB",
+        "10",
+    )
+    .await;
+    movement(&app, pea.id, days_ago(2), None, "AAA", "10").await;
+    movement(&app, pea.id, days_ago(2), None, "BBB", "2").await;
+    hold_today(&app, pea.id, "AAA", "20").await;
+    hold_today(&app, pea.id, "BBB", "12").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(
+        history,
+        vec![
+            (days_ago(4).to_string(), d("300"), d("200")),
+            (days_ago(3).to_string(), d("300"), d("200")),
+            (days_ago(2).to_string(), d("300"), d("200")),
+            (days_ago(1).to_string(), d("300"), d("200")),
+            (today().to_string(), d("440"), d("440")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_signed_conversion_into_an_already_held_line_is_not_blocked_as_ambiguous() {
+    // When a connector signs outflows negatively (-5 OLD, +5 NEW), holding 5 NEW already must not
+    // make +5 NEW look like a second candidate exit.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "200").await;
+    for day in 1..=4 {
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "NEW", days_ago(day), "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "NEW",
+        "5",
+    )
+    .await;
+    movement(&app, pea.id, days_ago(2), None, "OLD", "-5").await;
+    movement(&app, pea.id, days_ago(2), None, "NEW", "5").await;
+    hold_today(&app, pea.id, "NEW", "10").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(
+        history,
+        vec![
+            (days_ago(4).to_string(), d("150"), d("100")),
+            (days_ago(3).to_string(), d("150"), d("100")),
+            (days_ago(2).to_string(), d("200"), d("200")),
+            (days_ago(1).to_string(), d("200"), d("200")),
+            (today().to_string(), d("200"), d("200")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_same_day_conversion_and_full_sale_on_an_unpriced_day_stays_balanced() {
+    // OLD converts to NEW and all 5 NEW are sold on the same day, with no price for NEW on that
+    // day. Because NEW is never held at end of day, the synthetic BUY needs no price coverage and
+    // must be kept so the real SELL does not leave held[NEW] = -5 and erase a later repurchase.
+    let (app, pea) = old_and_kept(10).await;
+    movement(&app, pea.id, days_ago(6), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(6), None, "NEW", "5").await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(6),
+        Some(TransactionType::Sell),
+        "NEW",
+        "5",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some(TransactionType::Buy),
+        "NEW",
+        "5",
+    )
+    .await;
+    for day in 1..=4 {
+        price(&app, "NEW", days_ago(day), "20").await;
+    }
+    hold_today(&app, pea.id, "NEW", "5").await;
+    hold_today(&app, pea.id, "KEPT", "1").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(value_on(&history, 7), Some(d("70")), "OLD and KEPT");
+    assert_eq!(
+        value_on(&history, 6),
+        Some(d("20")),
+        "KEPT alone after same-day conversion and full sale"
+    );
+    assert_eq!(value_on(&history, 5), Some(d("20")), "KEPT alone");
+    assert_eq!(
+        history
+            .iter()
+            .find(|(day, ..)| *day == days_ago(4).to_string()),
+        Some(&(days_ago(4).to_string(), d("120"), d("60"))),
+        "later repurchase of 5 NEW + 1 KEPT keeps full quantity and known basis"
+    );
+    assert_eq!(
+        history
+            .iter()
+            .find(|(day, ..)| *day == days_ago(1).to_string()),
+        Some(&(days_ago(1).to_string(), d("120"), d("60")))
+    );
 }
