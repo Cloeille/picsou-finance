@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::db::{AsDbHandle, DbHandle, DbTx};
 use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono_tz::Tz;
 use http::StatusCode;
 use rust_decimal::Decimal;
 
@@ -31,6 +32,7 @@ pub async fn reconstruct(
     balance_as_of_eur: Decimal,
     as_of: NaiveDate,
     now: DateTime<Utc>,
+    zone: Tz,
 ) -> AppResult<usize> {
     // Only a ledger-summed balance can be walked back from the anchor; position-valued accounts
     // are replayed from their trades (securities) or skipped entirely.
@@ -50,7 +52,7 @@ pub async fn reconstruct(
         return Ok(0);
     }
     let created = if securities_replay {
-        securities(conn, account, prices, &ledger, as_of).await?
+        securities(conn, account, prices, &ledger, as_of, zone).await?
     } else {
         cash(conn, account, prices, &ledger, balance_as_of_eur, as_of).await?
     };
@@ -96,6 +98,7 @@ impl PriceRead for FrozenRates {
 pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> AppResult<usize> {
     let today = state.clock.today();
     let now = state.clock.now();
+    let zone = state.clock.zone();
     // Resolve the rates of every account and transaction currency of the member first.
     let needs =
         super::valuation::currency_needs_of_member(&mut state.db.pool_handle(), member_id).await?;
@@ -142,6 +145,7 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
                 anchor.balance,
                 anchor.date,
                 now,
+                zone,
             )
             .await
             .map(Some)
@@ -332,6 +336,7 @@ async fn securities(
     prices: &dyn PriceRead,
     ledger: &[Transaction],
     as_of: NaiveDate,
+    zone: Tz,
 ) -> AppResult<Vec<NewSnapshot>> {
     // Include trades up to `as_of` plus any settlement-dated SELL after `as_of` when comparing
     // against live holdings: a pending T+2 sell whose shares already left holdings is not an
@@ -377,6 +382,11 @@ async fn securities(
             .into_iter()
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
+    // No price data at all over the replay window (empty price_snapshot, or a failed backfill):
+    // draw nothing rather than freezing flat fixed-line values a later sync could never overwrite.
+    if prices_map.is_empty() {
+        return Ok(Vec::new());
+    }
     // "Without a price" means never priced, at any date and under any key: a listed line priced
     // only today, missing from a partial backfill of the window, or quoted under its ISIN (#702),
     // must not be frozen at its value. Tickers are compared upper-cased in this test.
@@ -388,20 +398,24 @@ async fn securities(
                 .flatten()
                 .flat_map(|key| [key.to_uppercase(), key])
         })
-        .chain(trades.iter().filter_map(|tx| tx.ticker.clone()))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let ever_priced: HashSet<String> = super::prices::priced_tickers(&mut *conn, &lookup)
-        .await?
-        .into_iter()
-        .map(|t| t.to_uppercase())
-        .collect();
+    let ever_priced: HashSet<String> = if lookup.is_empty() {
+        HashSet::new()
+    } else {
+        super::prices::priced_tickers(&mut *conn, &lookup)
+            .await?
+            .into_iter()
+            .map(|t| t.to_uppercase())
+            .collect()
+    };
     // The fixed lines are today's holdings: only an anchor at least as recent as their sync may
-    // carry them back (the member sweep can anchor on an older snapshot).
+    // carry them back (the member sweep can anchor on an older snapshot). Both dates are in the
+    // application timezone (`zone`) so midnight boundaries never skew the comparison.
     let current = account
         .last_synced_at
-        .is_none_or(|synced| as_of >= synced.date_naive());
+        .is_none_or(|synced| as_of >= synced.with_timezone(&zone).date_naive());
     let fixed = if current {
         fixed_lines(&holdings, ledger, &ever_priced, first_day)
     } else {
@@ -410,18 +424,6 @@ async fn securities(
     // A line counted at its fixed value is not also a position to price: a trade of it would
     // otherwise ask for a price it has none of and drop the whole day.
     let fixed_tickers: HashSet<String> = fixed.iter().map(|l| l.ticker.clone()).collect();
-    // No price at all over the replay while a traded line has been priced somewhere: the
-    // backfill most likely failed. Drawing now would write days from the fixed lines alone,
-    // which a later sync could never correct (existing rows are kept), so the holes are left for
-    // it to fill. Lines that were never priced (held or sold out) leave nothing to wait for.
-    let awaits_prices = trades.iter().any(|tx| {
-        tx.ticker
-            .as_deref()
-            .is_some_and(|t| ever_priced.contains(&t.to_uppercase()))
-    });
-    if prices_map.is_empty() && awaits_prices {
-        return Ok(Vec::new());
-    }
     // The lines the trades move: such a line counts nothing before its first trade.
     let traded: HashSet<String> = trades
         .iter()
@@ -444,7 +446,7 @@ async fn securities(
             &held,
             &excess,
             &fixed_tickers,
-            fixed_on(&fixed, day, &held, &traded),
+            fixed_on(&fixed, day, &held, &excess, &traded)?,
             &prices_map,
         )? {
             add_if_absent(&mut created, account, day, value, invested, &mut existing);
@@ -469,17 +471,17 @@ fn unrecorded_exits(
     if holdings.is_empty() {
         return HashMap::new();
     }
-    let mut held_today: HashMap<&str, Decimal> = HashMap::new();
+    let mut held_today: HashMap<String, Decimal> = HashMap::new();
     for holding in holdings {
-        *held_today.entry(holding.ticker.as_str()).or_default() += holding.quantity;
+        *held_today.entry(holding.ticker.to_uppercase()).or_default() += holding.quantity;
     }
-    let mut replayed: HashMap<&str, Decimal> = HashMap::new();
+    let mut replayed: HashMap<String, Decimal> = HashMap::new();
     for tx in trades {
         let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) else {
             continue;
         };
         let quantity = quantity.abs();
-        let entry = replayed.entry(ticker).or_default();
+        let entry = replayed.entry(ticker.to_uppercase()).or_default();
         if tx.tx_type == Some(TransactionType::Buy) {
             *entry += quantity;
         } else {
@@ -489,8 +491,8 @@ fn unrecorded_exits(
     replayed
         .into_iter()
         .filter_map(|(ticker, quantity)| {
-            let excess = quantity - held_today.get(ticker).copied().unwrap_or_default();
-            (excess > Decimal::ZERO).then(|| (ticker.to_owned(), excess))
+            let excess = quantity - held_today.get(&ticker).copied().unwrap_or_default();
+            (excess > Decimal::ZERO).then_some((ticker, excess))
         })
         .collect()
 }
@@ -584,36 +586,44 @@ fn fixed_lines(
 }
 
 /// The value and basis the fixed lines add on `day`: a line the trades move at today's unit value
-/// and basis times the shares replayed as held that day (nothing before its first trade); any
-/// other line whole, from its `from` day on.
+/// and basis times the shares replayed as held that day minus any unrecorded exits (nothing before
+/// its first trade); any other line whole, from its `from` day on.
 fn fixed_on(
     lines: &[FixedLine],
     day: NaiveDate,
     held: &BTreeMap<String, Position>,
+    excess: &HashMap<String, Decimal>,
     traded: &HashSet<String>,
-) -> (Decimal, Decimal) {
+) -> AppResult<(Decimal, Decimal)> {
     let mut total = (Decimal::ZERO, Decimal::ZERO);
     for line in lines {
         if traded.contains(&line.ticker) {
-            // Capped at today's quantity, so the holdings anchor has nothing to add here.
-            let quantity = held
+            let replayed: Decimal = held
                 .iter()
                 .filter(|(t, _)| t.eq_ignore_ascii_case(&line.ticker))
                 .map(|(_, position)| position.quantity)
-                .sum::<Decimal>()
-                .min(line.quantity);
+                .sum();
+            let quantity = replayed - excess.get(&line.ticker).copied().unwrap_or_default();
             if quantity <= Decimal::ZERO {
                 continue;
             }
             // Multiplied before dividing, so a whole line stays exact.
-            total.0 += divide(line.value * quantity, line.quantity, 8, HALF_UP);
-            total.1 += divide(line.basis * quantity, line.quantity, 8, HALF_UP);
+            let line_value = line.value.checked_mul(quantity).ok_or_else(overflow)?;
+            let line_basis = line.basis.checked_mul(quantity).ok_or_else(overflow)?;
+            total.0 = total
+                .0
+                .checked_add(divide(line_value, line.quantity, 8, HALF_UP))
+                .ok_or_else(overflow)?;
+            total.1 = total
+                .1
+                .checked_add(divide(line_basis, line.quantity, 8, HALF_UP))
+                .ok_or_else(overflow)?;
         } else if line.from <= day {
-            total.0 += line.value;
-            total.1 += line.basis;
+            total.0 = total.0.checked_add(line.value).ok_or_else(overflow)?;
+            total.1 = total.1.checked_add(line.basis).ok_or_else(overflow)?;
         }
     }
-    total
+    Ok(total)
 }
 
 /// A sum or product past Decimal's range: an error rather than a panic, so the caller's savepoint
@@ -707,8 +717,9 @@ fn value_on(
     let mut priced_value = Decimal::ZERO;
     let mut basis = Some(Decimal::ZERO);
     for (ticker, position) in held {
-        let quantity = position.quantity - excess.get(ticker).copied().unwrap_or_default();
-        if quantity <= Decimal::ZERO || fixed_tickers.contains(&ticker.to_uppercase()) {
+        let upper = ticker.to_uppercase();
+        let quantity = position.quantity - excess.get(&upper).copied().unwrap_or_default();
+        if quantity <= Decimal::ZERO || fixed_tickers.contains(&upper) {
             continue;
         }
         let Some(price) = prices_map.get(&(ticker.clone(), date)) else {

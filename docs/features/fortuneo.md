@@ -252,13 +252,15 @@ at the value the provider reports (else quantity x current price when quoted
 explicitly in euros); holdings of one ticker add up. Its basis follows the live
 valuation (`valuation::cost_basis_of`): the provider's value minus its reported
 P&L, else the average buy-in, else its value. A line the trades move counts at
-today's unit value times the shares replayed as held each day, nothing before its
-first trade; a line no trade moves (shares transferred in) counts whole from the
-first ledger row naming it. When the replay finds no price at all while a traded
-line has been priced somewhere (most likely a failed backfill), it draws nothing,
-so the next sync can fill the days instead of keeping flat ones. The fixed lines
+today's unit value times the shares replayed as held each day minus any
+unrecorded exits (nothing before its first trade); a line no trade moves (shares
+transferred in) counts whole from the first ledger row naming it. When the
+replay finds no price data at all over the replay window (an empty
+`price_snapshot` or a failed backfill), it draws nothing for that range, so the
+next sync can fill the days instead of freezing flat ones. The fixed lines
 describe today's holdings, so an anchor older than the account's last sync
-carries none back. Days drawn by an earlier version keep their figures.
+(compared in the application timezone) carries none back. Days drawn by an
+earlier version keep their figures.
 
 Prices for every traded or held ticker and existing account snapshots are loaded in
 two range queries before the daily replay. The day loop performs no repository
