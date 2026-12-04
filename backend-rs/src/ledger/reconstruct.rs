@@ -514,15 +514,20 @@ fn priced_throughout(
 ///
 /// Only the unambiguous shape is read: on one day, one untyped zero-amount movement whose
 /// quantity (in absolute value, whatever sign a connector gives outflows) is exactly the position
-/// the trades hold in that ticker on that day (the whole line out), and at least one untyped
-/// zero-amount movement with a positive quantity under another ticker (the new line in). A
-/// movement under the same ticker (a reverse split: old count out, new count in) is not a
-/// conversion and is left as it was, and so is an "out" that does not match the position (a
-/// restructuring the ledger only partly shows). The new line is bought only when its prices cover
-/// the whole time it is held (until its position closes, by sales or by a later conversion out,
-/// else `last_day`: see [`held_until`]) without a longer gap than [`MAX_PRICE_GAP_DAYS`]: a held
-/// line without a price would blank every day it lacks one, for the whole account. The purchase carries no execution price, so its basis is unknown and the day's
-/// basis falls back to its value (no gain claimed for the day).
+/// held in that ticker on that day (the whole line out), and at least one untyped zero-amount
+/// movement with a positive quantity under another ticker (the new line in). A movement under the
+/// same ticker (a reverse split: old count out, new count in) is not a conversion and is left as
+/// it was, and so is an "out" that does not match the position (a restructuring the ledger only
+/// partly shows) or a day where two lines go out whole.
+///
+/// A new line is bought only when its prices cover the whole time it is held, without a longer
+/// gap than [`MAX_PRICE_GAP_DAYS`]: a held line without a price would blank every day it lacks
+/// one, for the whole account. That time is read from the replay itself (trades and conversions,
+/// later conversions into the same line included) up to the day its position closes, else
+/// `last_day`. Refusing a line changes what later conversions find (it is no longer there to go
+/// out), so the schedule is read again until no other line is refused. The purchase carries no
+/// execution price, so its basis is unknown and the day's basis falls back to its value (no gain
+/// claimed for the day).
 fn conversions(
     movements: &[&Transaction],
     trades: &[&Transaction],
@@ -533,19 +538,53 @@ fn conversions(
     for tx in movements {
         by_day.entry(tx.date).or_default().push(tx);
     }
+    // Refusals only grow, and each one is an entry movement: this ends.
+    let mut refused: HashSet<i64> = HashSet::new();
+    loop {
+        let synthetic = conversion_schedule(&by_day, trades, &refused);
+        let mut events: Vec<&Transaction> =
+            trades.iter().copied().chain(synthetic.iter()).collect();
+        // Stable: on one day the trades come first, then the conversions, as in the replay.
+        events.sort_by_key(|tx| tx.date);
+        let newly: Vec<i64> = synthetic
+            .iter()
+            .filter(|tx| tx.tx_type == Some(TransactionType::Buy))
+            .filter(|purchase| {
+                let Some(ticker) = purchase.ticker.as_deref() else {
+                    return false;
+                };
+                let until = closed_on(&events, purchase, last_day);
+                !priced_throughout(prices_map, ticker, purchase.date, until)
+            })
+            .map(|purchase| purchase.id)
+            .collect();
+        if newly.is_empty() {
+            return synthetic;
+        }
+        refused.extend(newly);
+    }
+}
+
+/// The synthetic sales and purchases of the conversions `movements_by_day` shows, given the trades
+/// and leaving out the purchases of the `refused` entry movements. Which line goes out whole is
+/// read from the positions the ledger reports, refused lines included, so refusing a line never
+/// turns an ambiguous day into a conversion of another line; only the shares the replay holds are
+/// sold.
+fn conversion_schedule(
+    movements_by_day: &BTreeMap<NaiveDate, Vec<&Transaction>>,
+    trades: &[&Transaction],
+    refused: &HashSet<i64>,
+) -> Vec<Transaction> {
     let mut synthetic = Vec::new();
     let mut position: HashMap<&str, Decimal> = HashMap::new();
+    // Shares of `position` that came in through a refused purchase: not held by the replay.
+    let mut unbought: HashMap<&str, Decimal> = HashMap::new();
     let mut next = 0;
-    for (&day, movements) in &by_day {
+    for (&day, movements) in movements_by_day {
         while next < trades.len() && trades[next].date <= day {
             let tx = trades[next];
             if let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) {
-                let signed = if tx.tx_type == Some(TransactionType::Buy) {
-                    quantity.abs()
-                } else {
-                    -quantity.abs()
-                };
-                *position.entry(ticker).or_default() += signed;
+                *position.entry(ticker).or_default() += signed(tx.tx_type, quantity);
             }
             next += 1;
         }
@@ -568,34 +607,43 @@ fn conversions(
         if entries.is_empty() {
             continue;
         }
-        let mut sale = (*exit).clone();
-        sale.tx_type = Some(TransactionType::Sell);
-        sale.price_per_unit = None;
-        sale.quantity = sale.quantity.map(|q| q.abs());
         if let Some(ticker) = exit.ticker.as_deref() {
-            position.insert(ticker, Decimal::ZERO);
+            let reported = position.insert(ticker, Decimal::ZERO).unwrap_or_default();
+            let held = reported - unbought.remove(ticker).unwrap_or_default();
+            if held > Decimal::ZERO {
+                let mut sale = (*exit).clone();
+                sale.tx_type = Some(TransactionType::Sell);
+                sale.price_per_unit = None;
+                sale.quantity = Some(held);
+                synthetic.push(sale);
+            }
         }
-        synthetic.push(sale);
         for entry in entries {
-            let Some(ticker) = entry.ticker.as_deref() else {
+            let (Some(ticker), Some(quantity)) = (entry.ticker.as_deref(), entry.quantity) else {
                 continue;
             };
-            let Some(quantity) = entry.quantity else {
-                continue;
-            };
-            let held = position.get(ticker).copied().unwrap_or_default() + quantity;
-            let until = held_until(ticker, held, day, trades, &by_day, last_day);
-            if !priced_throughout(prices_map, ticker, day, until) {
+            if refused.contains(&entry.id) {
+                *position.entry(ticker).or_default() += quantity;
+                *unbought.entry(ticker).or_default() += quantity;
                 continue;
             }
             let mut purchase = entry.clone();
             purchase.tx_type = Some(TransactionType::Buy);
             purchase.price_per_unit = None;
-            position.insert(ticker, held);
+            *position.entry(ticker).or_default() += quantity;
             synthetic.push(purchase);
         }
     }
     synthetic
+}
+
+/// A trade's quantity as it moves the position: in for a purchase, out for anything else.
+fn signed(tx_type: Option<TransactionType>, quantity: Decimal) -> Decimal {
+    if tx_type == Some(TransactionType::Buy) {
+        quantity.abs()
+    } else {
+        -quantity.abs()
+    }
 }
 
 /// The new lines a conversion out of `exit` brings in: the day's other movements in, under another
@@ -617,61 +665,26 @@ fn conversion_entries<'a>(
         .collect()
 }
 
-/// The last day a line bought by a conversion on `from`, `held` shares once bought, is held: the
-/// day its position closes, by sales (a partial sale keeps it) or by a later conversion out of the
-/// whole position (into a third line), else `last_day`. On one day the trades come first, then the
-/// conversion, as in the replay.
-fn held_until(
-    ticker: &str,
-    held: Decimal,
-    from: NaiveDate,
-    trades: &[&Transaction],
-    movements_by_day: &BTreeMap<NaiveDate, Vec<&Transaction>>,
-    last_day: NaiveDate,
-) -> NaiveDate {
-    let of_ticker = |tx: &&&Transaction| tx.ticker.as_deref() == Some(ticker);
-    let mut days: BTreeSet<NaiveDate> = trades
-        .iter()
-        .filter(of_ticker)
-        .map(|tx| tx.date)
-        .filter(|day| *day > from)
-        .collect();
-    days.extend(
-        movements_by_day
-            .range(from.succ_opt().unwrap_or(from)..)
-            .filter(|(_, movements)| {
-                movements
-                    .iter()
-                    .any(|tx| tx.ticker.as_deref() == Some(ticker))
-            })
-            .map(|(day, _)| *day),
-    );
-    let mut held = held;
-    for day in days.into_iter().take_while(|day| *day <= last_day) {
-        for tx in trades.iter().filter(of_ticker).filter(|tx| tx.date == day) {
-            let quantity = tx.quantity.unwrap_or_default().abs();
-            if tx.tx_type == Some(TransactionType::Buy) {
-                held += quantity;
-            } else {
-                held -= quantity;
+/// The day the position `purchase` adds to closes, replaying `events` (trades and conversions, in
+/// replay order) in its ticker: the purchase's own day when the position is not positive right
+/// after it (a line sold beyond what it held), else the first later event that leaves nothing,
+/// else `last_day`.
+fn closed_on(events: &[&Transaction], purchase: &Transaction, last_day: NaiveDate) -> NaiveDate {
+    let ticker = purchase.ticker.as_deref();
+    let mut held = Decimal::ZERO;
+    let mut bought = false;
+    for tx in events.iter().filter(|tx| tx.ticker.as_deref() == ticker) {
+        if tx.date > last_day {
+            break;
+        }
+        held += signed(tx.tx_type, tx.quantity.unwrap_or_default());
+        if std::ptr::eq(*tx, purchase) {
+            bought = true;
+            if held <= Decimal::ZERO {
+                return purchase.date;
             }
-        }
-        if held <= Decimal::ZERO {
-            return day;
-        }
-        let Some(movements) = movements_by_day.get(&day) else {
-            continue;
-        };
-        let exits: Vec<&Transaction> = movements
-            .iter()
-            .copied()
-            .filter(|tx| tx.ticker.as_deref() == Some(ticker))
-            .collect();
-        if let [exit] = exits.as_slice()
-            && exit.quantity.is_some_and(|q| q.abs() == held)
-            && !conversion_entries(movements, exit).is_empty()
-        {
-            return day;
+        } else if bought && held <= Decimal::ZERO {
+            return tx.date;
         }
     }
     last_day

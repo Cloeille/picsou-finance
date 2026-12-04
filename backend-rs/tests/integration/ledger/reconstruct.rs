@@ -1405,29 +1405,76 @@ async fn a_partial_sale_does_not_end_the_time_a_converted_line_must_be_priced() 
     assert_eq!(history[11], (days_ago(1).to_string(), d("20"), d("10")));
 }
 
+/// The reconstructed value on the day `day` days ago, if drawn.
+fn value_on(history: &[(String, Decimal, Decimal)], day: u64) -> Option<Decimal> {
+    history
+        .iter()
+        .find(|(date, _, _)| *date == days_ago(day).to_string())
+        .map(|(_, value, _)| *value)
+}
+
 #[tokio::test]
 async fn a_line_converted_again_later_is_priced_only_until_that_conversion() {
-    // OLD becomes MID ten days ago, MID becomes NEW five days ago. MID is priced only while held:
-    // its window ends at the second conversion, so both are read.
-    let (app, pea) = old_and_kept(12).await;
-    movement(&app, pea.id, days_ago(10), None, "OLD", "5").await;
-    movement(&app, pea.id, days_ago(10), None, "MID", "5").await;
-    movement(&app, pea.id, days_ago(5), None, "MID", "5").await;
-    movement(&app, pea.id, days_ago(5), None, "NEW", "5").await;
-    for day in 5..=10 {
+    // OLD becomes MID 25 days ago, MID becomes NEW 15 days ago. MID is priced only while held,
+    // its last price 14 days before the end: its window must end at the second conversion.
+    let (app, pea) = old_and_kept(30).await;
+    movement(&app, pea.id, days_ago(25), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(25), None, "MID", "5").await;
+    movement(&app, pea.id, days_ago(15), None, "MID", "5").await;
+    movement(&app, pea.id, days_ago(15), None, "NEW", "5").await;
+    for day in 15..=25 {
         price(&app, "MID", days_ago(day), "20").await;
     }
-    for day in 1..=5 {
+    for day in 1..=15 {
         price(&app, "NEW", days_ago(day), "30").await;
     }
     let history = rebuild(&app, &pea).await;
-    let on = |day: u64| {
-        history
-            .iter()
-            .find(|(date, _, _)| *date == days_ago(day).to_string())
-            .map(|(_, value, _)| *value)
-    };
-    assert_eq!(on(11), Some(d("70")), "OLD and KEPT");
-    assert_eq!(on(7), Some(d("120")), "MID and KEPT");
-    assert_eq!(on(2), Some(d("170")), "NEW and KEPT");
+    assert_eq!(value_on(&history, 26), Some(d("70")), "OLD and KEPT");
+    assert_eq!(value_on(&history, 20), Some(d("120")), "MID and KEPT");
+    assert_eq!(value_on(&history, 2), Some(d("170")), "NEW and KEPT");
+}
+
+#[tokio::test]
+async fn a_later_conversion_into_the_same_line_counts_in_its_holding() {
+    // OLD becomes 5 MID 25 days ago, KEPT becomes 2 more MID 20 days ago, and the 7 MID become
+    // NEW 15 days ago: MID is held until then, its 7 shares going out whole.
+    let (app, pea) = old_and_kept(30).await;
+    movement(&app, pea.id, days_ago(25), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(25), None, "MID", "5").await;
+    movement(&app, pea.id, days_ago(20), None, "KEPT", "1").await;
+    movement(&app, pea.id, days_ago(20), None, "MID", "2").await;
+    movement(&app, pea.id, days_ago(15), None, "MID", "7").await;
+    movement(&app, pea.id, days_ago(15), None, "NEW", "7").await;
+    for day in 15..=25 {
+        price(&app, "MID", days_ago(day), "20").await;
+    }
+    for day in 1..=15 {
+        price(&app, "NEW", days_ago(day), "30").await;
+    }
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(value_on(&history, 22), Some(d("120")), "5 MID and KEPT");
+    assert_eq!(value_on(&history, 17), Some(d("140")), "7 MID");
+    assert_eq!(value_on(&history, 2), Some(d("210")), "7 NEW");
+}
+
+#[tokio::test]
+async fn an_ambiguous_later_day_does_not_end_a_converted_lines_holding() {
+    // OLD becomes MID 25 days ago. Fifteen days ago MID and KEPT both go out whole while NEW comes
+    // in: ambiguous, not read, so MID stays held, unpriced for the last 14 days. Bought, it would
+    // blank them for the whole account; it is not, and KEPT carries on alone.
+    let (app, pea) = old_and_kept(30).await;
+    movement(&app, pea.id, days_ago(25), None, "OLD", "5").await;
+    movement(&app, pea.id, days_ago(25), None, "MID", "5").await;
+    movement(&app, pea.id, days_ago(15), None, "MID", "5").await;
+    movement(&app, pea.id, days_ago(15), None, "KEPT", "1").await;
+    movement(&app, pea.id, days_ago(15), None, "NEW", "5").await;
+    for day in 15..=25 {
+        price(&app, "MID", days_ago(day), "20").await;
+    }
+    for day in 1..=15 {
+        price(&app, "NEW", days_ago(day), "30").await;
+    }
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(value_on(&history, 20), Some(d("20")), "KEPT alone");
+    assert_eq!(value_on(&history, 5), Some(d("20")), "KEPT alone");
 }
