@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard, OwnedMutexGuard};
 use zeroize::Zeroize;
 
 #[derive(Clone)]
@@ -44,7 +45,7 @@ struct Inner {
 pub struct PendingLogins {
     inner: std::sync::Mutex<Inner>,
     /// sessionWriteLock: serializes a session write with a disconnect of the same bank.
-    write: AsyncMutex<()>,
+    write: Arc<AsyncMutex<()>>,
 }
 
 impl PendingLogins {
@@ -56,6 +57,10 @@ impl PendingLogins {
 
     pub async fn write_lock(&self) -> MutexGuard<'_, ()> {
         self.write.lock().await
+    }
+
+    pub async fn write_lock_owned(&self) -> OwnedMutexGuard<()> {
+        Arc::clone(&self.write).lock_owned().await
     }
 
     pub fn generation(&self, member_id: i64) -> u64 {

@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
+import { prefetchRoute } from '@/app/route-prefetch'
 import { useUncategorized } from '@/features/budget/hooks'
 import { BUDGET_NAV } from './budget-nav'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
@@ -25,38 +26,44 @@ export function BudgetLayout() {
         aria-label={t('budget.title')}
         className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
       >
-        {BUDGET_NAV.map(({ section, to, end, labelKey, badge }) => (
-          <NavLink
-            key={section}
-            to={to}
-            end={end}
-            className={({ isActive }) =>
-              cn(
-                'inline-flex h-8 flex-auto items-center justify-center gap-2 rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
-                isActive
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <span>{t(labelKey)}</span>
-                {badge && toReview > 0 && (
-                  <Badge
-                    variant={isActive ? 'secondary' : 'outline'}
-                    className={cn(
-                      'h-5 px-1.5 text-xs tabular-nums',
-                      isActive && 'border-transparent bg-primary-foreground/20 text-primary-foreground',
-                    )}
-                  >
-                    {toReview}
-                  </Badge>
-                )}
-              </>
-            )}
-          </NavLink>
-        ))}
+        {BUDGET_NAV.map(({ section, to, end, labelKey, badge }) => {
+          const prefetchPath = to ? `/budget/${to}` : '/budget'
+          return (
+            <NavLink
+              key={section}
+              to={to}
+              end={end}
+              onMouseEnter={() => prefetchRoute(prefetchPath)}
+              onFocus={() => prefetchRoute(prefetchPath)}
+              onTouchStart={() => prefetchRoute(prefetchPath)}
+              className={({ isActive }) =>
+                cn(
+                  'inline-flex h-8 flex-auto items-center justify-center gap-2 rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
+                  isActive
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <span>{t(labelKey)}</span>
+                  {badge && toReview > 0 && (
+                    <Badge
+                      variant={isActive ? 'secondary' : 'outline'}
+                      className={cn(
+                        'h-5 px-1.5 text-xs tabular-nums',
+                        isActive && 'border-transparent bg-primary-foreground/20 text-primary-foreground',
+                      )}
+                    >
+                      {toReview}
+                    </Badge>
+                  )}
+                </>
+              )}
+            </NavLink>
+          )
+        })}
       </nav>
 
       {/* Provider mounts outside the keyed div so the anchor survives tab switches.

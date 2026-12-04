@@ -150,6 +150,21 @@ describe('AppSidebar profile switcher', () => {
     await waitFor(() => expect(useProfileStore.getState().activeMemberId).toBeNull())
     expect(invalidateSpy).toHaveBeenCalledTimes(2)
   })
+
+  it('auto-resets activeMemberId when the impersonated member is deleted or activated', async () => {
+    listMembers.mockResolvedValue([
+      member({ id: 3, displayName: 'Maya', managed: true, hasLogin: true, activated: true }),
+    ])
+    useAuthStore.getState().login({ username: 'chloe', role: 'ADMIN', memberId: 1, displayName: 'Chloe' })
+    useProfileStore.getState().setActiveMember(2)
+
+    const queryClient = renderSidebar()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await waitFor(() => expect(useProfileStore.getState().activeMemberId).toBeNull())
+    expect(invalidateSpy).toHaveBeenCalled()
+    expect(await screen.findByText('Chloe')).toBeInTheDocument()
+  })
 })
 
 

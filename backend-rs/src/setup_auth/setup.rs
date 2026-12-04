@@ -154,17 +154,32 @@ pub async fn status(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> AppResult<axum::Json<impl Serialize>> {
-    let current = current_state(&state).await?;
-    let mut flags = Vec::new();
+    let mut keys: Vec<String> = Vec::with_capacity(INTEGRATIONS.len() + 2);
+    keys.push(settings::SETUP_STATE.to_owned());
     for name in INTEGRATIONS {
-        let on = settings::read(&state, &integration_key(name))
-            .await?
-            .is_some_and(|v| settings::parse_bool(&v));
+        keys.push(integration_key(name));
+    }
+    if state.config.desktop_mode {
+        keys.push(settings::DESKTOP_LOCK_ENABLED.to_owned());
+    }
+    let values = settings::read_many(&state.db, &keys).await?;
+
+    let current = match values.get(settings::SETUP_STATE) {
+        Some(raw) => SetupState::parse(raw)?,
+        None => SetupState::PendingAdmin,
+    };
+    let mut flags = Vec::with_capacity(INTEGRATIONS.len());
+    for name in INTEGRATIONS {
+        let on = values
+            .get(&integration_key(name))
+            .is_some_and(|v| settings::parse_bool(v));
         flags.push((*name, on));
     }
     let sso = &state.config.sso;
     let (desktop_mode, desktop_lock_enabled, desktop_username) = if state.config.desktop_mode {
-        let lock_enabled = settings::desktop_lock_enabled(&state).await?;
+        let lock_enabled = values
+            .get(settings::DESKTOP_LOCK_ENABLED)
+            .is_some_and(|v| settings::parse_bool(v));
         (
             Some(true),
             Some(lock_enabled),

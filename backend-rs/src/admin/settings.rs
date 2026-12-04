@@ -794,41 +794,61 @@ pub async fn update_ai(
 
     let provider = req.provider.unwrap_or_default();
     let next_provider = AiProvider::from_key(Some(&provider));
+    // Serialize concurrent AI config saves and apply provider, base URL, and key atomically in
+    // one transaction so overlapping writes can never pair an API key with a different origin.
+    let _write_guard = state.admin.ai_config_write.lock().await;
+    let mut tx = state.db.begin().await?;
     let saved_provider =
-        AiProvider::from_key(settings::read(&state, AI_PROVIDER).await?.as_deref());
+        AiProvider::from_key(settings::read_with(&mut tx, AI_PROVIDER).await?.as_deref());
+    let saved_base_url = settings::read_with(&mut tx, AI_BASE_URL)
+        .await?
+        .unwrap_or_default();
+    let saved_effective_base = {
+        let trimmed = saved_base_url.trim();
+        if !trimmed.is_empty() {
+            trimmed
+        } else {
+            saved_provider
+                .and_then(|p| p.default_base_url())
+                .unwrap_or_default()
+        }
+    };
+    let next_effective_base = req
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .or_else(|| next_provider.and_then(|p| p.default_base_url()))
+        .unwrap_or_default();
+    let host_changed = saved_provider != next_provider
+        || !super::ai::same_origin(saved_effective_base, next_effective_base);
     let key = if next_provider.is_none() {
         Some(String::new())
     } else {
         match req.api_key.as_deref().filter(|k| !k.trim().is_empty()) {
             Some(raw) => Some(encrypt(&state.crypto, raw)?),
-            None if saved_provider != next_provider => Some(String::new()),
+            None if host_changed => Some(String::new()),
             None => None,
         }
     };
-    // The key is cleared before the provider is written: a failed or concurrent write must never
-    // leave the old key paired with the host of the new provider.
-    if saved_provider != next_provider {
-        settings::upsert(&state.db, AI_API_KEY, "").await?;
+    if host_changed {
+        settings::upsert(&mut tx, AI_API_KEY, "").await?;
     }
-    settings::upsert(&state.db, AI_PROVIDER, &provider).await?;
+    settings::upsert(&mut tx, AI_PROVIDER, &provider).await?;
+    settings::upsert(&mut tx, AI_MODEL, req.model.as_deref().unwrap_or_default()).await?;
     settings::upsert(
-        &state.db,
-        AI_MODEL,
-        req.model.as_deref().unwrap_or_default(),
-    )
-    .await?;
-    settings::upsert(
-        &state.db,
+        &mut tx,
         AI_BASE_URL,
         req.base_url.as_deref().unwrap_or_default(),
     )
     .await?;
     if let Some(key) = key {
-        settings::upsert(&state.db, AI_API_KEY, &key).await?;
+        settings::upsert(&mut tx, AI_API_KEY, &key).await?;
     }
     if let Some(n) = req.max_concurrency {
-        settings::upsert(&state.db, AI_MAX_CONCURRENCY, &n.to_string()).await?;
+        settings::upsert(&mut tx, AI_MAX_CONCURRENCY, &n.to_string()).await?;
     }
+    tx.commit().await?;
     tracing::info!(
         "setup.ai.configured provider={}",
         crate::identity::common::log_safe(&provider)

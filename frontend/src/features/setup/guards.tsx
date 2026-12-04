@@ -5,8 +5,8 @@ import { RouteSpinner } from '@/components/shared/RouteFallback'
 import { useAppStore } from '@/stores/app-store'
 
 /**
- * Wraps every authenticated route. Before Picsou is fully configured, it
- * redirects to {@code /setup} so the admin can finish the wizard. In demo
+ * Wraps every post-setup route (including `/login` and `/login/mfa`). Before Picsou is
+ * fully configured, it redirects to {@code /setup} so the admin can finish the wizard. In demo
  * mode we skip the check entirely — the demo bundle has its own fake state.
  *
  * We intentionally gate on the status query, not on a synchronous flag:

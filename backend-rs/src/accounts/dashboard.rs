@@ -1,7 +1,7 @@
 //! DashboardService: totals, net-worth history over the range, distributions, liabilities and
 //! goal summaries of the member's visible accounts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{RawQuery, State};
 use chrono::{Datelike, NaiveDate};
@@ -141,6 +141,7 @@ pub async fn get_dashboard(
     visible.retain(|a| !a.hidden);
     let shares = access::shares_for(&mut conn, &visible, member_id).await?;
     let batch = valuation::ValuationBatch::load(&mut conn, &visible).await?;
+    valuation::prefetch_batch(prices, &visible, &batch, today).await;
     let holding_counts: HashMap<i64, usize> = visible
         .iter()
         .map(|a| (a.id, batch.holdings.get(&a.id).map_or(0, Vec::len)))
@@ -289,7 +290,12 @@ pub async fn get_dashboard(
             payment_due_date: due_date,
         });
     }
-    let goal_summaries = state.accounts.goals.summaries(&state, member_id).await?;
+    let visible_ids: HashSet<i64> = visible.iter().map(|a| a.id).collect();
+    let goal_summaries = state
+        .accounts
+        .goals
+        .summaries_preloaded(&state, &mut conn, member_id, &shares, &batch, &visible_ids)
+        .await?;
     Ok(axum::Json(DashboardResponse {
         total_net_worth,
         total_liabilities,

@@ -230,9 +230,9 @@ export function AccountsPage() {
   )
   const isOverflowFilterActive = overflowFilters.includes(filter)
 
-  // All non-pocket IDs for history query (split mode for per-account breakdown)
+  // All non-pocket IDs for history query (split mode for per-account breakdown; full history so ALL reaches past 12 months)
   const allAccountIds = useMemo(() => nonPocketAccounts.map((a) => a.id), [nonPocketAccounts])
-  const { data: historyData, isLoading: isHistoryLoading } = useHistory(allAccountIds, 12, true)
+  const { data: historyData, isLoading: isHistoryLoading } = useHistory(allAccountIds, 1200, true)
 
   // Non-pocket accounts filtered by type
   const filteredNonPockets = useMemo(() => {
