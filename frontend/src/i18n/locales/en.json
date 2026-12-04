@@ -1561,7 +1561,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "In IBKR Client Portal, create an \"Open Positions\" Flex Query and generate a Flex Web Service token, then paste both below.",
+      "setupHint": "In IBKR Client Portal, create an \"Open Positions\" Flex Query and generate a Flex Web Service token, then paste both below. To import the purchases and sales since the account opened, add the \"Trades\" section (with the \"Orig Trade ID\" field, which drops cancelled trades) and the \"Date Opened\" field of \"Account Information\".",
       "token": "Flex Web Service token",
       "tokenPlaceholder": "e.g. 123456789012345678901234",
       "queryId": "Flex Query ID",
@@ -1580,6 +1580,15 @@
         "connectFailed": "Could not save the connection. Check the token and query id.",
         "syncFailed": "Interactive Brokers sync failed. Check your token or try again.",
         "disconnectFailed": "Could not remove the connection. Please try again."
+      },
+      "guide": {
+        "title": "Set up the Flex Query",
+        "open": "In IBKR Client Portal, open the Performance & Reports menu, then Flex Queries, and create an Activity Flex Query with the + button.",
+        "openPositions": "In the Open Positions section, choose the Summary option and tick at least these fields: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price and Level Of Detail.",
+        "accountInformation": "In the Account Information section, tick Account ID, Currency and Date Opened (where the trade history starts). The account's base currency must be the euro.",
+        "trades": "To also import the trade history, add the Trades section with the Execution option and tick at least: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash and Level Of Detail. Without it, only the current positions are synced.",
+        "delivery": "At the bottom of the page, choose the XML format and the Last Business Day period, with no day-by-day breakout (Breakout by Day set to No). Save, then note the query's identifier (Query ID) shown in the list.",
+        "token": "On the same page, under Flex Web Service Configuration, enable the service and generate a token. IBKR's default lifetime is only 6 hours: in Expires After, choose a long one (up to a year) so the daily sync keeps working, and generate a new token before it runs out. Then paste the token and the Flex Query ID into the Picsou form."
       }
     },
     "simplefin": {

@@ -507,7 +507,7 @@ async fn securities(
             &excess,
             &prices_map,
             &mut existing,
-        );
+        )?;
         day = day + Days::new(1);
     }
     Ok(created)
@@ -556,6 +556,15 @@ async fn unrecorded_exits(
         .collect())
 }
 
+/// A sum or product past Decimal's range: an error rather than a panic, so the caller's savepoint
+/// rolls back this account's rebuild alone.
+fn overflow() -> AppError {
+    AppError::status(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "A trade is too large to replay -- the balance history of this account is not rebuilt",
+    )
+}
+
 /// A purchase adds what it cost, fees included; a sale removes cost at the position's average.
 async fn apply(
     held: &mut BTreeMap<String, Position>,
@@ -571,23 +580,38 @@ async fn apply(
     });
     let quantity = quantity.abs();
     let next = if tx.tx_type == Some(TransactionType::Buy) {
-        let cost = tx.price_per_unit.map(|price| {
-            let cost = quantity * price;
-            tx.fees.map_or(cost, |fees| cost + fees.abs())
-        });
+        let cost = match tx.price_per_unit {
+            Some(price) => {
+                let cost = quantity.checked_mul(price).ok_or_else(overflow)?;
+                Some(match tx.fees {
+                    Some(fees) => cost.checked_add(fees.abs()).ok_or_else(overflow)?,
+                    None => cost,
+                })
+            }
+            None => None,
+        };
         let cost_eur = match cost {
             Some(cost) => Some(to_eur_or_fail(prices, cost, &tx.native_currency).await?),
             None => None,
         };
         Position {
-            quantity: current.quantity + quantity,
-            cost_basis: current.cost_basis.zip(cost_eur).map(|(a, b)| a + b),
+            quantity: current
+                .quantity
+                .checked_add(quantity)
+                .ok_or_else(overflow)?,
+            cost_basis: match (current.cost_basis, cost_eur) {
+                (Some(a), Some(b)) => Some(a.checked_add(b).ok_or_else(overflow)?),
+                _ => None,
+            },
         }
     } else {
-        let remaining = current.quantity - quantity;
+        let remaining = current
+            .quantity
+            .checked_sub(quantity)
+            .ok_or_else(overflow)?;
         Position {
             quantity: remaining,
-            cost_basis: basis_after_sale(&current, remaining),
+            cost_basis: basis_after_sale(&current, remaining)?,
         }
     };
     held.insert(ticker.clone(), next);
@@ -596,12 +620,15 @@ async fn apply(
 
 /// The same average per share over the shares still held; zero once nothing is, so a later
 /// purchase can establish a fresh basis.
-fn basis_after_sale(current: &Position, remaining: Decimal) -> Option<Decimal> {
+fn basis_after_sale(current: &Position, remaining: Decimal) -> AppResult<Option<Decimal>> {
     if remaining <= Decimal::ZERO || current.quantity <= Decimal::ZERO {
-        return Some(Decimal::ZERO);
+        return Ok(Some(Decimal::ZERO));
     }
-    let basis = current.cost_basis?;
-    Some(divide(basis * remaining, current.quantity, 8, HALF_UP))
+    let Some(basis) = current.cost_basis else {
+        return Ok(None);
+    };
+    let kept = basis.checked_mul(remaining).ok_or_else(overflow)?;
+    Ok(Some(divide(kept, current.quantity, 8, HALF_UP)))
 }
 
 /// Values the day and the basis of the very same lines; an unknown basis falls back to the value,
@@ -614,7 +641,7 @@ fn value_on(
     excess: &HashMap<String, Decimal>,
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
     existing: &mut HashSet<NaiveDate>,
-) {
+) -> AppResult<()> {
     let mut value = Decimal::ZERO;
     let mut basis = Some(Decimal::ZERO);
     for (ticker, position) in held {
@@ -623,24 +650,33 @@ fn value_on(
             continue;
         }
         let Some(price) = prices_map.get(&(ticker.clone(), date)) else {
-            return;
+            return Ok(());
         };
-        value += quantity * price;
+        value = quantity
+            .checked_mul(*price)
+            .and_then(|line| value.checked_add(line))
+            .ok_or_else(overflow)?;
         // The basis follows the shares kept, at the position's average.
-        let cost = if quantity == position.quantity {
-            position.cost_basis
-        } else {
-            position
-                .cost_basis
-                .map(|cost| divide(cost * quantity, position.quantity, 8, HALF_UP))
+        let cost = match position.cost_basis {
+            Some(cost) if quantity != position.quantity => Some(divide(
+                cost.checked_mul(quantity).ok_or_else(overflow)?,
+                position.quantity,
+                8,
+                HALF_UP,
+            )),
+            cost => cost,
         };
-        basis = basis.zip(cost).map(|(a, b)| a + b);
+        basis = match (basis, cost) {
+            (Some(a), Some(b)) => Some(a.checked_add(b).ok_or_else(overflow)?),
+            _ => None,
+        };
     }
     let value = round8(value);
     if value > Decimal::ZERO {
         let invested = round8(basis.unwrap_or(value));
         add_if_absent(created, account, date, value, invested, existing);
     }
+    Ok(())
 }
 
 async fn manual_dates(
@@ -748,4 +784,52 @@ async fn persist(
         account.id
     );
     Ok(written as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn buy(quantity: &str, price: &str) -> Transaction {
+        Transaction {
+            id: 0,
+            account_id: 1,
+            date: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+            description: String::new(),
+            amount: Decimal::ZERO,
+            kind: None,
+            category: None,
+            category_id: None,
+            category_manual: false,
+            counterparty: None,
+            merchant_label: None,
+            merchant_brand_id: None,
+            ai_suggested_category_id: None,
+            ai_confidence: None,
+            external_id: None,
+            recurring_series_id: None,
+            native_currency: "EUR".to_owned(),
+            created_at: DateTime::<Utc>::default(),
+            is_manual: false,
+            budget_neutral: false,
+            external_transaction_id: None,
+            tx_type: Some(TransactionType::Buy),
+            ticker: Some("X".to_owned()),
+            name: None,
+            quantity: Some(quantity.parse().unwrap()),
+            price_per_unit: Some(price.parse().unwrap()),
+            fees: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cost_basis_past_decimals_range_is_an_error_not_a_panic() {
+        let prices = FrozenRates {
+            rates: HashMap::new(),
+        };
+        let mut held = BTreeMap::new();
+        let huge = buy("1", "40000000000000000000000000000");
+        apply(&mut held, &huge, &prices).await.expect("one fits");
+        assert!(apply(&mut held, &huge, &prices).await.is_err());
+    }
 }
