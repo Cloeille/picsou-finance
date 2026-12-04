@@ -140,9 +140,14 @@ pub struct BootstrapQuery {
 
 /// GET /api/auth/desktop-bootstrap?token=... — single-use per-launch token exchange that hands
 /// Tauri's main WebView an `HttpOnly; SameSite=Strict; Path=/api` gate cookie and redirects to `/`.
+/// When setup is already complete and unlocked (password lock off, primary user has no MFA), it
+/// also issues the session cookies directly so the frontend lands on `/` already signed in without
+/// a failing `/api/auth/refresh` -> `/api/auth/desktop-autologin` extra round-trip.
 pub async fn bootstrap(
     State(state): State<AppState>,
     _guard: DesktopLoopback,
+    ip: ClientIp,
+    headers: HeaderMap,
     Query(query): Query<BootstrapQuery>,
 ) -> AppResult<Response> {
     let Some(expected) = state.config.desktop_token.as_deref() else {
@@ -172,20 +177,51 @@ pub async fn bootstrap(
             "Desktop bootstrap token has already been used.",
         ));
     }
+    let mut jar = cookie_jar(&state).await;
+    // Best-effort session issuance: never burn the single-use launch token without handing out
+    // the gate cookie if a transient DB error occurs — the frontend still falls back to autologin.
+    if let Err(err) = maybe_issue_bootstrap_session(&state, &mut jar, &ip, &headers).await {
+        tracing::warn!("desktop bootstrap session issuance skipped: {err}");
+    }
     let cookie_value = format!(
         "{DESKTOP_GATE_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/api",
         state.desktop_gate_cookie_secret
     );
-    let mut response = StatusCode::SEE_OTHER.into_response();
-    let headers = response.headers_mut();
-    headers.insert(header::LOCATION, HeaderValue::from_static("/"));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
+    let mut response = (jar, StatusCode::SEE_OTHER).into_response();
+    let resp_headers = response.headers_mut();
+    resp_headers.insert(header::LOCATION, HeaderValue::from_static("/"));
+    resp_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp_headers.append(
         header::SET_COOKIE,
         HeaderValue::from_str(&cookie_value)
             .map_err(|_| AppError::Internal("invalid desktop gate cookie".into()))?,
     );
     Ok(response)
+}
+
+async fn maybe_issue_bootstrap_session(
+    state: &AppState,
+    jar: &mut crate::auth::cookies::Cookies,
+    ip: &ClientIp,
+    headers: &HeaderMap,
+) -> AppResult<()> {
+    if setup::is_complete(state).await?
+        && !settings::desktop_lock_enabled(state).await?
+        && let Some(user) = users::find_primary_active(&state.db).await?
+        && !mfa::is_enabled(&state.db, user.id).await?
+    {
+        issue_session(
+            state,
+            jar,
+            &user,
+            false,
+            false,
+            None,
+            RequestInfo { ip, headers },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]

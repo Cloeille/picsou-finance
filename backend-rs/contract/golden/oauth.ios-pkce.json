@@ -226,46 +226,6 @@
     },
     {
       "body": {
-        "error": "invalid_grant"
-      },
-      "bodyKind": "json",
-      "cookies": [],
-      "headers": {
-        "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
-        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-        "content-type": "application/json;charset=UTF-8",
-        "expires": "0",
-        "permissions-policy": "camera=(), microphone=(), geolocation=()",
-        "pragma": "no-cache",
-        "referrer-policy": "strict-origin-when-cross-origin",
-        "x-content-type-options": "nosniff",
-        "x-frame-options": "DENY"
-      },
-      "status": 400,
-      "step": "15 POST /oauth2/token as anon"
-    },
-    {
-      "body": {
-        "error": "invalid_client"
-      },
-      "bodyKind": "json",
-      "cookies": [],
-      "headers": {
-        "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
-        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-        "content-type": "application/json;charset=UTF-8",
-        "expires": "0",
-        "permissions-policy": "camera=(), microphone=(), geolocation=()",
-        "pragma": "no-cache",
-        "referrer-policy": "strict-origin-when-cross-origin",
-        "x-content-type-options": "nosniff",
-        "x-frame-options": "DENY"
-      },
-      "status": 401,
-      "step": "16 POST /oauth2/token as anon"
-    },
-    {
-      "body": {
         "adminGroupManaged": false,
         "hasPassword": true,
         "identities": [],
@@ -287,7 +247,69 @@
         "x-frame-options": "DENY"
       },
       "status": 200,
+      "step": "15 GET /api/auth/sign-in-methods as ios"
+    },
+    {
+      "body": {
+        "error": "invalid_grant"
+      },
+      "bodyKind": "json",
+      "cookies": [],
+      "headers": {
+        "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        "content-type": "application/json;charset=UTF-8",
+        "expires": "0",
+        "permissions-policy": "camera=(), microphone=(), geolocation=()",
+        "pragma": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY"
+      },
+      "status": 400,
+      "step": "16 POST /oauth2/token as anon"
+    },
+    {
+      "body": {
+        "detail": "Authentication required",
+        "status": 401,
+        "title": "Unauthorized"
+      },
+      "bodyKind": "json",
+      "cookies": [],
+      "headers": {
+        "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        "content-type": "application/problem+json;charset=ISO-8859-1",
+        "expires": "0",
+        "permissions-policy": "camera=(), microphone=(), geolocation=()",
+        "pragma": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY"
+      },
+      "status": 401,
       "step": "17 GET /api/auth/sign-in-methods as ios"
+    },
+    {
+      "body": {
+        "error": "invalid_client"
+      },
+      "bodyKind": "json",
+      "cookies": [],
+      "headers": {
+        "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        "content-type": "application/json;charset=UTF-8",
+        "expires": "0",
+        "permissions-policy": "camera=(), microphone=(), geolocation=()",
+        "pragma": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY"
+      },
+      "status": 401,
+      "step": "18 POST /oauth2/token as anon"
     },
     {
       "body": null,
@@ -305,7 +327,7 @@
         "x-frame-options": "DENY"
       },
       "status": 302,
-      "step": "18 GET /oauth2/authorize?response_type=code&client_id=picsou-ios&redirect_uri=picsou%3A%2F%2Fcallback&scope=read+write&state=both&<token:1>&<token:2> as admin"
+      "step": "19 GET /oauth2/authorize?response_type=code&client_id=picsou-ios&redirect_uri=picsou%3A%2F%2Fcallback&scope=read+write&state=both&<token:1>&<token:2> as admin"
     },
     {
       "body": {
@@ -328,7 +350,7 @@
         "x-frame-options": "DENY"
       },
       "status": 200,
-      "step": "19 POST /oauth2/token as anon"
+      "step": "20 POST /oauth2/token as anon"
     },
     {
       "body": null,
@@ -346,7 +368,7 @@
         "x-frame-options": "DENY"
       },
       "status": 302,
-      "step": "20 POST /oauth2/token as anon"
+      "step": "21 POST /oauth2/token as anon"
     },
     {
       "body": {
@@ -366,7 +388,7 @@
         "x-frame-options": "DENY"
       },
       "status": 401,
-      "step": "21 POST /oauth2/token as anon"
+      "step": "22 POST /oauth2/token as anon"
     },
     {
       "body": null,
@@ -384,7 +406,7 @@
         "x-frame-options": "DENY"
       },
       "status": 302,
-      "step": "22 POST /oauth2/revoke as anon"
+      "step": "23 POST /oauth2/revoke as anon"
     },
     {
       "body": {
@@ -404,7 +426,7 @@
         "x-frame-options": "DENY"
       },
       "status": 401,
-      "step": "23 POST /oauth2/introspect as anon"
+      "step": "24 POST /oauth2/introspect as anon"
     },
     {
       "body": [
@@ -440,7 +462,7 @@
         "x-frame-options": "DENY"
       },
       "status": 200,
-      "step": "24 GET /api/connected-apps as admin"
+      "step": "25 GET /api/connected-apps as admin"
     }
   ]
 }

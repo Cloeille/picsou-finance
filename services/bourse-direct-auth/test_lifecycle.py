@@ -194,5 +194,83 @@ class RequestContractTest(unittest.TestCase):
                 self.assertEqual(error.detail, expected_detail)
 
 
+_PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy")
+
+
+class FakeChromium:
+    def __init__(self):
+        self.launch_kwargs = None
+
+    async def launch(self, **kwargs):
+        self.launch_kwargs = kwargs
+        raise RuntimeError("browser launch stopped by test")
+
+
+class FakePlaywright:
+    def __init__(self):
+        self.chromium = FakeChromium()
+
+    async def stop(self):
+        return None
+
+
+class BrowserProxyTest(unittest.TestCase):
+    """The portfolio call uses `context.request`, which ignores HTTPS_PROXY
+    unless the browser was launched with the proxy."""
+
+    def setUp(self):
+        key_patch = patch.dict(os.environ, {"APP_SIDECAR_API_KEY": "test-key"})
+        key_patch.start()
+        self.addCleanup(key_patch.stop)
+
+    def launch_kwargs(self, path: str, payload: dict, env: dict[str, str]):
+        pw = FakePlaywright()
+        manager = MagicMock()
+        manager.start = AsyncMock(return_value=pw)
+        cleared = {name: "" for name in _PROXY_VARS}
+        with (
+            patch.dict(os.environ, {**cleared, **env}),
+            patch("main.async_playwright", return_value=manager),
+            patch("main.log.exception"),
+            TestClient(app, headers=SIDECAR_HEADERS) as client,
+        ):
+            response = client.post(path, json=payload)
+        self.assertEqual(response.status_code, 500)
+        self.assertIsNotNone(pw.chromium.launch_kwargs)
+        return pw.chromium.launch_kwargs
+
+    def test_initiate_launches_browser_with_environment_proxy(self):
+        kwargs = self.launch_kwargs(
+            "/initiate",
+            {"login": "synthetic-login", "password": "synthetic-password"},
+            {"HTTPS_PROXY": "http://egress:3128", "NO_PROXY": "localhost"},
+        )
+        self.assertEqual(kwargs["proxy"], {"server": "http://egress:3128", "bypass": "localhost"})
+
+    def test_initiate_without_proxy_variable_launches_direct_browser(self):
+        kwargs = self.launch_kwargs(
+            "/initiate",
+            {"login": "synthetic-login", "password": "synthetic-password"},
+            {},
+        )
+        self.assertIsNone(kwargs["proxy"])
+
+    def test_accounts_launches_browser_with_environment_proxy(self):
+        kwargs = self.launch_kwargs(
+            "/accounts",
+            {"sessionState": "{}"},
+            {"HTTPS_PROXY": "http://egress:3128", "NO_PROXY": "localhost"},
+        )
+        self.assertEqual(kwargs["proxy"], {"server": "http://egress:3128", "bypass": "localhost"})
+
+    def test_accounts_without_proxy_variable_launches_direct_browser(self):
+        kwargs = self.launch_kwargs(
+            "/accounts",
+            {"sessionState": "{}"},
+            {},
+        )
+        self.assertIsNone(kwargs["proxy"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -57,10 +57,17 @@ vi.mock('@/components/ui/chart', async (importOriginal) => {
     },
   }
 })
+let lastRangesProp: readonly string[] | undefined
 vi.mock('@/components/shared/TimeRangeSelector', () => ({
-  TimeRangeSelector: ({ onChange }: { onChange: (r: string) => void }) => (
-    <button type="button" onClick={() => onChange('YTD')}>YTD</button>
-  ),
+  TimeRangeSelector: ({ onChange, ranges }: { onChange: (r: string) => void; ranges?: readonly string[] }) => {
+    lastRangesProp = ranges
+    return (
+      <div>
+        <button type="button" onClick={() => onChange('7D')}>7D</button>
+        <button type="button" onClick={() => onChange('YTD')}>YTD</button>
+      </div>
+    )
+  },
 }))
 vi.mock('@/hooks/use-money', () => ({
   useMoney: () => makeMoneyFormatter({ hidden: false, locale: 'fr-FR' }),
@@ -172,5 +179,21 @@ describe('AccountsStackedChart dates west of UTC', () => {
     expect(screen.getByTestId('line-chart')).toHaveAttribute('data-dates', '2026-01-01,2026-06-01')
     expect(screen.getByTestId('x-axis-tick').textContent?.toLowerCase()).toContain('juil')
     expect(screen.getByTestId('active-tooltip').textContent?.toLowerCase()).toContain('1 juil')
+  })
+
+  it('omits 24H from the range selector and formats 7D ticks with the day number', () => {
+    lastRangesProp = undefined
+    render(
+      <AccountsStackedChart
+        accounts={[account(1, 'PEA')]}
+        data={[{ date: '2026-06-10', 1: 10 }, { date: '2026-06-15', 1: 50 }]}
+      />,
+    )
+
+    expect(lastRangesProp).toBeDefined()
+    expect(lastRangesProp).not.toContain('24H')
+
+    fireEvent.click(screen.getByRole('button', { name: '7D' }))
+    expect(screen.getByTestId('x-axis-tick').textContent).toMatch(/1/)
   })
 })

@@ -17,6 +17,8 @@ export function RealEstateSummaryCard({ enabled = true }: { enabled?: boolean })
   const { t } = useTranslation()
   const { data, isLoading } = useRealEstateSummary(enabled)
 
+  if (!enabled) return null
+
   if (isLoading) {
     return (
       <Card>

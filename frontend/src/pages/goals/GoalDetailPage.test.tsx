@@ -27,8 +27,8 @@ vi.mock('@/features/history/hooks', () => ({
 }))
 
 vi.mock('@/components/shared/NetWorthChart', () => ({
-  NetWorthChart: ({ totalLabel }: { totalLabel?: string }) => (
-    <div data-testid="goal-chart">{totalLabel}</div>
+  NetWorthChart: ({ totalLabel, ranges }: { totalLabel?: string; ranges?: string[] }) => (
+    <div data-testid="goal-chart" data-ranges={ranges?.join(',') ?? ''}>{totalLabel}</div>
   ),
 }))
 
@@ -99,6 +99,8 @@ describe('GoalDetailPage', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Apport immobilier')
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute('href', '/goals')
     expect(screen.getByTestId('goal-chart')).toHaveTextContent('goals.currentTotal')
+    expect(screen.getByTestId('goal-chart').getAttribute('data-ranges')).not.toContain('24H')
+    expect(hooks.useHistory).toHaveBeenCalledWith([10], 1200)
     expect(screen.getByText('goals.monthsLeft')).toBeInTheDocument()
     expect(screen.getByText('15')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Livret A/ })).toHaveAttribute('href', '/accounts/10')

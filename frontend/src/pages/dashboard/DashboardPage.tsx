@@ -73,7 +73,7 @@ export function DashboardPage() {
   const [wealthMode, setWealthMode] = useState<WealthMode>('net')
   const mountSyncModal = showSyncModal || hasActiveSync
 
-  const { data, isLoading, isError, refetch } = useDashboard(range)
+  const { data, isLoading, isError, refetch } = useDashboard()
   const { data: bankConnections } = useBankSyncStatus()
   const failedBanks = bankConnections?.filter(b => b.status === 'FAILED') ?? []
 
@@ -113,7 +113,19 @@ export function DashboardPage() {
     if (range === 'YTD') return new Date().getMonth() + 1
     return 12
   }, [range])
-  const { data: history, isFetching: isHistoryFetching } = useHistory(chartAccountIds, historyMonths)
+  // `/api/dashboard` already returns 12 months of top-level net-worth history (split=false),
+  // which NetWorthChart filters client-side for 7D/1M/3M/YTD/1Y. Only fetch `/api/history`
+  // when the chart needs a wider window (ALL) or a filtered wealth mode (gross/financial).
+  const needsRemoteHistory = range !== '24H' && (wealthMode !== 'net' || range === 'ALL')
+  const { data: history, isFetching: isHistoryFetching } = useHistory(
+    chartAccountIds,
+    historyMonths,
+    false,
+    needsRemoteHistory,
+  )
+  const chartHistory = needsRemoteHistory
+    ? (history ?? (wealthMode === 'net' ? data?.netWorthHistory : undefined))
+    : data?.netWorthHistory
   const { data: intraday } = useNetWorthIntraday(chartAccountIds, range === '24H')
 
   // Compute fromDate for PnL range
@@ -354,7 +366,7 @@ export function DashboardPage() {
           </CardHeader>
           <CardContent className="min-h-0 flex-1">
             <NetWorthChart
-              data={history ?? []}
+              data={chartHistory ?? []}
               intraday={intraday ?? []}
               range={range}
               onRangeChange={setRange}
@@ -365,7 +377,7 @@ export function DashboardPage() {
                     ? 'dashboard.financialWorth'
                     : 'dashboard.netWorth',
               )}
-              loading={history === undefined && isHistoryFetching}
+              loading={chartHistory === undefined && isHistoryFetching}
             />
           </CardContent>
         </Card>
@@ -374,8 +386,10 @@ export function DashboardPage() {
       </div>
 
       {/* Property wealth: gross, mortgage debt and the equity between them. Renders nothing
-          when the member owns no property. */}
-      <RealEstateSummaryCard />
+          when the member owns no visible property or SCPI. */}
+      {data.assets.some(d => d.accountType === 'REAL_ESTATE' || d.accountType === 'SCPI') && (
+        <RealEstateSummaryCard />
+      )}
 
       {/* Goals section */}
       <Card>

@@ -491,7 +491,10 @@ describe('BankSyncTab authorized empty session (#752)', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('sync.banks.callbackError: sync.banks.noAccountsError')).toBeInTheDocument()
+    const bannerText = await screen.findByText('sync.banks.callbackError: sync.banks.noAccountsError')
+    expect(bannerText).toBeInTheDocument()
+    const bannerContent = bannerText.closest('[data-slot="card-content"]')
+    expect(bannerContent).toHaveClass('flex-col', 'sm:flex-row')
     expect(screen.queryByText('sync.banks.callbackDone')).not.toBeInTheDocument()
   })
 

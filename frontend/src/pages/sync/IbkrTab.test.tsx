@@ -83,4 +83,32 @@ describe('IbkrTab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'sync.ibkr.sync' }))
     expect(await screen.findByText('Interactive Brokers: token has expired (code 1015)')).toBeInTheDocument()
   })
+
+  it('shows the Flex Query setup guide, collapsed, whether connected or not', async () => {
+    apiGet.mockResolvedValue({
+      data: { connected: true, connectionId: 1, status: 'CONNECTED', lastSyncedAt: null, maskedToken: '••••3F29' },
+    })
+
+    renderTab()
+
+    const toggle = await screen.findByRole('button', { name: 'sync.ibkr.guide.title' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('sync.ibkr.guide.openPositions')).not.toBeVisible()
+
+    fireEvent.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    for (const step of ['open', 'openPositions', 'accountInformation', 'trades', 'delivery', 'token']) {
+      expect(screen.getByText(`sync.ibkr.guide.${step}`)).toBeVisible()
+    }
+  })
+
+  it('shows the setup guide on the connect form too', async () => {
+    apiGet.mockResolvedValue({ data: { connected: false, connectionId: null, status: null, lastSyncedAt: null, maskedToken: null } })
+
+    renderTab()
+
+    expect(await screen.findByLabelText('sync.ibkr.token')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'sync.ibkr.guide.title' })).toBeInTheDocument()
+  })
 })
