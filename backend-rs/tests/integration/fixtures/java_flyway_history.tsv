@@ -158,4 +158,4 @@
 158	162	schema index cleanup	SQL	V162__schema_index_cleanup.sql	-1762165045	t
 159	163	account type crowdfunding	SQL	V163__account_type_crowdfunding.sql	-1065955138	t
 160	164	widen downstream ticker columns	SQL	V164__widen_downstream_ticker_columns.sql	-2055642213	t
-161	165	price alias	SQL	V165__price_alias.sql	-1933107449	t
+161	165	price alias	SQL	V165__price_alias.sql	-664465730	t
