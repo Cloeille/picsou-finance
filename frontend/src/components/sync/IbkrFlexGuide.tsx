@@ -4,7 +4,7 @@ import { CaretDown } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 
 /** The Flex Query sections, fields and delivery settings the IBKR sync relies on, in Client Portal's order. */
-const STEPS = ['open', 'openPositions', 'accountInformation', 'trades', 'delivery', 'token'] as const
+const STEPS = ['open', 'openPositions', 'accountInformation', 'trades', 'cashReport', 'delivery', 'token'] as const
 
 /** How to build the Flex Query, collapsed by default and shown connected or not. */
 export function IbkrFlexGuide({ className }: { className?: string }) {

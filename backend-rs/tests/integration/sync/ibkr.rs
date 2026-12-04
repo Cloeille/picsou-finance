@@ -1817,3 +1817,56 @@ async fn a_trade_overflowing_the_numeric_columns_is_skipped_without_blocking_the
         chrono::NaiveDate::from_ymd_opt(2026, 1, 13)
     );
 }
+
+/// The Cash Report's base-currency summary of U1234567: 1,234.56 EUR across its currencies.
+const CASH_REPORT: &str = r#"<CashReport>
+    <CashReportCurrency accountId="U1234567" currency="BASE_SUMMARY" endingCash="1234.56"/>
+    <CashReportCurrency accountId="U1234567" currency="EUR" endingCash="1000"/>
+    <CashReportCurrency accountId="U1234567" currency="USD" endingCash="255"/>
+    </CashReport>"#;
+
+#[tokio::test]
+async fn the_cash_report_counts_in_the_balance_and_todays_snapshot() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("AAPL", "180").await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement(CASH_REPORT, MIXED)]).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let account = &body[0];
+    // 10 x 180 + 5 x 90 in securities, plus the cash.
+    assert_eq!(dec(&account["currentBalance"].to_string()), dec("3484.56"));
+    assert_eq!(dec(&account["cashBalance"].to_string()), dec("1234.56"));
+    let id = account["id"].as_i64().unwrap();
+    let snapshot: Decimal = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+    )
+    .bind(id)
+    .bind(f.app.state.clock.today())
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(snapshot, dec("3484.56"));
+}
+
+#[tokio::test]
+async fn an_account_holding_only_cash_is_worth_its_cash_until_the_section_goes() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.flex(&[&statement(CASH_REPORT, "")]).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    assert_eq!(dec(&body[0]["currentBalance"].to_string()), dec("1234.56"));
+
+    // The query no longer carries the Cash Report: the cash is not known any more.
+    f.server.reset().await;
+    f.flex(&[&statement("", "")]).await;
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body[0]["id"].as_i64(), Some(id));
+    assert_eq!(dec(&body[0]["currentBalance"].to_string()), Decimal::ZERO);
+    assert_eq!(body[0]["cashBalance"], Value::Null);
+}

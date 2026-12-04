@@ -567,6 +567,8 @@ async fn upsert_account(
     let mut account = match existing {
         Some(mut account) => {
             account.last_synced_at = Some(now);
+            // The statement's cash, or none when the query has no Cash Report section.
+            account.cash_balance = data.cash;
             accounts::update(&mut *conn, &account, now).await?
         }
         None => {
@@ -580,6 +582,7 @@ async fn upsert_account(
             );
             draft.provider = Some("Interactive Brokers".to_owned());
             draft.current_balance = Decimal::ZERO;
+            draft.cash_balance = data.cash;
             draft.last_synced_at = Some(now);
             draft.external_account_id = Some(external_id);
             draft.is_manual = false;
@@ -659,9 +662,10 @@ async fn upsert_account(
 
     let prices = &*state.ledger.prices;
     // With nothing held the live path would fall back to the stored, now stale balance; a
-    // holdings-driven account with no holding is worth zero (cash lines are not modeled).
+    // holdings-driven account with no holding is worth its cash (zero without a Cash Report).
+    // The valuation adds the cash to the holdings otherwise.
     let live_eur = if persisted == 0 {
-        Decimal::ZERO
+        account.cash_balance.unwrap_or_default()
     } else {
         valuation::live_balance_eur(&mut *conn, prices, &account, today).await?
     };
