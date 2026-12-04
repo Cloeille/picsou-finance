@@ -114,8 +114,11 @@ export function TransactionsList({
             />
           )}
           {sortedDates.map((date, dateIdx) => (
-            <div key={date}>
-              {dateIdx > 0 && <Separator className="my-3" />}
+            <div
+              key={date}
+              className="-mx-1.5 px-1.5 pb-1.5 last:-mb-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_180px]"
+            >
+              {dateIdx > 0 && <Separator className="mt-1.5 mb-3" />}
               <p className="mb-2 text-xs font-medium text-muted-foreground">
                 {formatTransactionDate(date, locale, showYear)}
               </p>

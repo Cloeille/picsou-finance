@@ -40,6 +40,8 @@ const TRADE_ID_PREFIX: &str = "ibkr_trade_";
 /// Days asked again before the day the history was last fetched through: a trade IBKR reports
 /// late is caught up; the ids keep it from being imported twice.
 const TRADE_OVERLAP_DAYS: u64 = 7;
+/// The external id an Open Positions export without Account ID used to produce.
+const NUMBERLESS_EXTERNAL_ID: &str = "ibkr_";
 /// The asset categories priced and cost-based correctly; derivatives ignore the contract
 /// multiplier in their per-share cost basis and rarely price.
 const REPORTABLE_ASSET_CATEGORIES: [&str; 4] = ["STK", "FUND", "BOND", "CRYPTO"];
@@ -283,6 +285,15 @@ async fn do_sync(
             }
         }
     }
+    // At least one account, every one written, none under an empty id: the positions an older
+    // parser filed under the numberless account now live on their own account. A response that
+    // names no account says nothing about where they went, so it leaves that account alone.
+    if !statement.is_empty()
+        && responses.len() == statement.len()
+        && statement.iter().all(|d| !d.account_id.is_empty())
+    {
+        empty_numberless_account(state, &mut tx.as_handle(), member_id, now, today).await?;
+    }
     connection::mark_synced(&mut tx, connection.id, now).await?;
     tx.commit().await?;
     tracing::info!(
@@ -323,11 +334,6 @@ impl Drop for HistoryRun {
     }
 }
 
-/// Imports the trade history in the background once the positions are committed: a first import
-/// takes several Flex requests (and rate-limit waits), which a page waiting for the sync answer
-/// would abandon, cancelling the work with it. One import per connection and credentials at a
-/// time: after a reconnection, the new credentials' import starts even while the previous one
-/// runs (that one then writes nothing).
 /// What a positions sync wrote: its statement, and the holdings of each account it wrote.
 struct Written {
     statement: Vec<IbkrAccountData>,
@@ -348,6 +354,11 @@ async fn holdings_revision(
     Ok(held)
 }
 
+/// Imports the trade history in the background once the positions are committed: a first import
+/// takes several Flex requests (and rate-limit waits), which a page waiting for the sync answer
+/// would abandon, cancelling the work with it. One import per connection and credentials at a
+/// time: after a reconnection, the new credentials' import starts even while the previous one
+/// runs (that one then writes nothing).
 fn start_trade_history(
     state: &AppState,
     connection: &IbkrConnection,
@@ -482,6 +493,48 @@ async fn import_trade_history(
         }
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Empties the `ibkr_` account an older parser created when the query exported Open Positions
+/// without Account ID: those positions now sync to their statement's account, so it would keep
+/// its last holdings for good and count them twice. It is emptied like a liquidated account
+/// (no holding, worth zero from today), not deleted: its history, name and goal links stay, and
+/// the user deletes it when they wish. No IBKR account has an empty id.
+async fn empty_numberless_account(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> AppResult<()> {
+    let Some(mut account) =
+        accounts::find_by_external_id_and_member(&mut *conn, NUMBERLESS_EXTERNAL_ID, member_id)
+            .await?
+    else {
+        return Ok(());
+    };
+    if holdings::find_by_account(&mut *conn, account.id)
+        .await?
+        .is_empty()
+        && account.current_balance.is_zero()
+    {
+        return Ok(());
+    }
+    holdings::delete_by_account(&mut *conn, account.id).await?;
+    account.current_balance = Decimal::ZERO;
+    let account = accounts::update(&mut *conn, &account, now).await?;
+    let ctx = SnapshotContext {
+        prices: &*state.ledger.prices,
+        today,
+        now,
+    };
+    valuation::upsert_snapshot(&mut *conn, &ctx, &account, Decimal::ZERO, today).await?;
+    tracing::warn!(
+        "IBKR: emptied account {} (no account number: its positions now sync to their own \
+         account) for member {member_id}; it can be deleted",
+        account.id
+    );
     Ok(())
 }
 

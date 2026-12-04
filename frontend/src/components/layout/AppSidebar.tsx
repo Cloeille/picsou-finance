@@ -262,7 +262,7 @@ export function AppSidebar() {
               <button type="button" aria-label={t('nav.account')}>
                 <Avatar className="size-9 shrink-0 rounded-lg after:rounded-lg">
                   {activePhoto && (
-                    <AvatarImage src={activePhoto} alt={activeDisplayName} className="rounded-lg" />
+                    <AvatarImage src={activePhoto} alt={activeDisplayName} loading="eager" className="rounded-lg" />
                   )}
                   <AvatarFallback
                     className={cn(
@@ -290,7 +290,7 @@ export function AppSidebar() {
                   <DropdownMenuRadioItem value="own">
                     <Avatar className="size-8 shrink-0 rounded-lg after:rounded-lg">
                       {ownPhoto && (
-                        <AvatarImage src={ownPhoto} alt={displayName} className="rounded-lg" />
+                        <AvatarImage src={ownPhoto} alt={displayName} loading="eager" className="rounded-lg" />
                       )}
                       <AvatarFallback className="rounded-lg bg-muted text-xs font-bold text-muted-foreground">
                         {initial}

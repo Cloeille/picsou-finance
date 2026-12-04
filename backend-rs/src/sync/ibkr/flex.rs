@@ -454,8 +454,16 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
         .collect();
 
     let mut accounts: Vec<(String, Vec<IbkrPosition>)> = Vec::new();
+    // A row without its own accountId (the column is optional on the query) belongs to the
+    // statement it sits in, which always names its account. Each row is paired with that account
+    // once, statement by statement; rows outside any named statement keep no owner.
+    let mut rows: Vec<(&Element, Option<String>)> = Vec::new();
     for statement in root.self_and_descendants("FlexStatement") {
-        let Some(account_id) = non_blank(statement, "accountId") else {
+        let owner = non_blank(statement, "accountId");
+        for row in statement.descendants("OpenPosition") {
+            rows.push((row, owner.clone()));
+        }
+        let Some(account_id) = owner else {
             continue;
         };
         if accounts.iter().any(|(id, _)| *id == account_id) {
@@ -470,10 +478,17 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
         accounts.push((account_id, Vec::new()));
     }
 
-    let rows = root.self_and_descendants("OpenPosition");
-    for row in &rows {
+    if rows.is_empty() {
+        // A bare OpenPositions document, without FlexStatement around its rows.
+        rows = root
+            .self_and_descendants("OpenPosition")
+            .into_iter()
+            .map(|row| (row, None))
+            .collect();
+    }
+    for (row, owner) in &rows {
         let position = IbkrPosition {
-            account_id: attr(row, "accountId"),
+            account_id: non_blank(row, "accountId").or_else(|| owner.clone()),
             isin: non_blank(row, "isin"),
             symbol: non_blank(row, "symbol"),
             description: non_blank(row, "description"),
@@ -848,5 +863,25 @@ mod tests {
         assert_eq!(sale.asset_category.as_deref(), Some("STK"));
         assert_eq!(trades[1].trade_id, "4");
         assert!(trades[1].is_buy);
+    }
+
+    #[test]
+    fn a_position_without_account_id_belongs_to_its_statement() {
+        let xml = r#"<FlexQueryResponse><FlexStatements count="2">
+            <FlexStatement accountId="U1"><OpenPositions>
+              <OpenPosition symbol="AAPL" position="10" levelOfDetail="SUMMARY"/>
+              <OpenPosition accountId="U1" symbol="IWDA" position="5" levelOfDetail="SUMMARY"/>
+            </OpenPositions></FlexStatement>
+            <FlexStatement accountId="U2"><OpenPositions>
+              <OpenPosition accountId=" " symbol="MSFT" position="3" levelOfDetail="SUMMARY"/>
+            </OpenPositions></FlexStatement>
+            </FlexStatements></FlexQueryResponse>"#;
+        let accounts = parse_open_positions(xml).expect("parsed");
+        let ids: Vec<&str> = accounts.iter().map(|a| a.account_id.as_str()).collect();
+        assert_eq!(ids, ["U1", "U2"], "no account with an empty id");
+        assert_eq!(accounts[0].positions.len(), 2);
+        assert_eq!(accounts[0].positions[0].account_id.as_deref(), Some("U1"));
+        assert_eq!(accounts[1].positions.len(), 1);
+        assert_eq!(accounts[1].positions[0].symbol.as_deref(), Some("MSFT"));
     }
 }
