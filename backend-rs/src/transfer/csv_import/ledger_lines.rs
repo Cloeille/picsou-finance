@@ -19,8 +19,8 @@ const DESCRIPTION_MAX: usize = 255;
 const PLACEHOLDER_LABEL: &str = "CSV import";
 /// `amount` is NUMERIC(20,8): 8 decimal places and 12 integer digits. Rounding to 8 decimals
 /// before checking keeps a value like `999999999999.999999995` from overflowing PostgreSQL.
-const LEDGER_SCALE: u32 = 8;
-const LEDGER_LIMIT: Decimal = Decimal::from_parts(0xD4A5_1000, 0xE8, 0, false, 0);
+pub(super) const LEDGER_SCALE: u32 = 8;
+pub(super) const LEDGER_LIMIT: Decimal = Decimal::from_parts(0xD4A5_1000, 0xE8, 0, false, 0);
 
 /// Java's `\s+` replaced by one space, then trimmed: ASCII whitespace only.
 fn collapse(raw: &str) -> String {

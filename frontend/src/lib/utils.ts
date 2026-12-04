@@ -103,9 +103,14 @@ export function getCachedDateTimeFormat(
   shapeKey: string,
   options: Intl.DateTimeFormatOptions,
 ): Intl.DateTimeFormat {
+  const safeLocale = normalizeIntlLocale(locale)
   const tzKey = options.timeZone
     ?? `${new Date(2026, 0, 1).getTimezoneOffset()}:${new Date(2026, 6, 1).getTimezoneOffset()}`
-  return getCached(dateTimeFormatCache, `${locale}|${tzKey}|${shapeKey}`, () => new Intl.DateTimeFormat(locale, options))
+  return getCached(
+    dateTimeFormatCache,
+    `${safeLocale}|${tzKey}|${shapeKey}`,
+    () => new Intl.DateTimeFormat(safeLocale, options),
+  )
 }
 
 /**

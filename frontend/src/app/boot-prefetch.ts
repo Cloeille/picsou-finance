@@ -73,7 +73,8 @@ export function startBootPrefetch(
       staleTime: SETUP_STATUS_STALE_TIME,
     })
     .then(() => {
-      if (queryClient.getQueryState(SETUP_STATUS_KEY)?.status === 'error') {
+      const query = queryClient.getQueryCache().find({ queryKey: SETUP_STATUS_KEY, exact: true })
+      if (query?.state.status === 'error' && query.getObserversCount() === 0) {
         queryClient.removeQueries({ queryKey: SETUP_STATUS_KEY, exact: true })
       }
     })
@@ -88,11 +89,19 @@ export function startBootPrefetch(
         retry: false,
       })
       .then(() => {
-        // Evict any transient / non-auth error (network, 502/503 setup_required, 504) so
-        // ConnectionGuard Retry and post-setup navigation never inherit a stale failure.
-        const state = queryClient.getQueryState(authKeys.sessionProbe)
-        const status = state?.status === 'error' ? getErrorStatus(state.error) : undefined
-        if (state?.status === 'error' && status !== 401 && status !== 403) {
+        // Evict any transient / non-auth error (network, 502/503 setup_required, 504) while no
+        // guard is observing it so ConnectionGuard Retry and post-setup navigation probe fresh.
+        const query = queryClient
+          .getQueryCache()
+          .find({ queryKey: authKeys.sessionProbe, exact: true })
+        const status =
+          query?.state.status === 'error' ? getErrorStatus(query.state.error) : undefined
+        if (
+          query?.state.status === 'error' &&
+          query.getObserversCount() === 0 &&
+          status !== 401 &&
+          status !== 403
+        ) {
           queryClient.removeQueries({ queryKey: authKeys.sessionProbe, exact: true })
         }
       })

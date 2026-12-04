@@ -136,7 +136,7 @@ impl Auth {
 /// True when a user row represents an independent account that an admin may never impersonate via
 /// `?memberId=`: any activated user, any administrator (even while deactivated during
 /// `ADMIN_RECOVERY_ENABLED=true`), any user with a password hash set, or any non-managed profile.
-fn is_independent_user(user: &AppUser) -> bool {
+pub(crate) fn is_independent_user(user: &AppUser) -> bool {
     user.activated
         || user.role == Role::Admin
         || !user.password_hash.trim().is_empty()

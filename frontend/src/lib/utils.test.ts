@@ -512,4 +512,14 @@ describe('Intl formatter & locale caches', () => {
       vi.unstubAllEnvs()
     }
   })
+
+  it('normalizes malformed locales in getCachedDateTimeFormat without throwing RangeError', () => {
+    const formatter = getCachedDateTimeFormat('not_a_locale', 'test-dtf-fallback', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      timeZone: 'UTC',
+    })
+    expect(formatter.format(new Date('2026-07-31T00:00:00Z'))).toBe('31/07/2026')
+  })
 })

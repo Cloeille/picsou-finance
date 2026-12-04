@@ -1,6 +1,6 @@
 # Feature: Desktop app
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-03
 
 ## Opening the unsigned desktop app (macOS Gatekeeper & Windows SmartScreen)
 
@@ -56,8 +56,9 @@ no external database process, and no bundled PostgreSQL server.
      `%LOCALAPPDATA%\com.picsou.desktop` on Windows) and `secrets/`, both `0700` on POSIX;
    - opens the embedded SQLite database at `<data>/picsou.db` (`DATABASE_URL=sqlite://...`),
      configured with `0600` file permissions on POSIX, `PRAGMA journal_mode = WAL`,
-     `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, and exact `rust_decimal::Decimal`
-     UDFs over canonical `TEXT` columns (zero binary floats);
+     `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, `PRAGMA cache_size = -16384`
+     (16 MiB lazy page cache), and exact `rust_decimal::Decimal` UDFs over canonical `TEXT`
+     columns (zero binary floats);
    - checks whether an older embedded-PostgreSQL folder (`postgres/`) exists alongside a fresh
      SQLite install: `postgres/` is preserved untouched and the backend flags
      `legacyPostgresDetected` on `/api/setup/status`, so the welcome screen says the earlier
@@ -70,10 +71,14 @@ no external database process, and no bundled PostgreSQL server.
      window keeps its origin and local storage), builds the backend's `Config` from the process
      environment plus plain-HTTP cookies, `APP_DESKTOP_MODE=true`, `PICSOU_SECRETS_DIR`,
      `APP_VERSION` (the shell's), and startup sync off (#585 catches up instead), and runs
-     `picsou::start` (open SQLite, run `db::sqlite::migrate`, seed reference data) on a tokio
-     runtime of its own;
+     `picsou::start` (open SQLite, run `db::sqlite::migrate`, skip unchanged reference seeds via
+     `PRAGMA user_version`, and run pure-DB startup recovery without external network calls) on a
+     tokio runtime of its own;
    - once `start` returns, the backend is ready: no polling. The window navigates to the local
-     backend and the thread serves (`picsou::run`) until Quit.
+     backend's `/api/auth/desktop-bootstrap` URL (which issues both `picsou_desktop_gate` and,
+     when unlocked with setup complete and MFA off, the session cookies directly on the redirect
+     to `/`), and the thread serves (`picsou::run`) while background maintenance and schedulers
+     run asynchronously until Quit.
    - The shell and the backend log to `logs/backend.log` (rolling, 10 MB, seven kept), with
      "window shown", "Started Picsou", and "the app page loaded" timings.
 3. The tray menu has Open Picsou, Launch at login and Quit Picsou. Its labels, the loading page

@@ -621,3 +621,96 @@ async fn the_callback_completes_for_the_member_the_nonce_was_issued_to() {
     assert_eq!(owner, managed);
     assert_eq!(status_of(&b.app, id).await.0, "LINKED");
 }
+
+#[tokio::test]
+async fn complete_rejects_cross_member_and_independent_member_oauth_states() {
+    let b = bank().await;
+    let (_, partner_member) = b.app.create_member("partner", "partner-password-1").await;
+    let partner = b.app.login("partner", "partner-password-1").await;
+
+    let partner_req = requisition(
+        &b.app,
+        partner_member,
+        "auth-partner",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-partner"),
+    )
+    .await;
+    let admin_req = requisition(
+        &b.app,
+        b.member_id,
+        "auth-admin",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-admin"),
+    )
+    .await;
+
+    // Must never reach /sessions when the caller is not authorized for the state's owner.
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&b.server)
+        .await;
+
+    // 1. Admin tricked into submitting an independent member's state nonce must be rejected.
+    let hijack = b
+        .admin
+        .post("/api/sync/complete")
+        .json(&json!({"code": "victim-code", "state": "nonce-partner"}))
+        .send()
+        .await;
+    assert_eq!(hijack.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        detail(&hijack.json()),
+        "Unknown or expired bank connection. Please initiate a new connection."
+    );
+    assert_eq!(status_of(&b.app, partner_req).await.0, "CREATED");
+
+    // 2. Non-admin member submitting the admin's state nonce must also be rejected.
+    let stolen = partner
+        .post("/api/sync/complete")
+        .json(&json!({"code": "admin-code", "state": "nonce-admin"}))
+        .send()
+        .await;
+    assert_eq!(stolen.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        detail(&stolen.json()),
+        "Unknown or expired bank connection. Please initiate a new connection."
+    );
+    assert_eq!(status_of(&b.app, admin_req).await.0, "CREATED");
+
+    // 3. Admin with ?memberId=<managed> selected can still complete their own requisition.
+    let b_own = bank().await;
+    let managed2 = b_own.app.create_managed_member("Kid").await;
+    let own_req = requisition(
+        &b_own.app,
+        b_own.member_id,
+        "auth-own",
+        "Banque::FR::personal",
+        RequisitionStatus::Created,
+        Some("nonce-own"),
+    )
+    .await;
+    exchange("sess-own").mount(&b_own.server).await;
+    session(
+        &b_own.server,
+        "sess-own",
+        "uid-own",
+        "FR7600000000000000000000002",
+        "25.00",
+    )
+    .await;
+    no_transactions(&b_own.server).await;
+    empty_catalog(&b_own.server).await;
+    let own_resp = b_own
+        .admin
+        .post(&format!("/api/sync/complete?memberId={managed2}"))
+        .json(&json!({"code": "own-code", "state": "nonce-own"}))
+        .send()
+        .await;
+    assert_eq!(own_resp.status, StatusCode::OK, "{}", own_resp.text());
+    assert_eq!(status_of(&b_own.app, own_req).await.0, "LINKED");
+}

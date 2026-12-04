@@ -32,7 +32,7 @@ export function LogoPicker({ value, onChange }: LogoPickerProps) {
           )}
           onClick={() => onChange(key)}
         >
-          <img src={LOGO_KEYS[key]} alt="" className="size-full object-contain p-2" />
+          <img src={LOGO_KEYS[key]} alt="" loading="lazy" decoding="async" className="size-full object-contain p-2" />
         </button>
       ))}
     </div>

@@ -27,6 +27,8 @@ import { DotsThree, PencilSimple, Trash } from '@phosphor-icons/react'
 
 type GoalDetailTab = 'overview' | 'calendar'
 
+const GOAL_HISTORY_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
+
 interface GoalDetailPageProps {
   initialTab?: GoalDetailTab
 }
@@ -64,7 +66,8 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
     hasValidGoalId ? goalId : 0,
   )
   const accountIds = useMemo(() => goal?.accounts.map((a) => a.id) ?? [], [goal])
-  const { data: history, isLoading: historyLoading } = useHistory(accountIds, 12)
+  // Always fetch full history so the goal creation baseline stays anchored even when zooming to shorter ranges.
+  const { data: history, isLoading: historyLoading } = useHistory(accountIds, 1200)
   const deleteGoal = useDeleteGoal()
 
   // Baseline = balance at goal creation so the ideal trajectory starts in the same reference
@@ -184,6 +187,7 @@ export function GoalDetailPage({ initialTab = 'overview' }: GoalDetailPageProps)
           <NetWorthChart
             data={history}
             range={range}
+            ranges={GOAL_HISTORY_RANGES}
             onRangeChange={setRange}
             showInvested={false}
             totalLabel={t('goals.currentTotal')}

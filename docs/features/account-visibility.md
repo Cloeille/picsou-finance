@@ -36,6 +36,8 @@ being matched/updated by sync, reproducing the soft-delete behavior this feature
 - `DashboardService` (net worth / dashboard cards).
 - `budget.AllocationService` (budget allocation).
 - `SavingsService` (savings/livrets totals).
+- `accounts::analysis::pyramid` & `accounts::analysis::diversification` (analysis totals and sector/country exposure).
+- `wealth::dividends::forecast::upcoming` (when `accountId` is omitted; explicit `?accountId=` still reads the requested account) & `wealth::dividends::receipt::received`.
 - `FamilyViewService`'s `SharingLevel.ALL` branch (shared family dashboard another member sees).
   Added in a final-review follow-up (commit `ae09139`) — this call site wasn't in the original
   scope and a hidden account briefly leaked into the shared dashboard until it was found. The
