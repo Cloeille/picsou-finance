@@ -1,6 +1,7 @@
 """The page stays on LPB, the export URL is taken only from LPB's own socket, and every
 refusal maps to the shared sidecar error codes."""
 
+import asyncio
 import json
 import os
 import unittest
@@ -105,6 +106,48 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_passive_third_party_script_that_slipped_past_the_route_is_only_logged(self):
         self.guard.observe(request("https://static.cloudflareinsights.com/beacon.min.js", resource_type="script"))
         self.assertIsNone(self.guard.closing)
+
+
+    async def test_an_unparsable_hop_closes_the_browser(self):
+        self.guard.observe(request("https://app.lapremierebrique.fr/x", "https://[evil.example/", navigation=True))
+        await self.guard.closing
+        self.context.close.assert_awaited_once()
+
+    async def test_closing_an_already_closed_browser_raises_nothing(self):
+        self.context.close.side_effect = main.PlaywrightError("Target closed")
+        self.guard.observe(request("https://tracker.example/collect", method="POST"))
+        await self.guard.closing
+
+
+class TeardownTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_cancelled_close_finishes_before_the_slot_is_freed(self):
+        await main._acquire_browser_slot()
+        closing, release = asyncio.Event(), asyncio.Event()
+
+        async def settle():
+            release.set()
+            await asyncio.gather(*main._closing)
+
+        self.addAsyncCleanup(settle)  # a failed assertion must not leave the slot taken
+
+        async def close():
+            closing.set()
+            await release.wait()
+
+        context = SimpleNamespace(close=close)
+        browser = SimpleNamespace(close=AsyncMock())
+        camoufox = SimpleNamespace(__aexit__=AsyncMock())
+        caller = asyncio.ensure_future(main._close_resources(context, browser, camoufox))
+        await closing.wait()
+        caller.cancel()  # the client hung up while the context was closing
+        with self.assertRaises(asyncio.CancelledError):
+            await caller
+        self.assertEqual(main._browsers, 1)  # Firefox is still alive: its slot stays taken
+        release.set()
+        await asyncio.gather(*main._closing)
+        browser.close.assert_awaited_once()
+        camoufox.__aexit__.assert_awaited_once()
+        self.assertEqual(main._browsers, 0)
 
 
 def frame(url, channel="ExportChannel"):

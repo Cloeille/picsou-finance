@@ -78,6 +78,7 @@ TYPING_DELAY_MS = 90
 MAX_CONCURRENT_BROWSERS = 1
 _browsers = 0
 _browser_lock = asyncio.Lock()
+_closing: set[asyncio.Task] = set()
 
 RECAPTCHA_MARKER = "recaptcha"
 # Devise's answer to a wrong e-mail or password, as LPB words it (2026-12-03).
@@ -155,7 +156,22 @@ async def _close_resources(
     browser: Browser | None,
     camoufox: AsyncCamoufox | None,
 ) -> None:
-    """Also frees the browser slot, which `camoufox` being set means is held, once closed."""
+    """Also frees the browser slot, which `camoufox` being set means is held, once closed.
+
+    The teardown runs in its own task that a cancelled caller (a client that hung up)
+    cannot stop half-way: a Firefox still alive must keep its slot (as bricks-auth).
+    """
+    task = asyncio.ensure_future(_teardown(context, browser, camoufox))
+    _closing.add(task)
+    task.add_done_callback(_closing.discard)
+    await asyncio.shield(task)
+
+
+async def _teardown(
+    context: BrowserContext | None,
+    browser: Browser | None,
+    camoufox: AsyncCamoufox | None,
+) -> None:
     try:
         for resource, close in (
             (context, lambda: context.close()),
@@ -168,6 +184,8 @@ async def _close_resources(
                 await asyncio.wait_for(close(), timeout=RESOURCE_CLOSE_TIMEOUT_SECONDS)
             except Exception:
                 log.warning("LPB browser resource cleanup failed")
+                if resource is camoufox:
+                    log.warning("LPB browser may still be running: the next one could exceed the memory limit")
     finally:
         if camoufox is not None:
             await _release_browser_slot()
@@ -254,6 +272,14 @@ def _escaped(request: Request) -> bool:
     )
 
 
+def _host(url: str) -> str:
+    """The host name alone, for a log line: never the URL, its query or any page content."""
+    try:
+        return (urlsplit(url).hostname or "unparsable")[:100]
+    except (ValueError, TypeError, AttributeError):
+        return "unparsable"
+
+
 class _Guard:
     """Refuse every request that leaves the allowed hosts; media and fonts are dropped.
 
@@ -283,15 +309,26 @@ class _Guard:
         if request in self.aborted:
             self.aborted.discard(request)  # refused before it left the browser
             return
-        if self.closing is None and _refused(request):
-            # Host name only: never the URL, its query or any page content.
+        if self.closing is not None:
+            return
+        try:
+            if not _refused(request):
+                return
             hop = next((h for h in _redirect_hops(request) if not _hop_allowed(h)), request)
-            host = (urlsplit(hop.url).hostname or "unparsable")[:100]
+            host = _host(hop.url)
             if not _escaped(request):
                 log.info("LPB page third-party sub-resource went out: %s", host)
                 return
-            log.warning("LPB browser left the allowed hosts (%s): closing it", host)
-            self.closing = asyncio.ensure_future(self.context.close())
+        except Exception:
+            host = "unparsable"  # an unreadable request is judged by the strictest rule
+        log.warning("LPB browser left the allowed hosts (%s): closing it", host)
+        self.closing = asyncio.ensure_future(self._close())
+
+    async def _close(self) -> None:
+        try:
+            await self.context.close()
+        except Exception:
+            pass  # already closed: the call in flight fails either way
 
 
 async def _guard_requests(context: BrowserContext) -> None:
