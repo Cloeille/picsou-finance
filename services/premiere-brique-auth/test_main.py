@@ -16,7 +16,7 @@ from picsou_sidecar import KEY_ENV, KEY_HEADER
 
 import main
 from export_parser import OPERATION_SHEET, SCHEDULE_SHEET
-from test_export_parser import NOTE, OPERATION_HEADER, SCHEDULE_HEADER, instalment, loan
+from test_export_parser import NOTE, OPERATION_HEADER, SCHEDULE_HEADER, instalment, loan, movement, wallet_export
 from xlsx_fixture import workbook
 
 KEY = "test-key"
@@ -262,20 +262,43 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual((response.status_code, response.json()["detail"]), (400, "INVALID_DATA"))
 
     def test_a_portfolio_read_returns_each_loan_and_the_wallet(self):
+        wallet = wallet_export(movement("Crédit du compte", "20,00 €"), movement("CSG/CRDS", "-7,66 €"),
+                               movement("Crédit du compte", "99,00 €", status="Échec"))
         with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("12.34"))), \
-                patch.object(main, "_download_export", AsyncMock(return_value=export_bytes())):
+                patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), wallet])) as download:
             response = self.post("/portfolio", {"sessionState": '{"cookies": []}'})
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(len(body["loans"]), 1)
         self.assertEqual(Decimal(str(body["loans"][0]["valueEur"])), Decimal("750.00"))
+        self.assertEqual(len(body["instalments"]), 1)
         self.assertEqual(Decimal(str(body["walletEur"])), Decimal("12.34"))
+        self.assertEqual([op["kind"] for op in body["walletOperations"]], ["TOP_UP", "CSG_CRDS", "TOP_UP"])
+        # The failed top-up is listed but not counted: 20.00 - 7.66 is the balance.
+        self.assertEqual(Decimal(str(body["walletOperationsTotalEur"])), Decimal("12.34"))
+        self.assertTrue(body["walletReconciled"])
         self.assertTrue(body["snapshotComplete"])
+        self.assertEqual([c.args[2] for c in download.await_args_list], [main.INVESTMENTS_URL, main.WALLET_URL])
         self.close.assert_awaited_once()
+
+    def test_a_wallet_that_does_not_add_up_is_reported_not_refused(self):
+        wallet = wallet_export(movement("Crédit du compte", "20,00 €"))
+        with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("19.90"))), \
+                patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), wallet])):
+            response = self.post("/portfolio", {"sessionState": '{"cookies": []}'})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["walletReconciled"])
+
+    def test_a_few_cents_of_rounding_still_reconcile(self):
+        wallet = wallet_export(movement("Crédit du compte", "20,00 €"))
+        with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("20.01"))), \
+                patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), wallet])):
+            response = self.post("/portfolio", {"sessionState": '{"cookies": []}'})
+        self.assertTrue(response.json()["walletReconciled"])
 
     def test_loans_that_disagree_with_the_schedule_are_not_returned(self):
         with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("0"))), \
-                patch.object(main, "_download_export", AsyncMock(return_value=export_bytes(900.0))):
+                patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(900.0), wallet_export()])):
             response = self.post("/portfolio", {"sessionState": '{"cookies": []}'})
         self.assertEqual((response.status_code, response.json()["detail"]), (502, "PORTFOLIO_INCOMPLETE"))
 

@@ -9,10 +9,11 @@ browser driven at human speed: a refused token is reported as CAPTCHA_BLOCKED.
 - `/initiate` fills the form with the e-mail and password, ticks "Se souvenir de moi"
   and returns the browser's cookies as `sessionState`. LPB asks for no second factor.
 - `/portfolio` replays the cookies, reads the wallet balance on the dashboard, then asks
-  the app for its own portfolio export (the "Télécharger au format .xls" button). LPB
-  answers the click with 204 and later pushes a short-lived signed S3 URL over
-  ActionCable (`ExportChannel`); the sidecar reads that frame, downloads the `.xlsx`
-  outside the browser and hands it to `export_parser`.
+  the app for its two exports: the portfolio ("Télécharger au format .xls" on
+  /fr/investissements: loans and instalments) and the wallet's operations (/fr/mon-compte/
+  portefeuille). LPB answers each request with 204 and later pushes a short-lived signed
+  S3 URL over ActionCable (`ExportChannel`); the sidecar reads that frame, downloads the
+  `.xlsx` outside the browser and hands it to `export_parser`.
 
 Credentials, session cookies, export URLs and financial data are never logged.
 """
@@ -27,11 +28,13 @@ from zoneinfo import ZoneInfo
 
 from camoufox.async_api import AsyncCamoufox
 from export_parser import (
+    LABEL_MAX_LENGTH,
     NAME_MAX_LENGTH,
     STATUS_MAX_LENGTH,
     PortfolioFormatError,
     parse_portfolio_export,
     parse_wallet_balance,
+    parse_wallet_export,
 )
 from fastapi import HTTPException
 from picsou_sidecar import configure_logging, create_app
@@ -53,6 +56,7 @@ APP_URL = "https://app.lapremierebrique.fr"
 SIGN_IN_URL = APP_URL + "/fr/users/sign_in"
 DASHBOARD_URL = APP_URL + "/?locale=fr"
 INVESTMENTS_URL = APP_URL + "/fr/investissements"
+WALLET_URL = APP_URL + "/fr/mon-compte/portefeuille"
 EXPORT_HOST = "la-premiere-brique-production.s3.eu-west-1.amazonaws.com"
 EXPORT_PATH_PREFIX = "/store/export/"
 PARIS = ZoneInfo("Europe/Paris")
@@ -72,6 +76,9 @@ NAVIGATION_TIMEOUT_MS = 30_000
 TOKEN_TIMEOUT_MS = 15_000
 EXPORT_TIMEOUT_SECONDS = 90
 SUBSCRIBE_TIMEOUT_SECONDS = 15
+# LPB rounds each withholding line to the cent: on a live account with ~500 of them the
+# operations summed one cent short of the balance, read in the same session (2026-12-04).
+WALLET_TOLERANCE_EUR = Decimal("0.05")
 DOWNLOAD_TIMEOUT_MS = 30_000
 RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
 TYPING_DELAY_MS = 90
@@ -126,13 +133,53 @@ class LoanPayload(BaseModel):
     late: bool
 
 
+class InstalmentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
+    kind: Literal["OPERATION", "RENTAL"]
+    number: int | None = Field(default=None, ge=0)
+    status: str = Field(min_length=1, max_length=STATUS_MAX_LENGTH)
+    paid: bool
+    dueOn: date | None
+    paidOn: date | None
+    amountEur: Decimal
+    capitalOwedBeforeEur: Decimal | None
+    interestEur: Decimal | None
+    capitalEur: Decimal | None
+    bonusEur: Decimal | None
+    penaltyEur: Decimal | None
+    extended: bool
+
+
+class WalletOperationPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operationId: str = Field(min_length=1, max_length=64)
+    kind: Literal[
+        "SUBSCRIPTION", "SUBSCRIPTION_CANCELLED", "REPAYMENT", "CSG_CRDS", "INCOME_TAX",
+        "TOP_UP", "WALLET_INTEREST", "GIFT_CODE", "WITHDRAWAL", "OTHER",
+    ]
+    label: str = Field(min_length=1, max_length=LABEL_MAX_LENGTH)
+    project: str | None = Field(default=None, max_length=NAME_MAX_LENGTH)
+    instalmentNumber: int | None = Field(default=None, ge=0)
+    method: str | None = Field(default=None, max_length=STATUS_MAX_LENGTH)
+    amountEur: Decimal
+    succeeded: bool
+    executedAt: datetime
+
+
 class PortfolioPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     currency: Literal["EUR"]
     loans: list[LoanPayload]
     loansTotalEur: Decimal = Field(ge=0)
+    instalments: list[InstalmentPayload]
     walletEur: Decimal = Field(ge=0)
+    walletOperations: list[WalletOperationPayload]
+    walletOperationsTotalEur: Decimal
+    walletReconciled: bool
     snapshotComplete: bool
     sessionState: str
 
@@ -545,34 +592,48 @@ class _ExportWatch:
             self.url.set_exception(HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE"))
 
 
-async def _download_export(page: Page, context: BrowserContext) -> bytes:
+async def _download_export(
+    page: Page, context: BrowserContext, url: str, trigger: str, *, submit: bool = False,
+) -> bytes:
+    """Open `url`, ask for its export, and download the file LPB pushes.
+
+    `trigger` is the export link, clicked; with `submit`, the export form, submitted.
+    """
     watch = _ExportWatch()
     page.on("websocket", watch.attach)
     page.on("close", watch.closed)
-    await _goto(page, INVESTMENTS_URL)
-    if _on_sign_in(page.url):
-        raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
-    button = page.locator("#export-button")
-    if not await button.count():
-        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-    # LPB broadcasts the URL once, to the channel's current listeners: ask only once the page
-    # listens. If no confirmation comes, ask anyway (the page may subscribe on the click).
     try:
-        await asyncio.wait_for(asyncio.shield(watch.subscribed), timeout=SUBSCRIBE_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError:
-        log.info("LPB export channel not confirmed before the click")
-    # The button sits in a `max-md:visually-hidden` block, which Camoufox's window may fall
-    # into: Playwright then refuses a mouse click. rails-ujs listens for the click event on
-    # the document, so dispatching it sends the same POST, visible or not.
-    await button.first.dispatch_event("click")
-    try:
-        url = await asyncio.wait_for(watch.url, timeout=EXPORT_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError as exc:
-        log.warning("LPB export never arrived")
-        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
-    # Outside the page (the guard keeps S3 off its hosts) and without redirects: the
-    # signed URL needs no cookie, and LPB's cookies are not scoped to S3 anyway.
-    response = await context.request.get(url, max_redirects=0, timeout=DOWNLOAD_TIMEOUT_MS)
+        await _goto(page, url)
+        if _on_sign_in(page.url):
+            raise HTTPException(status_code=401, detail="SESSION_EXPIRED")
+        button = page.locator(trigger)
+        if not await button.count():
+            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+        # LPB broadcasts the URL once, to the channel's current listeners: ask only once the
+        # page listens. If no confirmation comes, ask anyway (the page may subscribe on the click).
+        try:
+            await asyncio.wait_for(asyncio.shield(watch.subscribed), timeout=SUBSCRIBE_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            log.info("LPB export channel not confirmed before the click")
+        if submit:
+            # A real form (the wallet's): submitting it fires the submit event Turbo handles.
+            await button.first.evaluate("form => form.requestSubmit()")
+        else:
+            # The investments link sits in a `max-md:visually-hidden` block, which Camoufox's
+            # window may fall into: Playwright then refuses a mouse click. rails-ujs listens for
+            # the click event on the document, so dispatching it sends the same POST.
+            await button.first.dispatch_event("click")
+        try:
+            export_url = await asyncio.wait_for(watch.url, timeout=EXPORT_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError as exc:
+            log.warning("LPB export never arrived")
+            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
+    finally:
+        page.remove_listener("websocket", watch.attach)
+        page.remove_listener("close", watch.closed)
+    # Outside the page (the guard keeps S3 off its hosts) and without redirects: the signed
+    # URL needs no cookie, and LPB's cookies are not scoped to S3 anyway.
+    response = await context.request.get(export_url, max_redirects=0, timeout=DOWNLOAD_TIMEOUT_MS)
     if response.status != 200:
         log.warning("LPB export download failed (status=%s)", response.status)
         raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
@@ -607,10 +668,25 @@ async def portfolio(req: SessionRequest) -> dict:
     try:
         camoufox, browser, context, page = await _open(storage_state)
         wallet = await _wallet_balance(page)
-        snapshot = parse_portfolio_export(await _download_export(page, context), _today())
+        portfolio_file = await _download_export(page, context, INVESTMENTS_URL, "#export-button")
+        wallet_file = await _download_export(
+            page, context, WALLET_URL, 'form[action$="/portefeuille/exports"]', submit=True,
+        )
+        snapshot = parse_portfolio_export(portfolio_file, _today())
         if not snapshot.pop("scheduleMatches"):
             raise PortfolioFormatError("PORTFOLIO_INCOMPLETE")
-        snapshot.update(walletEur=wallet, snapshotComplete=True, sessionState=await _session_state(context))
+        operations = parse_wallet_export(wallet_file)
+        operations_total = sum((op["amountEur"] for op in operations if op["succeeded"]), Decimal("0.00"))
+        snapshot.update(
+            walletEur=wallet,
+            walletOperations=operations,
+            walletOperationsTotalEur=operations_total,
+            # Reported, not refused: the balance is LPB's own figure; the backend decides what an
+            # unreconciled wallet means (a movement landing between the reads, a missing line).
+            walletReconciled=abs(operations_total - wallet) <= WALLET_TOLERANCE_EUR,
+            snapshotComplete=True,
+            sessionState=await _session_state(context),
+        )
         return PortfolioPayload.model_validate(snapshot).model_dump()
     except PortfolioFormatError as exc:
         log.warning("LPB export rejected (code=%s)", exc.code)

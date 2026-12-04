@@ -6,8 +6,8 @@
 
 La Première Brique (LPB) is a French real-estate crowdlending platform: members lend to property
 operations (and a few rental products) through many small loans, each repaid on its own schedule.
-It has no API for members, so a browser sidecar signs in as the member and downloads the portfolio
-export the web app offers. This note covers the sidecar only; the backend connector that writes
+It has no API for members, so a browser sidecar signs in as the member and downloads the two exports
+the web app offers: the portfolio (loans and instalments) and the wallet's operations. This note covers the sidecar only; the backend connector that writes
 `CROWDFUNDING` accounts from it comes in a later pull request (issue #1045).
 
 ## How it works
@@ -30,8 +30,9 @@ runs a headful Camoufox (Firefox, `humanize=True`) under the shared Xvfb entrypo
    S3 URL over ActionCable (`/cable`, `ExportChannel`, `message.export_url`) to the channel's current
    listeners, so the sidecar clicks once the page's subscription is confirmed (or after 15 s). It reads
    that frame from the page's WebSocket, downloads the file outside the page (no redirect, only from LPB's
-   bucket under `/store/export/`) and parses it. A redirect back to the sign-in page is
-   `SESSION_EXPIRED`.
+   bucket under `/store/export/`) and parses it. It then does the same on `/fr/mon-compte/portefeuille`,
+   whose export form (`POST /fr/mon-compte/portefeuille/exports`) yields every wallet operation since
+   the account opened. A redirect back to the sign-in page is `SESSION_EXPIRED`.
 
 The export has three sheets, each a note line, a header line, then rows; columns are found by header:
 
@@ -43,6 +44,18 @@ The export has three sheets, each a note line, a header line, then rows; columns
   next scheduled instalment, or nothing is returned (`PORTFOLIO_INCOMPLETE`). A project with no
   scheduled instalment yet (its collection still open) is left out of that check.
 
+`/portfolio` returns every loan, every instalment of the schedule (paid or scheduled, gross, with
+its capital, interest, bonus and penalty parts), the wallet balance and every wallet operation. Each
+operation has a kind read from its label: `SUBSCRIPTION`, `SUBSCRIPTION_CANCELLED`, `REPAYMENT` (with
+its project and instalment number), `CSG_CRDS`, `INCOME_TAX`, `TOP_UP`, `WALLET_INTEREST`, `GIFT_CODE`,
+`WITHDRAWAL` or `OTHER`. LPB credits a repayment gross, then debits the CSG / CRDS and the income-tax
+advance as two operations: the net is their sum. `walletReconciled` says whether the successful
+operations add up to the dashboard balance within 5 cents: LPB rounds each withholding line to the
+cent, and on a live account with about 500 of them the sum was one cent short of the balance, read in
+the same session. A larger gap (a movement landing between the reads, a missing line) is reported, not
+refused; `walletOperationsTotalEur` carries the sum. `operationId` hashes the label, amount and execution time (numbered when
+several lines share all three), since the export has no id either.
+
 The export carries no loan id: `loanId` is a hash of the product, the project name and the collection
 date (the member's own subscription date, set on every row), so it is stable from one export to the
 next. Two subscriptions to one project on one day are one
@@ -51,7 +64,8 @@ loan. One browser runs at a time.
 ### Key files
 
 - `services/premiere-brique-auth/main.py` — endpoints, browser plumbing, request guard, export socket
-- `services/premiere-brique-auth/export_parser.py` — loans, late detection, schedule check, wallet text
+- `services/premiere-brique-auth/export_parser.py` — loans, instalments, late detection, schedule check,
+  wallet operations and balance text
 - `services/premiere-brique-auth/xlsx.py` — bounded, standard-library `.xlsx` reader
 - `backend-rs/src/sidecars.tsv`, `docker/*.yml`, `charts/picsou/values.yaml` — wiring
   (`PREMIERE_BRIQUE_AUTH_URL`, Compose profile `premiere-brique`)
@@ -72,7 +86,9 @@ loan. One browser runs at a time.
 - The reCAPTCHA score varies between attempts from the same address: a sign-in may need a retry later.
   The sidecar never retries on its own.
 - LPB withholds CSG/CRDS and the income-tax advance on every interest payment: the wallet only ever
-  receives the net amount. The portfolio export holds gross figures only; that does not change balances.
+  keeps the net amount. The portfolio export holds gross figures only; the wallet export has the
+  withholdings as their own operations.
+- On the wallet page the export is a real form: it is submitted (`requestSubmit`), not clicked.
 - The export link sits in a `max-md:visually-hidden` block: in Camoufox's window it can be 1 px, and
   Playwright refuses to click it. The sidecar dispatches the click event instead (rails-ujs handles it
   from the document).

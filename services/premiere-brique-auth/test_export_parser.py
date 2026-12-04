@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from export_parser import (
     OPERATION_SHEET,
+    parse_wallet_export,
     RENTAL_SHEET,
     SCHEDULE_SHEET,
     PortfolioFormatError,
@@ -214,6 +215,80 @@ class PortfolioExportTest(unittest.TestCase):
     def test_bytes_that_are_not_a_workbook_are_a_format_change(self):
         with self.assertRaises(PortfolioFormatError):
             parse_portfolio_export(b"<html>not a file</html>", TODAY)
+
+
+WALLET_HEADER = ["Nature de la transaction", "Moyen de paiement", "Détails", "Montant", "Statut", "Date d’exécution"]
+
+
+def wallet_export(*rows):
+    return workbook({"Feuil1": [WALLET_HEADER, *rows]})
+
+
+def movement(label, amount, when="10/03/2026 09:15:00", status="Réussi", method="Transfert"):
+    return [label, method, "", amount, status, when]
+
+
+class WalletExportTest(unittest.TestCase):
+    def test_each_nature_gets_its_kind(self):
+        operations = parse_wallet_export(wallet_export(
+            movement("Souscription au projet Projet Alpha 🎄", "-500,00 €"),
+            movement("Annulation de la souscription au projet Projet Alpha 🎄", "500,00 €"),
+            movement("Remboursement mensualité nº12 liée au projet Projet Beta ", "41,25 €"),
+            movement("CSG/CRDS", "-1,72 €"),
+            movement("Prélèvement IR", "-1,28 €"),
+            movement("Crédit du compte", "1 000,00 €", method="Carte de crédit"),
+            movement("Intérêts du solde rémunéré", "0,12 €"),
+            movement("Rémunération code cadeau - Projet Gamma", "5,00 €"),
+            movement("Virement mystère", "1,00 €"),
+        ))
+        self.assertEqual([op["kind"] for op in operations], [
+            "SUBSCRIPTION", "SUBSCRIPTION_CANCELLED", "REPAYMENT", "CSG_CRDS", "INCOME_TAX",
+            "TOP_UP", "WALLET_INTEREST", "GIFT_CODE", "OTHER",
+        ])
+        repayment = operations[2]
+        self.assertEqual((repayment["project"], repayment["instalmentNumber"]), ("Projet Beta", 12))
+        self.assertEqual(operations[0]["project"], "Projet Alpha 🎄")
+        self.assertEqual(operations[3]["amountEur"], Decimal("-1.72"))
+        self.assertEqual(operations[5]["method"], "Carte de crédit")
+
+    def test_a_failed_operation_is_kept_and_marked(self):
+        [only] = parse_wallet_export(wallet_export(movement("Crédit du compte", "50,00 €", status="Échec")))
+        self.assertFalse(only["succeeded"])
+
+    def test_the_execution_time_is_read(self):
+        [only] = parse_wallet_export(wallet_export(movement("CSG/CRDS", "-1,00 €", when="01/02/2026 23:59:58")))
+        self.assertEqual(only["executedAt"].isoformat(), "2026-02-01T23:59:58")
+
+    def test_operation_ids_are_stable_and_tell_identical_lines_apart(self):
+        rows = [movement("CSG/CRDS", "-1,00 €"), movement("CSG/CRDS", "-1,00 €"), movement("CSG/CRDS", "-2,00 €")]
+        first = [op["operationId"] for op in parse_wallet_export(wallet_export(*rows))]
+        second = [op["operationId"] for op in parse_wallet_export(wallet_export(*rows))]
+        self.assertEqual(first, second)
+        self.assertEqual(len(set(first)), 3)
+
+    def test_an_unreadable_date_or_a_missing_column_is_a_format_change(self):
+        for data in (
+            wallet_export(movement("CSG/CRDS", "-1,00 €", when="hier")),
+            workbook({"Feuil1": [WALLET_HEADER[:3], ["CSG/CRDS", "Transfert", ""]]}),
+        ):
+            with self.subTest(), self.assertRaises(PortfolioFormatError):
+                parse_wallet_export(data)
+
+
+class InstalmentsTest(unittest.TestCase):
+    def test_every_instalment_comes_back_with_its_split(self):
+        data = export(
+            [loan("Projet Alpha", "Finalisée", 1000.0, 250.0)],
+            [instalment("Projet Alpha", "Payée", 1000.0, "01/03/2026"),
+             instalment("Projet Alpha", "Programmée", 750.0, "01/07/2026")],
+        )
+        paid, scheduled = parse_portfolio_export(data, TODAY)["instalments"]
+        self.assertEqual((paid["project"], paid["kind"], paid["number"]), ("Projet Alpha", "OPERATION", 1))
+        self.assertEqual((paid["paid"], scheduled["paid"]), (True, False))
+        self.assertEqual(scheduled["dueOn"], date(2026, 7, 1))
+        self.assertEqual(scheduled["capitalOwedBeforeEur"], Decimal("750.00"))
+        self.assertEqual(paid["interestEur"], Decimal("50.00"))
+        self.assertFalse(paid["extended"])
 
 
 class XlsxReaderTest(unittest.TestCase):

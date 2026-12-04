@@ -18,7 +18,7 @@ keeps in step.
 
 import hashlib
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -46,6 +46,38 @@ SCHEDULE_PROJECT = "Projet"
 SCHEDULE_STATUS = "Statut"
 SCHEDULE_CAPITAL_OWED = "Capital restant dû avant paiement (€)"
 SCHEDULE_DUE = "Date d'échéance (JJ/MM/AAAA)"
+SCHEDULE_TYPE = "Type de projet"
+SCHEDULE_NUMBER = "Échéance"
+SCHEDULE_AMOUNT = "Montant à payer (€)"
+SCHEDULE_INTEREST = "Part des intérêts / coupon (€)"
+SCHEDULE_CAPITAL = "Part du capital (€)"
+SCHEDULE_BONUS = "Part du bonus (€)"
+SCHEDULE_PENALTY = "Part de la pénalité (€)"
+SCHEDULE_EXTENSION = "Prolongation ?"
+SCHEDULE_PAID_ON = "Date de paiement (JJ/MM/AAAA)"
+PAID_STATUS = "payée"
+
+WALLET_NATURE = "Nature de la transaction"
+WALLET_METHOD = "Moyen de paiement"
+WALLET_AMOUNT = "Montant"
+WALLET_STATUS = "Statut"
+WALLET_EXECUTED = "Date d’exécution"
+WALLET_SUCCEEDED = "réussi"
+LABEL_MAX_LENGTH = 200
+# The wallet export's natures (2026-12-04), most specific first: the kind, then the project
+# and instalment number when the label names them.
+WALLET_KINDS = (
+    ("SUBSCRIPTION_CANCELLED", re.compile(r"^annulation de la souscription au projet (?P<project>.+)$", re.I)),
+    ("SUBSCRIPTION", re.compile(r"^souscription au projet (?P<project>.+)$", re.I)),
+    ("REPAYMENT", re.compile(r"^remboursement mensualité n\D{0,3}(?P<number>\d+) liée au projet (?P<project>.+)$", re.I)),
+    ("REPAYMENT", re.compile(r"^remboursement .*projet (?P<project>.+)$", re.I)),
+    ("CSG_CRDS", re.compile(r"^csg\s*/\s*crds$", re.I)),
+    ("INCOME_TAX", re.compile(r"^prélèvement ir$", re.I)),
+    ("TOP_UP", re.compile(r"^crédit du compte$", re.I)),
+    ("WALLET_INTEREST", re.compile(r"^intérêts du solde rémunéré$", re.I)),
+    ("GIFT_CODE", re.compile(r"^rémunération code cadeau\b", re.I)),
+    ("WITHDRAWAL", re.compile(r"^retrait\b", re.I)),
+)
 
 REPAID_STATUSES = ("remboursée", "remboursé", "terminée", "terminé")
 SCHEDULED_STATUS = "programmée"
@@ -218,9 +250,97 @@ def parse_portfolio_export(data: bytes, today: date) -> dict[str, Any]:
     return {
         "currency": "EUR",
         "loans": loans,
+        "instalments": _instalments(sheets[SCHEDULE_SHEET]),
         "loansTotalEur": sum((loan["valueEur"] for loan in loans), Decimal("0.00")),
         "scheduleMatches": matches,
     }
+
+
+def _instalments(rows: list[list[str]]) -> list[dict[str, Any]]:
+    """Every instalment of the schedule sheet, paid or scheduled, gross of tax."""
+    columns, body = _table(rows, (SCHEDULE_PROJECT, SCHEDULE_STATUS, SCHEDULE_AMOUNT, SCHEDULE_DUE))
+    instalments = []
+    for row in body:
+        project = _cell(row, columns, SCHEDULE_PROJECT)
+        status = _cell(row, columns, SCHEDULE_STATUS)
+        number = _cell(row, columns, SCHEDULE_NUMBER)
+        if not project or not status or (number and not number.isdigit()):
+            raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
+        instalments.append({
+            "project": project[:NAME_MAX_LENGTH],
+            "kind": "RENTAL" if _cell(row, columns, SCHEDULE_TYPE).casefold().startswith("locatif") else "OPERATION",
+            "number": int(number) if number else None,
+            "status": status[:STATUS_MAX_LENGTH],
+            "paid": status.casefold() == PAID_STATUS,
+            "dueOn": _date(_cell(row, columns, SCHEDULE_DUE)),
+            "paidOn": _date(_cell(row, columns, SCHEDULE_PAID_ON)),
+            "amountEur": _amount(_cell(row, columns, SCHEDULE_AMOUNT)),
+            "capitalOwedBeforeEur": _optional_amount(_cell(row, columns, SCHEDULE_CAPITAL_OWED)),
+            "interestEur": _optional_amount(_cell(row, columns, SCHEDULE_INTEREST)),
+            "capitalEur": _optional_amount(_cell(row, columns, SCHEDULE_CAPITAL)),
+            "bonusEur": _optional_amount(_cell(row, columns, SCHEDULE_BONUS)),
+            "penaltyEur": _optional_amount(_cell(row, columns, SCHEDULE_PENALTY)),
+            "extended": _cell(row, columns, SCHEDULE_EXTENSION).casefold() == "oui",
+        })
+    return instalments
+
+
+def _executed_at(value: str) -> datetime:
+    try:
+        return datetime.strptime(value.strip(), "%d/%m/%Y %H:%M:%S")
+    except ValueError as exc:
+        raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED") from exc
+
+
+def _wallet_kind(label: str) -> tuple[str, str | None, int | None]:
+    for kind, pattern in WALLET_KINDS:
+        match = pattern.match(label.strip())
+        if match:
+            groups = match.groupdict()
+            number = groups.get("number")
+            return kind, (groups.get("project") or "").strip()[:NAME_MAX_LENGTH] or None, int(number) if number else None
+    return "OTHER", None, None
+
+
+def parse_wallet_export(data: bytes) -> list[dict[str, Any]]:
+    """Every wallet operation since the account opened, signed, with its kind.
+
+    LPB writes a repayment gross, then the CSG / CRDS and income-tax withholdings as two
+    debits: the wallet only ever keeps the net. `executedAt` is LPB's local (Paris) time.
+    `operationId` is stable from one export to the next: the export has no id, so it hashes
+    the label, amount and time, numbered when several operations share all three.
+    """
+    try:
+        sheets = read_sheets(data)
+    except XlsxError as exc:
+        raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED") from exc
+    if len(sheets) != 1:
+        raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
+    columns, body = _table(next(iter(sheets.values())), (WALLET_NATURE, WALLET_AMOUNT, WALLET_STATUS, WALLET_EXECUTED))
+    seen: dict[str, int] = {}
+    operations = []
+    for row in body:
+        label = _cell(row, columns, WALLET_NATURE)
+        status = _cell(row, columns, WALLET_STATUS)
+        if not label or not status:
+            raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
+        amount = _amount(_cell(row, columns, WALLET_AMOUNT))
+        executed_at = _executed_at(_cell(row, columns, WALLET_EXECUTED))
+        key = f"{label}|{amount}|{executed_at.isoformat()}"
+        seen[key] = seen.get(key, 0) + 1
+        kind, project, number = _wallet_kind(label)
+        operations.append({
+            "operationId": hashlib.sha256(f"{key}|{seen[key]}".encode()).hexdigest()[:24],
+            "kind": kind,
+            "label": label[:LABEL_MAX_LENGTH],
+            "project": project,
+            "instalmentNumber": number,
+            "method": _cell(row, columns, WALLET_METHOD)[:STATUS_MAX_LENGTH] or None,
+            "amountEur": amount,
+            "succeeded": status.casefold() == WALLET_SUCCEEDED,
+            "executedAt": executed_at,
+        })
+    return operations
 
 
 def parse_wallet_balance(text: str) -> Decimal:
