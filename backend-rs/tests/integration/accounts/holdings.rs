@@ -771,3 +771,143 @@ async fn long_holding_ticker_persists_across_classification_and_downstream_table
         .await;
     assert_eq!(bad.status, 400, "{}", bad.text());
 }
+
+#[tokio::test]
+async fn batch_holdings_never_falls_back_to_ticker_for_an_isin_line() {
+    use std::collections::{BTreeSet, HashMap};
+    use std::sync::Mutex;
+
+    use chrono::NaiveDate;
+    use picsou::accounts::positions::CryptoLogoRead;
+    use picsou::ledger::prices::{PriceRead, Quote};
+    use rust_decimal::Decimal;
+
+    struct RecordingPrices {
+        tickers: Mutex<Vec<(BTreeSet<String>, bool)>>,
+        isins: Mutex<Vec<BTreeSet<String>>>,
+        aapl_price: Decimal,
+    }
+
+    #[async_trait::async_trait]
+    impl PriceRead for RecordingPrices {
+        async fn quotes(
+            &self,
+            tickers: &BTreeSet<String>,
+            crypto_only: bool,
+            today: NaiveDate,
+        ) -> HashMap<String, Quote> {
+            self.tickers
+                .lock()
+                .unwrap()
+                .push((tickers.clone(), crypto_only));
+            let mut out = HashMap::new();
+            if !crypto_only && tickers.contains("AAPL") {
+                out.insert(
+                    "AAPL".to_owned(),
+                    Quote {
+                        price: self.aapl_price,
+                        as_of: today,
+                        live: true,
+                    },
+                );
+            }
+            if !crypto_only && tickers.contains("MULYF") {
+                out.insert(
+                    "MULYF".to_owned(),
+                    Quote {
+                        price: Decimal::from(376),
+                        as_of: today,
+                        live: true,
+                    },
+                );
+            }
+            out
+        }
+
+        async fn isin_quotes(
+            &self,
+            isins: &BTreeSet<String>,
+            _today: NaiveDate,
+        ) -> HashMap<String, Quote> {
+            self.isins.lock().unwrap().push(isins.clone());
+            // ISIN sources return nothing for LU1829219390.
+            HashMap::new()
+        }
+
+        async fn fx_rate_eur(&self, _currency: &str) -> Option<Decimal> {
+            None
+        }
+    }
+
+    struct NoCryptoLogos;
+
+    #[async_trait::async_trait]
+    impl CryptoLogoRead for NoCryptoLogos {
+        async fn logo_urls(&self, _tickers: &BTreeSet<String>) -> HashMap<String, String> {
+            HashMap::new()
+        }
+    }
+
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    let cto = simple(&app, alice, "COMPTE_TITRES", "0").await;
+
+    holding(&app, pea, "MULYF", "80.00000000", Some("3.81000000")).await;
+    sql(
+        &app,
+        &format!(
+            "UPDATE account_holding SET isin = 'LU1829219390', provider_value_eur = 352.80000000 \
+             WHERE account_id = {pea} AND ticker = 'MULYF'"
+        ),
+    )
+    .await;
+    holding(&app, cto, "AAPL", "2.00000000", Some("180.00000000")).await;
+    // Also seed a recorded price for MULYF in the DB so the HTTP batch check verifies parity.
+    price(&app, "MULYF", "376.28000000").await;
+
+    let prices = RecordingPrices {
+        tickers: Mutex::new(Vec::new()),
+        isins: Mutex::new(Vec::new()),
+        aapl_price: Decimal::from(200),
+    };
+    let mut conn = app.state.db.pool_handle();
+    let result = picsou::accounts::holdings::owned_holdings_batch(
+        &mut conn,
+        &prices,
+        &NoCryptoLogos,
+        &[pea, cto],
+        alice,
+        app.state.clock.today(),
+    )
+    .await
+    .expect("owned_holdings_batch");
+
+    assert_eq!(
+        *prices.isins.lock().unwrap(),
+        vec![BTreeSet::from(["LU1829219390".to_owned()])]
+    );
+    let ticker_calls = prices.tickers.lock().unwrap().clone();
+    assert_eq!(
+        ticker_calls,
+        vec![(BTreeSet::from(["AAPL".to_owned()]), false)],
+        "owned_holdings_batch must never ask for an ISIN line's ticker when ISIN lookup misses"
+    );
+    assert_eq!(
+        result[&pea][0].current_value_eur,
+        Some("352.80000000".parse().unwrap())
+    );
+    assert_eq!(
+        result[&cto][0].current_value_eur,
+        Some("400.00000000".parse().unwrap())
+    );
+
+    // HTTP parity check against GET /api/accounts/{id}/holdings.
+    let batch = get_json(&client, &format!("/api/accounts/holdings?accountIds={pea}")).await;
+    let single = get_json(&client, &format!("/api/accounts/{pea}/holdings")).await;
+    assert_eq!(batch[pea.to_string()], single);
+    assert_eq!(
+        num(&batch[pea.to_string()][0]["currentValueEur"]),
+        "352.80000000"
+    );
+}
