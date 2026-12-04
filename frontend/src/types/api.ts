@@ -428,6 +428,8 @@ export interface Account {
   contract?: LifeContract | null
   /** True for a synced BPCE insurer contract (Caisse d'Epargne or Banque Populaire PER / assurance-vie). */
   isInsurerContract?: boolean
+  /** True when the member can switch this synced Enable Banking cash-ledger account to manual (#560). */
+  canTakeOver?: boolean
 }
 
 /**
