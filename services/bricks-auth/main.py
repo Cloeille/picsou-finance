@@ -37,7 +37,13 @@ from playwright.async_api import (
     Route,
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from portfolio_parser import NAME_MAX_LENGTH, PortfolioFormatError, contracts, parse_snapshot
+from portfolio_parser import (
+    NAME_MAX_LENGTH,
+    PROPERTY_ID_MAX_LENGTH,
+    PortfolioFormatError,
+    contracts,
+    parse_snapshot,
+)
 
 log = configure_logging("bricks-auth")
 
@@ -65,29 +71,33 @@ REQUEST_TIMEOUT_SECONDS = 20
 REQUEST_EVALUATE_GRACE_SECONDS = 5
 PENDING_TTL_SECONDS = 300
 RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
+# The backend connector waits 150 s for `/portfolio`, and opening the page can take
+# 60 s (navigation and challenge): the reads, one per ongoing contract, get the rest.
+PORTFOLIO_READ_BUDGET_SECONDS = 75
 # One headful Camoufox read a portfolio at about 980 MiB of anonymous memory in the
 # 1 GiB container (measured 2026-12-02): a second browser would get it OOM-killed.
 MAX_CONCURRENT_BROWSERS = 1
 _browsers = 0
 _browser_lock = asyncio.Lock()
+_closing: set[asyncio.Task] = set()
 
 
 class InitiateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", repr=False)
 
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=200)
 
 
 class CompleteRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", repr=False)
 
     processId: str = Field(min_length=1, max_length=100)
-    code: str = Field(pattern=r"^\d{4,10}$")
+    code: str = Field(pattern=r"^[0-9]{4,10}$")
 
 
 class SessionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", repr=False)
 
     sessionState: str = Field(min_length=2, max_length=2_000_000)
 
@@ -110,7 +120,7 @@ class SessionResponse(BaseModel):
 class ContractPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    propertyId: str = Field(min_length=1, max_length=100)
+    propertyId: str = Field(min_length=1, max_length=PROPERTY_ID_MAX_LENGTH)
     name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
     refunded: bool
     valueEur: Decimal = Field(ge=0)
@@ -147,7 +157,22 @@ async def _close_resources(
     browser: Browser | None,
     camoufox: AsyncCamoufox | None,
 ) -> None:
-    """Also frees the browser slot, which `camoufox` being set means is held, once closed."""
+    """Also frees the browser slot, which `camoufox` being set means is held, once closed.
+
+    The teardown runs in its own task that a cancelled caller (a client that hung
+    up, a sweep) cannot stop half-way: a Firefox still alive must keep its slot.
+    """
+    task = asyncio.ensure_future(_teardown(context, browser, camoufox))
+    _closing.add(task)
+    task.add_done_callback(_closing.discard)
+    await asyncio.shield(task)
+
+
+async def _teardown(
+    context: BrowserContext | None,
+    browser: Browser | None,
+    camoufox: AsyncCamoufox | None,
+) -> None:
     try:
         for resource, close in (
             (context, lambda: context.close()),
@@ -185,12 +210,21 @@ def _is_allowed_url(url: str) -> bool:
         return (
             parsed.scheme == "https"
             and parsed.port in (None, 443)
-            and not parsed.username
-            and not parsed.password
+            # `https://@app.bricks.co/` has an empty user name, which is still userinfo.
+            and parsed.username is None
+            and parsed.password is None
             and any(host == allowed or host.endswith("." + allowed) for allowed in ALLOWED_HOSTS)
         )
-    except ValueError:
-        return False
+    except (ValueError, TypeError, AttributeError):
+        return False  # an unreadable URL is not allowed
+
+
+def _host(url: str) -> str:
+    """The host name alone, for a log line: never the URL, its query or any page content."""
+    try:
+        return (urlsplit(url).hostname or "unparsable")[:100]
+    except (ValueError, TypeError, AttributeError):
+        return "unparsable"
 
 
 async def _open(
@@ -198,12 +232,13 @@ async def _open(
 ) -> tuple[AsyncCamoufox, Browser, BrowserContext, Page]:
     """A browser on app.bricks.co past Cloudflare's challenge, or raises having released it."""
     await _acquire_browser_slot()
-    # Headful under the container's Xvfb (entrypoint.sh), like the other Camoufox
-    # sidecars; Camoufox sets a consistent Firefox user agent and fingerprint itself.
-    camoufox = AsyncCamoufox(headless=False, os="linux", locale="fr-FR", block_webrtc=True)
+    camoufox: AsyncCamoufox | None = None
     browser: Browser | None = None
     context: BrowserContext | None = None
     try:
+        # Headful under the container's Xvfb (entrypoint.sh), like the other Camoufox
+        # sidecars; Camoufox sets a consistent Firefox user agent and fingerprint itself.
+        camoufox = AsyncCamoufox(headless=False, os="linux", locale="fr-FR", block_webrtc=True)
         browser = await camoufox.__aenter__()
         # Cookies only: restoring `origins` (localStorage) makes Playwright intercept a
         # throwaway page with bypassServiceWorker, which Camoufox's Firefox refuses while
@@ -219,6 +254,8 @@ async def _open(
         if not await _past_challenge(page):
             raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
     except BaseException:
+        if camoufox is None:
+            await _release_browser_slot()  # no browser to close: only the slot is held
         await _close_resources(context, browser, camoufox)
         raise
     return camoufox, browser, context, page
@@ -295,15 +332,26 @@ class _Guard:
         if request in self.aborted:
             self.aborted.discard(request)  # refused before it left the browser
             return
-        if self.closing is None and _refused(request):
-            # Host name only: never the URL, its query or any page content.
+        if self.closing is not None:
+            return
+        try:
+            if not _refused(request):
+                return
             hop = next((h for h in _redirect_hops(request) if not _is_allowed_url(h.url)), request)
-            host = (urlsplit(hop.url).hostname or "unparsable")[:100]
+            host = _host(hop.url)
             if not _escaped(request):
                 log.info("Bricks page third-party sub-resource went out: %s", host)
                 return
-            log.warning("Bricks browser left the allowed hosts (%s): closing it", host)
-            self.closing = asyncio.ensure_future(self.context.close())
+        except Exception:
+            host = "unparsable"  # an unreadable request is judged by the strictest rule
+        log.warning("Bricks browser left the allowed hosts (%s): closing it", host)
+        self.closing = asyncio.ensure_future(self._close())
+
+    async def _close(self) -> None:
+        try:
+            await self.context.close()
+        except Exception:
+            pass  # already closed: the call in flight fails either way
 
 
 async def _guard_requests(context: BrowserContext) -> None:
@@ -548,12 +596,13 @@ async def _read_portfolio(page: Page) -> dict[str, Any]:
 async def portfolio(req: SessionRequest) -> dict:
     """Every contract and the wallet, read in one browser session, with the refreshed session."""
     storage_state = _decode_session(req.sessionState)
+    await _pending.expire()
     camoufox: AsyncCamoufox | None = None
     browser: Browser | None = None
     context: BrowserContext | None = None
     try:
         camoufox, browser, context, page = await _open(storage_state)
-        snapshot = await _read_portfolio(page)
+        snapshot = await asyncio.wait_for(_read_portfolio(page), timeout=PORTFOLIO_READ_BUDGET_SECONDS)
         snapshot["sessionState"] = await _session_state(context)
         return PortfolioPayload.model_validate(snapshot).model_dump()
     except PortfolioFormatError as exc:
@@ -561,6 +610,9 @@ async def portfolio(req: SessionRequest) -> dict:
         raise HTTPException(status_code=502, detail=exc.code) from exc
     except ValidationError as exc:
         raise HTTPException(status_code=502, detail="INVALID_DATA") from exc
+    except asyncio.TimeoutError as exc:
+        log.warning("Bricks portfolio read ran out of time")
+        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
     except HTTPException:
         raise
     except Exception as exc:

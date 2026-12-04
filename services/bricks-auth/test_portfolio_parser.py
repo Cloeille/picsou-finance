@@ -66,6 +66,14 @@ class ParseSnapshotTest(unittest.TestCase):
         properties["refunded"][0]["propertyId"] = "p-1"
         self.assert_refused("UPSTREAM_FORMAT_CHANGED", properties=properties)
 
+    def test_an_id_that_is_not_one_path_segment_is_refused(self):
+        # `main` puts each id in a URL path: `.` and `..` would walk up it with the member's cookies.
+        for property_id in ("", " ", ".", "..", " .. ", "x" * 101):
+            with self.subTest(property_id=property_id):
+                properties = copy.deepcopy(PROPERTIES)
+                properties["ongoing"][0]["propertyId"] = property_id
+                self.assert_refused("UPSTREAM_FORMAT_CHANGED", properties=properties)
+
     def test_a_missing_list_is_refused(self):
         self.assert_refused("UPSTREAM_FORMAT_CHANGED", properties={"ongoing": [], "total": {"value": 0}})
 

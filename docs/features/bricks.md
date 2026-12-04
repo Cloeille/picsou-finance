@@ -32,7 +32,8 @@ endpoints the app calls, as same-origin-with-credentials `fetch`es:
    (refunded ones at 0), the contracts' total and the wallet in euros, with the refreshed
    `sessionState`. One browser runs at a time: a portfolio read took about 980 MiB of the
    container's 1 GiB, so a second call while one runs (a login waiting for its code included)
-   gets `UPSTREAM_UNAVAILABLE`.
+   gets `UPSTREAM_UNAVAILABLE`. The reads after the page opens get 75 seconds in all, inside the
+   backend's 150, or answer `UPSTREAM_UNAVAILABLE`.
 
 A session lived 30 days on the account this was verified against (better-auth `expiresAt`).
 
@@ -64,6 +65,13 @@ A session lived 30 days on the account this was verified against (better-auth `e
   off-list request; afterwards, an off-list request that could carry secrets (navigation, write verb,
   body, or a query on anything but a script or stylesheet) closes the browser, while a passive script
   load (Bricks loads `static.cloudflareinsights.com` and `cdp-eu.customer.io`) is only logged by host.
+  A request the guard cannot read is judged by the strictest rule and closes the browser.
+- The browser slot is freed only once Firefox is closed. The teardown runs in its own shielded task,
+  so a client that hangs up mid-close cannot free the slot while the old browser still holds its
+  memory and let a second one start.
+- Each `propertyId` goes into a URL path. The parser refuses `.`, `..` and ids over 100 characters
+  (`UPSTREAM_FORMAT_CHANGED`) before any detail read: percent-encoding keeps `.` and `..` as they are,
+  and the browser would resolve them as dot segments with the member's cookies.
 - A stored session is restored from its cookies only. Restoring its `origins` (localStorage) makes
   Playwright intercept a throwaway page with `bypassServiceWorker`, which Camoufox's Firefox refuses
   while the context blocks service workers: every sync then failed with `UPSTREAM_UNAVAILABLE`.

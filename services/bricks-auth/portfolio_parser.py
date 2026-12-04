@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 NAME_MAX_LENGTH = 200
+PROPERTY_ID_MAX_LENGTH = 100
 
 
 class PortfolioFormatError(Exception):
@@ -43,6 +44,14 @@ def _name(value: Any) -> str:
     return _text(value)[:NAME_MAX_LENGTH]
 
 
+def _property_id(value: Any) -> str:
+    """An id `main` puts in a URL path: a bare `.` or `..` survives encoding as a dot segment."""
+    property_id = _text(value)
+    if property_id in (".", "..") or len(property_id) > PROPERTY_ID_MAX_LENGTH:
+        raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
+    return property_id
+
+
 def contracts(properties: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The ongoing and refunded entries of `/investor/portfolio/properties`, each id once."""
     if not isinstance(properties, dict):
@@ -54,7 +63,7 @@ def contracts(properties: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any
     for entry in ongoing + refunded:
         if not isinstance(entry, dict):
             raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
-        property_id = _text(entry.get("propertyId"))
+        property_id = _property_id(entry.get("propertyId"))
         if property_id in seen:
             # One account per contract: the same id twice would write it from two reads.
             raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")

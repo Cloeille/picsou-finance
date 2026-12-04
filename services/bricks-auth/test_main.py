@@ -1,5 +1,6 @@
 """The page stays on Bricks, and a wrong code keeps the login open while a spent one closes it."""
 
+import asyncio
 import json
 import os
 import time
@@ -31,6 +32,8 @@ class AllowedUrlTest(unittest.TestCase):
             "http://app.bricks.co/",
             "https://app.bricks.co:8443/",
             "https://user:pw@app.bricks.co/",
+            "https://@app.bricks.co/",
+            "https://[app.bricks.co/",
             "https://evilbricks.co/",
             "https://bricks.co.example.com/",
             "https://example.com/?next=https://app.bricks.co/",
@@ -120,6 +123,16 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
         self.guard.observe(unreadable)
         await self.guard.closing
         self.context.close.assert_awaited_once()
+
+    async def test_an_unparsable_hop_closes_the_browser(self):
+        self.guard.observe(request("https://api.bricks.co/x", "https://[evil.example/", navigation=True))
+        await self.guard.closing
+        self.context.close.assert_awaited_once()
+
+    async def test_closing_an_already_closed_browser_raises_nothing(self):
+        self.context.close.side_effect = main.PlaywrightError("Target closed")
+        self.guard.observe(request("https://tracker.example/collect", method="POST"))
+        await self.guard.closing
 
     async def test_a_chain_that_stayed_on_bricks_is_fine(self):
         self.guard.observe(request("https://app.bricks.co/", "https://api.bricks.co/x"))
@@ -248,6 +261,35 @@ class SavedSessionTest(unittest.IsolatedAsyncioTestCase):
 
 
 class BrowserSlotTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_browser_that_fails_to_construct_frees_its_slot(self):
+        with patch.object(main, "AsyncCamoufox", side_effect=RuntimeError("no display")), \
+                self.assertRaises(RuntimeError):
+            await main._open()
+        self.assertEqual(main._browsers, 0)
+
+    async def test_a_cancelled_close_finishes_before_the_slot_is_freed(self):
+        await main._acquire_browser_slot()
+        closing, release = asyncio.Event(), asyncio.Event()
+
+        async def close():
+            closing.set()
+            await release.wait()
+
+        context = SimpleNamespace(close=close)
+        browser = SimpleNamespace(close=AsyncMock())
+        camoufox = SimpleNamespace(__aexit__=AsyncMock())
+        caller = asyncio.ensure_future(main._close_resources(context, browser, camoufox))
+        await closing.wait()
+        caller.cancel()  # the client hung up while the context was closing
+        with self.assertRaises(asyncio.CancelledError):
+            await caller
+        self.assertEqual(main._browsers, 1)  # Firefox is still alive: its slot stays taken
+        release.set()
+        await asyncio.gather(*main._closing)
+        browser.close.assert_awaited_once()
+        camoufox.__aexit__.assert_awaited_once()
+        self.assertEqual(main._browsers, 0)
+
     async def test_a_second_browser_is_refused_while_one_runs(self):
         await main._acquire_browser_slot()
         self.addAsyncCleanup(main._release_browser_slot)
@@ -289,8 +331,10 @@ class CompleteTest(unittest.TestCase):
 
     def test_a_malformed_code_is_an_invalid_otp_without_spending_the_attempt(self):
         self.park("p")
-        response = self.complete("p", code="12ab")
-        self.assertEqual((response.status_code, response.json()), (400, {"detail": "INVALID_OTP"}))
+        for code in ("12ab", "١٢٣٤٥٦"):  # Arabic-Indic digits are not a code either
+            with self.subTest(code=code):
+                response = self.complete("p", code=code)
+                self.assertEqual((response.status_code, response.json()), (400, {"detail": "INVALID_OTP"}))
         self.assertIn("p", main._pending)
 
     def test_a_wrong_code_keeps_the_attempt_for_another_try(self):
@@ -368,6 +412,19 @@ class EndpointTest(unittest.TestCase):
     def test_a_portfolio_that_does_not_add_up_is_refused_with_its_code(self):
         response = self.portfolio(AsyncMock(side_effect=main.PortfolioFormatError("PORTFOLIO_INCOMPLETE")))
         self.assertEqual((response.status_code, response.json()), (502, {"detail": "PORTFOLIO_INCOMPLETE"}))
+
+    def test_expired_logins_are_swept_before_a_portfolio_read_takes_the_browser(self):
+        with patch.object(main._pending, "expire", AsyncMock()) as expire:
+            self.portfolio(AsyncMock(side_effect=main.PortfolioFormatError("PORTFOLIO_INCOMPLETE")))
+        expire.assert_awaited_once()
+
+    def test_a_read_that_runs_out_of_time_is_upstream_unavailable(self):
+        async def stalled(_page):
+            await asyncio.sleep(60)
+
+        with patch.object(main, "PORTFOLIO_READ_BUDGET_SECONDS", 0.01):
+            response = self.portfolio(stalled)
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
 
     def test_a_snapshot_that_breaks_the_payload_is_invalid_data(self):
         response = self.portfolio(AsyncMock(return_value={"currency": "EUR"}))
