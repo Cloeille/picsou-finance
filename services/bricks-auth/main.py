@@ -71,9 +71,9 @@ REQUEST_TIMEOUT_SECONDS = 20
 REQUEST_EVALUATE_GRACE_SECONDS = 5
 PENDING_TTL_SECONDS = 300
 RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
-# The backend connector waits 150 s for `/portfolio`, and opening the page can take
-# 60 s (navigation and challenge): the reads, one per ongoing contract, get the rest.
-PORTFOLIO_READ_BUDGET_SECONDS = 75
+# The backend connector waits 150 s for `/portfolio`. Opening the page can take 60 s
+# (navigation and challenge) and closing it 15 s: the reads, one per contract, get 60.
+PORTFOLIO_READ_BUDGET_SECONDS = 60
 # One headful Camoufox read a portfolio at about 980 MiB of anonymous memory in the
 # 1 GiB container (measured 2026-12-02): a second browser would get it OOM-killed.
 MAX_CONCURRENT_BROWSERS = 1
@@ -83,23 +83,24 @@ _closing: set[asyncio.Task] = set()
 
 
 class InitiateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", repr=False)
+    model_config = ConfigDict(extra="forbid")
 
-    email: str = Field(min_length=3, max_length=254)
-    password: str = Field(min_length=1, max_length=200)
+    # repr=False on each field: pydantic v2 has no model-wide switch.
+    email: str = Field(min_length=3, max_length=254, repr=False)
+    password: str = Field(min_length=1, max_length=200, repr=False)
 
 
 class CompleteRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", repr=False)
+    model_config = ConfigDict(extra="forbid")
 
     processId: str = Field(min_length=1, max_length=100)
-    code: str = Field(pattern=r"^[0-9]{4,10}$")
+    code: str = Field(pattern=r"^[0-9]{4,10}$", repr=False)
 
 
 class SessionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", repr=False)
+    model_config = ConfigDict(extra="forbid")
 
-    sessionState: str = Field(min_length=2, max_length=2_000_000)
+    sessionState: str = Field(min_length=2, max_length=2_000_000, repr=False)
 
 
 class InitiateResponse(BaseModel):
@@ -255,7 +256,7 @@ async def _open(
             raise HTTPException(status_code=403, detail="CAPTCHA_BLOCKED")
     except BaseException:
         if camoufox is None:
-            await _release_browser_slot()  # no browser to close: only the slot is held
+            await asyncio.shield(_release_browser_slot())  # no browser to close: only the slot is held
         await _close_resources(context, browser, camoufox)
         raise
     return camoufox, browser, context, page

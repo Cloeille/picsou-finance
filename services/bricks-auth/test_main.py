@@ -271,6 +271,12 @@ class BrowserSlotTest(unittest.IsolatedAsyncioTestCase):
         await main._acquire_browser_slot()
         closing, release = asyncio.Event(), asyncio.Event()
 
+        async def settle():
+            release.set()
+            await asyncio.gather(*main._closing)
+
+        self.addAsyncCleanup(settle)  # a failed assertion must not leave the slot taken
+
         async def close():
             closing.set()
             await release.wait()
@@ -305,6 +311,18 @@ class SessionStateTest(unittest.TestCase):
                 main._decode_session(raw)
             self.assertEqual(caught.exception.detail, "INVALID_SESSION_STATE")
         self.assertEqual(main._decode_session('{"cookies": [], "origins": []}'), {"cookies": [], "origins": []})
+
+
+class RequestReprTest(unittest.TestCase):
+    def test_a_request_never_prints_its_secrets(self):
+        for model in (
+            main.InitiateRequest(email="member@example.com", password="pw-secret"),
+            main.CompleteRequest(processId="p", code="123456"),
+            main.SessionRequest(sessionState='{"cookies":[]}'),
+        ):
+            with self.subTest(model=type(model).__name__):
+                for secret in ("member@example.com", "pw-secret", "123456", "cookies"):
+                    self.assertNotIn(secret, repr(model))
 
 
 class CompleteTest(unittest.TestCase):

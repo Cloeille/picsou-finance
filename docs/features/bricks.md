@@ -32,7 +32,7 @@ endpoints the app calls, as same-origin-with-credentials `fetch`es:
    (refunded ones at 0), the contracts' total and the wallet in euros, with the refreshed
    `sessionState`. One browser runs at a time: a portfolio read took about 980 MiB of the
    container's 1 GiB, so a second call while one runs (a login waiting for its code included)
-   gets `UPSTREAM_UNAVAILABLE`. The reads after the page opens get 75 seconds in all, inside the
+   gets `UPSTREAM_UNAVAILABLE`. The reads after the page opens get 60 seconds in all, inside the
    backend's 150, or answer `UPSTREAM_UNAVAILABLE`.
 
 A session lived 30 days on the account this was verified against (better-auth `expiresAt`).
