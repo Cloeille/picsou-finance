@@ -27,12 +27,10 @@ and tag strategy. The shared AMEX/Revolut base pins Camoufox `152.0.4-beta.30`
 and selects the Linux archive matching the container architecture (`x86_64` or
 `arm64`). Its `services/base/pin_camoufox.py` pins every downloaded artifact to
 an immutable URL and verifies its SHA-256 digest before extracting or moving it
-into place: both `x86_64` and `arm64` Camoufox archives, the `GeoLite2-City.mmdb`
-database from a fixed `P3TERX/GeoLite.mmdb` release tag (without querying the
-unauthenticated GitHub releases API, whose per-IP quota shared CI runners
-exhaust), and each default addon XPI at a fixed AMO version. Download or digest
-verification failures fail the build; no token is baked into the image and GeoIP
-support is retained.
+into place: both `x86_64` and `arm64` Camoufox archives and each default addon
+XPI at a fixed AMO version. Download or digest verification failures fail the
+build; no token is baked into the image and no IP-geolocation database is
+installed (AMEX and Revolut set `fr-FR` / `Europe/Paris` explicitly).
 A version tag `1.1.0` publishes `:1.1.0`; `:latest` moves only to the highest
 stable version tag, never on a branch push. The deployment Compose file
 offers both `image:` and `build:` for AMEX and DEGIRO, like the other sidecars.
@@ -110,7 +108,7 @@ Chromium in `/opt/playwright-browsers`), and `camoufox` (the same Python base pl
 Playwright 1.64.1, Camoufox 0.4.11, Firefox 152.0.4-beta.30 and Xvfb).
 AMEX, BNP Paribas and Revolut use `camoufox`, including the target CPU's x86_64 or arm64 browser.
 Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
-both service users; GeoIP is downloaded once into the Camoufox package directory.
+both service users; no IP-geolocation database is downloaded.
 A sidecar Dockerfile only adds its user and code.
 
 Camoufox protocol compatibility depends on the Firefox release pinned in
@@ -124,9 +122,10 @@ browser launch and page operations, not provider login compatibility.
 
 Retain Camoufox 0.4.11 and Playwright 1.64.1 in `services/base/targets/camoufox/requirements.txt`
 until one migration updates the installer and its tests, the Firefox and Playwright pins,
-and persistent-profile fingerprint handling. Camoufox 0.5.8 requires Playwright below 1.63
-and removes `camoufox.locale`, which the current installer imports; Playwright 1.65 sends
-a Juggler field (`downloadOptions.legacyInterceptor`) that the pinned Firefox rejects.
+and persistent-profile fingerprint handling. Camoufox 0.5.8 requires Playwright below 1.63,
+changes the installer base class that `pin_camoufox.py` subclasses, and removes
+`camoufox.locale` (still patched in `services/base/test_pin_camoufox.py`); Playwright 1.65
+sends a Juggler field (`downloadOptions.legacyInterceptor`) that the pinned Firefox rejects.
 Keeping the Camoufox requirements file two levels below `services/base/` isolates it from
 Dependabot's `/services/base` pip entry (which also scans immediate subdirectories) so
 `.github/dependabot.yml` can ignore `camoufox >= 0.5` and `playwright >= 1.65` for Camoufox
