@@ -477,6 +477,18 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                     self.strategy.describe(&prepared)
                 );
                 self.strategy.after_commit(state, &job, &prepared).await;
+                // Back-propagate the ledger into the balance curves of the member's sidecar-bank
+                // accounts (the non-sidecar ones are swept once per sync cycle): a failure never
+                // fails the import.
+                if let Err(e) =
+                    crate::ledger::reconstruct::reconstruct_sidecar_accounts(state, job.member_id)
+                        .await
+                {
+                    tracing::warn!(
+                        "{label} post-commit history reconstruction failed (member={}): {e}",
+                        job.member_id
+                    );
+                }
                 crate::ledger::transfers::after_import(
                     &state.db,
                     &*state.ledger.dividends,

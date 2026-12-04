@@ -26,12 +26,11 @@ use crate::connectors::sidecar::{
 use crate::error::{AppError, AppResult};
 use crate::ledger::model::{Account, AccountType, HoldingDraft, NewTransaction, TransactionType};
 use crate::ledger::providers::FORTUNEO as PROVIDER;
-use crate::ledger::reconstruct;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{
     clean, java_trim, limit, money_close, sum_complete, weighted_average,
 };
-use crate::ledger::{holdings, members, snapshots, transactions};
+use crate::ledger::{holdings, members, reconstruct, snapshots, transactions};
 
 const BANK: SidecarBank = SidecarBank::Fortuneo;
 const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(120);
@@ -142,7 +141,9 @@ fn client(state: &AppState) -> SidecarClient {
 }
 
 fn template() -> SyncTemplate<Strategy> {
-    SyncTemplate::new(BANK, Strategy, false)
+    // Lock the member row during commit so post-commit history reconstruction serializes
+    // cleanly with concurrent Fortuneo imports for the same member.
+    SyncTemplate::new(BANK, Strategy, true)
 }
 
 pub struct Strategy;
@@ -186,6 +187,54 @@ impl SyncStrategy for Strategy {
             upsert_account(state, conn, data, job.member_id, synced_at).await?;
         }
         Ok(())
+    }
+
+    async fn after_commit(&self, state: &AppState, job: &SyncJob, prepared: &Vec<PreparedAccount>) {
+        // Only reconstruct accounts whose synced ledger is complete: when Fortuneo omits stable
+        // transaction ids, `sync_transactions` falls back to a 90-day rolling window, and a
+        // truncated ledger must never be back-propagated into balance curves. Scope the sweep to
+        // Fortuneo's own synced accounts so other sources' accounts on the same member (such as
+        // 90-day Enable Banking feeds) are never touched.
+        // An empty transaction list passes `all()` vacuously; Fortuneo returning no rows leaves
+        // the stored ledger unchanged, so such an account must not be reconstructed.
+        let complete_external_ids: Vec<String> = prepared
+            .iter()
+            .filter(|data| {
+                !data.transactions.is_empty()
+                    && data.transactions.iter().all(|tx| tx.external_id.is_some())
+            })
+            .map(|data| data.external_id.clone())
+            .collect();
+        if complete_external_ids.is_empty() {
+            return;
+        }
+        let account_ids: Vec<i64> = match crate::db::query_scalar(
+            "SELECT id FROM account \
+             WHERE member_id = $1 AND deleted_at IS NULL AND is_manual = false \
+               AND external_account_id = ANY($2) \
+             ORDER BY id",
+        )
+        .bind(job.member_id)
+        .bind(&complete_external_ids)
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(ids) => ids,
+            Err(e) => {
+                tracing::warn!(
+                    "Fortuneo history reconstruction could not resolve synced accounts (member={}): {e}",
+                    job.member_id
+                );
+                return;
+            }
+        };
+        if let Err(e) = reconstruct::reconstruct_accounts(state, job.member_id, &account_ids).await
+        {
+            tracing::warn!(
+                "Fortuneo history reconstruction failed (member={}): {e}",
+                job.member_id
+            );
+        }
     }
 
     fn describe(&self, prepared: &Vec<PreparedAccount>) -> String {
@@ -657,17 +706,9 @@ async fn upsert_account(
         now,
     )
     .await?;
-    // A sync writes one point dated today; the ledger just imported establishes the days before.
-    reconstruct::reconstruct(
-        conn,
-        &saved,
-        &*state.ledger.prices,
-        data.balance_eur,
-        today,
-        now,
-        state.clock.zone(),
-    )
-    .await?;
+    // A sync writes one point dated today; `Strategy::after_commit` rebuilds the days before from
+    // the synced ledger in its own transaction so a reconstruction failure never rolls back the
+    // import.
     Ok(())
 }
 
