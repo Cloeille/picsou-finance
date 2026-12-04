@@ -1212,7 +1212,8 @@
         "title": "Configurar la consulta Flex",
         "open": "En el Client Portal de IBKR, abre el menú Performance & Reports y luego Flex Queries, y crea una Activity Flex Query con el botón +.",
         "openPositions": "En la sección Open Positions, elige la opción Summary y marca al menos estos campos: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price y Level Of Detail.",
-        "accountInformation": "En la sección Account Information, marca Account ID y Currency. La divisa base de la cuenta debe ser el euro.",
+        "accountInformation": "En la sección Account Information, marca Account ID, Currency y Date Opened (inicio del historial de operaciones). La divisa base de la cuenta debe ser el euro.",
+        "trades": "Para importar también el historial de operaciones, añade la sección Trades con la opción Execution y marca al menos: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash y Level Of Detail. Sin ella, solo se sincronizan las posiciones actuales.",
         "delivery": "Al final de la página, elige el formato XML y el periodo Last Business Day, sin desglose por día (Breakout by Day en No). Guarda y anota el identificador de la consulta (Query ID) que aparece en la lista.",
         "token": "En la misma página, en Flex Web Service Configuration, activa el servicio y genera un token. Por defecto, IBKR lo hace caducar a las 6 horas: en Expires After, elige una duración larga (hasta un año) para que la sincronización diaria siga funcionando, y genera uno nuevo antes de que caduque. Después pega el token y el ID de la consulta Flex en el formulario de Picsou."
       }
