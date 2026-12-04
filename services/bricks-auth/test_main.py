@@ -296,6 +296,14 @@ class BrowserSlotTest(unittest.IsolatedAsyncioTestCase):
         camoufox.__aexit__.assert_awaited_once()
         self.assertEqual(main._browsers, 0)
 
+    async def test_a_browser_that_does_not_exit_is_reported(self):
+        await main._acquire_browser_slot()
+        camoufox = SimpleNamespace(__aexit__=AsyncMock(side_effect=TimeoutError))
+        with self.assertLogs(main.log, "WARNING") as logs:
+            await main._close_resources(None, None, camoufox)
+        self.assertTrue(any("may still be running" in line for line in logs.output))
+        self.assertEqual(main._browsers, 0)
+
     async def test_a_second_browser_is_refused_while_one_runs(self):
         await main._acquire_browser_slot()
         self.addAsyncCleanup(main._release_browser_slot)

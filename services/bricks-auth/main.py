@@ -186,6 +186,10 @@ async def _teardown(
                 await asyncio.wait_for(close(), timeout=RESOURCE_CLOSE_TIMEOUT_SECONDS)
             except Exception:
                 log.warning("Bricks browser resource cleanup failed")
+                if resource is camoufox:
+                    # shortcut: the slot is freed anyway, since holding it would refuse every
+                    # later sync until a restart; kill the process here if this is ever logged.
+                    log.warning("Bricks browser may still be running: the next one could exceed the memory limit")
     finally:
         if camoufox is not None:
             await _release_browser_slot()
