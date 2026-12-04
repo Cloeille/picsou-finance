@@ -96,6 +96,84 @@ describe('useHoldingsWithLivePrices', () => {
     get.mockResolvedValue({ id: 42, name: 'CTO', type: 'COMPTE_TITRES' })
   })
 
+  it('never quotes a non-crypto ISIN line through its ticker (#706)', async () => {
+    holdings.mockResolvedValue([
+    {
+      ticker: 'MULYF',
+      isin: 'LU1829219390',
+      name: 'Amundi Euro Stoxx Banks',
+      quantity: 80,
+      averageBuyIn: 3.81,
+      currentPrice: 4.41,
+      quoteCurrency: 'EUR',
+      currentValueEur: 352.8,
+      costBasisEur: 304.8,
+      pnlEur: 48,
+      pnlPercent: 15.75,
+      priceUpdatedAt: '2026-01-14T08:00:00Z',
+      priceAsOf: null,
+      priceStale: false,
+    },
+    {
+      ticker: 'AAPL',
+      name: 'Apple',
+      quantity: 1,
+      averageBuyIn: 180,
+      currentPrice: 200,
+      quoteCurrency: 'EUR',
+      currentValueEur: 200,
+      costBasisEur: 180,
+      pnlEur: 20,
+      pnlPercent: 11.11,
+      priceUpdatedAt: '2026-01-14T08:00:00Z',
+      priceAsOf: null,
+      priceStale: false,
+    },
+    ])
+    prices.mockResolvedValue({ MULYF: 99, AAPL: 210 })
+
+    const { result } = renderHook(() => useHoldingsWithLivePrices(42), {
+      wrapper: makeWrapper(),
+    })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(prices).toHaveBeenCalledWith(['AAPL'])
+    expect(result.current.data?.find(h => h.ticker === 'MULYF')).toMatchObject({
+      currentPrice: 4.41,
+      currentValueEur: 352.8,
+      pnlEur: 48,
+    })
+    expect(result.current.data?.find(h => h.ticker === 'AAPL')?.currentPrice).toBe(210)
+  })
+
+  it('sends no /prices request when every line has an ISIN', async () => {
+    holdings.mockResolvedValue([{
+      ticker: 'MULYF',
+      isin: 'LU1829219390',
+      name: 'Amundi Euro Stoxx Banks',
+      quantity: 80,
+      averageBuyIn: 3.81,
+      currentPrice: 4.41,
+      quoteCurrency: 'EUR',
+      currentValueEur: 352.8,
+      costBasisEur: 304.8,
+      pnlEur: 48,
+      pnlPercent: 15.75,
+      priceUpdatedAt: '2026-01-14T08:00:00Z',
+      priceAsOf: null,
+      priceStale: false,
+    }])
+    prices.mockResolvedValue({ MULYF: 99 })
+
+    const { result } = renderHook(() => useHoldingsWithLivePrices(42), {
+      wrapper: makeWrapper(),
+    })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(prices).not.toHaveBeenCalled()
+    expect(result.current.data?.[0].currentValueEur).toBe(352.8)
+  })
+
   it('keeps the backend crypto-only valuation of a token sharing a stock symbol', async () => {
     get.mockResolvedValue({ id: 42, name: 'Finary wallet', type: 'CRYPTO' })
     holdings.mockResolvedValue([{
@@ -388,6 +466,58 @@ describe('usePortfolio', () => {
     const byAccount = (id: number) => result.current.data?.find(l => l.accountId === id)
     expect(byAccount(brokerage.id)).toMatchObject({ valueEur: 120, pnlEur: 10 })
     expect(byAccount(wallet.id)).toMatchObject({ valueEur: 10, costBasisEur: 10, pnlEur: 0 })
+  })
+
+  it('never quotes a non-crypto ISIN line through its ticker (#706)', async () => {
+    list.mockResolvedValue([brokerage])
+    holdingsBatch.mockResolvedValue({
+      [brokerage.id]: [
+        {
+          ticker: 'MULYF',
+          isin: 'LU1829219390',
+          name: 'Amundi Euro Stoxx Banks',
+          quantity: 80,
+          averageBuyIn: 3.81,
+          currentPrice: 4.41,
+          quoteCurrency: 'EUR',
+          currentValueEur: 352.8,
+          costBasisEur: 304.8,
+          pnlEur: 48,
+          pnlPercent: 15.75,
+          priceUpdatedAt: '2026-01-14T08:00:00Z',
+          priceAsOf: null,
+          priceStale: false,
+        },
+        {
+          ticker: 'AAPL',
+          name: 'Apple',
+          quantity: 1,
+          averageBuyIn: 180,
+          currentPrice: 200,
+          quoteCurrency: 'EUR',
+          currentValueEur: 200,
+          costBasisEur: 180,
+          pnlEur: 20,
+          pnlPercent: 11.11,
+          priceUpdatedAt: '2026-01-14T08:00:00Z',
+          priceAsOf: null,
+          priceStale: false,
+        },
+      ],
+    })
+    prices.mockResolvedValue({ MULYF: 99, AAPL: 210 })
+
+    const { result } = renderHook(() => usePortfolio(), { wrapper: makeWrapper() })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(holdingsBatch).toHaveBeenCalledWith([brokerage.id])
+    expect(holdings).not.toHaveBeenCalled()
+    expect(prices).toHaveBeenCalledWith(['AAPL'])
+    expect(result.current.data?.find(l => l.ticker === 'MULYF')).toMatchObject({
+      valueEur: 352.8,
+      pnlEur: 48,
+    })
+    expect(result.current.data?.find(l => l.ticker === 'AAPL')?.valueEur).toBe(210)
   })
 
   it('exposes the holding ISIN on portfolio lines and null when absent', async () => {

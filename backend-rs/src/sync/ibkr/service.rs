@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use chrono::{DateTime, Datelike, Days, NaiveDate, Utc, Weekday};
 use rust_decimal::Decimal;
 use serde_json::Value;
+use std::collections::HashMap;
 
 use super::connection::{self, IbkrConnection};
 use super::flex::{self, IbkrAccountData, IbkrPosition, IbkrTrade};
@@ -17,7 +18,7 @@ use super::{SOURCE, masked_account, sync_error, sync_error_message};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
-use crate::ledger::decimal::HALF_UP;
+use crate::ledger::decimal::{HALF_UP, jmul};
 use crate::ledger::holding_dedup::{HoldingAgg, vwap_merge};
 use crate::ledger::instrument::{TickerResult, is_isin};
 use crate::ledger::model::{
@@ -230,17 +231,11 @@ async fn do_sync(
         } else {
             Vec::new()
         };
-        needs.account(
-            AccountType::CompteTitres,
-            "EUR",
-            None,
-            tickers
-                .iter()
-                .flatten()
-                .filter_map(|position| position.ticker.as_deref()),
-        );
-        for position in &data.positions {
-            needs.isin(position.isin.as_deref());
+        needs.account(AccountType::CompteTitres, "EUR", None, [""; 0]);
+        for (position, resolved) in data.positions.iter().zip(&tickers) {
+            if let Some(ticker) = resolved.as_ref().and_then(|r| r.ticker.as_deref()) {
+                needs.line(AccountType::CompteTitres, ticker, position.isin.as_deref());
+            }
         }
         needs.merge(
             valuation::needs_of_external(
@@ -594,6 +589,10 @@ async fn upsert_account(
 
     let mut merged: Vec<(String, HoldingAgg)> = Vec::new();
     let mut isin_by_ticker: Vec<(String, String)> = Vec::new();
+    // Each leg's own quantity x mark, summed per ticker: the merged display price keeps the
+    // first mark, so merged quantity x merged price would depend on the statement order. One leg
+    // without a mark leaves the sum unknown (None).
+    let mut statement_values: HashMap<String, Option<Decimal>> = HashMap::new();
     for (position, resolved) in data.positions.iter().zip(tickers) {
         // None for a position that is not reportable.
         let Some(resolved) = resolved else {
@@ -622,6 +621,11 @@ async fn upsert_account(
             current_price: in_base_currency(position, position.mark_price)?,
             name: resolved.name,
         };
+        let leg_value = next.current_price.map(|mark| jmul(next.quantity, mark));
+        statement_values
+            .entry(ticker.clone())
+            .and_modify(|sum| *sum = sum.zip(leg_value).map(|(a, b)| a + b))
+            .or_insert(leg_value);
         match merged.iter_mut().find(|(t, _)| *t == ticker) {
             Some((_, aggregate)) => *aggregate = vwap_merge(aggregate, &next),
             None => merged.push((ticker, next)),
@@ -644,9 +648,15 @@ async fn upsert_account(
             .iter()
             .find(|(t, _)| *t == ticker)
             .map(|(_, isin)| isin.clone());
+        // A line with an ISIN is never priced through its ticker (#706): with no ISIN quote the
+        // statement's own value (quantity x mark, already in EUR) is the one that remains.
+        let provider_value_eur = isin
+            .as_ref()
+            .and(statement_values.get(&ticker).copied().flatten());
         let draft = HoldingDraft {
             isin,
             ticker,
+            provider_value_eur,
             name: aggregate.name.map(|name| clip(&name, MAX_NAME_LEN)),
             quantity: aggregate.quantity,
             average_buy_in: aggregate.average_buy_in,
