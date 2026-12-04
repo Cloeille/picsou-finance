@@ -22,7 +22,7 @@ import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificati
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
 import { buildBackState } from '@/lib/back-navigation'
 import { NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
-import { cn, formatDate, formatPercent, formatQuantity } from '@/lib/utils'
+import { cn, formatDate, formatPercent, formatQuantity, toDate } from '@/lib/utils'
 import { accountTypeLabelKey } from '@/lib/constants'
 
 type ChartMode = 'holding' | 'price'
@@ -93,15 +93,30 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
     })
   }, [rawHistory, mode, line, is24H, investedRef])
 
+  const visibleHistory = useMemo(() => {
+    if (!rawHistory) return []
+    if (range === '24H' || range === 'ALL') return rawHistory
+    const now = new Date()
+    let from: Date
+    switch (range) {
+      case '7D': from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7); break
+      case '1M': from = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break
+      case '3M': from = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break
+      case 'YTD': from = new Date(now.getFullYear(), 0, 1); break
+      case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
+    }
+    return rawHistory.filter(p => toDate(p.date) >= from)
+  }, [rawHistory, range])
+
   const priceChange = useMemo(() => {
-    if (!rawHistory || rawHistory.length < 2) return null
-    const first = rawHistory[0].priceEur
-    const last = rawHistory[rawHistory.length - 1].priceEur
+    if (visibleHistory.length < 2) return null
+    const first = visibleHistory[0].priceEur
+    const last = visibleHistory[visibleHistory.length - 1].priceEur
     if (first === 0) return null
     const diff = last - first
     const pct = (diff / first) * 100
     return { diff, pct, positive: diff >= 0 }
-  }, [rawHistory])
+  }, [visibleHistory])
 
   const open = line != null
   const accountPath = line?.accountId != null ? `/accounts/${line.accountId}` : null

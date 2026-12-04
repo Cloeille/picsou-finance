@@ -1,6 +1,7 @@
 import { lazy, type ComponentType } from 'react'
 
 const RELOAD_KEY = 'picsou:chunk-reload-attempted'
+let speculativePrefetchCount = 0
 
 /**
  * Matches browser-specific dynamic ES module import errors raised after a SPA rebuild replaces
@@ -18,6 +19,7 @@ export function isChunkLoadError(err: unknown): boolean {
     lower.includes('importing a module script failed') ||
     lower.includes('failed to fetch dynamically imported module') ||
     lower.includes('error loading dynamically imported module') ||
+    lower.includes('unable to preload css') ||
     lower.includes('loading chunk')
   )
 }
@@ -70,12 +72,33 @@ export function lazyWithRetry<T extends ComponentType<any>>(
   })
 }
 
+/**
+ * Runs a speculative hover/focus/boot chunk preload without letting Vite's global
+ * `vite:preloadError` listener trigger an unprompted page reload on offline/stale-chunk failures.
+ * Real navigations wrapped in `lazyWithRetry` still catch the rejected promise and reload once.
+ */
+export async function runSpeculativePrefetch<T>(
+  loader: () => Promise<T>,
+): Promise<T> {
+  speculativePrefetchCount += 1
+  try {
+    return await loader()
+  } finally {
+    speculativePrefetchCount = Math.max(0, speculativePrefetchCount - 1)
+  }
+}
+
 /** Registers Vite's `vite:preloadError` listener so preloaded asset mismatches also recover. */
-export function installChunkReloadListener(): void {
-  if (typeof window === 'undefined') return
-  window.addEventListener('vite:preloadError', (event) => {
-    if (reloadOnceOnChunkError()) {
+export function installChunkReloadListener(
+  reload: () => void = () => window.location.reload(),
+): () => void {
+  if (typeof window === 'undefined') return () => undefined
+  const handler = (event: Event) => {
+    if (speculativePrefetchCount > 0) return
+    if (reloadOnceOnChunkError(reload)) {
       event.preventDefault()
     }
-  })
+  }
+  window.addEventListener('vite:preloadError', handler)
+  return () => window.removeEventListener('vite:preloadError', handler)
 }

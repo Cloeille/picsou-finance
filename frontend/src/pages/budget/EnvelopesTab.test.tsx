@@ -92,4 +92,22 @@ describe('EnvelopesTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
     await waitFor(() => expect(deleteMutateAsync).toHaveBeenCalledWith(1))
   })
+
+  it('blocks non-finite or zero envelope limits from submitting', () => {
+    renderTab()
+    openActionsMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
+
+    const input = screen.getByLabelText('budget.envelope.monthlyLimit')
+    const save = screen.getByRole('button', { name: 'common.save' })
+
+    fireEvent.change(input, { target: { value: '.' } })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(input, { target: { value: '0' } })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(input, { target: { value: '250,5' } })
+    expect(save).toBeEnabled()
+  })
 })

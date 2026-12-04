@@ -35,15 +35,13 @@ function endOfMonth(d: Date) {
   return `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`
 }
 
-const now = new Date()
-
 export function BudgetTransactionsPage() {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const navigate = useNavigate()
 
-  const [from, setFrom] = useState(startOfMonth(now))
-  const [to, setTo] = useState(endOfMonth(now))
+  const [from, setFrom] = useState(() => startOfMonth(new Date()))
+  const [to, setTo] = useState(() => endOfMonth(new Date()))
   const [accountId, setAccountId] = useState<number | undefined>()
   const [categoryId, setCategoryId] = useState<number | undefined>()
   const [peerLoanTx, setPeerLoanTx] = useState<Transaction | null>(null)
