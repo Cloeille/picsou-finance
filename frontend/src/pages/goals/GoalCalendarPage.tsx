@@ -509,8 +509,10 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
                 onChange={e => {
                   setOverrideValue(e.target.value)
                   setOverrideValidationError(null)
-                  setOverride.reset?.()
-                  deleteOverride.reset?.()
+                  if (!busy) {
+                    setOverride.reset?.()
+                    deleteOverride.reset?.()
+                  }
                 }}
                 placeholder={money.quantity(entry.objective)}
                 className="pr-8"
@@ -527,8 +529,10 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
                 onClick={() => {
                   setOverrideValue(String(entry.objective))
                   setOverrideValidationError(null)
-                  setOverride.reset?.()
-                  deleteOverride.reset?.()
+                  if (!busy) {
+                    setOverride.reset?.()
+                    deleteOverride.reset?.()
+                  }
                 }}
               >
                 {t('goals.calculatedObjective')}
@@ -581,8 +585,10 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
                 onChange={e => {
                   setManualValue(e.target.value)
                   setManualValidationError(null)
-                  setManual.reset?.()
-                  deleteManual.reset?.()
+                  if (!busy) {
+                    setManual.reset?.()
+                    deleteManual.reset?.()
+                  }
                 }}
                 placeholder={entry.actual != null ? money.quantity(entry.actual) : ''}
                 className="pr-8"
@@ -600,8 +606,10 @@ function MonthDetailPanel({ goalId, entry, onClose, className }: {
                   onClick={() => {
                     setManualValue(entry.actual!.toString())
                     setManualValidationError(null)
-                    setManual.reset?.()
-                    deleteManual.reset?.()
+                    if (!busy) {
+                      setManual.reset?.()
+                      deleteManual.reset?.()
+                    }
                   }}
                 >
                   {t('goals.fromAccounts')}

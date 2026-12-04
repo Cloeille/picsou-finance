@@ -241,7 +241,7 @@ export function HoldingClassificationModal({
           </DialogDescription>
         </DialogHeader>
 
-        {current.isError ? (
+        {current.isError && !current.data ? (
           <div className="space-y-4">
             <p role="alert" className="text-sm text-destructive">
               {extractErrorMessage(current.error, t('common.error'))}
