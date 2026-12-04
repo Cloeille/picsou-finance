@@ -26,6 +26,8 @@ use crate::ledger::{holdings, members};
 /// account_holding.ticker is VARCHAR(30), name VARCHAR(100).
 const MAX_TICKER_LEN: usize = 30;
 const MAX_NAME_LEN: usize = 100;
+/// The external id an Open Positions export without Account ID used to produce.
+const NUMBERLESS_EXTERNAL_ID: &str = "ibkr_";
 /// The asset categories priced and cost-based correctly; derivatives ignore the contract
 /// multiplier in their per-share cost basis and rarely price.
 const REPORTABLE_ASSET_CATEGORIES: [&str; 4] = ["STK", "FUND", "BOND", "CRYPTO"];
@@ -249,6 +251,15 @@ async fn do_sync(
             responses.push(response);
         }
     }
+    // At least one account, every one written, none under an empty id: the positions an older
+    // parser filed under the numberless account now live on their own account. A response that
+    // names no account says nothing about where they went, so it leaves that account alone.
+    if !statement.is_empty()
+        && responses.len() == statement.len()
+        && statement.iter().all(|d| !d.account_id.is_empty())
+    {
+        empty_numberless_account(state, &mut tx.as_handle(), member_id, now, today).await?;
+    }
     connection::mark_synced(&mut tx, connection.id, now).await?;
     tx.commit().await?;
     tracing::info!(
@@ -256,6 +267,48 @@ async fn do_sync(
         responses.len()
     );
     Ok(responses)
+}
+
+/// Empties the `ibkr_` account an older parser created when the query exported Open Positions
+/// without Account ID: those positions now sync to their statement's account, so it would keep
+/// its last holdings for good and count them twice. It is emptied like a liquidated account
+/// (no holding, worth zero from today), not deleted: its history, name and goal links stay, and
+/// the user deletes it when they wish. No IBKR account has an empty id.
+async fn empty_numberless_account(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> AppResult<()> {
+    let Some(mut account) =
+        accounts::find_by_external_id_and_member(&mut *conn, NUMBERLESS_EXTERNAL_ID, member_id)
+            .await?
+    else {
+        return Ok(());
+    };
+    if holdings::find_by_account(&mut *conn, account.id)
+        .await?
+        .is_empty()
+        && account.current_balance.is_zero()
+    {
+        return Ok(());
+    }
+    holdings::delete_by_account(&mut *conn, account.id).await?;
+    account.current_balance = Decimal::ZERO;
+    let account = accounts::update(&mut *conn, &account, now).await?;
+    let ctx = SnapshotContext {
+        prices: &*state.ledger.prices,
+        today,
+        now,
+    };
+    valuation::upsert_snapshot(&mut *conn, &ctx, &account, Decimal::ZERO, today).await?;
+    tracing::warn!(
+        "IBKR: emptied account {} (no account number: its positions now sync to their own \
+         account) for member {member_id}; it can be deleted",
+        account.id
+    );
+    Ok(())
 }
 
 /// `tickers` is resolve_tickers' answer for `data`.
