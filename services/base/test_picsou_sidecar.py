@@ -71,8 +71,12 @@ class ProxyFromEnvTest(unittest.TestCase):
             self.assertEqual(proxy_from_env(), {"server": "http://egress:3128", "bypass": "localhost,127.0.0.1"})
 
     def test_lowercase_and_http_proxy_are_read_too(self):
-        with self.env(http_proxy="http://egress:3128", no_proxy="localhost"):
-            self.assertEqual(proxy_from_env(), {"server": "http://egress:3128", "bypass": "localhost"})
+        for env in (
+            {"http_proxy": "http://egress:3128", "no_proxy": "localhost"},
+            {"http_proxy": "http://egress:3128", "NO_PROXY": "   ", "no_proxy": "localhost"},
+        ):
+            with self.subTest(env=env), self.env(**env):
+                self.assertEqual(proxy_from_env(), {"server": "http://egress:3128", "bypass": "localhost"})
 
     def test_https_proxy_wins_over_http_proxy(self):
         with self.env(HTTPS_PROXY="http://secure:3128", HTTP_PROXY="http://plain:3128"):
@@ -95,7 +99,7 @@ class ProxyFromEnvTest(unittest.TestCase):
                 self.assertIsNone(proxy_from_env())
 
     def test_no_proxy_star_means_a_direct_browser(self):
-        for env in ({"NO_PROXY": "*"}, {"no_proxy": " * "}):
+        for env in ({"NO_PROXY": "*"}, {"no_proxy": " * "}, {"NO_PROXY": "localhost,*"}):
             with self.subTest(env=env), self.env(HTTPS_PROXY="http://egress:3128", **env):
                 self.assertIsNone(proxy_from_env())
 
