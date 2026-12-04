@@ -573,24 +573,31 @@ pub async fn update(
     let ctx = snapshot_ctx(&state);
     // A synced Enable Banking cash account the member takes over by hand (issue #560): its last
     // imported balance becomes the statement the ledger is anchored on, so manual rows count from
-    // there. Synced loans ignore req.is_manual (legacy form submits always sent true for LOAN);
-    // any other synced account rejects take-over explicitly because only Enable Banking skips
-    // manual accounts on re-sync.
-    let taken_over =
-        if !account.is_manual && req.is_manual && account.account_type != AccountType::Loan {
-            if !account.can_be_taken_over() {
-                return Err(AppError::coded(
-                    StatusCode::BAD_REQUEST,
-                    "ACCOUNT_TAKE_OVER_UNSUPPORTED",
-                    "Only synced Enable Banking cash accounts can be switched to manual",
-                ));
-            }
-            true
-        } else {
-            false
-        };
+    // there. Synced loans and real-estate accounts ignore req.is_manual (legacy form submits always
+    // sent true for LOAN and REAL_ESTATE); any other synced account rejects take-over explicitly
+    // because only Enable Banking skips manual accounts on re-sync.
+    let taken_over = if !account.is_manual
+        && req.is_manual
+        && !matches!(
+            account.account_type,
+            AccountType::Loan | AccountType::RealEstate
+        ) {
+        if !account.can_be_taken_over() {
+            return Err(AppError::coded(
+                StatusCode::BAD_REQUEST,
+                "ACCOUNT_TAKE_OVER_UNSUPPORTED",
+                "Only synced Enable Banking cash accounts can be switched to manual",
+            ));
+        }
+        true
+    } else {
+        false
+    };
     if taken_over {
         account.is_manual = true;
+        // Detach the requisition so deleting the last remaining synced sibling removes it;
+        // Enable Banking still matches and skips the manual row by external_account_id or IBAN.
+        account.requisition_id = None;
         take_over_synced_history(&mut tx.as_handle(), &ctx, state.clock.zone(), &account).await?;
     }
     if previous_type != AccountType::Scpi && account.account_type == AccountType::Scpi {

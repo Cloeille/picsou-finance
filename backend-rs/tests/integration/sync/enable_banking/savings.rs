@@ -130,3 +130,75 @@ async fn a_savings_account_the_bank_stops_declaring_svgs_stays_savings() {
     sync(&b, "CACC").await;
     assert_eq!(row(&b).await.0, "SAVINGS");
 }
+
+#[tokio::test]
+async fn a_taken_over_savings_account_stays_manual_and_unlinked_on_resync() {
+    let b = bank().await;
+    sync(&b, "SVGS").await;
+
+    let (id, req_before): (i64, Option<i64>) = picsou::db::query_as(
+        "SELECT id, requisition_id FROM account WHERE external_account_id = $1",
+    )
+    .bind(UID)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert!(req_before.is_some());
+
+    // Place the bank's last valuation before TestApp's fixed clock (2026-01-15) so a manual
+    // deposit booked today sits strictly after the take-over anchor.
+    picsou::db::query("UPDATE balance_snapshot SET date = '2026-01-10' WHERE account_id = $1")
+        .bind(id)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+
+    let taken = b
+        .admin
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name": "Synthetic jar",
+            "type": "SAVINGS",
+            "currency": "EUR",
+            "isManual": true,
+            "currentBalance": 1200
+        }))
+        .send()
+        .await;
+    assert_eq!(taken.status, axum::http::StatusCode::OK);
+
+    // Record a manual deposit so any balance overwrite by the next sync is visible.
+    let dep = b
+        .admin
+        .post(&format!("/api/accounts/{id}/transactions"))
+        .json(&json!({
+            "date": "2026-01-15",
+            "description": "Virement",
+            "amount": 50,
+            "txType": "DEPOSIT"
+        }))
+        .send()
+        .await;
+    assert_eq!(dep.status, axum::http::StatusCode::CREATED);
+
+    let result = resync_all_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+
+    let (is_manual, req_after, balance): (bool, Option<i64>, Decimal) = picsou::db::query_as(
+        "SELECT is_manual, requisition_id, current_balance FROM account WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert!(is_manual);
+    assert_eq!(req_after, None);
+    assert_eq!(balance, "1250".parse::<Decimal>().unwrap());
+
+    let count: i64 = picsou::db::query_scalar("SELECT count(*) FROM account WHERE member_id = $1")
+        .bind(b.member_id)
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}

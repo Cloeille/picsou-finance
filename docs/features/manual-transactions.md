@@ -122,8 +122,12 @@ edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS
   `AccountResponse.canTakeOver`. Other connectors do not skip `is_manual` accounts on re-sync, so
   the edit form hides the **Manual** checkbox and hint on non-Enable-Banking and non-ledger synced
   accounts. Sending `isManual: true` on any other synced account returns HTTP `400`
-  (`ACCOUNT_TAKE_OVER_UNSUPPORTED`); editing a synced `LOAN` ignores `isManual` and keeps the loan
-  synced.
+  (`ACCOUNT_TAKE_OVER_UNSUPPORTED`); editing a synced `LOAN` or `REAL_ESTATE` account ignores
+  `isManual` and keeps it synced.
+- Taking an account over clears its `requisition_id` (and `AccountConnectionService` ignores manual
+  accounts when counting live accounts on an Enable Banking requisition), so deleting the last
+  remaining synced sibling removes the requisition while Enable Banking still matches and skips the
+  manual account by `external_account_id` or `(iban, currency)`.
 - When snapshots exist, the first day of the newest run of equal snapshots becomes a `MANUAL`
   statement carrying the imported balance, preserving its `statement_entered_at` (or `created_at`
   when unset). The daily job copies a balance the bank stopped refreshing onto every later day;

@@ -484,3 +484,258 @@ async fn take_over_preserves_existing_statement_entered_at_on_anchor_snapshot() 
         Some(preserved.parse::<chrono::DateTime<chrono::Utc>>().unwrap())
     );
 }
+
+#[tokio::test]
+async fn deleting_the_last_synced_account_removes_the_requisition_after_a_sibling_was_taken_over() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let me = admin_member(&app).await;
+    let req_id = enable_banking_requisition(&app, me, "req-shared").await;
+
+    let checking: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Courant', 'CHECKING', 'EUR', 2000, false, '#000000', 'uid-checking', $2, \
+         '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
+    )
+    .bind(me)
+    .bind(req_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    let livret: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Livret A', 'SAVINGS', 'EUR', 1000, false, '#000000', 'uid-livret-shared', $2, \
+         '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
+    )
+    .bind(me)
+    .bind(req_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    let take_over = admin
+        .put(&format!("/api/accounts/{livret}"))
+        .json(&json!({
+            "name": "Livret A",
+            "type": "SAVINGS",
+            "currency": "EUR",
+            "isManual": true,
+            "currentBalance": 1000
+        }))
+        .send()
+        .await;
+    assert_eq!(take_over.status, StatusCode::OK);
+    assert_eq!(take_over.json()["isManual"], true);
+
+    let livret_req_id: Option<i64> =
+        picsou::db::query_scalar("SELECT requisition_id FROM account WHERE id = $1")
+            .bind(livret)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(livret_req_id, None);
+
+    let livret_impact = admin
+        .get(&format!("/api/accounts/{livret}/deletion-impact"))
+        .send()
+        .await
+        .json();
+    assert_eq!(livret_impact, json!({"removesConnection": false}));
+
+    let checking_impact = admin
+        .get(&format!("/api/accounts/{checking}/deletion-impact"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        checking_impact,
+        json!({"removesConnection": true, "connectionLabel": "Synthetic Bank"})
+    );
+
+    let deleted = admin
+        .delete(&format!("/api/accounts/{checking}"))
+        .send()
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+
+    let left: i64 = picsou::db::query_scalar("SELECT count(*) FROM requisition WHERE id = $1")
+        .bind(req_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(
+        admin
+            .get(&format!("/api/accounts/{livret}"))
+            .send()
+            .await
+            .status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn an_already_manual_account_with_requisition_id_is_ignored_for_connection_removal() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let me = admin_member(&app).await;
+    let req_shared = enable_banking_requisition(&app, me, "req-legacy-shared").await;
+
+    let checking: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Courant', 'CHECKING', 'EUR', 2000, false, '#000000', 'uid-legacy-checking', $2, \
+         '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
+    )
+    .bind(me)
+    .bind(req_shared)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    // Simulate a row taken over before requisition_id was cleared: is_manual=true with requisition_id still set.
+    let manual_livret: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Livret A', 'SAVINGS', 'EUR', 1000, true, '#000000', 'uid-legacy-livret', $2, \
+         '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
+    )
+    .bind(me)
+    .bind(req_shared)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        admin
+            .get(&format!("/api/accounts/{manual_livret}/deletion-impact"))
+            .send()
+            .await
+            .json(),
+        json!({"removesConnection": false})
+    );
+    assert_eq!(
+        admin
+            .get(&format!("/api/accounts/{checking}/deletion-impact"))
+            .send()
+            .await
+            .json(),
+        json!({"removesConnection": true, "connectionLabel": "Synthetic Bank"})
+    );
+    assert_eq!(
+        admin
+            .delete(&format!("/api/accounts/{checking}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let left: i64 = picsou::db::query_scalar("SELECT count(*) FROM requisition WHERE id = $1")
+        .bind(req_shared)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+
+    // Deleting a lone already-manual account with a stale requisition_id must not report or delete the requisition.
+    let req_lone = enable_banking_requisition(&app, me, "req-legacy-lone").await;
+    let lone_manual: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+         VALUES ($1, 'Livret Seul', 'SAVINGS', 'EUR', 500, true, '#000000', 'uid-legacy-lone', $2, \
+         '2026-01-14T08:00:00Z', now(), now()) RETURNING id",
+    )
+    .bind(me)
+    .bind(req_lone)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        admin
+            .get(&format!("/api/accounts/{lone_manual}/deletion-impact"))
+            .send()
+            .await
+            .json(),
+        json!({"removesConnection": false})
+    );
+    assert_eq!(
+        admin
+            .delete(&format!("/api/accounts/{lone_manual}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let lone_left: i64 = picsou::db::query_scalar("SELECT count(*) FROM requisition WHERE id = $1")
+        .bind(req_lone)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(lone_left, 1);
+}
+
+#[tokio::test]
+async fn editing_a_synced_real_estate_account_or_reclassifying_to_real_estate_keeps_it_synced() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let me = admin_member(&app).await;
+    let req_id = enable_banking_requisition(&app, me, "req-re").await;
+
+    for (name, initial_type, ext_id, requisition_id) in [
+        ("BNP Property", "REAL_ESTATE", "bnp_re_1", None),
+        ("EB Property", "REAL_ESTATE", "uid-eb-re", Some(req_id)),
+        ("BNP Reclassified", "CHECKING", "bnp_re_2", None),
+        ("EB Reclassified", "CHECKING", "uid-eb-re-2", Some(req_id)),
+    ] {
+        let id: i64 = picsou::db::query_scalar(&format!(
+            "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+             external_account_id, requisition_id, last_synced_at, created_at, updated_at) \
+             VALUES ($1, $2, '{initial_type}', 'EUR', 250000, false, '#64748b', $3, $4, \
+             '2026-01-14T08:00:00Z', now(), now()) RETURNING id"
+        ))
+        .bind(me)
+        .bind(name)
+        .bind(ext_id)
+        .bind(requisition_id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        exec(
+            &app,
+            &format!(
+                "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+                 VALUES ({id}, '2026-01-10', 250000, 250000, '2026-01-10T08:00:00Z', 'DERIVED')"
+            ),
+        )
+        .await;
+
+        let resp = admin
+            .put(&format!("/api/accounts/{id}"))
+            .json(&json!({
+                "name": format!("{name} renamed"),
+                "type": "REAL_ESTATE",
+                "currency": "EUR",
+                "isManual": true,
+                "currentBalance": 250000
+            }))
+            .send()
+            .await;
+        assert_eq!(resp.status, StatusCode::OK, "{name}");
+        let updated = resp.json();
+        assert_eq!(updated["type"], "REAL_ESTATE");
+        assert_eq!(updated["isManual"], false);
+        assert!(updated.get("canTakeOver").is_none());
+
+        let sources: Vec<String> =
+            picsou::db::query_scalar("SELECT source FROM balance_snapshot WHERE account_id = $1")
+                .bind(id)
+                .fetch_all(&app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(sources, ["DERIVED"]);
+    }
+}

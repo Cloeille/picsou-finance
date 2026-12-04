@@ -216,14 +216,15 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
 
   function handleFormSubmit(data: AccountFormData) {
     if (data.type === 'SCPI' || data.type === 'PEER_LOAN') {
-      // Unmounted fields keep their last value. A balance typed before the type change, or a
-      // synced account's isManual=false, must not be saved as if this were still that account.
-      onSubmit({ ...data, isManual: true, currentBalance: undefined, currency: 'EUR' })
+      // Unmounted fields keep their last value. A balance typed before the type change must not be
+      // saved; on edit of a synced account, never force isManual=true from the form (the backend
+      // enforces SCPI/PEER_LOAN invariants itself).
+      onSubmit({ ...data, isManual: !isEditingSynced, currentBalance: undefined, currency: 'EUR' })
       return
     }
-    if (data.type === 'REAL_ESTATE' || data.type === 'LOAN') {
-      // Editing a synced loan keeps it synced; only new or already-manual loans force isManual.
-      onSubmit({ ...data, isManual: isEditingSynced && data.type === 'LOAN' ? false : true })
+    if (MANUAL_ONLY_TYPES.includes(data.type)) {
+      // Editing a synced account keeps it synced; only new or already-manual accounts force isManual.
+      onSubmit({ ...data, isManual: !isEditingSynced })
       return
     }
     if (isEditingSynced && !(canTakeOver === true && isCashLedgerType(data.type))) {
