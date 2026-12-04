@@ -6,7 +6,7 @@ use crate::db::DbHandle;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Days, NaiveDate, Utc, Weekday};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -747,6 +747,14 @@ async fn fetch_trade_history(
     // positions, and a sale of a later day missing from the trades would read as shares that
     // left without a trade, taken off every earlier day. Never today, whose trades are not final.
     let to = statement_days.into_iter().min()?.min(today - Days::new(1));
+    // IBKR refuses a range ending on a Saturday, so the fetch ends the Friday before
+    // (flex::windows): record that day, or a Saturday statement would be drawn without the
+    // Saturday's trades. Its account then waits for a later import.
+    let to = if to.weekday() == Weekday::Sat {
+        to - Days::new(1)
+    } else {
+        to
+    };
     let from = from.filter(|from| *from <= to)?;
     let trades = match flex::fetch_trades(state, token, query_id, from, to).await {
         Ok(trades) => trades,

@@ -86,7 +86,8 @@ sync, and sold lines stay visible.
 - **Never a Saturday `td`.** IBKR answers 1003 ("Statement is not available") to any range
   ending on a Saturday, whatever the query's sections; a Sunday, a holiday or a Saturday `fd`
   answer. A window that would end on a Saturday ends the Friday before; a lone Saturday is not
-  asked. Any other error, 1003 included, fails the whole history rather than taking a window
+  asked. A history cut at a Saturday is recorded as fetched through the Friday, so an account
+  whose positions describe that Saturday waits for a later import. Any other error, 1003 included, fails the whole history rather than taking a window
   as empty, which would lose its trades for good.
 - **Where it starts.** `ibkr_trade_history` records, per IBKR account, the last day its history
   was fetched through. An account with progress starts seven days before it (a late trade is

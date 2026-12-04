@@ -1629,3 +1629,33 @@ async fn a_sync_writing_the_same_holdings_during_an_import_still_draws_its_histo
     // The holdings are those the trades were fetched for: the past is drawn.
     assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("680")));
 }
+
+#[tokio::test]
+async fn a_saturday_statement_waits_for_the_trades_of_its_day() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    // Positions of Saturday 2026-01-10: IBKR serves no range ending on a Saturday.
+    let saturday = statement_with_trades(IWDA_5).replace("20260113", "20260110");
+    f.flex(&[&saturday]).await;
+    f.flex_history(TRADES).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    assert_eq!(
+        f.history_ranges().await.last().cloned(),
+        Some(("20251201".into(), "20260109".into()))
+    );
+    assert_eq!(
+        f.trades_fetched_through().await,
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 9)
+    );
+    assert_eq!(f.trades(id).await.len(), 4);
+    assert_eq!(
+        f.balance_on(id, "2025-03-05").await,
+        None,
+        "the Saturday's trades are not fetched yet"
+    );
+}
