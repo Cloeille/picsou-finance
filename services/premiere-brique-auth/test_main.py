@@ -207,6 +207,70 @@ class ExportWatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(main.export_url_from_frame(frame("https://[la-premiere-brique-production")))
 
 
+class FakeTrigger:
+    def __init__(self, page):
+        self.page, self.first = page, self
+
+    async def count(self):
+        return 1
+
+    async def dispatch_event(self, event):
+        self.page.asked.append(("click", event))
+        self.page.push()
+
+    async def evaluate(self, script):
+        self.page.asked.append(("submit", script))
+        self.page.push()
+
+
+class FakePage:
+    """Just enough of a page: its socket confirms the subscription, then pushes the URL once asked."""
+
+    url = "https://app.lapremierebrique.fr/fr/investissements"
+
+    def __init__(self):
+        self.listeners, self.asked = {}, []
+
+    def on(self, event, listener):
+        self.listeners.setdefault(event, []).append(listener)
+
+    def remove_listener(self, event, listener):
+        self.listeners[event].remove(listener)
+
+    def locator(self, _selector):
+        return FakeTrigger(self)
+
+    def push(self):
+        for listener in self.listeners.get("websocket", []):
+            socket = SimpleNamespace(on=lambda _e, handler: handler(frame(EXPORT_URL)))
+            listener(socket)
+
+
+class DownloadExportTest(unittest.IsolatedAsyncioTestCase):
+    async def download(self, **kwargs):
+        page = FakePage()
+        body = AsyncMock(return_value=b"xlsx")
+        response = SimpleNamespace(status=200, headers={}, body=body)
+        context = SimpleNamespace(request=SimpleNamespace(get=AsyncMock(return_value=response)))
+        with patch.object(main, "_goto", AsyncMock()), patch.object(main, "SUBSCRIBE_TIMEOUT_SECONDS", 0.01):
+            data = await main._download_export(page, context, main.WALLET_URL, "form", **kwargs)
+        return page, context, data
+
+    async def test_a_link_is_clicked_and_a_form_submitted(self):
+        page, _, _ = await self.download()
+        self.assertEqual(page.asked, [("click", "click")])
+        page, _, _ = await self.download(submit=True)
+        self.assertEqual(page.asked, [("submit", "form => form.requestSubmit()")])
+
+    async def test_the_pushed_file_is_downloaded_without_redirects_and_the_listeners_removed(self):
+        page, context, data = await self.download()
+        self.assertEqual(data, b"xlsx")
+        context.request.get.assert_awaited_once()
+        self.assertEqual(context.request.get.await_args.args[0], EXPORT_URL)
+        self.assertEqual(context.request.get.await_args.kwargs["max_redirects"], 0)
+        self.assertEqual((page.listeners["websocket"], page.listeners["close"]), ([], []))
+
+
 class SessionStateTest(unittest.TestCase):
     def test_a_state_without_cookies_is_refused(self):
         for raw in ("not json", "[]", '{"origins": []}'):
@@ -295,6 +359,24 @@ class EndpointTest(unittest.TestCase):
                 patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), wallet])):
             response = self.post("/portfolio", {"sessionState": '{"cookies": []}'})
         self.assertTrue(response.json()["walletReconciled"])
+
+    def test_a_failed_wallet_export_still_returns_the_loans(self):
+        failed = HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+        with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("12.34"))), \
+                patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), failed])):
+            response = self.post("/portfolio", {"sessionState": '{"cookies": []}'})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(len(body["loans"]), 1)
+        self.assertIsNone(body["walletOperations"])
+        self.assertIsNone(body["walletReconciled"])
+
+    def test_an_expired_session_during_the_wallet_export_fails_the_read(self):
+        expired = HTTPException(status_code=401, detail="SESSION_EXPIRED")
+        with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("0"))), \
+                patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), expired])):
+            response = self.post("/portfolio", {"sessionState": '{"cookies": []}'})
+        self.assertEqual((response.status_code, response.json()["detail"]), (401, "SESSION_EXPIRED"))
 
     def test_loans_that_disagree_with_the_schedule_are_not_returned(self):
         with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("0"))), \

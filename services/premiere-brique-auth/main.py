@@ -143,7 +143,7 @@ class InstalmentPayload(BaseModel):
     paid: bool
     dueOn: date | None
     paidOn: date | None
-    amountEur: Decimal
+    amountEur: Decimal | None
     capitalOwedBeforeEur: Decimal | None
     interestEur: Decimal | None
     capitalEur: Decimal | None
@@ -165,6 +165,7 @@ class WalletOperationPayload(BaseModel):
     instalmentNumber: int | None = Field(default=None, ge=0)
     method: str | None = Field(default=None, max_length=STATUS_MAX_LENGTH)
     amountEur: Decimal
+    status: str = Field(min_length=1, max_length=STATUS_MAX_LENGTH)
     succeeded: bool
     executedAt: datetime
 
@@ -177,9 +178,10 @@ class PortfolioPayload(BaseModel):
     loansTotalEur: Decimal = Field(ge=0)
     instalments: list[InstalmentPayload]
     walletEur: Decimal = Field(ge=0)
-    walletOperations: list[WalletOperationPayload]
-    walletOperationsTotalEur: Decimal
-    walletReconciled: bool
+    # None when the wallet export could not be read: the loans and the balance still are.
+    walletOperations: list[WalletOperationPayload] | None
+    walletOperationsTotalEur: Decimal | None
+    walletReconciled: bool | None
     snapshotComplete: bool
     sessionState: str
 
@@ -653,6 +655,25 @@ async def _wallet_balance(page: Page) -> Decimal:
     return parse_wallet_balance(await link.first.inner_text())
 
 
+async def _wallet_operations(page: Page, context: BrowserContext) -> list[dict[str, Any]] | None:
+    """Every wallet operation, or None when the wallet export fails: the loans are read already.
+
+    An expired session still fails the whole read, since nothing after it can work.
+    """
+    try:
+        data = await _download_export(page, context, WALLET_URL, 'form[action$="/portefeuille/exports"]', submit=True)
+        return parse_wallet_export(data)
+    except HTTPException as exc:
+        if exc.detail == "SESSION_EXPIRED":
+            raise
+        log.warning("LPB wallet export unavailable (detail=%s)", exc.detail)
+    except PortfolioFormatError as exc:
+        log.warning("LPB wallet export rejected (code=%s)", exc.code)
+    except PlaywrightError:
+        log.warning("LPB wallet export: browser failed")
+    return None
+
+
 def _today() -> date:
     """The day in Paris, LPB's own calendar for due instalments."""
     return datetime.now(PARIS).date()
@@ -669,21 +690,23 @@ async def portfolio(req: SessionRequest) -> dict:
         camoufox, browser, context, page = await _open(storage_state)
         wallet = await _wallet_balance(page)
         portfolio_file = await _download_export(page, context, INVESTMENTS_URL, "#export-button")
-        wallet_file = await _download_export(
-            page, context, WALLET_URL, 'form[action$="/portefeuille/exports"]', submit=True,
-        )
         snapshot = parse_portfolio_export(portfolio_file, _today())
         if not snapshot.pop("scheduleMatches"):
             raise PortfolioFormatError("PORTFOLIO_INCOMPLETE")
-        operations = parse_wallet_export(wallet_file)
-        operations_total = sum((op["amountEur"] for op in operations if op["succeeded"]), Decimal("0.00"))
+        operations = await _wallet_operations(page, context)
+        operations_total = (
+            sum((op["amountEur"] for op in operations if op["succeeded"]), Decimal("0.00"))
+            if operations is not None else None
+        )
         snapshot.update(
             walletEur=wallet,
             walletOperations=operations,
             walletOperationsTotalEur=operations_total,
             # Reported, not refused: the balance is LPB's own figure; the backend decides what an
             # unreconciled wallet means (a movement landing between the reads, a missing line).
-            walletReconciled=abs(operations_total - wallet) <= WALLET_TOLERANCE_EUR,
+            walletReconciled=(
+                abs(operations_total - wallet) <= WALLET_TOLERANCE_EUR if operations_total is not None else None
+            ),
             snapshotComplete=True,
             sessionState=await _session_state(context),
         )

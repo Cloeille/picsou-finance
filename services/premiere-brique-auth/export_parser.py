@@ -19,6 +19,7 @@ keeps in step.
 import hashlib
 import re
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -63,14 +64,16 @@ WALLET_AMOUNT = "Montant"
 WALLET_STATUS = "Statut"
 WALLET_EXECUTED = "Date d’exécution"
 WALLET_SUCCEEDED = "réussi"
+PARIS = ZoneInfo("Europe/Paris")
 LABEL_MAX_LENGTH = 200
 # The wallet export's natures (2026-12-04), most specific first: the kind, then the project
 # and instalment number when the label names them.
 WALLET_KINDS = (
     ("SUBSCRIPTION_CANCELLED", re.compile(r"^annulation de la souscription au projet (?P<project>.+)$", re.I)),
+    ("SUBSCRIPTION_CANCELLED", re.compile(r"^remboursement de la souscription au projet (?P<project>.+)$", re.I)),
     ("SUBSCRIPTION", re.compile(r"^souscription au projet (?P<project>.+)$", re.I)),
     ("REPAYMENT", re.compile(r"^remboursement mensualité n\D{0,3}(?P<number>\d+) liée au projet (?P<project>.+)$", re.I)),
-    ("REPAYMENT", re.compile(r"^remboursement .*projet (?P<project>.+)$", re.I)),
+    ("REPAYMENT", re.compile(r"^remboursement\b.*?\b(?:au|du) projet (?P<project>.+)$", re.I)),
     ("CSG_CRDS", re.compile(r"^csg\s*/\s*crds$", re.I)),
     ("INCOME_TAX", re.compile(r"^prélèvement ir$", re.I)),
     ("TOP_UP", re.compile(r"^crédit du compte$", re.I)),
@@ -257,24 +260,29 @@ def parse_portfolio_export(data: bytes, today: date) -> dict[str, Any]:
 
 
 def _instalments(rows: list[list[str]]) -> list[dict[str, Any]]:
-    """Every instalment of the schedule sheet, paid or scheduled, gross of tax."""
-    columns, body = _table(rows, (SCHEDULE_PROJECT, SCHEDULE_STATUS, SCHEDULE_AMOUNT, SCHEDULE_DUE))
+    """Every instalment of the schedule sheet, paid or scheduled, gross of tax.
+
+    LPB's schedule is per project: an instalment names its project and rank, not a loan, so
+    two subscriptions to one project share its schedule.
+    """
+    columns, body = _table(rows, (SCHEDULE_PROJECT, SCHEDULE_STATUS, SCHEDULE_DUE))
     instalments = []
     for row in body:
         project = _cell(row, columns, SCHEDULE_PROJECT)
         status = _cell(row, columns, SCHEDULE_STATUS)
-        number = _cell(row, columns, SCHEDULE_NUMBER)
-        if not project or not status or (number and not number.isdigit()):
+        number = _instalment_number(_cell(row, columns, SCHEDULE_NUMBER))
+        if not project or not status:
             raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
         instalments.append({
             "project": project[:NAME_MAX_LENGTH],
             "kind": "RENTAL" if _cell(row, columns, SCHEDULE_TYPE).casefold().startswith("locatif") else "OPERATION",
-            "number": int(number) if number else None,
+            "number": number,
             "status": status[:STATUS_MAX_LENGTH],
-            "paid": status.casefold() == PAID_STATUS,
+            # "Payée", and any paid variant ("Payée en retard").
+            "paid": status.casefold().startswith(PAID_STATUS),
             "dueOn": _date(_cell(row, columns, SCHEDULE_DUE)),
             "paidOn": _date(_cell(row, columns, SCHEDULE_PAID_ON)),
-            "amountEur": _amount(_cell(row, columns, SCHEDULE_AMOUNT)),
+            "amountEur": _optional_amount(_cell(row, columns, SCHEDULE_AMOUNT)),
             "capitalOwedBeforeEur": _optional_amount(_cell(row, columns, SCHEDULE_CAPITAL_OWED)),
             "interestEur": _optional_amount(_cell(row, columns, SCHEDULE_INTEREST)),
             "capitalEur": _optional_amount(_cell(row, columns, SCHEDULE_CAPITAL)),
@@ -285,9 +293,23 @@ def _instalments(rows: list[list[str]]) -> list[dict[str, Any]]:
     return instalments
 
 
-def _executed_at(value: str) -> datetime:
+def _instalment_number(value: str) -> int | None:
+    """The instalment's rank: an integer cell, which the reader may hand over as "3" or "3.0"."""
+    if not value:
+        return None
     try:
-        return datetime.strptime(value.strip(), "%d/%m/%Y %H:%M:%S")
+        number = Decimal(value)
+    except InvalidOperation as exc:
+        raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED") from exc
+    if not number.is_finite() or number != number.to_integral_value() or number < 0:
+        raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
+    return int(number)
+
+
+def _executed_at(value: str) -> datetime:
+    """LPB's local time, made explicit: the export writes Paris wall-clock time without an offset."""
+    try:
+        return datetime.strptime(value.strip(), "%d/%m/%Y %H:%M:%S").replace(tzinfo=PARIS)
     except ValueError as exc:
         raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED") from exc
 
@@ -337,7 +359,10 @@ def parse_wallet_export(data: bytes) -> list[dict[str, Any]]:
             "instalmentNumber": number,
             "method": _cell(row, columns, WALLET_METHOD)[:STATUS_MAX_LENGTH] or None,
             "amountEur": amount,
-            "succeeded": status.casefold() == WALLET_SUCCEEDED,
+            # Only "Réussi" (and "Réussie") is a done operation; "Échec" and any other wording
+            # LPB may add is not, and `status` keeps LPB's word for the backend to judge.
+            "status": status[:STATUS_MAX_LENGTH],
+            "succeeded": status.casefold().startswith(WALLET_SUCCEEDED),
             "executedAt": executed_at,
         })
     return operations

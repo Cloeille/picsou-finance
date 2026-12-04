@@ -240,11 +240,18 @@ class WalletExportTest(unittest.TestCase):
             movement("Intérêts du solde rémunéré", "0,12 €"),
             movement("Rémunération code cadeau - Projet Gamma", "5,00 €"),
             movement("Virement mystère", "1,00 €"),
+            movement("Remboursement anticipé lié au projet Projet Beta", "500,00 €"),
+            movement("Remboursement de la souscription au projet Projet Delta", "250,00 €"),
+            movement("Retrait vers votre compte bancaire", "-100,00 €"),
         ))
         self.assertEqual([op["kind"] for op in operations], [
             "SUBSCRIPTION", "SUBSCRIPTION_CANCELLED", "REPAYMENT", "CSG_CRDS", "INCOME_TAX",
-            "TOP_UP", "WALLET_INTEREST", "GIFT_CODE", "OTHER",
+            "TOP_UP", "WALLET_INTEREST", "GIFT_CODE", "OTHER", "REPAYMENT", "SUBSCRIPTION_CANCELLED",
+            "WITHDRAWAL",
         ])
+        # The project name keeps every word, "projet" in it included.
+        self.assertEqual((operations[9]["project"], operations[9]["instalmentNumber"]), ("Projet Beta", None))
+        self.assertEqual(operations[10]["project"], "Projet Delta")
         repayment = operations[2]
         self.assertEqual((repayment["project"], repayment["instalmentNumber"]), ("Projet Beta", 12))
         self.assertEqual(operations[0]["project"], "Projet Alpha 🎄")
@@ -253,11 +260,16 @@ class WalletExportTest(unittest.TestCase):
 
     def test_a_failed_operation_is_kept_and_marked(self):
         [only] = parse_wallet_export(wallet_export(movement("Crédit du compte", "50,00 €", status="Échec")))
-        self.assertFalse(only["succeeded"])
+        self.assertEqual((only["succeeded"], only["status"]), (False, "Échec"))
+
+    def test_an_unknown_status_is_kept_as_lpb_wrote_it(self):
+        [only] = parse_wallet_export(wallet_export(movement("Retrait", "-50,00 €", status="En cours")))
+        self.assertEqual((only["succeeded"], only["status"]), (False, "En cours"))
 
     def test_the_execution_time_is_read(self):
         [only] = parse_wallet_export(wallet_export(movement("CSG/CRDS", "-1,00 €", when="01/02/2026 23:59:58")))
-        self.assertEqual(only["executedAt"].isoformat(), "2026-02-01T23:59:58")
+        # Paris wall-clock time, with its offset: winter time in February.
+        self.assertEqual(only["executedAt"].isoformat(), "2026-02-01T23:59:58+01:00")
 
     def test_operation_ids_are_stable_and_tell_identical_lines_apart(self):
         rows = [movement("CSG/CRDS", "-1,00 €"), movement("CSG/CRDS", "-1,00 €"), movement("CSG/CRDS", "-2,00 €")]
@@ -289,6 +301,13 @@ class InstalmentsTest(unittest.TestCase):
         self.assertEqual(scheduled["capitalOwedBeforeEur"], Decimal("750.00"))
         self.assertEqual(paid["interestEur"], Decimal("50.00"))
         self.assertFalse(paid["extended"])
+
+    def test_paid_variants_empty_amounts_and_decimal_ranks_are_read(self):
+        late = instalment("Projet Alpha", "Payée en retard", 750.0, "01/03/2026")
+        late[2], late[4] = "3.0", ""
+        data = export([loan("Projet Alpha", "Finalisée", 1000.0, 250.0)], [late])
+        [only] = parse_portfolio_export(data, TODAY)["instalments"]
+        self.assertEqual((only["paid"], only["number"], only["amountEur"]), (True, 3, None))
 
 
 class XlsxReaderTest(unittest.TestCase):
