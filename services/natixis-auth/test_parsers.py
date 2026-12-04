@@ -158,6 +158,15 @@ class ParsePlansTest(unittest.TestCase):
             plans(savings)
         self.assertEqual(caught.exception.code, "UPSTREAM_FORMAT_CHANGED")
 
+    def test_boolean_fund_id_is_not_used_as_a_numeric_id(self):
+        for value in (True, False):
+            savings = copy.deepcopy(SAVINGS)
+            option = savings["items"][0]["compartments"][0]["investmentOptions"][0]
+            option["fundId"] = value
+            with self.subTest(value=value):
+                line = next(p for p in plans(savings)[0]["positions"] if p["label"] == option["label"])
+                self.assertIsNone(line["fundCode"])
+
     def test_fund_without_code_keeps_its_natixis_id(self):
         line = plans()[0]["positions"][0]
         self.assertTrue(line["fundCode"].startswith("NIE-"))
@@ -219,6 +228,13 @@ class ManagedAllocationTest(unittest.TestCase):
     def test_fund_id_field_comes_first(self):
         savings, products = with_insurer_per()
         allocation(savings)["adhesionFundList"][1]["fundId"] = 2002
+        self.assertEqual(plans(savings, products)[2]["positions"][1]["fundCode"], "NIE-2002")
+
+    def test_boolean_fund_id_falls_back_to_the_digit_string_id(self):
+        savings, products = with_insurer_per()
+        fund = allocation(savings)["adhesionFundList"][1]
+        fund["fundId"] = True
+        fund["id"] = "002002"
         self.assertEqual(plans(savings, products)[2]["positions"][1]["fundCode"], "NIE-2002")
 
     def test_fund_id_in_digits_is_read_as_a_number(self):

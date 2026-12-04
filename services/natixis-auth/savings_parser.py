@@ -74,6 +74,10 @@ def _text(value, what: str, *, required: bool = True) -> str | None:
     return None
 
 
+def _int_id(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _items(payload, what: str) -> list:
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list):
@@ -113,7 +117,7 @@ def _fund_lines(plan: dict):
         kind = option.get("type")
         if kind in (None, FUND):
             fund_id = option.get("fundId")
-            yield option, fund_id if isinstance(fund_id, int) else None
+            yield option, _int_id(fund_id)
         elif kind == DIRECTED_SCHEME:
             funds = option.get("adhesionFundList")
             if not isinstance(funds, list):
@@ -132,8 +136,8 @@ def _fund_lines(plan: dict):
 
 
 def _allocation_fund_id(fund: dict) -> int | None:
-    fund_id = fund.get("fundId")
-    if isinstance(fund_id, int):
+    fund_id = _int_id(fund.get("fundId"))
+    if fund_id is not None:
         return fund_id
     # Short enough for its `NIE-` code to fit the 20 characters of a fund code.
     raw = fund.get("id")
