@@ -1784,3 +1784,36 @@ async fn a_response_naming_no_account_leaves_the_numberless_account_alone() {
         (Decimal::from(450), false)
     );
 }
+
+#[tokio::test]
+async fn a_trade_overflowing_the_numeric_columns_is_skipped_without_blocking_the_rest() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    // PostgreSQL transaction.{amount,quantity,price_per_unit,fees} are NUMERIC(20, 8) (|v| < 1e12).
+    // Without the guard, quantity=1e12 passes Decimal arithmetic and aborts the whole import.
+    let oversized = r#"<Trade accountId="U1234567" currency="EUR" fxRateToBase="1"
+        assetCategory="STK" symbol="IWDA" isin="IE00B4L5Y983" tradeID="2099" tradeDate="20250304"
+        buySell="BUY" quantity="1000000000000" tradePrice="1" netCash="-1"
+        levelOfDetail="EXECUTION" />"#;
+    f.flex_history(&trades_statement(&format!(
+        "{oversized}{IWDA_BOUGHT_IN_2025}"
+    )))
+    .await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    let imported: Vec<String> = f
+        .trades(id)
+        .await
+        .into_iter()
+        .map(|(external_id, ..)| external_id)
+        .collect();
+    assert_eq!(imported, vec!["ibkr_trade_2001"]);
+    assert_eq!(
+        f.trades_fetched_through().await,
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 13)
+    );
+}

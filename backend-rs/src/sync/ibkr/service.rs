@@ -17,6 +17,7 @@ use super::{SOURCE, masked_account, sync_error, sync_error_message};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
+use crate::ledger::decimal::HALF_UP;
 use crate::ledger::holding_dedup::{HoldingAgg, vwap_merge};
 use crate::ledger::instrument::{TickerResult, is_isin};
 use crate::ledger::model::{
@@ -33,8 +34,9 @@ const MAX_TICKER_LEN: usize = 30;
 const MAX_NAME_LEN: usize = 100;
 /// transaction.description is VARCHAR(255).
 const MAX_DESCRIPTION_LEN: usize = 255;
-/// No real position holds this many units; above it, quantity × a daily quote may not fit a decimal.
-const MAX_PLAUSIBLE_QUANTITY: Decimal = Decimal::from_parts(0, 0x0001_0000, 0, false, 0);
+/// PostgreSQL transaction.{amount,quantity,price_per_unit,fees} are NUMERIC(20, 8):
+/// 12 integer digits and 8 decimal places (|value| < 10^12 after rounding to 8 places).
+const TRANSACTION_NUMERIC_LIMIT: Decimal = Decimal::from_parts(0xD4A5_1000, 0xE8, 0, false, 0);
 /// Prefix of the external id of an imported trade, followed by IBKR's tradeID.
 const TRADE_ID_PREFIX: &str = "ibkr_trade_";
 /// Days asked again before the day the history was last fetched through: a trade IBKR reports
@@ -412,7 +414,6 @@ async fn import_trade_history(
     let mut needs =
         valuation::currency_needs_of_member(&mut state.db.pool_handle(), member_id).await?;
     for line in &history.lines {
-        needs.isin(line.trade.isin.as_deref());
         // Kept in its own currency without a rate: the reconstruction converts it.
         if line.trade.fx_rate_to_base.is_none()
             && let Some(currency) = line.trade.currency.as_deref()
@@ -988,6 +989,12 @@ fn account_ibkr_id(account: &Account) -> &str {
         .unwrap_or_default()
 }
 
+/// Whether `value` fits PostgreSQL NUMERIC(20, 8) (rounding ties away from zero at 8 places,
+/// as PostgreSQL does before checking the 12 integer digits).
+fn fits_transaction_numeric(value: Decimal) -> bool {
+    value.round_dp_with_strategy(8, HALF_UP).abs() < TRANSACTION_NUMERIC_LIMIT
+}
+
 /// The ledger row of a trade, in EUR through fxRateToBase (the base currency is EUR); without a
 /// rate a non-EUR trade stays in its own currency, which the valuation converts.
 fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> Option<NewTransaction> {
@@ -1051,7 +1058,13 @@ fn trade_row(account_id: i64, line: &TradeLine, external_id: String) -> Option<N
             .checked_mul(trade.quantity)?
             .checked_add(fees.unwrap_or_default())?;
     }
-    if trade.quantity > MAX_PLAUSIBLE_QUANTITY {
+    // PostgreSQL transaction.{amount,quantity,price_per_unit,fees} are NUMERIC(20, 8): skip a
+    // malformed row that would overflow any column instead of aborting the whole import.
+    if !fits_transaction_numeric(trade.quantity)
+        || !fits_transaction_numeric(amount)
+        || price.is_some_and(|price| !fits_transaction_numeric(price))
+        || fees.is_some_and(|fees| !fits_transaction_numeric(fees))
+    {
         return None;
     }
     let side = if trade.is_buy { "Buy" } else { "Sell" };
@@ -1422,9 +1435,44 @@ mod tests {
         product.trade.trade_price = Some(Decimal::MAX / d("2"));
         product.trade.quantity = d("4");
         assert!(trade_row(7, &product, "x".into()).is_none());
-        let mut huge = trade("EUR", Some("1"), None);
-        huge.trade.quantity = MAX_PLAUSIBLE_QUANTITY + Decimal::ONE;
-        assert!(trade_row(7, &huge, "x".into()).is_none());
+        assert_eq!(TRANSACTION_NUMERIC_LIMIT, d("1000000000000"));
+        let mut huge_qty = trade("EUR", Some("1"), None);
+        huge_qty.trade.quantity = TRANSACTION_NUMERIC_LIMIT;
+        huge_qty.trade.trade_price = Some(Decimal::ONE);
+        huge_qty.trade.net_cash = Some(d("-1"));
+        assert!(trade_row(7, &huge_qty, "x".into()).is_none());
+
+        let mut huge_price = trade("EUR", Some("1"), None);
+        huge_price.trade.quantity = Decimal::ONE;
+        huge_price.trade.trade_price = Some(TRANSACTION_NUMERIC_LIMIT);
+        huge_price.trade.net_cash = Some(d("-1"));
+        assert!(trade_row(7, &huge_price, "x".into()).is_none());
+
+        let mut huge_fees = trade("EUR", Some("1"), Some("EUR"));
+        huge_fees.trade.quantity = Decimal::ONE;
+        huge_fees.trade.trade_price = Some(Decimal::ONE);
+        huge_fees.trade.commission = Some(TRANSACTION_NUMERIC_LIMIT);
+        huge_fees.trade.net_cash = Some(d("-1"));
+        assert!(trade_row(7, &huge_fees, "x".into()).is_none());
+
+        let mut huge_amount = trade("EUR", Some("1"), None);
+        huge_amount.trade.quantity = Decimal::ONE;
+        huge_amount.trade.trade_price = Some(Decimal::ONE);
+        huge_amount.trade.net_cash = Some(-TRANSACTION_NUMERIC_LIMIT);
+        assert!(trade_row(7, &huge_amount, "x".into()).is_none());
+
+        // Rounding to 8 places turns 999_999_999_999.999999995 into 10^12 on PostgreSQL.
+        let mut rounds_over = trade("EUR", Some("1"), None);
+        rounds_over.trade.quantity = d("999999999999.999999995");
+        rounds_over.trade.trade_price = Some(Decimal::ONE);
+        rounds_over.trade.net_cash = Some(d("-1"));
+        assert!(trade_row(7, &rounds_over, "x".into()).is_none());
+
+        let mut max_fitting = trade("EUR", Some("1"), None);
+        max_fitting.trade.quantity = d("999999999999.99999999");
+        max_fitting.trade.trade_price = Some(Decimal::ONE);
+        max_fitting.trade.net_cash = Some(d("-1"));
+        assert!(trade_row(7, &max_fitting, "x".into()).is_some());
     }
 
     #[test]
