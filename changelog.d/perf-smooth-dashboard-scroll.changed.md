@@ -1,0 +1,1 @@
+- Smooth out scrolling on the Dashboard holdings list and long transaction lists by removing `mix-blend-mode` from `Avatar`, enabling lazy async image decoding on avatars and logos, sharing a single `MutationObserver` in `useDarkTheme`, and applying `content-visibility: auto` and row memoization.
