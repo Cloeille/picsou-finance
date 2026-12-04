@@ -21,7 +21,7 @@ use crate::http::json::{Errors, Json, Validate};
 use crate::ledger::manual_transactions::{
     self, ManualEntryContext, TransactionRequest, TransactionResponse,
 };
-use crate::ledger::model::Account;
+use crate::ledger::model::{Account, AccountType};
 use crate::ledger::{accounts, categorize, transactions};
 
 pub const PATH: &str = "/mcp/hooks/transactions";
@@ -101,9 +101,13 @@ pub async fn add(
     let member_id = auth.member_id;
     let account =
         accounts::get_or_throw(&state.db, req.account_id.unwrap_or_default(), member_id).await?;
-    if !account.is_manual || !account.account_type.is_ledger() {
-        // A synced account gets the same payment from its bank later, and a manual investment or
-        // valued asset has no cash ledger for the row to move.
+    if !account.is_manual
+        || !account.account_type.is_ledger()
+        || account.account_type == AccountType::Loan
+    {
+        // A synced account gets the same payment from its bank later; a manual investment, valued
+        // asset, or loan (whose balance tracks amortized principal, not a transaction sum) has no
+        // cash ledger for the row to move.
         return Err(AppError::BadRequest(
             "Transactions can only be added to a manual cash account".into(),
         ));

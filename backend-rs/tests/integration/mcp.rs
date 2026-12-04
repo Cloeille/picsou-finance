@@ -2928,6 +2928,41 @@ mod hook {
     }
 
     #[tokio::test]
+    async fn the_hook_refuses_manual_loan_accounts() {
+        let f = fixture().await;
+        let key = f
+            .app
+            .create_access_key(f.user_id, &["transactions:write"])
+            .await;
+        let (_, alice_member) =
+            picsou::db::query_as::<(i64, i64)>("SELECT id, member_id FROM app_user WHERE id = $1")
+                .bind(f.user_id)
+                .fetch_one(&f.app.state.db)
+                .await
+                .unwrap();
+        let initial_balance = rust_decimal::Decimal::from(150_000);
+        let mut loan = NewAccount::new(alice_member, "Mortgage", AccountType::Loan);
+        loan.current_balance = initial_balance;
+        let loan = accounts::insert(&f.app.state.db, &loan, epoch())
+            .await
+            .unwrap();
+
+        let r = post(&f.app, Some(&key), &payment(loan.id, "loan-1")).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let body: Value = r.json().await.unwrap();
+        assert_eq!(
+            body["detail"],
+            "Transactions can only be added to a manual cash account"
+        );
+        assert_eq!(rows(&f.app, loan.id).await, 0);
+        let reloaded = accounts::find_by_id(&f.app.state.db, loan.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reloaded.current_balance, initial_balance);
+    }
+
+    #[tokio::test]
     async fn the_hook_validates_its_body_and_follows_mcp_enabled() {
         let f = fixture().await;
         let key = f
