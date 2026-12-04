@@ -1134,8 +1134,8 @@
       "callbackCompleting": "Recuperando cuentas...",
       "callbackDone": "¡Cuentas sincronizadas!",
       "callbackError": "Error de sincronización",
-      "noAccountsError": "Enable Banking autorizó la conexión pero no compartió ninguna cuenta. Si tu aplicación Enable Banking está en modo restringido, vincula las cuentas de este banco en el Control Panel de Enable Banking y vuelve a conectar. También puede ocurrir si no se seleccionó ninguna cuenta en la pantalla de consentimiento del banco.",
-      "restrictedModeNote": "En modo restringido, vincula primero las cuentas de cada banco en el Control Panel de Enable Banking antes de añadirlo aquí.",
+      "noAccountsError": "Enable Banking autorizó la conexión pero no compartió ninguna cuenta. En modo restringido, Enable Banking solo devuelve las cuentas vinculadas en el Control Panel de Enable Banking a la aplicación configurada para esta instancia de Picsou (una cuenta de Enable Banking aparte no funcionará, y sincronizar las cuentas personales de otros miembros requiere levantar la restricción con Enable Banking). Vincula allí las cuentas elegibles y vuelve a conectar. También puede ocurrir si no se seleccionó ninguna cuenta en la pantalla de consentimiento del banco.",
+      "restrictedModeNote": "En modo restringido, aquí solo son accesibles las cuentas vinculadas en el Control Panel de Enable Banking a la aplicación configurada por el administrador de Picsou.",
       "initiateError": "Fallo al conectar",
       "psd2ScopeNote": "Enable Banking sincroniza cuentas corrientes y, si tu banco las comparte, cuentas de ahorro. Para PEA y seguros de vida: usa Trade Republic, Boursobank, Finary o añádelos manualmente.",
       "wiseJarsMissing": "Los Jars de Wise solo llegan por Enable Banking si están seleccionados en el Control Panel de Enable Banking. Usa el conector Wise Jars solo si faltan aquí, no ambos, o se contarán por duplicado.",
@@ -1208,6 +1208,14 @@
         "connectFailed": "No se pudo guardar la conexión. Verifica el token y el ID de consulta.",
         "syncFailed": "Falló la sincronización de Interactive Brokers. Verifica tu token o inténtalo de nuevo.",
         "disconnectFailed": "No se pudo eliminar la conexión. Inténtalo de nuevo."
+      },
+      "guide": {
+        "title": "Configurar la consulta Flex",
+        "open": "En el Client Portal de IBKR, abre el menú Performance & Reports y luego Flex Queries, y crea una Activity Flex Query con el botón +.",
+        "openPositions": "En la sección Open Positions, elige la opción Summary y marca al menos estos campos: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price y Level Of Detail.",
+        "accountInformation": "En la sección Account Information, marca Account ID y Currency. La divisa base de la cuenta debe ser el euro.",
+        "delivery": "Al final de la página, elige el formato XML y el periodo Last Business Day, sin desglose por día (Breakout by Day en No). Guarda y anota el identificador de la consulta (Query ID) que aparece en la lista.",
+        "token": "En la misma página, en Flex Web Service Configuration, activa el servicio y genera un token. Por defecto, IBKR lo hace caducar a las 6 horas: en Expires After, elige una duración larga (hasta un año) para que la sincronización diaria siga funcionando, y genera uno nuevo antes de que caduque. Después pega el token y el ID de la consulta Flex en el formulario de Picsou."
       }
     },
     "simplefin": {
@@ -2621,7 +2629,7 @@
       "saved": "Guardado",
       "ready": "Enable Banking está listo.",
       "incomplete": "Enable Banking no está completamente configurado. Falta: {{fields}}. La búsqueda de bancos y la sincronización fallarán hasta que se resuelva.",
-      "restrictedModeNote": "En modo restringido («Activate by linking accounts»), Enable Banking solo puede leer las cuentas vinculadas a esta aplicación en el Control Panel de Enable Banking. Vincula allí primero las cuentas de cada banco antes de añadirlo en Picsou.",
+      "restrictedModeNote": "En modo restringido («Activate by linking accounts»), Enable Banking solo puede leer tus propias cuentas vinculadas a esta aplicación en el Control Panel de Enable Banking (una cuenta de Enable Banking aparte no puede alimentar esta instancia, y sincronizar las cuentas personales de otros miembros requiere levantar la restricción con Enable Banking).",
       "keypair": {
         "title": "Clave privada",
         "statusPresent": "Hay una clave privada en el servidor.",

@@ -119,6 +119,7 @@ export function MerchantAvatar({
           src={logoUrl!}
           alt=""
           loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
           className="absolute inset-0 size-full rounded-full object-cover"
         />

@@ -29,8 +29,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
+const MANUAL_ONLY_TYPES: readonly AccountType[] = ['REAL_ESTATE', 'LOAN', 'SCPI', 'PEER_LOAN']
+
 const accountSchema = z.object({
-  name: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(100),
   type: z.enum([
     'LEP', 'LIVRET_A', 'LDDS', 'LIVRET_JEUNE', 'PEL', 'CEL',
     'PEA', 'COMPTE_TITRES', 'CRYPTO', 'CHECKING', 'SAVINGS',
@@ -39,7 +41,7 @@ const accountSchema = z.object({
   ]),
   provider: z.string().max(100).optional(),
   currency: z.string().min(1),
-  currentBalance: z.number().min(0).optional(),
+  currentBalance: z.number().finite().min(0).optional(),
   isManual: z.boolean(),
   color: z.string(),
   ticker: z.string().max(20).optional(),
@@ -48,11 +50,11 @@ const accountSchema = z.object({
   // once so it can resolve that bank's logo server-side. Undefined for a hand-typed name.
   institutionId: z.string().optional(),
   // Loan-only fields (validated as numbers but optional at the form level — required-ness is enforced at submit when type=LOAN)
-  borrowedAmount: z.number().min(0).optional(),
-  interestRatePct: z.number().min(0).max(100).optional(),
-  monthlyPayment: z.number().min(0).optional(),
-  insuranceMonthly: z.number().min(0).optional(),
-  fileFees: z.number().min(0).optional(),
+  borrowedAmount: z.number().finite().min(0).optional(),
+  interestRatePct: z.number().finite().min(0).max(100).optional(),
+  monthlyPayment: z.number().finite().min(0).optional(),
+  insuranceMonthly: z.number().finite().min(0).optional(),
+  fileFees: z.number().finite().min(0).optional(),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   // Ties a mortgage to the property it finances, which is what makes gross vs net
@@ -150,7 +152,7 @@ interface AccountFormBodyProps {
 function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accounts }: AccountFormBodyProps) {
   const { t } = useTranslation()
   const propertyAccounts = accounts.filter(a => a.type === 'REAL_ESTATE')
-  const { register, handleSubmit, setValue, control } = useForm<AccountFormData>({
+  const { register, handleSubmit, setValue, control, formState: { errors } } = useForm<AccountFormData>({
     resolver: zodResolver(accountSchema),
     defaultValues: { ...EMPTY_DEFAULTS, ...defaultValues },
   })
@@ -204,14 +206,20 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accou
   }
 
   function handleFormSubmit(data: AccountFormData) {
-    if (data.type !== 'SCPI' && data.type !== 'PEER_LOAN') {
-      onSubmit(data)
+    if (data.type === 'SCPI' || data.type === 'PEER_LOAN') {
+      // Unmounted fields keep their last value. A balance typed before the type change, or a
+      // synced account's isManual=false, must not be saved as if this were still that account.
+      onSubmit({ ...data, isManual: true, currentBalance: undefined, currency: 'EUR' })
       return
     }
-    // Unmounted fields keep their last value. A balance typed before the type change, or a
-    // synced account's isManual=false, must not be saved as if this were still that account.
-    onSubmit({ ...data, isManual: true, currentBalance: undefined, currency: 'EUR' })
+    if (data.type === 'REAL_ESTATE' || data.type === 'LOAN') {
+      onSubmit({ ...data, isManual: true })
+      return
+    }
+    onSubmit(data)
   }
+
+  const firstErrorField = Object.keys(errors)[0] as keyof AccountFormData | undefined
 
   return (
     <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4">
@@ -221,11 +229,15 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accou
             </Label>
             <Input
               id="name"
+              aria-invalid={Boolean(errors.name)}
               {...register('name')}
               placeholder={selectedType === 'PEER_LOAN'
                 ? t('accounts.beneficiaryPlaceholder')
                 : 'PEA Boursorama'}
             />
+            {errors.name && (
+              <p role="alert" className="text-sm text-destructive">{t('common.error')}</p>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -279,7 +291,14 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accou
                       ? t('debt.remaining')
                       : selectedType === 'CREDIT_CARD' ? t('accounts.currentDebt') : t('accounts.balance')}
                   </Label>
-                  <NumericInput id="balance" {...register('currentBalance', { setValueAs: toOptionalNumber })} />
+                  <NumericInput
+                    id="balance"
+                    aria-invalid={Boolean(errors.currentBalance)}
+                    {...register('currentBalance', { setValueAs: toOptionalNumber })}
+                  />
+                  {errors.currentBalance && (
+                    <p role="alert" className="text-sm text-destructive">{t('common.error')}</p>
+                  )}
                 </div>
               )}
             </div>
@@ -447,8 +466,7 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accou
             </div>
           )}
 
-          {selectedType !== 'REAL_ESTATE' && selectedType !== 'LOAN' && selectedType !== 'SCPI'
-            && selectedType !== 'PEER_LOAN' && (
+          {!MANUAL_ONLY_TYPES.includes(selectedType) && (
             <div className="space-y-1">
               <div className="flex min-h-10 items-center gap-2">
                 <input id="isManual" type="checkbox" {...register('isManual')} className="h-5 w-5 rounded accent-primary" />
@@ -461,9 +479,8 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accou
             </div>
           )}
 
-          {(selectedType === 'REAL_ESTATE' || selectedType === 'LOAN' || selectedType === 'SCPI'
-            || selectedType === 'PEER_LOAN') && (
-            <input type="hidden" {...register('isManual')} value="true" />
+          {firstErrorField && firstErrorField !== 'name' && firstErrorField !== 'currentBalance' && (
+            <p role="alert" className="text-sm text-destructive">{t('common.error')}</p>
           )}
 
           <DialogFooter>

@@ -131,6 +131,92 @@ async fn loan_valuation(
     Valuation::plain(outstanding, invested)
 }
 
+/// Collects the read-path price needs across a preloaded [`ValuationBatch`] and warms `prices`
+/// in one batched pass before per-account valuation loops run.
+///
+/// Unlike [`PriceNeeds::of`] (which is for SQLite write transactions and eagerly warms Yahoo
+/// fallback tickers alongside ISINs), this mirrors [`quotes_for`]: it skips
+/// `is_never_market_priced` accounts and only requests ISINs for ISIN-carrying non-crypto lines.
+pub fn read_needs_for_batch(accounts: &[Account], batch: &ValuationBatch) -> PriceNeeds {
+    let mut needs = PriceNeeds::default();
+    for account in accounts {
+        match account.account_type {
+            AccountType::Loan => {
+                if let Some(ticker) = account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+                    needs.ticker(ticker);
+                } else {
+                    needs.currency(&account.currency);
+                }
+                continue;
+            }
+            AccountType::PeerLoan => {
+                if !batch.peer_terms.contains_key(&account.id) {
+                    if let Some(ticker) = account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+                        needs.ticker(ticker);
+                    } else {
+                        needs.currency(&account.currency);
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+
+        let lines = batch
+            .holdings
+            .get(&account.id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if lines.is_empty() {
+            if account.provider_invested_eur.is_some() && account.is_synced_corum_life() {
+                continue;
+            }
+            if let Some(ticker) = account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
+                needs.ticker(ticker);
+            } else {
+                needs.currency(&account.currency);
+            }
+            continue;
+        }
+
+        if !providers::is_insurer_contract(account) {
+            needs.currency(&account.currency);
+        }
+        if providers::is_never_market_priced(account) {
+            continue;
+        }
+        let crypto = account.account_type == AccountType::Crypto;
+        for h in lines {
+            match (crypto, h.isin.as_deref()) {
+                (false, Some(isin)) => {
+                    needs.isin(Some(isin));
+                }
+                (true, _) => {
+                    needs.crypto_ticker(&h.ticker);
+                }
+                (false, None) => {
+                    needs.ticker(&h.ticker);
+                }
+            }
+        }
+    }
+    needs
+}
+
+/// Warms `prices` for every account in `batch` in one concurrent pass so subsequent
+/// [`valuation_from_batch`] calls hit memory caches instead of issuing serial provider requests.
+pub async fn prefetch_batch(
+    prices: &dyn PriceRead,
+    accounts: &[Account],
+    batch: &ValuationBatch,
+    today: NaiveDate,
+) {
+    let needs = read_needs_for_batch(accounts, batch);
+    if !needs.is_empty() {
+        prices.prefetch(&needs, today).await;
+    }
+}
+
 /// Values one account from preloaded [`ValuationBatch`] data without touching the database.
 pub async fn valuation_from_batch(
     prices: &dyn PriceRead,
@@ -973,5 +1059,151 @@ mod tests {
             Decimal::MAX,
             Some(Decimal::MAX)
         ));
+    }
+
+    #[tokio::test]
+    async fn read_needs_and_prefetch_batch_mirror_read_path_quotes_for() {
+        use std::sync::Mutex;
+
+        struct RecordingPrices {
+            currencies: Mutex<Vec<String>>,
+            tickers: Mutex<Vec<(BTreeSet<String>, bool)>>,
+            isins: Mutex<Vec<BTreeSet<String>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl PriceRead for RecordingPrices {
+            async fn quotes(
+                &self,
+                tickers: &BTreeSet<String>,
+                crypto_only: bool,
+                _today: NaiveDate,
+            ) -> HashMap<String, Quote> {
+                self.tickers
+                    .lock()
+                    .unwrap()
+                    .push((tickers.clone(), crypto_only));
+                HashMap::new()
+            }
+
+            async fn isin_quotes(
+                &self,
+                isins: &BTreeSet<String>,
+                _today: NaiveDate,
+            ) -> HashMap<String, Quote> {
+                self.isins.lock().unwrap().push(isins.clone());
+                HashMap::new()
+            }
+
+            async fn fx_rate_eur(&self, currency: &str) -> Option<Decimal> {
+                self.currencies.lock().unwrap().push(currency.to_owned());
+                None
+            }
+        }
+
+        let now = DateTime::<Utc>::UNIX_EPOCH;
+        let mk_account = |id, account_type, provider: Option<&str>, currency: &str| Account {
+            id,
+            member_id: 1,
+            name: format!("acct-{id}"),
+            account_type,
+            provider: provider.map(str::to_owned),
+            currency: currency.to_owned(),
+            current_balance: Decimal::from(100),
+            cash_balance: None,
+            last_synced_at: None,
+            payment_due_amount: None,
+            payment_due_date: None,
+            card_nature: None,
+            reward_points: None,
+            external_account_id: None,
+            is_manual: false,
+            color: "#000".into(),
+            iban: None,
+            ticker: None,
+            logo_url: None,
+            logo_key: None,
+            institution_name: None,
+            institution_domain: None,
+            requisition_id: None,
+            opened_at: None,
+            provider_invested_eur: None,
+            provider_paid_in_eur: None,
+            scheduled_payment_eur: None,
+            scheduled_payment_cadence: None,
+            deleted_at: None,
+            parent_account_id: None,
+            hidden: false,
+            tracked_isin: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let mk_holding = |id, account_id, ticker: &str, isin: Option<&str>| AccountHolding {
+            id,
+            account_id,
+            ticker: ticker.to_owned(),
+            name: None,
+            quantity: Decimal::ONE,
+            average_buy_in: None,
+            current_price: None,
+            quote_currency: None,
+            provider_value_eur: None,
+            provider_price_date: None,
+            provider_pnl_eur: None,
+            last_synced_at: None,
+            provider_wealth_tier: None,
+            isin: isin.map(str::to_owned),
+            created_at: now,
+            updated_at: now,
+        };
+
+        let pea = mk_account(1, AccountType::Pea, Some("BoursoBank"), "EUR");
+        let crypto = mk_account(2, AccountType::Crypto, Some("Binance"), "EUR");
+        let natixis = mk_account(
+            3,
+            AccountType::EmployeeSavings,
+            Some(providers::NATIXIS),
+            "EUR",
+        );
+        let usd_cash = mk_account(4, AccountType::Checking, None, "USD");
+
+        let mut batch = ValuationBatch::default();
+        batch.holdings.insert(
+            1,
+            vec![
+                mk_holding(10, 1, "CW8.PA", Some("LU1681043599")),
+                mk_holding(11, 1, "AIR.PA", None),
+            ],
+        );
+        batch
+            .holdings
+            .insert(2, vec![mk_holding(12, 2, "BTC", None)]);
+        batch.holdings.insert(
+            3,
+            vec![mk_holding(13, 3, "AMUNDI_FUND", Some("FR0000000001"))],
+        );
+
+        let prices = RecordingPrices {
+            currencies: Mutex::new(Vec::new()),
+            tickers: Mutex::new(Vec::new()),
+            isins: Mutex::new(Vec::new()),
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        prefetch_batch(&prices, &[pea, crypto, natixis, usd_cash], &batch, today).await;
+
+        assert_eq!(*prices.currencies.lock().unwrap(), vec!["USD"]);
+        // ISIN-carrying PEA line warms ONLY the ISIN (no Yahoo CW8.PA); Amundi is skipped completely.
+        assert_eq!(
+            *prices.isins.lock().unwrap(),
+            vec![BTreeSet::from(["LU1681043599".to_owned()])]
+        );
+        let ticker_calls = prices.tickers.lock().unwrap().clone();
+        assert!(ticker_calls.contains(&(BTreeSet::from(["AIR.PA".to_owned()]), false)));
+        assert!(ticker_calls.contains(&(BTreeSet::from(["BTC".to_owned()]), true)));
+        assert!(
+            !ticker_calls
+                .iter()
+                .any(|(set, _)| set.contains("CW8.PA") || set.contains("AMUNDI_FUND"))
+        );
     }
 }

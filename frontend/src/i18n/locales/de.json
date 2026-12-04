@@ -1134,8 +1134,8 @@
       "callbackCompleting": "Konten werden abgerufen...",
       "callbackDone": "Konten synchronisiert!",
       "callbackError": "Synchronisierungsfehler",
-      "noAccountsError": "Enable Banking hat die Verbindung autorisiert, aber keine Konten geteilt. Wenn Ihre Enable-Banking-Anwendung im eingeschränkten Modus läuft, verknüpfen Sie die Konten dieser Bank im Enable Banking Control Panel und verbinden Sie sie erneut. Dies kann auch passieren, wenn auf dem Zustimmungsbildschirm der Bank kein Konto ausgewählt wurde.",
-      "restrictedModeNote": "Im eingeschränkten Modus verknüpfen Sie zuerst die Konten der jeweiligen Bank im Enable Banking Control Panel, bevor Sie sie hier hinzufügen.",
+      "noAccountsError": "Enable Banking hat die Verbindung autorisiert, aber keine Konten geteilt. Im eingeschränkten Modus liefert Enable Banking nur Konten, die im Enable Banking Control Panel mit der für diese Picsou-Instanz konfigurierten Anwendung verknüpft sind (ein separates Enable-Banking-Konto funktioniert nicht, und für persönliche Konten anderer Mitglieder muss die Einschränkung bei Enable Banking aufgehoben werden). Verknüpfen Sie dort die berechtigten Konten und verbinden Sie die Bank erneut. Dies kann auch passieren, wenn auf dem Zustimmungsbildschirm der Bank kein Konto ausgewählt wurde.",
+      "restrictedModeNote": "Im eingeschränkten Modus sind hier nur Konten zugänglich, die im Enable Banking Control Panel mit der vom Picsou-Administrator konfigurierten Anwendung verknüpft sind.",
       "initiateError": "Verbindung fehlgeschlagen",
       "psd2ScopeNote": "Enable Banking synchronisiert Girokonten und, wenn deine Bank sie freigibt, Sparkonten. Für PEA und Lebensversicherung: nutze Trade Republic, Boursobank, Finary oder füge sie manuell hinzu.",
       "wiseJarsMissing": "Wise Jars kommen nur über Enable Banking, wenn sie im Enable Banking Control Panel ausgewählt sind. Nutzen Sie den Connector Wise Jars nur, wenn sie hier fehlen, nicht beides, sonst werden sie doppelt gezählt.",
@@ -1208,6 +1208,14 @@
         "connectFailed": "Verbindung konnte nicht gespeichert werden. Prüfen Sie Token und Abfrage-ID.",
         "syncFailed": "Interactive-Brokers-Synchronisierung fehlgeschlagen. Prüfen Sie Ihr Token oder versuchen Sie es erneut.",
         "disconnectFailed": "Verbindung konnte nicht entfernt werden. Bitte versuchen Sie es erneut."
+      },
+      "guide": {
+        "title": "Flex-Abfrage einrichten",
+        "open": "Öffnen Sie im IBKR Client Portal das Menü Performance & Reports, dann Flex Queries, und legen Sie mit der Schaltfläche + eine Activity Flex Query an.",
+        "openPositions": "Wählen Sie im Abschnitt Open Positions die Option Summary und mindestens diese Felder aus: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price und Level Of Detail.",
+        "accountInformation": "Wählen Sie im Abschnitt Account Information die Felder Account ID und Currency aus. Die Basiswährung des Kontos muss der Euro sein.",
+        "delivery": "Wählen Sie unten auf der Seite das Format XML und den Zeitraum Last Business Day, ohne tageweise Aufteilung (Breakout by Day auf No). Speichern Sie und notieren Sie die in der Liste angezeigte Kennung der Abfrage (Query ID).",
+        "token": "Aktivieren Sie auf derselben Seite unter Flex Web Service Configuration den Dienst und generieren Sie ein Token. Standardmäßig läuft es bei IBKR nach 6 Stunden ab: Wählen Sie unter Expires After eine lange Gültigkeit (bis zu einem Jahr), damit die tägliche Synchronisierung weiter funktioniert, und generieren Sie vor Ablauf ein neues. Fügen Sie dann das Token und die Flex-Abfrage-ID in das Picsou-Formular ein."
       }
     },
     "simplefin": {
@@ -2621,7 +2629,7 @@
       "saved": "Gespeichert",
       "ready": "Enable Banking ist bereit.",
       "incomplete": "Enable Banking ist nicht vollständig konfiguriert. Es fehlt: {{fields}}. Banksuche und Synchronisierung schlagen fehl, bis das behoben ist.",
-      "restrictedModeNote": "Im eingeschränkten Modus („Activate by linking accounts“) kann Enable Banking nur Konten lesen, die im Enable Banking Control Panel mit dieser Anwendung verknüpft sind. Verknüpfen Sie dort zuerst die Konten jeder Bank, bevor Sie sie in Picsou hinzufügen.",
+      "restrictedModeNote": "Im eingeschränkten Modus („Activate by linking accounts“) kann Enable Banking nur Ihre eigenen Konten lesen, die im Enable Banking Control Panel mit dieser Anwendung verknüpft sind (ein separates Enable-Banking-Konto kann diese Instanz nicht speisen, und für persönliche Konten anderer Mitglieder muss die Einschränkung bei Enable Banking aufgehoben werden).",
       "keypair": {
         "title": "Privater Schlüssel",
         "statusPresent": "Auf dem Server ist ein privater Schlüssel vorhanden.",

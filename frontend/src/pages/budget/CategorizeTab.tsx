@@ -218,7 +218,7 @@ const InboxRow = memo(function InboxRow({
   )
 
   return (
-    <div className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-muted/25 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+    <div className="flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-muted/25 [content-visibility:auto] [contain-intrinsic-size:auto_76px] lg:flex-row lg:items-center lg:justify-between lg:gap-4">
       {/* Left: avatar + readable title + date/type/detail */}
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <MerchantAvatar
@@ -418,6 +418,10 @@ export function CategorizeTab() {
     if (prevRunningRef.current === true && running === false) {
       void qc.invalidateQueries({ queryKey: ['budget'] })
       void qc.invalidateQueries({ queryKey: ['dashboard'] })
+      void qc.invalidateQueries({
+        predicate: (query) =>
+          query.queryKey[0] === 'accounts' && query.queryKey[2] === 'transactions',
+      })
     }
     prevRunningRef.current = running
   // eslint-disable-next-line react-hooks/exhaustive-deps

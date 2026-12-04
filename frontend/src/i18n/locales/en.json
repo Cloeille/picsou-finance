@@ -1454,8 +1454,8 @@
       "callbackCompleting": "Fetching accounts...",
       "callbackDone": "Accounts synced!",
       "callbackError": "Sync error",
-      "noAccountsError": "Enable Banking authorized the connection but shared no accounts. If your Enable Banking application is in restricted mode, link this bank's accounts in the Enable Banking Control Panel, then reconnect. This can also happen if no account was selected on the bank's consent screen.",
-      "restrictedModeNote": "In restricted mode, link each bank's accounts in the Enable Banking Control Panel before adding it here.",
+      "noAccountsError": "Enable Banking authorized the connection but shared no accounts. In restricted mode, Enable Banking only returns accounts linked in the Enable Banking Control Panel to the application configured for this Picsou instance (a separate Enable Banking account will not work, and syncing other members' personal accounts requires lifting the restriction with Enable Banking). Link eligible accounts there, then reconnect. This can also happen if no account was selected on the bank's consent screen.",
+      "restrictedModeNote": "In restricted mode, only accounts linked in the Enable Banking Control Panel to the application configured by the Picsou administrator are accessible here.",
       "initiateError": "Connection failed",
       "psd2ScopeNote": "Enable Banking syncs current accounts, and savings accounts when your bank shares them. For PEA and life insurance: use Trade Republic, Boursobank, Finary, or add them manually.",
       "wiseJarsMissing": "Wise Jars only come through Enable Banking when selected in the Enable Banking Control Panel. Use the Wise Jars connector only if they are missing here, not both, or they will be counted twice.",
@@ -1571,6 +1571,14 @@
         "connectFailed": "Could not save the connection. Check the token and query id.",
         "syncFailed": "Interactive Brokers sync failed. Check your token or try again.",
         "disconnectFailed": "Could not remove the connection. Please try again."
+      },
+      "guide": {
+        "title": "Set up the Flex Query",
+        "open": "In IBKR Client Portal, open the Performance & Reports menu, then Flex Queries, and create an Activity Flex Query with the + button.",
+        "openPositions": "In the Open Positions section, choose the Summary option and tick at least these fields: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price and Level Of Detail.",
+        "accountInformation": "In the Account Information section, tick Account ID and Currency. The account's base currency must be the euro.",
+        "delivery": "At the bottom of the page, choose the XML format and the Last Business Day period, with no day-by-day breakout (Breakout by Day set to No). Save, then note the query's identifier (Query ID) shown in the list.",
+        "token": "On the same page, under Flex Web Service Configuration, enable the service and generate a token. IBKR's default lifetime is only 6 hours: in Expires After, choose a long one (up to a year) so the daily sync keeps working, and generate a new token before it runs out. Then paste the token and the Flex Query ID into the Picsou form."
       }
     },
     "simplefin": {
@@ -3001,7 +3009,7 @@
       "saved": "Saved",
       "ready": "Enable Banking is ready.",
       "incomplete": "Enable Banking is not fully configured. Missing: {{fields}}. Bank search and sync will fail until this is resolved.",
-      "restrictedModeNote": "In restricted mode (\"Activate by linking accounts\"), Enable Banking can only read accounts linked to this application in the Enable Banking Control Panel. Link each bank's accounts there before adding it in Picsou.",
+      "restrictedModeNote": "In restricted mode (\"Activate by linking accounts\"), Enable Banking can only read your own accounts linked to this application in the Enable Banking Control Panel (a separate Enable Banking account cannot feed this instance, and syncing other members' personal accounts requires lifting the restriction with Enable Banking).",
       "keypair": {
         "title": "Private key",
         "statusPresent": "A private key is present on the server.",

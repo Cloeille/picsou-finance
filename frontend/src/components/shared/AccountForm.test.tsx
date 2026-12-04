@@ -287,4 +287,35 @@ describe('AccountForm bank field', () => {
     )
     expect((screen.getByLabelText('accounts.accountName') as HTMLInputElement).value).toBe('PEA Updated')
   })
+
+  it('shows a validation error alert when balance is negative instead of silently blocking submit', async () => {
+    institutionSearch.current = { data: undefined }
+    const onSubmit = vi.fn()
+    render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
+
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Compte courant' } })
+    fireEvent.change(screen.getByLabelText('accounts.balance'), { target: { value: '-150,50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('submits boolean isManual=true for LOAN and REAL_ESTATE accounts without mutating the checkbox on type switch back', async () => {
+    institutionSearch.current = { data: undefined }
+    const onSubmit = vi.fn()
+    render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
+
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Appartement' } })
+    chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'REAL_ESTATE')
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ type: 'REAL_ESTATE', isManual: true })
+    expect(typeof onSubmit.mock.calls[0][0].isManual).toBe('boolean')
+
+    // Switching back to CHECKING keeps the unchecked manual toggle intact.
+    chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'CHECKING')
+    expect(screen.getByLabelText('accounts.manual')).not.toBeChecked()
+  })
 })

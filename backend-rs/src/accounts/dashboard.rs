@@ -141,6 +141,7 @@ pub async fn get_dashboard(
     visible.retain(|a| !a.hidden);
     let shares = access::shares_for(&mut conn, &visible, member_id).await?;
     let batch = valuation::ValuationBatch::load(&mut conn, &visible).await?;
+    valuation::prefetch_batch(prices, &visible, &batch, today).await;
     let holding_counts: HashMap<i64, usize> = visible
         .iter()
         .map(|a| (a.id, batch.holdings.get(&a.id).map_or(0, Vec::len)))

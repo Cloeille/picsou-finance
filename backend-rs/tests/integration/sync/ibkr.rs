@@ -791,3 +791,128 @@ async fn duplicate_ticker_merge_keeps_the_first_valid_isin() {
         )]
     );
 }
+
+impl Fixture {
+    /// The `ibkr_` account an Open Positions export without Account ID used to produce, holding
+    /// one stale line.
+    async fn numberless_account(&self) -> i64 {
+        let id: i64 = picsou::db::query_scalar(
+            "INSERT INTO account (member_id, name, type, currency, current_balance, \
+             external_account_id, is_manual, color, hidden, created_at, updated_at) VALUES ($1, \
+             'IBKR ', 'COMPTE_TITRES', 'EUR', 450, 'ibkr_', false, '#d81222', false, now(), now()) \
+             RETURNING id",
+        )
+        .bind(self.member_id)
+        .fetch_one(&self.app.state.db)
+        .await
+        .unwrap();
+        picsou::db::query(
+            "INSERT INTO account_holding (account_id, ticker, quantity, created_at, updated_at) \
+             VALUES ($1, 'IWDA', 5, now(), now())",
+        )
+        .bind(id)
+        .execute(&self.app.state.db)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn balance_and_deleted(&self, id: i64) -> (Decimal, bool) {
+        picsou::db::query_as(
+            "SELECT current_balance, deleted_at IS NOT NULL FROM account WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&self.app.state.db)
+        .await
+        .unwrap()
+    }
+}
+
+const IWDA_WITHOUT_ACCOUNT_ID: &str = r#"<OpenPosition currency="EUR" fxRateToBase="1"
+    assetCategory="STK" symbol="IWDA" isin="IE00B4L5Y983" position="5" markPrice="90"
+    costBasisPrice="80" levelOfDetail="SUMMARY" />"#;
+
+#[tokio::test]
+async fn positions_without_account_id_sync_to_their_account_and_empty_the_numberless_one() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    let numberless = f.numberless_account().await;
+    f.flex(&[&statement("", IWDA_WITHOUT_ACCOUNT_ID)]).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let accounts = body.as_array().unwrap();
+    assert_eq!(accounts.len(), 1);
+    let id = accounts[0]["id"].as_i64().unwrap();
+    assert_ne!(id, numberless);
+    assert_eq!(
+        f.holdings(id).await.len(),
+        1,
+        "the position lands on U1234567"
+    );
+    // Emptied like a liquidated account, not deleted: its history and links stay.
+    assert!(f.holdings(numberless).await.is_empty());
+    assert_eq!(
+        f.balance_and_deleted(numberless).await,
+        (Decimal::ZERO, false)
+    );
+    let today: Decimal = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+    )
+    .bind(numberless)
+    .bind(f.app.state.clock.today())
+    .fetch_one(&f.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(today, Decimal::ZERO);
+    assert_eq!(f.status().await["connected"], json!(true));
+}
+
+#[tokio::test]
+async fn the_numberless_account_is_kept_while_a_real_account_is_not_written() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    let numberless = f.numberless_account().await;
+    // The user deleted the empty real account and kept the one holding the positions.
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, external_account_id, \
+         is_manual, color, hidden, deleted_at, created_at, updated_at) VALUES ($1, 'IBKR U1234567', \
+         'COMPTE_TITRES', 'EUR', 0, 'ibkr_U1234567', false, '#d81222', false, now(), now(), now())",
+    )
+    .bind(f.member_id)
+    .execute(&f.app.state.db)
+    .await
+    .unwrap();
+    f.flex(&[&statement("", IWDA_WITHOUT_ACCOUNT_ID)]).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!([]));
+    assert_eq!(f.holdings(numberless).await.len(), 1, "left as it was");
+    assert_eq!(
+        f.balance_and_deleted(numberless).await,
+        (Decimal::from(450), false)
+    );
+}
+
+#[tokio::test]
+async fn a_response_naming_no_account_leaves_the_numberless_account_alone() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    let numberless = f.numberless_account().await;
+    f.flex(&[
+        "<FlexQueryResponse queryName=\"OpenPositions\" type=\"AF\">\
+              <FlexStatements count=\"0\"></FlexStatements></FlexQueryResponse>",
+    ])
+    .await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!([]));
+    assert_eq!(f.holdings(numberless).await.len(), 1, "left as it was");
+    assert_eq!(
+        f.balance_and_deleted(numberless).await,
+        (Decimal::from(450), false)
+    );
+}

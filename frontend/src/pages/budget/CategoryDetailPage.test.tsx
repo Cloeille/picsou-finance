@@ -107,8 +107,8 @@ describe('CategoryDetailPage back control', () => {
     expect(screen.getByText('budget.detail.error')).toBeInTheDocument()
   })
 
-  it('keeps the back link on an invalid category id', () => {
-    renderPage('/budget/spending/not-a-number')
+  it.each(['not-a-number', '0', '-5'])('shows notFound with a back link on invalid category id %s', (badId) => {
+    renderPage(`/budget/spending/${badId}`)
 
     expect(screen.getByRole('link', { name: 'common.back' })).toHaveAttribute(
       'href',
