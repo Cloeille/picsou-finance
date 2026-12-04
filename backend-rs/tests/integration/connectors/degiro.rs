@@ -334,3 +334,141 @@ async fn a_first_import_without_an_fx_rate_answers_the_error_and_keeps_the_sessi
         .unwrap();
     assert_eq!(accounts, 0, "nothing is written without the rate");
 }
+
+#[tokio::test]
+async fn an_isin_line_without_an_isin_quote_keeps_its_degiro_value() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p", "totpRequired": false, "sessionBlob": "blob" }),
+    )
+    .await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        json!({
+            "cashEur": n("50.00"),
+            "positions": [
+                {
+                    "isin": "LU1829219390",
+                    "symbol": "MULYF",
+                    "name": "Amundi Euro Stoxx Banks",
+                    "currency": "EUR",
+                    "quantity": n("80"),
+                    "buyingPrice": n("3.81"),
+                    "currentPrice": n("4.41")
+                }
+            ]
+        }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    // With no ISIN quote recorded, the DEGIRO provider value (80 * 4.41 = 352.80) stands.
+    let init = client
+        .post("/api/degiro/auth/initiate")
+        .json(&json!({ "username": "u", "password": "p" }))
+        .send()
+        .await;
+    assert_eq!(init.status, 200, "{}", init.text());
+
+    let account_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE external_account_id = 'degiro-portfolio'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let provider_value: Option<Decimal> = picsou::db::query_scalar(
+        "SELECT provider_value_eur FROM account_holding WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(provider_value, Some(d("352.80")));
+
+    // Both single and batch holdings endpoints return the DEGIRO value.
+    let single = client
+        .get(&format!("/api/accounts/{account_id}/holdings"))
+        .send()
+        .await
+        .json();
+    let batch = client
+        .get(&format!("/api/accounts/holdings?accountIds={account_id}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(single, batch[account_id.to_string()]);
+    assert_eq!(d(&single[0]["currentValueEur"].to_string()), d("352.80"));
+    assert_eq!(d(&single[0]["costBasisEur"].to_string()), d("304.80"));
+
+    // Live account valuation includes the provider-valued holding alongside cash (50 + 352.80).
+    let accounts = client.get("/api/accounts").send().await.json();
+    let degiro = accounts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"].as_i64() == Some(account_id))
+        .expect("DEGIRO account");
+    assert_eq!(d(&degiro["currentBalanceEur"].to_string()), d("402.80"));
+}
+
+#[tokio::test]
+async fn merged_legs_sum_their_own_provider_values_and_unpriced_legs_stay_none() {
+    for (first, second) in [("100", "200"), ("200", "100")] {
+        let sidecar = MockServer::start().await;
+        answer(
+            &sidecar,
+            "/initiate",
+            json!({ "processId": "p", "totpRequired": false, "sessionBlob": "blob" }),
+        )
+        .await;
+        answer(
+            &sidecar,
+            "/portfolio",
+            json!({
+                "cashEur": n("0"),
+                "positions": [
+                    { "isin": "US0378331005", "symbol": "AAPL", "name": "Apple", "currency": "EUR", "quantity": n("5"), "buyingPrice": n("90"), "currentPrice": n(first) },
+                    { "isin": "US0378331005", "symbol": "AAPL", "name": "Apple", "currency": "EUR", "quantity": n("5"), "buyingPrice": n("90"), "currentPrice": n(second) },
+                    { "isin": "FR0000120271", "symbol": "TTE", "name": "TotalEnergies", "currency": "EUR", "quantity": n("3"), "buyingPrice": n("50"), "currentPrice": n("0") }
+                ]
+            }),
+        )
+        .await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, _) = admin(&app).await;
+
+        let init = client
+            .post("/api/degiro/auth/initiate")
+            .json(&json!({ "username": "u", "password": "p" }))
+            .send()
+            .await;
+        assert_eq!(init.status, 200, "{}", init.text());
+
+        let balance: Decimal = picsou::db::query_scalar(
+            "SELECT current_balance FROM account WHERE external_account_id = 'degiro-portfolio'",
+        )
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(balance, d("1500"), "prices {first} then {second}");
+
+        let rows: Vec<(String, Decimal, Option<Decimal>)> = picsou::db::query_as(
+            "SELECT ticker, quantity, provider_value_eur FROM account_holding ORDER BY ticker",
+        )
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("FR0000120271".to_owned(), d("3"), None),
+                ("US0378331005".to_owned(), d("10"), Some(d("1500"))),
+            ],
+            "prices {first} then {second}"
+        );
+    }
+}
