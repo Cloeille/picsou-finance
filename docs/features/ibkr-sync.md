@@ -100,10 +100,12 @@ sync, and sold lines stay visible.
   `ibkr_connection.credentials_generation`: an import started before checks it in its write
   transaction (`still_owned`, a row lock on PostgreSQL) and rolls everything back. A range that
   only partly precedes the opening answers; one entirely before it answers 1003.
-- **Holdings of the same statement.** The replay reads the stored holdings. If a sync replaced
-  them while the trades were being fetched (the account's `last_synced_at` moved), the trades
-  and the progress are stored but nothing is drawn: the next import, fetched for the newer
-  statement, draws the history.
+- **Holdings of the same statement.** The replay reads the stored holdings. The positions sync
+  hands the import the `last_synced_at` it wrote for each account; if another sync replaced the
+  holdings meanwhile, the trades and the progress are stored but nothing is drawn: the next
+  import, fetched for the newer statement, draws the history. The same goes for an account
+  whose statement describes a later day than the trades reach (another account's statement
+  ends earlier).
 - **Best effort.** A failed history is logged and changes nothing; the marker is not moved, so
   the next sync asks the same range again. A soft-deleted account is not fetched (restored
   later, it only gets its trades from the marker on, until a reconnection). The import and the

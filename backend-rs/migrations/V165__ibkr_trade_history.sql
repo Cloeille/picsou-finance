@@ -1,4 +1,4 @@
--- IBKR trade history (SQLite counterpart: V11__ibkr_trade_history.sql).
+-- IBKR trade history (SQLite counterpart: V12__ibkr_trade_history.sql).
 --
 -- credentials_generation: bumped on every reconnection, so a background import started with the
 -- previous credentials can tell it no longer owns the connection and rolls its writes back.

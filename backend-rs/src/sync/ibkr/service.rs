@@ -254,6 +254,9 @@ async fn do_sync(
     // Never interleaved with a background trade-history import of the same member.
     members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
     let mut responses = Vec::with_capacity(statement.len());
+    // Each written account's `last_synced_at` as stored: the revision of the holdings this
+    // statement wrote, which the background trade history compares before drawing.
+    let mut revisions = Vec::new();
     for (data, tickers) in statement.iter().zip(resolved) {
         if let Some(response) = upsert_account(
             state,
@@ -267,6 +270,16 @@ async fn do_sync(
         .await?
         {
             responses.push(response);
+            let external_id = format!("ibkr_{}", data.account_id);
+            if let Some(account) = accounts::find_by_external_id_and_member(
+                &mut tx.as_handle(),
+                &external_id,
+                member_id,
+            )
+            .await?
+            {
+                revisions.push((data.account_id.clone(), account.last_synced_at));
+            }
         }
     }
     connection::mark_synced(&mut tx, connection.id, now).await?;
@@ -275,7 +288,11 @@ async fn do_sync(
         "IBKR sync complete for member {member_id}: {} account(s) updated",
         responses.len()
     );
-    start_trade_history(state, connection, (token, query_id), statement, member_id);
+    let written = Written {
+        statement,
+        revisions,
+    };
+    start_trade_history(state, connection, (token, query_id), written, member_id);
     Ok(responses)
 }
 
@@ -310,14 +327,21 @@ impl Drop for HistoryRun {
 /// would abandon, cancelling the work with it. One import per connection and credentials at a
 /// time: after a reconnection, the new credentials' import starts even while the previous one
 /// runs (that one then writes nothing).
+/// What a positions sync wrote: its statement, and the revision (`last_synced_at`) of each
+/// account it wrote.
+struct Written {
+    statement: Vec<IbkrAccountData>,
+    revisions: Vec<(String, Option<DateTime<Utc>>)>,
+}
+
 fn start_trade_history(
     state: &AppState,
     connection: &IbkrConnection,
     (token, query_id): (String, String),
-    statement: Vec<IbkrAccountData>,
+    written: Written,
     member_id: i64,
 ) {
-    if !statement.iter().any(|data| data.reports_trades) {
+    if !written.statement.iter().any(|data| data.reports_trades) {
         return;
     }
     let running = state.sync.ibkr.history_running.clone();
@@ -337,7 +361,7 @@ fn start_trade_history(
         let _run = run;
         let credentials = (token.as_str(), query_id.as_str());
         if let Err(e) =
-            import_trade_history(&state, &connection, credentials, &statement, member_id).await
+            import_trade_history(&state, &connection, credentials, &written, member_id).await
         {
             tracing::warn!("IBKR: trade history import failed for member {member_id}: {e}");
         }
@@ -350,11 +374,11 @@ async fn import_trade_history(
     state: &AppState,
     connection: &IbkrConnection,
     credentials: (&str, &str),
-    statement: &[IbkrAccountData],
+    written: &Written,
     member_id: i64,
 ) -> AppResult<()> {
     let today = state.clock.today();
-    let Some(history) = fetch_trade_history(state, credentials, statement, member_id, today).await
+    let Some(history) = fetch_trade_history(state, credentials, written, member_id, today).await
     else {
         return Ok(());
     };
@@ -384,12 +408,13 @@ async fn import_trade_history(
         tx.rollback().await?;
         return Ok(());
     }
-    for (account_id, picsou_id, synced_at) in &history.accounts {
+    for covered in &history.accounts {
         let Some(account) =
-            accounts::find_by_id_and_member(&mut tx.as_handle(), *picsou_id, member_id)
+            accounts::find_by_id_and_member(&mut tx.as_handle(), covered.picsou_id, member_id)
                 .await?
                 .filter(|account| {
-                    account.external_account_id.as_deref() == Some(&format!("ibkr_{account_id}"))
+                    account.external_account_id.as_deref()
+                        == Some(&format!("ibkr_{}", covered.ibkr_id))
                 })
         else {
             continue;
@@ -400,10 +425,20 @@ async fn import_trade_history(
         // trades were fetched for, unless a sync replaced them meanwhile. Then a sale after
         // `fetched_through` would read as shares gone without a trade; the next import, fetched
         // for the newer statement, draws the history instead.
-        if account.last_synced_at != *synced_at {
+        if account.last_synced_at != covered.revision {
             tracing::info!(
                 "IBKR: positions synced again during the trade history import; the history is \
                  drawn at the next import"
+            );
+            continue;
+        }
+        // Its positions describe a later day than the trades reach (another account's statement
+        // ends earlier): a sale in between would read as shares gone without a trade.
+        if covered.statement_day > history.fetched_through {
+            tracing::info!(
+                "IBKR: account {} describes a day after the trades fetched; its history is drawn \
+                 at the next import",
+                masked_account(&covered.ibkr_id)
             );
             continue;
         }
@@ -584,14 +619,23 @@ struct TradeLine {
     name: Option<String>,
 }
 
+/// An account the trade-history fetch covered.
+struct Covered {
+    ibkr_id: String,
+    picsou_id: i64,
+    /// The `last_synced_at` the positions sync wrote: the holdings the trades are for.
+    revision: Option<DateTime<Utc>>,
+    /// The day its positions describe.
+    statement_day: NaiveDate,
+}
+
 /// What the trade-history fetch brought back.
 struct TradeHistory {
     lines: Vec<TradeLine>,
     /// tradeIDs IBKR cancelled: dropped from `lines` and from the stored history.
     cancelled: HashSet<String>,
-    /// The IBKR accounts the fetch covered, with their Picsou account id and the positions sync
-    /// whose statement the fetch matches (the account's `last_synced_at` then).
-    accounts: Vec<(String, i64, Option<DateTime<Utc>>)>,
+    /// The IBKR accounts the fetch covered.
+    accounts: Vec<Covered>,
     /// The last day asked: recorded on each covered account.
     fetched_through: NaiveDate,
 }
@@ -609,10 +653,11 @@ struct TradeHistory {
 async fn fetch_trade_history(
     state: &AppState,
     (token, query_id): (&str, &str),
-    statement: &[IbkrAccountData],
+    written: &Written,
     member_id: i64,
     today: NaiveDate,
 ) -> Option<TradeHistory> {
+    let statement = &written.statement;
     let mut accounts = Vec::new();
     let mut statement_days: Vec<NaiveDate> = Vec::new();
     let mut from: Option<NaiveDate> = None;
@@ -666,8 +711,21 @@ async fn fetch_trade_history(
                 continue;
             }
         };
+        // Not written by this sync (soft-deleted, refused): nothing to compare with.
+        let Some((_, revision)) = written
+            .revisions
+            .iter()
+            .find(|(id, _)| *id == data.account_id)
+        else {
+            continue;
+        };
         from = Some(from.map_or(start, |from| from.min(start)));
-        accounts.push((data.account_id.clone(), account.id, account.last_synced_at));
+        accounts.push(Covered {
+            ibkr_id: data.account_id.clone(),
+            picsou_id: account.id,
+            revision: *revision,
+            statement_day,
+        });
         statement_days.push(statement_day);
     }
     // Through the day the positions describe: the replay compares the trades with those
@@ -685,7 +743,9 @@ async fn fetch_trade_history(
     let cancelled: HashSet<String> = trades.cancelled.into_iter().collect();
     let mut lines = Vec::new();
     for trade in trades.executions {
-        if !accounts.iter().any(|(id, _, _)| *id == trade.account_id)
+        if !accounts
+            .iter()
+            .any(|covered| covered.ibkr_id == trade.account_id)
             || cancelled.contains(&trade.trade_id)
             || !is_reportable_trade(&trade)
         {
@@ -741,8 +801,8 @@ async fn backfill_trade_prices(state: &AppState, history: &TradeHistory) {
         note_first_trade(&mut first, &line.ticker, line.trade.trade_date);
     }
     let mut conn = state.db.pool_handle();
-    for (_, account_id, _) in &history.accounts {
-        match transactions::find_synced_by_account(&mut conn, *account_id, None).await {
+    for covered in &history.accounts {
+        match transactions::find_synced_by_account(&mut conn, covered.picsou_id, None).await {
             Ok(rows) => {
                 for row in rows.iter().filter(|row| {
                     matches!(

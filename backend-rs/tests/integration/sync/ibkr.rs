@@ -1184,7 +1184,10 @@ async fn a_query_without_the_trades_section_asks_for_no_history() {
     let f = Fixture::new().await;
     f.connect().await;
     f.price("IWDA", "90").await;
-    f.flex(&[&statement("", MIXED)]).await;
+    // Dated and opened: only the missing Trades section keeps the history from being asked.
+    let without_trades = statement_with_trades(IWDA_5).replace("<Trades/>", "");
+    assert_ne!(without_trades, statement_with_trades(IWDA_5));
+    f.flex(&[&without_trades]).await;
     f.flex_history(TRADES).await;
 
     let (status, body) = f.sync().await;
@@ -1415,9 +1418,22 @@ async fn a_sync_after_a_reconnection_imports_while_the_previous_import_runs() {
     let response = f.admin.post("/api/ibkr/sync").send().await;
     assert_eq!(response.status, StatusCode::OK);
     let connection_id = f.connection_id().await;
-    assert!(
-        ibkr::trade_history_running(&f.app.state, connection_id),
-        "the previous import was still fetching"
+    let generations: Vec<i32> = f
+        .app
+        .state
+        .sync
+        .ibkr
+        .history_running
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(id, _)| *id == connection_id)
+        .map(|(_, generation)| *generation)
+        .collect();
+    assert_eq!(
+        generations.len(),
+        2,
+        "both credentials' imports run at once: {generations:?}"
     );
     f.wait_for_history(connection_id).await;
     assert_eq!(f.trades(id).await.len(), 4);
@@ -1556,4 +1572,39 @@ async fn a_failed_price_backfill_is_asked_again_for_stored_trades() {
     let (status, body) = f.sync().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(aapl_prices().await > 0, "AAPL's prices asked again");
+}
+
+#[tokio::test]
+async fn an_account_whose_positions_pass_the_fetched_day_is_not_drawn() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IWDA", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    // U7654321's statement ends a day earlier: the trades stop on 2026-01-12, before the day
+    // U1234567's positions describe.
+    let two_accounts = format!(
+        "<FlexQueryResponse><FlexStatements count=\"2\">\
+         <FlexStatement accountId=\"U1234567\" toDate=\"20260113\">\
+         <AccountInformation accountId=\"U1234567\" currency=\"EUR\" dateOpened=\"20241201\"/>\
+         <OpenPositions>{IWDA_5}</OpenPositions><Trades/></FlexStatement>\
+         <FlexStatement accountId=\"U7654321\" toDate=\"20260112\">\
+         <AccountInformation accountId=\"U7654321\" currency=\"EUR\" dateOpened=\"20241201\"/>\
+         <OpenPositions/><Trades/></FlexStatement></FlexStatements></FlexQueryResponse>"
+    );
+    f.flex(&[&two_accounts]).await;
+    f.flex_history(TRADES).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    assert_eq!(
+        f.trades_fetched_through().await,
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 12)
+    );
+    assert_eq!(f.trades(id).await.len(), 4, "the trades are stored");
+    assert_eq!(
+        f.balance_on(id, "2025-03-05").await,
+        None,
+        "a sale on 2026-01-13 would be missing from them"
+    );
 }
