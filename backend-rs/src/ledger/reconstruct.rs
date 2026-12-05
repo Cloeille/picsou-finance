@@ -11,6 +11,7 @@ use chrono::{DateTime, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
 use http::StatusCode;
 use rust_decimal::Decimal;
+use unicode_normalization::UnicodeNormalization;
 
 use super::decimal::{HALF_UP, divide};
 use super::manual_ledger::to_eur_or_fail;
@@ -330,6 +331,12 @@ struct Position {
 /// point instead of stepping up to it: a line held today that has no price at all (an unlisted
 /// share, a loyalty-bonus line under its own ISIN) at the value the provider reports, from the
 /// first day the ledger mentions it. The cash pocket stays out (see [`fixed_lines`]).
+///
+/// A conversion the provider reports as untyped movements (the whole position out under one
+/// ticker, a new line in under another, the same day) is replayed as a sale of the old line and,
+/// when the new one is priced from that day on, a purchase of it: see [`conversions`]. The
+/// holdings anchor is computed after those, so a converted line is not also taken off before its
+/// conversion day.
 async fn securities(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -341,7 +348,7 @@ async fn securities(
     // Include trades up to `as_of` plus any settlement-dated SELL after `as_of` when comparing
     // against live holdings: a pending T+2 sell whose shares already left holdings is not an
     // unrecorded exit, while a pending T+2 buy not yet in holdings must not create a false excess.
-    let anchor_trades: Vec<&Transaction> = ledger
+    let mut anchor_trades: Vec<&Transaction> = ledger
         .iter()
         .filter(|tx| {
             matches!(
@@ -369,8 +376,13 @@ async fn securities(
     }
     let last_day = as_of - Days::new(1);
     let holdings = super::holdings::find_by_account(&mut *conn, account.id).await?;
+    // One price load for the traded lines, today's holdings, and the lines a conversion could
+    // bring in. A conversion on `as_of` itself is read too: the replay never applies it (it stops
+    // the day before), but today's holdings already show it, so the anchor must count its sale.
+    let movements = conversion_movements(ledger, as_of);
     let tickers: Vec<String> = trades
         .iter()
+        .chain(movements.iter())
         .filter_map(|tx| tx.ticker.clone())
         .chain(holdings.iter().map(|h| h.ticker.clone()))
         .collect::<BTreeSet<_>>()
@@ -424,6 +436,13 @@ async fn securities(
     // A line counted at its fixed value is not also a position to price: a trade of it would
     // otherwise ask for a price it has none of and drop the whole day.
     let fixed_tickers: HashSet<String> = fixed.iter().map(|l| l.ticker.clone()).collect();
+    let converted = conversions(&movements, &trades, last_day, &prices_map);
+    trades.extend(converted.iter());
+    // The holdings anchor sees the conversions too, or the converted line would also be taken off
+    // before its conversion day.
+    anchor_trades.extend(converted.iter());
+    // Stable: on a conversion day the trades come first, then the conversion.
+    trades.sort_by_key(|tx| tx.date);
     // The lines the trades move: such a line counts nothing before its first trade.
     let traded: HashSet<String> = trades
         .iter()
@@ -626,6 +645,368 @@ fn fixed_on(
     Ok(total)
 }
 
+/// The longest run of days without a price that still counts as a priced series: a week, as the
+/// market price backfill tolerates (weekends, holidays).
+const MAX_PRICE_GAP_DAYS: i64 = 7;
+
+/// Normalized operation-label prefixes (accent-folded, lowercased, single-spaced) that identify a
+/// security exchange or conversion in provider ledgers (e.g. Fortuneo's `Opération` column stored
+/// in `Transaction.kind`). Cancellations (`annul. ...`), transfers, splits and bonus attributions
+/// are excluded so unsigned movements from unrelated corporate actions are never misread as
+/// conversion legs.
+const CONVERSION_KIND_PREFIXES: &[&str] = &[
+    "echange",
+    "ost de mutation - echange",
+    "ost d'echange",
+    "ost echange",
+    "fusion",
+];
+
+fn normalize_operation_kind(raw: &str) -> String {
+    let folded: String = raw
+        .nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .map(|c| match c {
+            '\u{2019}' | '\u{2018}' => '\'',
+            '\u{2013}' | '\u{2014}' => '-',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    folded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Returns the normalized operation kind when `kind` labels an exchange or conversion movement,
+/// else `None`.
+fn conversion_kind(kind: Option<&str>) -> Option<String> {
+    let normalized = normalize_operation_kind(kind?);
+    let matched = CONVERSION_KIND_PREFIXES.iter().any(|prefix| {
+        normalized == *prefix
+            || normalized
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with([' ', '-', '/', ':']))
+    });
+    matched.then_some(normalized)
+}
+
+/// Whether `kind` labels the cancellation of an exchange or conversion (`annul. ` followed by a
+/// label [`conversion_kind`] recognises).
+fn is_cancelled_conversion_kind(kind: Option<&str>) -> bool {
+    kind.map(normalize_operation_kind)
+        .and_then(|normalized| {
+            normalized
+                .strip_prefix("annul. ")
+                .map(|rest| conversion_kind(Some(rest)).is_some())
+        })
+        .unwrap_or(false)
+}
+
+/// The untyped zero-amount movements up to `through` whose operation label (`Transaction.kind`)
+/// identifies a security exchange or conversion. A whole `(date, label)` group is left out when a
+/// cancellation row (`annul. ` + an exchange label) names one of its tickers on that day or later:
+/// the exchange it cancels is then not replayed at all, as if it had never been reported.
+fn conversion_movements(ledger: &[Transaction], through: NaiveDate) -> Vec<&Transaction> {
+    let eligible: Vec<&Transaction> = ledger
+        .iter()
+        .filter(|tx| {
+            tx.tx_type.is_none()
+                && tx.amount.is_zero()
+                && tx.date <= through
+                && tx.ticker.is_some()
+                && tx.quantity.is_some_and(|q| !q.is_zero())
+                && conversion_kind(tx.kind.as_deref()).is_some()
+        })
+        .collect();
+    let cancellations: Vec<(NaiveDate, &str)> = ledger
+        .iter()
+        .filter(|tx| is_cancelled_conversion_kind(tx.kind.as_deref()))
+        .filter_map(|tx| Some((tx.date, tx.ticker.as_deref()?)))
+        .collect();
+    if cancellations.is_empty() {
+        return eligible;
+    }
+    let mut cancelled_groups: HashSet<(NaiveDate, String)> = HashSet::new();
+    for tx in &eligible {
+        let (Some(ticker), Some(kind)) =
+            (tx.ticker.as_deref(), conversion_kind(tx.kind.as_deref()))
+        else {
+            continue;
+        };
+        if cancellations
+            .iter()
+            .any(|(date, cancelled)| *date >= tx.date && cancelled.eq_ignore_ascii_case(ticker))
+        {
+            cancelled_groups.insert((tx.date, kind));
+        }
+    }
+    eligible
+        .into_iter()
+        .filter(|tx| {
+            conversion_kind(tx.kind.as_deref())
+                .is_none_or(|kind| !cancelled_groups.contains(&(tx.date, kind)))
+        })
+        .collect()
+}
+
+/// Whether `ticker` is priced over `[from, to]` with no run of more than [`MAX_PRICE_GAP_DAYS`]
+/// without a price, at either end included. The tolerance is the market price backfill's
+/// (weekends, holidays, a conversion effective on a Friday and quoted from the Monday): a day of
+/// such a gap is left undrawn, as is any day a held line has no price. Refusing the line for it
+/// would instead value the account without it for its whole holding.
+fn priced_throughout(
+    prices_map: &HashMap<(String, NaiveDate), Decimal>,
+    ticker: &str,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> bool {
+    let mut days: Vec<NaiveDate> = prices_map
+        .keys()
+        .filter(|(t, d)| t == ticker && *d >= from && *d <= to)
+        .map(|(_, d)| *d)
+        .collect();
+    if days.is_empty() {
+        return false;
+    }
+    days.sort();
+    let mut cursor = from;
+    for day in days {
+        if (day - cursor).num_days() > MAX_PRICE_GAP_DAYS {
+            return false;
+        }
+        cursor = day;
+    }
+    (to - cursor).num_days() <= MAX_PRICE_GAP_DAYS
+}
+
+/// Conversions read from untyped movements, as synthetic trades. A provider may report a
+/// conversion (old shares exchanged for a new line, e.g. shares turned into a loyalty-bonus line
+/// under its own ISIN) as two movements that are neither a purchase nor a sale, without amount:
+/// the old ticker out, the new one in. Ignored, the old line was valued until today, or (with the
+/// holdings anchor) never; read, it is held exactly until the conversion day.
+///
+/// Only movements whose provider operation label (`Transaction.kind`) identifies an exchange or
+/// conversion are eligible (see [`conversion_kind`]): transfers, bonus-share attributions, splits
+/// and unlabelled untyped rows are never read as conversions. Eligible movements are grouped by
+/// `(date, normalized_kind)` so unrelated operations on the same day cannot mix. Within one group,
+/// only the unambiguous shape is read: one movement whose quantity (signed negative exits take
+/// precedence when present; otherwise positive unsigned quantities) is exactly the position held
+/// in that ticker on that day (the whole line out), and at least one movement with a positive
+/// quantity under another ticker (the new line in). A movement under the same ticker (a reverse
+/// split: old count out, new count in) is not a conversion and is left as it was, and so is an
+/// "out" that does not match the position (a restructuring the ledger only partly shows) or a
+/// group where two lines go out whole.
+///
+/// A new line is bought only when its prices cover the days it is actually valued in the replay,
+/// without a longer gap than [`MAX_PRICE_GAP_DAYS`]: a held line without a price would blank every
+/// day it lacks one, for the whole account. That window is read from the replay itself (trades and
+/// conversions, later conversions into the same line included) up to the day before its position
+/// closes, else `last_day`; a conversion on `as_of` or closed by the end of its own day is never
+/// valued by the replay and needs no price coverage (keeping the purchase so a same-day sale stays
+/// balanced). Refusing a line changes what later conversions find (it is no longer there to go
+/// out), so the schedule is read again until no other line is refused. The purchase carries no
+/// execution price, so its basis is unknown and the day's basis falls back to its value (no gain
+/// claimed for the day).
+fn conversions(
+    movements: &[&Transaction],
+    trades: &[&Transaction],
+    last_day: NaiveDate,
+    prices_map: &HashMap<(String, NaiveDate), Decimal>,
+) -> Vec<Transaction> {
+    let mut by_group: BTreeMap<(NaiveDate, String), Vec<&Transaction>> = BTreeMap::new();
+    for tx in movements {
+        let Some(kind) = conversion_kind(tx.kind.as_deref()) else {
+            continue;
+        };
+        by_group.entry((tx.date, kind)).or_default().push(tx);
+    }
+    // `unpriced_entries` only grows, and each element is a movement id: this ends.
+    let mut unpriced_entries: HashSet<i64> = HashSet::new();
+    loop {
+        let synthetic = conversion_schedule(&by_group, trades, &unpriced_entries);
+        let mut events: Vec<&Transaction> =
+            trades.iter().copied().chain(synthetic.iter()).collect();
+        // Stable: on one day the trades come first, then the conversions, as in the replay.
+        events.sort_by_key(|tx| tx.date);
+        let newly_unpriced: Vec<i64> = synthetic
+            .iter()
+            .filter(|tx| tx.tx_type == Some(TransactionType::Buy))
+            .filter(|purchase| {
+                let Some(ticker) = purchase.ticker.as_deref() else {
+                    return false;
+                };
+                let Some(until) = valued_until(&events, purchase, last_day) else {
+                    return false;
+                };
+                !priced_throughout(prices_map, ticker, purchase.date, until)
+            })
+            .map(|purchase| purchase.id)
+            .collect();
+        if newly_unpriced.is_empty() {
+            return synthetic;
+        }
+        unpriced_entries.extend(newly_unpriced);
+    }
+}
+
+/// The synthetic sales and purchases of the conversions `movements_by_group` shows, given the
+/// trades, leaving out the purchases of the `unpriced_entries` movements. Which line goes out
+/// whole is read from the positions the ledger reports, unpriced lines included, so refusing a
+/// line for missing prices never turns an ambiguous group into a conversion of another line; only
+/// the shares the replay holds are sold.
+fn conversion_schedule(
+    movements_by_group: &BTreeMap<(NaiveDate, String), Vec<&Transaction>>,
+    trades: &[&Transaction],
+    unpriced_entries: &HashSet<i64>,
+) -> Vec<Transaction> {
+    let mut synthetic = Vec::new();
+    let mut position: HashMap<&str, Decimal> = HashMap::new();
+    // Shares of `position` that came in through a refused purchase: not held by the replay.
+    let mut unbought: HashMap<&str, Decimal> = HashMap::new();
+    let mut next = 0;
+    for ((day, _kind), movements) in movements_by_group {
+        while next < trades.len() && trades[next].date <= *day {
+            let tx = trades[next];
+            if let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) {
+                *position.entry(ticker).or_default() += signed(tx.tx_type, quantity);
+            }
+            next += 1;
+        }
+        let held = |tx: &Transaction| {
+            let ticker = tx.ticker.as_deref().unwrap_or_default();
+            position.get(ticker).copied().unwrap_or_default()
+        };
+        let signed_exits: Vec<&Transaction> = movements
+            .iter()
+            .copied()
+            .filter(|tx| {
+                let held = held(tx);
+                held > Decimal::ZERO
+                    && tx
+                        .quantity
+                        .is_some_and(|q| q < Decimal::ZERO && q.abs() == held)
+            })
+            .collect();
+        let exits: Vec<&Transaction> = if !signed_exits.is_empty() {
+            signed_exits
+        } else {
+            movements
+                .iter()
+                .copied()
+                .filter(|tx| {
+                    let held = held(tx);
+                    held > Decimal::ZERO
+                        && tx.quantity.is_some_and(|q| q > Decimal::ZERO && q == held)
+                })
+                .collect()
+        };
+        let [exit] = exits.as_slice() else {
+            continue;
+        };
+        let entries = conversion_entries(movements, exit);
+        if entries.is_empty() {
+            continue;
+        }
+        if let Some(ticker) = exit.ticker.as_deref() {
+            let reported = position.insert(ticker, Decimal::ZERO).unwrap_or_default();
+            let held = reported - unbought.remove(ticker).unwrap_or_default();
+            if held > Decimal::ZERO {
+                let mut sale = (*exit).clone();
+                sale.tx_type = Some(TransactionType::Sell);
+                sale.price_per_unit = None;
+                sale.quantity = Some(held);
+                synthetic.push(sale);
+            }
+        }
+        for entry in entries {
+            let (Some(ticker), Some(quantity)) = (entry.ticker.as_deref(), entry.quantity) else {
+                continue;
+            };
+            if unpriced_entries.contains(&entry.id) {
+                *position.entry(ticker).or_default() += quantity;
+                *unbought.entry(ticker).or_default() += quantity;
+                continue;
+            }
+            let mut purchase = entry.clone();
+            purchase.tx_type = Some(TransactionType::Buy);
+            purchase.price_per_unit = None;
+            *position.entry(ticker).or_default() += quantity;
+            synthetic.push(purchase);
+        }
+    }
+    synthetic
+}
+
+/// A trade's quantity as it moves the position: in for a purchase, out for anything else.
+fn signed(tx_type: Option<TransactionType>, quantity: Decimal) -> Decimal {
+    if tx_type == Some(TransactionType::Buy) {
+        quantity.abs()
+    } else {
+        -quantity.abs()
+    }
+}
+
+/// The new lines a conversion out of `exit` brings in: the group's other movements in, under
+/// another ticker. None when another movement under the exit's ticker makes the group ambiguous
+/// (such as a reverse split).
+fn conversion_entries<'a>(
+    movements: &[&'a Transaction],
+    exit: &Transaction,
+) -> Vec<&'a Transaction> {
+    if movements
+        .iter()
+        .any(|tx| tx.id != exit.id && tx.ticker == exit.ticker)
+    {
+        return Vec::new();
+    }
+    movements
+        .iter()
+        .copied()
+        .filter(|tx| tx.ticker != exit.ticker && tx.quantity.is_some_and(|q| q > Decimal::ZERO))
+        .collect()
+}
+
+/// The last day in `purchase.date..=last_day` on which `value_on` actually values the position
+/// `purchase` adds to, replaying `events` (trades and conversions, in replay order) in its ticker.
+///
+/// Returns `None` when the position is never valued in the replay — either because `purchase` is
+/// dated after `last_day` (a conversion on `as_of`, only used for the holdings anchor) or because
+/// the position is already closed (`held <= 0`) by the end of `purchase.date` (e.g. a same-day
+/// full sale). Otherwise returns the day before the first later day whose end-of-day position is
+/// `<= 0`, or `last_day` when the position stays open.
+fn valued_until(
+    events: &[&Transaction],
+    purchase: &Transaction,
+    last_day: NaiveDate,
+) -> Option<NaiveDate> {
+    if purchase.date > last_day {
+        return None;
+    }
+    let ticker = purchase.ticker.as_deref();
+    let mut held = Decimal::ZERO;
+    let mut current_day: Option<NaiveDate> = None;
+    for tx in events
+        .iter()
+        .filter(|tx| tx.ticker.as_deref() == ticker && tx.date <= last_day)
+    {
+        if let Some(day) = current_day
+            && tx.date != day
+            && day >= purchase.date
+            && held <= Decimal::ZERO
+        {
+            return (day > purchase.date).then(|| day - Days::new(1));
+        }
+        current_day = Some(tx.date);
+        held += signed(tx.tx_type, tx.quantity.unwrap_or_default());
+    }
+    if let Some(day) = current_day
+        && day >= purchase.date
+        && held <= Decimal::ZERO
+    {
+        return (day > purchase.date).then(|| day - Days::new(1));
+    }
+    Some(last_day)
+}
+
 /// A sum or product past Decimal's range: an error rather than a panic, so the caller's savepoint
 /// rolls back this account's rebuild alone.
 fn overflow() -> AppError {
@@ -664,12 +1045,19 @@ async fn apply(
             Some(cost) => Some(to_eur_or_fail(prices, cost, &tx.native_currency).await?),
             None => None,
         };
+        // A position back at zero (or below, after a same-day sale ordered first) starts afresh:
+        // an unknown basis from shares no longer held must not poison the next purchases.
+        let held_basis = if current.quantity <= Decimal::ZERO {
+            Some(Decimal::ZERO)
+        } else {
+            current.cost_basis
+        };
         Position {
             quantity: current
                 .quantity
                 .checked_add(quantity)
                 .ok_or_else(overflow)?,
-            cost_basis: match (current.cost_basis, cost_eur) {
+            cost_basis: match (held_basis, cost_eur) {
                 (Some(a), Some(b)) => Some(a.checked_add(b).ok_or_else(overflow)?),
                 _ => None,
             },
@@ -845,6 +1233,44 @@ mod tests {
         }
     }
 
+    fn tx(
+        id: i64,
+        date: NaiveDate,
+        tx_type: Option<TransactionType>,
+        ticker: &str,
+        quantity: &str,
+    ) -> Transaction {
+        Transaction {
+            id,
+            account_id: 1,
+            date,
+            description: String::new(),
+            amount: Decimal::ZERO,
+            kind: None,
+            category: None,
+            category_id: None,
+            category_manual: false,
+            counterparty: None,
+            merchant_label: None,
+            merchant_brand_id: None,
+            ai_suggested_category_id: None,
+            ai_confidence: None,
+            external_id: None,
+            recurring_series_id: None,
+            native_currency: "EUR".to_owned(),
+            created_at: DateTime::<Utc>::default(),
+            is_manual: false,
+            budget_neutral: false,
+            external_transaction_id: None,
+            tx_type,
+            ticker: Some(ticker.to_owned()),
+            name: None,
+            quantity: Some(quantity.parse().unwrap()),
+            price_per_unit: None,
+            fees: None,
+        }
+    }
+
     #[tokio::test]
     async fn a_cost_basis_past_decimals_range_is_an_error_not_a_panic() {
         let prices = FrozenRates {
@@ -854,5 +1280,126 @@ mod tests {
         let huge = buy("1", "40000000000000000000000000000");
         apply(&mut held, &huge, &prices).await.expect("one fits");
         assert!(apply(&mut held, &huge, &prices).await.is_err());
+    }
+
+    #[test]
+    fn valued_until_returns_none_when_closed_same_day_or_on_anchor_day() {
+        let d1 = NaiveDate::from_ymd_opt(2026, 1, 10).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 1, 12).unwrap();
+        let last_day = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
+        let as_of = NaiveDate::from_ymd_opt(2026, 1, 16).unwrap();
+
+        // Same-day conversion Buy + full Sell: never held at end of day -> None.
+        let same_day_sell = tx(1, d1, Some(TransactionType::Sell), "NEW", "5");
+        let same_day_buy = tx(2, d1, Some(TransactionType::Buy), "NEW", "5");
+        let later_buy = tx(3, d2, Some(TransactionType::Buy), "NEW", "5");
+        assert_eq!(
+            valued_until(
+                &[&same_day_sell, &same_day_buy, &later_buy],
+                &same_day_buy,
+                last_day
+            ),
+            None
+        );
+
+        // Conversion on as_of (> last_day): outside replay window -> None, and conversions keeps it.
+        let anchor_buy = tx(4, as_of, Some(TransactionType::Buy), "NEW", "5");
+        assert_eq!(valued_until(&[&anchor_buy], &anchor_buy, last_day), None);
+        let buy_old = tx(10, d1, Some(TransactionType::Buy), "OLD", "5");
+        let mut out_old = tx(11, as_of, None, "OLD", "5");
+        out_old.kind = Some("Echange".to_owned());
+        let mut in_new = tx(12, as_of, None, "NEW", "5");
+        in_new.kind = Some("Echange".to_owned());
+        let synthetic = conversions(&[&out_old, &in_new], &[&buy_old], last_day, &HashMap::new());
+        assert_eq!(synthetic.len(), 2);
+        assert_eq!(synthetic[0].tx_type, Some(TransactionType::Sell));
+        assert_eq!(synthetic[1].tx_type, Some(TransactionType::Buy));
+
+        // Closed on a later day d2: last valued day is d2 - 1 (not d2).
+        let open_buy = tx(5, d1, Some(TransactionType::Buy), "NEW", "5");
+        let close_sell = tx(6, d2, Some(TransactionType::Sell), "NEW", "5");
+        assert_eq!(
+            valued_until(&[&open_buy, &close_sell], &open_buy, last_day),
+            Some(NaiveDate::from_ymd_opt(2026, 1, 11).unwrap())
+        );
+    }
+
+    #[test]
+    fn conversion_kind_recognises_exchange_labels_and_rejects_other_operations() {
+        for accepted in [
+            "Echange",
+            "Échange",
+            "  ÉCHANGE  ",
+            "Echange de titres",
+            "OST de mutation - Echange automatique",
+            "OST de mutation – Échange automatique",
+            "OST d’échange de titres",
+            "Fusion-absorption",
+        ] {
+            assert!(
+                conversion_kind(Some(accepted)).is_some(),
+                "expected conversion label to be accepted: {accepted:?}"
+            );
+        }
+        for rejected in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("ANNUL. Echange"),
+            Some("ANNUL. OST de mutation - Echange automatique"),
+            Some("Attribution gratuite"),
+            Some("Attribution d'actions gratuites"),
+            Some("Distribution d'actions"),
+            Some("Transfert lieu de dépôt"),
+            Some("Transfert de titres"),
+            Some("Transfert sortant"),
+            Some("Virement de titres"),
+            Some("Division du nominal"),
+            Some("Regroupement"),
+            Some("Indemnisation"),
+            Some("Echanger"),
+            // A change of form (bearer to registered) keeps the same security.
+            Some("Conversion forme de titre"),
+            Some("Conversion"),
+            Some("EXCHANGE"),
+        ] {
+            assert!(
+                conversion_kind(rejected).is_none(),
+                "expected non-conversion label to be rejected: {rejected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn partial_negative_movement_in_same_group_does_not_suppress_unsigned_conversion() {
+        let d1 = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 1, 10).unwrap();
+        let last_day = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
+        let buy_old = tx(1, d1, Some(TransactionType::Buy), "OLD", "5");
+        let buy_other = tx(2, d1, Some(TransactionType::Buy), "OTHER", "10");
+        let mut out_old = tx(3, d2, None, "OLD", "5");
+        out_old.kind = Some("Echange".to_owned());
+        let mut in_new = tx(4, d2, None, "NEW", "5");
+        in_new.kind = Some("Echange".to_owned());
+        let mut partial_other = tx(5, d2, None, "OTHER", "-2");
+        partial_other.kind = Some("Echange".to_owned());
+        let mut prices = HashMap::new();
+        for offset in 0..=5 {
+            prices.insert(
+                ("NEW".to_owned(), d2 + Days::new(offset)),
+                Decimal::from(20),
+            );
+        }
+        let synthetic = conversions(
+            &[&out_old, &in_new, &partial_other],
+            &[&buy_old, &buy_other],
+            last_day,
+            &prices,
+        );
+        assert_eq!(synthetic.len(), 2);
+        assert_eq!(synthetic[0].tx_type, Some(TransactionType::Sell));
+        assert_eq!(synthetic[0].ticker.as_deref(), Some("OLD"));
+        assert_eq!(synthetic[1].tx_type, Some(TransactionType::Buy));
+        assert_eq!(synthetic[1].ticker.as_deref(), Some("NEW"));
     }
 }

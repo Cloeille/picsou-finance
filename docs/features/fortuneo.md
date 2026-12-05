@@ -233,6 +233,40 @@ the ledger and valued day by day against `price_snapshot`. A day where any held
 instrument has no price is skipped rather than valued at a stale one, so a gap
 in the curve means "not established", never "worth nothing".
 
+A conversion the provider reports as untyped, zero-amount movements (the old
+shares out under one ticker, a new line in under another, the same day: e.g.
+shares turned into a loyalty-bonus line under its own ISIN) is replayed as a sale
+of the old line on that day and, when the new line is priced over the days the
+replay actually values it (up to the day before its position closes, else the
+day before the anchor, with no gap longer than a week), a purchase of it with no
+execution price. A line closed by the end of its conversion day or converted on
+the anchor day is never valued by the replay and keeps its synthetic purchase
+without needing a price, so a same-day sale stays balanced. Its basis is then
+unknown, so on valued days the priced positions' basis falls back to their value
+(no gain claimed for those lines). Only movements whose stored provider operation
+label (`transaction.type`, populated by Fortuneo's `Opération` column) names an
+exchange or conversion (`Echange`, `OST de mutation - Echange automatique`,
+`OST d'échange`, `Fusion`) are eligible; cancellations
+(`ANNUL. ...`), a change of form (`Conversion forme de titre`), transfers, bonus-share attributions, splits and unlabelled rows
+are ignored, and an exchange group is not replayed at all when a later or same-day
+`ANNUL. <exchange label>` row names one of its tickers. Eligible movements are grouped by `(date, normalized_label)` so
+unrelated operations on the same day cannot mix, and within each group only the
+unambiguous shape is read: exactly one movement whose quantity (signed negative
+exits take precedence when present, else positive unsigned quantities) is the
+whole position the trades hold in that ticker that day, and at least one
+movement with a positive quantity under another ticker. The same ticker out and
+in (a reverse split or share-form conversion) and an "out" that does not match
+the position (a restructuring the ledger only partly shows) are left as they
+were. Conversion detection does not consult today's live holdings, because later
+splits, transfers or anchors older than the last sync can legitimately diverge
+from a past conversion's quantities. A provider exchange label outside the
+recognised prefixes is left un-replayed (falling back to the holdings anchor),
+and an unsigned group where two held tickers both match their whole position is
+skipped as ambiguous. A new line priced only partly is not bought: held without
+a price, it would blank every day it lacks one for the whole account. The
+candidate tickers join the replay's single price load, which stops the day
+before the anchor.
+
 The replay is anchored to the holdings the account reports today. A reverse
 split, a conversion or a delisting reaches the ledger as movements that are
 neither BUY nor SELL (the old shares out, new ones in), so a forward replay never
