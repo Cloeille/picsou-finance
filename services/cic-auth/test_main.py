@@ -49,6 +49,7 @@ class FakeBank:
         self.final_fields: dict[str, list[str]] = {}
         self.cancelled = False
         self.accounts_page = ACCOUNTS_PAGE
+        self.hosts: set[str] = set()
 
     def redirect(self, location: str, *cookies: str) -> httpx.Response:
         headers = [("location", location)] + [("set-cookie", cookie) for cookie in cookies]
@@ -62,6 +63,7 @@ class FakeBank:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         self.requests.append((request.method, path))
+        self.hosts.add(request.url.host)
         cookies = request.headers.get("cookie", "")
         logged = "IdSes=live" in cookies
 
@@ -153,6 +155,43 @@ class FlowTest(unittest.TestCase):
         done = self.client.post("/complete", json={"processId": started.json()["processId"]}, headers=HEADERS)
         self.assertEqual(done.status_code, 200, done.text)
         return done.json()["sessionState"]
+
+    def test_a_credit_mutuel_login_runs_on_its_own_site_from_login_to_accounts(self):
+        started = self.client.post(
+            "/initiate", json={"login": "12345678", "password": "secret", "bank": "CREDIT_MUTUEL"}, headers=HEADERS)
+        self.assertEqual(started.status_code, 200, started.text)
+        done = self.client.post(
+            "/complete", json={"processId": started.json()["processId"], "bank": "CREDIT_MUTUEL"}, headers=HEADERS)
+        self.assertEqual(done.status_code, 200, done.text)
+        listing = self.client.post(
+            "/accounts/listing", json={"sessionState": done.json()["sessionState"], "bank": "CREDIT_MUTUEL"},
+            headers=HEADERS)
+
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(len(listing.json()["accounts"]), 4)
+        self.assertEqual(self.bank.hosts, {"www.creditmutuel.fr"})
+
+    def test_a_confirmation_started_at_one_site_cannot_be_completed_at_the_other(self):
+        started = self.client.post(
+            "/initiate", json={"login": "12345678", "password": "secret", "bank": "CREDIT_MUTUEL"}, headers=HEADERS)
+        process = started.json()["processId"]
+
+        elsewhere = self.client.post("/complete", json={"processId": process}, headers=HEADERS)
+        own = self.client.post("/complete", json={"processId": process, "bank": "CREDIT_MUTUEL"}, headers=HEADERS)
+
+        self.assertNotEqual(elsewhere.status_code, 200, elsewhere.text)
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(self.bank.hosts, {"www.creditmutuel.fr"})
+
+    def test_a_cic_body_without_bank_stays_on_cic(self):
+        self.confirm()
+        self.assertEqual(self.bank.hosts, {"www.cic.fr"})
+
+    def test_an_unknown_bank_is_refused_before_any_request(self):
+        response = self.client.post(
+            "/initiate", json={"login": "12345678", "password": "secret", "bank": "ARKEA"}, headers=HEADERS)
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(self.bank.hosts, set())
 
     def test_mobile_confirmation_polls_the_documented_path_then_reads_the_accounts(self):
         session = self.confirm()

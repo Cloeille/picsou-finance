@@ -37,6 +37,7 @@ class TypeTest(unittest.TestCase):
     def test_regulated_savings_are_told_apart_from_house_passbooks(self):
         cases = {
             "LIVRET A SUP": "LIVRET_A",
+            "LIVRET BLEU": "LIVRET_A",
             "LIVRET DE DEVELOPPEMENT DURABLE SOLIDAIRE SUP": "LDDS",
             "PLAN EPARGNE LOGEMENT": "PEL",
             "COMPTE EPARGNE LOGEMENT": "CEL",
