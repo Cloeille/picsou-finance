@@ -78,7 +78,7 @@
     },
     {
       "body": {
-        "detail": "No savings config for account 900201",
+        "detail": "No savings config for this account",
         "instance": "/api/accounts/<id:1>/savings-interest",
         "status": 404,
         "title": "Not Found",

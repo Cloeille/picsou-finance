@@ -262,10 +262,8 @@ Transitions must name the animated properties explicitly. Do not use
 
 #### Focus styling
 
-Picsou uses a centralized `:focus-visible` ring in `index.css` for keyboard focus
-on interactive elements. Avoid one-off `focus:*`, `focus-visible:*`,
-`group-focus:*`, or `focus-within:*` Tailwind classes on normal controls unless a
-component needs to become visible only when focused, such as a skip link.
+Keyboard focus is the central `:focus-visible` ring of `index.css`; `layout-guardrails.test.ts`
+refuses one-off focus classes outside skip links.
 
 #### Page layout
 

@@ -110,7 +110,6 @@ function EnvelopeForm({
               id="env-limit"
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
-              placeholder="400"
             />
           </div>
           {mutationError && (
