@@ -23,7 +23,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 aes-gcm = "0.11.1"
 anyhow = "1.0.104"
 async-trait = "0.1.92"
-axum = { version = "0.8", features = ["macros", "http2", "multipart"] }
+axum = { version = "0.8", features = ["macros", "http2", "multipart", "ws"] }
 base64 = "0.23.1"
 bcrypt = "0.19.3"
 bytes = "1.12.2"
@@ -59,6 +59,7 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 totp-rs = "6.0.0"
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br", "compression-deflate", "set-header", "trace", "limit", "normalize-path"] }
