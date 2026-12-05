@@ -1,5 +1,7 @@
 # Lesson: Stop protocol surfaces false brief hypotheses before cargo-cult code
 
+> Note: written for the former Java/Spring backend, replaced by `backend-rs/` ([ADR](../decisions/2026-11-21-rust-backend.md)). The classes named below no longer exist; the general lesson still holds.
+
 > Brief assumptions ≠ reality. The stop protocol (diagnostic + written finding + commit, don't guess) is better than inventing proxy code.
 
 ## Context

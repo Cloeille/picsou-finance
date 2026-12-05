@@ -7,11 +7,11 @@
 
 The plan scoped "exclude hidden accounts from every user-facing display/total" down to three concrete call sites: `DashboardService` (net worth), `AllocationService` (budget), `SavingsService` (suggestions) — each got its own task, each task's diff was reviewed in isolation, and each review correctly found nothing wrong, because nothing in *that task's diff* was wrong.
 
-The final whole-branch review (not scoped to any one task, reading the branch end-to-end against the design's stated goal rather than against a single task's file list) found that `FamilyViewService.java`'s `SharingLevel.ALL` branch still called the unfiltered account query. A member's hidden account — and its balance — still surfaced in the shared family dashboard other members see. No task's brief mentioned this file, so no task-scoped reviewer had a reason to look at it; the gap only became visible when someone compared the *finished feature* against its *stated goal* rather than against any individual task's stated scope.
+The final whole-branch review (not scoped to any one task, reading the branch end-to-end against the design's stated goal rather than against a single task's file list) found that the family view's `SharingLevel.ALL` branch still called the unfiltered account query. A member's hidden account — and its balance — still surfaced in the shared family dashboard other members see. No task's brief mentioned this file, so no task-scoped reviewer had a reason to look at it; the gap only became visible when someone compared the *finished feature* against its *stated goal* rather than against any individual task's stated scope.
 
 ## What we did
 
-Fixed the one call site (`findAllByMemberIdOrderByCreatedAtAsc` → `findAllByMemberIdAndHiddenFalseOrderByCreatedAtAsc`), left the `SharingLevel.MANUAL` branch (a different, intentional per-account opt-in mechanism) untouched, and re-verified with a narrow follow-up review before merging.
+Fixed the one call site (the family query now filters `hidden = false`), left the `SharingLevel.MANUAL` branch (a different, intentional per-account opt-in mechanism) untouched, and re-verified with a narrow follow-up review before merging.
 
 ## How to apply
 

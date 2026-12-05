@@ -7,7 +7,7 @@
 
 Chloé reported her Revolut accounts and pockets missing from `/accounts`, certain the data still existed. It did: the pocket sub-accounts (`Prélévements`, `Plaisir`, `Toulouse Chloé/Léo`, …) were untouched in the database. Their **parent** wallet, however, had been soft-deleted (`deleted_at` set) while she was cleaning up duplicate Revolut connections a couple weeks earlier.
 
-Root cause: `Account` carries a class-level `@SQLRestriction("deleted_at IS NULL")`, so every normal query — including the one backing `GET /api/accounts` — silently excludes the soft-deleted wallet. The frontend's grouping logic assumed every pocket's parent would be present in the fetched account list: pockets were excluded from the "standalone" bucket (they have a `parentAccountId`) and excluded from the "wallet-grouped" bucket too (their parent wasn't in the list to group under). The pockets fell into neither rendering path and vanished — despite being alive, non-deleted rows with real balances that were also silently missing from net-worth totals.
+Root cause: account queries filter `deleted_at IS NULL`, so every normal query — including the one backing `GET /api/accounts` — silently excludes the soft-deleted wallet. The frontend's grouping logic assumed every pocket's parent would be present in the fetched account list: pockets were excluded from the "standalone" bucket (they have a `parentAccountId`) and excluded from the "wallet-grouped" bucket too (their parent wasn't in the list to group under). The pockets fell into neither rendering path and vanished — despite being alive, non-deleted rows with real balances that were also silently missing from net-worth totals.
 
 This is invisible from either endpoint in isolation: the backend correctly returns the (still-existing) pockets, and the account-deletion endpoint correctly soft-deletes only the one row it was asked to delete. The bug only exists at the seam between them, in the frontend code that assumes referential completeness of the account list it receives.
 
@@ -22,4 +22,4 @@ When a UI groups a flat list of rows into parent/child buckets by a foreign-key-
 ## References
 
 - Commit: `88075bc` (the fix), later refactored into `useAccountTree` in commit `6a057d4`
-- Related: `docs/features/account-visibility.md` (the follow-up feature — a `hidden` flag deliberately kept separate from `deleted_at` precisely because `deleted_at`'s `@SQLRestriction` has this class of side effect)
+- Related: `docs/features/account-visibility.md` (the follow-up feature — a `hidden` flag deliberately kept separate from `deleted_at` precisely because the `deleted_at` filter has this class of side effect)
