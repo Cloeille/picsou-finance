@@ -111,7 +111,8 @@ fn is_debit(item: &TransactionItem) -> bool {
         .is_some_and(|i| i.eq_ignore_ascii_case(INDICATOR_DEBIT))
 }
 
-/// entry_reference first: it is the ASPSP's stable ledger reference.
+/// entry_reference first: it is the ASPSP's ledger reference, usually stable; some ASPSPs send a
+/// positional one, which the import does not take as an id (`bank_import::is_positional_reference`).
 fn external_id(item: &TransactionItem) -> Option<String> {
     [&item.entry_reference, &item.transaction_id]
         .into_iter()

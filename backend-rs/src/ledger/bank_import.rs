@@ -161,13 +161,9 @@ struct Fingerprint {
 }
 
 /// The rows of fetched not stored yet. A stable bank id plus content matches one stored row
-/// one-for-one; the rest overlaps by content with the stored rows still unmatched, each stored
-/// row consuming at most one incoming row. An incoming row whose id matched nothing may be one
-/// the bank now numbers differently: some ASPSPs give an `entry_reference` that is the entry's
-/// position in the answer (La Banque Postale's `2026-11-30.1`, #442's `9__15`), so the same
-/// movement comes back under a new id on the next sync. Matching its content against a stored
-/// row no incoming row claimed by id recognises it; two identical movements with their own ids
-/// stay two, since the first pass pairs the stored one with its own id.
+/// one-for-one; the rest overlaps by content only with rows that carry no stable id (legacy and
+/// sidecar rows, and positional references, see [`is_positional_reference`]), each stored row
+/// consuming at most one incoming row.
 async fn select_new<'e>(
     db: impl DbExec<'e>,
     account: &Account,
@@ -197,6 +193,7 @@ fn select_against(
     let mut consumed_fetched = vec![false; fetched.len()];
     let mut by_stable: HashMap<(String, Fingerprint), VecDeque<usize>> = HashMap::new();
     let mut by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
+    let mut overlap_by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
 
     for (index, stored) in existing.iter().enumerate() {
         let stored_id = clean_external_id(stored.external_transaction_id.as_deref());
@@ -219,9 +216,15 @@ fn select_against(
                 .push_back(index);
         }
         by_fingerprint
-            .entry(fingerprint)
+            .entry(fingerprint.clone())
             .or_default()
             .push_back(index);
+        if stable_ids.is_empty() {
+            overlap_by_fingerprint
+                .entry(fingerprint)
+                .or_default()
+                .push_back(index);
+        }
     }
 
     for (index, data) in fetched.iter().enumerate() {
@@ -249,8 +252,14 @@ fn select_against(
             continue;
         };
         let fingerprint = content_fingerprint(date, amount, data.description.as_deref());
-        if let Some(stored) = consume_next(by_fingerprint.get_mut(&fingerprint), &consumed_existing)
-        {
+        // A positional reference identifies nothing: such a row overlaps like one without an id.
+        let candidates =
+            if clean_external_id(data.external_id.as_deref()).is_none_or(is_positional_reference) {
+                by_fingerprint.get_mut(&fingerprint)
+            } else {
+                overlap_by_fingerprint.get_mut(&fingerprint)
+            };
+        if let Some(stored) = consume_next(candidates, &consumed_existing) {
             consumed_existing[stored] = true;
             consumed_fetched[index] = true;
         }
@@ -298,7 +307,21 @@ fn consume_next(candidates: Option<&mut VecDeque<usize>>, consumed: &[bool]) -> 
 }
 
 fn is_bank_stable_key(key: &str) -> bool {
-    !key.starts_with(FINGERPRINT_PREFIX) && !is_sidecar_key(key)
+    !key.starts_with(FINGERPRINT_PREFIX) && !is_sidecar_key(key) && !is_positional_reference(key)
+}
+
+/// A reference that only says where the entry sits in the bank's answer, so the same movement
+/// comes back under another one on the next sync (#442): La Banque Postale numbers each day's
+/// entries in the order of the current answer (`2026-11-30.1`, the same salary `.2` one day and
+/// `.1` the next), Caixa Geral sends `9__15` then `13__15`. Such a row is matched by its content,
+/// one for one, like a row without an id; banks with stable references are not affected.
+fn is_positional_reference(key: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if let Some((date, rank)) = key.split_once('.') {
+        return digits(rank) && NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok();
+    }
+    key.split_once("__")
+        .is_some_and(|(index, count)| digits(index) && digits(count))
 }
 
 fn clean_external_id(id: Option<&str>) -> Option<&str> {
@@ -420,5 +443,25 @@ mod tests {
         assert!(!is_bank_stable_key("fp:0123456789abcdef"));
         assert!(is_bank_stable_key("eb-transaction-1"));
         assert!(is_bank_stable_key("id:0123456789abcdef"));
+    }
+
+    #[test]
+    fn positional_references_are_not_bank_stable_keys() {
+        for key in ["2026-11-30.1", "2026-11-30.12", "9__15", "13__15"] {
+            assert!(is_positional_reference(key), "{key}");
+            assert!(!is_bank_stable_key(key), "{key}");
+        }
+        for key in [
+            "2026-11-30.A",
+            "REF.12",
+            "2026-13-40.1",
+            "TX__",
+            "__3",
+            "a__1",
+            "eb-1",
+            "1_2",
+        ] {
+            assert!(!is_positional_reference(key), "{key}");
+        }
     }
 }

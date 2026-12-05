@@ -968,6 +968,27 @@ async fn import_for_recognises_a_movement_the_bank_renumbers() {
     assert_eq!(f.rows(&account).await.len(), 2);
 }
 
+/// A bank with stable references keeps a second identical movement even when the first one is
+/// not in the answer: content alone never absorbs a row with its own stable id.
+#[tokio::test]
+async fn import_for_keeps_an_identical_movement_with_a_new_stable_id_when_the_first_is_absent() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let mut first = stored_row(&account, date(), "CB RATP", "-2.15");
+    first.external_transaction_id = Some("tx-a".to_owned());
+    f.store(&first).await;
+
+    let second = tx_data(
+        Some("tx-b"),
+        date(),
+        Some("CB RATP"),
+        dec("-2.15"),
+        Some("EUR"),
+    );
+    assert_eq!(f.import_for(&account, &[second]).await, 1);
+    assert_eq!(f.rows(&account).await.len(), 2);
+}
+
 /// Two identical movements with their own ids stay two, whatever their order.
 #[tokio::test]
 async fn import_for_keeps_a_second_identical_movement_with_its_own_id() {
