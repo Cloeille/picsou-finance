@@ -93,7 +93,7 @@ bank-specific.
 | `currency` | `EUR` only |
 | `iban` | Never persisted by the backend |
 | `ceiling`, `remainingDepositCapacity`, `fillingRatio` | Reserved: the sidecar never sends them today, the backend ignores them |
-| `cardNature`, `parentExternalId`, `nextDueDate` | Cards only (`parentExternalId` reserved: never sent, never persisted) |
+| `cardNature`, `parentExternalId`, `nextDueDate` | Cards only (`parentExternalId` reserved: never sent, never persisted). An `IMMEDIATE_DEBIT` card's lines are left out of the budget on every sync that also wrote a current account (any one: the bank never says which account a card draws on), from that account's oldest synced row on, as for Enable Banking (#667, see [Bank sync](./bank-sync.md#account-type-detection)) |
 | `transactions` | `{externalId, date, dueDate, amount, currency, label, typeCode}` |
 | `snapshotComplete` | The sidecar read the whole account, not a partial page |
 

@@ -1,7 +1,9 @@
 //! SyncServiceCardAccountTest: Enable Banking card accounts (#664). A new card is created as one,
 //! and an account an earlier release imported as a current account is brought up to date without
-//! overriding the member's choices. Synthetic data only.
+//! overriding the member's choices. An immediate-debit card's rows leave the budget (#667).
+//! Synthetic data only.
 
+use chrono::NaiveDate;
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::enable_banking::requisitions::RequisitionStatus;
 use picsou::sync::enable_banking::resync_all_reporting;
@@ -14,6 +16,8 @@ use super::support::{Bank, bank, empty_catalog, requisition};
 
 const UID: &str = "uid-card";
 const HOLDER_LABEL: &str = "Carte Visa Synthetic Holder";
+/// A current account sharing the card's session.
+const CURRENT: &str = "uid-current";
 
 /// An account an earlier sync stored; by default the card as releases before #664 imported it.
 struct Stored {
@@ -75,6 +79,39 @@ fn credit_left() -> Value {
 /// its balances account-scoped; without one the list counts as shared. The sync must succeed and
 /// read the account's transactions.
 async fn sync(b: &Bank, aspsp: Option<&str>, details: Value, balances: Value) {
+    sync_listing(b, aspsp, details, balances, json!([]), None).await;
+}
+
+/// The account sharing the card's session under `uid-current`.
+struct Second {
+    details: Value,
+    balances: Value,
+    transactions: ResponseTemplate,
+}
+
+/// A current account whose history starts on 2025-12-31, before January's budget.
+fn current_account() -> Option<Second> {
+    Some(Second {
+        details: json!({"name": "Synthetic current account", "cash_account_type": "CACC"}),
+        balances: json!([{"name": "Balance", "balance_type": "CLBD", "balance_amount": {"currency": "EUR", "amount": "100.00"}}]),
+        transactions: ResponseTemplate::new(200).set_body_json(json!({"transactions": [{
+            "entry_reference": "C1", "transaction_amount": {"amount": "30.00", "currency": "EUR"},
+            "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2025-12-31",
+            "remittance_information": ["PRLV SYNTHETIC"]
+        }]})),
+    })
+}
+
+/// [`sync`], the bank listing `transactions` for the account and, with `second`, another account
+/// (`uid-current`) in the same session.
+async fn sync_listing(
+    b: &Bank,
+    aspsp: Option<&str>,
+    details: Value,
+    balances: Value,
+    transactions: Value,
+    second: Option<Second>,
+) {
     requisition(
         &b.app,
         b.member_id,
@@ -85,17 +122,35 @@ async fn sync(b: &Bank, aspsp: Option<&str>, details: Value, balances: Value) {
     )
     .await;
     let mut session = json!({"accounts": [UID]});
+    if second.is_some() {
+        session = json!({"accounts": [UID, CURRENT]});
+    }
     if let Some(name) = aspsp {
         session["aspsp"] = json!({"name": name, "country": "FR"});
     }
-    for (route, body) in [
+    let mut routes = vec![
         ("/sessions/sess-cards".to_owned(), session),
         (format!("/accounts/{UID}/details"), details),
         (
             format!("/accounts/{UID}/balances"),
             json!({ "balances": balances }),
         ),
-    ] {
+    ];
+    if let Some(second) = second {
+        routes.extend([
+            (format!("/accounts/{CURRENT}/details"), second.details),
+            (
+                format!("/accounts/{CURRENT}/balances"),
+                json!({ "balances": second.balances }),
+            ),
+        ]);
+        Mock::given(method("GET"))
+            .and(path(format!("/accounts/{CURRENT}/transactions")))
+            .respond_with(second.transactions)
+            .mount(&b.server)
+            .await;
+    }
+    for (route, body) in routes {
         Mock::given(method("GET"))
             .and(path(route))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -104,7 +159,9 @@ async fn sync(b: &Bank, aspsp: Option<&str>, details: Value, balances: Value) {
     }
     Mock::given(method("GET"))
         .and(path(format!("/accounts/{UID}/transactions")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": []})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "transactions": transactions })),
+        )
         .expect(1..)
         .mount(&b.server)
         .await;
@@ -338,4 +395,276 @@ async fn a_known_card_nature_is_not_overwritten() {
     let (account_type, nature, ..) = row(&b, UID).await;
     assert_eq!(account_type, "CREDIT_CARD");
     assert_eq!(nature.as_deref(), Some("CREDIT"));
+}
+
+fn immediate_card() -> Value {
+    json!({"name": HOLDER_LABEL, "details": "immediat_debit", "cash_account_type": "CARD"})
+}
+
+fn nothing_owed() -> Value {
+    json!([{"name": "Balance", "balance_type": "OTHR", "balance_amount": {"currency": "EUR", "amount": "0.00"}}])
+}
+
+fn one_purchase() -> Value {
+    json!([{
+        "entry_reference": "E1", "transaction_amount": {"amount": "12.34", "currency": "EUR"},
+        "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-10",
+        "remittance_information": ["CARTE SYNTHETIC SHOP"]
+    }])
+}
+
+/// (description, manual, budget neutral) of every row of the card, oldest id first.
+async fn rows(b: &Bank) -> Vec<(String, bool, bool)> {
+    picsou::db::query_as(
+        "SELECT t.description, t.is_manual, t.budget_neutral FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id WHERE a.external_account_id = $1 ORDER BY t.id",
+    )
+    .bind(UID)
+    .fetch_all(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// The rows every budget, cashflow and spending query reads for the member in January 2026.
+async fn budget_rows(b: &Bank) -> usize {
+    let day = |d| NaiveDate::from_ymd_opt(2026, 1, d).unwrap();
+    picsou::budget::repo::member_between(&b.app.state.db, b.member_id, day(1), day(31))
+        .await
+        .unwrap()
+        .len()
+}
+
+/// A row of the card, dated `date`, that an earlier sync (or the member) stored.
+async fn store_row(b: &Bank, date: &str, description: &str, manual: bool) {
+    picsou::db::query(
+        "INSERT INTO \"transaction\" (account_id, date, description, amount, native_currency, \
+         created_at, is_manual, budget_neutral) \
+         SELECT id, $1, $2, -8.00, 'EUR', now(), $3, false FROM account WHERE external_account_id = $4",
+    )
+    .bind(date.parse::<NaiveDate>().unwrap())
+    .bind(description)
+    .bind(manual)
+    .bind(UID)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_purchases_stay_on_the_card_but_leave_the_budget() {
+    let b = bank().await;
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        one_purchase(),
+        current_account(),
+    )
+    .await;
+    let (account_type, nature, ..) = row(&b, UID).await;
+    assert_eq!(account_type, "CREDIT_CARD");
+    assert_eq!(nature.as_deref(), Some("IMMEDIATE_DEBIT"));
+    // The current account carries the same purchase: that line is the one counted.
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, true)]
+    );
+    assert_eq!(budget_rows(&b).await, 0);
+}
+
+#[tokio::test]
+async fn rows_stored_before_the_card_was_recognised_leave_the_budget_but_manual_ones_stay() {
+    let b = bank().await;
+    store(
+        &b,
+        Stored {
+            name: "immediat_debit",
+            balance: "0.00",
+            ..Stored::default()
+        },
+    )
+    .await;
+    store_row(&b, "2026-01-05", "CARTE SYNTHETIC STORED", false).await;
+    store_row(&b, "2026-01-05", "Typed by the member", true).await;
+    // No new row: the rows already stored catch up all the same.
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        json!([]),
+        current_account(),
+    )
+    .await;
+    assert_eq!(
+        rows(&b).await,
+        vec![
+            ("CARTE SYNTHETIC STORED".to_owned(), false, true),
+            ("Typed by the member".to_owned(), true, false),
+        ]
+    );
+    assert_eq!(budget_rows(&b).await, 1);
+}
+
+#[tokio::test]
+async fn a_deferred_debit_cards_purchases_keep_counting() {
+    let b = bank().await;
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        deferred_card(),
+        amount_owed(),
+        one_purchase(),
+        current_account(),
+    )
+    .await;
+    // Its current account sees one settlement a month, not each purchase.
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, false)]
+    );
+    assert_eq!(budget_rows(&b).await, 1);
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_purchases_keep_counting_without_a_current_account_in_the_session()
+{
+    let b = bank().await;
+    // Consent given for the card alone: its rows are the purchases' only trace.
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        one_purchase(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, false)]
+    );
+    assert_eq!(budget_rows(&b).await, 1);
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_purchases_keep_counting_beside_a_current_account_deleted_here() {
+    let b = bank().await;
+    store(
+        &b,
+        Stored {
+            external_id: CURRENT,
+            name: "Synthetic current account",
+            balance: "100.00",
+            ..Stored::default()
+        },
+    )
+    .await;
+    picsou::db::query("UPDATE account SET deleted_at = now()")
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+    // The bank still lists it, but the sync skips it: its rows count nowhere.
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        one_purchase(),
+        current_account(),
+    )
+    .await;
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, false)]
+    );
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_purchases_keep_counting_when_the_bank_refuses_the_current_accounts_rows()
+ {
+    let b = bank().await;
+    let mut refused = current_account().unwrap();
+    refused.transactions = ResponseTemplate::new(500);
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        one_purchase(),
+        Some(refused),
+    )
+    .await;
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, false)]
+    );
+}
+
+#[tokio::test]
+async fn another_card_still_stored_as_a_current_account_does_not_stand_for_one() {
+    let b = bank().await;
+    // Credit left stored as cash: it stays Checking until a readable balance comes.
+    store(
+        &b,
+        Stored {
+            external_id: CURRENT,
+            balance: "2000.00",
+            ..Stored::default()
+        },
+    )
+    .await;
+    let other_card = Second {
+        details: deferred_card(),
+        balances: credit_left(),
+        transactions: ResponseTemplate::new(200).set_body_json(json!({"transactions": []})),
+    };
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        one_purchase(),
+        Some(other_card),
+    )
+    .await;
+    assert_eq!(row(&b, CURRENT).await.0, "CHECKING");
+    assert_eq!(
+        rows(&b).await,
+        vec![("CARTE SYNTHETIC SHOP".to_owned(), false, false)]
+    );
+}
+
+#[tokio::test]
+async fn card_rows_older_than_the_current_accounts_history_keep_counting() {
+    let b = bank().await;
+    store(
+        &b,
+        Stored {
+            name: "immediat_debit",
+            balance: "0.00",
+            ..Stored::default()
+        },
+    )
+    .await;
+    // The card was synced alone before; its current account's history starts on 2025-12-31.
+    store_row(&b, "2025-06-01", "CARTE SYNTHETIC OLD", false).await;
+    store_row(&b, "2026-01-05", "CARTE SYNTHETIC RECENT", false).await;
+    sync_listing(
+        &b,
+        Some("Synthetic Bank"),
+        immediate_card(),
+        nothing_owed(),
+        json!([]),
+        current_account(),
+    )
+    .await;
+    assert_eq!(
+        rows(&b).await,
+        vec![
+            ("CARTE SYNTHETIC OLD".to_owned(), false, false),
+            ("CARTE SYNTHETIC RECENT".to_owned(), false, true),
+        ]
+    );
 }

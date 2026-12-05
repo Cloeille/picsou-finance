@@ -859,6 +859,84 @@ async fn category_of(app: &TestApp, external_id: &str) -> Option<String> {
 }
 
 #[tokio::test]
+async fn an_immediate_debit_cards_operations_leave_the_budget_only_beside_its_current_account() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    // The current account repeats each immediate-debit purchase: its line is the one counted.
+    let snapshot = json!({ "accounts": [
+        account("1", "CURRENT_ACCOUNT", "100", json!({ "transactions": [
+            tx("a1", "2026-01-10", "-12.34", "CB SHOP", json!({})),
+        ] })),
+        account("5", "CARD", "0", json!({ "cardNature": "IMMEDIATE_DEBIT", "parentExternalId": "1", "transactions": [
+            tx("i1", "2026-01-10", "-12.34", "SHOP", json!({})),
+        ] })),
+        account("6", "CARD", "-9", json!({ "cardNature": "DEFERRED_DEBIT", "parentExternalId": "1", "nextDueDate": "2026-02-10", "transactions": [
+            tx("d1", "2026-01-12", "-9", "SHOP", json!({ "dueDate": "2026-02-10" })),
+        ] })),
+        // Drawn on a current account this import does not hold: its rows are the only trace.
+        account("7", "CARD", "0", json!({ "cardNature": "IMMEDIATE_DEBIT", "parentExternalId": "8", "transactions": [
+            tx("o1", "2026-01-14", "-7", "SHOP", json!({})),
+        ] })),
+    ] });
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+    let rows: Vec<(String, bool)> = picsou::db::query_as(
+        "SELECT external_id, budget_neutral FROM \"transaction\" ORDER BY external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("ce_a1".into(), false),
+            ("ce_d1".into(), false),
+            ("ce_i1".into(), true),
+            ("ce_o1".into(), false)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_operations_keep_counting_beside_a_parent_deleted_here() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let current = account("1", "CURRENT_ACCOUNT", "100", json!({}));
+    sync_with(
+        &sidecar,
+        &app,
+        &client,
+        member_id,
+        json!({ "accounts": [current.clone()] }),
+    )
+    .await;
+    picsou::db::query("UPDATE account SET deleted_at = now()")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sidecar.reset().await;
+    let snapshot = json!({ "accounts": [
+        current,
+        account("5", "CARD", "0", json!({ "cardNature": "IMMEDIATE_DEBIT", "parentExternalId": "1", "transactions": [
+            tx("i1", "2026-01-10", "-12.34", "SHOP", json!({})),
+        ] })),
+    ] });
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+    let neutral: bool = picsou::db::query_scalar(
+        "SELECT budget_neutral FROM \"transaction\" WHERE external_id = 'ce_i1'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(!neutral, "the parent's rows count nowhere: the card's stay");
+}
+
+#[tokio::test]
 async fn a_deferred_card_settlement_is_tagged_as_an_internal_transfer_once() {
     let sidecar = MockServer::start().await;
     let (app, client, member_id) = app(&sidecar).await;

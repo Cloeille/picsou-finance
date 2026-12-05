@@ -5,9 +5,10 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
 use super::model::{
-    NewTransaction, TRANSACTION_COLUMNS, TRANSACTION_RETURNING, Transaction, TransactionType,
+    Account, NewTransaction, TRANSACTION_COLUMNS, TRANSACTION_RETURNING, Transaction,
+    TransactionType,
 };
-use crate::db::{DbExec, DbFromRow};
+use crate::db::{DbExec, DbFromRow, DbHandle};
 
 fn select(filter: &str) -> String {
     format!("SELECT {TRANSACTION_COLUMNS} FROM \"transaction\" t WHERE {filter}")
@@ -387,6 +388,54 @@ pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// The date of the oldest synced row of the account.
+pub async fn earliest_synced_date<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Option<NaiveDate>> {
+    crate::db::query_scalar(
+        "SELECT MIN(date) FROM \"transaction\" WHERE account_id = $1 AND is_manual = false",
+    )
+    .bind(account_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Leaves an immediate-debit card's synced rows out of every budget (#667): the current account
+/// it draws on carries each purchase too, and that line is the one counted. `drawn_on` are the
+/// current accounts this sync wrote that may be that account; only the card's rows dated from
+/// their oldest synced row on are flagged, since older purchases have no copy there and stay the
+/// only trace (none at all without such an account or rows). Manual rows are the member's own
+/// and keep counting. One way only: nothing here ever sets the flag back. Returns the date rows
+/// were flagged from, None when nothing was.
+pub async fn leave_card_copies_out_of_budget(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    drawn_on: &[i64],
+) -> sqlx::Result<Option<NaiveDate>> {
+    if !account.is_immediate_debit_card() {
+        return Ok(None);
+    }
+    let mut since: Option<NaiveDate> = None;
+    for id in drawn_on {
+        if let Some(date) = earliest_synced_date(&mut *conn, *id).await? {
+            since = Some(since.map_or(date, |s| s.min(date)));
+        }
+    }
+    let Some(since) = since else {
+        return Ok(None);
+    };
+    crate::db::query(
+        "UPDATE \"transaction\" SET budget_neutral = true \
+         WHERE account_id = $1 AND is_manual = false AND budget_neutral = false AND date >= $2",
+    )
+    .bind(account.id)
+    .bind(since)
+    .execute(&mut *conn)
+    .await?;
+    Ok(Some(since))
 }
 
 /// Deletes the account's synced rows (all, or dated from a day on), keeping manual ones.

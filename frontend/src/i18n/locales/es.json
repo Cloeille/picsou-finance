@@ -181,6 +181,8 @@
     },
     "inContract": "Dentro del contrato",
     "inContractHint": "Operación interna del contrato de seguro de vida: no cuenta en tu presupuesto.",
+    "notInBudget": "Fuera del presupuesto",
+    "notInBudgetHint": "No cuenta en tu presupuesto: el mismo importe ya se cuenta en otra cuenta o dentro de una inversión.",
     "lifeContract": {
       "title": "Contrato",
       "openedAt": "Abierto el",

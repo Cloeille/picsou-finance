@@ -424,6 +424,103 @@ async fn sync_maps_all_kinds_configures_livrets_updates_txns_and_closes_removed_
 }
 
 #[tokio::test]
+async fn an_immediate_debit_cards_lines_leave_the_budget_and_the_current_accounts_stay() {
+    let sidecar = MockServer::start().await;
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-11-01", "-12.34", "CB SHOP")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [tx("c1", "2026-11-01", "-12.34", "SHOP")], "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [current, card], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let rows: Vec<(String, bool)> = picsou::db::query_as(
+        "SELECT description, budget_neutral FROM \"transaction\" ORDER BY description",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, vec![("CB SHOP".into(), false), ("SHOP".into(), true)]);
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_lines_keep_counting_without_a_current_account_in_the_import() {
+    let sidecar = MockServer::start().await;
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [tx("c1", "2026-11-01", "-12.34", "SHOP")], "snapshotComplete": true
+    });
+    let savings = acct("1002", "LIVRET_A", Some("Livret A"), "5000.00");
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [savings, card], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let neutral: bool = picsou::db::query_scalar(
+        "SELECT budget_neutral FROM \"transaction\" WHERE description = 'SHOP'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(!neutral);
+}
+
+#[tokio::test]
+async fn an_immediate_debit_cards_lines_keep_counting_beside_a_current_account_deleted_here() {
+    let sidecar = MockServer::start().await;
+    let current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [current.clone()], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    picsou::db::query("UPDATE account SET deleted_at = now()")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sidecar.reset().await;
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [tx("c1", "2026-11-01", "-12.34", "SHOP")], "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [current, card], "unsupported": [] }),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let neutral: bool = picsou::db::query_scalar(
+        "SELECT budget_neutral FROM \"transaction\" WHERE description = 'SHOP'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(!neutral);
+}
+
+#[tokio::test]
 async fn invalid_snapshots_fail_whole_and_recovery_marks_in_flight_failed() {
     let bad_snapshots = [
         json!({ "accounts": [], "unsupported": [] }),

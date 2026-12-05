@@ -17,6 +17,7 @@ use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -865,10 +866,28 @@ async fn upsert_all(
     asked: &[Option<AskedTransactions>],
 ) -> Result<Vec<serde_json::Value>, EbError> {
     let mut responses = Vec::new();
+    let mut saved = Vec::new();
+    // Enable Banking does not say which account a card draws on: any current account this sync
+    // wrote, rows included, stands for it. A deleted or hand-kept one is skipped, one whose rows
+    // the bank refused brings no copy, and a card still stored as Checking is no current account.
+    let mut current_accounts = Vec::new();
     for (d, transactions) in data.iter().zip(asked) {
-        if let Some(response) = upsert_account(state, conn, d, req, transactions.as_ref()).await? {
+        if let Some((response, account)) =
+            upsert_account(state, conn, d, req, transactions.as_ref()).await?
+        {
+            if d.account_type == AccountType::Checking
+                && account.account_type == AccountType::Checking
+                && transactions.is_some()
+            {
+                current_accounts.push(account.id);
+            }
             responses.push(response);
+            saved.push(account);
         }
+    }
+    for account in &saved {
+        // Also without new rows: rows stored before, or before the card was recognised, catch up.
+        transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;
     }
     Ok(responses)
 }
@@ -939,7 +958,7 @@ async fn upsert_account(
     data: &AccountData,
     req: &Requisition,
     transactions: Option<&AskedTransactions>,
-) -> Result<Option<serde_json::Value>, EbError> {
+) -> Result<Option<(serde_json::Value, Account)>, EbError> {
     let member_id = req.member_id;
     let currency = data.currency.clone().unwrap_or_else(|| "EUR".to_owned());
     let is_card = data.account_type == AccountType::CreditCard;
@@ -1054,7 +1073,7 @@ async fn upsert_account(
         .accounts
         .to_response(state, conn, &account)
         .await?;
-    Ok(Some(response))
+    Ok(Some((response, account)))
 }
 
 /// Brings a savings account synced before the provider's savings type was read up to date, as

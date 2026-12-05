@@ -336,6 +336,13 @@ impl Account {
             && self.account_type.is_ledger()
             && self.account_type != AccountType::Loan
     }
+
+    /// An immediate-debit card: each of its purchases is also debited, line by line, on the
+    /// current account it draws on, so its rows repeat expenses counted there (#667).
+    pub fn is_immediate_debit_card(&self) -> bool {
+        self.account_type == AccountType::CreditCard
+            && self.card_nature == Some(CardNature::ImmediateDebit)
+    }
 }
 
 pub(crate) const ACCOUNT_COLUMNS: &str = "a.id, a.member_id, a.name, a.type::text AS type, a.provider, a.currency, \

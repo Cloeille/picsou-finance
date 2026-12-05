@@ -379,10 +379,31 @@ Known gaps:
   every sync even after the user sets it back to `CHECKING`; its debits then leave the expense
   analysis, which reads `CHECKING` accounts only. Setting another type (e.g. `OTHER`) sticks.
 
+An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
+each one both on the card and on the current account (observed: 177 of 178 rows). The current
+account's line is the one counted, so every sync leaves the card's synced rows out of the budget
+(`budget_neutral`, see [Budget](./budget.md)), new rows and rows stored before the card was
+recognised alike, even when the sync brings no new row (`leave_card_copies_out_of_budget`, #667).
+Only when the sync also wrote a current account of the session with its rows: Enable Banking does
+not say which account a card draws on, so any account both the bank and Picsou call `CHECKING`
+stands for it. A card consented alone, beside a current account deleted here or taken over by hand
+(both skipped by the sync), beside one whose rows the bank refused this time, or beside another card
+still stored as `CHECKING`, keeps its rows counted, since they are then the purchases' only trace.
+A hidden current account still stands for it: it is often a second connector's copy, whose
+visible twin counts. Only the card's rows dated from the current account's oldest synced row on
+leave the budget: older purchases, from a card synced alone before, have no copy there and keep
+counting.
+They stay on the card's page and in its export; rows the member typed on the card keep counting;
+the flag is never set back. Categories put on the card's rows leave the budget with them.
+
 Known gaps (#664 follow-ups):
-- **Immediate-debit purchases count twice in the budget.** Boursorama lists each purchase both on
-  the immediate-debit card and on the current account (observed: 177 of 178 rows). This predates
-  #664; typing the account as a card does not change it (#667).
+- **The flag is never set back.** Hiding or deleting the current account after the card's rows left
+  the budget, or retyping the card, leaves the purchases counted nowhere; so does hiding a current
+  account that is not a copy, or a card drawn on an account outside the session while another
+  current account is in it.
+- **A card whose consent expired, or taken over by hand (#560),** keeps its rows counted until its
+  next sync. A card read from a shared balance list has no nature and stays `CHECKING`: its rows
+  count until a later sync recognises it.
 - **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
   account and no settlement tagging: Enable Banking says neither which account a card is debited
   from nor when (#668). The card's balance is its `XPCD` balance (the real-time amount still owed).

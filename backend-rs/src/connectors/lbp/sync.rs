@@ -901,8 +901,28 @@ async fn commit(state: &AppState, job: &SyncJob, prepared: &Prepared) -> JobResu
     // Read before the upserts: only what a previous sync imported can be closed.
     let imported =
         accounts::find_all_by_member_and_provider(&mut tx, job.member_id, PROVIDER).await?;
+    let mut saved = Vec::new();
     for data in &prepared.accounts {
-        upsert_account(state, &mut tx.as_handle(), data, job.member_id, synced_at).await?;
+        if let Some(account) =
+            upsert_account(state, &mut tx.as_handle(), data, job.member_id, synced_at).await?
+        {
+            saved.push(account);
+        }
+    }
+    // The bank never says which account a card draws on: any current account this sync wrote
+    // stands for it. A soft-deleted one is skipped above, so it does not.
+    let current_accounts: Vec<i64> = saved
+        .iter()
+        .filter(|a| a.account_type == AccountType::Checking)
+        .map(|a| a.id)
+        .collect();
+    for account in &saved {
+        transactions::leave_card_copies_out_of_budget(
+            &mut tx.as_handle(),
+            account,
+            &current_accounts,
+        )
+        .await?;
     }
     close_unlisted_accounts(
         state,
@@ -935,7 +955,7 @@ async fn upsert_account(
     data: &PreparedAccount,
     member_id: i64,
     synced_at: DateTime<Utc>,
-) -> JobResult<()> {
+) -> JobResult<Option<Account>> {
     let existing =
         accounts::find_by_external_id_and_member(&mut *conn, &data.external_id, member_id).await?;
     let mut account = match existing {
@@ -951,7 +971,7 @@ async fn upsert_account(
                 tracing::info!(
                     "La Banque Postale skipped a soft-deleted account (member={member_id})"
                 );
-                return Ok(());
+                return Ok(None);
             }
             let mut draft = NewAccount::new(member_id, data.name.clone(), data.account_type);
             draft.external_account_id = Some(data.external_id.clone());
@@ -987,7 +1007,7 @@ async fn upsert_account(
         .configure_if_missing(&mut *conn, saved.id, data.account_type)
         .await?;
     upsert_transactions(state, conn, &saved, &data.transactions).await?;
-    Ok(())
+    Ok(Some(saved))
 }
 
 /// An account a complete snapshot no longer lists (a closed livret) is closed at zero rather
