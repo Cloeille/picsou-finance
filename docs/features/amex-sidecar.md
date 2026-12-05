@@ -67,7 +67,7 @@ Backend sync persists these optional fields on `account`, exposes them through a
 
 AMEX and Revolut inherit the same `camoufox` target from `services/base`, passed
 by immutable digest when published. It provides the common FastAPI/uvicorn pins,
-Playwright 1.64.1, Camoufox 0.4.11, pinned Firefox 152.0.4-beta.30, GeoIP, addons
+Playwright 1.64.1, Camoufox 0.4.11, pinned Firefox 152.0.4-beta.30, addons
 and Xvfb. The shared installer selects the x86_64 or arm64 release for the target
 CPU. Browser assets are read from `/opt/camoufox-cache/camoufox` by the existing
 non-root `amex` user, without a second download in the service layer.
@@ -130,11 +130,12 @@ Demo mode ships a fictional AMEX card (account 12, with history and transactions
 ## Tests
 
 - `services/base/test_pin_camoufox.py` covers release pinning, both CPU architectures,
-  architecture aliases, unsupported architectures and direct GeoIP downloads.
+  architecture aliases, unsupported architectures and pinned addon downloads (with no
+  IP-geolocation database download).
 - `services/base/test_entrypoint.py` checks both Dockerfile configurations against fixed
   values, stale-lock restart and explicit display-start failures using synthetic subprocesses.
 - `services/base/smoke_camoufox.py` launches headless and headful Firefox against
-  offline HTML, resolving a fixed IP through the installed GeoIP database. CI runs it in both
+  offline HTML without an IP-geolocation database. CI runs it in both
   non-root service images on native ARM64 and on AMD64.
 
 - `AmexSyncServiceTest`, `AmexAdapterTest`, `AmexControllerTest`

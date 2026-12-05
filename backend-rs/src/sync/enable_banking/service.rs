@@ -809,7 +809,7 @@ async fn ask_first(
     let mut asked = Vec::with_capacity(data.len());
     for d in data {
         let since = match match_account(&mut conn, d, member_id).await? {
-            Stored::Deleted => {
+            Stored::Deleted | Stored::Manual => {
                 asked.push(None);
                 continue;
             }
@@ -879,6 +879,9 @@ enum Stored {
     None,
     /// Soft-deleted here: a bank re-sending an id is no consent to resurrect it.
     Deleted,
+    /// Taken over by hand (issue #560): its balance follows the member's statements and rows,
+    /// so a sync neither overwrites it nor imports rows into it.
+    Manual,
 }
 
 /// Matches the external uid first, then (uid rotation) the IBAN and currency.
@@ -923,6 +926,7 @@ async fn match_account(
         }
     }
     Ok(match existing {
+        Some(account) if account.is_manual => Stored::Manual,
         Some(account) => Stored::Account(Box::new(account)),
         None => Stored::None,
     })
@@ -950,6 +954,7 @@ async fn upsert_account(
             );
             return Ok(None);
         }
+        Stored::Manual => return Ok(None),
         Stored::Account(account) => Some(*account),
         Stored::None => None,
     };

@@ -101,7 +101,9 @@ fn singleton(kind: ConnectionKind) -> Option<ConnectionRef> {
 }
 
 fn resolve(account: &Account, links: &ScpiLinks) -> Option<ConnectionRef> {
-    if let Some(requisition) = account.requisition_id {
+    if !account.is_manual
+        && let Some(requisition) = account.requisition_id
+    {
         return Some(ConnectionRef {
             kind: ConnectionKind::EnableBanking,
             discriminator: requisition.to_string(),
