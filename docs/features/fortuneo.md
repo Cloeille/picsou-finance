@@ -243,20 +243,28 @@ execution price. A line closed by the end of its conversion day or converted on
 the anchor day is never valued by the replay and keeps its synthetic purchase
 without needing a price, so a same-day sale stays balanced. Its basis is then
 unknown, so on valued days the priced positions' basis falls back to their value
-(no gain claimed for those lines). Only the unambiguous shape is read: exactly
-one movement whose quantity (in absolute value, or negative when that day
-carries any signed outflow) is the whole position the trades hold in that ticker
-that day, and at least one movement with a positive quantity under another
-ticker. When live holdings are present, unsigned movements are also checked
-against them: an unsigned exit that would drop replayed shares below today's
-holding (such as a bonus share or split inflow) and an entry that would push
-replayed shares above today's holding (such as an unsigned transfer-out) are
-rejected. The same ticker out and in (a reverse split) and an "out" that does
-not match the position (a restructuring the ledger only partly shows) are left
-as they were. A new line priced only partly is not bought: held without a price,
-it would blank every day it lacks one for the whole account. The candidate
-tickers join the replay's single price load, which stops the day before the
-anchor.
+(no gain claimed for those lines). Only movements whose stored provider operation
+label (`transaction.type`, populated by Fortuneo's `Opération` column) names an
+exchange or conversion (`Echange`, `OST de mutation - Echange automatique`,
+`OST d'échange`, `Conversion`, `Exchange`, `Fusion`) are eligible; cancellations
+(`ANNUL. ...`), transfers, bonus-share attributions, splits and unlabelled rows
+are ignored. Eligible movements are grouped by `(date, normalized_label)` so
+unrelated operations on the same day cannot mix, and within each group only the
+unambiguous shape is read: exactly one movement whose quantity (signed negative
+exits take precedence when present, else positive unsigned quantities) is the
+whole position the trades hold in that ticker that day, and at least one
+movement with a positive quantity under another ticker. The same ticker out and
+in (a reverse split or share-form conversion) and an "out" that does not match
+the position (a restructuring the ledger only partly shows) are left as they
+were. Conversion detection does not consult today's live holdings, because later
+splits, transfers or anchors older than the last sync can legitimately diverge
+from a past conversion's quantities. A provider exchange label outside the
+recognised prefixes is left un-replayed (falling back to the holdings anchor),
+and an unsigned group where two held tickers both match their whole position is
+skipped as ambiguous. A new line priced only partly is not bought: held without
+a price, it would blank every day it lacks one for the whole account. The
+candidate tickers join the replay's single price load, which stops the day
+before the anchor.
 
 The replay is anchored to the holdings the account reports today. A reverse
 split, a conversion or a delisting reaches the ledger as movements that are

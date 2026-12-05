@@ -1877,7 +1877,8 @@ async fn last_synced_at_comparison_uses_the_application_timezone_around_midnight
     );
 }
 
-/// A synced row: a trade when `kind` is set, else an untyped zero-amount movement.
+/// A synced row: a trade when `kind` is set, else an untyped zero-amount conversion movement
+/// (`type = "Echange"`, as Fortuneo reports exchanges).
 async fn movement(
     app: &TestApp,
     account_id: i64,
@@ -1889,6 +1890,7 @@ async fn movement(
     let mut tx = NewTransaction::new(account_id, date, ticker, d("0"));
     tx.is_manual = false;
     tx.tx_type = kind;
+    tx.kind = kind.is_none().then(|| "Echange".to_owned());
     tx.ticker = Some(ticker.to_owned());
     tx.quantity = Some(d(quantity));
     tx.price_per_unit = kind.map(|_| d("10"));
@@ -2604,8 +2606,24 @@ async fn unsigned_outflows_on_the_same_day_are_not_misread_as_a_conversion() {
         "10",
     )
     .await;
-    movement(&app, pea.id, days_ago(2), None, "AAA", "10").await;
-    movement(&app, pea.id, days_ago(2), None, "BBB", "6").await;
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(2),
+        Some("Transfert sortant"),
+        "AAA",
+        "10",
+    )
+    .await;
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(2),
+        Some("Transfert sortant"),
+        "BBB",
+        "6",
+    )
+    .await;
     hold_today(&app, pea.id, "BBB", "4").await;
 
     let history = rebuild(&app, &pea).await;
@@ -2655,8 +2673,24 @@ async fn an_unsigned_inflow_matching_held_shares_is_not_misread_as_a_conversion_
         "10",
     )
     .await;
-    movement(&app, pea.id, days_ago(2), None, "AAA", "10").await;
-    movement(&app, pea.id, days_ago(2), None, "BBB", "2").await;
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(2),
+        Some("Attribution gratuite"),
+        "AAA",
+        "10",
+    )
+    .await;
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(2),
+        Some("Attribution gratuite"),
+        "BBB",
+        "2",
+    )
+    .await;
     hold_today(&app, pea.id, "AAA", "20").await;
     hold_today(&app, pea.id, "BBB", "12").await;
 
@@ -2721,6 +2755,396 @@ async fn a_signed_conversion_into_an_already_held_line_is_not_blocked_as_ambiguo
             (today().to_string(), d("200"), d("200")),
         ]
     );
+}
+
+/// A synced untyped zero-amount movement carrying the provider's operation label (`type`/`kind`).
+async fn labelled_movement(
+    app: &TestApp,
+    account_id: i64,
+    date: NaiveDate,
+    operation: Option<&str>,
+    ticker: &str,
+    quantity: &str,
+) {
+    let mut tx = NewTransaction::new(account_id, date, ticker, d("0"));
+    tx.is_manual = false;
+    tx.kind = operation.map(str::to_owned);
+    tx.ticker = Some(ticker.to_owned());
+    tx.quantity = Some(d(quantity));
+    transactions::insert(&app.state.db, &tx, now())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn unsigned_conversion_followed_by_reverse_split_keeps_old_line_before_conversion() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "40").await;
+    for day in 1..=15 {
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "KEPT", days_ago(day), "20").await;
+        price(&app, "NEW", days_ago(day), "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(15),
+        Some(TransactionType::Buy),
+        "OLD",
+        "10",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(15),
+        Some(TransactionType::Buy),
+        "KEPT",
+        "1",
+    )
+    .await;
+    labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "OLD", "10").await;
+    labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "NEW", "10").await;
+    // 10:1 reverse split on NEW (same ticker out and in).
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some("OST de mutation - Echange automatique"),
+        "NEW",
+        "10",
+    )
+    .await;
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some("OST de mutation - Echange automatique"),
+        "NEW",
+        "1",
+    )
+    .await;
+    hold_today(&app, pea.id, "NEW", "1").await;
+    hold_today(&app, pea.id, "KEPT", "1").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(
+        value_on(&history, 12),
+        Some(d("120")),
+        "10 OLD + 1 KEPT before conversion"
+    );
+}
+
+#[tokio::test]
+async fn signed_conversion_followed_by_unrecorded_partial_transfer_out_keeps_old_line() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "140").await;
+    for day in 1..=15 {
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "KEPT", days_ago(day), "20").await;
+        price(&app, "NEW", days_ago(day), "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(15),
+        Some(TransactionType::Buy),
+        "OLD",
+        "10",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(15),
+        Some(TransactionType::Buy),
+        "KEPT",
+        "1",
+    )
+    .await;
+    labelled_movement(&app, pea.id, days_ago(6), Some("Echange"), "OLD", "-10").await;
+    labelled_movement(&app, pea.id, days_ago(6), Some("Echange"), "NEW", "10").await;
+    // Unrecorded partial transfer-out of 4 NEW on day -3 leaves 6 NEW held today.
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(3),
+        Some("Transfert sortant"),
+        "NEW",
+        "-4",
+    )
+    .await;
+    hold_today(&app, pea.id, "NEW", "6").await;
+    hold_today(&app, pea.id, "KEPT", "1").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(
+        value_on(&history, 8),
+        Some(d("120")),
+        "10 OLD + 1 KEPT before signed conversion"
+    );
+}
+
+#[tokio::test]
+async fn unsigned_conversion_followed_by_repurchase_and_split_of_old_line() {
+    let (app, pea) = old_and_kept(15).await;
+    for day in 1..=15 {
+        price(&app, "NEW", days_ago(day), "20").await;
+    }
+    labelled_movement(&app, pea.id, days_ago(12), Some("Echange"), "OLD", "5").await;
+    labelled_movement(&app, pea.id, days_ago(12), Some("Echange"), "NEW", "5").await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(8),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    // 2:1 split on OLD leaves 10 OLD held today.
+    hold_today(&app, pea.id, "OLD", "10").await;
+    hold_today(&app, pea.id, "NEW", "5").await;
+    hold_today(&app, pea.id, "KEPT", "1").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(
+        value_on(&history, 10),
+        Some(d("120")),
+        "5 NEW + 1 KEPT after conversion and before repurchase"
+    );
+}
+
+#[tokio::test]
+async fn unsigned_conversion_followed_by_repurchase_and_later_unsigned_bonus_inflows() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "590").await;
+    for day in 1..=15 {
+        price(&app, "AAA", days_ago(day), "10").await;
+        price(&app, "BBB", days_ago(day), "20").await;
+        price(&app, "CCC", days_ago(day), "15").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(15),
+        Some(TransactionType::Buy),
+        "AAA",
+        "10",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(15),
+        Some(TransactionType::Buy),
+        "BBB",
+        "10",
+    )
+    .await;
+    labelled_movement(&app, pea.id, days_ago(12), Some("Echange"), "AAA", "10").await;
+    labelled_movement(&app, pea.id, days_ago(12), Some("Echange"), "CCC", "10").await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(8),
+        Some(TransactionType::Buy),
+        "AAA",
+        "10",
+    )
+    .await;
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some("Attribution gratuite"),
+        "AAA",
+        "10",
+    )
+    .await;
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(4),
+        Some("Attribution gratuite"),
+        "BBB",
+        "2",
+    )
+    .await;
+    hold_today(&app, pea.id, "AAA", "20").await;
+    hold_today(&app, pea.id, "BBB", "12").await;
+    hold_today(&app, pea.id, "CCC", "10").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(
+        value_on(&history, 10),
+        Some(d("350")),
+        "10 CCC + 10 BBB after conversion"
+    );
+    assert_eq!(
+        value_on(&history, 3),
+        Some(d("450")),
+        "10 AAA + 10 BBB + 10 CCC: bonus inflows on day -4 are not a conversion"
+    );
+}
+
+#[tokio::test]
+async fn unsigned_conversion_on_same_day_as_unrelated_signed_movement() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "260").await;
+    for day in 1..=10 {
+        price(&app, "OLD", days_ago(day), "10").await;
+        price(&app, "NEW", days_ago(day), "20").await;
+        price(&app, "OTHER", days_ago(day), "20").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(10),
+        Some(TransactionType::Buy),
+        "OLD",
+        "5",
+    )
+    .await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(10),
+        Some(TransactionType::Buy),
+        "OTHER",
+        "10",
+    )
+    .await;
+    labelled_movement(&app, pea.id, days_ago(5), Some("Echange"), "OLD", "5").await;
+    labelled_movement(&app, pea.id, days_ago(5), Some("Echange"), "NEW", "5").await;
+    labelled_movement(
+        &app,
+        pea.id,
+        days_ago(5),
+        Some("Transfert sortant"),
+        "OTHER",
+        "-2",
+    )
+    .await;
+    hold_today(&app, pea.id, "NEW", "5").await;
+    hold_today(&app, pea.id, "OTHER", "8").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(
+        value_on(&history, 7),
+        Some(d("210")),
+        "5 OLD + 8 OTHER before conversion"
+    );
+}
+
+#[tokio::test]
+async fn older_anchor_ignores_later_conversion_after_as_of() {
+    let (app, pea) = old_and_kept(15).await;
+    for day in 1..=15 {
+        price(&app, "NEW", days_ago(day), "20").await;
+        price(&app, "FINAL", days_ago(day), "20").await;
+    }
+    labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "OLD", "5").await;
+    labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "NEW", "5").await;
+    labelled_movement(&app, pea.id, days_ago(2), Some("Echange"), "NEW", "5").await;
+    labelled_movement(&app, pea.id, days_ago(2), Some("Echange"), "FINAL", "5").await;
+    hold_today(&app, pea.id, "FINAL", "5").await;
+    hold_today(&app, pea.id, "KEPT", "1").await;
+    picsou::db::query("UPDATE account SET last_synced_at = $2 WHERE id = $1")
+        .bind(pea.id)
+        .bind(now())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let pea = accounts::find_by_id(&app.state.db, pea.id)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        &pea,
+        &prices,
+        d("120"),
+        days_ago(5),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let history = snapshots_of(&app, pea.id).await;
+    assert_eq!(
+        value_on(&history, 12),
+        Some(d("70")),
+        "5 OLD + 1 KEPT before conversion"
+    );
+}
+
+#[tokio::test]
+async fn a_conversion_whose_destination_is_later_fully_sold_keeps_both_legs() {
+    let (app, pea) = old_and_kept(15).await;
+    for day in 1..=15 {
+        price(&app, "NEW", days_ago(day), "20").await;
+    }
+    labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "OLD", "5").await;
+    labelled_movement(&app, pea.id, days_ago(10), Some("Echange"), "NEW", "5").await;
+    movement(
+        &app,
+        pea.id,
+        days_ago(5),
+        Some(TransactionType::Sell),
+        "NEW",
+        "5",
+    )
+    .await;
+    hold_today(&app, pea.id, "KEPT", "1").await;
+
+    let history = rebuild(&app, &pea).await;
+    assert_eq!(value_on(&history, 12), Some(d("70")), "5 OLD + 1 KEPT");
+    assert_eq!(value_on(&history, 8), Some(d("120")), "5 NEW + 1 KEPT");
+    assert_eq!(value_on(&history, 3), Some(d("20")), "1 KEPT after sale");
+}
+
+#[tokio::test]
+async fn unlabelled_and_cancelled_movements_are_not_read_as_a_conversion() {
+    for operation in [None, Some("ANNUL. Echange")] {
+        let (app, pea) = old_and_kept(4).await;
+        for day in 1..=4 {
+            price(&app, "NEW", days_ago(day), "20").await;
+        }
+        labelled_movement(&app, pea.id, days_ago(2), operation, "OLD", "5").await;
+        labelled_movement(&app, pea.id, days_ago(2), operation, "NEW", "5").await;
+
+        let history = rebuild(&app, &pea).await;
+        assert_eq!(
+            value_on(&history, 1),
+            Some(d("70")),
+            "OLD and KEPT stay unchanged for operation {operation:?}"
+        );
+    }
 }
 
 #[tokio::test]
