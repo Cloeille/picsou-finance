@@ -147,7 +147,6 @@ function ProfileForm({
               id="profile-parts"
               value={parts}
               onChange={e => setParts(e.target.value)}
-              placeholder="1"
             />
           </div>
 
@@ -182,7 +181,6 @@ function ProfileForm({
               id="profile-marginal-tax-rate"
               value={marginalTaxRate}
               onChange={e => setMarginalTaxRate(e.target.value)}
-              placeholder="30"
             />
           </div>
 
@@ -194,7 +192,6 @@ function ProfileForm({
               id="profile-withholding"
               value={withholding}
               onChange={e => setWithholding(e.target.value)}
-              placeholder="7.3"
             />
           </div>
 
@@ -204,7 +201,6 @@ function ProfileForm({
               id="profile-gross-income"
               value={annualGrossIncome}
               onChange={e => setAnnualGrossIncome(e.target.value)}
-              placeholder="45000"
             />
           </div>
 
@@ -216,7 +212,6 @@ function ProfileForm({
               id="profile-net-before-tax"
               value={netBeforeTax}
               onChange={e => setNetBeforeTax(e.target.value)}
-              placeholder="2750"
             />
           </div>
         </div>
@@ -237,7 +232,6 @@ function ProfileForm({
               id="profile-savings"
               value={savingsCapacity}
               onChange={e => setSavingsCapacity(e.target.value)}
-              placeholder="500"
             />
           </div>
 
@@ -248,7 +242,6 @@ function ProfileForm({
               inputMode="numeric"
               value={retirementAge}
               onChange={e => setRetirementAge(e.target.value)}
-              placeholder="62"
             />
           </div>
         </div>

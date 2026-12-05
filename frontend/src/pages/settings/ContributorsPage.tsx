@@ -168,7 +168,7 @@ export function ContributorsPage({ data = BUNDLED }: { data?: ContributorsSnapsh
       />
 
       {podium.length > 0 && (
-        <ol aria-label={t('settings.contributors.podium')} className="grid gap-4 sm:grid-cols-[1.2fr_1.05fr_0.95fr] sm:items-start">
+        <ol aria-label={t('settings.contributors.podium')} className="grid gap-4 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.05fr)_minmax(0,0.95fr)] sm:items-start">
           {podium.map((contributor, index) => {
             const step = PODIUM_STEPS[index]
             return (

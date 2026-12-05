@@ -98,8 +98,8 @@ is rejected with the matching rule and expected pattern.
   descriptions, hints, scopes, banners, and form help text. Reserve `text-xs` strictly for compact
   metadata (dates, counters, badges, table column headers).
 - **Placeholders**: keep placeholders muted (`placeholder:text-muted-foreground/45`, configured
-  globally in `Input`). Never use misleading example numbers (such as `placeholder="100"`) that
-  look like prefilled values; use explicit unit labels (e.g., `Montant (€)`).
+  globally in `Input`); the unit goes in the label (`Montant (€)`), not an example number in the
+  field (`layout-guardrails.test.ts`).
 
 ### 2. Palette & restraint
 - **No yellow, amber, or blue UI chrome**: never use `bg-amber-*`, `text-amber-*`, `border-amber-*`,
@@ -122,8 +122,7 @@ is rejected with the matching rule and expected pattern.
   the navigation items, the compact `SidebarWhatsNewCard` ("Nouveautés" + GitHub star), and one
   unified account dropdown menu at the bottom (Settings, Sync, Privacy toggle, Admin, Logout). Do
   not add floating corner buttons or extra sidebars.
-- **Custom CSS grids**: whenever writing arbitrary `grid-cols-[...]` tracks (for example
-  `lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]`), always wrap `fr` tracks in `minmax(0, ...)` and put
+- **Custom CSS grids**: `fr` tracks are wrapped in `minmax(0, ...)` (`layout-guardrails.test.ts`); put
   `min-w-0` on flexing text containers so long strings (IBANs, URLs, rule patterns) truncate cleanly
   instead of blowing out column widths.
 - **Tables**: every data `<table>` must sit inside an `overflow-x-auto` (or `overflow-auto`) wrapper

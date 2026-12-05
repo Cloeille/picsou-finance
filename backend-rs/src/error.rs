@@ -251,6 +251,30 @@ pub mod raw {
 mod tests {
     use super::*;
 
+    /// A 404 detail is shown to the user, who already knows the id (docs/conventions/error-handling.md).
+    #[test]
+    fn not_found_messages_name_no_id() {
+        let mut hits = Vec::new();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for (n, line) in text.lines().enumerate() {
+                        if line.contains(concat!("NotFound", "(format!(")) {
+                            hits.push(format!("{}:{}", path.display(), n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(), "write a fixed 404 message: {hits:?}");
+    }
+
     #[test]
     fn sqlx_pool_timed_out_renders_503_db_busy() {
         let error = AppError::from(sqlx::Error::PoolTimedOut);

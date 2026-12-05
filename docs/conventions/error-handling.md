@@ -27,8 +27,7 @@ Every handler returns `AppResult<T>`. The error is one enum, `AppError`
   the response carries a message written for the user, the log carries the upstream detail.
 - **`Internal` never exposes its message.** The client gets the generic 500, the log gets
   `Unhandled exception: …` at ERROR.
-- **404 messages are ID-free** (`"Account not found"`). The caller already knows the id, and a
-  raw id in a message the user sees is noise at best and a leak at worst.
+- **404 messages are ID-free** (`"Account not found"`, checked by `not_found_messages_name_no_id`).
 
 ### Validation error shape (422)
 
