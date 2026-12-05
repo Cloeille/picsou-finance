@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
 use super::balances::{AccountData, CardStatement};
@@ -24,6 +24,7 @@ use super::service::AskedTransactions;
 use super::wire::fingerprint;
 use crate::db::{self, DbHandle};
 use crate::ledger::accounts;
+use crate::ledger::bank_import::TransactionData;
 use crate::ledger::categorize::{self, TRANSFER_SLUG};
 use crate::ledger::model::{Account, AccountType, CardNature, CategoryKind};
 
@@ -116,7 +117,20 @@ pub(super) fn fold(
             if let Some(a) = a {
                 any_asked = true;
                 since = Some(since.map_or(a.since, |s| s.min(a.since)));
-                rows.extend(a.rows.iter().cloned());
+                // Two statements asked from the same day may both list an operation near their
+                // boundary: it is one operation of the card, kept once.
+                for row in &a.rows {
+                    let repeated = rows.iter().any(|r: &TransactionData| {
+                        r.external_id.is_some()
+                            && r.external_id == row.external_id
+                            && r.date == row.date
+                            && r.amount == row.amount
+                            && r.description == row.description
+                    });
+                    if !repeated {
+                        rows.push(row.clone());
+                    }
+                }
             }
         }
         let (latest, latest_statement, _) = &members[0];
@@ -168,23 +182,40 @@ pub(super) async fn adopt(
     zone: chrono_tz::Tz,
 ) -> Result<Adopted, EbError> {
     let mut live: Vec<Account> = Vec::new();
-    let mut deleted = false;
     for uid in &card.uids {
         match accounts::find_by_external_id_and_member(&mut *conn, uid, member_id).await? {
             Some(account) if !live.iter().any(|a| a.id == account.id) => live.push(account),
-            Some(_) => {}
-            None => {
-                deleted |= accounts::exists_soft_deleted_by_external_id(&mut *conn, uid, member_id)
-                    .await?;
-            }
+            _ => {}
         }
     }
     if live.is_empty() {
+        // Only the card itself deleted is the member's decision: a deleted account holding the
+        // latest statement, or one this fold already made a card (it set the deferred-debit
+        // nature). A release before this fold made an account of every statement, which members
+        // deleted one by one: one of those must not hide the card.
+        let mut deleted = false;
+        for uid in &card.uids {
+            let card_deleted: bool = db::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM account WHERE member_id = $1 \
+                 AND external_account_id = $2 AND deleted_at IS NOT NULL \
+                 AND (external_account_id = $3 OR card_nature = 'DEFERRED_DEBIT'))",
+            )
+            .bind(member_id)
+            .bind(uid)
+            .bind(card.latest_uid())
+            .fetch_one(&mut *conn)
+            .await?;
+            deleted |= card_deleted;
+        }
         return Ok(if deleted {
             Adopted::Deleted
         } else {
             Adopted::Ready
         });
+    }
+    if live.iter().any(|a| a.is_manual) {
+        // Taken over by hand (#560): the member manages it; nothing is merged or re-pointed.
+        return Ok(Adopted::Ready);
     }
     live.sort_by_key(|a| a.id);
     let mut kept = live.remove(0);
@@ -217,19 +248,28 @@ async fn merge_into(
     now: DateTime<Utc>,
     zone: chrono_tz::Tz,
 ) -> Result<(), EbError> {
-    // The bank import keys an operation by `external_transaction_id`; older rows by
-    // `external_id`, which a unique index also guards per account.
-    for column in ["external_transaction_id", "external_id"] {
-        db::query(&format!(
-            "DELETE FROM transaction WHERE account_id = $1 AND {column} IS NOT NULL \
-             AND {column} IN (SELECT {column} FROM transaction \
-             WHERE account_id = $2 AND {column} IS NOT NULL)"
-        ))
-        .bind(duplicate.id)
-        .bind(kept.id)
-        .execute(&mut *conn)
-        .await?;
-    }
+    // The bank import keys an operation by `external_transaction_id` plus content, since some
+    // banks reuse a reference (V88): a row is the same only with the same date and label too.
+    // Older rows by `external_id`, which a unique index guards per account.
+    db::query(
+        "DELETE FROM transaction WHERE account_id = $1 AND external_transaction_id IS NOT NULL \
+         AND EXISTS (SELECT 1 FROM transaction k WHERE k.account_id = $2 \
+         AND k.external_transaction_id = transaction.external_transaction_id \
+         AND k.date = transaction.date AND k.description = transaction.description)",
+    )
+    .bind(duplicate.id)
+    .bind(kept.id)
+    .execute(&mut *conn)
+    .await?;
+    db::query(
+        "DELETE FROM transaction WHERE account_id = $1 AND external_id IS NOT NULL \
+         AND external_id IN (SELECT external_id FROM transaction \
+         WHERE account_id = $2 AND external_id IS NOT NULL)",
+    )
+    .bind(duplicate.id)
+    .bind(kept.id)
+    .execute(&mut *conn)
+    .await?;
     db::query("UPDATE transaction SET account_id = $2 WHERE account_id = $1")
         .bind(duplicate.id)
         .bind(kept.id)
@@ -261,7 +301,7 @@ pub(super) async fn finish(
     else {
         return Ok(());
     };
-    if account.account_type != AccountType::CreditCard {
+    if account.account_type != AccountType::CreditCard || account.is_manual {
         return Ok(());
     }
     if let Some(name) = &card.name
@@ -279,6 +319,9 @@ pub(super) async fn finish(
     accounts::update(&mut *conn, &account, now).await?;
     Ok(())
 }
+
+/// Days around a statement's debit date where its settlement may be booked.
+const SETTLEMENT_SLACK_DAYS: u64 = 3;
 
 /// The name a release that could not read the account details gave every account.
 const GENERIC_NAME: &str = "Account";
@@ -311,21 +354,33 @@ pub(super) async fn tag_settlements(
     for (date, amount) in cards.iter().flat_map(|c| c.settled.iter()) {
         // Amounts compare in Rust: SQLite stores them as text, where `-120.00` and
         // `-120.00000000` differ.
-        let rows: Vec<(i64, i64, String, Option<i64>, Decimal)> = db::query_as(
-            "SELECT t.id, t.account_id, t.description, t.category_id, t.amount FROM transaction t \
+        let rows: Vec<(i64, i64, String, Option<i64>, NaiveDate, Decimal)> = db::query_as(
+            "SELECT t.id, t.account_id, t.description, t.category_id, t.date, t.amount \
+             FROM transaction t \
              JOIN account a ON a.id = t.account_id \
              WHERE a.requisition_id = $1 AND a.member_id = $2 AND a.deleted_at IS NULL \
-             AND a.type <> 'CREDIT_CARD' AND t.is_manual = false AND t.date = $3",
+             AND a.type <> 'CREDIT_CARD' AND t.is_manual = false AND t.date BETWEEN $3 AND $4",
         )
         .bind(requisition_id)
         .bind(member_id)
-        .bind(*date)
+        .bind(*date - Days::new(SETTLEMENT_SLACK_DAYS))
+        .bind(*date + Days::new(SETTLEMENT_SLACK_DAYS))
         .fetch_all(&mut *conn)
         .await?;
-        let candidates: Vec<(i64, i64, String, Option<i64>)> = rows
+        // A debit date on a weekend or a holiday is booked a day or two off: the nearest day
+        // holding the amount is the settlement.
+        let matching: Vec<_> = rows
             .into_iter()
             .filter(|(.., value)| value == amount)
-            .map(|(id, account, label, category, _)| (id, account, label, category))
+            .collect();
+        let nearest = matching
+            .iter()
+            .map(|(.., day, _)| (*day - *date).num_days().abs())
+            .min();
+        let candidates: Vec<(i64, i64, String, Option<i64>)> = matching
+            .into_iter()
+            .filter(|(.., day, _)| Some((*day - *date).num_days().abs()) == nearest)
+            .map(|(id, account, label, category, ..)| (id, account, label, category))
             .collect();
         let one_operation = candidates.first().is_some_and(|(_, account, label, _)| {
             candidates

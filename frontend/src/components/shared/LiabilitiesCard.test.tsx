@@ -121,6 +121,15 @@ describe('LiabilitiesCard', () => {
     expect(container).not.toHaveTextContent('dashboard.amountDue')
   })
 
+  it('reads a statement debited today as the last statement', () => {
+    const { container } = render(
+      <LiabilitiesCard
+        liabilities={[{ ...baseCard, paymentDueAmountEur: 120, paymentDueDate: '2026-11-01' }]}
+      />
+    )
+    expect(container).toHaveTextContent('dashboard.lastStatement')
+  })
+
   it('shows only the known half of a credit card statement', () => {
     const { container } = render(
       <LiabilitiesCard liabilities={[{ ...baseCard, paymentDueDate: '2026-11-05' }]} />

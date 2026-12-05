@@ -378,6 +378,67 @@ function renderLoanPage() {
   )
 }
 
+describe('AccountDetailPage card statement', () => {
+  beforeEach(() => {
+    hooks.useAccountHistory.mockReturnValue({ data: [] })
+    hooks.useHoldingsWithLivePrices.mockReturnValue({ data: [] })
+    hooks.useAccountPositions.mockReturnValue({ data: [] })
+    hooks.useAccountTransactions.mockReturnValue({ data: [] })
+    hooks.useAddTransaction.mockReturnValue(mutation())
+    hooks.useDeleteTransaction.mockReturnValue(mutation())
+    hooks.useUpdateTransaction.mockReturnValue(mutation())
+    hooks.useUpdateHolding.mockReturnValue(mutation())
+    hooks.useDeleteHolding.mockReturnValue(mutation())
+    hooks.useImportTRTransactions.mockReturnValue(mutation())
+    hooks.useHistory.mockReturnValue({ data: [] })
+    hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
+    hooks.useCategories.mockReturnValue({ data: [] })
+    hooks.useCategorize.mockReturnValue(mutation())
+    hooks.useMerchantLogoUrl.mockReset().mockReturnValue(() => null)
+  })
+
+  const card = (cardNature: Account['cardNature'], paymentDueDate: string): Account => ({
+    ...PER_ACCOUNT,
+    type: 'CREDIT_CARD',
+    name: 'Card',
+    currentBalance: 0,
+    currentBalanceEur: 0,
+    cashBalance: null,
+    cardNature,
+    paymentDueAmount: 120,
+    paymentDueDate,
+  })
+
+  const renderCard = (account: Account) => {
+    hooks.useAccount.mockReturnValue({ data: account, isLoading: false })
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/accounts/42']}>
+          <Routes>
+            <Route path="/accounts/:id" element={<AccountDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+  }
+
+  it('calls a deferred-debit statement already debited the last statement', () => {
+    renderCard(card('DEFERRED_DEBIT', '2000-01-01'))
+    expect(screen.getByText('accounts.amex.lastStatement')).toBeInTheDocument()
+    expect(screen.getByText('accounts.amex.debitedOn')).toBeInTheDocument()
+  })
+
+  it('keeps an amount due on a deferred-debit statement still to come', () => {
+    renderCard(card('DEFERRED_DEBIT', '2999-01-01'))
+    expect(screen.getByText('accounts.amex.amountDue')).toBeInTheDocument()
+  })
+
+  it('keeps an amount due on another card whose due date has passed', () => {
+    renderCard(card('CREDIT', '2000-01-01'))
+    expect(screen.getByText('accounts.amex.amountDue')).toBeInTheDocument()
+  })
+})
+
 describe('AccountDetailPage loan ownership editor', () => {
   beforeEach(() => {
     hooks.useAccount.mockReturnValue({ data: LOAN_ACCOUNT, isLoading: false })

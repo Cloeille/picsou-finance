@@ -112,7 +112,8 @@ function CardStatement({ liability }: { liability: DashboardLiability }) {
 
   if (paymentDueAmountEur == null && !paymentDueDate) return null
   // A due date already behind us is the last statement, already debited: say so, not "due".
-  const settled = paymentDueDate != null && paymentDueDate < toLocalIsoDate()
+  // Debited on its date: from that day on it is the last statement (as the sync counts it).
+  const settled = paymentDueDate != null && paymentDueDate <= toLocalIsoDate()
 
   return (
     <p className="text-xs text-muted-foreground">

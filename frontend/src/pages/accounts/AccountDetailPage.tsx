@@ -328,7 +328,8 @@ export function AccountDetailPage() {
   // The backend owns EUR valuation and falls back atomically to the broker snapshot.
   const displayBalance = account?.currentBalanceEur ?? 0
   // A due date already behind us is the last statement, already debited (deferred-debit cards).
-  const statementSettled = account?.paymentDueDate != null && account.paymentDueDate < toLocalIsoDate()
+  const statementSettled = account?.cardNature === 'DEFERRED_DEBIT'
+    && account.paymentDueDate != null && account.paymentDueDate <= toLocalIsoDate()
 
   // PnL from unified history endpoint (pre-computed by backend)
   const pnlLatest = pnlData && pnlData.length > 0 ? pnlData[pnlData.length - 1] : null

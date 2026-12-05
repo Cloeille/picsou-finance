@@ -45,7 +45,14 @@ fn debit(reference: &str, amount: &str, date: &str, label: &str) -> Value {
 
 /// Mounts the session and syncs it once.
 async fn sync(b: &Bank) {
-    let accounts: Vec<(&str, Value, Value, Vec<Value>)> = vec![
+    sync_with(b, |_| {}).await;
+}
+
+type Resource = (&'static str, Value, Value, Vec<Value>);
+
+/// Mounts the session, after `change` adjusted its resources, and syncs it once.
+async fn sync_with(b: &Bank, change: impl FnOnce(&mut Vec<Resource>)) {
+    let mut accounts: Vec<Resource> = vec![
         (
             CURRENT,
             json!({"account_id": {"iban": "FR00SYNTHETICCURRENT"}, "name": "SYNTHETIC HOLDER",
@@ -91,6 +98,7 @@ async fn sync(b: &Bank) {
             )],
         ),
     ];
+    change(&mut accounts);
     let uids: Vec<&str> = accounts.iter().map(|(uid, ..)| *uid).collect();
     let session =
         json!({"accounts": uids, "aspsp": {"name": "Synthetic Postal Bank", "country": "FR"}});
@@ -319,7 +327,11 @@ async fn a_card_the_member_deleted_is_not_brought_back_by_its_next_statement() {
     let b = bank().await;
     let req = linked(&b).await;
     let deleted = stored_statement(&b, A_DEC, "-120.00", req).await;
-    picsou::db::query("UPDATE account SET deleted_at = now() WHERE id = $1")
+    // Deleted after this fold made it a card (it set the deferred-debit nature).
+    picsou::db::query(
+        "UPDATE account SET deleted_at = now(), type = 'CREDIT_CARD', card_nature = 'DEFERRED_DEBIT' \
+         WHERE id = $1",
+    )
         .bind(deleted)
         .execute(&b.app.state.db)
         .await
@@ -354,4 +366,117 @@ async fn a_name_the_member_typed_is_kept() {
 
     let (_, _, _, name, ..) = card(&b, A_JAN).await;
     assert_eq!(name, "Ma Visa");
+}
+
+#[tokio::test]
+async fn a_statement_account_an_earlier_release_made_and_the_member_deleted_does_not_hide_the_card()
+{
+    let b = bank().await;
+    let req = linked(&b).await;
+    // One account per statement before this fold; the member deleted the December one.
+    let old = stored_statement(&b, A_DEC, "-120.00", req).await;
+    picsou::db::query("UPDATE account SET deleted_at = now() WHERE id = $1")
+        .bind(old)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+
+    sync(&b).await;
+
+    let (_, _, _, name, balance, ..) = card(&b, A_JAN).await;
+    assert_eq!(name, PRODUCT_A);
+    assert_eq!(balance, d("-80.00"));
+}
+
+#[tokio::test]
+async fn a_card_taken_over_by_hand_is_left_alone() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let manual = stored_statement(&b, A_DEC, "-120.00", req).await;
+    picsou::db::query("UPDATE account SET is_manual = true WHERE id = $1")
+        .bind(manual)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+
+    sync(&b).await;
+
+    let kept: (Option<String>, String, Decimal, Option<Decimal>) = picsou::db::query_as(
+        "SELECT external_account_id, name, current_balance, payment_due_amount FROM account WHERE id = $1",
+    )
+    .bind(manual)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        (
+            Some(A_DEC.to_owned()),
+            "Account".to_owned(),
+            d("-120.00"),
+            None
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_settlement_booked_a_day_after_the_debit_date_is_tagged() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        accounts[0].3 = vec![debit(
+            "C1",
+            "-120.00",
+            "2026-01-02",
+            "DEBIT CARTE BANCAIRE DIFFERE",
+        )];
+    })
+    .await;
+
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+#[tokio::test]
+async fn an_operation_two_statements_list_is_kept_once() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        // The January statement also lists December's A2.
+        accounts[2].3.push(debit(
+            "A2",
+            "-50.00",
+            "2025-12-31",
+            "ACHAT CB SYNTHETIC CAFE",
+        ));
+    })
+    .await;
+
+    let (a, ..) = card(&b, A_JAN).await;
+    assert_eq!(operations(&b, a).await, ["A1", "A2", "A3"]);
+}
+
+#[tokio::test]
+async fn merging_keeps_distinct_operations_that_share_a_reused_reference() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let first = stored_statement(&b, A_DEC, "-120.00", req).await;
+    stored_operation(&b, first, "R", "-10.00").await;
+    let second = stored_statement(&b, A_JAN, "-80.00", req).await;
+    // Same reference, another operation (another day and label).
+    picsou::db::query(
+        "INSERT INTO transaction (account_id, date, description, amount, native_currency, is_manual, \
+         external_transaction_id, created_at) VALUES ($1, '2026-01-07', 'ACHAT CB OTHER', -55, 'EUR', false, 'R', now())",
+    )
+    .bind(second)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+
+    sync(&b).await;
+
+    let (a, ..) = card(&b, A_JAN).await;
+    assert_eq!(operations(&b, a).await, ["A1", "A2", "A3", "R", "R"]);
 }

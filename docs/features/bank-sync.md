@@ -403,8 +403,13 @@ the upsert:
   of the card (found by any of their uids) are merged into the oldest one, which keeps the user's
   settings: operations are moved (one the card already holds, by `external_transaction_id` or
   `external_id`, is dropped), the duplicate's snapshots are deleted, its uid cleared, and it is
-  soft-deleted, so it never reads as a card the user deleted. If every stored account of the card
-  was deleted by the user, the statements are skipped, as any deleted uid is.
+  soft-deleted, so it never reads as a card the user deleted. A card counts as deleted by the user
+  only when a deleted account holds its latest statement's uid or was already a folded card (it
+  carries the deferred-debit nature): an account a release before this fold made for a single
+  statement, deleted by hand, does not hide the card. An account taken over by hand (#560) is
+  never merged, re-pointed nor renamed. Moving operations drops one the card already holds only
+  when its reference, date and label match (references can be reused, V88); operations two
+  statements both list are kept once.
 - **Balance = what is still to be debited**: the sum of the statements whose debit date is after
   today; a settled statement owes nothing. A pending statement without a readable balance leaves the
   stored balance as is.
@@ -412,8 +417,9 @@ the upsert:
   the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
   Prélevé le …") rather than an amount due.
 - **Operations** of every statement are imported into the card account.
-- **Settlement tagging.** For each settled statement, the current-account debit on the debit day for
-  exactly the statement's amount (any non-card account of the same requisition, synced, still
+- **Settlement tagging.** For each settled statement, the current-account debit for exactly the
+  statement's amount, on the debit day or the nearest day within three days of it (a weekend or
+  holiday debit date is booked a day or two off), (any non-card account of the same requisition, synced, still
   uncategorised) is tagged with the `virement-interne` transfer category, as the BPCE connector
   does: the card operations already count as expenses. All candidates must be one operation (one
   account, one label): the same debit imported twice is tagged twice, two different debits are left
@@ -421,7 +427,12 @@ the upsert:
 - **The name** is replaced only while the stored one was generated (`Account`, or the statement's
   `details`); a name the user typed is kept. A known nature is never overwritten.
 
-Known gaps: statements that left the list before this fold existed (already
+Known gaps: the card is found by the statement uids the bank lists now, so a card the user
+deleted can come back once all its listed statements have left the list (about three months),
+and a statement whose details or balances fail to load for one sync is left out of that sync's
+fold (the card owes less, or a second card is created and merged on the next sync); storing the
+card key on the account would close both. The API reply of the sync that first links the card
+still carries the statement's generated name. Statements that left the list before this fold existed (already
 `ASPSP_ACCOUNT_NOT_ACCESSIBLE`) cannot be tied to their card and stay as they were; the user deletes
 them. The running outstanding of the current month is not published, so the card owes nothing
 between two statements.
