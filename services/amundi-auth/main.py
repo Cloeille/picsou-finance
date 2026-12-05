@@ -17,7 +17,7 @@ from typing import Any
 from typing import Literal
 
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, proxy_from_env
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from playwright.async_api import (
     Browser,
@@ -399,7 +399,7 @@ async def _new_browser(
 ) -> tuple[Browser, BrowserContext, TokenCollector]:
     await _acquire_browser_slot()
     try:
-        browser = await pw.chromium.launch(headless=True, args=LAUNCH_ARGS)
+        browser = await pw.chromium.launch(headless=True, args=LAUNCH_ARGS, proxy=proxy_from_env())
     except BaseException:
         await _release_browser_slot()
         raise

@@ -441,8 +441,9 @@ async fn diversification_explains_unclassified_per_axis_including_partial_etf_co
         ),
     )
     .await;
+    // PSFUND carries its ISIN, so its price is recorded under the ISIN (#706).
     for (ticker, eur) in [
-        ("PSFUND", "100"),
+        ("IE00B4L5Y981", "100"),
         ("PSOTHERETF", "100"),
         ("PSSHARE", "500"),
         ("PSFAIL", "150"),

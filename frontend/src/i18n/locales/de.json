@@ -236,6 +236,8 @@
     "history": "Verlauf",
     "valueAndInvested": "Wert und investiertes Kapital",
     "manual": "Manuell",
+    "takeOverHint": "Aktivieren, um dieses Konto von Hand zu führen, wenn die Bank es nicht mehr aktualisiert. Der zuletzt importierte Saldo wird zum Ausgangspunkt, danach erfasste Buchungen kommen hinzu. Die Synchronisierung ändert dieses Konto nicht mehr.",
+    "takeOverUnsupported": "Nur über Enable Banking synchronisierte Geldkonten können auf manuelle Verwaltung umgestellt werden.",
     "accountName": "Kontoname",
     "beneficiary": "Darlehensnehmer",
     "beneficiaryPlaceholder": "Jean, Marie…",
@@ -1188,7 +1190,7 @@
     },
     "ibkr": {
       "title": "Interactive Brokers",
-      "setupHint": "Erstellen Sie im IBKR Client Portal eine „Open Positions“-Flex-Abfrage und generieren Sie ein Flex-Web-Service-Token, und fügen Sie beide unten ein.",
+      "setupHint": "Erstellen Sie im IBKR Client Portal eine „Open Positions“-Flex-Abfrage und generieren Sie ein Flex-Web-Service-Token, und fügen Sie beide unten ein. Um die Käufe und Verkäufe seit der Kontoeröffnung zu importieren, fügen Sie den Abschnitt „Trades“ (mit dem Feld „Orig Trade ID“, das stornierte Trades entfernt) und unter „Account Information“ das Feld „Date Opened“ hinzu.",
       "token": "Flex-Web-Service-Token",
       "tokenPlaceholder": "z. B. 123456789012345678901234",
       "queryId": "Flex-Abfrage-ID",
@@ -1207,6 +1209,15 @@
         "connectFailed": "Verbindung konnte nicht gespeichert werden. Prüfen Sie Token und Abfrage-ID.",
         "syncFailed": "Interactive-Brokers-Synchronisierung fehlgeschlagen. Prüfen Sie Ihr Token oder versuchen Sie es erneut.",
         "disconnectFailed": "Verbindung konnte nicht entfernt werden. Bitte versuchen Sie es erneut."
+      },
+      "guide": {
+        "title": "Flex-Abfrage einrichten",
+        "open": "Öffnen Sie im IBKR Client Portal das Menü Performance & Reports, dann Flex Queries, und legen Sie mit der Schaltfläche + eine Activity Flex Query an.",
+        "openPositions": "Wählen Sie im Abschnitt Open Positions die Option Summary und mindestens diese Felder aus: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price und Level Of Detail.",
+        "accountInformation": "Aktivieren Sie im Abschnitt Account Information die Felder Account ID, Currency und Date Opened (Beginn des Transaktionsverlaufs). Die Basiswährung des Kontos muss der Euro sein.",
+        "trades": "Um auch den Transaktionsverlauf zu importieren, fügen Sie den Abschnitt Trades mit der Option Execution hinzu und aktivieren Sie mindestens: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash und Level Of Detail. Ohne ihn werden nur die aktuellen Positionen synchronisiert.",
+        "delivery": "Wählen Sie unten auf der Seite das Format XML und den Zeitraum Last Business Day, ohne tageweise Aufteilung (Breakout by Day auf No). Speichern Sie und notieren Sie die in der Liste angezeigte Kennung der Abfrage (Query ID).",
+        "token": "Aktivieren Sie auf derselben Seite unter Flex Web Service Configuration den Dienst und generieren Sie ein Token. Standardmäßig läuft es bei IBKR nach 6 Stunden ab: Wählen Sie unter Expires After eine lange Gültigkeit (bis zu einem Jahr), damit die tägliche Synchronisierung weiter funktioniert, und generieren Sie vor Ablauf ein neues. Fügen Sie dann das Token und die Flex-Abfrage-ID in das Picsou-Formular ein."
       }
     },
     "simplefin": {

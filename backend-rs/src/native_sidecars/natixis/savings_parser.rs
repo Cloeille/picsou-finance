@@ -14,6 +14,9 @@ use super::contract::{PlanPayload, PositionPayload};
 pub const FORMAT_CHANGED: &str = "UPSTREAM_FORMAT_CHANGED";
 pub const PORTFOLIO_INCOMPLETE: &str = "PORTFOLIO_INCOMPLETE";
 
+const FUND: &str = "FUND";
+const DIRECTED_SCHEME: &str = "DIRECTED_SCHEME";
+
 // Same tolerance as the backend's SyncValues.moneyClose.
 const MONEY_ABSOLUTE_TOLERANCE: Decimal = Decimal::from_parts(5, 0, 0, false, 2); // 0.05
 const MONEY_RELATIVE_TOLERANCE: Decimal = Decimal::from_parts(1, 0, 0, false, 3); // 0.001
@@ -260,6 +263,80 @@ fn collect_options(
     Ok(options)
 }
 
+fn is_fund(line: &Map<String, Value>) -> bool {
+    match line.get("type") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(kind)) => kind == FUND,
+        Some(_) => false,
+    }
+}
+
+/// A fund line and Natixis' fund id for it, when it gives one.
+type FundLine<'a> = (&'a Map<String, Value>, Option<i64>);
+
+/// A plan's fund lines.
+///
+/// A managed allocation (`DIRECTED_SCHEME`) is not a fund but a set of them, listed in its
+/// `adhesionFundList`: its funds are the lines, and must add up to its amount. They carry
+/// their fund id as `id`, in digits, where a plan's own fund line has `fundId`.
+fn fund_lines(plan: &Map<String, Value>) -> Result<Vec<FundLine<'_>>, SavingsFormatError> {
+    let mut lines = Vec::new();
+    for option in collect_options(plan)? {
+        if is_fund(option) {
+            lines.push((option, option.get("fundId").and_then(Value::as_i64)));
+        } else if option.get("type").and_then(Value::as_str) == Some(DIRECTED_SCHEME) {
+            let Some(funds) = option.get("adhesionFundList").and_then(Value::as_array) else {
+                return Err(SavingsFormatError::new(
+                    FORMAT_CHANGED,
+                    "A managed allocation lists no funds",
+                ));
+            };
+            let mut held = Decimal::ZERO;
+            let mut allocation_lines = Vec::with_capacity(funds.len());
+            for fund in funds {
+                let Some(fund) = fund.as_object().filter(|fund| is_fund(fund)) else {
+                    return Err(SavingsFormatError::new(
+                        FORMAT_CHANGED,
+                        "A managed allocation holds a line that is not a fund",
+                    ));
+                };
+                held = held
+                    .checked_add(parse_amount(fund, "amount", "Fund amount")?)
+                    .ok_or_else(|| {
+                        SavingsFormatError::new(FORMAT_CHANGED, "Fund amounts out of range")
+                    })?;
+                allocation_lines.push((fund, allocation_fund_id(fund)));
+            }
+            let expected = parse_amount(option, "amount", "Managed allocation amount")?;
+            if !money_close(held, expected) {
+                return Err(SavingsFormatError::new(
+                    PORTFOLIO_INCOMPLETE,
+                    "Funds do not add up to the managed allocation amount",
+                ));
+            }
+            lines.extend(allocation_lines);
+        } else {
+            return Err(SavingsFormatError::new(
+                FORMAT_CHANGED,
+                "An investment option is not a fund",
+            ));
+        }
+    }
+    Ok(lines)
+}
+
+fn allocation_fund_id(fund: &Map<String, Value>) -> Option<i64> {
+    if let Some(fund_id) = fund.get("fundId").and_then(Value::as_i64) {
+        return Some(fund_id);
+    }
+    // Short enough for its `NIE-` code to fit the 20 characters of a fund code.
+    let raw = fund.get("id")?.as_str()?;
+    if raw.is_empty() || raw.len() > 16 || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse().ok()
+}
+
 /// Every fund the plans hold, once, in the order they first appear.
 pub fn fund_ids(savings: &Value) -> Result<Vec<i64>, SavingsFormatError> {
     let mut seen = HashSet::new();
@@ -271,8 +348,8 @@ pub fn fund_ids(savings: &Value) -> Result<Vec<i64>, SavingsFormatError> {
                 "A plan is not an object",
             ));
         };
-        for option in collect_options(plan)? {
-            if let Some(fund_id) = option.get("fundId").and_then(Value::as_i64)
+        for (_, fund_id) in fund_lines(plan)? {
+            if let Some(fund_id) = fund_id
                 && seen.insert(fund_id)
             {
                 ordered.push(fund_id);
@@ -314,18 +391,7 @@ fn parse_positions(
     let mut index_by_key: HashMap<PositionKey, usize> = HashMap::new();
     let mut merged: Vec<PositionPayload> = Vec::new();
 
-    for option in collect_options(plan)? {
-        match option.get("type") {
-            None | Some(Value::Null) => {}
-            Some(Value::String(s)) if s == "FUND" => {}
-            _ => {
-                return Err(SavingsFormatError::new(
-                    FORMAT_CHANGED,
-                    "An investment option is not a fund",
-                ));
-            }
-        }
-        let fund_id = option.get("fundId").and_then(Value::as_i64);
+    for (option, fund_id) in fund_lines(plan)? {
         let label = parse_text(option.get("label"), "Fund label")?;
         let key = match fund_id {
             Some(id) => PositionKey::FundId(id),
@@ -467,10 +533,13 @@ pub fn parse_plans(
             "Products carry no totals",
         ));
     };
+    // `internalAmounts` covers every plan kept here, the count checked below: Natixis' own
+    // (`internalAmountsManagedByNIE`) and a PER an insurer manages, which `savings` lists with
+    // the others but Natixis totals apart (`internalAmountsManagedByInsurer`).
     let managed = info
-        .get("internalAmountsManagedByNIE")
+        .get("internalAmounts")
         .filter(|v| is_truthy_json(v))
-        .or_else(|| info.get("internalAmounts"))
+        .or_else(|| info.get("internalAmountsManagedByNIE"))
         .and_then(Value::as_object);
     let Some(managed) = managed else {
         return Err(SavingsFormatError::new(

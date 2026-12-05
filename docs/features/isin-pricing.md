@@ -37,27 +37,28 @@ None of the sources goes through OpenFIGI or a ticker held on the holding.
 ### Valuation (#701)
 
 A line with an ISIN (`account_holding.isin`, #699) on a non-crypto account is priced by its ISIN
-first. When an ISIN quote is available it wins over the ticker the line also carries (even when
-the ticker still names a wrong listing like `MULYF`).
+only. The ticker the line also carries is never read for its price (#706), even when the ISIN
+sources return nothing: it may name a wrong listing like `MULYF`.
 
 1. The ISIN quote: `PriceRead::isin_quotes`, which asks `IsinPriceService` and then falls back to
    a price recorded under the ISIN itself within the usual 7 days (stale).
-2. **Temporary ticker fallback (until #706 lands).** When the ISIN sources return nothing
-   — for example during a Yahoo 429 cooldown, offline, or for an ISIN domicile outside `EURO_AREA`
-   and `MARKET_CURRENCY` — `valuation::quotes_for` falls back to the line's ticker quote
-   (including its 7-day recorded `price_snapshot` fallback). Step 1 already reads the ISIN prices
-   recorded since #702; until tickers are removed in #706, this keeps IBKR, DEGIRO, manual accounts,
-   and holdings from unsupported domiciles from dropping to 0 EUR or freezing provider-valued
-   account totals. On synced provider-valued accounts, `valuation::provider_overrules_quote`
-   (#690) continues to overrule any contradictory quote (from either an ISIN source or the ticker
-   fallback) and keep the bank's line value.
-3. Else the bank's own line value (`provider_value_eur`), as for any unpriced line.
-4. Else the line is unpriced: left out of the value and the cost basis.
+2. Else the bank's own line value (`provider_value_eur`), as for any unpriced line. A synced IBKR
+   line carries its statement value there (quantity x mark, in EUR) when it has an ISIN.
+3. Else the line is unpriced: left out of the value and the cost basis.
 
 Lines without an ISIN, and every line of a crypto account, keep their ticker. The account value,
 the holdings page, the dashboard, the daily snapshots and the account export all go through the
 same `quotes_for`. Writers announce both the ISINs (on non-crypto accounts) and tickers they will
 value in `PriceNeeds`, so the lookups happen before the write transaction opens.
+
+A write announces the same lines through `PriceNeeds::line`, which the connectors (Trade
+Republic, Bourso, BNP, DEGIRO, IBKR) and `PriceNeeds::of` use: an ISIN line on a non-crypto
+account asks its ISIN, not its ticker, so a sync sends no Yahoo request for a ticker nothing reads.
+
+**Known limit.** `reconstruct::securities` (`backend-rs/src/ledger/reconstruct.rs`) rebuilds a
+manual ledger's daily snapshots from `price_snapshot` read by `tx.ticker`, because `transaction`
+has no `isin` column. A manual line's reconstructed history is therefore still priced through its
+ticker, even when its holding carries an ISIN.
 
 ### History (#702)
 
@@ -104,7 +105,8 @@ V156 (`flyway_schema_history.installed_on`, read in the session zone) or SQLite 
 history has no row for it, the day of the first run is used. So an instance that ran 1.3.1 or 1.3.2
 keeps every day it valued by ISIN before it got this rewrite, and the day of that upgrade itself
 is not examined. Days written since are never moved, even on an account that is never flagged
-done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker price otherwise.
+done: they are valued by ISIN (#701) when an ISIN price exists. With none, the line takes the bank's
+value, or is left unpriced (#706), never the ticker price.
 
 - Only the balance and `invested_amount` come from that day. The lines and their quantities are
   today's, so cash paid in or withdrawn since does not sway the test, but a line added since does.
@@ -166,8 +168,11 @@ done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker pr
 - Unlisted funds (OPCVM with only a daily NAV) have no price from justETF or Yahoo. Boursorama
   covers those it knows and quotes in euros (#704); any remaining fund without a price takes the
   bank's own figure.
-- The ticker fallback of step 2 stays until #706: an ISIN whose sources never answered has no
-  recorded ISIN price to fall back on.
+- An ISIN no source quotes (an ISIN domicile outside `EURO_AREA` and `MARKET_CURRENCY`, a fund
+  Boursorama does not know, or every source in a 429 pause with no ISIN price recorded in the last
+  7 days) takes the bank's value, else is unpriced. Its ticker is never asked (#706).
+- The ticker stays on the line for display, logos, profiles and dividends. The hourly refresh
+  still records its price, because a logo is fetched only for a ticker with a recorded price.
 - Past days valued through a wrong ticker are rewritten once per account at startup, see
   [Rewriting wrong history](#rewriting-wrong-history-705).
 - Up to 4 ISIN lookups run at once; each is cached 15 min (5 min for a miss).
@@ -177,7 +182,7 @@ done: they are valued by ISIN (#701) when an ISIN price exists, by the ticker pr
 - `backend-rs/src/market/isin_prices.rs`: the `IsinPriceSource` trait, all three sources, the service.
 - `backend-rs/src/market/yahoo.rs`: `YahooFinance::listing_quote` (price in the listing's own currency).
 - `backend-rs/src/ledger/valuation.rs`: `price_key`, `quotes_for`.
-- `backend-rs/src/ledger/prices.rs`: `PriceRead::isin_quotes`, `PriceNeeds::isin`.
+- `backend-rs/src/ledger/prices.rs`: `PriceRead::isin_quotes`, `PriceNeeds::isin`, `PriceNeeds::line`.
 - `backend-rs/src/market/prices.rs`: `PriceService::isin_quotes`, `refresh_isin_prices`,
   `backfill_isin_history`.
 - `backend-rs/src/accounts/history.rs`: `get_intraday`, `get_pnl`.

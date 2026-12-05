@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-03
 
 ## Context
 
@@ -54,6 +54,9 @@ Three security properties are guaranteed structurally (not by per-call checks):
   `?memberId=` override can never apply to a key — even an admin-owned one.
 - **C — Keys never carry `ROLE_ADMIN`.** Authorities are scope strings only → `/api/admin/**` and
   any `isAdmin()`-gated logic stay unreachable.
+
+One plain REST route shares this surface: `POST /mcp/hooks/transactions`, which books a payment
+from an automation with a `transactions:write` key. See [Transaction hook](./transaction-hook.md).
 
 ### Key files
 
@@ -408,5 +411,5 @@ verified by driving the same exchange against the public origin.
 
 ## Links
 
-- ADR: [Access-key auth + embedded MCP server](../decisions/2026-06-05-access-key-auth-and-embedded-mcp.md), [Dual-transport MCP (`AUTO`) by default](../decisions/2026-12-02-mcp-auto-dual-transport.md)
+- ADR: [Access-key auth + embedded MCP server](../decisions/2026-06-05-access-key-auth-and-embedded-mcp.md), [Dual-transport MCP (`AUTO`) by default](../decisions/2026-12-02-mcp-auto-dual-transport.md), [Transaction hook under `/mcp`](../decisions/2026-12-03-transaction-hook-under-mcp.md)
 - Related: [Multi-account family system](./multi-account-family.md), [2FA (TOTP) and Remember Me](./mfa-and-remember-me.md), [CORS & cookie security](./security-cors-cookies.md)

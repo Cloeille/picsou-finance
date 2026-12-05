@@ -73,6 +73,17 @@ class AccountCardsTest(unittest.TestCase):
         self.assertEqual(before[0]["externalId"], after[0]["externalId"])
         self.assertNotEqual(before[0]["statementId"], after[0]["statementId"])
 
+    def test_the_ldds_full_label_with_et_solidaire_is_read(self):
+        # The bank now spells the LDDS out in full; an unknown label fails the whole sync.
+        for label in (
+            "Livret de D&eacute;veloppement Durable et Solidaire&nbsp;",
+            "Livret de Developpement Durable et Solidaire",
+        ):
+            with self.subTest(label=label):
+                changed = fixtures.SYNTHESE_EP_HTML.replace("Livret A&nbsp;", label)
+                accounts = parsers.parse_account_cards(changed)
+                self.assertEqual([a["kind"] for a in accounts], ["LDDS", "LEP"])
+
     def test_an_unknown_product_label_is_a_format_error(self):
         changed = fixtures.SYNTHESE_CCP_HTML.replace("Compte Bancaire", "Produit inconnu")
         with self.assertRaises(parsers.FormatError):

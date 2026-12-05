@@ -552,9 +552,10 @@ async fn degiro_end_to_end_native_converts_usd_gbp_pence_and_chf_to_eur() {
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-    // The snapshot keeps the converted total. No quote is mocked for the four positions, and
-    // valuation leaves an unpriced line out of the cost basis, so only the cash is invested.
-    assert_eq!((snap_balance, snap_invested), (d("3279.50"), d("273.50")));
+    // The snapshot keeps the converted total. Each position carries its DEGIRO EUR value as
+    // provider_value_eur, so valuation includes all four converted cost bases alongside cash:
+    // 273.50 + 10*144 + 4*84 + 50*11.50 + 20*5.75 = 2739.50.
+    assert_eq!((snap_balance, snap_invested), (d("3279.50"), d("2739.50")));
 }
 
 #[tokio::test]
