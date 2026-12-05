@@ -28,7 +28,7 @@ V{n}__description.sql
 ```
 
 - `V` prefix for versioned migrations.
-- `{n}` is the next free integer on up-to-date `main` (`make new-migration` computes it); gaps exist.
+- `{n}` is the next free integer above every version on up-to-date `main`, every `release/*` branch and the working tree, which is what `make new-migration` computes; gaps exist. The same scope applies when renumbering an unmerged migration by hand.
 - Double underscore before the description.
 - Description in snake_case.
 

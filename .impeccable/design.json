@@ -275,7 +275,7 @@
       "Do keep Emerald (#0B6B4F light / #49C89B dark) to ≤10% of any screen. It marks interactive identity and nothing else.",
       "Do render every amount, balance, and alert in Ledger Ink (oklch(0.145 0 0)). Critical figures meet AAA this way.",
       "Do use the Growth Green ramp only in charts and for positive financial movement.",
-      "Do keep cards flat at rest — a hairline ring (ring-1 ring-foreground/10) defines the edge, no shadow.",
+      "Do keep cards flat at rest — a hairline border (border border-border/60) defines the edge, no shadow.",
       "Do reserve shadows for elements that physically float (dialogs, sheets, popovers, tooltips), and keep them soft and diffuse.",
       "Do use only the two bundled typefaces — Libre Franklin Variable for the logo and headings, DM Sans Variable for everything else — and build hierarchy from weight and size.",
       "Do respect prefers-reduced-motion — it is enforced globally in the base stylesheet, and feature motion must work inside that net.",
