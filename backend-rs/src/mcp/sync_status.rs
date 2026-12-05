@@ -378,7 +378,8 @@ fn broker(
     let reauth = error_name == Some("SESSION_EXPIRED")
         || (REAUTH_ON_INVALID_CREDENTIALS.contains(&source)
             && error_name == Some("INVALID_CREDENTIALS"))
-        || (source == "trade-republic" && error_name == Some("INVALID_SESSION_STATE"));
+        || (matches!(source, "trade-republic" | "premiere-brique")
+            && error_name == Some("INVALID_SESSION_STATE"));
     let status = if reauth {
         "NEEDS_REAUTH"
     } else if !active && error_name.is_none() {

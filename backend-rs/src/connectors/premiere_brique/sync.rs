@@ -122,8 +122,14 @@ pub async fn authenticate(
             |_| Ok(()),
         )
         .await?;
+    // Read before the commit: once it is committed, nothing fallible may stand between it and
+    // the job's submission, or the session would stay QUEUED with no job behind it.
+    let status = SessionStatusResponse::of(
+        &session::find(&mut tx, BANK, member_id)
+            .await?
+            .ok_or_else(|| AppError::internal("queued La Première Brique session missing"))?,
+    );
     tx.commit().await?;
-    let status = get_status(state, member_id).await?;
     template().submit(state, job)?;
     Ok(status)
 }
@@ -169,6 +175,10 @@ pub struct Snapshot {
     /// None when the sidecar could not read the wallet export: the loans and the wallet balance
     /// are still written, the pending subscriptions are left as they were.
     pub pending_subscriptions: Option<Vec<PendingSubscription>>,
+    /// False when the wallet's operations do not add up to its balance: a subscription made
+    /// between the two reads would then be counted in both. The subscriptions are left as they
+    /// were until a read agrees.
+    pub wallet_reconciled: Option<bool>,
     #[serde(default)]
     pub snapshot_complete: bool,
     pub session_state: Option<String>,
@@ -312,6 +322,16 @@ fn refreshed_state(snapshot: &Snapshot) -> Option<&str> {
         .filter(|s| !s.trim().is_empty())
 }
 
+/// The subscriptions this read can be trusted with: none when the wallet export failed, or when
+/// the wallet's operations did not add up to its balance (a subscription made between the two
+/// reads would be counted in both). The accounts already written are then left as they were.
+fn known_subscriptions(snapshot: &Snapshot) -> Option<&Vec<PendingSubscription>> {
+    snapshot
+        .pending_subscriptions
+        .as_ref()
+        .filter(|_| snapshot.wallet_reconciled != Some(false))
+}
+
 /// One account to write: its external id, name, type, balance and the amount invested.
 struct Line {
     external_id: String,
@@ -344,7 +364,7 @@ fn lines(snapshot: &Snapshot, imported: &HashSet<String>) -> Vec<Line> {
         .map(|l| project_key(&l.name))
         .collect();
     let mut subscriptions: Vec<Line> = Vec::new();
-    for pending in snapshot.pending_subscriptions.iter().flatten() {
+    for pending in known_subscriptions(snapshot).into_iter().flatten() {
         if with_loan.contains(&project_key(&pending.project)) {
             continue;
         }
@@ -431,7 +451,7 @@ impl SyncStrategy for Strategy {
             // Without the wallet export a subscription is unknown, not gone, unless its project
             // has a loan by now.
             let unknown = external_id.starts_with(PENDING_PREFIX)
-                && snapshot.pending_subscriptions.is_none()
+                && known_subscriptions(snapshot).is_none()
                 && !with_loan.contains(&project_key(&account.name));
             if unlisted && !unknown && account.current_balance != Decimal::ZERO {
                 close(state, conn, account, synced_at).await?;

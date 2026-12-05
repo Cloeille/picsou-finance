@@ -20,7 +20,8 @@ signs in through the sidecar and stores the session (the browser's cookies, encr
 import; `POST /sync`, `GET /status`, `DELETE /session`. No password is stored. The scheduled sync
 (`premiere-brique` in `member_sync`) reuses the session and never signs in: LPB's form carries a
 reCAPTCHA, so an expired session (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) ends it and waits for
-the member, and `CAPTCHA_BLOCKED` is only ever the answer to the member's own sign-in.
+the member. `CAPTCHA_BLOCKED` answers a refused sign-in, or a read Cloudflare challenged (the sync
+does not sign in; it reports the code and tries again at the next run).
 
 Each import stores the session the sidecar refreshed, then writes, under the provider
 "La Première Brique":
@@ -34,9 +35,12 @@ Each import stores the session the sidecar refreshed, then writes, under the pro
 A loan repaid before its first import gets no account; one already imported is kept, at 0. When a
 project's collection closes, its subscription account takes the loan's external id, so the account
 and its history carry on. An account the snapshot no longer lists (a cancelled subscription) is
-kept at 0. When the sidecar could not read the wallet export, the subscriptions are left as they
-were. The project key is the name lower-cased, letters and digits only: the wallet's labels carry
-emoji the loans' names do not. Loans and wallet operations are not imported as transactions yet.
+kept at 0. When the sidecar could not read the wallet export, or the wallet's operations do not add
+up to its balance (`walletReconciled: false`), the subscription accounts with no loan yet are left
+as they were; a subscription whose project now has a loan is still adopted by it. The project key is
+the name lower-cased, letters, digits and single spaces only (the wallet's labels carry emoji the
+loans' names do not); its external id replaces the spaces with hyphens (`Le Sapin` →
+`premiere_brique_pending_le-sapin`). Loans and wallet operations are not imported as transactions yet.
 
 ### Sidecar
 

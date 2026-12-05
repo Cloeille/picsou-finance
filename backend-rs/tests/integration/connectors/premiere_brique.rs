@@ -430,13 +430,18 @@ async fn a_refused_read_still_keeps_the_cookies_lpb_rewrote() {
 #[tokio::test]
 async fn a_disconnect_during_the_sign_in_is_not_undone_by_it() {
     let sidecar = MockServer::start().await;
+    // The sidecar holds its answer for 2 s; the test disconnects as soon as the sign-in reached
+    // it, so the disconnect always lands while the sign-in waits.
+    let reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = reached.clone();
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .and(wiremock::matchers::path("/initiate"))
-        .respond_with(
+        .respond_with(move |_: &wiremock::Request| {
+            seen.store(true, std::sync::atomic::Ordering::SeqCst);
             wiremock::ResponseTemplate::new(200)
                 .set_body_json(json!({ "mfaRequired": false, "sessionState": "{\"cookies\":[]}" }))
-                .set_delay(std::time::Duration::from_millis(500)),
-        )
+                .set_delay(std::time::Duration::from_secs(2))
+        })
         .mount(&sidecar)
         .await;
     let app = app_with_sidecar(URL, &sidecar).await;
@@ -447,7 +452,9 @@ async fn a_disconnect_during_the_sign_in_is_not_undone_by_it() {
         .json(&json!({ "email": "member@example.com", "password": "secret" }))
         .send();
     let disconnecting = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        while !reached.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         client.delete(&format!("{BASE}/session")).send().await
     };
     let (signed_in, disconnected) = tokio::join!(signing_in, disconnecting);
@@ -455,4 +462,45 @@ async fn a_disconnect_during_the_sign_in_is_not_undone_by_it() {
     assert_eq!(disconnected.status, 204);
     assert_ne!(signed_in.status, 200, "{}", signed_in.text());
     assert!(session_of(&app, BANK, member_id).await.is_none());
+}
+
+#[tokio::test]
+async fn an_unreconciled_wallet_leaves_the_subscriptions_as_they_were() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![], "0", Some(vec![pending("Projet Zeta", "300")])),
+    )
+    .await;
+    sync(&app, &client).await;
+
+    // A subscription made between the balance and the operations: both would hold it.
+    sidecar.reset().await;
+    let mut body = snapshot(
+        vec![],
+        "1000",
+        Some(vec![
+            pending("Projet Zeta", "300"),
+            pending("Projet Eta", "1000"),
+        ]),
+    );
+    body["walletReconciled"] = json!(false);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        account(&app, "premiere_brique_pending_projet-zeta")
+            .await
+            .unwrap()
+            .3,
+        d("300")
+    );
+    assert!(
+        account(&app, "premiere_brique_pending_projet-eta")
+            .await
+            .is_none()
+    );
 }
