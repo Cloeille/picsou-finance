@@ -1178,8 +1178,8 @@ class LegacyAccountIdsTest(unittest.TestCase):
         self.assertEqual(parse_legacy_account_ids(html)["pea"], "a" * 32)
 
     def test_an_equipment_style_id_is_never_mistaken_for_a_legacy_one(self):
-        # Equipment ids are 22-char base64-ish, not 32-hex; a link carrying
-        # one must not be picked up as a legacy id.
+        # Equipment ids are 22-char base64-ish, never a 31- or 32-digit hex
+        # run; a link carrying one must not be picked up as a legacy id.
         html = '<a href="/fr/prive/mes-comptes/pea/situation/?ca=Ab1Cd2Ef3Gh4Ij5Kl6Mn7O">x</a>'
         self.assertEqual(parse_legacy_account_ids(html), {})
 
@@ -1197,6 +1197,22 @@ class LegacyAccountIdsTest(unittest.TestCase):
     def test_an_overlong_hex_id_is_rejected_not_truncated(self):
         html = '<a href="/fr/prive/mes-comptes/pea/situation/?ca=' + "a" * 33 + '">x</a>'
         self.assertEqual(parse_legacy_account_ids(html), {})
+
+    def test_a_hex_looking_equipment_id_is_rejected(self):
+        # 22 chars that happen to be lowercase hex, and a hex prefix ended by
+        # a base64 `-`: neither is a legacy id.
+        for ca in ("ab12cd34ef56ab12cd34ef", "a" * 31 + "-Xy"):
+            html = '<a href="/fr/prive/mes-comptes/pea/situation/?ca=' + ca + '">x</a>'
+            self.assertEqual(parse_legacy_account_ids(html), {})
+
+    def test_a_placeholder_id_does_not_shadow_the_real_one(self):
+        html = (
+            '<a href="/fr/prive/mes-comptes/pea/situation/portefeuille-temps-reel.jsp?ca=0">x</a>'
+            '<a href="/fr/prive/mes-comptes/pea/situation/portefeuille-temps-reel.jsp?ca='
+            + "f" * 31
+            + '">PEA</a>'
+        )
+        self.assertEqual(parse_legacy_account_ids(html), {"pea": "f" * 31})
 
     def test_no_links_yields_an_empty_mapping(self):
         self.assertEqual(parse_legacy_account_ids("<html><body>nothing</body></html>"), {})

@@ -421,7 +421,8 @@ def parse_portfolio_positions(html: str) -> list[dict[str, Any]]:
     return positions
 
 
-# The legacy site keys accounts by its own 32-hex `ca` identifier, which is
+# The legacy site keys accounts by its own hex `ca` identifier (31 or 32
+# lowercase digits), which is
 # a DIFFERENT identifier space from the modern Equipment API's `id` (a
 # 22-char base64-ish token). The `ca` values do not appear in the GraphQL
 # response. Passing an Equipment id as `ca`
@@ -431,11 +432,12 @@ def parse_portfolio_positions(html: str) -> list[dict[str, Any]]:
 # The legacy home page (LEGACY_HOME_URL) links to every account's own
 # situation page, which is where the mapping comes from. Since late 2026 the
 # PEA is linked only through `situation/portefeuille-temps-reel.jsp`, and its
-# `ca` can be 31 hex digits (a dropped leading zero): the id is hex of any
-# length up to 32, never cut short by the lookahead.
+# `ca` can be 31 digits; the situation and history pages accept it as is.
+# The length bound keeps placeholder or base64 ids out, and the lookahead
+# rejects an id that runs on rather than cutting it short.
 _LEGACY_ACCOUNT_LINK = re.compile(
     r"/fr/prive/mes-comptes/(?P<segment>[a-z0-9-]+)/(?:consulter-)?situation/"
-    r"(?:portefeuille-temps-reel\.jsp)?\?ca=(?P<ca>[0-9a-f]{1,32})(?![0-9A-Za-z])"
+    r"(?:portefeuille-temps-reel\.jsp)?\?ca=(?P<ca>[0-9a-f]{31,32})(?![\w-])"
 )
 
 
