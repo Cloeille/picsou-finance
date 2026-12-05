@@ -864,6 +864,16 @@
     "value": "Wert"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Folgt dem Kurs von",
+      "placeholder": "ISIN oder Ticker, z. B. FR0000120073",
+      "help": "Für eine Position ohne eigenen Kurs (Treueprämien-Aktien, nicht notierte Fondsklasse) in einem synchronisierten PEA oder Wertpapierdepot: Sie übernimmt den Kurs dieses Wertpapiers im Verhältnis 1:1, und der Verlauf des Kontos wird neu berechnet.",
+      "save": "Speichern",
+      "loadError": "Der verfolgte Kurs konnte nicht geladen werden.",
+      "retry": "Erneut versuchen",
+      "clear": "Entfernen",
+      "error": "Speichern nicht möglich: ISIN oder Ticker prüfen."
+    },
     "totalValue": "Gesamtwert",
     "deleteTitle": "Position löschen",
     "deleteConfirm": "„{{name}}“ aus diesem Konto löschen? Diese Aktion kann nicht rückgängig gemacht werden.",

@@ -7,6 +7,7 @@ import { usePriceHistory, type PortfolioLine } from '@/features/accounts/hooks'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { HoldingInsightSection } from '@/components/shared/HoldingInsightSection'
+import { HoldingPriceAliasField } from '@/components/shared/HoldingPriceAliasField'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -25,6 +26,9 @@ import { cn, formatDate, formatPercent, formatQuantity, toDate } from '@/lib/uti
 import { accountTypeLabelKey } from '@/lib/constants'
 
 type ChartMode = 'holding' | 'price'
+
+/** The account types whose reconstructed history follows a price alias (#1034). */
+const PRICE_ALIAS_ACCOUNT_TYPES: ReadonlySet<PortfolioLine['accountType']> = new Set(['PEA', 'COMPTE_TITRES'])
 
 interface HoldingDetailSheetProps {
   line: PortfolioLine | null
@@ -289,6 +293,19 @@ export function HoldingDetailSheet({ line, onClose }: HoldingDetailSheetProps) {
 
               {/* Asset-type & ETF composition insight */}
               <HoldingInsightSection ticker={line.ticker} name={line.name} open={open} />
+
+              {/* Only the history of synced PEA and securities accounts reads a price alias yet. */}
+              {line.ticker && line.accountId != null && PRICE_ALIAS_ACCOUNT_TYPES.has(line.accountType) && (
+                <div className="border-t border-border/60 pt-4">
+                  <HoldingPriceAliasField
+                    // A new line starts from its own alias, not the previous line's draft or error.
+                    key={`${line.accountId}:${line.ticker}`}
+                    accountId={line.accountId}
+                    ticker={line.ticker}
+                    open={open}
+                  />
+                </div>
+              )}
 
               {/* The second way into the editor: correct a security where you are already
                   looking at it, rather than only from the coverage list on the Analysis page. */}

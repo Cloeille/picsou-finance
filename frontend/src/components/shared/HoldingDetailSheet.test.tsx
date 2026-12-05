@@ -49,6 +49,10 @@ vi.mock('@/components/shared/HoldingInsightSection', () => ({
   HoldingInsightSection: () => null,
 }))
 
+vi.mock('@/components/shared/HoldingPriceAliasField', () => ({
+  HoldingPriceAliasField: () => <div data-testid="price-alias-field" />,
+}))
+
 vi.mock('@/pages/analysis/HoldingClassificationModal', () => ({
   HoldingClassificationModal: () => null,
 }))
@@ -124,6 +128,15 @@ describe('HoldingDetailSheet', () => {
       { date: recentDate(1), priceEur: 4.41 },
     ])
     priceIntraday.mockResolvedValue([])
+  })
+
+  it('offers the price alias only on PEA and securities lines, whose history follows it', async () => {
+    const pea = renderSheet(makeLine())
+    expect(await screen.findByTestId('price-alias-field')).toBeInTheDocument()
+    pea.unmount()
+    renderSheet(makeLine({ accountType: 'CRYPTO' }))
+    await waitFor(() => document.querySelector('[data-slot="sheet-content"]'))
+    expect(screen.queryByTestId('price-alias-field')).toBeNull()
   })
 
   it('opens as a right-side large drawer on desktop and bottom sheet on mobile', async () => {
