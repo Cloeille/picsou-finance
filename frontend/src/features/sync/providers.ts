@@ -9,6 +9,7 @@ import {
   cicApi,
   cmesApi,
   natixisApi,
+  premiereBriqueApi,
   corumApi,
   fortuneoApi,
   lbpApi,
@@ -22,6 +23,7 @@ import type {
   CaisseEpargneAuthCompleteResponse,
   CorumAuthInitResponse,
   CorumSessionStatus,
+  PremiereBriqueSessionStatus,
   SidecarAuthInitResponse,
   SidecarSessionStatus,
 } from '@/types/api'
@@ -280,6 +282,30 @@ export const sidecarProviders = {
     complete: ({ processId, code }: SecondFactor) => sofidyApi.completeAuth(processId, code ?? ''),
     sync: () => sofidyApi.sync(),
     clear: () => sofidyApi.clearSession(),
+  },
+
+  /**
+   * La Première Brique asks for no second factor: the sign-in is one call that
+   * answers with the session status, shaped as an auth-init result like CORUM's.
+   * The panel's `login` field carries the e-mail address.
+   */
+  premiereBrique: {
+    queryKey: syncKeys.premiereBrique(),
+    refreshOnSuccess: ACCOUNT_VIEWS,
+    getStatus: () => premiereBriqueApi.getStatus(),
+    initiate: async ({ login, password }: LoginCredentials):
+      Promise<PremiereBriqueSessionStatus & CorumAuthInitResponse> => ({
+      ...(await premiereBriqueApi.authenticate(login, password)),
+      processId: null,
+      mfaRequired: false as const,
+      mfaType: null,
+    }),
+    complete: (() => Promise.reject(new Error('La Première Brique requires no second factor'))) as (
+      vars: SecondFactor,
+    ) => Promise<PremiereBriqueSessionStatus>,
+    sync: () => premiereBriqueApi.sync(),
+    clear: () => premiereBriqueApi.clearSession(),
+    noSecondFactor: true,
   },
 } as const satisfies Record<string, SidecarProviderEntry>
 

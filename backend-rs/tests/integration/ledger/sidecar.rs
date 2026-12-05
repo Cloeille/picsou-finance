@@ -152,6 +152,21 @@ fn names_serialize_as_the_java_constants() {
     );
 }
 
+#[test]
+fn an_ended_la_premiere_brique_session_asks_for_a_new_sign_in() {
+    for code in ["SESSION_EXPIRED", "INVALID_SESSION_STATE"] {
+        assert_eq!(
+            SourceSyncResult::from_sync_exception("premiere-brique", Some(code), None).status,
+            SyncStatus::NeedsReauth
+        );
+    }
+    assert_eq!(
+        SourceSyncResult::from_sync_exception("premiere-brique", Some("CAPTCHA_BLOCKED"), None)
+            .status,
+        SyncStatus::Failed
+    );
+}
+
 fn status(source: &str, code: Option<&str>, message: &str) -> SyncStatus {
     SourceSyncResult::from_sync_exception(source, code, Some(message)).status
 }

@@ -42,6 +42,7 @@ const CicTab = lazyWithRetry(() => import('./CicTab').then((m) => ({ default: m.
 const AmexTab = lazyWithRetry(() => import('./AmexTab').then((m) => ({ default: m.AmexTab })))
 const CorumTab = lazyWithRetry(() => import('./CorumTab').then((m) => ({ default: m.CorumTab })))
 const SofidyTab = lazyWithRetry(() => import('./SofidyTab').then((m) => ({ default: m.SofidyTab })))
+const PremiereBriqueTab = lazyWithRetry(() => import('./PremiereBriqueTab').then((m) => ({ default: m.PremiereBriqueTab })))
 const LouveTab = lazyWithRetry(() => import('./LouveTab').then((m) => ({ default: m.LouveTab })))
 const BoursoTab = lazyWithRetry(() => import('./BoursoTab').then((m) => ({ default: m.BoursoTab })))
 const CaisseEpargneTab = lazyWithRetry(() => import('./CaisseEpargneTab').then((m) => ({ default: m.CaisseEpargneTab })))
@@ -138,6 +139,7 @@ export function SyncPage() {
       case 'amex': return <AmexTab />
       case 'corum': return <CorumTab />
       case 'sofidy': return <SofidyTab />
+      case 'premiere-brique': return <PremiereBriqueTab />
       case 'louve': return <LouveTab />
       case 'actual': return <ActualBudgetTab />
       case 'finary': return <FinaryTab />
