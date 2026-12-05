@@ -27,6 +27,7 @@ pub async fn describe(state: &AppState, member_id: i64) -> String {
         ("cic", SidecarBank::Cic),
         ("corum", SidecarBank::Corum),
         ("natixis", SidecarBank::Natixis),
+        ("premiere-brique", SidecarBank::PremiereBrique),
     ] {
         push_reader(
             &mut lines,

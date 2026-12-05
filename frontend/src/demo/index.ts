@@ -1804,6 +1804,23 @@ handlers.set(key('POST', '/amex/webview/cancel/:processId'), () => ({
 }))
 handlers.set(key('GET', '/corum/status'), () => demoIdleSidecar)
 handlers.set(key('GET', '/sofidy/status'), () => demoIdleSidecar)
+// La Première Brique — one sign-in call, no second factor: Connect ends on an active session.
+let demoPremiereBriqueStatus: Record<string, unknown> = demoIdleSidecar
+const activateDemoPremiereBrique = () => {
+  const now = new Date().toISOString()
+  demoPremiereBriqueStatus = {
+    ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now,
+  }
+  return demoPremiereBriqueStatus
+}
+handlers.set(key('GET', '/premiere-brique/status'), () => demoPremiereBriqueStatus)
+handlers.set(key('POST', '/premiere-brique/auth'), activateDemoPremiereBrique)
+handlers.set(key('POST', '/premiere-brique/sync'), () =>
+  (demoPremiereBriqueStatus.isActive ? activateDemoPremiereBrique() : demoPremiereBriqueStatus))
+handlers.set(key('DELETE', '/premiere-brique/session'), () => {
+  demoPremiereBriqueStatus = demoIdleSidecar
+  return null
+})
 handlers.set(key('GET', '/louve/status'), () => ({ connected: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/degiro/status'), () => ({ isActive: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/finary/status'), () => ({

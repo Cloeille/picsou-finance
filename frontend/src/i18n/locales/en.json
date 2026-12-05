@@ -1397,6 +1397,7 @@
       "amex": "American Express credit card: balance and transactions",
       "corum": "CORUM SCPI and CORUM Life insurance: units, valuation and operations",
       "sofidy": "Sofidy SCPI units, at the withdrawal price",
+      "premiereBrique": "La Première Brique crowdlending: loans, projects still raising money and wallet",
       "louve": "SCPI units bought through Louve Invest, read-only, at the withdrawal price",
       "property": "House, apartment, land…",
       "fortuneo": "Sync your Fortuneo accounts",
@@ -2334,6 +2335,38 @@
         "formatChanged": "The Sofidy website format changed. Your existing data was kept.",
         "invalidData": "Sofidy returned inconsistent data. Your existing data was kept.",
         "serverError": "Could not reach Sofidy. Please try again."
+      }
+    },
+    "premiereBrique": {
+      "title": "La Première Brique",
+      "login": "E-mail address",
+      "password": "Password",
+      "otpCode": "Security code",
+      "otpPrompt": "La Première Brique asks for no code.",
+      "appValidationPrompt": "La Première Brique asks for no approval.",
+      "appValidationHint": "This page updates on its own.",
+      "connect": "Connect",
+      "connecting": "Signing in…",
+      "validate": "Validate",
+      "validating": "Validating…",
+      "sync": "Sync",
+      "queued": "Sync queued…",
+      "syncing": "Syncing…",
+      "syncSuccess": "La Première Brique sync complete.",
+      "clearSession": "Disconnect",
+      "noSession": "No active session",
+      "sessionActive": "Session active",
+      "scope": "Syncs your La Première Brique loans (capital still owed, one account per loan), your subscriptions to projects still raising money, and your wallet balance. An account opened with Google, Apple or LinkedIn needs a password first: set one with \"Mot de passe oublié\" on the La Première Brique website.",
+      "errors": {
+        "tooManyAttempts": "Too many attempts. Please wait.",
+        "invalidCredentials": "Wrong La Première Brique e-mail or password.",
+        "captchaBlocked": "La Première Brique's anti-robot check refused the sign-in. Try again later.",
+        "appValidationTimeout": "The sign-in was not confirmed in time. Start again.",
+        "sessionExpired": "The La Première Brique session expired. Please reconnect.",
+        "portfolioIncomplete": "La Première Brique's loans and schedule disagree. Your existing data was kept.",
+        "formatChanged": "The La Première Brique website format changed. Your existing data was kept.",
+        "invalidData": "La Première Brique returned inconsistent data. Your existing data was kept.",
+        "serverError": "Could not reach La Première Brique. Please try again."
       }
     },
     "louve": {

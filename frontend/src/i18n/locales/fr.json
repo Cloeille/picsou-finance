@@ -1397,6 +1397,7 @@
       "amex": "Suivez le solde et les opérations de votre carte American Express.",
       "corum": "Suivez vos parts de SCPI et votre assurance-vie CORUM Life.",
       "sofidy": "Suivez vos parts de SCPI Sofidy et leur valeur de retrait.",
+      "premiereBrique": "Crowdfunding immobilier La Première Brique : prêts, projets en collecte et porte-monnaie",
       "louve": "Suivez, en lecture seule, vos parts de SCPI achetées via Louve Invest et leur valeur de retrait.",
       "property": "Estimez et suivez vos biens immobiliers (maison, appartement ou terrain).",
       "fortuneo": "Synchronisez vos comptes courants, PEA et comptes-titres Fortuneo.",
@@ -2334,6 +2335,38 @@
         "formatChanged": "Le format du site Sofidy a changé. Vos données existantes ont été conservées.",
         "invalidData": "Sofidy a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
         "serverError": "Impossible de joindre Sofidy. Veuillez réessayer."
+      }
+    },
+    "premiereBrique": {
+      "title": "La Première Brique",
+      "login": "Adresse e-mail",
+      "password": "Mot de passe",
+      "otpCode": "Code de sécurité",
+      "otpPrompt": "La Première Brique ne demande aucun code.",
+      "appValidationPrompt": "La Première Brique ne demande aucune validation.",
+      "appValidationHint": "Cette page se met à jour toute seule.",
+      "connect": "Se connecter",
+      "connecting": "Connexion en cours…",
+      "validate": "Valider",
+      "validating": "Validation…",
+      "sync": "Synchroniser",
+      "queued": "Synchronisation en attente…",
+      "syncing": "Synchronisation en cours…",
+      "syncSuccess": "Synchronisation La Première Brique terminée.",
+      "clearSession": "Déconnecter",
+      "noSession": "Aucune session active",
+      "sessionActive": "Session active",
+      "scope": "Synchronise vos prêts La Première Brique (capital restant dû, un compte par prêt), vos souscriptions à des projets encore en collecte et le solde de votre porte-monnaie. Un compte ouvert avec Google, Apple ou LinkedIn demande d'abord un mot de passe : créez-le avec « Mot de passe oublié » sur le site de La Première Brique.",
+      "errors": {
+        "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
+        "invalidCredentials": "Adresse e-mail ou mot de passe La Première Brique incorrect.",
+        "captchaBlocked": "La vérification anti-robot de La Première Brique a refusé la connexion. Réessayez plus tard.",
+        "appValidationTimeout": "La connexion n'a pas été confirmée à temps. Recommencez.",
+        "sessionExpired": "La session La Première Brique a expiré. Veuillez vous reconnecter.",
+        "portfolioIncomplete": "Les prêts et l'échéancier de La Première Brique ne concordent pas. Vos données existantes ont été conservées.",
+        "formatChanged": "Le format du site La Première Brique a changé. Vos données existantes ont été conservées.",
+        "invalidData": "La Première Brique a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
+        "serverError": "Impossible de joindre La Première Brique. Veuillez réessayer."
       }
     },
     "louve": {

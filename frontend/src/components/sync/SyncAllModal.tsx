@@ -110,7 +110,7 @@ type SyncConnection = {
   id: string
   providerType: 'bank' | 'exchange' | 'wallet' | 'tr' | 'finary' | 'bourso' | 'revolut'
     | 'amundi' | 'fortuneo' | 'bourse-direct' | 'degiro' | 'ibkr' | 'simplefin' | 'wise'
-    | 'amex' | 'corum' | 'sofidy' | 'louve' | 'caisse-epargne' | 'banque-populaire' | 'lbp' | 'bnp' | 'cmes' | 'natixis' | 'cic'
+    | 'amex' | 'corum' | 'sofidy' | 'premiere-brique' | 'louve' | 'caisse-epargne' | 'banque-populaire' | 'lbp' | 'bnp' | 'cmes' | 'natixis' | 'cic'
   name: string
   status: string
   lastSyncedAt: string | null
@@ -140,6 +140,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   amex: CreditCard,
   corum: Buildings,
   sofidy: Buildings,
+  'premiere-brique': Buildings,
   louve: Buildings,
   'caisse-epargne': Bank,
   'banque-populaire': Bank,
@@ -163,6 +164,7 @@ const REAUTH_TAB: Partial<Record<SyncConnection['providerType'], string>> = {
   amex: 'amex',
   corum: 'corum',
   sofidy: 'sofidy',
+  'premiere-brique': 'premiere-brique',
   louve: 'louve',
   'caisse-epargne': 'caisse-epargne',
   'banque-populaire': 'banque-populaire',
@@ -258,6 +260,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const { data: amexStatus } = useProviderStatus("amex")
   const { data: corumStatus } = useProviderStatus("corum")
   const { data: sofidyStatus } = useProviderStatus("sofidy")
+  const { data: premiereBriqueStatus } = useProviderStatus("premiereBrique")
   const { data: louveStatus } = useLouveStatus()
   const { data: cmesStatus } = useProviderStatus("cmes")
   const { data: natixisStatus } = useProviderStatus("natixis")
@@ -393,6 +396,13 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       running: isJobRunning(sofidyStatus?.syncStatus),
     },
     {
+      type: 'premiere-brique' as const, name: 'La Première Brique', provider: 'La Première Brique',
+      active: premiereBriqueStatus?.isActive ?? false, lastSyncedAt: premiereBriqueStatus?.lastSyncCompletedAt ?? null,
+      hasSession: premiereBriqueStatus != null && premiereBriqueStatus.syncStatus !== 'IDLE',
+      failed: premiereBriqueStatus?.syncStatus === 'FAILED',
+      running: isJobRunning(premiereBriqueStatus?.syncStatus),
+    },
+    {
       type: 'louve' as const, name: 'Louve Invest', provider: 'Louve Invest',
       ownsAccount: (a: Account) => a.scpi?.louveFundCode != null,
       active: louveStatus?.connected ?? false, lastSyncedAt: louveStatus?.lastSyncedAt ?? null,
@@ -426,7 +436,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       running: isJobRunning(cicStatus?.syncStatus),
       canReconnect: cicStatus?.canReconnect === true,
     },
-  ], [cicStatus, cmesStatus, natixisStatus, amexStatus, corumStatus, sofidyStatus, louveStatus, amundiStatus, fortuneoStatus, boursoStatus, caisseEpargneStatus, banquePopulaireStatus, lbpStatus, bnpStatus, bourseDirectStatus, degiroStatus, ibkrStatus, simplefinStatus, wiseStatus])
+  ], [cicStatus, cmesStatus, natixisStatus, amexStatus, corumStatus, sofidyStatus, premiereBriqueStatus, louveStatus, amundiStatus, fortuneoStatus, boursoStatus, caisseEpargneStatus, banquePopulaireStatus, lbpStatus, bnpStatus, bourseDirectStatus, degiroStatus, ibkrStatus, simplefinStatus, wiseStatus])
 
   const retryBankMutation     = useRetryBankSync()
   const reconnectBankMutation = useReconnectBankSync()
@@ -453,6 +463,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const syncAmexMutation         = useProviderSync("amex")
   const syncCorumMutation        = useProviderSync("corum")
   const syncSofidyMutation       = useProviderSync("sofidy")
+  const syncPremiereBriqueMutation = useProviderSync("premiereBrique")
   const syncLouveMutation        = useSyncLouve()
   const syncCmesMutation = useProviderSync("cmes")
   const syncNatixisMutation = useProviderSync("natixis")
@@ -725,6 +736,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       case 'sofidy':
         syncSofidyMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
+      case 'premiere-brique':
+        syncPremiereBriqueMutation.mutate(undefined, rowCallbacks(formatGeneric))
+        break
       case 'louve':
         syncLouveMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
@@ -784,6 +798,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     syncAmexMutation,
     syncCorumMutation,
     syncSofidyMutation,
+    syncPremiereBriqueMutation,
     syncLouveMutation,
     syncCmesMutation,
     syncNatixisMutation,

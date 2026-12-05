@@ -22,6 +22,7 @@ import {
   IbkrLogo,
   LaBanquePostaleLogo,
   NatixisLogo,
+  PremiereBriqueLogo,
   RevolutLogo,
   SimplefinLogo,
   SofidyLogo,
@@ -38,13 +39,13 @@ export const ADD_ACCOUNT_CATEGORIES: AddAccountCategory[] = ['all', 'banks', 'in
 export type SyncConnectorId =
   | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisse-epargne' | 'banque-populaire' | 'cic'
   | 'revolut' | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourse-direct' | 'degiro' | 'ibkr' | 'amundi'
-  | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'louve' | 'finary' | 'actual'
+  | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'premiere-brique' | 'louve' | 'finary' | 'actual'
   | 'homebank' | 'visibility'
 
 export type AddAccountSourceKey =
   | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisseEpargne' | 'banquePopulaire' | 'revolut'
   | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'amundi' | 'natixis'
-  | 'corum' | 'sofidy' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
+  | 'corum' | 'sofidy' | 'premiereBrique' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
 
 export interface ConnectorSearchable {
   labelKey: string
@@ -108,6 +109,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'wallets', syncCategory: 'cryptoAndWealth', labelKey: 'sync.wallets.title', descKey: 'addAccount.desc.wallets', icon: EthereumLogo, keywords: 'bitcoin ethereum solana evm wallet', addAccount: { key: 'wallets', category: 'crypto' } },
   { id: 'corum', syncCategory: 'cryptoAndWealth', labelKey: 'sync.corum.title', descKey: 'addAccount.desc.corum', icon: CorumLogo, keywords: 'corum scpi assurance vie', addAccount: { key: 'corum', category: 'investing' } },
   { id: 'sofidy', syncCategory: 'cryptoAndWealth', labelKey: 'sync.sofidy.title', descKey: 'addAccount.desc.sofidy', icon: SofidyLogo, keywords: 'sofidy scpi immobilier', addAccount: { key: 'sofidy', category: 'investing' } },
+  { id: 'premiere-brique', syncCategory: 'investing', labelKey: 'sync.premiereBrique.title', descKey: 'addAccount.desc.premiereBrique', icon: PremiereBriqueLogo, keywords: 'la premiere brique lpb crowdfunding crowdlending immobilier pret', addAccount: { key: 'premiereBrique', category: 'investing' } },
   { id: 'louve', syncCategory: 'cryptoAndWealth', labelKey: 'sync.louve.title', descKey: 'addAccount.desc.louve', icon: Buildings, keywords: 'louve invest scpi immobilier', addAccount: { key: 'louve', category: 'investing' } },
   { id: 'finary', syncCategory: 'cryptoAndWealth', labelKey: 'sync.finary.title', descKey: 'addAccount.desc.finary', icon: FinaryLogo, keywords: 'finary agregateur patrimoine', addAccount: { key: 'finary', category: 'manual' } },
 

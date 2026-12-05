@@ -29,6 +29,7 @@ import { FortuneoPanel } from '@/components/sync/FortuneoPanel'
 import { AmexPanel } from '@/components/sync/AmexPanel'
 import { CorumPanel } from '@/components/sync/CorumPanel'
 import { SofidyPanel } from '@/components/sync/SofidyPanel'
+import { PremiereBriquePanel } from '@/components/sync/PremiereBriquePanel'
 import { LouvePanel } from '@/components/sync/LouvePanel'
 import { IbkrPanel } from '@/components/sync/IbkrPanel'
 import { SimplefinPanel } from '@/components/sync/SimplefinPanel'
@@ -83,6 +84,7 @@ const PANEL_STEPS: Partial<Record<WizardStep, ComponentType<{ onConnected?: () =
   amex: AmexPanel,
   corum: CorumPanel,
   sofidy: SofidyPanel,
+  premiereBrique: PremiereBriquePanel,
   louve: LouvePanel,
 }
 

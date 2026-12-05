@@ -19,5 +19,6 @@ mod lbp;
 mod natixis;
 mod revolut;
 mod sidecar;
+mod premiere_brique;
 mod sofidy;
 mod trade_republic;

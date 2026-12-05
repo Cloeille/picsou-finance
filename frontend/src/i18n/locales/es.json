@@ -1076,6 +1076,7 @@
       "amex": "Tarjeta de crédito American Express: saldo y transacciones",
       "corum": "SCPI y seguro de vida CORUM Life: participaciones, valoración y operaciones",
       "sofidy": "Participaciones de SCPI Sofidy, al precio de reembolso",
+      "premiereBrique": "Crowdlending inmobiliario de La Première Brique: préstamos, proyectos en financiación y monedero",
       "louve": "Participaciones de SCPI compradas a través de Louve Invest, solo lectura, al precio de reembolso",
       "property": "Casa, piso, terreno…",
       "revolut": "Phone + passcode, on-demand sync",
@@ -2057,6 +2058,38 @@
         "formatChanged": "El formato del sitio de Sofidy ha cambiado. Se han conservado sus datos existentes.",
         "invalidData": "Sofidy ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
         "serverError": "No se ha podido conectar con Sofidy. Inténtelo de nuevo."
+      }
+    },
+    "premiereBrique": {
+      "title": "La Première Brique",
+      "login": "Correo electrónico",
+      "password": "Contraseña",
+      "otpCode": "Código de seguridad",
+      "otpPrompt": "La Première Brique no pide ningún código.",
+      "appValidationPrompt": "La Première Brique no pide ninguna validación.",
+      "appValidationHint": "Esta página se actualiza sola.",
+      "connect": "Conectar",
+      "connecting": "Conectando…",
+      "validate": "Validar",
+      "validating": "Validando…",
+      "sync": "Sincronizar",
+      "queued": "Sincronización en cola…",
+      "syncing": "Sincronizando…",
+      "syncSuccess": "Sincronización de La Première Brique completada.",
+      "clearSession": "Desconectar",
+      "noSession": "Ninguna sesión activa",
+      "sessionActive": "Sesión activa",
+      "scope": "Sincroniza sus préstamos de La Première Brique (capital pendiente, una cuenta por préstamo), sus suscripciones a proyectos aún en financiación y el saldo de su monedero. Una cuenta abierta con Google, Apple o LinkedIn necesita antes una contraseña: créela con «Mot de passe oublié» en el sitio de La Première Brique.",
+      "errors": {
+        "tooManyAttempts": "Demasiados intentos. Espere un momento.",
+        "invalidCredentials": "Correo o contraseña de La Première Brique incorrectos.",
+        "captchaBlocked": "La verificación antirrobot de La Première Brique rechazó la conexión. Vuelva a intentarlo más tarde.",
+        "appValidationTimeout": "La conexión no se confirmó a tiempo. Vuelva a empezar.",
+        "sessionExpired": "La sesión de La Première Brique ha caducado. Vuelva a conectarse.",
+        "portfolioIncomplete": "Los préstamos y el calendario de La Première Brique no coinciden. Se han conservado sus datos existentes.",
+        "formatChanged": "El formato del sitio de La Première Brique ha cambiado. Se han conservado sus datos existentes.",
+        "invalidData": "La Première Brique ha devuelto datos incoherentes. Se han conservado sus datos existentes.",
+        "serverError": "No se puede conectar con La Première Brique. Vuelva a intentarlo."
       }
     },
     "louve": {

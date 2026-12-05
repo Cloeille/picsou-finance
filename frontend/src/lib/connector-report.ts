@@ -24,6 +24,7 @@ export const BANK_CONNECTOR_IDS = [
   'fortuneo',
   'lbp',
   'natixis',
+  'premiere-brique',
   'revolut',
   'sofidy',
   'trade-republic',
@@ -48,6 +49,7 @@ export const SIDECAR_PROVIDER_TO_CONNECTOR_ID: Record<SidecarProviderId, BankCon
   fortuneo: 'fortuneo',
   lbp: 'lbp',
   natixis: 'natixis',
+  premiereBrique: 'premiere-brique',
   sofidy: 'sofidy',
 }
 

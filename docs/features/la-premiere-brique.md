@@ -1,16 +1,44 @@
-# Feature: La Première Brique sidecar (`premiere-brique-auth`)
+# Feature: La Première Brique connector (`premiere-brique-auth`)
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-05
 
 ## Context
 
 La Première Brique (LPB) is a French real-estate crowdlending platform: members lend to property
 operations (and a few rental products) through many small loans, each repaid on its own schedule.
 It has no API for members, so a browser sidecar signs in as the member and downloads the two exports
-the web app offers: the portfolio (loans and instalments) and the wallet's operations. This note covers the sidecar only; the backend connector that writes
-`CROWDFUNDING` accounts from it comes in a later pull request (issue #1045).
+the web app offers: the portfolio (loans and instalments) and the wallet's operations. The backend
+connector turns that read into `CROWDFUNDING` and `CHECKING` accounts (issue #1045).
 
 ## How it works
+
+### Backend connector
+
+`/api/premiere-brique` (see `backend-rs/docs/API.md`): `POST /auth` with the e-mail and password
+signs in through the sidecar and stores the session (the browser's cookies, encrypted) in
+`sidecar_session` (bank `PREMIERE_BRIQUE`, migration V166 / SQLite V13), then queues the first
+import; `POST /sync`, `GET /status`, `DELETE /session`. No password is stored. The scheduled sync
+(`premiere-brique` in `member_sync`) reuses the session and never signs in: LPB's form carries a
+reCAPTCHA, so an expired session (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) ends it and waits for
+the member, and `CAPTCHA_BLOCKED` is only ever the answer to the member's own sign-in.
+
+Each import stores the session the sidecar refreshed, then writes, under the provider
+"La Première Brique":
+
+| Account | External id | Type | Balance |
+|---------|-------------|------|---------|
+| A loan still owing capital | `premiere_brique_loan_<loanId>` | `CROWDFUNDING` | capital still owed; the amount invested in `provider_invested_eur` |
+| A subscription to a project still collecting | `premiere_brique_pending_<project key>` | `CROWDFUNDING` | amount subscribed, net of cancellations |
+| The wallet | `premiere_brique_wallet` | `CHECKING` | LPB's wallet balance (net of the CSG / CRDS and income tax LPB withholds) |
+
+A loan repaid before its first import gets no account; one already imported is kept, at 0. When a
+project's collection closes, its subscription account takes the loan's external id, so the account
+and its history carry on. An account the snapshot no longer lists (a cancelled subscription) is
+kept at 0. When the sidecar could not read the wallet export, the subscriptions are left as they
+were. The project key is the name lower-cased, letters and digits only: the wallet's labels carry
+emoji the loans' names do not. Loans and wallet operations are not imported as transactions yet.
+
+### Sidecar
 
 `app.lapremierebrique.fr` is server-rendered Rails (Devise sign-in, Hotwire Turbo) behind Cloudflare.
 Its sign-in form posts a reCAPTCHA v3 token (action `login`); with a low score LPB answers "La
@@ -79,6 +107,10 @@ loan. One browser runs at a time.
 
 ### Key files
 
+- `backend-rs/src/connectors/premiere_brique/` — routes, sign-in, import strategy, account mapping
+- `backend-rs/migrations/V166__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V13__premiere_brique_sidecar_session.sql`
+- `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
+
 - `services/premiere-brique-auth/main.py` — endpoints, browser plumbing, request guard, export socket
 - `services/premiere-brique-auth/export_parser.py` — loans, instalments, late detection, schedule check,
   wallet operations and balance text
@@ -119,6 +151,10 @@ loan. One browser runs at a time.
 - Picsou Desktop does not ship Camoufox sidecars, so `premiere-brique-auth` is Docker/Kubernetes only.
 
 ## Tests
+
+- `backend-rs/tests/integration/connectors/premiere_brique.rs` — sign-in, account mapping, subscription
+  becoming a loan, cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA
+- `frontend/src/demo/premiere-brique.test.ts` — demo-mode endpoints
 
 - `services/premiere-brique-auth/test_export_parser.py` — balances, late loans, schedule check, ids,
   `.xlsx` limits, wallet text, on synthetic workbooks (`xlsx_fixture.py`)

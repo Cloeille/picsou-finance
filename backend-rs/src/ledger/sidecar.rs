@@ -216,6 +216,10 @@ pub enum SidecarBank {
     /// Natixis always asks for a second factor (SMS, voice call or e-mail code), so no stored
     /// password can log in again unattended: an expired session waits for the saver to reconnect.
     Natixis,
+    /// La Première Brique: e-mail and password with a reCAPTCHA v3 token, no second factor. The
+    /// session is the browser's cookies, rewritten on every read; nothing re-signs in on its own,
+    /// so an expired session waits for the member and a refused reCAPTCHA is never retried.
+    PremiereBrique,
     Sofidy,
     /// The sidecar logs in with the phone number and PIN, then waits for an in-app confirmation (or
     /// a 4-digit code when TR falls back to the v1 login). It stores no password: the session state
@@ -240,6 +244,7 @@ impl SidecarBank {
         SidecarBank::Corum,
         SidecarBank::Fortuneo,
         SidecarBank::Natixis,
+        SidecarBank::PremiereBrique,
         SidecarBank::Sofidy,
         SidecarBank::TradeRepublic,
     ];
@@ -260,6 +265,7 @@ impl SidecarBank {
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "FORTUNEO",
             SidecarBank::Natixis => "NATIXIS",
+            SidecarBank::PremiereBrique => "PREMIERE_BRIQUE",
             SidecarBank::Sofidy => "SOFIDY",
             SidecarBank::TradeRepublic => "TRADE_REPUBLIC",
         }
@@ -281,6 +287,7 @@ impl SidecarBank {
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "Fortuneo",
             SidecarBank::Natixis => "Natixis Interépargne",
+            SidecarBank::PremiereBrique => "La Première Brique",
             SidecarBank::Sofidy => "Sofidy",
             SidecarBank::TradeRepublic => "Trade Republic",
         }
@@ -302,6 +309,7 @@ impl SidecarBank {
             SidecarBank::Corum => "corum-auth",
             SidecarBank::Fortuneo => "fortuneo-auth",
             SidecarBank::Natixis => "natixis-auth",
+            SidecarBank::PremiereBrique => "premiere-brique-auth",
             SidecarBank::Sofidy => "sofidy-auth",
             SidecarBank::TradeRepublic => "tr-auth",
         }
@@ -806,6 +814,42 @@ impl SidecarBank {
                 (
                     InternalError,
                     "Natixis Interépargne is temporarily unavailable",
+                ),
+            ],
+            SidecarBank::PremiereBrique => &[
+                (
+                    InvalidCredentials,
+                    "La Première Brique rejected the e-mail or the password",
+                ),
+                (SessionExpired, "The La Première Brique session expired"),
+                (
+                    CaptchaBlocked,
+                    "La Première Brique's reCAPTCHA refused the sign-in, try again later",
+                ),
+                (
+                    RateLimited,
+                    "La Première Brique is rate-limiting requests, try again later",
+                ),
+                (
+                    InvalidSessionState,
+                    "The stored La Première Brique session is unusable",
+                ),
+                (
+                    PortfolioIncomplete,
+                    "La Première Brique's loans and schedule disagree",
+                ),
+                (
+                    UpstreamFormatChanged,
+                    "The La Première Brique website format changed",
+                ),
+                (
+                    UpstreamUnavailable,
+                    "La Première Brique is temporarily unavailable",
+                ),
+                (InvalidData, "La Première Brique returned invalid loan data"),
+                (
+                    InternalError,
+                    "La Première Brique is temporarily unavailable",
                 ),
             ],
             SidecarBank::Sofidy => &[
