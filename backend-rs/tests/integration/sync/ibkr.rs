@@ -1904,8 +1904,8 @@ const CASH_REPORT: &str = r#"<AccountInformation accountId="U1234567" currency="
 async fn the_cash_report_counts_in_the_balance_and_todays_snapshot() {
     let f = Fixture::new().await;
     f.connect().await;
-    f.price("AAPL", "180").await;
-    f.price("IWDA", "90").await;
+    f.price("US0378331005", "180").await;
+    f.price("IE00B4L5Y983", "90").await;
     f.flex(&[&statement(CASH_REPORT, MIXED)]).await;
 
     let (status, body) = f.sync().await;
@@ -1950,8 +1950,8 @@ async fn an_account_holding_only_cash_is_worth_its_cash_until_the_section_goes()
 async fn cash_without_a_known_base_currency_is_ignored() {
     let f = Fixture::new().await;
     f.connect().await;
-    f.price("AAPL", "180").await;
-    f.price("IWDA", "90").await;
+    f.price("US0378331005", "180").await;
+    f.price("IE00B4L5Y983", "90").await;
     // A USD-based account without AccountInformation: its endingCash is not in euros.
     let cash_only = CASH_REPORT.replace(
         r#"<AccountInformation accountId="U1234567" currency="EUR"/>"#,
