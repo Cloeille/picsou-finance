@@ -78,6 +78,7 @@ export default defineConfig(({ command }) => {
         'clsx',
         'tailwind-merge',
         'input-otp',
+        '@novnc/novnc',
       ],
     },
     server: {
@@ -91,6 +92,8 @@ export default defineConfig(({ command }) => {
           changeOrigin: true,
           // Dev only: the IdP post-logout URL names the Vite origin, as /oauth2 does below.
           xfwd: true,
+          // The AMEX remote browser relays VNC over /api/amex/webview/view/{id}.
+          ws: true,
         },
         '/actuator': {
           target: process.env.VITE_API_TARGET || 'http://localhost:8080',
