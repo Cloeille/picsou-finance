@@ -9,8 +9,8 @@
 #   docker compose -f docker/compose.sqlite.yml pull
 #   docker compose -f docker/compose.sqlite.yml up -d
 #
-# Browser-based connectors (Chromium and Camoufox, including Trade Republic) are
-# not covered by `APP_NATIVE_SIDECARS=true` and are opt-in via Compose profiles.
+# Browser-based connectors (Chromium and Camoufox, plus the Firefox AMEX one, including Trade
+# Republic) are not covered by `APP_NATIVE_SIDECARS=true` and are opt-in via Compose profiles.
 # Set `COMPOSE_PROFILES` (e.g. `tr` or `all-connectors`) and `APP_SIDECAR_API_KEY`
 # in `docker/.env`, then pull and start as above.
 #
@@ -52,10 +52,21 @@ services:
       timeout: 3s
       start_period: 15s
       retries: 3
+    networks:
+      default:
+      amex-auth-net:
 
   # Shared browser sidecar base images (services/base). Never started (`scale: 0`).
   # `docker compose pull` fetches them by name; their layers are shared with the
   # published sidecars. `--build` builds them before the sidecars (Compose v2.33+).
+  sidecar-python:
+    image: ghcr.io/cloeille/picsou-finance/sidecar-python:latest
+    profiles: ["amex", "bourso", "cic", "cmes", "degiro", "natixis", "sofidy", "all-connectors"]
+    build:
+      context: ../services/base
+      target: python
+    scale: 0
+
   sidecar-chromium:
     image: ghcr.io/cloeille/picsou-finance/sidecar-chromium:latest
     profiles: ["amundi", "banque-populaire", "bourse-direct", "caisse-epargne", "corum", "fortuneo", "lbp", "tr", "all-connectors"]
@@ -66,7 +77,7 @@ services:
 
   sidecar-camoufox:
     image: ghcr.io/cloeille/picsou-finance/sidecar-camoufox:latest
-    profiles: ["amex", "bnp", "bricks", "premiere-brique", "revolut", "all-connectors"]
+    profiles: ["bnp", "bricks", "premiere-brique", "revolut", "all-connectors"]
     build:
       context: ../services/base
       target: camoufox
@@ -297,17 +308,34 @@ services:
       context: ../services/amex-auth
       dockerfile: Dockerfile
       args:
-        SIDECAR_BASE: sidecar-camoufox
+        SIDECAR_BASE: sidecar-python
       additional_contexts:
-        sidecar-camoufox: service:sidecar-camoufox
+        sidecar-python: service:sidecar-python
     restart: unless-stopped
+    # Reaps the Firefox processes the login leaves behind.
     init: true
     mem_limit: 1g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
       APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
+    volumes:
+      # Firefox profiles: they keep AMEX's trusted-device cookie between logins.
+      - amex-profiles:/data
+    networks:
+      - amex-auth-net
+      - amex-egress
+
+# amex-auth: its API is reachable by the app only; the egress network carries its outbound
+# traffic to AMEX.
+networks:
+  amex-auth-net:
+    driver: bridge
+    internal: true
+  amex-egress:
+    driver: bridge
 
 volumes:
   picsou_data:
   revolut_profiles:
+  amex-profiles:

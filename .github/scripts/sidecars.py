@@ -81,6 +81,14 @@ def select(every, files):
 
 # Camoufox sidecars need a headful browser (Xvfb in Docker): not in the desktop app v1.
 DESKTOP_EXCLUDED_BASES = {"camoufox"}
+# amex-auth is on the python base but needs Firefox, Xvnc and POSIX process groups. The desktop app
+# serves AMEX natively through its WebView bridge (`webview_bank::PROVIDED_SERVICES`), so it never
+# bundles or runs this sidecar, and the macOS and Windows runs skip it.
+DESKTOP_EXCLUDED_SERVICES = {"amex-auth"}
+
+
+def desktop_served(sidecar):
+    return sidecar["base"] not in DESKTOP_EXCLUDED_BASES and sidecar["service"] not in DESKTOP_EXCLUDED_SERVICES
 
 
 def _pin(path, pattern):
@@ -97,7 +105,7 @@ def desktop_manifest():
         "python": _pin("services/base/Dockerfile", r"(?m)^FROM python:(\d+\.\d+)-\S+ AS python$"),
         "playwright": _pin("services/base/requirements-chromium.txt", r"(?m)^playwright==(\S+)$"),
         "sidecars": [
-            {"service": s["service"], "base": s["base"], "desktop": s["base"] not in DESKTOP_EXCLUDED_BASES}
+            {"service": s["service"], "base": s["base"], "desktop": desktop_served(s)}
             for s in inventory()
         ],
     }
