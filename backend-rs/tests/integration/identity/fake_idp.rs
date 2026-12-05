@@ -8,6 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use picsou::clock::{Clock, SystemClock};
 use rsa::RsaPrivateKey;
 use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use rsa::traits::PublicKeyParts;
@@ -99,7 +100,7 @@ impl Respond for TokenEndpoint {
         if tampered || grant.params.get("code_challenge") != Some(&s256(&verifier)) {
             return ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"}));
         }
-        let now = st.now.unwrap_or_else(Utc::now).timestamp();
+        let now = st.now.unwrap_or_else(|| SystemClock.now()).timestamp();
         let fault = st.fault.take();
         let mut nonce = grant.params.get("nonce").cloned().unwrap_or_default();
         if std::mem::take(&mut st.tamper_nonce) {
