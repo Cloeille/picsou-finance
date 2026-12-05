@@ -246,8 +246,8 @@ unknown, so on valued days the priced positions' basis falls back to their value
 (no gain claimed for those lines). Only movements whose stored provider operation
 label (`transaction.type`, populated by Fortuneo's `Opération` column) names an
 exchange or conversion (`Echange`, `OST de mutation - Echange automatique`,
-`OST d'échange`, `Conversion`, `Exchange`, `Fusion`) are eligible; cancellations
-(`ANNUL. ...`), transfers, bonus-share attributions, splits and unlabelled rows
+`OST d'échange`, `Fusion`) are eligible; cancellations
+(`ANNUL. ...`), a change of form (`Conversion forme de titre`), transfers, bonus-share attributions, splits and unlabelled rows
 are ignored. Eligible movements are grouped by `(date, normalized_label)` so
 unrelated operations on the same day cannot mix, and within each group only the
 unambiguous shape is read: exactly one movement whose quantity (signed negative

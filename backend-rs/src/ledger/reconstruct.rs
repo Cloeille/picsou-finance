@@ -659,8 +659,6 @@ const CONVERSION_KIND_PREFIXES: &[&str] = &[
     "ost de mutation - echange",
     "ost d'echange",
     "ost echange",
-    "conversion",
-    "exchange",
     "fusion",
 ];
 
@@ -1293,9 +1291,6 @@ mod tests {
             "OST de mutation - Echange automatique",
             "OST de mutation – Échange automatique",
             "OST d’échange de titres",
-            "Conversion",
-            "Conversion forme de titre",
-            "EXCHANGE",
             "Fusion-absorption",
         ] {
             assert!(
@@ -1320,6 +1315,10 @@ mod tests {
             Some("Regroupement"),
             Some("Indemnisation"),
             Some("Echanger"),
+            // A change of form (bearer to registered) keeps the same security.
+            Some("Conversion forme de titre"),
+            Some("Conversion"),
+            Some("EXCHANGE"),
         ] {
             assert!(
                 conversion_kind(rejected).is_none(),
