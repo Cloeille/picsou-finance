@@ -72,7 +72,7 @@ Picsou is a strongbox that does not need to look austere. The interface carries 
 
 The system rejects the four traps named in PRODUCT.md. It is not generic fintech flash — no violet gradients, no neon, no flat-design mascots. It is not a cold technical dashboard — the human behind the numbers stays legible. It is not hollow marketing — the numbers are always real and always present. And it is not a traditional banking app — the user's patrimony, not the bank's product catalog, owns the screen. What sits between these rejections is the register: credible without being cold, warm without being childish, composed enough that the data breathes.
 
-Density is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one deep emerald (`#0B6B4F`) carries the brand, pure white and neutral grays carry everything else, and a matching emerald chart ramp renders ordered series. Components are flat by default: depth is conveyed by tonal layering and a hairline ring, never by drop shadows. Motion is present where it carries feedback (a press, a sync, a value change) and silent everywhere else.
+Density is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one deep emerald (`#0B6B4F`) carries the brand, pure white and neutral grays carry everything else, and a matching emerald chart ramp renders ordered series. Components are flat by default: depth is conveyed by tonal layering and a hairline border, never by drop shadows. Motion is present where it carries feedback (a press, a sync, a value change) and silent everywhere else.
 
 **Key Characteristics:** restrained palette, flat surfaces with hairline borders, two-family sans typographic hierarchy (Libre Franklin for logo and headings, DM Sans for everything else), calm motion, WCAG AA with AAA on every figure the user came to read.
 
@@ -126,12 +126,12 @@ Both families are licensed under the SIL Open Font License and bundled locally w
 
 ## 4. Elevation
 
-Picsou is flat by default. Depth is conveyed by **tonal layering** and a **hairline border**, not by drop shadows. This is the doctrine: shadows are reserved for elements that physically detach from the surface — floating dialogs, sheets, dropdown menus, popovers — and even there they stay soft and diffuse. A card at rest has no shadow; it has a 1px ring (`ring-1 ring-foreground/10`) that defines its edge against the canvas.
+Picsou is flat by default. Depth is conveyed by **tonal layering** and a **hairline border**, not by drop shadows. This is the doctrine: shadows are reserved for elements that physically detach from the surface — floating dialogs, sheets, dropdown menus, popovers — and even there they stay soft and diffuse. A card at rest has no shadow; it has a 1px border (`border border-border/60`) that defines its edge against the canvas.
 
-In dark mode the same logic holds: the card surface lifts one tonal step (`oklch(0.205)` against `oklch(0.145)` background) and the ring becomes a hair of white at 8–10% opacity.
+In dark mode the same logic holds: the card surface lifts one tonal step (`oklch(0.205)` against `oklch(0.145)` background) and the border becomes a hair of white at 10% opacity (the dark `--border` token).
 
 ### Named Rules
-**The Flat-By-Default Rule.** Surfaces are flat at rest. A ring or a tonal step separates them from the canvas. Shadows appear only on elements that float above the page (dialogs, sheets, popovers, tooltips) — never on cards, inputs, or buttons in their resting state.
+**The Flat-By-Default Rule.** Surfaces are flat at rest. A hairline border or a tonal step separates them from the canvas. Shadows appear only on elements that float above the page (dialogs, sheets, popovers) — never on cards, inputs, or buttons in their resting state.
 
 **The No-Glow Rule.** No colored glows, no neon drop shadows, no `box-shadow` used as decoration. A shadow that exists is structural: it tells the user "this floats." If it does not tell them that, it does not exist.
 
@@ -192,7 +192,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Do** render every amount, balance, and alert in Ledger Ink (`oklch(0.145 0 0)`). Critical figures meet AAA this way.
 - **Do** use the Growth Green family *only* in charts and for positive financial movement.
 - **Do** keep cards flat at rest — a hairline border (`border border-border/60`) defines the edge, no shadow.
-- **Do** reserve shadows for elements that physically float (dialogs, sheets, popovers, tooltips), and keep them soft and diffuse.
+- **Do** reserve shadows for elements that physically float (dialogs, sheets, popovers), and keep them soft and diffuse.
 - **Do** use only the two bundled typefaces — Libre Franklin Variable for the logo and headings, DM Sans Variable for everything else — and build hierarchy from weight and size.
 - **Do** respect `prefers-reduced-motion` — it is enforced globally in the base stylesheet, and feature motion must work inside that net.
 - **Do** make charts distinguishable beyond hue: the Growth Green ramp steps lightness, never relying on hue alone.
