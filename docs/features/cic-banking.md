@@ -150,9 +150,9 @@ login says which site it is for.
   `bank`, so it is what it was. The in-process connector (`native_sidecars/cic.rs`) keeps one
   client per site, each with its own pending second factors: a confirmation started at one site
   cannot be completed at the other. `CREDIT_MUTUEL_BASE_URL` overrides the host, for tests.
-- **In-process connector only**: the deprecated Python `cic-auth` container refuses the unknown
-  `bank` field, so a Crédit Mutuel login needs `APP_NATIVE_SIDECARS=true` or
-  `CIC_AUTH_URL=native://cic-auth`. Without it the login fails with `UPSTREAM_UNAVAILABLE`.
+- **Both connectors**: the in-process connector and the Python `cic-auth` container take the same
+  `bank` on every body and keep one set of pending second factors per site. `CREDIT_MUTUEL_BASE_URL`
+  overrides the Crédit Mutuel host in either, for tests.
 - **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
   `account.provider` is `Crédit Mutuel`, which also names the connection
   (`connectionLabel`); the external id keeps the connector's `cic_` prefix. A sync only closes unlisted accounts of its own site: accounts imported from the
