@@ -1,6 +1,6 @@
 [package]
 name = "picsou-desktop"
-version = "1.3.9"
+version = "1.3.10"
 description = "Picsou as a desktop app: embedded Rust backend and SQLite database, run locally"
 license = "MIT"
 edition = "2021"
