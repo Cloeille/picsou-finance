@@ -17,6 +17,8 @@ Supported data:
 - current accounts and savings accounts;
 - PEA, PEA-PME and CTO securities accounts;
 - current balances and securities positions;
+- home loans: remaining capital, and the borrowed amount, rate, monthly payment
+  and term of the contract summary;
 - cash-account transactions returned by Fortuneo;
 - securities operations from the legacy history page;
 - reconstructed daily balance history from the imported ledger.
@@ -106,6 +108,7 @@ or multipart gaps invalidate the whole response.
 | PEA | `PEA` |
 | PEA-PME | `PEA` |
 | CTO | `COMPTE_TITRES` |
+| Home loan (`mortgages`) | `LOAN` |
 
 PEA-PME intentionally shares Picsou's `PEA` type because the domain has no
 separate type. Its provider subtype remains available to select the correct
@@ -119,6 +122,46 @@ securities account later receives its cash from its own legacy portfolio page.
 Every provider account uses a stable external identifier. The backend upserts
 within the current member and provider scope and never matches accounts by
 display label alone.
+
+## Home loans
+
+An Equipment `financialPortfolio.mortgages` entry becomes a `LOAN` account. Its
+balance is the entry's deferred `remainingCapital`, sent positive like every
+`LOAN` balance; a mortgage without it makes the response incomplete, like any
+account without its balance. A loan has no holdings and no ledger: the sync
+writes the day's snapshot and skips the history reconstruction.
+
+The borrowed amount, rate, monthly payment and term come from the query of
+Fortuneo's own loan page (`front-credits-contract-summary`):
+`MortgageSummaryQuery(contractId)` on `api.fortuneo.fr/contract-summary/graphql`,
+with the Equipment account id as `contractId`. The URL is the page's
+`${apigeeUrl}/contract-summary` with the `apigeeUrl` of Fortuneo's public
+`/env.json`. The sidecar sends the Equipment `apikey` and, when the session
+holds them, the two headers the page adds (`authentication: Bearer <jwtToken>`
+and `X-ARKEA-numeroPersonne`). It asks for the loan figures only, never the
+borrowers or the debited RIB the page also shows.
+
+- `rate` is a percent: the page prints it followed by " %" under "Taux (hors
+  assurance)". The sidecar sends it as a fraction (`interestRate`), the unit of
+  `debt.interest_rate`.
+- The term starts `durationsInMonths` before `endDate`: installment *i* falls *i*
+  months after `debt.start_date`, so the last one falls on `endDate`.
+- `monthlyPayment` is the installment Fortuneo debits. Picsou subtracts
+  `insurance_monthly` from it before amortising, so a loan whose installment
+  includes insurance needs that amount typed on the loan for the schedule to
+  match the bank's remaining capital.
+
+The summary is best effort. A refused, failed or unreadable answer never fails
+the sync nor ends the session: the loan is imported with its capital only and
+the sidecar logs the status or reason (`Fortuneo mortgage summary unavailable`,
+`... unreadable`), never a figure. A read summary logs the names of the fields it
+carried. An absent or out-of-range field (amount not positive, rate outside 0 to
+100 %, a term over 1,200 months) is left out.
+
+The backend creates the loan's debt on the first summary carrying the borrowed
+amount (the column is required), then updates only the fields Fortuneo sent: a
+rate Fortuneo leaves `null`, the insurance, the file fees, the lender name and
+the financed property typed on the loan survive every resync.
 
 ## Portfolio collection
 

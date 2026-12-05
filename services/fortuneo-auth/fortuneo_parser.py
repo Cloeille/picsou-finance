@@ -14,6 +14,7 @@ import html as html_lib
 import json
 import re
 import unicodedata
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -127,7 +128,10 @@ _EQUIPMENT_CATEGORY_ACCOUNT_TYPE: dict[tuple[str, str], str] = {
     ("financialPortfolio", "ordinarySecurities"): "COMPTE_TITRES",
     ("banking", "current"): "CHECKING",
     ("banking", "savings"): "SAVINGS",
+    ("financialPortfolio", "mortgages"): "LOAN",
 }
+# A mortgage carries its remaining capital where the other categories carry a balance.
+_BALANCE_FIELD_BY_ACCOUNT_TYPE: dict[str, str] = {"LOAN": "remainingCapital"}
 # A CTO's linked cash pocket: not a standalone Picsou account (see module
 # docstring) -- extracted separately so callers can fold its balance into
 # the parent CTO via `fold_cash_pockets_into_securities_accounts`.
@@ -219,9 +223,10 @@ def extract_accounts_from_equipment(equipment: dict[str, Any]) -> list[dict[str,
     `PRODUCT_TYPE_TO_PORTFOLIO_SEGMENT`). `typeLabel` is Fortuneo's own
     display label for the account type (e.g. "PEA", "Compte courant"), kept
     for building a human-readable account name -- Fortuneo's `label` field
-    is just the holder's name, not a per-account name. `lifeInsurance`,
-    `retirementSavingsPlan` (PER), `mortgages`, and `external` accounts are
-    out of scope and skipped entirely.
+    is just the holder's name, not a per-account name. A `mortgages` entry
+    is a `LOAN` whose `balanceEur` is its remaining capital (positive).
+    `lifeInsurance`, `retirementSavingsPlan` (PER), and `external` accounts
+    are out of scope and skipped entirely.
     """
     if not isinstance(equipment, dict):
         raise PortfolioFormatError("Equipment root was not an object")
@@ -247,7 +252,7 @@ def extract_accounts_from_equipment(equipment: dict[str, Any]) -> list[dict[str,
         for account in category_accounts:
             if not isinstance(account, dict):
                 raise PortfolioFormatError("Equipment account was not an object")
-            balance = account.get("balance")
+            balance = account.get(_BALANCE_FIELD_BY_ACCOUNT_TYPE.get(account_type, "balance"))
             account_type_info = account.get("type")
             if balance is None:
                 balance = {}
@@ -280,9 +285,9 @@ def fold_cash_pockets_into_securities_accounts(
     otherwise valid account in the response.
 
     CHECKING/SAVINGS accounts get `cashBalance = balanceEur` (genuinely no
-    positions). Securities accounts otherwise get `cashBalance = None`; the
-    caller replaces it with cash from the same legacy snapshot as their
-    positions and total.
+    positions), and a LOAN gets zero (it holds no cash). Securities accounts
+    otherwise get `cashBalance = None`; the caller replaces it with cash from
+    the same legacy snapshot as their positions and total.
     """
     if not isinstance(accounts, list) or any(not isinstance(a, dict) for a in accounts):
         raise PortfolioFormatError("Equipment accounts had an invalid shape")
@@ -303,6 +308,8 @@ def fold_cash_pockets_into_securities_accounts(
             folded["cashBalance"] = paired_pocket_balance
         elif account["type"] in cash_only_types:
             folded["cashBalance"] = account["balanceEur"]
+        elif account["type"] == "LOAN":
+            folded["cashBalance"] = Decimal("0")
         else:
             folded["cashBalance"] = None
         result.append(folded)
@@ -770,3 +777,64 @@ def parse_portfolio_summary(html: str) -> dict[str, Any]:
                     found[key] = optional_decimal_value(value, key)
                 break
     return found
+
+
+def parse_mortgage_summary(raw: str) -> dict[str, Any]:
+    """Read a home loan's figures from a `MortgageSummaryQuery` response
+    (api.fortuneo.fr/contract-summary/graphql, the query of Fortuneo's own
+    loan page).
+
+    Returns `{"borrowedAmount", "interestRate", "monthlyPayment",
+    "durationMonths", "endDate"}`. Fortuneo sends `rate` in percent (its page
+    prints it followed by " %", labelled "Taux (hors assurance)");
+    `interestRate` is that rate as a fraction, the unit of Picsou's debt. A
+    field Fortuneo leaves `null` or sends unusable comes back `None`: the
+    backend then keeps the value stored for it. Raises PortfolioFormatError
+    when the response is not a summary at all (GraphQL errors, changed root).
+    """
+    try:
+        document = json.loads(raw, parse_float=Decimal)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise PortfolioFormatError("Mortgage summary was not JSON") from exc
+    if not isinstance(document, dict) or document.get("errors"):
+        raise PortfolioFormatError("Mortgage summary returned errors")
+    data = document.get("data")
+    summary = data.get("mortgageSummary") if isinstance(data, dict) else None
+    loan = summary.get("loan") if isinstance(summary, dict) else None
+    if not isinstance(loan, dict):
+        raise PortfolioFormatError("Mortgage summary had no loan")
+
+    def amount(field: str) -> Decimal | None:
+        try:
+            value = optional_decimal_value(loan.get(field), field)
+        except PortfolioFormatError:
+            return None
+        return value if value is not None and value > 0 else None
+
+    rate = None
+    try:
+        percent = optional_decimal_value(loan.get("rate"), "rate")
+    except PortfolioFormatError:
+        percent = None
+    if percent is not None and 0 <= percent <= 100:
+        rate = percent / Decimal(100)
+
+    duration = loan.get("durationsInMonths")
+    if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
+        duration = None
+
+    end_date = None
+    raw_end = loan.get("endDate")
+    if isinstance(raw_end, str):
+        try:
+            end_date = date.fromisoformat(raw_end[:10]).isoformat()
+        except ValueError:
+            end_date = None
+
+    return {
+        "borrowedAmount": amount("borrowedAmount"),
+        "interestRate": rate,
+        "monthlyPayment": amount("monthlyPayment"),
+        "durationMonths": duration,
+        "endDate": end_date,
+    }
