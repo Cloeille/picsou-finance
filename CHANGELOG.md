@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Import an archive into PostgreSQL (#865, #868).** `picsou import-archive <file> [--replace]`
   now restores an archive into a PostgreSQL database too: the target is migrated, then reloaded in
   one transaction and rolled back on any mismatch. Stop the app first (`docker compose stop app`),
-  run the import as a one-off `docker compose run --rm app import-archive ...`, then start it.
+  run the import as a one-off `docker compose run --rm -e PICSOU_ARCHIVE_PASSPHRASE app import-archive ...`,
+  then start it. Full procedure: `docs/features/docker-desktop-archive.md`.
 - **Crédit Mutuel livrets.** The CIC connector also logs in to Crédit Mutuel, whose site is the
   same platform: pick the bank on the login form of the **CIC / Crédit Mutuel (livrets)** tab. A
   "Livret Bleu" is read as a Livret A.
