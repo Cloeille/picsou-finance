@@ -2112,7 +2112,7 @@
       "clearSession": "Desconectar",
       "noSession": "No hay sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza posiciones, coste medio, cotización, valoración y efectivo de cuentas PEA, de valores y corrientes, además de las transacciones recientes.",
+      "scope": "Sincroniza posiciones, coste medio, cotización, valoración y efectivo de cuentas PEA, de valores y corrientes, además de las transacciones recientes, y el capital pendiente, el tipo y el plazo de los préstamos hipotecarios.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera un momento.",
         "invalidCredentials": "Credenciales de Fortuneo no válidas.",

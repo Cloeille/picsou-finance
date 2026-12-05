@@ -2112,7 +2112,7 @@
       "clearSession": "Trennen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Aktive Sitzung",
-      "scope": "Synchronisiert Positionen, Einstandspreis, Kurs, Bewertung und Bargeld für PEA-, Wertpapier- und Girokonten sowie aktuelle Transaktionen.",
+      "scope": "Synchronisiert Positionen, Einstandspreis, Kurs, Bewertung und Bargeld für PEA-, Wertpapier- und Girokonten sowie aktuelle Transaktionen, außerdem Restschuld, Zinssatz und Laufzeit von Immobilienkrediten.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Ungültige Fortuneo-Zugangsdaten.",

@@ -12,6 +12,7 @@ from fortuneo_parser import (
     optional_decimal_value,
     parse_equipment_multipart,
     parse_legacy_account_ids,
+    parse_mortgage_summary,
     parse_portfolio_positions,
     parse_portfolio_summary,
 )
@@ -1319,6 +1320,198 @@ class NbspRepresentationTest(unittest.TestCase):
         summary = parse_portfolio_summary(self._page("&nbsp;"))
         self.assertEqual(str(summary["securitiesEur"]), "12500.00")
         self.assertEqual(str(summary["cashEur"]), "1234.56")
+
+
+def _mortgage_equipment(remaining: str | None = "96769.57") -> dict:
+    account = {
+        "id": "LOANWEBID",
+        "label": "SYNTHETIC BORROWER",
+        "accountNumber": "00000000001",
+        "type": {"label": "Crédit immobilier", "value": "mortgage"},
+    }
+    if remaining is not None:
+        account["remainingCapital"] = {"amount": remaining, "currency": "EUR"}
+    return {"financialPortfolio": {"mortgages": {"accounts": [account]}}}
+
+
+def _summary(loan: dict | None, errors: list | None = None) -> str:
+    import json
+
+    document = {"data": {"mortgageSummary": None if loan is None else {
+        "contractId": "LOANWEBID",
+        "loan": loan,
+    }}}
+    if errors is not None:
+        document["errors"] = errors
+    return json.dumps(document)
+
+
+SYNTHETIC_LOAN = {
+    "availableAmount": 0,
+    "borrowedAmount": 120000,
+    "durationsInMonths": 240,
+    "endDate": "2045-03-05",
+    "monthlyPayment": 655.4,
+    "rate": 3.15,
+    "refundedAmount": 4000,
+    "remainingDue": 116000,
+}
+
+
+class MortgageTest(unittest.TestCase):
+    def test_a_mortgage_is_a_loan_holding_its_remaining_capital(self):
+        accounts = extract_accounts_from_equipment(_mortgage_equipment())
+
+        self.assertEqual(len(accounts), 1)
+        loan = accounts[0]
+        self.assertEqual(loan["type"], "LOAN")
+        self.assertEqual(loan["webId"], "LOANWEBID")
+        self.assertEqual(loan["productType"], "mortgage")
+        self.assertEqual(loan["balanceEur"], decimal_value("96769.57"))
+
+    def test_a_mortgage_without_its_capital_has_no_balance(self):
+        accounts = extract_accounts_from_equipment(_mortgage_equipment(remaining=None))
+
+        self.assertIsNone(accounts[0]["balanceEur"])
+
+    def test_a_loan_folds_with_no_cash(self):
+        folded = fold_cash_pockets_into_securities_accounts(
+            extract_accounts_from_equipment(_mortgage_equipment())
+        )
+
+        self.assertEqual(folded[0]["cashBalance"], decimal_value("0"))
+
+    def test_the_summary_rate_is_a_percent_turned_into_a_fraction(self):
+        loan = parse_mortgage_summary(_summary(SYNTHETIC_LOAN))
+
+        self.assertEqual(loan, {
+            "borrowedAmount": decimal_value("120000"),
+            "interestRate": decimal_value("0.0315"),
+            "monthlyPayment": decimal_value("655.4"),
+            "durationMonths": 240,
+            "endDate": "2045-03-05",
+        })
+
+    def test_absent_or_odd_fields_come_back_none(self):
+        loan = parse_mortgage_summary(_summary({
+            "borrowedAmount": None,
+            "durationsInMonths": True,
+            "endDate": "05/03/2045",
+            "monthlyPayment": -1,
+            "rate": None,
+        }))
+
+        self.assertEqual(loan, {
+            "borrowedAmount": None,
+            "interestRate": None,
+            "monthlyPayment": None,
+            "durationMonths": None,
+            "endDate": None,
+        })
+
+    def test_a_rate_above_one_hundred_percent_is_refused(self):
+        self.assertIsNone(parse_mortgage_summary(_summary({"rate": 315}))["interestRate"])
+
+    def test_a_timestamp_end_date_keeps_its_day(self):
+        loan = parse_mortgage_summary(_summary({"endDate": "2045-03-05T00:00:00.000Z"}))
+
+        self.assertEqual(loan["endDate"], "2045-03-05")
+
+    def test_anything_but_a_summary_is_a_format_error(self):
+        for raw in (
+            "not json",
+            "[]",
+            _summary(None),
+            _summary(SYNTHETIC_LOAN, errors=[{"message": "denied"}]),
+            '{"data": {"mortgageSummary": {"loan": []}}}',
+        ):
+            with self.subTest(raw=raw[:40]), self.assertRaises(PortfolioFormatError):
+                parse_mortgage_summary(raw)
+
+    def test_the_loan_payload_carries_the_summary_and_refuses_unknown_fields(self):
+        from pydantic import ValidationError
+
+        from main import AccountPayload
+
+        base = {
+            "externalId": "LOANWEBID",
+            "name": "Crédit immobilier 00000000001",
+            "type": "LOAN",
+            "balanceEur": "96769.57",
+            "cashBalance": "0",
+            "positions": [],
+            "snapshotComplete": True,
+        }
+        payload = AccountPayload.model_validate({
+            **base,
+            "loan": parse_mortgage_summary(_summary(SYNTHETIC_LOAN)),
+        })
+        self.assertEqual(payload.loan.interestRate, decimal_value("0.0315"))
+        self.assertIsNone(AccountPayload.model_validate(base).loan)
+        with self.assertRaises(ValidationError):
+            AccountPayload.model_validate({**base, "loan": {"rib": "FR76"}})
+
+
+class MortgageSummaryRequestTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_summary_is_asked_for_by_contract_with_the_page_headers(self):
+        import json
+
+        from main import MORTGAGE_SUMMARY_URL, _fetch_mortgage_summary
+
+        with patch("main._page_fetch", AsyncMock(
+            return_value={"status": 200, "text": _summary(SYNTHETIC_LOAN)}
+        )) as fetch:
+            loan = await _fetch_mortgage_summary(
+                MagicMock(), "KEY", {"jwtToken": " JWT ", "personNumber": "42"}, "LOANWEBID"
+            )
+
+        self.assertEqual(loan["durationMonths"], 240)
+        _, url, method, headers, body = fetch.await_args.args
+        self.assertEqual((url, method), (MORTGAGE_SUMMARY_URL, "POST"))
+        self.assertEqual(headers["apikey"], "KEY")
+        self.assertEqual(headers["authentication"], "Bearer JWT")
+        self.assertEqual(headers["X-ARKEA-numeroPersonne"], "42")
+        request = json.loads(body)
+        self.assertEqual(request["variables"], {"contractId": "LOANWEBID"})
+        self.assertNotIn("borrowers", request["query"])
+        self.assertNotIn("obfuscatedRIB", request["query"])
+
+    async def test_a_session_without_those_keys_sends_only_the_api_key(self):
+        from main import _fetch_mortgage_summary
+
+        with patch("main._page_fetch", AsyncMock(
+            return_value={"status": 200, "text": _summary(SYNTHETIC_LOAN)}
+        )) as fetch:
+            await _fetch_mortgage_summary(MagicMock(), "KEY", {}, "LOANWEBID")
+
+        headers = fetch.await_args.args[3]
+        self.assertNotIn("authentication", headers)
+        self.assertNotIn("X-ARKEA-numeroPersonne", headers)
+
+    async def test_a_browser_error_during_the_summary_never_fails_the_sync(self):
+        from playwright.async_api import Error as PlaywrightError
+
+        from main import _fetch_mortgage_summary
+
+        with patch("main._page_fetch", AsyncMock(side_effect=PlaywrightError("context destroyed"))):
+            self.assertIsNone(
+                await _fetch_mortgage_summary(MagicMock(), "KEY", {}, "LOANWEBID")
+            )
+
+    async def test_a_refused_or_unreadable_summary_never_fails_the_sync(self):
+        from main import _fetch_mortgage_summary
+
+        for answer in (
+            {"status": 401, "text": ""},
+            {"status": 0, "text": "TypeError: Failed to fetch"},
+            {"status": 200, "text": "<html>maintenance</html>"},
+        ):
+            with self.subTest(status=answer["status"]), patch(
+                "main._page_fetch", AsyncMock(return_value=answer)
+            ):
+                self.assertIsNone(
+                    await _fetch_mortgage_summary(MagicMock(), "KEY", {}, "LOANWEBID")
+                )
 
 
 if __name__ == "__main__":
