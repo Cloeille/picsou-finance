@@ -1964,3 +1964,40 @@ async fn cash_without_a_known_base_currency_is_ignored() {
     assert_eq!(dec(&body[0]["currentBalance"].to_string()), dec("2250"));
     assert_eq!(body[0]["cashBalance"], Value::Null);
 }
+
+#[tokio::test]
+async fn the_cash_of_each_day_counts_in_the_reconstructed_history() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("IE00B4L5Y983", "90").await;
+    f.price_on("IWDA", "2025-03-05", "85").await;
+    f.price_on("IWDA", "2025-03-06", "86").await;
+    // The Cash Report broken out by day: 50 EUR at the end of Wednesday 2025-03-05, nothing
+    // reported on Thursday.
+    let with_cash = TRADES.replace(
+        "<Trades>",
+        "<CashReport>\
+         <CashReportCurrency accountId=\"U1234567\" currency=\"BASE_SUMMARY\" \
+         fromDate=\"20250304\" toDate=\"20250304\" endingCash=\"700\"/>\
+         <CashReportCurrency accountId=\"U1234567\" currency=\"BASE_SUMMARY\" \
+         fromDate=\"20250305\" toDate=\"20250305\" endingCash=\"50\"/>\
+         </CashReport><Trades>",
+    );
+    f.flex(&[&statement_with_trades(IWDA_5)]).await;
+    f.flex_history(&with_cash).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body[0]["id"].as_i64().unwrap();
+    let stored: i64 =
+        picsou::db::query_scalar("SELECT count(*) FROM ibkr_cash_history WHERE account_id = $1")
+            .bind(id)
+            .fetch_one(&f.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(stored, 2);
+    // 8 IWDA x 85 + the day's 50 EUR of cash.
+    assert_eq!(f.balance_on(id, "2025-03-05").await, Some(dec("730")));
+    // No row on Thursday: the last known cash carries on. 8 x 86 + 50.
+    assert_eq!(f.balance_on(id, "2025-03-06").await, Some(dec("738")));
+}

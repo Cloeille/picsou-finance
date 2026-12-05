@@ -322,6 +322,7 @@ pub fn pg_numeric_column_scale(sql: &str, col_name: &str) -> Option<u32> {
     match col_name {
         // Scale 8: NUMERIC(20, 8)
         "cash_balance"
+        | "cash_eur"
         | "current_balance"
         | "payment_due_amount"
         | "provider_invested_eur"

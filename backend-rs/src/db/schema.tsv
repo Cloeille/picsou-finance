@@ -274,6 +274,9 @@ column	holding_classification	sector_key	varchar
 column	holding_classification	ticker	varchar
 column	holding_classification	updated_at	timestamptz
 column	holding_classification	wealth_tier	varchar
+column	ibkr_cash_history	account_id	int8
+column	ibkr_cash_history	cash_eur	numeric
+column	ibkr_cash_history	date	date
 column	ibkr_connection	created_at	timestamptz
 column	ibkr_connection	credentials_generation	int4
 column	ibkr_connection	id	int8
