@@ -386,31 +386,35 @@ account's line is the one counted, so every sync leaves the card's synced rows o
 recognised alike, even when the sync brings no new row (`leave_card_copies_out_of_budget`, #667).
 Only when the sync also wrote a current account of the session with synced rows: Enable Banking
 does not say which account a card draws on, so any account both the bank and Picsou call
-`CHECKING` stands for it. A card consented alone, beside a current account deleted here or taken
-over by hand (both skipped by the sync), or beside another card still stored as `CHECKING`, keeps
-its rows counted, since they are then the purchases' only trace. A hidden current account still
+`CHECKING` stands for it, a card the shared-list fallback imports as `CHECKING` included. A card
+consented alone, beside a current account deleted here or taken over by hand (both skipped by the
+sync), or beside a card the sync recognises but that is still stored as `CHECKING`, keeps its
+rows counted, since they are then the purchases' only trace. A hidden current account still
 stands for it: it is often a second connector's copy, whose visible twin counts. Only the card's
 rows dated from the day every such current account holds synced rows leave the budget (the latest
 of their oldest rows): the one the card draws on may be the one with the shortest history, and
 older purchases, from a card synced alone before, may have no copy there, so they keep counting.
-The flag is recomputed on every sync, both ways: once the current account is deleted or taken over
-by hand, the card's next sync brings its rows back into the budget. A current account whose rows
-the bank refuses this time still stands for the card by the rows stored before (one with none
-does not).
+The flag is recomputed on every sync, both ways: once no such current account remains (deleted or
+taken over by hand), the card's next sync brings its rows back into the budget. A current account
+whose rows the bank refuses this time still stands for the card by the rows stored before (one
+with none does not).
 They stay on the card's page and in its export; rows the member typed on the card keep counting.
 Categories put on the card's rows leave the budget with them.
 
 Known gaps (#664 follow-ups):
-- **Some purchases count nowhere.** Until the card's next sync after its current account is deleted
-  or taken over by hand; until the current account's next read for the card's purchases a sync
-  brings while the bank refuses that account's rows; for good after the card is retyped, by the
-  member or the bank (its rows keep the flag), after hiding a current account that is not a copy,
-  or for a card drawn on an account outside the session while another current account is in it.
+- **Some purchases count nowhere.** Until the card's next sync after its current account is
+  deleted; until the current account's first or next read for the card's purchases a sync brings
+  while the bank refuses that account's rows (another current account of the session then sets the
+  date); for good after the card is retyped, by the member or the bank (its rows keep the flag),
+  after hiding a current account that is not a copy, or for a card drawn on an account outside the
+  session while another current account is in it.
 - **Some purchases count twice:** those between two current accounts' oldest rows, when the card
-  draws on the one with the longer history.
-- **A card whose consent expired, or taken over by hand (#560),** keeps its rows counted until its
-  next sync. A card read from a shared balance list has no nature and stays `CHECKING`: its rows
-  count until a later sync recognises it.
+  draws on the one with the longer history; and, from the card's next sync on, those a current
+  account taken over by hand already holds, since it keeps its rows but no longer stands for the
+  card.
+- **A card whose consent expired, or taken over by hand (#560),** keeps the flags its last sync
+  set. A card read from a shared balance list has no nature and stays `CHECKING`: its rows count
+  until a later sync recognises it.
 - **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
   account and no settlement tagging: Enable Banking says neither which account a card is debited
   from nor when (#668). The card's balance is its `XPCD` balance (the real-time amount still owed).
