@@ -650,6 +650,8 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             K::Corum => delete_sidecar(&mut *conn, SidecarBank::Corum, member_id).await?,
             K::Bnp => delete_sidecar(&mut *conn, SidecarBank::Bnp, member_id).await?,
             K::PremiereBrique => {
+                // A sign-in still waiting on the sidecar must not bring the connection back.
+                crate::connectors::premiere_brique::forget_member(&state, member_id);
                 delete_sidecar(&mut *conn, SidecarBank::PremiereBrique, member_id).await?
             }
             K::Degiro => {

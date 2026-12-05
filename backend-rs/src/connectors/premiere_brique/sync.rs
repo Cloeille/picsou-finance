@@ -1,6 +1,7 @@
 //! The La Première Brique login, the queued import and how its answer becomes accounts.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::db::DbHandle;
@@ -11,11 +12,13 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::AppState;
+use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
     JobResult, SessionStatusResponse, SidecarClient, SidecarSession, SyncError, SyncJob,
     SyncStrategy, SyncTemplate,
 };
+use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::members;
@@ -39,6 +42,33 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
 const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(300);
 const NO_SESSION: &str = "La Première Brique opened no session";
 
+/// Per member, how many times the connection was removed: a sign-in that started before a removal
+/// must not store its session after it (the sidecar call can take a minute, reCAPTCHA included).
+static GENERATIONS: LazyLock<Mutex<HashMap<(usize, i64), u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn generation_key(state: &AppState, member_id: i64) -> (usize, i64) {
+    (std::ptr::from_ref(&state.connectors) as usize, member_id)
+}
+
+fn generations() -> MutexGuard<'static, HashMap<(usize, i64), u64>> {
+    GENERATIONS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn generation(state: &AppState, member_id: i64) -> u64 {
+    generations()
+        .get(&generation_key(state, member_id))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Voids any sign-in in flight for the member: called when the session or the connection goes.
+pub fn forget_member(state: &AppState, member_id: i64) {
+    *generations()
+        .entry(generation_key(state, member_id))
+        .or_insert(0) += 1;
+}
+
 fn client(state: &AppState) -> SidecarClient {
     SidecarClient::new(state, BANK, SidecarErrorCode::SessionExpired)
 }
@@ -59,6 +89,7 @@ pub async fn authenticate(
     password: &str,
     member_id: i64,
 ) -> AppResult<SessionStatusResponse> {
+    let started = generation(state, member_id);
     let result: crate::connectors::sidecar::SidecarInitiate = client(state)
         .post(
             "/initiate",
@@ -72,10 +103,29 @@ pub async fn authenticate(
         .session_state
         .filter(|s| !s.trim().is_empty() && !result.mfa_required)
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, NO_SESSION))?;
-    let session = template()
-        .replace_and_queue(state, member_id, plain_state, false, |_| Ok(()))
+    let mut tx = state.db.begin().await?;
+    members::lock_or_throw(&mut tx, member_id).await?;
+    if generation(state, member_id) != started {
+        return Err(error(
+            SidecarErrorCode::SessionExpired,
+            "The La Première Brique connection was removed during the sign-in",
+        )
+        .into());
+    }
+    let job = template()
+        .insert_queued(
+            state,
+            &mut tx.as_handle(),
+            member_id,
+            plain_state,
+            false,
+            |_| Ok(()),
+        )
         .await?;
-    Ok(SessionStatusResponse::of(&session))
+    tx.commit().await?;
+    let status = get_status(state, member_id).await?;
+    template().submit(state, job)?;
+    Ok(status)
 }
 
 pub async fn queue_sync(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
@@ -94,6 +144,7 @@ pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionSt
 }
 
 pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> {
+    forget_member(state, member_id);
     template().clear(state, member_id).await
 }
 
@@ -214,18 +265,51 @@ fn validate(snapshot: &Snapshot) -> Result<(), SyncError> {
     Ok(())
 }
 
-async fn fetch_snapshot(state: &AppState, plain_state: &str) -> Result<Snapshot, SyncError> {
+/// The sidecar's read, validated. A read refused here still carries the cookies LPB rewrote for
+/// it: they are stored before the refusal, so the next run does not replay older ones.
+async fn fetch_snapshot(state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
     let snapshot: Snapshot = client(state)
         .post(
             "/portfolio",
-            &json!({ "sessionState": plain_state }),
+            &json!({ "sessionState": job.plain_state }),
             PORTFOLIO_TIMEOUT,
             "Could not read the La Première Brique portfolio",
             Some(SidecarErrorCode::SessionExpired),
         )
         .await?;
-    validate(&snapshot)?;
+    if let Err(refused) = validate(&snapshot) {
+        keep_refreshed_session(state, job, &snapshot).await?;
+        return Err(refused.into());
+    }
     Ok(snapshot)
+}
+
+async fn keep_refreshed_session(
+    state: &AppState,
+    job: &SyncJob,
+    snapshot: &Snapshot,
+) -> JobResult<()> {
+    let Some(refreshed) = refreshed_state(snapshot) else {
+        return Ok(());
+    };
+    let mut tx = state.db.begin().await?;
+    if let Some(mut current) =
+        session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await?
+        && current.active
+        && current.is_running()
+    {
+        current.session_state = state.crypto.encrypt(refreshed).map_err(AppError::from)?;
+        session::save(&mut tx, &current, state.clock.now()).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+fn refreshed_state(snapshot: &Snapshot) -> Option<&str> {
+    snapshot
+        .session_state
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
 }
 
 /// One account to write: its external id, name, type, balance and the amount invested.
@@ -252,15 +336,37 @@ fn lines(snapshot: &Snapshot, imported: &HashSet<String>) -> Vec<Line> {
         })
         .filter(|line| line.balance > Decimal::ZERO || imported.contains(&line.external_id))
         .collect();
+    // A subscription whose project already has a loan is that loan: the collection closed,
+    // whatever the wallet's label made of the name. Two subscriptions with one key add up.
+    let with_loan: HashSet<String> = snapshot
+        .loans
+        .iter()
+        .map(|l| project_key(&l.name))
+        .collect();
+    let mut subscriptions: Vec<Line> = Vec::new();
     for pending in snapshot.pending_subscriptions.iter().flatten() {
-        lines.push(Line {
-            external_id: pending_external_id(&pending.project),
-            name: pending.project.trim().to_owned(),
-            account_type: AccountType::Crowdfunding,
-            balance: pending.amount_eur,
-            invested: Some(pending.amount_eur),
-        });
+        if with_loan.contains(&project_key(&pending.project)) {
+            continue;
+        }
+        let external_id = pending_external_id(&pending.project);
+        match subscriptions
+            .iter_mut()
+            .find(|l| l.external_id == external_id)
+        {
+            Some(line) => {
+                line.balance += pending.amount_eur;
+                line.invested = Some(line.balance);
+            }
+            None => subscriptions.push(Line {
+                external_id,
+                name: pending.project.trim().to_owned(),
+                account_type: AccountType::Crowdfunding,
+                balance: pending.amount_eur,
+                invested: Some(pending.amount_eur),
+            }),
+        }
     }
+    lines.extend(subscriptions);
     lines.push(Line {
         external_id: WALLET_ID.to_owned(),
         name: WALLET_NAME.to_owned(),
@@ -278,7 +384,7 @@ impl SyncStrategy for Strategy {
     type Prepared = Snapshot;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
-        Ok(fetch_snapshot(state, &job.plain_state).await?)
+        fetch_snapshot(state, job).await
     }
 
     /// Stores the refreshed session, then writes the accounts. A subscription account whose
@@ -299,11 +405,7 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
-        if let Some(refreshed) = snapshot
-            .session_state
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
+        if let Some(refreshed) = refreshed_state(snapshot) {
             session.session_state = state.crypto.encrypt(refreshed).map_err(AppError::from)?;
         }
         let mut imported: HashMap<String, Account> =
@@ -319,11 +421,18 @@ impl SyncStrategy for Strategy {
             upsert(state, conn, line, job.member_id, synced_at).await?;
         }
         let listed: HashSet<&str> = written.iter().map(|l| l.external_id.as_str()).collect();
+        let with_loan: HashSet<String> = snapshot
+            .loans
+            .iter()
+            .map(|l| project_key(&l.name))
+            .collect();
         for (external_id, account) in imported {
             let unlisted = !listed.contains(external_id.as_str());
-            // Without the wallet export the pending subscriptions are unknown, not gone.
-            let unknown =
-                external_id.starts_with(PENDING_PREFIX) && snapshot.pending_subscriptions.is_none();
+            // Without the wallet export a subscription is unknown, not gone, unless its project
+            // has a loan by now.
+            let unknown = external_id.starts_with(PENDING_PREFIX)
+                && snapshot.pending_subscriptions.is_none()
+                && !with_loan.contains(&project_key(&account.name));
             if unlisted && !unknown && account.current_balance != Decimal::ZERO {
                 close(state, conn, account, synced_at).await?;
             }
@@ -341,28 +450,21 @@ impl SyncStrategy for Strategy {
     }
 }
 
-/// A subscription account whose project is no longer pending but now has a loan with no account
-/// of its own takes that loan's external id: the collection closed, the money is the same.
+/// A subscription account whose project now has a loan with no account of its own takes that
+/// loan's external id: the collection closed, the money is the same. The loan's arrival is the
+/// proof, so this runs even when the wallet export (and so the pending list) could not be read.
 async fn adopt_collected_subscriptions(
     conn: &mut DbHandle<'_>,
     snapshot: &Snapshot,
     imported: &mut HashMap<String, Account>,
     synced_at: DateTime<Utc>,
 ) -> JobResult<()> {
-    let Some(pending) = &snapshot.pending_subscriptions else {
-        return Ok(());
-    };
-    let still_pending: HashSet<String> = pending
-        .iter()
-        .map(|p| pending_external_id(&p.project))
-        .collect();
     for loan in &snapshot.loans {
         let loan_id = format!("{LOAN_PREFIX}{}", loan.loan_id);
-        let subscription_id = pending_external_id(&loan.name);
-        if imported.contains_key(&loan_id) || still_pending.contains(&subscription_id) {
+        if imported.contains_key(&loan_id) {
             continue;
         }
-        let Some(mut account) = imported.remove(&subscription_id) else {
+        let Some(mut account) = imported.remove(&pending_external_id(&loan.name)) else {
             continue;
         };
         account.external_account_id = Some(loan_id.clone());

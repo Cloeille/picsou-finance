@@ -8,7 +8,9 @@ use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::MockServer;
 
-use super::support::{admin, answer, app_with_sidecar, d, fail, n, session_of, settle, store_session};
+use super::support::{
+    admin, answer, app_with_sidecar, d, fail, n, session_of, settle, store_session,
+};
 
 const URL: &str = "PREMIERE_BRIQUE_AUTH_URL";
 const BANK: SidecarBank = SidecarBank::PremiereBrique;
@@ -115,7 +117,10 @@ async fn a_sign_in_stores_the_session_and_its_import_writes_every_account() {
     let collecting = account(&app, "premiere_brique_pending_résidence-sapin")
         .await
         .unwrap();
-    assert_eq!((collecting.2.as_str(), collecting.3), ("CROWDFUNDING", d("250")));
+    assert_eq!(
+        (collecting.2.as_str(), collecting.3),
+        ("CROWDFUNDING", d("250"))
+    );
     let wallet = account(&app, "premiere_brique_wallet").await.unwrap();
     assert_eq!((wallet.2.as_str(), wallet.3), ("CHECKING", d("12.34")));
     // The session the sidecar refreshed replaces the one the sign-in stored.
@@ -139,21 +144,34 @@ async fn a_subscription_whose_collection_closed_becomes_its_loan() {
     )
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
-    let subscription = account(&app, "premiere_brique_pending_le-sapin").await.unwrap();
+    let subscription = account(&app, "premiere_brique_pending_le-sapin")
+        .await
+        .unwrap();
 
     sidecar.reset().await;
     answer(
         &sidecar,
         "/portfolio",
-        snapshot(vec![loan("L9", "Le Sapin", "250", "250")], "0", Some(vec![])),
+        snapshot(
+            vec![loan("L9", "Le Sapin", "250", "250")],
+            "0",
+            Some(vec![]),
+        ),
     )
     .await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
 
     let loan_account = account(&app, "premiere_brique_loan_L9").await.unwrap();
-    assert_eq!(loan_account.0, subscription.0, "the same account carries on");
+    assert_eq!(
+        loan_account.0, subscription.0,
+        "the same account carries on"
+    );
     assert_eq!(loan_account.3, d("250"));
-    assert!(account(&app, "premiere_brique_pending_le-sapin").await.is_none());
+    assert!(
+        account(&app, "premiere_brique_pending_le-sapin")
+            .await
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -175,7 +193,10 @@ async fn a_cancelled_subscription_drops_to_zero_but_an_unread_wallet_export_chan
     answer(&sidecar, "/portfolio", snapshot(vec![], "0", None)).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     assert_eq!(
-        account(&app, "premiere_brique_pending_projet-zeta").await.unwrap().3,
+        account(&app, "premiere_brique_pending_projet-zeta")
+            .await
+            .unwrap()
+            .3,
         d("300")
     );
 
@@ -184,7 +205,10 @@ async fn a_cancelled_subscription_drops_to_zero_but_an_unread_wallet_export_chan
     answer(&sidecar, "/portfolio", snapshot(vec![], "0", Some(vec![]))).await;
     sync(&app, &client).await;
     assert_eq!(
-        account(&app, "premiere_brique_pending_projet-zeta").await.unwrap().3,
+        account(&app, "premiere_brique_pending_projet-zeta")
+            .await
+            .unwrap()
+            .3,
         Decimal::ZERO
     );
 }
@@ -198,7 +222,11 @@ async fn a_loan_already_imported_is_kept_at_zero_once_repaid() {
     answer(
         &sidecar,
         "/portfolio",
-        snapshot(vec![loan("L1", "Projet Alpha", "1000", "400")], "0", Some(vec![])),
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "400")],
+            "0",
+            Some(vec![]),
+        ),
     )
     .await;
     sync(&app, &client).await;
@@ -206,7 +234,11 @@ async fn a_loan_already_imported_is_kept_at_zero_once_repaid() {
     answer(
         &sidecar,
         "/portfolio",
-        snapshot(vec![loan("L1", "Projet Alpha", "1000", "0")], "0", Some(vec![])),
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "0")],
+            "0",
+            Some(vec![]),
+        ),
     )
     .await;
     sync(&app, &client).await;
@@ -222,13 +254,20 @@ async fn loans_that_miss_their_total_fail_the_import_and_write_nothing() {
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
     store_session(&app, BANK, member_id, "state-1").await;
-    let mut body = snapshot(vec![loan("L1", "Projet Alpha", "1000", "750")], "0", Some(vec![]));
+    let mut body = snapshot(
+        vec![loan("L1", "Projet Alpha", "1000", "750")],
+        "0",
+        Some(vec![]),
+    );
     body["loansTotalEur"] = n("751");
     answer(&sidecar, "/portfolio", body).await;
 
     let status = sync(&app, &client).await;
     assert_eq!(
-        (status["syncStatus"].clone(), status["lastSyncError"].clone()),
+        (
+            status["syncStatus"].clone(),
+            status["lastSyncError"].clone()
+        ),
         (json!("FAILED"), json!("PORTFOLIO_INCOMPLETE"))
     );
     assert!(account(&app, "premiere_brique_loan_L1").await.is_none());
@@ -237,8 +276,20 @@ async fn loans_that_miss_their_total_fail_the_import_and_write_nothing() {
 #[tokio::test]
 async fn an_expired_session_ends_it_and_a_refused_recaptcha_keeps_its_code() {
     let sidecar = MockServer::start().await;
-    fail(&sidecar, "/portfolio", 401, json!({ "detail": "SESSION_EXPIRED" })).await;
-    fail(&sidecar, "/initiate", 403, json!({ "detail": "CAPTCHA_BLOCKED" })).await;
+    fail(
+        &sidecar,
+        "/portfolio",
+        401,
+        json!({ "detail": "SESSION_EXPIRED" }),
+    )
+    .await;
+    fail(
+        &sidecar,
+        "/initiate",
+        403,
+        json!({ "detail": "CAPTCHA_BLOCKED" }),
+    )
+    .await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
     store_session(&app, BANK, member_id, "state-1").await;
@@ -252,7 +303,12 @@ async fn an_expired_session_ends_it_and_a_refused_recaptcha_keeps_its_code() {
         .json(&json!({ "email": "member@example.com", "password": "secret" }))
         .send()
         .await;
-    assert_eq!(refused.json()["code"], "CAPTCHA_BLOCKED", "{}", refused.text());
+    assert_eq!(
+        refused.json()["code"],
+        "CAPTCHA_BLOCKED",
+        "{}",
+        refused.text()
+    );
 }
 
 #[tokio::test]
@@ -267,4 +323,136 @@ async fn a_blank_field_is_refused_before_the_sidecar_is_called() {
         .await;
     assert_eq!(refused.status, 422, "{}", refused.text());
     assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_collection_closing_while_the_wallet_export_failed_still_carries_the_account_on() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![], "0", Some(vec![pending("Le Sapin 🎄", "1000")])),
+    )
+    .await;
+    sync(&app, &client).await;
+    let subscription = account(&app, "premiere_brique_pending_le-sapin")
+        .await
+        .unwrap();
+
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(vec![loan("L9", "Le Sapin", "1000", "1000")], "0", None),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    // One account, the same one, at the loan's value: never the money twice.
+    assert_eq!(
+        account(&app, "premiere_brique_loan_L9").await.unwrap().0,
+        subscription.0
+    );
+    let total: Decimal = picsou::db::query_scalar(
+        "SELECT COALESCE(SUM(current_balance), 0) FROM account WHERE provider = 'La Première Brique' \
+         AND type = 'CROWDFUNDING' AND deleted_at IS NULL",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(total, d("1000"));
+}
+
+#[tokio::test]
+async fn a_subscription_the_sidecar_still_lists_is_not_counted_once_its_project_has_a_loan() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Le Sapin", "500", "500")],
+            "0",
+            Some(vec![
+                pending("Le Sapin 🎄", "500"),
+                pending("Projet Zeta", "100"),
+                pending("PROJET ZETA", "50"),
+            ]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert!(
+        account(&app, "premiere_brique_pending_le-sapin")
+            .await
+            .is_none()
+    );
+    // Two labels with one key add up instead of overwriting each other.
+    assert_eq!(
+        account(&app, "premiere_brique_pending_projet-zeta")
+            .await
+            .unwrap()
+            .3,
+        d("150")
+    );
+}
+
+#[tokio::test]
+async fn a_refused_read_still_keeps_the_cookies_lpb_rewrote() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = snapshot(
+        vec![loan("L1", "Projet Alpha", "1000", "750")],
+        "0",
+        Some(vec![]),
+    );
+    body["loansTotalEur"] = n("751");
+    answer(&sidecar, "/portfolio", body).await;
+
+    assert_eq!(
+        sync(&app, &client).await["lastSyncError"],
+        "PORTFOLIO_INCOMPLETE"
+    );
+    let session = session_of(&app, BANK, member_id).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&session.session_state).unwrap(),
+        "{\"cookies\":[\"refreshed\"]}"
+    );
+}
+
+#[tokio::test]
+async fn a_disconnect_during_the_sign_in_is_not_undone_by_it() {
+    let sidecar = MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/initiate"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(json!({ "mfaRequired": false, "sessionState": "{\"cookies\":[]}" }))
+                .set_delay(std::time::Duration::from_millis(500)),
+        )
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    let signing_in = client
+        .post(&format!("{BASE}/auth"))
+        .json(&json!({ "email": "member@example.com", "password": "secret" }))
+        .send();
+    let disconnecting = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        client.delete(&format!("{BASE}/session")).send().await
+    };
+    let (signed_in, disconnected) = tokio::join!(signing_in, disconnecting);
+
+    assert_eq!(disconnected.status, 204);
+    assert_ne!(signed_in.status, 200, "{}", signed_in.text());
+    assert!(session_of(&app, BANK, member_id).await.is_none());
 }

@@ -18,7 +18,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-pub use sync::{get_status, queue_sync, recover_interrupted_syncs, resync_reporting};
+pub use sync::{
+    forget_member, get_status, queue_sync, recover_interrupted_syncs, resync_reporting,
+};
 
 use super::sidecar::SessionStatusResponse;
 use super::sidecar::web::consume;

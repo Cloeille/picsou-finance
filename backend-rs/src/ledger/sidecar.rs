@@ -1005,7 +1005,9 @@ impl SourceSyncResult {
             "bourso" | "cmes" | "cic" | "corum" | "natixis" | "lbp" | "bnp" => {
                 matches!(code, Some("SESSION_EXPIRED" | "INVALID_CREDENTIALS"))
             }
-            "louve" => matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE")),
+            "louve" | "premiere-brique" => {
+                matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE"))
+            }
             "bourse-direct" | "amundi" | "fortuneo" | "amex" | "simplefin" | "wise" => {
                 code == Some("SESSION_EXPIRED")
             }
