@@ -1819,7 +1819,8 @@ async fn a_trade_overflowing_the_numeric_columns_is_skipped_without_blocking_the
 }
 
 /// The Cash Report's base-currency summary of U1234567: 1,234.56 EUR across its currencies.
-const CASH_REPORT: &str = r#"<CashReport>
+const CASH_REPORT: &str = r#"<AccountInformation accountId="U1234567" currency="EUR"/>
+    <CashReport>
     <CashReportCurrency accountId="U1234567" currency="BASE_SUMMARY" endingCash="1234.56"/>
     <CashReportCurrency accountId="U1234567" currency="EUR" endingCash="1000"/>
     <CashReportCurrency accountId="U1234567" currency="USD" endingCash="255"/>
@@ -1868,5 +1869,24 @@ async fn an_account_holding_only_cash_is_worth_its_cash_until_the_section_goes()
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body[0]["id"].as_i64(), Some(id));
     assert_eq!(dec(&body[0]["currentBalance"].to_string()), Decimal::ZERO);
+    assert_eq!(body[0]["cashBalance"], Value::Null);
+}
+
+#[tokio::test]
+async fn cash_without_a_known_base_currency_is_ignored() {
+    let f = Fixture::new().await;
+    f.connect().await;
+    f.price("AAPL", "180").await;
+    f.price("IWDA", "90").await;
+    // A USD-based account without AccountInformation: its endingCash is not in euros.
+    let cash_only = CASH_REPORT.replace(
+        r#"<AccountInformation accountId="U1234567" currency="EUR"/>"#,
+        "",
+    );
+    f.flex(&[&statement(&cash_only, MIXED)]).await;
+
+    let (status, body) = f.sync().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(dec(&body[0]["currentBalance"].to_string()), dec("2250"));
     assert_eq!(body[0]["cashBalance"], Value::Null);
 }
