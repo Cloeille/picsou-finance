@@ -152,10 +152,11 @@ class PortfolioExportTest(unittest.TestCase):
         [only] = snapshot["loans"]
         self.assertEqual((only["kind"], only["valueEur"]), ("RENTAL", Decimal("290.00")))
 
-    def test_a_loan_whose_project_has_no_schedule_yet_does_not_block_the_read(self):
-        # A project still collecting has a row but no instalment in "Mes revenus" yet.
+    def test_a_running_loan_with_no_scheduled_instalment_does_not_block_the_read(self):
+        # A loan whose capital is back but that LPB still shows as "Finalisée" has no instalment
+        # left to compare with. (A project still collecting is not in this export at all.)
         data = export(
-            [loan("Projet Alpha", "Finalisée", 1000.0, 250.0), loan("Projet Zeta", "En cours de collecte", 500.0, 0.0)],
+            [loan("Projet Alpha", "Finalisée", 1000.0, 250.0), loan("Projet Zeta", "Finalisée", 500.0, 0.0)],
             [instalment("Projet Alpha", "Programmée", 750.0, "01/07/2026")],
         )
         snapshot = parse_portfolio_export(data, TODAY)
@@ -314,6 +315,19 @@ class PendingSubscriptionsTest(unittest.TestCase):
         operations = parse_wallet_export(wallet_export(movement("Souscription au projet Le Sapin 🎄", "-100,00 €")))
         self.assertEqual(pending_subscriptions(loans, operations), [])
 
+    def test_an_emoji_drawn_with_a_variation_selector_is_dropped_whole(self):
+        # "🏗️" is U+1F3D7 then U+FE0F: the selector must go with the emoji.
+        loans = parse_portfolio_export(export([loan("Résidence Sapin", "Finalisée", 100.0, 0.0)], []), TODAY)["loans"]
+        operations = parse_wallet_export(wallet_export(
+            movement("Souscription au projet Résidence Sapin \U0001F3D7\uFE0F", "-100,00 €"),
+        ))
+        self.assertEqual(pending_subscriptions(loans, operations), [])
+
+    def test_an_accent_written_as_a_combining_mark_matches_the_letter(self):
+        loans = parse_portfolio_export(export([loan("Résidence", "Finalisée", 100.0, 0.0)], []), TODAY)["loans"]
+        operations = parse_wallet_export(wallet_export(movement("Souscription au projet Re\u0301sidence", "-100,00 €")))
+        self.assertEqual(pending_subscriptions(loans, operations), [])
+
 
 class InstalmentsTest(unittest.TestCase):
     def test_every_instalment_comes_back_with_its_split(self):
@@ -367,12 +381,21 @@ class XlsxReaderTest(unittest.TestCase):
         with self.assertRaises(XlsxError):
             read_sheets(buffer.getvalue())
 
-    def test_a_corrupt_member_is_refused(self):
-        data = bytearray(workbook({"S": [["a"]]}))
-        # Flip a byte inside the stored data of the first member: its CRC no longer matches.
-        data[40] ^= 0xFF
+    def test_a_member_whose_data_no_longer_matches_its_crc_is_refused(self):
+        # Rewritten uncompressed, so the shared strings' bytes can be found and changed in place:
+        # the archive still opens, reading that member fails its CRC check.
+        stored = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(workbook({"S": [["needle"]]}))) as source, \
+                zipfile.ZipFile(stored, "w", zipfile.ZIP_STORED) as out:
+            for name in source.namelist():
+                out.writestr(name, source.read(name))
+        data = stored.getvalue()
+        at = data.index(b"needle")
+        corrupted = data[:at] + b"N" + data[at + 1:]
+        with zipfile.ZipFile(io.BytesIO(corrupted)) as archive:
+            self.assertIn("xl/sharedStrings.xml", archive.namelist())  # the archive itself still opens
         with self.assertRaises(XlsxError):
-            read_sheets(bytes(data))
+            read_sheets(corrupted)
 
     def test_a_cell_far_to_the_right_is_refused(self):
         buffer = io.BytesIO()

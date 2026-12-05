@@ -245,8 +245,9 @@ def parse_portfolio_export(data: bytes, today: date) -> dict[str, Any]:
         if loan["kind"] == "OPERATION" and not loan["repaid"] and not loan["late"]:
             key = loan["name"].casefold()
             owed_by_project[key] = owed_by_project.get(key, Decimal("0.00")) + loan["valueEur"]
-    # A project with no scheduled instalment yet (its collection still open) has nothing to
-    # compare against; every other one must agree to the cent.
+    # Only a loan with capital still owed and a scheduled instalment to compare with is checked:
+    # one whose capital is back but that LPB has not marked repaid has nothing left to compare.
+    # (A project still collecting is not in this export at all: see `pending_subscriptions`.)
     matches = all(
         scheduled[project] == owed for project, owed in owed_by_project.items() if owed > 0 and project in scheduled
     )
@@ -369,9 +370,21 @@ def parse_wallet_export(data: bytes) -> list[dict[str, Any]]:
     return operations
 
 
+# Emoji variation selectors (U+FE0E, U+FE0F): combining marks (Mn) that only pick how the emoji
+# before them is drawn, so they stay behind once the emoji itself is dropped.
+EMOJI_SELECTORS = {"\ufe0e", "\ufe0f"}
+
+
 def project_key(name: str) -> str:
-    """A project name to match the two exports: the wallet's labels carry emoji the loans' names do not."""
-    kept = "".join(c for c in name if unicodedata.category(c)[0] not in ("S", "C"))
+    """A project name to match the two exports: the wallet's labels carry emoji the loans' names do not.
+
+    Symbols, controls and emoji variation selectors go; accents stay (composed first, so an
+    accent written as a combining mark matches the precomposed letter).
+    """
+    composed = unicodedata.normalize("NFC", name)
+    kept = "".join(
+        c for c in composed if unicodedata.category(c)[0] not in ("S", "C") and c not in EMOJI_SELECTORS
+    )
     return " ".join(kept.casefold().split())
 
 
