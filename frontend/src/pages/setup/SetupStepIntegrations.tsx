@@ -174,12 +174,7 @@ export function SetupStepIntegrations() {
     }
   }
 
-  const hintKey =
-    count === 0
-      ? 'setup.integrations.hint.none'
-      : count === 1
-        ? 'setup.integrations.hint.some'
-        : 'setup.integrations.hint.some_other'
+  const hintKey = count === 0 ? 'setup.integrations.hint.none' : 'setup.integrations.hint.some'
   const tablist = useTablist({ ids: CATEGORIES, activeId: category, onChange: setCategory })
 
   return (
