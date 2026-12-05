@@ -161,7 +161,8 @@ struct Fingerprint {
 }
 
 /// The rows of fetched not stored yet. A stable bank id plus content matches one stored row
-/// one-for-one; the rest overlaps by content only with rows that carry no stable id (legacy and
+/// one-for-one; then the same id, date and amount, as banks re-describe a movement between syncs
+/// (#1096); the rest overlaps by content only with rows that carry no stable id (legacy and
 /// sidecar rows), each stored row consuming at most one incoming row.
 async fn select_new<'e>(
     db: impl DbExec<'e>,
@@ -191,6 +192,8 @@ fn select_against(
     let mut consumed_existing = vec![false; existing.len()];
     let mut consumed_fetched = vec![false; fetched.len()];
     let mut by_stable: HashMap<(String, Fingerprint), VecDeque<usize>> = HashMap::new();
+    let mut by_stable_date_amount: HashMap<(String, NaiveDate, String), VecDeque<usize>> =
+        HashMap::new();
     let mut by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
     let mut overlap_by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
 
@@ -211,6 +214,10 @@ fn select_against(
         for id in &stable_ids {
             by_stable
                 .entry((id.clone(), fingerprint.clone()))
+                .or_default()
+                .push_back(index);
+            by_stable_date_amount
+                .entry((id.clone(), fingerprint.date, fingerprint.amount.clone()))
                 .or_default()
                 .push_back(index);
         }
@@ -238,6 +245,28 @@ fn select_against(
             content_fingerprint(date, amount, data.description.as_deref()),
         );
         if let Some(stored) = consume_next(by_stable.get_mut(&key), &consumed_existing) {
+            consumed_existing[stored] = true;
+            consumed_fetched[index] = true;
+        }
+    }
+
+    for (index, data) in fetched.iter().enumerate() {
+        if consumed_fetched[index] {
+            continue;
+        }
+        let Some(external_id) = clean_external_id(data.external_id.as_deref()) else {
+            continue;
+        };
+        let (Some(date), Some(amount)) = (data.date, data.amount) else {
+            continue;
+        };
+        let key = (
+            bounded_external_transaction_id(external_id),
+            date,
+            canonical_amount(amount),
+        );
+        if let Some(stored) = consume_next(by_stable_date_amount.get_mut(&key), &consumed_existing)
+        {
             consumed_existing[stored] = true;
             consumed_fetched[index] = true;
         }
