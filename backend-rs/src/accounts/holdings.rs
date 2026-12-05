@@ -179,36 +179,22 @@ pub async fn owned_holdings_batch(
         }
     }
 
-    let isin_quotes = if non_crypto_isins.is_empty() {
-        HashMap::new()
-    } else {
-        prices.isin_quotes(&non_crypto_isins, today).await
-    };
-    for account in &accounts_list {
-        if account.account_type == AccountType::Crypto || providers::is_never_market_priced(account)
-        {
-            continue;
-        }
-        let Some(lines) = lines_by_account.get(&account.id) else {
-            continue;
-        };
-        for h in lines {
-            if let Some(isin) = &h.isin
-                && !isin_quotes.contains_key(isin)
-                && !java_is_blank(&h.ticker)
-            {
-                non_crypto_tickers.insert(h.ticker.to_uppercase());
-            }
-        }
-    }
-
     let non_crypto_logos = if non_crypto_logo_tickers.is_empty() {
         HashMap::new()
     } else {
         instrument_logo::stored_urls(&mut *conn, &non_crypto_logo_tickers).await?
     };
 
-    let (mut non_crypto_quotes, crypto_quotes, crypto_logos_raw) = tokio::join!(
+    // A line with an ISIN on a non-crypto account is priced by its ISIN only, never by its
+    // ticker (#706): mirrors `valuation::quotes_for`.
+    let (isin_quotes, mut non_crypto_quotes, crypto_quotes, crypto_logos_raw) = tokio::join!(
+        async {
+            if non_crypto_isins.is_empty() {
+                HashMap::new()
+            } else {
+                prices.isin_quotes(&non_crypto_isins, today).await
+            }
+        },
         async {
             if non_crypto_tickers.is_empty() {
                 HashMap::new()

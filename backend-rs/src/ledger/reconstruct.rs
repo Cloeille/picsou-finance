@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::db::{AsDbHandle, DbHandle, DbTx};
 use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono_tz::Tz;
 use http::StatusCode;
 use rust_decimal::Decimal;
+use unicode_normalization::UnicodeNormalization;
 
 use super::decimal::{HALF_UP, divide};
 use super::manual_ledger::to_eur_or_fail;
-use super::model::{Account, AccountType, Transaction, TransactionType};
+use super::model::{Account, AccountHolding, AccountType, Transaction, TransactionType};
 use super::prices::PriceRead;
 use super::snapshots::{self, NewSnapshot};
 use super::transactions;
@@ -31,6 +33,7 @@ pub async fn reconstruct(
     balance_as_of_eur: Decimal,
     as_of: NaiveDate,
     now: DateTime<Utc>,
+    zone: Tz,
 ) -> AppResult<usize> {
     // Only a ledger-summed balance can be walked back from the anchor; position-valued accounts
     // are replayed from their trades (securities) or skipped entirely.
@@ -50,7 +53,7 @@ pub async fn reconstruct(
         return Ok(0);
     }
     let created = if securities_replay {
-        securities(conn, account, prices, &ledger, as_of).await?
+        securities(conn, account, prices, &ledger, as_of, zone).await?
     } else {
         cash(conn, account, prices, &ledger, balance_as_of_eur, as_of).await?
     };
@@ -96,6 +99,7 @@ impl PriceRead for FrozenRates {
 pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> AppResult<usize> {
     let today = state.clock.today();
     let now = state.clock.now();
+    let zone = state.clock.zone();
     // Resolve the rates of every account and transaction currency of the member first.
     let needs =
         super::valuation::currency_needs_of_member(&mut state.db.pool_handle(), member_id).await?;
@@ -142,6 +146,7 @@ pub async fn reconstruct_member_accounts(state: &AppState, member_id: i64) -> Ap
                 anchor.balance,
                 anchor.date,
                 now,
+                zone,
             )
             .await
             .map(Some)
@@ -315,24 +320,35 @@ struct Position {
 }
 
 /// Values the securities held day by day: quantities and cost replayed from the BUY/SELL stream,
-/// prices from price_snapshot. A day where one held line has no price is skipped, and the cash
-/// pocket is left out since this ledger never records what funded the account.
+/// prices from price_snapshot. A day where one held line has no price is skipped.
 ///
 /// The replay is anchored to the holdings the account reports today: shares the replay still
 /// counts but the account no longer holds left through a movement that is not a trade (a reverse
 /// split, a conversion, a delisting), and the trade stream cannot tell when. They are taken off
 /// every day, so the history never values more shares than were held.
+///
+/// What the replay cannot price is added at today's figure, so the history meets today's live
+/// point instead of stepping up to it: a line held today that has no price at all (an unlisted
+/// share, a loyalty-bonus line under its own ISIN) at the value the provider reports, from the
+/// first day the ledger mentions it. The cash pocket stays out (see [`fixed_lines`]).
+///
+/// A conversion the provider reports as untyped movements (the whole position out under one
+/// ticker, a new line in under another, the same day) is replayed as a sale of the old line and,
+/// when the new one is priced from that day on, a purchase of it: see [`conversions`]. The
+/// holdings anchor is computed after those, so a converted line is not also taken off before its
+/// conversion day.
 async fn securities(
     conn: &mut DbHandle<'_>,
     account: &Account,
     prices: &dyn PriceRead,
     ledger: &[Transaction],
     as_of: NaiveDate,
+    zone: Tz,
 ) -> AppResult<Vec<NewSnapshot>> {
     // Include trades up to `as_of` plus any settlement-dated SELL after `as_of` when comparing
     // against live holdings: a pending T+2 sell whose shares already left holdings is not an
     // unrecorded exit, while a pending T+2 buy not yet in holdings must not create a false excess.
-    let anchor_trades: Vec<&Transaction> = ledger
+    let mut anchor_trades: Vec<&Transaction> = ledger
         .iter()
         .filter(|tx| {
             matches!(
@@ -359,9 +375,16 @@ async fn securities(
         return Ok(Vec::new());
     }
     let last_day = as_of - Days::new(1);
+    let holdings = super::holdings::find_by_account(&mut *conn, account.id).await?;
+    // One price load for the traded lines, today's holdings, and the lines a conversion could
+    // bring in. A conversion on `as_of` itself is read too: the replay never applies it (it stops
+    // the day before), but today's holdings already show it, so the anchor must count its sale.
+    let movements = conversion_movements(ledger, as_of);
     let tickers: Vec<String> = trades
         .iter()
+        .chain(movements.iter())
         .filter_map(|tx| tx.ticker.clone())
+        .chain(holdings.iter().map(|h| h.ticker.clone()))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -371,8 +394,62 @@ async fn securities(
             .into_iter()
             .map(|p| ((p.ticker, p.date), p.price_eur))
             .collect();
+    // No price data at all over the replay window (empty price_snapshot, or a failed backfill):
+    // draw nothing rather than freezing flat fixed-line values a later sync could never overwrite.
+    if prices_map.is_empty() {
+        return Ok(Vec::new());
+    }
+    // "Without a price" means never priced, at any date and under any key: a listed line priced
+    // only today, missing from a partial backfill of the window, or quoted under its ISIN (#702),
+    // must not be frozen at its value. Tickers are compared upper-cased in this test.
+    let lookup: Vec<String> = holdings
+        .iter()
+        .flat_map(|h| {
+            [Some(h.ticker.clone()), h.isin.clone()]
+                .into_iter()
+                .flatten()
+                .flat_map(|key| [key.to_uppercase(), key])
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let ever_priced: HashSet<String> = if lookup.is_empty() {
+        HashSet::new()
+    } else {
+        super::prices::priced_tickers(&mut *conn, &lookup)
+            .await?
+            .into_iter()
+            .map(|t| t.to_uppercase())
+            .collect()
+    };
+    // The fixed lines are today's holdings: only an anchor at least as recent as their sync may
+    // carry them back (the member sweep can anchor on an older snapshot). Both dates are in the
+    // application timezone (`zone`) so midnight boundaries never skew the comparison.
+    let current = account
+        .last_synced_at
+        .is_none_or(|synced| as_of >= synced.with_timezone(&zone).date_naive());
+    let fixed = if current {
+        fixed_lines(&holdings, ledger, &ever_priced, first_day)
+    } else {
+        Vec::new()
+    };
+    // A line counted at its fixed value is not also a position to price: a trade of it would
+    // otherwise ask for a price it has none of and drop the whole day.
+    let fixed_tickers: HashSet<String> = fixed.iter().map(|l| l.ticker.clone()).collect();
+    let converted = conversions(&movements, &trades, last_day, &prices_map);
+    trades.extend(converted.iter());
+    // The holdings anchor sees the conversions too, or the converted line would also be taken off
+    // before its conversion day.
+    anchor_trades.extend(converted.iter());
+    // Stable: on a conversion day the trades come first, then the conversion.
+    trades.sort_by_key(|tx| tx.date);
+    // The lines the trades move: such a line counts nothing before its first trade.
+    let traded: HashSet<String> = trades
+        .iter()
+        .filter_map(|tx| tx.ticker.as_deref().map(str::to_uppercase))
+        .collect();
     let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
-    let excess = unrecorded_exits(conn, account, &anchor_trades).await?;
+    let excess = unrecorded_exits(&holdings, &anchor_trades);
 
     let mut created = Vec::new();
     let mut held: BTreeMap<String, Position> = BTreeMap::new();
@@ -383,15 +460,16 @@ async fn securities(
             apply(&mut held, trades[next], prices).await?;
             next += 1;
         }
-        value_on(
-            &mut created,
-            account,
+        if let Some((value, invested)) = value_on(
             day,
             &held,
             &excess,
+            &fixed_tickers,
+            fixed_on(&fixed, day, &held, &excess, &traded)?,
             &prices_map,
-            &mut existing,
-        )?;
+        )? {
+            add_if_absent(&mut created, account, day, value, invested, &mut existing);
+        }
         day = day + Days::new(1);
     }
     Ok(created)
@@ -405,39 +483,528 @@ async fn securities(
 /// position worth a few hundred euros is drawn as millions. Only an account that reports holdings is anchored; without any, there is nothing to
 /// compare with and the replay stands as it is. A line held beyond the replay (shares transferred
 /// in) is left alone: its date is unknown and adding it would invent value.
-async fn unrecorded_exits(
-    conn: &mut DbHandle<'_>,
-    account: &Account,
+fn unrecorded_exits(
+    holdings: &[AccountHolding],
     trades: &[&Transaction],
-) -> AppResult<HashMap<String, Decimal>> {
-    let holdings = super::holdings::find_by_account(&mut *conn, account.id).await?;
+) -> HashMap<String, Decimal> {
     if holdings.is_empty() {
-        return Ok(HashMap::new());
+        return HashMap::new();
     }
-    let mut held_today: HashMap<&str, Decimal> = HashMap::new();
-    for holding in &holdings {
-        *held_today.entry(holding.ticker.as_str()).or_default() += holding.quantity;
+    let mut held_today: HashMap<String, Decimal> = HashMap::new();
+    for holding in holdings {
+        *held_today.entry(holding.ticker.to_uppercase()).or_default() += holding.quantity;
     }
-    let mut replayed: HashMap<&str, Decimal> = HashMap::new();
+    let mut replayed: HashMap<String, Decimal> = HashMap::new();
     for tx in trades {
         let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) else {
             continue;
         };
         let quantity = quantity.abs();
-        let entry = replayed.entry(ticker).or_default();
+        let entry = replayed.entry(ticker.to_uppercase()).or_default();
         if tx.tx_type == Some(TransactionType::Buy) {
             *entry += quantity;
         } else {
             *entry -= quantity;
         }
     }
-    Ok(replayed
+    replayed
         .into_iter()
         .filter_map(|(ticker, quantity)| {
-            let excess = quantity - held_today.get(ticker).copied().unwrap_or_default();
-            (excess > Decimal::ZERO).then(|| (ticker.to_owned(), excess))
+            let excess = quantity - held_today.get(&ticker).copied().unwrap_or_default();
+            (excess > Decimal::ZERO).then_some((ticker, excess))
         })
-        .collect())
+        .collect()
+}
+
+/// A held line the replay cannot draw from prices, at today's figure.
+#[derive(Debug, Clone)]
+struct FixedLine {
+    /// Upper-cased ticker.
+    ticker: String,
+    /// From when the whole line counts, for a line the trades never move (shares transferred in).
+    from: NaiveDate,
+    value: Decimal,
+    basis: Decimal,
+    /// Today's quantity: a line the trades build up counts in proportion to the shares replayed
+    /// as held each day, not at today's size from its first purchase on.
+    quantity: Decimal,
+}
+
+/// The lines held today that have never had a price, one per ticker (two holdings of one ticker
+/// add up). A line is valued as the provider reports it (else quantity x current price when
+/// explicitly quoted in euros); its basis follows `valuation::cost_basis_of` (the provider's
+/// value minus P&L, else the average buy-in, else the value, so no gain is invented). A line the
+/// trades never move counts whole from the first ledger row naming it (the replay's first day
+/// when none does). A line that has prices but no trades (shares transferred in) is left out, as
+/// the replay always did. The cash pocket is left out: the ledger records no deposit, so its
+/// past balance is unknown, and counting today's on past days would double recent sale proceeds.
+fn fixed_lines(
+    holdings: &[AccountHolding],
+    ledger: &[Transaction],
+    ever_priced: &HashSet<String>,
+    first_day: NaiveDate,
+) -> Vec<FixedLine> {
+    let mut lines: Vec<FixedLine> = Vec::new();
+    for holding in holdings {
+        let ticker = holding.ticker.to_uppercase();
+        let priced = ever_priced.contains(&ticker)
+            || holding
+                .isin
+                .as_deref()
+                .is_some_and(|isin| ever_priced.contains(&isin.to_uppercase()));
+        if holding.quantity <= Decimal::ZERO || priced {
+            continue;
+        }
+        let in_euros = holding
+            .quote_currency
+            .as_deref()
+            .is_some_and(|c| c.trim().eq_ignore_ascii_case("EUR"));
+        let Some(value) = holding.provider_value_eur.or_else(|| {
+            holding
+                .current_price
+                .filter(|_| in_euros)
+                .map(|price| price * holding.quantity)
+        }) else {
+            continue;
+        };
+        if value <= Decimal::ZERO {
+            continue;
+        }
+        let basis = super::valuation::provider_cost_basis_eur(holding)
+            .or_else(|| {
+                holding
+                    .average_buy_in
+                    .map(|unit| round8(unit * holding.quantity))
+            })
+            .unwrap_or(value);
+        if let Some(line) = lines.iter_mut().find(|l| l.ticker == ticker) {
+            line.value += value;
+            line.basis += basis;
+            line.quantity += holding.quantity;
+            continue;
+        }
+        let from = ledger
+            .iter()
+            .filter(|tx| {
+                tx.ticker
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(&ticker))
+            })
+            .map(|tx| tx.date)
+            .min()
+            .unwrap_or(first_day);
+        lines.push(FixedLine {
+            ticker,
+            from,
+            value,
+            basis,
+            quantity: holding.quantity,
+        });
+    }
+    lines
+}
+
+/// The value and basis the fixed lines add on `day`: a line the trades move at today's unit value
+/// and basis times the shares replayed as held that day minus any unrecorded exits (nothing before
+/// its first trade); any other line whole, from its `from` day on.
+fn fixed_on(
+    lines: &[FixedLine],
+    day: NaiveDate,
+    held: &BTreeMap<String, Position>,
+    excess: &HashMap<String, Decimal>,
+    traded: &HashSet<String>,
+) -> AppResult<(Decimal, Decimal)> {
+    let mut total = (Decimal::ZERO, Decimal::ZERO);
+    for line in lines {
+        if traded.contains(&line.ticker) {
+            let replayed: Decimal = held
+                .iter()
+                .filter(|(t, _)| t.eq_ignore_ascii_case(&line.ticker))
+                .map(|(_, position)| position.quantity)
+                .sum();
+            let quantity = replayed - excess.get(&line.ticker).copied().unwrap_or_default();
+            if quantity <= Decimal::ZERO {
+                continue;
+            }
+            // Multiplied before dividing, so a whole line stays exact.
+            let line_value = line.value.checked_mul(quantity).ok_or_else(overflow)?;
+            let line_basis = line.basis.checked_mul(quantity).ok_or_else(overflow)?;
+            total.0 = total
+                .0
+                .checked_add(divide(line_value, line.quantity, 8, HALF_UP))
+                .ok_or_else(overflow)?;
+            total.1 = total
+                .1
+                .checked_add(divide(line_basis, line.quantity, 8, HALF_UP))
+                .ok_or_else(overflow)?;
+        } else if line.from <= day {
+            total.0 = total.0.checked_add(line.value).ok_or_else(overflow)?;
+            total.1 = total.1.checked_add(line.basis).ok_or_else(overflow)?;
+        }
+    }
+    Ok(total)
+}
+
+/// The longest run of days without a price that still counts as a priced series: a week, as the
+/// market price backfill tolerates (weekends, holidays).
+const MAX_PRICE_GAP_DAYS: i64 = 7;
+
+/// Normalized operation-label prefixes (accent-folded, lowercased, single-spaced) that identify a
+/// security exchange or conversion in provider ledgers (e.g. Fortuneo's `Opération` column stored
+/// in `Transaction.kind`). Cancellations (`annul. ...`), transfers, splits and bonus attributions
+/// are excluded so unsigned movements from unrelated corporate actions are never misread as
+/// conversion legs.
+const CONVERSION_KIND_PREFIXES: &[&str] = &[
+    "echange",
+    "ost de mutation - echange",
+    "ost d'echange",
+    "ost echange",
+    "fusion",
+];
+
+fn normalize_operation_kind(raw: &str) -> String {
+    let folded: String = raw
+        .nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .map(|c| match c {
+            '\u{2019}' | '\u{2018}' => '\'',
+            '\u{2013}' | '\u{2014}' => '-',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    folded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Returns the normalized operation kind when `kind` labels an exchange or conversion movement,
+/// else `None`.
+fn conversion_kind(kind: Option<&str>) -> Option<String> {
+    let normalized = normalize_operation_kind(kind?);
+    let matched = CONVERSION_KIND_PREFIXES.iter().any(|prefix| {
+        normalized == *prefix
+            || normalized
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with([' ', '-', '/', ':']))
+    });
+    matched.then_some(normalized)
+}
+
+/// Whether `kind` labels the cancellation of an exchange or conversion (`annul. ` followed by a
+/// label [`conversion_kind`] recognises).
+fn is_cancelled_conversion_kind(kind: Option<&str>) -> bool {
+    kind.map(normalize_operation_kind)
+        .and_then(|normalized| {
+            normalized
+                .strip_prefix("annul. ")
+                .map(|rest| conversion_kind(Some(rest)).is_some())
+        })
+        .unwrap_or(false)
+}
+
+/// The untyped zero-amount movements up to `through` whose operation label (`Transaction.kind`)
+/// identifies a security exchange or conversion. A whole `(date, label)` group is left out when a
+/// cancellation row (`annul. ` + an exchange label) names one of its tickers on that day or later:
+/// the exchange it cancels is then not replayed at all, as if it had never been reported.
+fn conversion_movements(ledger: &[Transaction], through: NaiveDate) -> Vec<&Transaction> {
+    let eligible: Vec<&Transaction> = ledger
+        .iter()
+        .filter(|tx| {
+            tx.tx_type.is_none()
+                && tx.amount.is_zero()
+                && tx.date <= through
+                && tx.ticker.is_some()
+                && tx.quantity.is_some_and(|q| !q.is_zero())
+                && conversion_kind(tx.kind.as_deref()).is_some()
+        })
+        .collect();
+    let cancellations: Vec<(NaiveDate, &str)> = ledger
+        .iter()
+        .filter(|tx| is_cancelled_conversion_kind(tx.kind.as_deref()))
+        .filter_map(|tx| Some((tx.date, tx.ticker.as_deref()?)))
+        .collect();
+    if cancellations.is_empty() {
+        return eligible;
+    }
+    let mut cancelled_groups: HashSet<(NaiveDate, String)> = HashSet::new();
+    for tx in &eligible {
+        let (Some(ticker), Some(kind)) =
+            (tx.ticker.as_deref(), conversion_kind(tx.kind.as_deref()))
+        else {
+            continue;
+        };
+        if cancellations
+            .iter()
+            .any(|(date, cancelled)| *date >= tx.date && cancelled.eq_ignore_ascii_case(ticker))
+        {
+            cancelled_groups.insert((tx.date, kind));
+        }
+    }
+    eligible
+        .into_iter()
+        .filter(|tx| {
+            conversion_kind(tx.kind.as_deref())
+                .is_none_or(|kind| !cancelled_groups.contains(&(tx.date, kind)))
+        })
+        .collect()
+}
+
+/// Whether `ticker` is priced over `[from, to]` with no run of more than [`MAX_PRICE_GAP_DAYS`]
+/// without a price, at either end included. The tolerance is the market price backfill's
+/// (weekends, holidays, a conversion effective on a Friday and quoted from the Monday): a day of
+/// such a gap is left undrawn, as is any day a held line has no price. Refusing the line for it
+/// would instead value the account without it for its whole holding.
+fn priced_throughout(
+    prices_map: &HashMap<(String, NaiveDate), Decimal>,
+    ticker: &str,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> bool {
+    let mut days: Vec<NaiveDate> = prices_map
+        .keys()
+        .filter(|(t, d)| t == ticker && *d >= from && *d <= to)
+        .map(|(_, d)| *d)
+        .collect();
+    if days.is_empty() {
+        return false;
+    }
+    days.sort();
+    let mut cursor = from;
+    for day in days {
+        if (day - cursor).num_days() > MAX_PRICE_GAP_DAYS {
+            return false;
+        }
+        cursor = day;
+    }
+    (to - cursor).num_days() <= MAX_PRICE_GAP_DAYS
+}
+
+/// Conversions read from untyped movements, as synthetic trades. A provider may report a
+/// conversion (old shares exchanged for a new line, e.g. shares turned into a loyalty-bonus line
+/// under its own ISIN) as two movements that are neither a purchase nor a sale, without amount:
+/// the old ticker out, the new one in. Ignored, the old line was valued until today, or (with the
+/// holdings anchor) never; read, it is held exactly until the conversion day.
+///
+/// Only movements whose provider operation label (`Transaction.kind`) identifies an exchange or
+/// conversion are eligible (see [`conversion_kind`]): transfers, bonus-share attributions, splits
+/// and unlabelled untyped rows are never read as conversions. Eligible movements are grouped by
+/// `(date, normalized_kind)` so unrelated operations on the same day cannot mix. Within one group,
+/// only the unambiguous shape is read: one movement whose quantity (signed negative exits take
+/// precedence when present; otherwise positive unsigned quantities) is exactly the position held
+/// in that ticker on that day (the whole line out), and at least one movement with a positive
+/// quantity under another ticker (the new line in). A movement under the same ticker (a reverse
+/// split: old count out, new count in) is not a conversion and is left as it was, and so is an
+/// "out" that does not match the position (a restructuring the ledger only partly shows) or a
+/// group where two lines go out whole.
+///
+/// A new line is bought only when its prices cover the days it is actually valued in the replay,
+/// without a longer gap than [`MAX_PRICE_GAP_DAYS`]: a held line without a price would blank every
+/// day it lacks one, for the whole account. That window is read from the replay itself (trades and
+/// conversions, later conversions into the same line included) up to the day before its position
+/// closes, else `last_day`; a conversion on `as_of` or closed by the end of its own day is never
+/// valued by the replay and needs no price coverage (keeping the purchase so a same-day sale stays
+/// balanced). Refusing a line changes what later conversions find (it is no longer there to go
+/// out), so the schedule is read again until no other line is refused. The purchase carries no
+/// execution price, so its basis is unknown and the day's basis falls back to its value (no gain
+/// claimed for the day).
+fn conversions(
+    movements: &[&Transaction],
+    trades: &[&Transaction],
+    last_day: NaiveDate,
+    prices_map: &HashMap<(String, NaiveDate), Decimal>,
+) -> Vec<Transaction> {
+    let mut by_group: BTreeMap<(NaiveDate, String), Vec<&Transaction>> = BTreeMap::new();
+    for tx in movements {
+        let Some(kind) = conversion_kind(tx.kind.as_deref()) else {
+            continue;
+        };
+        by_group.entry((tx.date, kind)).or_default().push(tx);
+    }
+    // `unpriced_entries` only grows, and each element is a movement id: this ends.
+    let mut unpriced_entries: HashSet<i64> = HashSet::new();
+    loop {
+        let synthetic = conversion_schedule(&by_group, trades, &unpriced_entries);
+        let mut events: Vec<&Transaction> =
+            trades.iter().copied().chain(synthetic.iter()).collect();
+        // Stable: on one day the trades come first, then the conversions, as in the replay.
+        events.sort_by_key(|tx| tx.date);
+        let newly_unpriced: Vec<i64> = synthetic
+            .iter()
+            .filter(|tx| tx.tx_type == Some(TransactionType::Buy))
+            .filter(|purchase| {
+                let Some(ticker) = purchase.ticker.as_deref() else {
+                    return false;
+                };
+                let Some(until) = valued_until(&events, purchase, last_day) else {
+                    return false;
+                };
+                !priced_throughout(prices_map, ticker, purchase.date, until)
+            })
+            .map(|purchase| purchase.id)
+            .collect();
+        if newly_unpriced.is_empty() {
+            return synthetic;
+        }
+        unpriced_entries.extend(newly_unpriced);
+    }
+}
+
+/// The synthetic sales and purchases of the conversions `movements_by_group` shows, given the
+/// trades, leaving out the purchases of the `unpriced_entries` movements. Which line goes out
+/// whole is read from the positions the ledger reports, unpriced lines included, so refusing a
+/// line for missing prices never turns an ambiguous group into a conversion of another line; only
+/// the shares the replay holds are sold.
+fn conversion_schedule(
+    movements_by_group: &BTreeMap<(NaiveDate, String), Vec<&Transaction>>,
+    trades: &[&Transaction],
+    unpriced_entries: &HashSet<i64>,
+) -> Vec<Transaction> {
+    let mut synthetic = Vec::new();
+    let mut position: HashMap<&str, Decimal> = HashMap::new();
+    // Shares of `position` that came in through a refused purchase: not held by the replay.
+    let mut unbought: HashMap<&str, Decimal> = HashMap::new();
+    let mut next = 0;
+    for ((day, _kind), movements) in movements_by_group {
+        while next < trades.len() && trades[next].date <= *day {
+            let tx = trades[next];
+            if let (Some(ticker), Some(quantity)) = (tx.ticker.as_deref(), tx.quantity) {
+                *position.entry(ticker).or_default() += signed(tx.tx_type, quantity);
+            }
+            next += 1;
+        }
+        let held = |tx: &Transaction| {
+            let ticker = tx.ticker.as_deref().unwrap_or_default();
+            position.get(ticker).copied().unwrap_or_default()
+        };
+        let signed_exits: Vec<&Transaction> = movements
+            .iter()
+            .copied()
+            .filter(|tx| {
+                let held = held(tx);
+                held > Decimal::ZERO
+                    && tx
+                        .quantity
+                        .is_some_and(|q| q < Decimal::ZERO && q.abs() == held)
+            })
+            .collect();
+        let exits: Vec<&Transaction> = if !signed_exits.is_empty() {
+            signed_exits
+        } else {
+            movements
+                .iter()
+                .copied()
+                .filter(|tx| {
+                    let held = held(tx);
+                    held > Decimal::ZERO
+                        && tx.quantity.is_some_and(|q| q > Decimal::ZERO && q == held)
+                })
+                .collect()
+        };
+        let [exit] = exits.as_slice() else {
+            continue;
+        };
+        let entries = conversion_entries(movements, exit);
+        if entries.is_empty() {
+            continue;
+        }
+        if let Some(ticker) = exit.ticker.as_deref() {
+            let reported = position.insert(ticker, Decimal::ZERO).unwrap_or_default();
+            let held = reported - unbought.remove(ticker).unwrap_or_default();
+            if held > Decimal::ZERO {
+                let mut sale = (*exit).clone();
+                sale.tx_type = Some(TransactionType::Sell);
+                sale.price_per_unit = None;
+                sale.quantity = Some(held);
+                synthetic.push(sale);
+            }
+        }
+        for entry in entries {
+            let (Some(ticker), Some(quantity)) = (entry.ticker.as_deref(), entry.quantity) else {
+                continue;
+            };
+            if unpriced_entries.contains(&entry.id) {
+                *position.entry(ticker).or_default() += quantity;
+                *unbought.entry(ticker).or_default() += quantity;
+                continue;
+            }
+            let mut purchase = entry.clone();
+            purchase.tx_type = Some(TransactionType::Buy);
+            purchase.price_per_unit = None;
+            *position.entry(ticker).or_default() += quantity;
+            synthetic.push(purchase);
+        }
+    }
+    synthetic
+}
+
+/// A trade's quantity as it moves the position: in for a purchase, out for anything else.
+fn signed(tx_type: Option<TransactionType>, quantity: Decimal) -> Decimal {
+    if tx_type == Some(TransactionType::Buy) {
+        quantity.abs()
+    } else {
+        -quantity.abs()
+    }
+}
+
+/// The new lines a conversion out of `exit` brings in: the group's other movements in, under
+/// another ticker. None when another movement under the exit's ticker makes the group ambiguous
+/// (such as a reverse split).
+fn conversion_entries<'a>(
+    movements: &[&'a Transaction],
+    exit: &Transaction,
+) -> Vec<&'a Transaction> {
+    if movements
+        .iter()
+        .any(|tx| tx.id != exit.id && tx.ticker == exit.ticker)
+    {
+        return Vec::new();
+    }
+    movements
+        .iter()
+        .copied()
+        .filter(|tx| tx.ticker != exit.ticker && tx.quantity.is_some_and(|q| q > Decimal::ZERO))
+        .collect()
+}
+
+/// The last day in `purchase.date..=last_day` on which `value_on` actually values the position
+/// `purchase` adds to, replaying `events` (trades and conversions, in replay order) in its ticker.
+///
+/// Returns `None` when the position is never valued in the replay — either because `purchase` is
+/// dated after `last_day` (a conversion on `as_of`, only used for the holdings anchor) or because
+/// the position is already closed (`held <= 0`) by the end of `purchase.date` (e.g. a same-day
+/// full sale). Otherwise returns the day before the first later day whose end-of-day position is
+/// `<= 0`, or `last_day` when the position stays open.
+fn valued_until(
+    events: &[&Transaction],
+    purchase: &Transaction,
+    last_day: NaiveDate,
+) -> Option<NaiveDate> {
+    if purchase.date > last_day {
+        return None;
+    }
+    let ticker = purchase.ticker.as_deref();
+    let mut held = Decimal::ZERO;
+    let mut current_day: Option<NaiveDate> = None;
+    for tx in events
+        .iter()
+        .filter(|tx| tx.ticker.as_deref() == ticker && tx.date <= last_day)
+    {
+        if let Some(day) = current_day
+            && tx.date != day
+            && day >= purchase.date
+            && held <= Decimal::ZERO
+        {
+            return (day > purchase.date).then(|| day - Days::new(1));
+        }
+        current_day = Some(tx.date);
+        held += signed(tx.tx_type, tx.quantity.unwrap_or_default());
+    }
+    if let Some(day) = current_day
+        && day >= purchase.date
+        && held <= Decimal::ZERO
+    {
+        return (day > purchase.date).then(|| day - Days::new(1));
+    }
+    Some(last_day)
 }
 
 /// A sum or product past Decimal's range: an error rather than a panic, so the caller's savepoint
@@ -478,12 +1045,19 @@ async fn apply(
             Some(cost) => Some(to_eur_or_fail(prices, cost, &tx.native_currency).await?),
             None => None,
         };
+        // A position back at zero (or below, after a same-day sale ordered first) starts afresh:
+        // an unknown basis from shares no longer held must not poison the next purchases.
+        let held_basis = if current.quantity <= Decimal::ZERO {
+            Some(Decimal::ZERO)
+        } else {
+            current.cost_basis
+        };
         Position {
             quantity: current
                 .quantity
                 .checked_add(quantity)
                 .ok_or_else(overflow)?,
-            cost_basis: match (current.cost_basis, cost_eur) {
+            cost_basis: match (held_basis, cost_eur) {
                 (Some(a), Some(b)) => Some(a.checked_add(b).ok_or_else(overflow)?),
                 _ => None,
             },
@@ -518,27 +1092,30 @@ fn basis_after_sale(current: &Position, remaining: Decimal) -> AppResult<Option<
 /// Values the day and the basis of the very same lines; an unknown basis falls back to the value,
 /// so the day claims no gain rather than a wrong one.
 fn value_on(
-    created: &mut Vec<NewSnapshot>,
-    account: &Account,
     date: NaiveDate,
     held: &BTreeMap<String, Position>,
     excess: &HashMap<String, Decimal>,
+    fixed_tickers: &HashSet<String>,
+    (fixed_value, fixed_basis): (Decimal, Decimal),
     prices_map: &HashMap<(String, NaiveDate), Decimal>,
-    existing: &mut HashSet<NaiveDate>,
-) -> AppResult<()> {
-    let mut value = Decimal::ZERO;
+) -> AppResult<Option<(Decimal, Decimal)>> {
+    // The priced positions keep their rule (an unknown cost makes their basis their value, so no
+    // gain is claimed on them); the fixed lines' basis is known and added apart, so one unknown
+    // cost never discards it.
+    let mut priced_value = Decimal::ZERO;
     let mut basis = Some(Decimal::ZERO);
     for (ticker, position) in held {
-        let quantity = position.quantity - excess.get(ticker).copied().unwrap_or_default();
-        if quantity <= Decimal::ZERO {
+        let upper = ticker.to_uppercase();
+        let quantity = position.quantity - excess.get(&upper).copied().unwrap_or_default();
+        if quantity <= Decimal::ZERO || fixed_tickers.contains(&upper) {
             continue;
         }
         let Some(price) = prices_map.get(&(ticker.clone(), date)) else {
-            return Ok(());
+            return Ok(None);
         };
-        value = quantity
+        priced_value = quantity
             .checked_mul(*price)
-            .and_then(|line| value.checked_add(line))
+            .and_then(|line| priced_value.checked_add(line))
             .ok_or_else(overflow)?;
         // The basis follows the shares kept, at the position's average.
         let cost = match position.cost_basis {
@@ -555,12 +1132,13 @@ fn value_on(
             _ => None,
         };
     }
+    let value = priced_value.checked_add(fixed_value).ok_or_else(overflow)?;
+    let invested = basis
+        .unwrap_or(priced_value)
+        .checked_add(fixed_basis)
+        .ok_or_else(overflow)?;
     let value = round8(value);
-    if value > Decimal::ZERO {
-        let invested = round8(basis.unwrap_or(value));
-        add_if_absent(created, account, date, value, invested, existing);
-    }
-    Ok(())
+    Ok((value > Decimal::ZERO).then(|| (value, round8(invested))))
 }
 
 async fn existing_dates(
@@ -655,6 +1233,44 @@ mod tests {
         }
     }
 
+    fn tx(
+        id: i64,
+        date: NaiveDate,
+        tx_type: Option<TransactionType>,
+        ticker: &str,
+        quantity: &str,
+    ) -> Transaction {
+        Transaction {
+            id,
+            account_id: 1,
+            date,
+            description: String::new(),
+            amount: Decimal::ZERO,
+            kind: None,
+            category: None,
+            category_id: None,
+            category_manual: false,
+            counterparty: None,
+            merchant_label: None,
+            merchant_brand_id: None,
+            ai_suggested_category_id: None,
+            ai_confidence: None,
+            external_id: None,
+            recurring_series_id: None,
+            native_currency: "EUR".to_owned(),
+            created_at: DateTime::<Utc>::default(),
+            is_manual: false,
+            budget_neutral: false,
+            external_transaction_id: None,
+            tx_type,
+            ticker: Some(ticker.to_owned()),
+            name: None,
+            quantity: Some(quantity.parse().unwrap()),
+            price_per_unit: None,
+            fees: None,
+        }
+    }
+
     #[tokio::test]
     async fn a_cost_basis_past_decimals_range_is_an_error_not_a_panic() {
         let prices = FrozenRates {
@@ -664,5 +1280,126 @@ mod tests {
         let huge = buy("1", "40000000000000000000000000000");
         apply(&mut held, &huge, &prices).await.expect("one fits");
         assert!(apply(&mut held, &huge, &prices).await.is_err());
+    }
+
+    #[test]
+    fn valued_until_returns_none_when_closed_same_day_or_on_anchor_day() {
+        let d1 = NaiveDate::from_ymd_opt(2026, 1, 10).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 1, 12).unwrap();
+        let last_day = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
+        let as_of = NaiveDate::from_ymd_opt(2026, 1, 16).unwrap();
+
+        // Same-day conversion Buy + full Sell: never held at end of day -> None.
+        let same_day_sell = tx(1, d1, Some(TransactionType::Sell), "NEW", "5");
+        let same_day_buy = tx(2, d1, Some(TransactionType::Buy), "NEW", "5");
+        let later_buy = tx(3, d2, Some(TransactionType::Buy), "NEW", "5");
+        assert_eq!(
+            valued_until(
+                &[&same_day_sell, &same_day_buy, &later_buy],
+                &same_day_buy,
+                last_day
+            ),
+            None
+        );
+
+        // Conversion on as_of (> last_day): outside replay window -> None, and conversions keeps it.
+        let anchor_buy = tx(4, as_of, Some(TransactionType::Buy), "NEW", "5");
+        assert_eq!(valued_until(&[&anchor_buy], &anchor_buy, last_day), None);
+        let buy_old = tx(10, d1, Some(TransactionType::Buy), "OLD", "5");
+        let mut out_old = tx(11, as_of, None, "OLD", "5");
+        out_old.kind = Some("Echange".to_owned());
+        let mut in_new = tx(12, as_of, None, "NEW", "5");
+        in_new.kind = Some("Echange".to_owned());
+        let synthetic = conversions(&[&out_old, &in_new], &[&buy_old], last_day, &HashMap::new());
+        assert_eq!(synthetic.len(), 2);
+        assert_eq!(synthetic[0].tx_type, Some(TransactionType::Sell));
+        assert_eq!(synthetic[1].tx_type, Some(TransactionType::Buy));
+
+        // Closed on a later day d2: last valued day is d2 - 1 (not d2).
+        let open_buy = tx(5, d1, Some(TransactionType::Buy), "NEW", "5");
+        let close_sell = tx(6, d2, Some(TransactionType::Sell), "NEW", "5");
+        assert_eq!(
+            valued_until(&[&open_buy, &close_sell], &open_buy, last_day),
+            Some(NaiveDate::from_ymd_opt(2026, 1, 11).unwrap())
+        );
+    }
+
+    #[test]
+    fn conversion_kind_recognises_exchange_labels_and_rejects_other_operations() {
+        for accepted in [
+            "Echange",
+            "Échange",
+            "  ÉCHANGE  ",
+            "Echange de titres",
+            "OST de mutation - Echange automatique",
+            "OST de mutation – Échange automatique",
+            "OST d’échange de titres",
+            "Fusion-absorption",
+        ] {
+            assert!(
+                conversion_kind(Some(accepted)).is_some(),
+                "expected conversion label to be accepted: {accepted:?}"
+            );
+        }
+        for rejected in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("ANNUL. Echange"),
+            Some("ANNUL. OST de mutation - Echange automatique"),
+            Some("Attribution gratuite"),
+            Some("Attribution d'actions gratuites"),
+            Some("Distribution d'actions"),
+            Some("Transfert lieu de dépôt"),
+            Some("Transfert de titres"),
+            Some("Transfert sortant"),
+            Some("Virement de titres"),
+            Some("Division du nominal"),
+            Some("Regroupement"),
+            Some("Indemnisation"),
+            Some("Echanger"),
+            // A change of form (bearer to registered) keeps the same security.
+            Some("Conversion forme de titre"),
+            Some("Conversion"),
+            Some("EXCHANGE"),
+        ] {
+            assert!(
+                conversion_kind(rejected).is_none(),
+                "expected non-conversion label to be rejected: {rejected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn partial_negative_movement_in_same_group_does_not_suppress_unsigned_conversion() {
+        let d1 = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 1, 10).unwrap();
+        let last_day = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
+        let buy_old = tx(1, d1, Some(TransactionType::Buy), "OLD", "5");
+        let buy_other = tx(2, d1, Some(TransactionType::Buy), "OTHER", "10");
+        let mut out_old = tx(3, d2, None, "OLD", "5");
+        out_old.kind = Some("Echange".to_owned());
+        let mut in_new = tx(4, d2, None, "NEW", "5");
+        in_new.kind = Some("Echange".to_owned());
+        let mut partial_other = tx(5, d2, None, "OTHER", "-2");
+        partial_other.kind = Some("Echange".to_owned());
+        let mut prices = HashMap::new();
+        for offset in 0..=5 {
+            prices.insert(
+                ("NEW".to_owned(), d2 + Days::new(offset)),
+                Decimal::from(20),
+            );
+        }
+        let synthetic = conversions(
+            &[&out_old, &in_new, &partial_other],
+            &[&buy_old, &buy_other],
+            last_day,
+            &prices,
+        );
+        assert_eq!(synthetic.len(), 2);
+        assert_eq!(synthetic[0].tx_type, Some(TransactionType::Sell));
+        assert_eq!(synthetic[0].ticker.as_deref(), Some("OLD"));
+        assert_eq!(synthetic[1].tx_type, Some(TransactionType::Buy));
+        assert_eq!(synthetic[1].ticker.as_deref(), Some("NEW"));
     }
 }

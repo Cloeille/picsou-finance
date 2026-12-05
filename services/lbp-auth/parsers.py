@@ -30,6 +30,8 @@ _PRODUCTS = {
     "ldds": "LDDS",
     "livret de developpement durable": "LDDS",
     "livret de développement durable": "LDDS",
+    "livret de developpement durable et solidaire": "LDDS",
+    "livret de développement durable et solidaire": "LDDS",
     "compte sur livret": "CSL",
     "livret jeune": "LIVRET_JEUNE",
     "pel": "PEL",

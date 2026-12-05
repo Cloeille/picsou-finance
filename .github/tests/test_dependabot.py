@@ -211,7 +211,7 @@ class DependabotCoverageTest(unittest.TestCase):
             self.assertNotRegex(text, r"(?m)^camoufox\b", f"{path} would be scanned by /services/base")
 
         camoufox_text = camoufox_req.read_text(encoding="utf-8")
-        self.assertRegex(camoufox_text, r"(?m)^camoufox\[geoip\]==0\.4\.")
+        self.assertRegex(camoufox_text, r"(?m)^camoufox==0\.4\.")
         self.assertRegex(camoufox_text, r"(?m)^playwright==1\.64\.")
 
         config = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))

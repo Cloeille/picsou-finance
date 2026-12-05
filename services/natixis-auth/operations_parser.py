@@ -1,7 +1,7 @@
 """Maps Natixis Interépargne operations to Picsou BUY / SELL lines.
 
 `transaction/v1/employees/{id}/transactions` lists the saver's operations (five
-years deep); each finished one has a detail:
+years deep); each finished one has a detail, but for a canceled demand:
 
 - an investment demand (`INVESTMENT_DEMANDS`, e.g. profit-sharing invested) holds
   one line per fund, and the employer top-up of that line as `additionalInvestment`:
@@ -23,6 +23,7 @@ from savings_parser import FORMAT_CHANGED, SavingsFormatError, _amount, _decimal
 INVESTMENT = "INVESTMENT_DEMANDS"
 PAYMENT = "PAYMENT_DEMANDS"
 SUPPORTED = (INVESTMENT, PAYMENT)
+CANCELED = "CANCELED"
 API_HOST = "nie.api.natixis.com"
 # The detail resource of each supported type, under the saver's transaction space.
 DETAIL_COLLECTION = {INVESTMENT: "investmentDemands", PAYMENT: "paymentDemands"}
@@ -39,7 +40,8 @@ DEFAULT_PAYMENT_LABEL = "Remboursement"
 
 
 def finished_demands(transactions: dict, employee_id: str) -> list[dict]:
-    """The finished operations Picsou reads, as {type, id, path}; the rest is skipped.
+    """The finished operations Picsou reads, as {type, id, path}; the rest is skipped,
+    and so is a canceled demand that has no detail link.
 
     The detail path is rebuilt from the saver's id, the operation type and the key the
     link ends with, never taken from the link as sent: an upstream answer must not
@@ -59,6 +61,9 @@ def finished_demands(transactions: dict, employee_id: str) -> list[dict]:
         href = ((item.get("_links") or {}).get("self") or {}).get("href")
         demand_id = _text(item.get("id"), "Transaction id")
         if not isinstance(href, str):
+            # A canceled demand moved nothing, and Natixis gives it no detail to read.
+            if item.get("status") == CANCELED:
+                continue
             raise SavingsFormatError(FORMAT_CHANGED, "A transaction has no detail link")
         path = _detail_path(href, f"{base}/{DETAIL_COLLECTION[item['type']]}/")
         demands.append({"type": item["type"], "id": demand_id, "path": path})
