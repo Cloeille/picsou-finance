@@ -143,7 +143,7 @@ sync, and sold lines stay visible.
   or acquired stock) is skipped. Shares transferred in from another broker have no trade, so
   the days before the transfer undervalue the account.
 - **Cash.** With the Cash Report section, today's balance includes the account's cash: the
-  `endingCash` of the `BASE_SUMMARY` row (every currency, in the base currency) is stored as the
+  `endingCash` of the `BASE_SUMMARY` row (every currency, in the base currency; with "Breakout by Day", the row with the latest `toDate`) is stored as the
   account's `cash_balance`, which the valuation adds to the holdings; an account with no
   position is worth its cash. Without the section the cash is not known (`cash_balance` null).
   The cash needs a known EUR base currency: without AccountInformation it is ignored. The

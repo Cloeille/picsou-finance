@@ -453,12 +453,14 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
         .self_and_descendants("FlexStatement")
         .into_iter()
         .filter_map(|statement| {
+            // With "Breakout by Day" the section has one summary per day: the latest is today's.
             let summary = statement
                 .descendants("CashReportCurrency")
                 .into_iter()
-                .find(|row| {
+                .filter(|row| {
                     attr(row, "currency").is_some_and(|c| c.eq_ignore_ascii_case("BASE_SUMMARY"))
-                })?;
+                })
+                .max_by_key(|row| date(row, "toDate"))?;
             Some((
                 non_blank(statement, "accountId")?,
                 decimal(summary, "endingCash")?,
@@ -903,6 +905,18 @@ mod tests {
         let accounts = parse_open_positions(xml).expect("parsed");
         assert_eq!(accounts[0].cash, Some(d("1234.56")));
         assert_eq!(accounts[1].cash, None, "no Cash Report section");
+    }
+
+    #[test]
+    fn a_cash_report_broken_out_by_day_gives_the_latest_days_cash() {
+        let xml = r#"<FlexQueryResponse><FlexStatements count="1">
+            <FlexStatement accountId="U1"><CashReport>
+              <CashReportCurrency accountId="U1" currency="BASE_SUMMARY" fromDate="20261201" toDate="20261201" endingCash="100"/>
+              <CashReportCurrency accountId="U1" currency="BASE_SUMMARY" fromDate="20261202" toDate="20261202" endingCash="250"/>
+            </CashReport><OpenPositions/></FlexStatement>
+            </FlexStatements></FlexQueryResponse>"#;
+        let accounts = parse_open_positions(xml).expect("parsed");
+        assert_eq!(accounts[0].cash, Some(d("250")));
     }
 
     #[test]
