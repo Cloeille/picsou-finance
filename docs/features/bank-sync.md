@@ -406,9 +406,12 @@ the upsert:
   soft-deleted, so it never reads as a card the user deleted. A card counts as deleted by the user
   only when a deleted account holds its latest statement's uid or was already a folded card (it
   carries the deferred-debit nature): an account a release before this fold made for a single
-  statement, deleted by hand, does not hide the card. An account taken over by hand (#560) is
-  never merged, re-pointed nor renamed. Moving operations drops one the card already holds only
-  when its reference, date and label match (references can be reused, V88); operations two
+  statement, deleted by hand, does not hide the card. A deleted latest statement wins over an older
+  statement account still live. A card with an account taken over by hand (#560) is left alone:
+  nothing is merged, re-pointed, renamed nor created next to it. Moving operations drops one the card already holds only
+  when its reference, date, label and amount match (references can be reused, V88), keeping a
+  category the user set by hand on the copy that goes; debts and peer loans linked to the merged
+  account follow it to the card; operations two
   statements both list are kept once.
 - **Balance = what is still to be debited**: the sum of the statements whose debit date is after
   today; a settled statement owes nothing. A pending statement without a readable balance leaves the
@@ -417,7 +420,9 @@ the upsert:
   the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
   Prélevé le …") rather than an amount due.
 - **Operations** of every statement are imported into the card account.
-- **Settlement tagging.** For each settled statement, the current-account debit for exactly the
+- **Settlement tagging.** Once the statement's purchases are imported (its transactions answered
+  this sync; tagging the debit while they are missing would drop both from the budget), for each
+  settled statement the current-account debit for exactly the
   statement's amount, on the debit day or the nearest day within three days of it (a weekend or
   holiday debit date is booked a day or two off), (any non-card account of the same requisition, synced, still
   uncategorised) is tagged with the `virement-interne` transfer category, as the BPCE connector

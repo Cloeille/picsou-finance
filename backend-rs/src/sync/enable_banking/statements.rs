@@ -108,7 +108,11 @@ pub(super) fn fold(
             if statement.debit_date > today {
                 // A pending statement without a readable balance leaves the stored one as is.
                 owed = owed.zip(d.balance).map(|(sum, b)| sum + b);
-            } else if let Some(amount) = d.balance.filter(|b| *b < Decimal::ZERO) {
+            } else if let Some(amount) = d.balance.filter(|b| *b < Decimal::ZERO)
+                && a.is_some()
+            {
+                // Tagged only once the statement's purchases are imported: tagging the debit
+                // while they are missing would drop both from the budget.
                 settled.push((statement.debit_date, amount));
             }
             if let Some(name) = &d.legacy_name {
@@ -169,6 +173,8 @@ pub(super) enum Adopted {
     Ready,
     /// The member deleted this card: a statement uid coming back is no consent to resurrect it.
     Deleted,
+    /// One of its accounts was taken over by hand (#560): the folded entry is not written.
+    Manual,
 }
 
 /// Before the upsert: the accounts an earlier sync stored for statements of this card become one,
@@ -181,6 +187,26 @@ pub(super) async fn adopt(
     now: DateTime<Utc>,
     zone: chrono_tz::Tz,
 ) -> Result<Adopted, EbError> {
+    // Only the card itself deleted is the member's decision: a deleted account holding the latest
+    // statement, or one this fold already made a card (it set the deferred-debit nature). It wins
+    // over an older statement account still live. A release before this fold made an account of
+    // every statement, which members deleted one by one: an older one of those must not hide the
+    // card.
+    for uid in &card.uids {
+        let card_deleted: bool = db::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM account WHERE member_id = $1 \
+             AND external_account_id = $2 AND deleted_at IS NOT NULL \
+             AND (external_account_id = $3 OR card_nature = 'DEFERRED_DEBIT'))",
+        )
+        .bind(member_id)
+        .bind(uid)
+        .bind(card.latest_uid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if card_deleted {
+            return Ok(Adopted::Deleted);
+        }
+    }
     let mut live: Vec<Account> = Vec::new();
     for uid in &card.uids {
         match accounts::find_by_external_id_and_member(&mut *conn, uid, member_id).await? {
@@ -189,33 +215,12 @@ pub(super) async fn adopt(
         }
     }
     if live.is_empty() {
-        // Only the card itself deleted is the member's decision: a deleted account holding the
-        // latest statement, or one this fold already made a card (it set the deferred-debit
-        // nature). A release before this fold made an account of every statement, which members
-        // deleted one by one: one of those must not hide the card.
-        let mut deleted = false;
-        for uid in &card.uids {
-            let card_deleted: bool = db::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM account WHERE member_id = $1 \
-                 AND external_account_id = $2 AND deleted_at IS NOT NULL \
-                 AND (external_account_id = $3 OR card_nature = 'DEFERRED_DEBIT'))",
-            )
-            .bind(member_id)
-            .bind(uid)
-            .bind(card.latest_uid())
-            .fetch_one(&mut *conn)
-            .await?;
-            deleted |= card_deleted;
-        }
-        return Ok(if deleted {
-            Adopted::Deleted
-        } else {
-            Adopted::Ready
-        });
+        return Ok(Adopted::Ready);
     }
     if live.iter().any(|a| a.is_manual) {
-        // Taken over by hand (#560): the member manages it; nothing is merged or re-pointed.
-        return Ok(Adopted::Ready);
+        // Taken over by hand (#560): the member manages the card; nothing is merged, re-pointed,
+        // nor created next to it.
+        return Ok(Adopted::Manual);
     }
     live.sort_by_key(|a| a.id);
     let mut kept = live.remove(0);
@@ -237,6 +242,10 @@ pub(super) async fn adopt(
     Ok(Adopted::Ready)
 }
 
+/// An operation of the merged statement account and one of the card with the same reference,
+/// date and label: ids, amounts, the first one's category, and whether each was set by hand.
+type SamePair = (i64, i64, Decimal, Decimal, Option<i64>, bool, bool);
+
 /// Moves a statement account's operations onto the card account and removes it. An operation the
 /// card account already holds (same bank id) is dropped rather than duplicated, and the
 /// statement's balance history goes with it: it only ever showed that one statement's debt.
@@ -249,18 +258,43 @@ async fn merge_into(
     zone: chrono_tz::Tz,
 ) -> Result<(), EbError> {
     // The bank import keys an operation by `external_transaction_id` plus content, since some
-    // banks reuse a reference (V88): a row is the same only with the same date and label too.
-    // Older rows by `external_id`, which a unique index guards per account.
-    db::query(
-        "DELETE FROM transaction WHERE id IN (SELECT d.id FROM transaction d \
+    // banks reuse a reference (V88): a row is the same only with the same date, label and amount
+    // too. Amounts compare in Rust: SQLite stores them as text. A category the member set by hand
+    // on the copy that goes moves to the one that stays, unless that one has its own.
+    let pairs: Vec<SamePair> = db::query_as(
+        "SELECT d.id, k.id, d.amount, k.amount, d.category_id, d.category_manual, \
+         k.category_manual FROM transaction d \
          JOIN transaction k ON k.external_transaction_id = d.external_transaction_id \
          AND k.date = d.date AND k.description = d.description \
-         WHERE d.account_id = $1 AND k.account_id = $2 AND d.external_transaction_id IS NOT NULL)",
+         WHERE d.account_id = $1 AND k.account_id = $2 AND d.external_transaction_id IS NOT NULL \
+         ORDER BY d.id, k.id",
     )
     .bind(duplicate.id)
     .bind(kept.id)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
+    let mut removed = Vec::new();
+    let mut claimed = Vec::new();
+    for (copy, stays, copy_amount, stays_amount, category, copy_manual, stays_manual) in pairs {
+        if copy_amount != stays_amount || removed.contains(&copy) || claimed.contains(&stays) {
+            continue;
+        }
+        if copy_manual && !stays_manual {
+            db::query(
+                "UPDATE transaction SET category_id = $2, category_manual = true WHERE id = $1",
+            )
+            .bind(stays)
+            .bind(category)
+            .execute(&mut *conn)
+            .await?;
+        }
+        db::query("DELETE FROM transaction WHERE id = $1")
+            .bind(copy)
+            .execute(&mut *conn)
+            .await?;
+        removed.push(copy);
+        claimed.push(stays);
+    }
     db::query(
         "DELETE FROM transaction WHERE account_id = $1 AND external_id IS NOT NULL \
          AND external_id IN (SELECT external_id FROM transaction \
@@ -279,6 +313,17 @@ async fn merge_into(
         .bind(duplicate.id)
         .execute(&mut *conn)
         .await?;
+    // A debt or a peer loan linked to the statement account follows it to the card (a soft delete
+    // would unlink it).
+    for table in ["debt", "peer_loan_terms"] {
+        db::query(&format!(
+            "UPDATE {table} SET linked_account_id = $2 WHERE linked_account_id = $1"
+        ))
+        .bind(duplicate.id)
+        .bind(kept.id)
+        .execute(&mut *conn)
+        .await?;
+    }
     // Without its uid, the removed row never reads as a card the member deleted.
     db::query("UPDATE account SET external_account_id = NULL WHERE id = $1")
         .bind(duplicate.id)

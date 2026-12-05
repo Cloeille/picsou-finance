@@ -52,6 +52,11 @@ type Resource = (&'static str, Value, Value, Vec<Value>);
 
 /// Mounts the session, after `change` adjusted its resources, and syncs it once.
 async fn sync_with(b: &Bank, change: impl FnOnce(&mut Vec<Resource>)) {
+    sync_failing(b, change, &[]).await;
+}
+
+/// As `sync_with`, the transactions of the `failing` uids answering an error.
+async fn sync_failing(b: &Bank, change: impl FnOnce(&mut Vec<Resource>), failing: &[&str]) {
     let mut accounts: Vec<Resource> = vec![
         (
             CURRENT,
@@ -115,6 +120,14 @@ async fn sync_with(b: &Bank, change: impl FnOnce(&mut Vec<Resource>)) {
         ));
     }
     b.server.reset().await;
+    for uid in failing {
+        Mock::given(method("GET"))
+            .and(path(format!("/accounts/{uid}/transactions")))
+            .respond_with(ResponseTemplate::new(500).set_body_string("{}"))
+            .with_priority(1)
+            .mount(&b.server)
+            .await;
+    }
     for (route, body) in routes {
         Mock::given(method("GET"))
             .and(path(route))
@@ -417,6 +430,15 @@ async fn a_card_taken_over_by_hand_is_left_alone() {
             None
         )
     );
+    // No second account for the same card next to the one the member manages.
+    let card_a: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM account WHERE deleted_at IS NULL AND external_account_id = $1",
+    )
+    .bind(A_JAN)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(card_a, 0);
 }
 
 #[tokio::test]
@@ -479,4 +501,135 @@ async fn merging_keeps_distinct_operations_that_share_a_reused_reference() {
 
     let (a, ..) = card(&b, A_JAN).await;
     assert_eq!(operations(&b, a).await, ["A1", "A2", "A3", "R", "R"]);
+}
+
+#[tokio::test]
+async fn a_deleted_latest_statement_wins_over_an_older_one_still_live() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    stored_statement(&b, A_DEC, "-120.00", req).await;
+    let latest = stored_statement(&b, A_JAN, "-80.00", req).await;
+    picsou::db::query("UPDATE account SET deleted_at = now() WHERE id = $1")
+        .bind(latest)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+
+    sync(&b).await;
+
+    // The December account is not given January's uid, which would undo the deletion.
+    let resurrected: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM account WHERE deleted_at IS NULL AND external_account_id = $1",
+    )
+    .bind(A_JAN)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(resurrected, 0);
+}
+
+#[tokio::test]
+async fn merging_keeps_operations_with_the_same_reference_date_and_label_but_another_amount() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let first = stored_statement(&b, A_DEC, "-120.00", req).await;
+    stored_operation(&b, first, "R", "-10.00").await;
+    let second = stored_statement(&b, A_JAN, "-80.00", req).await;
+    stored_operation(&b, second, "R", "-55.00").await;
+
+    sync(&b).await;
+
+    let (a, ..) = card(&b, A_JAN).await;
+    assert_eq!(operations(&b, a).await, ["A1", "A2", "A3", "R", "R"]);
+}
+
+#[tokio::test]
+async fn merging_keeps_a_category_the_member_set_on_the_copy_that_goes() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let first = stored_statement(&b, A_DEC, "-120.00", req).await;
+    stored_operation(&b, first, "R", "-10.00").await;
+    let second = stored_statement(&b, A_JAN, "-80.00", req).await;
+    stored_operation(&b, second, "R", "-10.00").await;
+    let category: i64 = picsou::db::query_scalar(
+        "INSERT INTO category (member_id, name, kind) VALUES ($1, 'Synthetic leisure', 'EXPENSE') \
+         RETURNING id",
+    )
+    .bind(b.member_id)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "UPDATE transaction SET category_id = $2, category_manual = true WHERE account_id = $1",
+    )
+    .bind(second)
+    .bind(category)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+
+    sync(&b).await;
+
+    let kept: Vec<(Option<i64>, bool)> = picsou::db::query_as(
+        "SELECT category_id, category_manual FROM transaction \
+         WHERE account_id = $1 AND external_transaction_id = 'R'",
+    )
+    .bind(first)
+    .fetch_all(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(kept, [(Some(category), true)]);
+}
+
+#[tokio::test]
+async fn merging_moves_a_debt_link_to_the_card() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let first = stored_statement(&b, A_DEC, "-120.00", req).await;
+    let second = stored_statement(&b, A_JAN, "-80.00", req).await;
+    let loan: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         created_at, updated_at) VALUES ($1, 'Loan', 'LOAN', 'EUR', -1000, true, '#000000', now(), now()) \
+         RETURNING id",
+    )
+    .bind(b.member_id)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO debt (account_id, borrowed_amount, member_id, linked_account_id) \
+         VALUES ($1, 1000, $2, $3)",
+    )
+    .bind(loan)
+    .bind(b.member_id)
+    .bind(second)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+
+    sync(&b).await;
+
+    let linked: Option<i64> =
+        picsou::db::query_scalar("SELECT linked_account_id FROM debt WHERE account_id = $1")
+            .bind(loan)
+            .fetch_one(&b.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(linked, Some(first));
+}
+
+#[tokio::test]
+async fn a_settlement_waits_until_the_statements_purchases_are_imported() {
+    let b = bank().await;
+    linked(&b).await;
+    // December's purchases cannot be fetched this sync: its debit stays an expense for now.
+    sync_failing(&b, |_| {}, &[A_DEC]).await;
+    assert_eq!(settlement_category(&b).await, None);
+
+    // Once they are, the debit is the card being paid.
+    sync(&b).await;
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
 }

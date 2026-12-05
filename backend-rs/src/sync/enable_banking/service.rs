@@ -882,6 +882,14 @@ async fn upsert_all(
                 );
                 continue;
             }
+            if adopted == statements::Adopted::Manual {
+                tracing::info!(
+                    "Skipping card externalId={} member={}: taken over by hand",
+                    fingerprint(Some(&d.external_id)),
+                    req.member_id
+                );
+                continue;
+            }
         }
         if let Some(response) = upsert_account(state, conn, d, req, transactions.as_ref()).await? {
             responses.push(response);
