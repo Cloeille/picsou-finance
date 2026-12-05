@@ -47,8 +47,8 @@ Radius, color, and control sizing come from `--radius` and the semantic color to
 
 ## 3. Layers stay separated
 
-- API calls only in `features/*/api.ts`; domain hooks only in `features/*/hooks.ts`. No `fetch` in
-  components, no server state in Zustand/Context (TanStack Query only). — [frontend.md](./conventions/frontend.md)
+- API calls and query hooks live in `features/` (`layer-guardrails.test.ts` checks pages and
+  components); no server state in Zustand/Context (TanStack Query only). — [frontend.md](./conventions/frontend.md)
 - Backend: ports only for swappable providers. — [ADR](./decisions/2026-11-02-ports-only-for-swappable-providers.md)
 
 ## 4. Migrations and versioning

@@ -47,10 +47,10 @@ describe('telemetry SDK lifecycle', () => {
     expect(fetchSpy.mock.calls[0][1]).toMatchObject({ method: 'POST' })
 
     // Reinitialization must not wait for an SDK close that outlives its deadline.
-    const reinitStartedAt = Date.now()
+    const reinitStartedAt = performance.now()
     const reinit = initTelemetry(CONFIG)
     await expect(reinit).resolves.toBeUndefined()
-    expect(Date.now() - reinitStartedAt).toBeLessThan(2_500)
+    expect(performance.now() - reinitStartedAt).toBeLessThan(2_500)
     expect(Sentry.getClient()).toBeDefined()
 
     releaseFetch()

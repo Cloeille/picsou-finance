@@ -4,6 +4,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { PeriodNavigator } from './PeriodNavigator'
 
+// A fixed day: these tests must not change result with the calendar.
+const NOW = new Date('2026-06-15T10:00:00')
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 // ─── Hoisted mock config (accessible inside vi.mock factory) ─────────────────
 
 const mockSettings = vi.hoisted(() => ({ cycleStartDay: 1 }))
@@ -63,7 +73,7 @@ function cb(spy: AnchorSpy): (anchorIso: string) => void {
 
 // ─── Helper: today as YYYY-MM-DD (mirrors component logic) ────────────────────
 function getTodayIso(): string {
-  const d = new Date()
+  const d = new Date(NOW)
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }

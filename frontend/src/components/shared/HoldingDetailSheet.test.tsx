@@ -2,11 +2,21 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
 import type { PortfolioLine } from '@/features/accounts/hooks'
 import type { HoldingResponse } from '@/types/api'
 import { POSITIVE_AMOUNT_CLASS } from '@/lib/money'
+
+// A fixed day: these tests must not change result with the calendar.
+const NOW = new Date('2026-06-15T10:00:00')
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const { priceHistory, priceIntraday, isMobileMock } = vi.hoisted(() => ({
   priceHistory: vi.fn(),
@@ -72,7 +82,7 @@ const { HoldingDetailSheet } = await import('./HoldingDetailSheet')
 const { holdingToPortfolioLine } = await import('@/features/accounts/hooks')
 
 function recentDate(daysAgo: number): string {
-  const date = new Date(Date.now() - daysAgo * 86_400_000)
+  const date = new Date(NOW.getTime() - daysAgo * 86_400_000)
   return date.toISOString().slice(0, 10)
 }
 
