@@ -282,19 +282,24 @@ class DownloadExportTest(unittest.IsolatedAsyncioTestCase):
         confirmed = json.dumps({"identifier": json.dumps({"channel": "ExportChannel", "profile_id": 1}),
                                 "type": "confirm_subscription"})
 
+        asked_before_confirmation = []
+        confirmation: list[asyncio.Task] = []
+
         async def goto(*_):
             async def confirm_later():
                 await asyncio.sleep(0.05)
-                self.assertEqual(page.asked, [])  # nothing asked before the confirmation
+                asked_before_confirmation.extend(page.asked)
                 for listener in page.listeners["websocket"]:
                     listener(SimpleNamespace(on=lambda _e, handler: handler(confirmed)))
-            asyncio.ensure_future(confirm_later())
+            confirmation.append(asyncio.ensure_future(confirm_later()))
 
         response = SimpleNamespace(status=200, headers={}, body=AsyncMock(return_value=b"xlsx"))
         context = SimpleNamespace(request=SimpleNamespace(get=AsyncMock(return_value=response)))
         with patch.object(main, "_goto", side_effect=goto), patch.object(main, "SUBSCRIBE_TIMEOUT_SECONDS", 5):
             started = asyncio.get_running_loop().time()
             await main._download_export(page, context, main.INVESTMENTS_URL, "#export-button")
+        await confirmation[0]  # the confirmation ran, so its record is complete
+        self.assertEqual(asked_before_confirmation, [])  # nothing asked before the confirmation
         self.assertEqual(page.asked, [("click", "click")])
         self.assertLess(asyncio.get_running_loop().time() - started, 1)  # did not wait for the timeout
 
