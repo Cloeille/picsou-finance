@@ -86,8 +86,9 @@ pub mod policies {
         SOFIDY_AUTH = "sofidyAuthBuckets": [5 / 15];
         GEOCODE = "geocodeBuckets": [60 / 1];
         FORTUNEO_AUTH = "fortuneoAuthBuckets": [5 / 15];
-        AMEX_AUTH = "amexAuthBuckets": [5 / 15];
         AMEX_WEBVIEW = "amexWebviewBuckets": [10 / 15];
+        // The view socket reconnects by itself (5 s, doubling): a login needs a handful, a flood is refused.
+        AMEX_WEBVIEW_VIEW = "amexWebviewViewBuckets": [30 / 15];
         IBKR_SYNC = "ibkrSyncBuckets": [6 / 1];
         SIMPLEFIN_REQUEST = "simplefinRequestBuckets": [6 / 1];
         WISE_REQUEST = "wiseRequestBuckets": [6 / 1];

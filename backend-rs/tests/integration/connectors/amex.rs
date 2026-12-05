@@ -7,7 +7,7 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, count, d, member, n, session_of, settle, store_session,
 };
 
 const URL: &str = "AMEX_AUTH_URL";
@@ -87,147 +87,27 @@ async fn status_without_a_session_is_inactive_and_idle() {
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, _) = admin(&app).await;
 
+    // A configured sidecar offers the remote-browser login, so the status advertises it.
     assert_eq!(
         status(&client).await,
-        json!({ "isActive": false, "syncStatus": "IDLE" })
+        json!({ "isActive": false, "syncStatus": "IDLE", "webviewLoginSupported": true })
     );
 }
 
 #[tokio::test]
-async fn initiate_sends_the_chosen_code_channel_and_relays_the_challenge() {
-    let sidecar = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/initiate"))
-        .and(body_json(
-            json!({ "userId": "jdoe", "password": "secret", "method": "email" }),
-        ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "processId": "p-1", "mfaRequired": true, "mfaType": "OTP", "sessionState": null
-        })))
-        .expect(1)
-        .mount(&sidecar)
-        .await;
-    let app = app_with_sidecar(URL, &sidecar).await;
-    let (client, member_id) = admin(&app).await;
-
-    let response = client
-        .post("/api/amex/auth/initiate")
-        .json(&json!({ "login": "jdoe", "password": "secret", "method": "email" }))
-        .send()
-        .await;
-
-    assert_eq!(response.status, 200);
-    assert_eq!(
-        response.json(),
-        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "OTP" })
-    );
-    assert!(session_of(&app, BANK, member_id).await.is_none());
-}
-
-#[tokio::test]
-async fn initiate_and_complete_validate_before_calling_the_sidecar() {
-    let sidecar = MockServer::start().await;
-    let app = app_with_sidecar(URL, &sidecar).await;
-    let (client, _) = admin(&app).await;
-
-    let push = client
-        .post("/api/amex/auth/initiate")
-        .json(&json!({ "login": "jdoe", "password": "secret", "method": "push" }))
-        .send()
-        .await;
-    let otp = client
-        .post("/api/amex/auth/complete")
-        .json(&json!({ "processId": "p-1", "otp": "12ab" }))
-        .send()
-        .await;
-    let blank = client
-        .post("/api/amex/auth/initiate")
-        .json(&json!({ "login": " ", "password": "x".repeat(101) }))
-        .send()
-        .await;
-
-    assert_eq!(push.status, 422);
-    assert_eq!(push.json()["errors"]["method"], "must match \"sms|email\"");
-    assert_eq!(otp.status, 422);
-    assert_eq!(otp.json()["errors"]["otp"], "must match \"\\d{4,10}\"");
-    assert_eq!(blank.status, 422);
-    let errors = &blank.json()["errors"];
-    assert_eq!(errors["login"], "must not be blank");
-    assert_eq!(errors["password"], "size must be between 0 and 100");
-    assert_eq!(errors["method"], "must not be blank");
-    assert!(sidecar.received_requests().await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn complete_maps_a_rejected_code_to_invalid_otp() {
-    let sidecar = MockServer::start().await;
-    fail(
-        &sidecar,
-        "/complete",
-        401,
-        json!({ "detail": "unauthorized" }),
-    )
-    .await;
-    let app = app_with_sidecar(URL, &sidecar).await;
-    let (client, _) = admin(&app).await;
-
-    let response = client
-        .post("/api/amex/auth/complete")
-        .json(&json!({ "processId": "p-1", "otp": "000000" }))
-        .send()
-        .await;
-
-    assert_eq!(response.status, 422);
-    assert_eq!(response.json()["code"], "INVALID_OTP");
-    assert_eq!(
-        response.json()["detail"],
-        "Amex rejected the verification code"
-    );
-}
-
-#[tokio::test]
-async fn sixth_authentication_attempt_from_the_same_ip_is_rate_limited() {
+async fn the_remote_login_imports_the_full_history_of_the_card() {
     let sidecar = MockServer::start().await;
     answer(
         &sidecar,
-        "/initiate",
-        json!({ "processId": "p", "mfaRequired": true, "mfaType": "OTP" }),
+        "/remote/start",
+        json!({ "processId": "p-1", "status": "WAITING_LOGIN" }),
     )
     .await;
-    let app = app_with_sidecar(URL, &sidecar).await;
-    let (client, _) = admin(&app).await;
-    let body = json!({ "login": "jdoe", "password": "secret", "method": "sms" });
-
-    for _ in 0..5 {
-        let ok = client
-            .post("/api/amex/auth/initiate")
-            .json(&body)
-            .send()
-            .await;
-        assert_eq!(ok.status, 200);
-    }
-    let limited = client
-        .post("/api/amex/auth/initiate")
-        .json(&body)
-        .send()
-        .await;
-
-    assert_eq!(limited.status, 429);
-    assert_eq!(
-        limited.json()["detail"],
-        "Too many American Express authentication attempts. Please wait before retrying."
-    );
-    assert_eq!(sidecar.received_requests().await.unwrap().len(), 5);
-}
-
-#[tokio::test]
-async fn completion_imports_the_full_history_of_the_card() {
-    let sidecar = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/complete"))
-        .and(body_json(json!({ "processId": "p-1", "otp": "123456" })))
+    Mock::given(method("GET"))
+        .and(path("/remote/status/p-1"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({ "sessionState": "plain-state" })),
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "status": "DONE", "sessionState": "plain-state" })),
         )
         .mount(&sidecar)
         .await;
@@ -249,15 +129,15 @@ async fn completion_imports_the_full_history_of_the_card() {
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
 
-    let response = client
-        .post("/api/amex/auth/complete")
-        .json(&json!({ "processId": "p-1", "otp": "123456" }))
-        .send()
-        .await;
+    assert_eq!(
+        client.post("/api/amex/webview/start").send().await.status,
+        200
+    );
+    let response = client.get("/api/amex/webview/status/p-1").send().await;
     settle(&app).await;
 
-    assert_eq!(response.status, 200);
-    assert_eq!(response.json()["isActive"], true);
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.json()["status"], "SYNCING");
     assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
     let (name, kind, provider, color, balance, due, due_date, points): (
         String,
@@ -689,21 +569,12 @@ async fn the_scheduler_entry_reports_queued_or_not_connected() {
 }
 
 #[tokio::test]
-async fn webview_endpoints_are_desktop_only_and_drive_full_sync_on_desktop() {
-    // Web/Docker mode (PICSOU_DESKTOP unset): status omits webviewLoginSupported and routes 404.
+async fn desktop_webview_keeps_the_bridge_paths_and_drives_full_sync() {
+    // Docker mode (PICSOU_DESKTOP unset) also advertises the login: see amex_remote.rs.
     let sidecar = MockServer::start().await;
     let web_app = app_with_sidecar(URL, &sidecar).await;
     let (web_client, _) = admin(&web_app).await;
-    let web_st = status(&web_client).await;
-    assert!(web_st.get("webviewLoginSupported").is_none());
-    assert_eq!(
-        web_client
-            .post("/api/amex/webview/start")
-            .send()
-            .await
-            .status,
-        404
-    );
+    assert_eq!(status(&web_client).await["webviewLoginSupported"], true);
 
     // Desktop mode (PICSOU_DESKTOP=true): status advertises webviewLoginSupported = true.
     let desktop_app = picsou::testing::TestApp::builder()
@@ -726,6 +597,7 @@ async fn webview_endpoints_are_desktop_only_and_drive_full_sync_on_desktop() {
     assert_eq!(started.status, 200, "{}", started.text());
     assert_eq!(started.header("cache-control"), Some("no-store"));
     assert_eq!(started.json()["processId"], "wv-amex-1");
+    assert!(started.json().get("remoteView").is_none());
 
     // Another member cannot poll or cancel the attempt.
     assert_eq!(

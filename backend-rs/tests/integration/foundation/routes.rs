@@ -40,6 +40,7 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/amex/webview/start"),
     ("GET", "/api/amex/webview/status/{}"),
     ("POST", "/api/amex/webview/cancel/{}"),
+    ("GET", "/api/amex/webview/view/{}"),
     ("POST", "/api/revolut/webview/start"),
     ("GET", "/api/revolut/webview/status/{}"),
     ("POST", "/api/revolut/webview/cancel/{}"),

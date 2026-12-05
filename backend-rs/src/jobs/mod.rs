@@ -138,7 +138,25 @@ pub fn spawn_schedulers(state: AppState, stop: watch::Receiver<bool>) -> Schedul
         ));
     }
 
-    // 5. 300 s fixed-delay stale Natixis sync recovery.
+    // 5. AMEX remote-browser profiles: 30 s after startup, then daily. Retries the deletions the
+    //    sidecar could not make when a connection was removed.
+    {
+        let s = state.clone();
+        let rx = stop.clone();
+        tasks.spawn(fixed_delay_loop(
+            Duration::from_secs(30),
+            Duration::from_secs(24 * 3600),
+            rx,
+            move || {
+                let s = s.clone();
+                async move {
+                    crate::connectors::amex::reconcile_remote_profiles(&s).await;
+                }
+            },
+        ));
+    }
+
+    // 6. 300 s fixed-delay stale Natixis sync recovery.
     {
         let s = state;
         let rx = stop;
