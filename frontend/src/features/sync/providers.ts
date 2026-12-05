@@ -18,10 +18,10 @@ import {
 import type { SidecarApi } from './api'
 import { ACCOUNT_VIEWS, syncKeys } from './keys'
 import type {
-  AmexOtpMethod,
   CaisseEpargneAuthCompleteResponse,
   CorumAuthInitResponse,
   CorumSessionStatus,
+  AmexSessionStatus,
   SidecarAuthInitResponse,
   SidecarSessionStatus,
 } from '@/types/api'
@@ -93,6 +93,12 @@ function loginFlow<TStatus, TInit>(api: SidecarApi<TStatus, TInit>) {
     clear: () => api.clearSession(),
   }
 }
+
+const neverInitiated: (vars: Credentials) => Promise<SidecarAuthInitResponse> = () =>
+  Promise.reject(new Error('American Express logs in through the remote browser only'))
+
+const neverCompletedAmex: (vars: SecondFactor) => Promise<AmexSessionStatus> = () =>
+  Promise.reject(new Error('American Express logs in through the remote browser only'))
 
 const neverCompleted: (vars: SecondFactor) => Promise<CorumSessionStatus> = () =>
   Promise.reject(new Error('CORUM requires no second factor'))
@@ -218,9 +224,9 @@ export const sidecarProviders = {
     queryKey: syncKeys.amex(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
     getStatus: () => amexApi.getStatus(),
-    initiate: ({ login, password, method }: Credentials) =>
-      amexApi.initiateAuth(login, password, method as AmexOtpMethod),
-    complete: ({ processId, code }: SecondFactor) => amexApi.completeAuth(processId, code ?? ''),
+    // The login only runs in the remote browser (Docker) or the Desktop WebView: the panel requires these two.
+    initiate: neverInitiated,
+    complete: neverCompletedAmex,
     sync: () => amexApi.sync(),
     clear: () => amexApi.clearSession(),
     refreshOnClear: [],

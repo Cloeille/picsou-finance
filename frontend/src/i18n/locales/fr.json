@@ -2372,13 +2372,23 @@
         "originNotSecure": "Louve Invest exige que Picsou soit ouvert en HTTPS. Ouvrez Picsou par son adresse HTTPS et reconnectez-vous."
       }
     },
+    "remoteView": {
+      "screen": "Navigateur distant",
+      "input": "Saisie au clavier",
+      "placeholder": "Touchez ici pour taper",
+      "scrollUp": "Défiler vers le haut",
+      "scrollDown": "Défiler vers le bas",
+      "backspace": "Effacer",
+      "tab": "Tabulation",
+      "enter": "Entrée",
+      "hint": "Vous cherchez votre code dans une autre appli ? Revenez ici, la connexion vous attend.",
+      "connecting": "Connexion à l’écran distant…",
+      "reconnecting": "Connexion perdue. Nouvel essai bientôt…"
+    },
     "amex": {
       "title": "American Express",
       "login": "Identifiant",
       "password": "Mot de passe",
-      "otpMethod": "Recevoir le code par",
-      "otpMethodSms": "SMS",
-      "otpMethodEmail": "E-mail",
       "otpCode": "Code à usage unique",
       "otpPrompt": "Saisissez le code envoyé par American Express.",
       "connect": "Se connecter",
@@ -2407,6 +2417,7 @@
       "recoverHistory": "Récupérer l’historique disponible",
       "recoveringHistory": "Récupération de l’historique…",
       "webview": {
+        "remoteWaiting": "Connectez-vous dans le navigateur ci-dessous.",
         "hint": "Connectez-vous directement sur le portail officiel American Express dans une fenêtre dédiée. Picsou ne voit jamais vos identifiants.",
         "connect": "Se connecter sur American Express",
         "reconnect": "Reconnecter American Express",

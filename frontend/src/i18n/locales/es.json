@@ -1897,13 +1897,23 @@
         "invalidCode": "Código SMS incorrecto. Compruébalo y vuelve a escribirlo."
       }
     },
+    "remoteView": {
+      "screen": "Navegador remoto",
+      "input": "Entrada de teclado",
+      "placeholder": "Toca aquí para escribir",
+      "scrollUp": "Desplazar hacia arriba",
+      "scrollDown": "Desplazar hacia abajo",
+      "backspace": "Retroceso",
+      "tab": "Tabulador",
+      "enter": "Intro",
+      "hint": "¿Buscas tu código en otra aplicación? Vuelve aquí, el inicio de sesión espera.",
+      "connecting": "Conectando con la pantalla remota…",
+      "reconnecting": "Conexión perdida. Nuevo intento en breve…"
+    },
     "amex": {
       "title": "American Express",
       "login": "Identificador",
       "password": "Contraseña",
-      "otpMethod": "Recibir el código por",
-      "otpMethodSms": "SMS",
-      "otpMethodEmail": "Correo electrónico",
       "otpCode": "Código de un solo uso",
       "otpPrompt": "Introduzca el código enviado por American Express.",
       "connect": "Conectar",
@@ -1932,6 +1942,7 @@
       "recoverHistory": "Recuperar historial disponible",
       "recoveringHistory": "Recuperando historial…",
       "webview": {
+        "remoteWaiting": "Inicia sesión en el navegador de abajo.",
         "hint": "Inicia sesión directamente en el portal oficial de American Express en una ventana dedicada. Picsou nunca ve tus credenciales.",
         "connect": "Conectar con American Express",
         "reconnect": "Reconectar American Express",

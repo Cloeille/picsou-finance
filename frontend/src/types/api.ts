@@ -1669,14 +1669,11 @@ export type AmexErrorCode =
   | 'INVALID_DATA'
   | 'INTERNAL_ERROR'
 
-export type AmexOtpMethod = 'sms' | 'email'
-
-/** `mfaType` is always `OTP` when a one-time code was sent (SMS or e-mail). */
-export type AmexAuthInitResponse = SidecarAuthInitResponse
-
 export interface AmexWebviewStartResponse {
   processId: string
   status: 'WAITING_LOGIN'
+  /** True when the login runs in a remote browser to show in the panel (Docker), absent on Desktop. */
+  remoteView?: boolean
 }
 
 export interface AmexWebviewStatusResponse {
