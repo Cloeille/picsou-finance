@@ -15,16 +15,17 @@ src/
     layout/         AppSidebar, AppLayout
     ui/             shadcn/ui — DO NOT EDIT
     shared/         App-specific reusable (PageHeader, etc.)
-  stores/           Zustand (auth-store, app-store)
+  stores/           Zustand (auth, app settings, profile, setup flow, connectivity, desktop update)
+  hooks/            Generic UI hooks
   lib/              api-client.ts, utils.ts, constants.ts, query-client.ts
-  types/            api.ts (mirrors backend DTOs), app.ts (frontend-only)
+  types/            api.ts (mirrors backend DTOs)
   demo/             Demo mode interceptor + mock data
   i18n/             react-i18next (FR/EN/DE/ES) — SUPPORTED_LOCALES registry in locales.ts
 ```
 
 ## Key patterns
 
-**API layer (`frontend/src/lib/api-client.ts`):** Single Axios instance, `withCredentials: true`. Response interceptor silently refreshes on 401 (queues concurrent retries). Auth calls excluded to avoid loops. Feature-specific API functions live in `features/*/api.ts`.
+**API layer (`frontend/src/lib/api-client.ts`):** Main Axios instance, `withCredentials: true` (the public setup wizard uses its own client in `features/setup/api.ts`). Response interceptor silently refreshes on 401 (queues concurrent retries). Auth calls excluded to avoid loops. Feature-specific API functions live in `features/*/api.ts`.
 
 **Server state:** TanStack Query via hooks in `features/*/hooks.ts`. No Redux, no Context for server data. Query keys co-located in hook files. Stale times in `frontend/src/lib/constants.ts`.
 

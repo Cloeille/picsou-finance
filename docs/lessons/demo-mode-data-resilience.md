@@ -10,7 +10,7 @@ the dashboard, and the pocket-rename save flow failed silently — even though `
 catchable by TypeScript or unit tests.
 
 **Root cause 1 — `{}` is truthy.**
-The demo interceptor (`demoFetch`) returns `{}` when no registered handler matches a route.
+The demo interceptor (`createDemoAdapter` in `frontend/src/demo/index.ts`) returns `{}` when no registered handler matches a route.
 The `GET /history` aggregated route had no handler, so the PnL memo in `AccountsPage` and
 `NetWorthChart.filterByRange` received `{}` instead of an array. Code guarded with
 `data ?? []` or `if (!data)` let `{}` through: `{}.length` is `undefined`, `.filter` blows
@@ -64,7 +64,7 @@ the code has blind spots; a second pass by a different observer finds them.
   ```
 - **When adding a demo handler for a new route:** immediately verify in the browser, not
   just in unit tests. Check the Network tab for `{}` responses (or add a dev warning in
-  `demoFetch` for unmatched routes).
+  `createDemoAdapter` for unmatched routes).
 - **Smoke test discipline:** the validator must exercise the full user flow (open → interact
   → save → confirm result), not just initial page load. Builder ≠ validator.
 

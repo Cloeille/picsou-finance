@@ -28,59 +28,14 @@ V{n}__description.sql
 ```
 
 - `V` prefix for versioned migrations.
-- `{n}` is a sequential integer (1, 2, ..., 13 currently).
+- `{n}` is the next free integer on up-to-date `main` (`make new-migration` computes it); gaps exist.
 - Double underscore before the description.
 - Description in snake_case.
 
-### Existing migrations (V1-V32)
+### Existing migrations
 
-| File | Content |
-|------|---------|
-| `V1__init_schema.sql` | Core tables: `app_user`, `account`, `balance_snapshot`, `account_type` enum |
-| `V2__goals.sql` | `goal` table + `goal_account` join table |
-| `V3__requisitions.sql` | `requisition` table for bank connections |
-| `V4__trade_republic_session.sql` | `trade_republic_session` (dropped by V149; sessions moved to `sidecar_session`) |
-| `V5__tr_refresh_token.sql` | Refresh token column for TR sessions |
-| `V6__rename_gocardless_column.sql` | Rename `gocardless_account_id` to `external_account_id` |
-| `V7__goal_month_override.sql` | `goal_month_override` table |
-| `V9__crypto_exchange_session.sql` | `crypto_exchange_session` table |
-| `V10__wallet_address.sql` | `wallet_address` table |
-| `V11__account_holding.sql` | `account_holding` table |
-| `V12__transactions.sql` | `transaction` table |
-| `V13__goal_manual_contribution.sql` | `goal_manual_contribution` table |
-| `V14__price_snapshot.sql` | `price_snapshot` table (price cache history) |
-| `V15__widen_encrypted_columns.sql` | Widen encrypted secret columns for AES-GCM payloads |
-| `V16__finary_session.sql` | `finary_session` table |
-| `V17__requisition_last_synced_at.sql` | `last_synced_at` column on `requisition` |
-| `V18__snapshot_invested_amount.sql` | `invested_amount` column on `balance_snapshot` |
-| `V19__real_estate_and_debts.sql` | Real-estate accounts + `debt` linkage |
-| `V20__create_family_system.sql` | `family_member`, `sharing_settings`, `shared_resource` |
-| `V21__migrate_existing_data.sql` | Backfill `member_id` on all existing financial rows |
-| `V22__make_member_id_not_null.sql` | Enforce `member_id NOT NULL` after backfill |
-| `V23__bourso_session.sql` | `bourso_session` table (BoursoBank sidecar), folded into `sidecar_session` by V142 |
-| `V24__manual_transactions.sql` | Manual transaction support |
-| `V25__setup_state.sql` | First-launch Setup Wizard state |
-| `V26__setup_audit.sql` | Setup audit log |
-| `V27__loan_extra_fields.sql` | Loan amortization fields on `account` |
-| `V28__mfa_and_persistent_sessions.sql` | TOTP 2FA + rotating Remember-Me tokens |
-| `V29__app_user_token_version.sql` | `token_version` claim column for stateless invalidation |
-| `V30__account_soft_delete.sql` | Soft-delete (`deleted_at`) on `account` |
-| `V31__price_cleanup_gate.sql` | Gate column controlling price-snapshot cleanup |
-| `V32__goal_history_start.sql` | `history_start` column anchoring goal trajectory charts |
-| … | Later numbered migrations continue sequentially (V37+) |
-| `V119__widen_holding_ticker.sql` | `account_holding.ticker` 30→100, `name` 100→255 (Finary RealT codes) |
-| `V121__cic_session.sql` | CIC session, encrypted credentials, and persisted sync status |
-| `V122__crypto_asset.sql` | `crypto_asset` registry: curated CoinGecko tickers, plus coins learned at runtime |
-| `V142__sidecar_session.sql` | One `sidecar_session` table replaces the ten sidecar session tables (after V124–V127 of CORUM Life and V128 of SSO); rows copied as stored, CORUM stored login and Life ambiguous count included (inconsistent CORUM/Sofidy failure states repaired), per-bank error-code CHECK generated from `SidecarBank` |
-| `V145__caisse_epargne_stored_identifier.sql` | `sidecar_session.encrypted_credentials` is also allowed for `CAISSE_EPARGNE`: the encrypted Caisse d'Epargne identifier (never the password) |
-| `V146__natixis_sidecar_session.sql` | Natixis Interépargne joins `sidecar_session`: its bank and its error-code branch are added to the CHECKs; no table of its own, so no copy |
-| `V147__banque_populaire_sidecar_session.sql` | Banque Populaire joins `sidecar_session`: `region` column with `ck_sidecar_session_region` (set for `BANQUE_POPULAIRE`, null otherwise), bank added to the bank, unsupported-contracts and error-code CHECKs; `banque_populaire_session` (V134) rows copied as stored, then dropped |
-| `V148__banque_populaire_stored_identifier.sql` | `sidecar_session.encrypted_credentials` is also allowed for `BANQUE_POPULAIRE`: the encrypted Banque Populaire identifier of the last successful login (never the password) |
-| `V149__trade_republic_sidecar_session.sql` | Trade Republic joins `sidecar_session` (bank and error-code CHECKs widened, Banque Populaire kept); `trade_republic_session` dropped, members reconnect once |
-| `V150__bnp_sidecar_session.sql` | BNP Paribas / Hello bank! joins `sidecar_session` (bank and error-code CHECKs rebuilt from V149 with `BNP` added); no table of its own, so nothing to copy |
-| `V153__louve_invest_sync.sql` | `louve_connection` (one row per member: encrypted token set, status, grant generation, last sync, pending OAuth attempt), like `wise_connection`; `scpi_position.louve_fund_code` + per-member unique index; `LOUVE` provider and `UNSUPPORTED_OWNERSHIP` outcome on `scpi_provider_fund`. The instance's Louve client ids live in `app_setting` (`louve.client-id:<sha-256 of the redirect URI>`), not in a table |
-
-Note: V8 is absent by design (skipped — never rolled into another migration). Numbering after V32 is not contiguous (V33–V36 unused).
+The migrations are the files of `backend-rs/migrations/` (PostgreSQL) and
+`backend-rs/src/db/sqlite/migrations/` (SQLite). Some numbers are absent by design.
 
 ### Writing a new migration
 
@@ -129,12 +84,12 @@ the legacy renumbering in `backend-rs/src/db/flyway.rs` and
 Example:
 
 ```sql
--- V13__goal_manual_contribution.sql
+-- V200__example.sql
 CREATE TABLE goal_manual_contribution (
     id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     goal_id BIGINT NOT NULL REFERENCES goal(id) ON DELETE CASCADE,
     year_month VARCHAR(7) NOT NULL,
-    amount NUMERIC(20, 2) NOT NULL,
+    amount NUMERIC(20, 8) NOT NULL,
     CONSTRAINT uk_goal_manual_contribution_goal_year UNIQUE (goal_id, year_month)
 );
 ```
@@ -171,7 +126,7 @@ once.
 | Monetary values | `NUMERIC(20, 8)` in SQL, `rust_decimal::Decimal` in Rust. `f32` and `f64` fail a test (`no_floats.rs`) |
 | Timestamps | `TIMESTAMPTZ` in SQL, `chrono::DateTime<Utc>` in Rust, taken from `state.clock`, never from the system clock |
 | Dates | `DATE` in SQL, `chrono::NaiveDate` in Rust |
-| Enums | PostgreSQL native enums (`CREATE TYPE ... AS ENUM`), a `string_enum!` type in Rust, cast in the query (`$4::account_type`) |
+| Enums | A `string_enum!` type in Rust. In SQL, older types are native enums cast in the query (`$4::account_type`); recent migrations use `VARCHAR` + `CHECK (... IN (...))` |
 | Nullable columns | `Option<T>` |
 | `created_at`, `updated_at` | set by the query, from the `now` the caller passes |
 | Foreign keys | Always `ON DELETE CASCADE` where appropriate |
