@@ -1,0 +1,6 @@
+# Every "now" comes from crate::clock, so tests can fix it (docs/conventions/testing.md).
+disallowed-methods = [
+  { path = "chrono::Utc::now", reason = "read time through state.clock (crate::clock::Clock)" },
+  { path = "chrono::Local::now", reason = "read time through state.clock (crate::clock::Clock)" },
+  { path = "std::time::SystemTime::now", reason = "read time through state.clock (crate::clock::Clock)" },
+]

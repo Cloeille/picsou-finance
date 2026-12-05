@@ -124,7 +124,7 @@ once.
 | Pattern | Convention |
 |---------|-----------|
 | Monetary values | `NUMERIC(20, 8)` in SQL, `rust_decimal::Decimal` in Rust. `f32` and `f64` fail a test (`no_floats.rs`) |
-| Timestamps | `TIMESTAMPTZ` in SQL, `chrono::DateTime<Utc>` in Rust, taken from `state.clock`, never from the system clock |
+| Timestamps | `TIMESTAMPTZ` in SQL, `chrono::DateTime<Utc>` in Rust, taken from `state.clock` (`clippy.toml` refuses `Utc::now`) |
 | Dates | `DATE` in SQL, `chrono::NaiveDate` in Rust |
 | Enums | A `string_enum!` type in Rust. In SQL, older types are native enums cast in the query (`$4::account_type`); recent migrations use `VARCHAR` + `CHECK (... IN (...))` |
 | Nullable columns | `Option<T>` |
@@ -194,6 +194,5 @@ Response types carry `#[serde_with::skip_serializing_none]` (a `null` field is o
 
 - **Never change the schema outside a migration**, and never edit a migration that shipped.
 - **Never use `f32` or `f64` for monetary values** — always `Decimal` / `NUMERIC(20, 8)`.
-- **Never read the system clock** in a query or a handler — use `state.clock`.
 - **Never skip `ON DELETE CASCADE`** on child table FKs unless orphan rows are intentional.
 - **Never use unnamed constraints** — always `CONSTRAINT uk_{table}_{columns}` / `idx_{table}_{columns}`.

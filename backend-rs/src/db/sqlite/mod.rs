@@ -1113,6 +1113,8 @@ fn execute_stmt(conn: &Connection, sql: &str, params: &[SqliteValue]) -> Result<
 }
 
 /// Registers the `now()` SQLite scalar UDF returning an RFC 3339 UTC microsecond timestamp string.
+// SQL `now()` is the database's clock on PostgreSQL too; moving it to state.clock is separate work.
+#[allow(clippy::disallowed_methods)]
 pub fn register_now_function(conn: &Connection) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS;
     conn.create_scalar_function("now", 0, flags, |_ctx| {

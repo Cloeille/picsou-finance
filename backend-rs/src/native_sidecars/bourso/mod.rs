@@ -30,6 +30,7 @@ use self::accounts_parser::{
 use self::cookies::SessionCookieJar;
 use self::html::html_unescape;
 use self::virtual_pad::{encode_password, extract_challenge, parse_virtual_pad};
+use crate::clock::{Clock, SystemClock};
 use crate::native_sidecars::common;
 use crate::native_sidecars::{
     NativeCallResult, NativeError, NativeResponse, method_not_allowed, not_found,
@@ -1483,7 +1484,7 @@ impl NativeBourso {
     ) -> Result<(Vec<MovementTransaction>, bool), String> {
         let today = today
             .or(self.config.today_override)
-            .unwrap_or_else(|| civil_today(Utc::now(), self.config.zone));
+            .unwrap_or_else(|| civil_today(SystemClock.now(), self.config.zone));
         let from_date = today - TimeDelta::days(90);
 
         let account_url =

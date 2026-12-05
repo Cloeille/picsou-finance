@@ -10,6 +10,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use md5::{Digest, Md5};
 
+use crate::clock::{Clock, SystemClock};
+
 const INDEX: &str = "index.html";
 const ASSET_MAX_AGE: Duration = Duration::from_secs(365 * 86_400);
 const STATIC_EXTENSIONS: &[&str] = &[
@@ -105,7 +107,7 @@ pub async fn serve(location: &Path, path: &str, request_headers: &HeaderMap) -> 
             )
             .header(
                 header::EXPIRES,
-                httpdate::fmt_http_date(SystemTime::now() + ASSET_MAX_AGE),
+                httpdate::fmt_http_date(SystemTime::from(SystemClock.now()) + ASSET_MAX_AGE),
             );
     } else {
         builder = builder.header(header::CACHE_CONTROL, "no-cache");

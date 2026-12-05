@@ -262,12 +262,16 @@ impl RateLimiter {
 mod tests {
     use std::sync::Arc;
 
+    use chrono::TimeZone;
+
     use super::*;
     use crate::clock::FixedClock;
 
     #[test]
     fn refills_the_whole_budget_each_period() {
-        let fixed = Arc::new(FixedClock::new(Utc::now()));
+        let fixed = Arc::new(FixedClock::new(
+            Utc.with_ymd_and_hms(2026, 1, 15, 10, 0, 0).unwrap(),
+        ));
         let limiter = RateLimiter::new(AppClock::new(fixed.clone(), chrono_tz::UTC));
         for _ in 0..5 {
             assert!(limiter.try_consume(&policies::LOGIN, "1.2.3.4"));
