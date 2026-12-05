@@ -108,6 +108,39 @@ class ComposeDatabaseIsolationTest(unittest.TestCase):
                 self.assertNotIn("db-net", service_block(name))
 
 
+class ComposeAmexNetworkIsolationTest(unittest.TestCase):
+    """amex-auth runs a member-driven browser: its API stays on a network shared with the app only."""
+
+    def _networks_of(self, service, compose_file):
+        match = re.search(r"(?ms)^    networks:\n(.*?)(?=^    [a-z][a-z0-9_-]*:|\Z)", service_block(service, compose_file))
+        self.assertIsNotNone(match, f"{service} must declare explicit networks in {compose_file.name}")
+        return re.findall(r"(?m)^      (?:- )?([a-z][a-z0-9-]*):?$", match.group(1))
+
+    def test_amex_auth_has_a_private_api_network_and_an_egress_network(self):
+        for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
+            with self.subTest(compose_file=compose_file.name):
+                self.assertEqual(self._networks_of("amex-auth", compose_file), ["amex-auth-net", "amex-egress"])
+                self.assertIn("amex-auth-net", self._networks_of("app", compose_file))
+
+    def test_the_amex_networks_are_declared_like_the_fortuneo_ones(self):
+        for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
+            networks = top_level_block("networks", compose_file)
+            for name, internal in (("amex-auth-net", True), ("amex-egress", False)):
+                with self.subTest(compose_file=compose_file.name, network=name):
+                    match = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", networks)
+                    self.assertIsNotNone(match, f"{name} not declared in {compose_file.name}")
+                    self.assertRegex(match.group(1), r"(?m)^    driver: bridge$")
+                    self.assertEqual(bool(re.search(r"(?m)^    internal: true$", match.group(1))), internal)
+
+    def test_no_other_sidecar_joins_the_amex_networks(self):
+        for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
+            for name in service_names(compose_file):
+                if name in {"app", "amex-auth"}:
+                    continue
+                with self.subTest(compose_file=compose_file.name, service=name):
+                    self.assertNotIn("amex-", service_block(name, compose_file).replace("amex-profiles", ""))
+
+
 class ComposeDatabaseHealthcheckTest(unittest.TestCase):
     def test_db_defines_pg_isready_healthcheck_and_app_waits_for_healthy(self):
         db = service_block("db")
@@ -142,7 +175,7 @@ class ComposeHardeningTest(unittest.TestCase):
                     if name.endswith("-auth")
                     and "SIDECAR_BASE: sidecar-camoufox" in service_block(name, compose_file)
                 ]
-                self.assertEqual(sorted(camoufox_services), ["amex-auth", "bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth"])
+                self.assertEqual(sorted(camoufox_services), ["bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth"])
                 for name in camoufox_services:
                     with self.subTest(service=name):
                         self.assertRegex(service_block(name, compose_file), r"(?m)^    init: true$")
@@ -159,7 +192,9 @@ class ComposeHardeningTest(unittest.TestCase):
                 self.assertGreaterEqual(len(sidecars), 11)
                 for name in sidecars:
                     block = service_block(name, compose_file)
-                    expected_mem = "256m" if "SIDECAR_BASE: sidecar-python" in block else "1g"
+                    # amex-auth is on the python base but runs a whole Firefox and Xvnc.
+                    browserless = "SIDECAR_BASE: sidecar-python" in block and name != "amex-auth"
+                    expected_mem = "256m" if browserless else "1g"
                     with self.subTest(service=name):
                         self.assertRegex(block, rf"(?m)^    mem_limit: {expected_mem}$")
                         self.assertRegex(block, r'(?m)^    cap_drop: \["ALL"\]$')

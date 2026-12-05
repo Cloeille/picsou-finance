@@ -21,11 +21,11 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 - **`cmes-auth`** — browserless Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. The backend reaches it at `CMES_AUTH_URL` (`sidecars.tsv` defaults to `http://cmes-auth:8001`); see [`cmes-epargne-salariale.md`](cmes-epargne-salariale.md).
 - **`natixis-auth`** — browserless Natixis Interépargne login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/natixis-auth`. The backend reaches it at `NATIXIS_AUTH_URL` (`sidecars.tsv` defaults to `http://natixis-auth:8001`); see [`natixis-interepargne.md`](natixis-interepargne.md).
 - **`cic-auth`** — browserless CIC online-banking login/2FA and account sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cic-auth`. The backend reaches it at `CIC_AUTH_URL` (`sidecars.tsv` defaults to `http://cic-auth:8001`); see [`cic-banking.md`](cic-banking.md).
-- **`amex-auth`** — American Express login and account sidecar, built with Camoufox/Firefox, published as `ghcr.io/cloeille/picsou-finance/amex-auth`.
+- **`amex-auth`** — American Express login and account sidecar, on the shared `sidecar-python` base plus Mozilla's `firefox` release and `tigervnc-standalone-server`, published as `ghcr.io/cloeille/picsou-finance/amex-auth`. The card member logs in in a Firefox shown through VNC; the `amex-profiles` volume mounted on `/data` keeps the Firefox profiles; see [`amex-sidecar.md`](amex-sidecar.md).
 - **`degiro-auth`** — browserless DEGIRO authentication and portfolio sidecar, published as `ghcr.io/cloeille/picsou-finance/degiro-auth`.
 
 All sidecars use the Docker workflow's shared `linux/amd64,linux/arm64` platforms
-and tag strategy. The shared AMEX/Revolut base pins Camoufox `152.0.4-beta.30`
+and tag strategy. The shared BNP/Revolut base pins Camoufox `152.0.4-beta.30`
 and selects the Linux archive matching the container architecture (`x86_64` or
 `arm64`). Its `services/base/pin_camoufox.py` pins every downloaded artifact to
 an immutable URL and verifies its SHA-256 digest before extracting or moving it
@@ -108,15 +108,15 @@ set (`services/base/requirements.txt`, `services/base/requirements-chromium.txt`
 fastapi, uvicorn, pydantic, httpx), `chromium` (the same plus upstream Playwright and
 Chromium in `/opt/playwright-browsers`), and `camoufox` (the same Python base plus
 Playwright 1.64.1, Camoufox 0.4.11, Firefox 152.0.4-beta.30 and Xvfb).
-AMEX, BNP Paribas and Revolut use `camoufox`, including the target CPU's x86_64 or arm64 browser.
+BNP Paribas and Revolut use `camoufox`, including the target CPU's x86_64 or arm64 browser.
 Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
 both service users; no IP-geolocation database is downloaded.
-A sidecar Dockerfile only adds its user and code.
+AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
 
 Camoufox protocol compatibility depends on the Firefox release pinned in
 `services/base/pin_camoufox.py`, not just the Camoufox Python package version.
 Keep browser-specific requirements separate even when their Playwright pins match.
-For browser updates, run `services/base/smoke_camoufox.py` in both AMEX and Revolut
+For browser updates, run `services/base/smoke_camoufox.py` in both BNP and Revolut
 images, in headless and headful modes on AMD64 and native ARM64, and run the
 Chromium navigation tests in `services/fortuneo-auth/test_navigation.py` and
 `services/bourse-direct-auth/test_navigation.py`. These offline checks cover
@@ -159,12 +159,16 @@ shared with the sidecars. The new `sidecar-camoufox` package must be public on
 GHCR after its first publication, as must the other bases. See
 [ADR 2026-10-21](../decisions/2026-10-21-shared-sidecar-base-image.md).
 
-The Camoufox entrypoint preserves AMEX's port 8001/display :98/screen 1366x768x24
+AMEX no longer uses that entrypoint. Its image starts uvicorn on port 8001 directly,
+and each login starts its own Xvnc display (numbers 20 to 199, a socket in a private
+directory, no TCP listener) and its own Firefox, stopped when the login ends.
+
+The Camoufox entrypoint preserves BNP's port 8001/display :98/screen 1366x768x24
 and Revolut's port 8002/display :99/screen 1280x1024x24, with a 65-second keep-alive.
 It clears stale display locks on restart and fails explicitly if Xvfb exits before
 its display is ready or has not become ready within five seconds. Xvfb is not
 supervised after that: if it exits later, the API keeps running and the next
-headful login fails until the container restarts. Revolut profiles still persist on the
+headful login (BNP or Revolut) fails until the container restarts. Revolut profiles still persist on the
 `revolut_profiles` volume. Its `revoauth` user stays at UID 999 so upgrades retain
 read/write access to existing volumes and their mode-700 member directories.
 The group is automatically allocated, and a test run inside the built Revolut image
@@ -198,6 +202,15 @@ provider access without exposing that API to the other containers. Custom
 remote sidecar URLs must use HTTPS; HTTP is accepted only for a single-label
 Compose service name or loopback development, the rule every sidecar adapter
 applies through `SidecarBaseUrl`.
+
+### AMEX sidecar networks
+
+`amex-auth` runs a Firefox a card member drives, so it is isolated like Fortuneo: its API is on
+`amex-auth-net`, an internal network shared only with the application, and `amex-egress` gives it
+outbound access to AMEX. No other container joins either network. Both Compose files declare them.
+The Helm chart cannot split networks; its `picsou-amex-auth` NetworkPolicy has an Egress rule
+instead (DNS, then TCP 443 to the public internet, with private, link-local, CGNAT and loopback
+ranges excluded).
 
 ### Opt-in connectors — Compose profiles
 
@@ -244,7 +257,7 @@ connector.
 - **Chromium profiles (8):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
 - **Camoufox profiles (3):** `amex`, `bnp`, `revolut`
 
-With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` declares no `networks:` key on `app` and no `fortuneo-auth-net` / `fortuneo-egress` split: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default` in the override (`networks: [default, proxy]`) so `app` can still reach the sidecars.
+With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` has no `fortuneo-auth-net` / `fortuneo-egress` split, and its `app` declares only `default` and `amex-auth-net` under `networks:`: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, `amex-auth` is the exception (its own `amex-auth-net` / `amex-egress` pair), and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default` and `amex-auth-net` in the override (`networks: [default, amex-auth-net, proxy]`) so `app` can still reach the sidecars, and point the proxy at the right network (for Traefik, the `traefik.docker.network` label), since `app` is then on three.
 
 ### Sidecar shared secret — `APP_SIDECAR_API_KEY`
 

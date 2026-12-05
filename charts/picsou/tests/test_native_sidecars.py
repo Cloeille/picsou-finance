@@ -167,6 +167,45 @@ class NativeSidecarsRenderTest(unittest.TestCase):
             self.assertIn(("NetworkPolicy", full), by_kind)
             self.assertIn(url_env, env)
 
+    def _amex_policy(self, *args):
+        return next(
+            r for r in self.resources(*args)
+            if r["kind"] == "NetworkPolicy" and r["metadata"]["name"] == "picsou-amex-auth"
+        )
+
+    def test_amex_auth_egress_is_limited_to_dns_and_public_https(self):
+        policy = self._amex_policy()
+        self.assertEqual(sorted(policy["spec"]["policyTypes"]), ["Egress", "Ingress"])
+        dns, internet = policy["spec"]["egress"]
+        self.assertEqual({(p["protocol"], p["port"]) for p in dns["ports"]}, {("UDP", 53), ("TCP", 53)})
+        self.assertEqual(
+            dns["to"][0]["namespaceSelector"]["matchLabels"], {"kubernetes.io/metadata.name": "kube-system"}
+        )
+        self.assertEqual([(p["protocol"], p["port"]) for p in internet["ports"]], [("TCP", 443)])
+        blocks = {b["ipBlock"]["cidr"]: set(b["ipBlock"].get("except", [])) for b in internet["to"]}
+        self.assertEqual(set(blocks), {"0.0.0.0/0", "::/0"})
+        self.assertGreaterEqual(
+            blocks["0.0.0.0/0"],
+            {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "127.0.0.0/8"},
+        )
+        self.assertGreaterEqual(blocks["::/0"], {"fc00::/7", "fe80::/10", "::1/128"})
+
+    def test_amex_auth_egress_extra_blocked_cidrs_are_appended(self):
+        policy = self._amex_policy("--set", "networkPolicy.amexEgress.extraBlockedCidrs={198.51.100.0/24}")
+        internet = policy["spec"]["egress"][1]
+        v4 = next(b["ipBlock"] for b in internet["to"] if b["ipBlock"]["cidr"] == "0.0.0.0/0")
+        self.assertIn("198.51.100.0/24", v4["except"])
+
+    def test_other_sidecars_keep_unrestricted_egress(self):
+        for r in self.resources():
+            if r["kind"] == "NetworkPolicy" and r["metadata"]["name"] != "picsou-amex-auth":
+                with self.subTest(policy=r["metadata"]["name"]):
+                    self.assertNotIn("Egress", r["spec"]["policyTypes"])
+
+    def test_amex_egress_policy_can_be_switched_off(self):
+        policy = self._amex_policy("--set", "networkPolicy.amexEgress.enabled=false")
+        self.assertEqual(policy["spec"]["policyTypes"], ["Ingress"])
+
 
 if __name__ == "__main__":
     unittest.main()
