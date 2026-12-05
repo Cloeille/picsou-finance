@@ -1,9 +1,12 @@
 //! IbkrConnection and IbkrConnectionRepository: one row per member holding the encrypted Flex
 //! token and query id, the last sync outcome and instant.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use std::collections::BTreeMap;
 
-use crate::db::{self, DbExec, DbFromRow};
+use chrono::{DateTime, NaiveDate, Utc};
+use rust_decimal::Decimal;
+
+use crate::db::{self, DbExec, DbFromRow, DbHandle};
 
 #[derive(Debug, Clone, PartialEq, Eq, DbFromRow)]
 pub struct IbkrConnection {
@@ -154,4 +157,39 @@ pub async fn delete_by_member<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::
         .execute(db)
         .await?;
     Ok(result.rows_affected() > 0)
+}
+
+/// Records each day's cash of an IBKR account (base currency), replacing a day already stored:
+/// a later statement of the same day is the more recent figure.
+pub async fn record_cash_days(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    days: &[(NaiveDate, Decimal)],
+) -> sqlx::Result<()> {
+    for (date, cash) in days {
+        db::query(
+            "INSERT INTO ibkr_cash_history (account_id, date, cash_eur) VALUES ($1, $2, $3) \
+             ON CONFLICT (account_id, date) DO UPDATE SET cash_eur = EXCLUDED.cash_eur",
+        )
+        .bind(account_id)
+        .bind(*date)
+        .bind(*cash)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Every stored day's cash of an IBKR account, by date.
+pub async fn cash_history<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<BTreeMap<NaiveDate, Decimal>> {
+    let rows: Vec<(NaiveDate, Decimal)> = db::query_as(
+        "SELECT date, cash_eur FROM ibkr_cash_history WHERE account_id = $1 ORDER BY date",
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
 }

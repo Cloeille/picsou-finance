@@ -126,6 +126,7 @@ pub async fn fetch_trades(
         let parsed = parse_trades(&statement)?;
         trades.executions.extend(parsed.executions);
         trades.cancelled.extend(parsed.cancelled);
+        trades.cash_days.extend(parsed.cash_days);
     }
     Ok(trades)
 }
@@ -570,12 +571,24 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
     Ok(result)
 }
 
-/// The trades of a statement: the executions, and the ids of the executions IBKR cancelled.
+/// The trades of a statement: the executions, the ids of the executions IBKR cancelled, and the
+/// cash of each day when the Cash Report is broken out by day.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IbkrTrades {
     pub executions: Vec<IbkrTrade>,
     /// origTradeID of every cancellation row ("BUY (Ca.)"): the execution it reverses.
     pub cancelled: Vec<String>,
+    /// The Cash Report's base-currency summary of each day, when the section is broken out by day.
+    pub cash_days: Vec<IbkrCashDay>,
+}
+
+/// An account's cash at the end of one day, every currency in the base currency: the
+/// `endingCash` of a Cash Report `BASE_SUMMARY` row covering that day alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IbkrCashDay {
+    pub account_id: String,
+    pub date: NaiveDate,
+    pub cash: Decimal,
 }
 
 /// The executed purchases and sales of a statement, in document order. Order and summary rows
@@ -644,7 +657,50 @@ pub fn parse_trades(statement: &str) -> AppResult<IbkrTrades> {
     Ok(IbkrTrades {
         executions: trades,
         cancelled,
+        cash_days: cash_days(&root),
     })
+}
+
+/// The day-by-day base-currency cash of a dated statement. A summary covering several days (the
+/// Cash Report without "Breakout by Day") gives one figure for the whole range, which cannot be
+/// spread over its days: it is left out, with a warning.
+fn cash_days(root: &Element) -> Vec<IbkrCashDay> {
+    let mut days = Vec::new();
+    let mut ranges = 0usize;
+    for statement in root.self_and_descendants("FlexStatement") {
+        let owner = non_blank(statement, "accountId");
+        for row in statement.descendants("CashReportCurrency") {
+            if !attr(row, "currency").is_some_and(|c| c.eq_ignore_ascii_case("BASE_SUMMARY")) {
+                continue;
+            }
+            let (Some(from), Some(to), Some(cash)) = (
+                date(row, "fromDate"),
+                date(row, "toDate"),
+                decimal(row, "endingCash"),
+            ) else {
+                continue;
+            };
+            if from != to {
+                ranges += 1;
+                continue;
+            }
+            let Some(account_id) = non_blank(row, "accountId").or_else(|| owner.clone()) else {
+                continue;
+            };
+            days.push(IbkrCashDay {
+                account_id,
+                date: to,
+                cash,
+            });
+        }
+    }
+    if ranges > 0 {
+        tracing::warn!(
+            "IBKR: the Cash Report covers {ranges} range(s) in one figure; enable its 'Breakout \
+             by Day' option to draw the cash in the history"
+        );
+    }
+    days
 }
 
 /// A Flex date: yyyyMMdd (IBKR's default) or yyyy-MM-dd; a time after ';' is ignored. The
@@ -917,6 +973,35 @@ mod tests {
             </FlexStatements></FlexQueryResponse>"#;
         let accounts = parse_open_positions(xml).expect("parsed");
         assert_eq!(accounts[0].cash, Some(d("250")));
+    }
+
+    #[test]
+    fn a_dated_statement_gives_the_cash_of_each_day_broken_out() {
+        let xml = r#"<FlexQueryResponse><FlexStatements count="2">
+            <FlexStatement accountId="U1" fromDate="20261126" toDate="20261202"><CashReport>
+              <CashReportCurrency currency="BASE_SUMMARY" fromDate="20261201" toDate="20261201" endingCash="100"/>
+              <CashReportCurrency currency="EUR" fromDate="20261201" toDate="20261201" endingCash="60"/>
+              <CashReportCurrency accountId="U1" currency="BASE_SUMMARY" fromDate="20261202" toDate="20261202" endingCash="250"/>
+            </CashReport><Trades/></FlexStatement>
+            <FlexStatement accountId="U2" fromDate="20260101" toDate="20261202"><CashReport>
+              <CashReportCurrency accountId="U2" currency="BASE_SUMMARY" fromDate="20260101" toDate="20261202" endingCash="900"/>
+            </CashReport><Trades/></FlexStatement>
+            </FlexStatements></FlexQueryResponse>"#;
+        let parsed = parse_trades(xml).expect("parsed");
+        let day = |id: &str, date: &str, cash: &str| IbkrCashDay {
+            account_id: id.to_owned(),
+            date: NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap(),
+            cash: d(cash),
+        };
+        // The row without accountId belongs to its statement; the per-currency row and U2's
+        // single figure for the whole range (no "Breakout by Day") are left out.
+        assert_eq!(
+            parsed.cash_days,
+            vec![
+                day("U1", "2026-12-01", "100"),
+                day("U1", "2026-12-02", "250")
+            ]
+        );
     }
 
     #[test]

@@ -38,6 +38,7 @@ const V10_ACCOUNT_TYPE_CROWDFUNDING: &str =
 const V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS: &str =
     include_str!("migrations/V11__widen_downstream_ticker_columns.sql");
 const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_history.sql");
+const V14_IBKR_CASH_HISTORY: &str = include_str!("migrations/V14__ibkr_cash_history.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -186,6 +187,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "ibkr trade history",
             sql: V12_IBKR_TRADE_HISTORY,
             checksum: sha256_checksum(V12_IBKR_TRADE_HISTORY),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "14",
+            description: "ibkr cash history",
+            sql: V14_IBKR_CASH_HISTORY,
+            checksum: sha256_checksum(V14_IBKR_CASH_HISTORY),
             mode: MigrationMode::Transactional,
         },
     ]

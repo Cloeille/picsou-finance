@@ -442,6 +442,13 @@ async fn import_trade_history(
         };
         apply_trades(&mut tx.as_handle(), &account, &history, now).await?;
         connection::mark_trades_fetched(&mut tx, account.id, history.fetched_through).await?;
+        let cash_days: Vec<(NaiveDate, Decimal)> = history
+            .cash_days
+            .iter()
+            .filter(|day| day.account_id == covered.ibkr_id)
+            .map(|day| (day.date, day.cash))
+            .collect();
+        connection::record_cash_days(&mut tx.as_handle(), account.id, &cash_days).await?;
         // The replay compares the trades with the stored holdings: they must be the ones the
         // statement the trades were fetched for wrote. If a sync changed them meanwhile, a sale
         // after `fetched_through` would read as shares gone without a trade; the next import,
@@ -470,8 +477,11 @@ async fn import_trade_history(
         // fatal: the history is drawn from the trades, it is not the import. Drawn up to the day
         // the trades were fetched through, never past it: a later day could miss its trades, and
         // a drawn day is not drawn again.
+        // The cash of each day the Cash Report gave (every import so far), so the past meets
+        // today's balance, which counts the cash too.
+        let cash_by_day = connection::cash_history(&mut tx.as_handle(), account.id).await?;
         let mut savepoint = tx.begin().await?;
-        match reconstruct::reconstruct(
+        match reconstruct::reconstruct_with_cash(
             &mut savepoint.as_handle(),
             &account,
             &*state.ledger.prices,
@@ -479,6 +489,7 @@ async fn import_trade_history(
             history.fetched_through + Days::new(1),
             now,
             state.clock.zone(),
+            &cash_by_day,
         )
         .await
         {
@@ -734,6 +745,9 @@ struct TradeHistory {
     accounts: Vec<Covered>,
     /// The last day asked: recorded on each covered account.
     fetched_through: NaiveDate,
+    /// Each covered account's cash by day, through `fetched_through` (Cash Report broken out by
+    /// day; empty without it).
+    cash_days: Vec<flex::IbkrCashDay>,
 }
 
 /// The trades of every account whose query carries the Trades section, through the day the
@@ -877,11 +891,22 @@ async fn fetch_trade_history(
         "IBKR: {} trade(s) reported since {from} for member {member_id}",
         lines.len()
     );
+    let cash_days = trades
+        .cash_days
+        .into_iter()
+        .filter(|day| day.date <= to)
+        .filter(|day| {
+            accounts
+                .iter()
+                .any(|covered| covered.ibkr_id == day.account_id)
+        })
+        .collect();
     Some(TradeHistory {
         lines,
         cancelled,
         accounts,
         fetched_through: to,
+        cash_days,
     })
 }
 
