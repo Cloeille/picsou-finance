@@ -37,7 +37,7 @@ from export_parser import (
     parse_wallet_export,
 )
 from fastapi import HTTPException
-from picsou_sidecar import configure_logging, create_app
+from picsou_sidecar import configure_logging, create_app, proxy_from_env
 from playwright.async_api import (
     Browser,
     BrowserContext,
@@ -393,7 +393,11 @@ async def _open(
 ) -> tuple[AsyncCamoufox, Browser, BrowserContext, Page]:
     """A guarded browser with an empty page, or raises having released it."""
     await _acquire_browser_slot()
-    camoufox = AsyncCamoufox(headless=False, humanize=True, os="linux", locale="fr-FR", block_webrtc=True)
+    # The proxy goes to the browser at launch: the export download (`context.request`) runs in the
+    # driver, outside the page, and would not follow HTTPS_PROXY otherwise.
+    camoufox = AsyncCamoufox(
+        headless=False, humanize=True, os="linux", locale="fr-FR", block_webrtc=True, proxy=proxy_from_env(),
+    )
     browser: Browser | None = None
     context: BrowserContext | None = None
     try:

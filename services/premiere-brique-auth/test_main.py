@@ -119,6 +119,19 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
         await self.guard.closing
 
 
+class LaunchTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_browser_is_launched_with_the_outbound_proxy(self):
+        page = SimpleNamespace()
+        context = SimpleNamespace(route=AsyncMock(), on=lambda *_: None, new_page=AsyncMock(return_value=page))
+        browser = SimpleNamespace(new_context=AsyncMock(return_value=context))
+        launched = SimpleNamespace(__aenter__=AsyncMock(return_value=browser), __aexit__=AsyncMock())
+        with patch.dict(os.environ, {"HTTPS_PROXY": "http://proxy.internal:3128"}), \
+                patch.object(main, "AsyncCamoufox", return_value=launched) as camoufox:
+            opened = await main._open()
+        self.addAsyncCleanup(main._close_resources, opened[2], opened[1], opened[0])
+        self.assertEqual(camoufox.call_args.kwargs["proxy"]["server"], "http://proxy.internal:3128")
+
+
 class TeardownTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_cancelled_close_finishes_before_the_slot_is_freed(self):
         await main._acquire_browser_slot()

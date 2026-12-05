@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from picsou_sidecar import KEY_HEADER, PendingStore, SafeFormatter, create_app, otp_field_detail, safe
+from picsou_sidecar import KEY_HEADER, PendingStore, SafeFormatter, create_app, otp_field_detail, proxy_from_env, safe
 from picsou_sidecar import contract
 
 
@@ -52,6 +52,60 @@ class LogSafetyTest(unittest.TestCase):
     def test_the_formatter_escapes_the_whole_record(self):
         record = logging.LogRecord("t", logging.INFO, __file__, 1, "path=%s", ("/a\nINFO:t:forged",), None)
         self.assertEqual(SafeFormatter("%(message)s").format(record), "path=/a\\nINFO:t:forged")
+
+
+_PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy")
+
+
+class ProxyFromEnvTest(unittest.TestCase):
+    def env(self, **values):
+        cleared = {name: "" for name in _PROXY_VARS}
+        return patch.dict(os.environ, {**cleared, **values})
+
+    def test_no_proxy_variable_means_a_direct_browser(self):
+        with self.env():
+            self.assertIsNone(proxy_from_env())
+
+    def test_https_proxy_and_its_bypass_list(self):
+        with self.env(HTTPS_PROXY="http://egress:3128", NO_PROXY="localhost,127.0.0.1"):
+            self.assertEqual(proxy_from_env(), {"server": "http://egress:3128", "bypass": "localhost,127.0.0.1"})
+
+    def test_lowercase_and_http_proxy_are_read_too(self):
+        for env in (
+            {"http_proxy": "http://egress:3128", "no_proxy": "localhost"},
+            {"http_proxy": "http://egress:3128", "NO_PROXY": "   ", "no_proxy": "localhost"},
+        ):
+            with self.subTest(env=env), self.env(**env):
+                self.assertEqual(proxy_from_env(), {"server": "http://egress:3128", "bypass": "localhost"})
+
+    def test_https_proxy_wins_over_http_proxy(self):
+        with self.env(HTTPS_PROXY="http://secure:3128", HTTP_PROXY="http://plain:3128"):
+            self.assertEqual(proxy_from_env()["server"], "http://secure:3128")
+
+    def test_credentials_are_split_out_of_the_server(self):
+        with self.env(HTTPS_PROXY="http://us%40er:p%3Ass@egress:3128"):
+            self.assertEqual(
+                proxy_from_env(),
+                {"server": "http://egress:3128", "username": "us@er", "password": "p:ss"},
+            )
+
+    def test_a_bare_host_port_gets_a_scheme(self):
+        with self.env(HTTPS_PROXY="egress:3128"):
+            self.assertEqual(proxy_from_env(), {"server": "http://egress:3128"})
+
+    def test_an_unusable_value_is_ignored(self):
+        for value in ("http://", "http://egress:abc", "http://egress:99999"):
+            with self.subTest(value=value), self.env(HTTPS_PROXY=value):
+                self.assertIsNone(proxy_from_env())
+
+    def test_no_proxy_star_means_a_direct_browser(self):
+        for env in ({"NO_PROXY": "*"}, {"no_proxy": " * "}, {"NO_PROXY": "localhost,*"}):
+            with self.subTest(env=env), self.env(HTTPS_PROXY="http://egress:3128", **env):
+                self.assertIsNone(proxy_from_env())
+
+    def test_an_ipv6_proxy_keeps_its_brackets(self):
+        with self.env(HTTPS_PROXY="http://[::1]:3128"):
+            self.assertEqual(proxy_from_env(), {"server": "http://[::1]:3128"})
 
 
 class FakeResource:

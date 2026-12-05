@@ -1914,30 +1914,28 @@ async fn a_line_with_an_isin_and_no_price_or_bank_value_is_unpriced() {
 }
 
 #[tokio::test]
-async fn a_line_with_an_isin_falls_back_to_its_ticker_when_isin_sources_return_nothing() {
+async fn a_line_with_an_isin_is_never_priced_by_its_ticker_when_isin_sources_return_nothing() {
     let f = Fixture::new().await;
-    // Domicile outside EURO_AREA + MARKET_CURRENCY (KY): ISIN sources return nothing, so the
-    // line falls back to its ticker quote instead of dropping to 0 EUR or freezing a bank total.
+    // Domicile outside EURO_AREA + MARKET_CURRENCY (KY): the ISIN sources return nothing. The
+    // ticker has a quote, and it is not read (#706): the line is unpriced.
     let manual = f.account(AccountType::CompteTitres, "0", eur()).await;
     f.hold(&manual, by_isin("BABA", "KYG017191142", "10")).await;
     let prices = StubPrices::new().equity("BABA", "100");
 
     let valuation = f.valuation(&prices, &manual).await;
 
-    assert_eq!(valuation.live_eur, d("1000"));
-    assert!(valuation.all_priced && valuation.any_priced && !valuation.any_stale);
+    assert_eq!(valuation.live_eur, d("0"));
+    assert!(!valuation.any_priced && !valuation.all_priced);
 
     let stored = holdings::find_by_account(&f.app.state.db, manual.id)
         .await
         .unwrap();
     let quotes = valuation::quotes_for(&prices, &manual, &stored, today()).await;
+    assert!(quotes.is_empty(), "{quotes:?}");
     let valued = valuation::value_holding(&manual, &stored[0], &quotes);
-    assert_eq!(valued.current_value_eur, Some(d("1000")));
-    assert_eq!(valued.price_as_of, Some(today()));
-    assert!(!valued.price_stale);
+    assert_eq!(valued.current_value_eur, None);
 
-    // On a synced provider-valued account, the fallback keeps all_priced=true so the account
-    // total updates live rather than freezing on account.current_balance.
+    // A synced line takes the bank's own value instead.
     let synced = f
         .account(
             AccountType::CompteTitres,
@@ -1956,20 +1954,35 @@ async fn a_line_with_an_isin_falls_back_to_its_ticker_when_isin_sources_return_n
 
     let synced_valuation = f.valuation(&prices, &synced).await;
 
-    assert_eq!(synced_valuation.live_eur, d("1000"));
-    assert!(synced_valuation.all_priced && synced_valuation.any_priced);
+    assert_eq!(synced_valuation.live_eur, d("950"));
+    assert!(synced_valuation.any_priced && !synced_valuation.all_priced);
 }
 
 #[tokio::test]
-async fn a_line_with_an_isin_falls_back_to_the_recorded_ticker_price_when_isin_sources_miss() {
+async fn quotes_for_never_asks_the_ticker_of_an_isin_line() {
+    let f = Fixture::new().await;
+    let account = f.account(AccountType::CompteTitres, "0", eur()).await;
+    f.hold(&account, by_isin("BABA", "KYG017191142", "10"))
+        .await;
+    let prices = StubPrices::new().equity("BABA", "100");
+
+    let stored = holdings::find_by_account(&f.app.state.db, account.id)
+        .await
+        .unwrap();
+    valuation::quotes_for(&prices, &account, &stored, today()).await;
+
+    assert!(prices.calls().is_empty(), "no ticker lookup at all");
+}
+
+#[tokio::test]
+async fn a_line_with_an_isin_ignores_the_price_recorded_for_its_ticker() {
     let f = Fixture::new().await;
     let account = f.account(AccountType::CompteTitres, "0", eur()).await;
     f.hold(&account, by_isin("AAPL", "US0378331005", "10"))
         .await;
-    let recorded_date = day("2026-03-14");
     picsou::db::query("INSERT INTO price_snapshot (ticker, date, price_eur) VALUES ($1, $2, $3)")
         .bind("AAPL")
-        .bind(recorded_date)
+        .bind(day("2026-03-14"))
         .bind(d("180"))
         .execute(&f.app.state.db)
         .await
@@ -1978,35 +1991,24 @@ async fn a_line_with_an_isin_falls_back_to_the_recorded_ticker_price_when_isin_s
 
     let valuation = f.valuation(&recorded, &account).await;
 
-    assert_eq!(valuation.live_eur, d("1800"));
-    assert!(valuation.all_priced && valuation.any_priced && valuation.any_stale);
-
-    let stored = holdings::find_by_account(&f.app.state.db, account.id)
-        .await
-        .unwrap();
-    let quotes = valuation::quotes_for(&recorded, &account, &stored, today()).await;
-    let valued = valuation::value_holding(&account, &stored[0], &quotes);
-    assert_eq!(valued.current_value_eur, Some(d("1800")));
-    assert_eq!(valued.price_as_of, Some(recorded_date));
-    assert!(valued.price_stale);
+    assert_eq!(valuation.live_eur, d("0"));
+    assert!(!valuation.any_priced);
 }
 
 #[tokio::test]
-async fn a_provider_valued_account_overrules_a_contradictory_ticker_fallback_when_isin_misses() {
+async fn a_provider_valued_line_with_an_isin_keeps_the_bank_value_when_isin_misses() {
     let f = Fixture::new().await;
     let pea = f.account(AccountType::Pea, "453.08", bourso_pea).await;
-    let provider_date = day("2026-03-14");
     f.hold(
         &pea,
         HoldingDraft {
             isin: Some(EURO_STOXX_BANKS.to_owned()),
-            provider_price_date: Some(provider_date),
+            provider_price_date: Some(day("2026-03-14")),
             ..mulyf()
         },
     )
     .await;
-    // ISIN sources return nothing; the ticker fallback hits MULYF (376.28 vs ~4.41 EUR), which
-    // the #690 provider guard overrules so the account and line keep the bank's figures.
+    // The ISIN sources return nothing; MULYF still has its grey-market quote, never read.
     let prices = StubPrices::new().equity("MULYF", "376.28");
 
     let valuation = f.valuation(&prices, &pea).await;
@@ -2020,11 +2022,11 @@ async fn a_provider_valued_account_overrules_a_contradictory_ticker_fallback_whe
         .await
         .unwrap();
     let quotes = valuation::quotes_for(&prices, &pea, &stored, today()).await;
+    assert!(!quotes.contains_key("MULYF"));
     let valued = valuation::value_holding(&pea, &stored[0], &quotes);
     assert_eq!(valued.current_value_eur, Some(d("353.08")));
     assert_eq!(valued.cost_basis_eur, Some(d("304.65")));
-    assert_eq!(valued.price_as_of, Some(provider_date));
-    assert!(valued.price_stale);
+    assert_eq!(valued.price_as_of, None);
 }
 
 #[tokio::test]

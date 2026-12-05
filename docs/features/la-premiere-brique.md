@@ -100,6 +100,8 @@ loan. One browser runs at a time.
 - The session is read with `context.cookies()`, never `storage_state()`: once LPB has written to
   localStorage, `storage_state()` opens a throwaway page with `bypassServiceWorker`, which Camoufox's
   Firefox refuses while the context blocks service workers (`bricks-auth` met the same refusal).
+- The browser is launched with the outbound proxy (`proxy_from_env`): the export download runs in
+  Playwright's driver, outside the page, and would not follow `HTTPS_PROXY` otherwise.
 - The cookie banner (Cookiebot) is not on the allowed hosts, so it never covers the form.
 - The app's scripts come from a CloudFront distribution: `*.cloudfront.net` is allowed for passive
   script, stylesheet and image loads only.
