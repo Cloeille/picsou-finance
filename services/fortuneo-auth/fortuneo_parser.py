@@ -422,12 +422,11 @@ def parse_portfolio_positions(html: str) -> list[dict[str, Any]]:
 
 
 # The legacy site keys accounts by its own hex `ca` identifier (31 or 32
-# lowercase digits), which is
-# a DIFFERENT identifier space from the modern Equipment API's `id` (a
-# 22-char base64-ish token). The `ca` values do not appear in the GraphQL
-# response. Passing an Equipment id as `ca`
-# does not error -- the portfolio page still renders, just without any
-# holdings -- so this has to be read from the legacy side.
+# lowercase digits), a DIFFERENT identifier space from the modern Equipment
+# API's `id` (a 22-char base64-ish token). The `ca` values do not appear in
+# the GraphQL response. Passing an Equipment id as `ca` does not error -- the
+# portfolio page still renders, just without any holdings -- so this has to
+# be read from the legacy side.
 #
 # The legacy home page (LEGACY_HOME_URL) links to every account's own
 # situation page, which is where the mapping comes from. Since late 2026 the
