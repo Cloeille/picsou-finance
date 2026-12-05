@@ -844,4 +844,47 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       'Avoid mix-blend-* utilities on repeating UI elements such as Avatar: they force GPU backdrop readbacks during scroll.',
     ).toEqual([])
   })
+
+  it('forbids raw neutral palette classes (gray, slate, zinc, neutral, stone): they bypass the theme tokens and dark mode', () => {
+    const rx = /\b(?:text|bg|border|ring|divide|fill|stroke|from|via|to|outline|placeholder|decoration|accent|caret)-(?:gray|slate|zinc|neutral|stone)-\d/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (rx.test(line)) violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+      }
+    }
+    expect(violations, 'Use semantic tokens (text-foreground, text-muted-foreground, bg-muted, border-border).').toEqual([])
+  })
+
+  it('never re-pills a text control: no rounded-full/xl/2xl/3xl className on the shadcn control primitives', () => {
+    // Tiles that are Buttons by role but cards by shape.
+    const allowlist = new Set(['components/shared/AddAccountModal.tsx'])
+    const rx = /<(?:Button|TabsTrigger|TabsList|DropdownMenuItem|DropdownMenuContent|SelectTrigger|SelectContent|Input|Toggle|ToggleGroupItem)\b[^<>]*?\brounded-(?:full|xl|2xl|3xl)\b/g
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (file.startsWith('components/ui/') || allowlist.has(file)) continue
+      for (const match of content.matchAll(rx)) {
+        violations.push(`${file}:${content.slice(0, match.index).split('\n').length}`)
+      }
+    }
+    expect(
+      violations,
+      'tailwind-merge keeps the last radius class, so a className overrides the primitive. Shape comes from --radius (docs/features/ui-control-shape-system.md).',
+    ).toEqual([])
+  })
+
+  it('never shows err.message or response.data.detail in pages and components: use formatApiError(err, t)', () => {
+    const rx = /\b(?:err|error|e)\??\.message\b(?![\w(])|\bresponse\??\.data\??\.detail\b/
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (!/^(pages|components)\//.test(file) || file.startsWith('components/ui/')) continue
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (rx.test(line) && !/\be\.rowNumber\b/.test(line)) violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+      }
+    }
+    expect(
+      violations,
+      'Axios err.message is "Request failed with status code N" and detail can leak backend internals (docs/conventions/error-handling.md).',
+    ).toEqual([])
+  })
 })

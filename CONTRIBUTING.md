@@ -70,8 +70,7 @@ accept the browser warning once.
   [`frontend/CLAUDE.md`](frontend/CLAUDE.md)) before coding. The
   non-negotiables live in [`docs/CODING_RULES.md`](docs/CODING_RULES.md).
 - **Database**: schema changes go through Flyway migrations
-  (`backend-rs/migrations/`) — never edit a migration that is on
-  `main`; add a new versioned file (numbering: see
+  (`backend-rs/migrations/`); add a new versioned file (numbering: see
   [Before you open a pull request](#before-you-open-a-pull-request)).
 - **i18n**: user-visible strings go through `useTranslation()`; add every new
   key to all four locale files (`fr`, `en`, `de`, `es`).
@@ -239,10 +238,8 @@ Documentation lives in `docs/` and is written in **English**:
   happens only for a very large update, decided by the maintainer.
 - **Migrations** take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=x`
   computes both PostgreSQL and SQLite versions). If another pull request merges first, renumber
-  your unmerged file; never renumber or edit a migration already on `main`.
-- **Changelog**: a user-visible change adds one fragment file in [`changelog.d/`](changelog.d/README.md)
-  (`<number or slug>.<section>.md`), not a line in `CHANGELOG.md`, so pull requests never conflict
-  on it. CI checks the fragments.
+  your unmerged file.
+- **Changelog**: [`changelog.d/`](changelog.d/README.md) fragments, not lines in `CHANGELOG.md`.
 - **Release flow (maintainers).** A release is a tag on `main`:
   1. Merge what is ready on `main`.
   2. Run `make changelog VERSION=x.y.z`: it moves the `changelog.d/` fragments and any entry
@@ -295,17 +292,15 @@ the checklist below.
    computes it for PostgreSQL and SQLite). Another open pull request may take the same number:
    whichever merges second renumbers its own **unmerged** files (and anything that names them)
    after syncing with `main`, keeping their order and numbering them after the latest version on
-   `main`; the `every_migration_has_a_unique_version` test fails the build on a duplicate. Never
-   renumber or edit a migration that is already on `main`
+   `main`. CI refuses an edit, rename or deletion of a migration already on `main`
    ([why](docs/conventions/database.md#writing-a-new-migration)). Name the version in the pull
    request description. A local `picsou-db` that already applied the old number refuses the
    renumbered file (checksum mismatch): `docker rm -f picsou-db` then `make db` starts it over,
    and **deletes its data and its generated `CRYPTO_ENCRYPTION_KEY`**. Dump what you need first
    (`pg_dump`) and keep the key (`docker exec picsou-db printenv PICSOU_DEV_CRYPTO_ENCRYPTION_KEY`),
    because encrypted credentials in a dump cannot be read without it.
-7. **Changelog**: one fragment file in [`changelog.d/`](changelog.d/README.md) for a user-visible
-   change, never an edit to `CHANGELOG.md` (the release assembles it). A new file cannot conflict.
-   When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
+7. **Changelog**: a `feat` or `fix` that changes application code needs a
+   [`changelog.d/`](changelog.d/README.md) fragment, CI checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and

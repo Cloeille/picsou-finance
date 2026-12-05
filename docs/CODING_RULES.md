@@ -41,9 +41,8 @@ inflate a control's radius (e.g. `rounded-lg` → `rounded-full` on `Button`). S
 
 ## 2. Follow the theme, not per-component styling
 
-Radius, color, and control sizing come from `--radius` and the semantic color tokens. Never hardcode
-`rounded-full`/`rounded-xl` on interactive text controls, and never use raw palette classes
-(`text-gray-*` — they bypass the semantic theme tokens and do not adapt to dark mode). Detail: [`docs/conventions/frontend.md`](./conventions/frontend.md).
+Radius, color, and control sizing come from `--radius` and the semantic color tokens
+(`design-guardrails.test.ts` refuses raw palette classes and re-pilled controls). Detail: [`docs/conventions/frontend.md`](./conventions/frontend.md).
 
 ## 3. Layers stay separated
 
@@ -53,10 +52,8 @@ Radius, color, and control sizing come from `--radius` and the semantic color to
 
 ## 4. Migrations and versioning
 
-- Flyway owns the schema; migrations are append-only and never edited once merged.
 - Migration numbering spans branches: take the next free `V<n>` on an up-to-date `main`, and when
-  another pull request merges first, renumber your own *unmerged* file after syncing
-  (the `every_migration_has_a_unique_version` test fails on a duplicate). Never renumber one already on `main`.
+  another pull request merges first, renumber your own *unmerged* file after syncing.
   — [database.md](./conventions/database.md)
 
 ## 5. Tests are ground truth

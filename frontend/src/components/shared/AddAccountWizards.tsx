@@ -362,7 +362,7 @@ export function FinaryWizard({ onDone, onBack }: { onDone: () => void; onBack: (
   const isConnected = connectionStatus?.connected ?? false
 
   const wizard = useFinaryImport({
-    errorMessage: (err) => (err instanceof Error ? err.message : t('common.retry')),
+    errorMessage: (err) => formatApiError(err, t, 'common.retry'),
   })
   const { step, previewData, mappings, importResult, loading, error, totpRequired, totpCode } = wizard
 

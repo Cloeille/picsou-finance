@@ -95,6 +95,16 @@ jobs:
       # Cheap, and a fragment-only change selects no other job.
       - name: Check the changelog fragments
         run: python3 .github/scripts/changelog.py check
+      # Migrations only added, and a feat/fix changing app code ships a fragment.
+      - name: Check the pull request rules
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          gh api --paginate "$FILES_URL" --jq '.[] | [.status, .filename, .previous_filename // ""] | @tsv' \
+            | python3 .github/scripts/pr_rules.py
       - name: List the release smoke cases
         id: release
         run: python3 .github/scripts/release_cases.py >> "$GITHUB_OUTPUT"

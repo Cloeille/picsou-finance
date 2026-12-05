@@ -269,7 +269,7 @@ export function AccountDetailPage() {
           }
         },
         onError: (err) => {
-          toast.error(t('accounts.importError', { message: err instanceof Error ? err.message : 'Unknown error' }))
+          toast.error(t('accounts.importError', { message: formatApiError(err, t) }))
         },
       })
     }
