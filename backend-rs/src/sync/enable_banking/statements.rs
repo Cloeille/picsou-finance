@@ -252,10 +252,10 @@ async fn merge_into(
     // banks reuse a reference (V88): a row is the same only with the same date and label too.
     // Older rows by `external_id`, which a unique index guards per account.
     db::query(
-        "DELETE FROM transaction WHERE account_id = $1 AND external_transaction_id IS NOT NULL \
-         AND EXISTS (SELECT 1 FROM transaction k WHERE k.account_id = $2 \
-         AND k.external_transaction_id = transaction.external_transaction_id \
-         AND k.date = transaction.date AND k.description = transaction.description)",
+        "DELETE FROM transaction WHERE id IN (SELECT d.id FROM transaction d \
+         JOIN transaction k ON k.external_transaction_id = d.external_transaction_id \
+         AND k.date = d.date AND k.description = d.description \
+         WHERE d.account_id = $1 AND k.account_id = $2 AND d.external_transaction_id IS NOT NULL)",
     )
     .bind(duplicate.id)
     .bind(kept.id)
