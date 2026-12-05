@@ -132,6 +132,14 @@ class LaunchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(camoufox.call_args.kwargs["proxy"]["server"], "http://proxy.internal:3128")
 
 
+class MalformedProxyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_malformed_proxy_fails_without_holding_the_browser_slot(self):
+        with patch.object(main, "proxy_from_env", side_effect=ValueError("bad proxy")):
+            with self.assertRaises(ValueError):
+                await main._open()
+        self.assertEqual(main._browsers, 0)
+
+
 class TeardownTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_cancelled_close_finishes_before_the_slot_is_freed(self):
         await main._acquire_browser_slot()
@@ -269,6 +277,27 @@ class DownloadExportTest(unittest.IsolatedAsyncioTestCase):
             data = await main._download_export(page, context, main.WALLET_URL, "form", **kwargs)
         return page, context, data
 
+    async def test_the_export_is_asked_only_once_the_page_listens(self):
+        page = FakePage()
+        confirmed = json.dumps({"identifier": json.dumps({"channel": "ExportChannel", "profile_id": 1}),
+                                "type": "confirm_subscription"})
+
+        async def goto(*_):
+            async def confirm_later():
+                await asyncio.sleep(0.05)
+                self.assertEqual(page.asked, [])  # nothing asked before the confirmation
+                for listener in page.listeners["websocket"]:
+                    listener(SimpleNamespace(on=lambda _e, handler: handler(confirmed)))
+            asyncio.ensure_future(confirm_later())
+
+        response = SimpleNamespace(status=200, headers={}, body=AsyncMock(return_value=b"xlsx"))
+        context = SimpleNamespace(request=SimpleNamespace(get=AsyncMock(return_value=response)))
+        with patch.object(main, "_goto", side_effect=goto), patch.object(main, "SUBSCRIBE_TIMEOUT_SECONDS", 5):
+            started = asyncio.get_running_loop().time()
+            await main._download_export(page, context, main.INVESTMENTS_URL, "#export-button")
+        self.assertEqual(page.asked, [("click", "click")])
+        self.assertLess(asyncio.get_running_loop().time() - started, 1)  # did not wait for the timeout
+
     async def test_a_link_is_clicked_and_a_form_submitted(self):
         page, _, _ = await self.download()
         self.assertEqual(page.asked, [("click", "click")])
@@ -384,6 +413,7 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual(len(body["loans"]), 1)
         self.assertIsNone(body["walletOperations"])
         self.assertIsNone(body["walletReconciled"])
+        self.assertFalse(body["snapshotComplete"])
         self.assertIsNone(body["pendingSubscriptions"])
 
     def test_an_expired_session_during_the_wallet_export_fails_the_read(self):
@@ -392,6 +422,16 @@ class EndpointTest(unittest.TestCase):
                 patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), expired])):
             response = self.post("/portfolio", {"sessionState": '{"cookies": []}'})
         self.assertEqual((response.status_code, response.json()["detail"]), (401, "SESSION_EXPIRED"))
+
+    def test_a_browser_lost_after_the_read_keeps_the_loans_and_the_previous_session(self):
+        lost = SimpleNamespace(cookies=AsyncMock(side_effect=main.PlaywrightError("Target closed")))
+        self.open.return_value = (object(), object(), lost, object())
+        with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("0"))), \
+                patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), wallet_export()])):
+            response = self.post("/portfolio", {"sessionState": '{"cookies": [{"name": "old"}]}'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["sessionState"], '{"cookies": [{"name": "old"}]}')
+        self.assertEqual(len(response.json()["loans"]), 1)
 
     def test_loans_that_disagree_with_the_schedule_are_not_returned(self):
         with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("0"))), \

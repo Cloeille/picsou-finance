@@ -103,11 +103,11 @@ def _amount(value: str) -> Decimal:
         text = text.replace(".", "").replace(",", ".")
     try:
         amount = Decimal(text)
+        if not amount.is_finite():
+            raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
+        return amount.quantize(CENT)  # raises too for a value with more than 28 digits
     except InvalidOperation as exc:
         raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED") from exc
-    if not amount.is_finite():
-        raise PortfolioFormatError("UPSTREAM_FORMAT_CHANGED")
-    return amount.quantize(CENT)
 
 
 def _optional_amount(value: str) -> Decimal | None:

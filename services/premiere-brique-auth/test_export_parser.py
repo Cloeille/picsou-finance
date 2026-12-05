@@ -208,6 +208,10 @@ class PortfolioExportTest(unittest.TestCase):
             with self.subTest(row=row), self.assertRaises(PortfolioFormatError):
                 parse_portfolio_export(export([row], []), TODAY)
 
+    def test_an_amount_too_large_to_round_is_a_format_change(self):
+        with self.assertRaises(PortfolioFormatError):
+            parse_portfolio_export(export([loan("Projet Alpha", "Finalisée", "1E+30", 0.0)], []), TODAY)
+
     def test_a_negative_amount_is_invalid(self):
         with self.assertRaises(PortfolioFormatError) as caught:
             parse_portfolio_export(export([loan("Projet Alpha", "Finalisée", -5.0, 0.0)], []), TODAY)
@@ -350,6 +354,25 @@ class XlsxReaderTest(unittest.TestCase):
                 out.writestr(name, content)
         with self.assertRaises(XlsxError):
             read_sheets(buffer.getvalue())
+
+    def test_a_utf16_document_type_declaration_is_refused(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(workbook({"S": [["a"]]}))) as source, zipfile.ZipFile(buffer, "w") as out:
+            for name in source.namelist():
+                content = source.read(name)
+                if name == "xl/sharedStrings.xml":
+                    text = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY a "aaaa">]>' + content.decode()
+                    content = text.encode("utf-16")
+                out.writestr(name, content)
+        with self.assertRaises(XlsxError):
+            read_sheets(buffer.getvalue())
+
+    def test_a_corrupt_member_is_refused(self):
+        data = bytearray(workbook({"S": [["a"]]}))
+        # Flip a byte inside the stored data of the first member: its CRC no longer matches.
+        data[40] ^= 0xFF
+        with self.assertRaises(XlsxError):
+            read_sheets(bytes(data))
 
     def test_a_cell_far_to_the_right_is_refused(self):
         buffer = io.BytesIO()

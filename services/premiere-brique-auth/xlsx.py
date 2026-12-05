@@ -12,7 +12,9 @@ document type declaration (the vector of XML entity expansion) is refused.
 import io
 import re
 import zipfile
+import zlib
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_ENTRIES = 200
@@ -30,17 +32,27 @@ class XlsxError(Exception):
     """The bytes are not a workbook this reader accepts."""
 
 
+def _refuse_declaration(*_: object) -> None:
+    raise XlsxError("document type declaration refused")
+
+
 def _xml(archive: zipfile.ZipFile, name: str) -> ElementTree.Element:
     try:
         data = archive.read(name)
     except KeyError as exc:
         raise XlsxError(f"missing {name}") from exc
-    upper = data.upper()
-    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
-        raise XlsxError("document type declaration refused")
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError, NotImplementedError) as exc:
+        # A bad CRC, a corrupt or encrypted member: the archive opened, its content did not.
+        raise XlsxError(f"unreadable {name}") from exc
+    # A first pass through expat refuses any document type or entity declaration, whatever the
+    # encoding (a byte search would miss a UTF-16 one); then ElementTree builds the tree.
+    check = expat.ParserCreate()
+    check.StartDoctypeDeclHandler = _refuse_declaration
+    check.EntityDeclHandler = _refuse_declaration
     try:
+        check.Parse(data, True)
         return ElementTree.fromstring(data)
-    except ElementTree.ParseError as exc:
+    except (expat.ExpatError, ElementTree.ParseError) as exc:
         raise XlsxError(f"unreadable {name}") from exc
 
 

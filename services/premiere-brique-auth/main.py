@@ -405,12 +405,13 @@ async def _open(
     storage_state: dict[str, Any] | None = None,
 ) -> tuple[AsyncCamoufox, Browser, BrowserContext, Page]:
     """A guarded browser with an empty page, or raises having released it."""
-    await _acquire_browser_slot()
     # The proxy goes to the browser at launch: the export download (`context.request`) runs in the
-    # driver, outside the page, and would not follow HTTPS_PROXY otherwise.
+    # driver, outside the page, and would not follow HTTPS_PROXY otherwise. Built before the slot
+    # is taken, so a malformed proxy setting fails without holding it.
     camoufox = AsyncCamoufox(
         headless=False, humanize=True, os="linux", locale="fr-FR", block_webrtc=True, proxy=proxy_from_env(),
     )
+    await _acquire_browser_slot()
     browser: Browser | None = None
     context: BrowserContext | None = None
     try:
@@ -501,6 +502,16 @@ def sign_in_refusal(messages: str) -> HTTPException:
         return HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
     log.warning("LPB sign-in refused with an unknown message")
     return HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+
+
+async def _refreshed_session(context: BrowserContext, previous: str) -> str:
+    """The session after a read, or the one the read started with when the browser died since:
+    the loans are read already, and the cookies sent stay valid for the next read."""
+    try:
+        return await _session_state(context)
+    except PlaywrightError:
+        log.warning("LPB session refresh failed: keeping the previous session")
+        return previous
 
 
 async def _session_state(context: BrowserContext) -> str:
@@ -727,8 +738,9 @@ async def portfolio(req: SessionRequest) -> dict:
             walletReconciled=(
                 abs(operations_total - wallet) <= WALLET_TOLERANCE_EUR if operations_total is not None else None
             ),
-            snapshotComplete=True,
-            sessionState=await _session_state(context),
+            # Complete only when both exports were read.
+            snapshotComplete=operations is not None,
+            sessionState=await _refreshed_session(context, req.sessionState),
         )
         return PortfolioPayload.model_validate(snapshot).model_dump()
     except PortfolioFormatError as exc:

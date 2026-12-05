@@ -41,8 +41,10 @@ The export has three sheets, each a note line, a header line, then rows; columns
 - **Mes revenus**: every instalment, paid or scheduled. A loan whose project has a scheduled instalment
   already past due is late (LPB keeps the status "Finalisée" on such a project). For every other
   running loan, the capital owed must equal the "Capital restant dû avant paiement" of its project's
-  next scheduled instalment, or nothing is returned (`PORTFOLIO_INCOMPLETE`). A project with no
-  scheduled instalment yet (its collection still open) is left out of that check.
+  next scheduled instalment, or nothing is returned (`PORTFOLIO_INCOMPLETE`). Only loans with capital
+  still owed and a scheduled instalment to compare with are checked: a loan whose capital is back but
+  that LPB has not marked repaid yet has nothing left to check. Rental loans are not checked yet: their
+  schedule (coupons) has not been seen on a live account.
 
 `/portfolio` returns every loan, every instalment of the schedule (paid or scheduled, gross, with
 its capital, interest, bonus and penalty parts; LPB's schedule is per project, so an instalment names
@@ -66,6 +68,9 @@ subscription is only a wallet debit, so `pendingSubscriptions` lists, per projec
 successful subscriptions less their cancellations (a fully cancelled project drops out), with the
 first subscription time and the operations behind it. Names are matched without emoji and case: the
 wallet's labels carry emoji ("🎄") the loans' names do not. It is null when the wallet operations are.
+
+`snapshotComplete` is true only when both exports were read. If the browser dies after the loans are
+read, the session the read started with is returned unchanged rather than losing the loans.
 
 The export carries no loan id: `loanId` is a hash of the product, the project name and the collection
 date (the member's own subscription date, set on every row), so it is stable from one export to the
