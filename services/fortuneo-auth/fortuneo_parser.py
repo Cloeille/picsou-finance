@@ -429,10 +429,13 @@ def parse_portfolio_positions(html: str) -> list[dict[str, Any]]:
 # holdings -- so this has to be read from the legacy side.
 #
 # The legacy home page (LEGACY_HOME_URL) links to every account's own
-# situation page, which is where the mapping comes from.
+# situation page, which is where the mapping comes from. Since late 2026 the
+# PEA is linked only through `situation/portefeuille-temps-reel.jsp`, and its
+# `ca` can be 31 hex digits (a dropped leading zero): the id is hex of any
+# length up to 32, never cut short by the lookahead.
 _LEGACY_ACCOUNT_LINK = re.compile(
     r"/fr/prive/mes-comptes/(?P<segment>[a-z0-9-]+)/(?:consulter-)?situation/"
-    r"\?ca=(?P<ca>[0-9a-f]{32})"
+    r"(?:portefeuille-temps-reel\.jsp)?\?ca=(?P<ca>[0-9a-f]{1,32})(?![0-9A-Za-z])"
 )
 
 

@@ -1183,6 +1183,21 @@ class LegacyAccountIdsTest(unittest.TestCase):
         html = '<a href="/fr/prive/mes-comptes/pea/situation/?ca=Ab1Cd2Ef3Gh4Ij5Kl6Mn7O">x</a>'
         self.assertEqual(parse_legacy_account_ids(html), {})
 
+    def test_pea_linked_only_through_the_real_time_portfolio(self):
+        # Current legacy home page: no `pea/situation/?ca=` link, the bare
+        # `pea/situation/` has no id, and the real-time page carries a 31-hex id.
+        html = (
+            '<a href="/fr/prive/mes-comptes/pea/situation/">PEA</a>'
+            '<a href="/fr/prive/mes-comptes/pea/situation/portefeuille-temps-reel.jsp?ca='
+            + "f" * 31
+            + '">Temps reel</a>'
+        )
+        self.assertEqual(parse_legacy_account_ids(html), {"pea": "f" * 31})
+
+    def test_an_overlong_hex_id_is_rejected_not_truncated(self):
+        html = '<a href="/fr/prive/mes-comptes/pea/situation/?ca=' + "a" * 33 + '">x</a>'
+        self.assertEqual(parse_legacy_account_ids(html), {})
+
     def test_no_links_yields_an_empty_mapping(self):
         self.assertEqual(parse_legacy_account_ids("<html><body>nothing</body></html>"), {})
 
