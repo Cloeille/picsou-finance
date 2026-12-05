@@ -82,12 +82,19 @@ async fn balances(app: &TestApp) -> Vec<(String, Decimal)> {
 
 /// Stores a session with stored credentials, as a completed login leaves it.
 async fn store_with_credentials(app: &TestApp, member_id: i64, plain_state: &str) {
+    store_credentials(
+        app,
+        member_id,
+        plain_state,
+        json!({ "login": LOGIN, "password": "secret" }),
+    )
+    .await;
+}
+
+/// The same for a Crédit Mutuel login, or any other stored credentials.
+async fn store_credentials(app: &TestApp, member_id: i64, plain_state: &str, credentials: Value) {
     let state = app.state.crypto.encrypt(plain_state).unwrap();
-    let credentials = app
-        .state
-        .crypto
-        .encrypt(&json!({ "login": LOGIN, "password": "secret" }).to_string())
-        .unwrap();
+    let credentials = app.state.crypto.encrypt(&credentials.to_string()).unwrap();
     picsou::db::query(
         "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, last_validated_at, \
          is_active, sync_status) VALUES ('CIC', $1, $2, $3, now(), true, 'IDLE')",
@@ -995,4 +1002,329 @@ async fn startup_recovery_fails_in_flight_syncs() {
     let current = status(&client).await;
     assert_eq!(current["syncStatus"], "FAILED");
     assert_eq!(current["lastSyncError"], "INTERNAL_ERROR");
+}
+
+const CREDIT_MUTUEL: &str = "CREDIT_MUTUEL";
+
+/// A sidecar route that only answers a body naming Crédit Mutuel, and must be called once.
+async fn answer_credit_mutuel(sidecar: &MockServer, route: &str, also: Value, body: Value) {
+    Mock::given(method("POST"))
+        .and(path(route))
+        .and(body_partial_json(json!({ "bank": CREDIT_MUTUEL })))
+        .and(body_partial_json(also))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .expect(1)
+        .mount(sidecar)
+        .await;
+}
+
+async fn providers(app: &TestApp) -> Vec<(String, String)> {
+    picsou::db::query_as(
+        "SELECT external_account_id, provider FROM account ORDER BY external_account_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+async fn stored_credentials(app: &TestApp, member_id: i64) -> Value {
+    let session = session_of(app, BANK, member_id).await.expect("session");
+    let plain = app
+        .state
+        .crypto
+        .decrypt(&session.encrypted_credentials.expect("credentials"))
+        .unwrap();
+    serde_json::from_str(&plain).unwrap()
+}
+
+#[tokio::test]
+async fn a_credit_mutuel_login_names_its_site_to_the_sidecar_and_its_accounts_after_it() {
+    let sidecar = MockServer::start().await;
+    answer_credit_mutuel(
+        &sidecar,
+        "/initiate",
+        json!({ "login": LOGIN, "password": "secret" }),
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    answer_credit_mutuel(
+        &sidecar,
+        "/complete",
+        json!({ "processId": "p-1" }),
+        json!({ "sessionState": "state-1" }),
+    )
+    .await;
+    answer_credit_mutuel(
+        &sidecar,
+        "/accounts/listing",
+        json!({ "sessionState": "state-1" }),
+        listing(
+            vec![
+                account("1001", "CHECKING", "1234.56"),
+                account("2002", "LIVRET_A", "5000.00"),
+            ],
+            &["CHECKING", "SAVINGS"],
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    let initiated = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL }))
+        .send()
+        .await;
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+    let completed = client
+        .post("/api/cic/auth/complete")
+        .json(&json!({ "processId": "p-1" }))
+        .send()
+        .await;
+    assert_eq!(completed.status, 200, "{}", completed.text());
+    settle(&app).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        providers(&app).await,
+        vec![
+            ("cic_1001".into(), "Crédit Mutuel".into()),
+            ("cic_2002".into(), "Crédit Mutuel".into()),
+        ]
+    );
+    assert_eq!(
+        stored_credentials(&app, member_id).await,
+        json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL })
+    );
+}
+
+/// The Python sidecar refuses a field it does not know, and a session stored before Crédit
+/// Mutuel has no site: a CIC login stays exactly what it was.
+#[tokio::test]
+async fn a_cic_login_neither_sends_nor_stores_a_site() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(vec![account("1", "CHECKING", "5")], &["CHECKING"]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+
+    login(&sidecar, &app, &client).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    for request in sidecar.received_requests().await.expect("recorded") {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert!(body.get("bank").is_none(), "{}", request.url.path());
+    }
+    assert_eq!(
+        stored_credentials(&app, member_id).await,
+        json!({ "login": LOGIN, "password": "secret" })
+    );
+}
+
+#[tokio::test]
+async fn an_expired_credit_mutuel_session_logs_in_again_at_credit_mutuel() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts/listing"))
+        .and(body_partial_json(
+            json!({ "sessionState": "state-1", "bank": CREDIT_MUTUEL }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
+        )
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    answer_credit_mutuel(
+        &sidecar,
+        "/initiate",
+        json!({ "unattended": true, "login": LOGIN, "password": "secret", "sessionState": "state-1" }),
+        json!({ "mfaRequired": false, "sessionState": "state-2" }),
+    )
+    .await;
+    answer_credit_mutuel(
+        &sidecar,
+        "/accounts/listing",
+        json!({ "sessionState": "state-2" }),
+        listing(vec![account("1", "LIVRET_A", "10")], &["SAVINGS"]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_credentials(
+        &app,
+        member_id,
+        "state-1",
+        json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL }),
+    )
+    .await;
+
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+}
+
+#[tokio::test]
+async fn a_reconnection_goes_to_the_site_of_the_stored_credentials() {
+    let sidecar = MockServer::start().await;
+    answer_credit_mutuel(
+        &sidecar,
+        "/initiate",
+        json!({ "login": LOGIN, "password": "secret", "sessionState": "state-1" }),
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_credentials(
+        &app,
+        member_id,
+        "state-1",
+        json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL }),
+    )
+    .await;
+
+    let reconnected = client.post("/api/cic/auth/reconnect").send().await;
+
+    assert_eq!(reconnected.status, 200, "{}", reconnected.text());
+}
+
+/// Its cookies mean nothing at the other site, and they are not the other site's to see.
+#[tokio::test]
+async fn a_login_at_the_other_site_does_not_replay_the_stored_session() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_with_credentials(&app, member_id, "state-1").await;
+
+    let initiated = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL }))
+        .send()
+        .await;
+
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+    let requests = sidecar.received_requests().await.expect("recorded");
+    let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(
+        body,
+        json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL })
+    );
+}
+
+#[tokio::test]
+async fn credentials_stored_for_an_unknown_site_are_never_sent_to_a_bank() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_credentials(
+        &app,
+        member_id,
+        "state-1",
+        json!({ "login": LOGIN, "password": "secret", "bank": "ELSEWHERE" }),
+    )
+    .await;
+
+    let reconnected = client.post("/api/cic/auth/reconnect").send().await;
+
+    assert_eq!(reconnected.status, 422, "{}", reconnected.text());
+    assert_eq!(reconnected.json()["code"], "SESSION_EXPIRED");
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+    assert_eq!(status(&client).await["lastSyncError"], "SESSION_EXPIRED");
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_credit_mutuel_connection_is_named_after_its_bank() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    insert_account(&app, member_id, "cic_1", "LIVRET_A", "50").await;
+    picsou::db::query("UPDATE account SET provider = 'Crédit Mutuel'")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let id: i64 = picsou::db::query_scalar("SELECT id FROM account")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+
+    let impact = client
+        .get(&format!("/api/accounts/{id}/deletion-impact"))
+        .send()
+        .await;
+
+    assert_eq!(
+        impact.json(),
+        json!({ "removesConnection": true, "connectionLabel": "Crédit Mutuel" })
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_site_is_refused_before_the_login_budget_and_the_sidecar() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    for bank in ["credit_mutuel", "Crédit Mutuel", ""] {
+        let refused = client
+            .post("/api/cic/auth/initiate")
+            .json(&json!({ "login": LOGIN, "password": "secret", "bank": bank }))
+            .send()
+            .await;
+        assert_eq!(refused.status, 422, "{bank}");
+        assert_eq!(
+            refused.json()["errors"]["bank"],
+            "must be CIC or CREDIT_MUTUEL",
+            "{bank}"
+        );
+    }
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+/// The member's accounts at the other site are another connection's: a sync does not close them.
+#[tokio::test]
+async fn a_credit_mutuel_sync_leaves_the_accounts_imported_from_cic_alone() {
+    let sidecar = MockServer::start().await;
+    answer_credit_mutuel(
+        &sidecar,
+        "/accounts/listing",
+        json!({ "sessionState": "state-1" }),
+        listing(
+            vec![account("2", "LIVRET_A", "10")],
+            &["CHECKING", "SAVINGS"],
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    insert_account(&app, member_id, "cic_1", "LIVRET_A", "50").await;
+    store_credentials(
+        &app,
+        member_id,
+        "state-1",
+        json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL }),
+    )
+    .await;
+
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        balances(&app).await,
+        vec![("cic_1".into(), d("50")), ("cic_2".into(), d("10"))]
+    );
 }

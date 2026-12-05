@@ -30,7 +30,7 @@ test.describe('Sync page tabs', () => {
       'Amundi',
       'Crédit Mutuel / CIC Épargne Salariale',
       'Natixis Interépargne',
-      'CIC (livrets)',
+      'CIC / Crédit Mutuel (livrets)',
       'Fortuneo',
       'American Express',
       'CORUM',
