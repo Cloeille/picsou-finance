@@ -47,7 +47,7 @@ function AmortizationTooltip({ active, payload, labels }: {
     <div className="rounded-xl bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10">
       <div className="mb-1.5 font-medium capitalize">{dateStr}</div>
       <div className="flex items-center gap-2 py-0.5">
-        <div className="h-0.5 w-4 shrink-0 rounded-full" style={{ backgroundColor: 'var(--color-remaining)' }} />
+        <div className="h-0.5 w-4 shrink-0 rounded-full bg-[var(--color-remaining)]" />
         <span className="text-muted-foreground">{labels.remaining}</span>
         <span className="ml-auto font-mono font-medium tabular-nums">
           {money.amount(item.value, labels.currency)}

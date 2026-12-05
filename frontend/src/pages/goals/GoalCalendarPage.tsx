@@ -92,7 +92,7 @@ function ProgressRing({ pct, color, size = 80, stroke = 8 }: {
   const bonusIsFullCircle = bonusFilled >= circ - 0.1
 
   return (
-    <svg width={size} height={size} overflow="visible" style={{ transform: 'rotate(-90deg)' }}>
+    <svg width={size} height={size} overflow="visible" className="-rotate-90">
       <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted)" strokeWidth={stroke} />
       <circle
         cx={size / 2} cy={size / 2} r={r} fill="none"
