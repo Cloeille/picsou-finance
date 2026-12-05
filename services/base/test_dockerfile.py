@@ -47,6 +47,15 @@ class SharedBaseRuntimeTest(unittest.TestCase):
             with self.subTest(src=src):
                 self.assertTrue((base_dir / src).is_file(), f"Missing Dockerfile COPY source: {src}")
 
+    def test_requirements_pins_opentelemetry_api_explicitly(self):
+        # fastapi 0.165.0 requires opentelemetry-api>=1.44.0 with no upper bound;
+        # opentelemetry-api 1.46.0 broke fastapi's _logs.get_logger() call on fresh
+        # installs (desktop bundle and uncached Docker builds). Keep it pinned.
+        requirements = Path(__file__).with_name("requirements.txt").read_text(encoding="utf-8")
+        match = re.search(r"^opentelemetry-api==(\S+)$", requirements, re.MULTILINE)
+        self.assertIsNotNone(match, "requirements.txt must pin opentelemetry-api explicitly")
+        self.assertNotEqual(match.group(1), "1.46.0", "opentelemetry-api 1.46.0 breaks fastapi 0.165.0")
+
     def test_python_stage_healthcheck_probes_sidecar_port_and_bypasses_proxy(self):
         dockerfile = Path(__file__).with_name("Dockerfile").read_text(encoding="utf-8")
         stages = dict(

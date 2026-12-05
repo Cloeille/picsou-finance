@@ -12,3 +12,8 @@ pydantic==2.14.4
 # DEGIRO, Caisse d'Epargne replay); fastapi.testclient needs it for the
 # contract tests of the others.
 httpx==0.29.0
+# Transitive dependency of fastapi 0.165.0 (declared as opentelemetry-api>=1.44.0).
+# Pin below 1.46: 1.46.0 made _logs.get_logger() parameters keyword-only, breaking
+# fastapi/telemetry/_asgi.py on fresh installs (desktop bundle and uncached builds),
+# and 1.46.x deprecates the opentelemetry._logs module fastapi 0.165.0 imports.
+opentelemetry-api==1.45.3

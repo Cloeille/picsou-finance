@@ -4,12 +4,30 @@ import copy
 import unittest
 from decimal import Decimal
 
-from fixtures import EMPLOYEE_ID, FUND_DETAIL, PRODUCTS, SAVINGS
+from fixtures import EMPLOYEE_ID, FUND_DETAIL, INSURER_PER, INSURER_PER_PRODUCT, PRODUCTS, SAVINGS
 from savings_parser import SavingsFormatError, fund_code, fund_ids, money_close, parse_plans
 
 
 def plans(savings=SAVINGS, products=PRODUCTS, codes=None):
     return parse_plans(copy.deepcopy(savings), copy.deepcopy(products), EMPLOYEE_ID, codes or {})
+
+
+def with_insurer_per():
+    """The saver also holds a PER an insurer manages: one more plan and product, counted
+    in the internal total but not in Natixis' own."""
+    savings, products = copy.deepcopy(SAVINGS), copy.deepcopy(PRODUCTS)
+    savings["items"].append(copy.deepcopy(INSURER_PER))
+    products["items"].append(copy.deepcopy(INSURER_PER_PRODUCT))
+    info = products["additionalInformation"]
+    held = INSURER_PER["amount"]["value"]
+    for block in ("globalAmounts", "internalAmounts"):
+        info[block]["total"]["value"] += held
+    info["internalAmountsManagedByInsurer"] = {"total": {"value": held, "currencyCode": "EUR"}}
+    return savings, products
+
+
+def allocation(savings):
+    return savings["items"][2]["compartments"][0]["investmentOptions"][1]
 
 
 class ParsePlansTest(unittest.TestCase):
@@ -140,6 +158,15 @@ class ParsePlansTest(unittest.TestCase):
             plans(savings)
         self.assertEqual(caught.exception.code, "UPSTREAM_FORMAT_CHANGED")
 
+    def test_boolean_fund_id_is_not_used_as_a_numeric_id(self):
+        for value in (True, False):
+            savings = copy.deepcopy(SAVINGS)
+            option = savings["items"][0]["compartments"][0]["investmentOptions"][0]
+            option["fundId"] = value
+            with self.subTest(value=value):
+                line = next(p for p in plans(savings)[0]["positions"] if p["label"] == option["label"])
+                self.assertIsNone(line["fundCode"])
+
     def test_fund_without_code_keeps_its_natixis_id(self):
         line = plans()[0]["positions"][0]
         self.assertTrue(line["fundCode"].startswith("NIE-"))
@@ -161,6 +188,124 @@ class ParsePlansTest(unittest.TestCase):
         with self.assertRaises(SavingsFormatError) as caught:
             plans(products={"items": []})
         self.assertEqual(caught.exception.code, "UPSTREAM_FORMAT_CHANGED")
+
+
+class ManagedAllocationTest(unittest.TestCase):
+    def test_its_funds_are_the_lines(self):
+        result = plans(*with_insurer_per(), codes={2001: "QS0000002001"})
+        self.assertEqual([p["planKind"] for p in result], ["PEE", "PER", "PER"])
+        per = result[2]
+        self.assertEqual(per["name"], "PER Obligatoire")
+        self.assertEqual(per["balanceEur"], Decimal("2000.0"))
+        self.assertEqual([p["label"] for p in per["positions"]],
+                         ["FONDS ACTIONS EUROPE ISR R", "FONDS OBLIGATIONS EURO A"])
+        held_twice, through_allocation = per["positions"]
+        # Held on its own (20 units) and through the allocation (30 units): one holding.
+        self.assertEqual(held_twice["fundCode"], "NIE-1001")
+        self.assertEqual(held_twice["quantity"], Decimal("50.0"))
+        self.assertEqual(held_twice["valueEur"], Decimal("500.0"))
+        self.assertEqual(through_allocation["fundCode"], "QS0000002001")
+        self.assertEqual(through_allocation["quantity"], Decimal("60.0"))
+        self.assertEqual(through_allocation["unitValue"], Decimal("25.0"))
+        self.assertEqual(through_allocation["valueEur"], Decimal("1500.0"))
+
+    def test_its_funds_are_asked_for_their_codes(self):
+        savings, _ = with_insurer_per()
+        ids = fund_ids(savings)
+        self.assertEqual(len(ids), 7)
+        self.assertEqual(ids.count(1001), 1)
+        self.assertEqual(ids[-1], 2001)
+
+    def test_fund_without_a_usable_id_is_told_by_its_label(self):
+        for raw in ("FUND--2001", "20 01", "+2001", "", "\uff12\uff10\uff10\uff11", "1" * 17, 2.5, None):
+            savings, products = with_insurer_per()
+            allocation(savings)["adhesionFundList"][1]["id"] = raw
+            with self.subTest(raw=raw):
+                line = plans(savings, products)[2]["positions"][1]
+                self.assertIsNone(line["fundCode"])
+                self.assertEqual(line["label"], "FONDS OBLIGATIONS EURO A")
+
+    def test_fund_id_field_comes_first(self):
+        savings, products = with_insurer_per()
+        allocation(savings)["adhesionFundList"][1]["fundId"] = 2002
+        self.assertEqual(plans(savings, products)[2]["positions"][1]["fundCode"], "NIE-2002")
+
+    def test_boolean_fund_id_falls_back_to_the_digit_string_id(self):
+        savings, products = with_insurer_per()
+        fund = allocation(savings)["adhesionFundList"][1]
+        fund["fundId"] = True
+        fund["id"] = "002002"
+        self.assertEqual(plans(savings, products)[2]["positions"][1]["fundCode"], "NIE-2002")
+
+    def test_fund_id_in_digits_is_read_as_a_number(self):
+        for raw, code in (("002001", "NIE-2001"), ("1" * 16, "NIE-" + "1" * 16)):
+            savings, products = with_insurer_per()
+            allocation(savings)["adhesionFundList"][1]["id"] = raw
+            with self.subTest(raw=raw):
+                self.assertEqual(plans(savings, products)[2]["positions"][1]["fundCode"], code)
+
+    def test_funds_not_adding_up_to_the_allocation_are_incomplete(self):
+        def moved_to_the_fund_held_on_its_own(savings):
+            # The plan still adds up: only the allocation's own amount tells.
+            allocation(savings)["adhesionFundList"].pop()
+            savings["items"][2]["compartments"][0]["investmentOptions"][0]["amount"]["value"] += 1500.0
+
+        for mutate in (
+            lambda savings: allocation(savings)["adhesionFundList"].pop(),
+            lambda savings: allocation(savings).update(adhesionFundList=[]),
+            moved_to_the_fund_held_on_its_own,
+        ):
+            savings, products = with_insurer_per()
+            mutate(savings)
+            with self.subTest(mutate=mutate), self.assertRaises(SavingsFormatError) as caught:
+                plans(savings, products)
+            self.assertEqual(caught.exception.code, "PORTFOLIO_INCOMPLETE")
+
+    def test_unexpected_shape_is_format_changed(self):
+        for mutate in (
+            lambda option: option.pop("adhesionFundList"),
+            lambda option: option.update(adhesionFundList={}),
+            lambda option: option["adhesionFundList"].append("FUND"),
+            lambda option: option["adhesionFundList"][0].update(type="DIRECTED_SCHEME"),
+            lambda option: option["adhesionFundList"][0].pop("units"),
+            lambda option: option["adhesionFundList"][0].pop("label"),
+            lambda option: option.pop("amount"),
+            lambda option: option.update(type="BCA"),
+        ):
+            savings, products = with_insurer_per()
+            mutate(allocation(savings))
+            with self.subTest(mutate=mutate):
+                with self.assertRaises(SavingsFormatError) as caught:
+                    plans(savings, products)
+                self.assertEqual(caught.exception.code, "UPSTREAM_FORMAT_CHANGED")
+
+
+class InsurerManagedPlanTest(unittest.TestCase):
+    def test_plans_are_checked_against_the_whole_internal_total(self):
+        savings, products = with_insurer_per()
+        info = products["additionalInformation"]
+        self.assertNotEqual(info["internalAmounts"]["total"], info["internalAmountsManagedByNIE"]["total"])
+        self.assertEqual(len(plans(savings, products)), 3)
+
+    def test_plan_missing_from_savings_is_incomplete(self):
+        savings, products = with_insurer_per()
+        savings["items"].pop()
+        with self.assertRaises(SavingsFormatError) as caught:
+            plans(savings, products)
+        self.assertEqual(caught.exception.code, "PORTFOLIO_INCOMPLETE")
+
+    def test_plan_missing_from_the_total_is_incomplete(self):
+        savings, products = with_insurer_per()
+        info = products["additionalInformation"]
+        info["internalAmounts"]["total"]["value"] = info["internalAmountsManagedByNIE"]["total"]["value"]
+        with self.assertRaises(SavingsFormatError) as caught:
+            plans(savings, products)
+        self.assertEqual(caught.exception.code, "PORTFOLIO_INCOMPLETE")
+
+    def test_natixis_own_total_stands_in_when_the_internal_one_is_absent(self):
+        products = copy.deepcopy(PRODUCTS)
+        products["additionalInformation"].pop("internalAmounts")
+        self.assertEqual(len(plans(products=products)), 2)
 
 
 class FundTest(unittest.TestCase):

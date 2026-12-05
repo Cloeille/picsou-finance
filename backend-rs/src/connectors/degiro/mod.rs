@@ -2,6 +2,7 @@
 //! synchronous portfolio import. The DEGIRO sidecar does not speak the detail-code contract, so
 //! every failure is a SyncException with a fixed message and no code.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -647,6 +648,7 @@ struct ResolvedPortfolio {
     total: Decimal,
     deduped: HashMap<String, HoldingAgg>,
     isin_by_ticker: HashMap<String, String>,
+    provider_values: HashMap<String, Option<Decimal>>,
 }
 
 async fn resolve_portfolio(
@@ -711,6 +713,11 @@ async fn resolve_portfolio(
 
     let mut deduped: HashMap<String, HoldingAgg> = HashMap::new();
     let mut isin_by_ticker: HashMap<String, String> = HashMap::new();
+    // Each leg's own quantity x currentPrice (already EUR), summed per ticker before vwap_merge so
+    // the stored provider value never depends on payload order. A leg with no positive price leaves
+    // the merged line's provider value unknown (None).
+    let mut provider_values: HashMap<String, Option<Decimal>> = HashMap::new();
+    let mut leg_totals: HashMap<String, Decimal> = HashMap::new();
     for p in active_positions {
         let currency = p.currency.as_deref().unwrap_or("EUR");
         let buying_price = p
@@ -727,6 +734,15 @@ async fn resolve_portfolio(
             .isin
             .resolve_isin_or_symbol(p.isin.as_deref(), Some(&p.symbol), Some(&p.name))
             .await;
+        let leg_value = current_price
+            .filter(|price| *price > Decimal::ZERO)
+            .map(|price| {
+                p.quantity
+                    .checked_mul(price)
+                    .map(|v| v.round_dp_with_strategy(8, HALF_UP))
+                    .ok_or_else(overflow_error)
+            })
+            .transpose()?;
         let next = HoldingAgg {
             quantity: p.quantity,
             average_buy_in: buying_price,
@@ -737,6 +753,27 @@ async fn resolve_portfolio(
         if let Some(isin) = normalize_isin(p.isin.as_deref()) {
             isin_by_ticker.entry(ticker.clone()).or_insert(isin);
         }
+        match provider_values.entry(ticker.clone()) {
+            Entry::Vacant(entry) => {
+                entry.insert(leg_value);
+            }
+            Entry::Occupied(mut entry) => {
+                *entry.get_mut() = match (*entry.get(), leg_value) {
+                    (Some(sum), Some(value)) => {
+                        Some(sum.checked_add(value).ok_or_else(overflow_error)?)
+                    }
+                    _ => None,
+                };
+            }
+        }
+        let leg_total = leg_value.unwrap_or(Decimal::ZERO);
+        let prev_total = leg_totals.get(&ticker).copied().unwrap_or(Decimal::ZERO);
+        leg_totals.insert(
+            ticker.clone(),
+            prev_total
+                .checked_add(leg_total)
+                .ok_or_else(overflow_error)?,
+        );
         let merged = match deduped.get(&ticker) {
             Some(prev) => vwap_merge(prev, &next),
             None => next,
@@ -745,12 +782,8 @@ async fn resolve_portfolio(
     }
 
     let mut positions_value = Decimal::ZERO;
-    for agg in deduped.values().filter(|agg| !agg.quantity.is_zero()) {
-        let line_value = agg
-            .quantity
-            .checked_mul(agg.current_price.unwrap_or(Decimal::ZERO))
-            .map(|v| v.round_dp_with_strategy(8, HALF_UP))
-            .ok_or_else(overflow_error)?;
+    for (ticker, _) in deduped.iter().filter(|(_, agg)| !agg.quantity.is_zero()) {
+        let line_value = leg_totals.get(ticker).copied().unwrap_or(Decimal::ZERO);
         positions_value = positions_value
             .checked_add(line_value)
             .ok_or_else(overflow_error)?;
@@ -765,17 +798,13 @@ async fn resolve_portfolio(
     let mut needs =
         valuation::needs_of_external(&mut state.db.pool_handle(), member_id, EXTERNAL_ACCOUNT_ID)
             .await?;
-    needs.account(
-        AccountType::CompteTitres,
-        "EUR",
-        None,
-        deduped
-            .iter()
-            .filter(|(_, agg)| !agg.quantity.is_zero())
-            .map(|(ticker, _)| ticker.as_str()),
-    );
-    for isin in isin_by_ticker.values() {
-        needs.isin(Some(isin));
+    needs.account(AccountType::CompteTitres, "EUR", None, [""; 0]);
+    for (ticker, _) in deduped.iter().filter(|(_, agg)| !agg.quantity.is_zero()) {
+        needs.line(
+            AccountType::CompteTitres,
+            ticker,
+            isin_by_ticker.get(ticker).map(String::as_str),
+        );
     }
     state.ledger.prices.prefetch(&needs, today).await;
     Ok(ResolvedPortfolio {
@@ -783,6 +812,7 @@ async fn resolve_portfolio(
         total,
         deduped,
         isin_by_ticker,
+        provider_values,
     })
 }
 
@@ -831,6 +861,7 @@ async fn upsert_account(
             average_buy_in: agg.average_buy_in,
             current_price: agg.current_price,
             quote_currency: agg.current_price.map(|_| "EUR".to_owned()),
+            provider_value_eur: data.provider_values.get(ticker).copied().flatten(),
             last_synced_at: Some(now),
             ..HoldingDraft::default()
         })

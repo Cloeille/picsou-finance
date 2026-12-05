@@ -233,6 +233,40 @@ the ledger and valued day by day against `price_snapshot`. A day where any held
 instrument has no price is skipped rather than valued at a stale one, so a gap
 in the curve means "not established", never "worth nothing".
 
+A conversion the provider reports as untyped, zero-amount movements (the old
+shares out under one ticker, a new line in under another, the same day: e.g.
+shares turned into a loyalty-bonus line under its own ISIN) is replayed as a sale
+of the old line on that day and, when the new line is priced over the days the
+replay actually values it (up to the day before its position closes, else the
+day before the anchor, with no gap longer than a week), a purchase of it with no
+execution price. A line closed by the end of its conversion day or converted on
+the anchor day is never valued by the replay and keeps its synthetic purchase
+without needing a price, so a same-day sale stays balanced. Its basis is then
+unknown, so on valued days the priced positions' basis falls back to their value
+(no gain claimed for those lines). Only movements whose stored provider operation
+label (`transaction.type`, populated by Fortuneo's `Opération` column) names an
+exchange or conversion (`Echange`, `OST de mutation - Echange automatique`,
+`OST d'échange`, `Fusion`) are eligible; cancellations
+(`ANNUL. ...`), a change of form (`Conversion forme de titre`), transfers, bonus-share attributions, splits and unlabelled rows
+are ignored, and an exchange group is not replayed at all when a later or same-day
+`ANNUL. <exchange label>` row names one of its tickers. Eligible movements are grouped by `(date, normalized_label)` so
+unrelated operations on the same day cannot mix, and within each group only the
+unambiguous shape is read: exactly one movement whose quantity (signed negative
+exits take precedence when present, else positive unsigned quantities) is the
+whole position the trades hold in that ticker that day, and at least one
+movement with a positive quantity under another ticker. The same ticker out and
+in (a reverse split or share-form conversion) and an "out" that does not match
+the position (a restructuring the ledger only partly shows) are left as they
+were. Conversion detection does not consult today's live holdings, because later
+splits, transfers or anchors older than the last sync can legitimately diverge
+from a past conversion's quantities. A provider exchange label outside the
+recognised prefixes is left un-replayed (falling back to the holdings anchor),
+and an unsigned group where two held tickers both match their whole position is
+skipped as ambiguous. A new line priced only partly is not bought: held without
+a price, it would blank every day it lacks one for the whole account. The
+candidate tickers join the replay's single price load, which stops the day
+before the anchor.
+
 The replay is anchored to the holdings the account reports today. A reverse
 split, a conversion or a delisting reaches the ledger as movements that are
 neither BUY nor SELL (the old shares out, new ones in), so a forward replay never
@@ -244,8 +278,26 @@ it understates rather than invents value. Shares held beyond the replay (a
 transfer in) are left alone, and an account that reports no holdings is replayed
 as before.
 
-Prices for every traded ticker and existing account snapshots are loaded in two
-range queries before the daily replay. The day loop performs no repository
+What the replay cannot price joins the history at today's figure, so the history
+meets today's live point instead of stepping up to it on the sync day. A line
+held today that has never been priced, at any date and under its ticker or its
+ISIN (an unlisted share, a loyalty-bonus line quoted under its own ISIN), counts
+at the value the provider reports (else quantity x current price when quoted
+explicitly in euros); holdings of one ticker add up. Its basis follows the live
+valuation (`valuation::cost_basis_of`): the provider's value minus its reported
+P&L, else the average buy-in, else its value. A line the trades move counts at
+today's unit value times the shares replayed as held each day minus any
+unrecorded exits (nothing before its first trade); a line no trade moves (shares
+transferred in) counts whole from the first ledger row naming it. When the
+replay finds no price data at all over the replay window (an empty
+`price_snapshot` or a failed backfill), it draws nothing for that range, so the
+next sync can fill the days instead of freezing flat ones. The fixed lines
+describe today's holdings, so an anchor older than the account's last sync
+(compared in the application timezone) carries none back. Days drawn by an
+earlier version keep their figures.
+
+Prices for every traded or held ticker and existing account snapshots are loaded in
+two range queries before the daily replay. The day loop performs no repository
 lookup, keeping long-lived accounts from generating a query per ticker and day
 while preserving the import transaction's atomicity.
 
@@ -275,9 +327,11 @@ import.
 The securities cash pocket is deliberately excluded from the reconstructed
 value. The legacy history page reports securities operations only, never a
 transfer funding the account, so past cash could only be extrapolated by
-assuming the account was never fed. Cash therefore enters value and basis
-identically on the live point and the P&L is unaffected, but the balance curve
-does step by the cash pocket on the day the live point takes over.
+assuming the account was never fed, and counting today's cash on past days would
+count recent sale proceeds twice (the shares sold are still drawn before the
+sale). Cash therefore enters value and basis identically on the live point and
+the P&L is unaffected, but the balance curve does step by the cash pocket on the
+day the live point takes over.
 
 The normal snapshot scheduler may later replace the current day, but older
 reconstructed days remain available.
