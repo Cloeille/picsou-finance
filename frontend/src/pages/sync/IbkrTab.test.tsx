@@ -98,7 +98,7 @@ describe('IbkrTab', () => {
     fireEvent.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    for (const step of ['open', 'openPositions', 'accountInformation', 'trades', 'delivery', 'token']) {
+    for (const step of ['open', 'openPositions', 'accountInformation', 'trades', 'cashReport', 'delivery', 'token']) {
       expect(screen.getByText(`sync.ibkr.guide.${step}`)).toBeVisible()
     }
   })

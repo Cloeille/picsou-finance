@@ -62,6 +62,10 @@ pub struct IbkrAccountData {
     /// The FlexStatement's toDate: the day the positions describe, so the day the trade history
     /// must be fetched through for the two to match.
     pub statement_date: Option<NaiveDate>,
+    /// The Cash Report's base-currency summary (`endingCash` of the `BASE_SUMMARY` row): the
+    /// account's cash in every currency, in the base currency. None when the query does not
+    /// carry the section.
+    pub cash: Option<Decimal>,
 }
 
 /// One executed purchase or sale. Amounts are in the trade currency, which fx_rate_to_base
@@ -445,6 +449,24 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
             ))
         })
         .collect();
+    let cash: Vec<(String, Decimal)> = root
+        .self_and_descendants("FlexStatement")
+        .into_iter()
+        .filter_map(|statement| {
+            // With "Breakout by Day" the section has one summary per day: the latest is today's.
+            let summary = statement
+                .descendants("CashReportCurrency")
+                .into_iter()
+                .filter(|row| {
+                    attr(row, "currency").is_some_and(|c| c.eq_ignore_ascii_case("BASE_SUMMARY"))
+                })
+                .max_by_key(|row| date(row, "toDate"))?;
+            Some((
+                non_blank(statement, "accountId")?,
+                decimal(summary, "endingCash")?,
+            ))
+        })
+        .collect();
     // A query with the Trades section reports <Trades/> even on a day without any.
     let with_trades: Vec<String> = root
         .self_and_descendants("FlexStatement")
@@ -525,6 +547,10 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
                 .iter()
                 .find(|(id, _)| *id == account_id)
                 .map(|(_, date)| *date);
+            let cash = cash
+                .iter()
+                .find(|(id, _)| *id == account_id)
+                .map(|(_, amount)| *amount);
             IbkrAccountData {
                 account_id,
                 positions,
@@ -532,6 +558,7 @@ pub fn parse_open_positions(statement: &str) -> AppResult<Vec<IbkrAccountData>> 
                 date_opened,
                 reports_trades,
                 statement_date,
+                cash,
             }
         })
         .collect();
@@ -863,6 +890,33 @@ mod tests {
         assert_eq!(sale.asset_category.as_deref(), Some("STK"));
         assert_eq!(trades[1].trade_id, "4");
         assert!(trades[1].is_buy);
+    }
+
+    #[test]
+    fn reads_the_cash_of_the_base_currency_summary() {
+        let xml = r#"<FlexQueryResponse><FlexStatements count="2">
+            <FlexStatement accountId="U1"><CashReport>
+              <CashReportCurrency accountId="U1" currency="BASE_SUMMARY" endingCash="1234.56"/>
+              <CashReportCurrency accountId="U1" currency="EUR" endingCash="1000"/>
+              <CashReportCurrency accountId="U1" currency="USD" endingCash="255"/>
+            </CashReport><OpenPositions/></FlexStatement>
+            <FlexStatement accountId="U2"><OpenPositions/></FlexStatement>
+            </FlexStatements></FlexQueryResponse>"#;
+        let accounts = parse_open_positions(xml).expect("parsed");
+        assert_eq!(accounts[0].cash, Some(d("1234.56")));
+        assert_eq!(accounts[1].cash, None, "no Cash Report section");
+    }
+
+    #[test]
+    fn a_cash_report_broken_out_by_day_gives_the_latest_days_cash() {
+        let xml = r#"<FlexQueryResponse><FlexStatements count="1">
+            <FlexStatement accountId="U1"><CashReport>
+              <CashReportCurrency accountId="U1" currency="BASE_SUMMARY" fromDate="20261201" toDate="20261201" endingCash="100"/>
+              <CashReportCurrency accountId="U1" currency="BASE_SUMMARY" fromDate="20261202" toDate="20261202" endingCash="250"/>
+            </CashReport><OpenPositions/></FlexStatement>
+            </FlexStatements></FlexQueryResponse>"#;
+        let accounts = parse_open_positions(xml).expect("parsed");
+        assert_eq!(accounts[0].cash, Some(d("250")));
     }
 
     #[test]

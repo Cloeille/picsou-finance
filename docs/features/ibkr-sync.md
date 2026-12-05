@@ -142,9 +142,15 @@ sync, and sold lines stay visible.
   outage then falls back to the IBKR symbol). A day where a held line has no price (a delisted
   or acquired stock) is skipped. Shares transferred in from another broker have no trade, so
   the days before the transfer undervalue the account.
-- **Cash is not modelled.** Like today's balance, the history values the securities only: a
-  sale moves value into cash the account does not show, so the curve drops until the money is
-  invested again. Dividends and other cash movements are not imported.
+- **Cash.** With the Cash Report section, today's balance includes the account's cash: the
+  `endingCash` of the `BASE_SUMMARY` row (every currency, in the base currency; with "Breakout by Day", the row with the latest `toDate`) is stored as the
+  account's `cash_balance`, which the valuation adds to the holdings; an account with no
+  position is worth its cash. Without the section the cash is not known (`cash_balance` null).
+  The cash needs a known EUR base currency: without AccountInformation it is ignored. The
+  reconstructed history still values the securities only (the snapshots saved by each sync from
+  then on include the cash), so today's point includes cash the reconstructed days do not, and a
+  sale shows as a drop until the money is invested again; dividends and other cash movements are
+  not imported.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
 - **Validated against a live account (2026-12-03),** on a copy of a real database: three and a
