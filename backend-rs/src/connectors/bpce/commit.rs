@@ -341,8 +341,8 @@ impl Write<'_> {
 
     /// An immediate-debit card's rows leave the budget when this sync also wrote the current
     /// account the bank says it draws on (#667), from that account's oldest row on; a
-    /// soft-deleted parent is skipped, so it does not count. The rows held here follow, so no
-    /// later save writes the old flag back.
+    /// soft-deleted parent is skipped, so it does not count and the rows come back. The rows held
+    /// here follow, so no later save writes the old flag back.
     async fn leave_card_copies_out_of_budget(&mut self, conn: &mut DbHandle<'_>) -> JobResult<()> {
         let snapshot = self.snapshot;
         for card in &snapshot.accounts {
@@ -358,9 +358,12 @@ impl Write<'_> {
                 .collect();
             let since =
                 transactions::leave_card_copies_out_of_budget(conn, account, &parent).await?;
-            if let (Some(since), Some(rows)) = (since, self.rows.get_mut(&card.external_id)) {
-                for row in rows.values_mut().filter(|row| row.date >= since) {
-                    row.budget_neutral = true;
+            if let (true, Some(rows)) = (
+                account.is_immediate_debit_card(),
+                self.rows.get_mut(&card.external_id),
+            ) {
+                for row in rows.values_mut() {
+                    row.budget_neutral = since.is_some_and(|since| row.date >= since);
                 }
             }
         }

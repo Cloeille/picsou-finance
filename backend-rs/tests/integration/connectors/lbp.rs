@@ -453,6 +453,47 @@ async fn an_immediate_debit_cards_lines_leave_the_budget_and_the_current_account
 }
 
 #[tokio::test]
+async fn an_immediate_debit_cards_lines_leave_the_budget_only_where_every_current_account_has_rows()
+{
+    let sidecar = MockServer::start().await;
+    // The bank does not say which one the card draws on: it may be the one read from 2026-01-20.
+    let mut current = acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "100.00");
+    current["transactions"] = json!([tx("a1", "2026-01-20", "-30.00", "PRLV SYNTHETIC")]);
+    let mut other = acct("1003", "CURRENT_ACCOUNT", Some("CCP joint"), "100.00");
+    other["transactions"] = json!([tx("b1", "2026-01-01", "-5.00", "PRLV OTHER")]);
+    let card = json!({
+        "externalId": "2001", "kind": "CARD", "name": "Carte Visa", "balance": "0",
+        "currency": "EUR", "cardNature": "IMMEDIATE_DEBIT",
+        "transactions": [
+            tx("c1", "2026-01-10", "-12.34", "SHOP EARLY"),
+            tx("c2", "2026-01-25", "-8.00", "SHOP LATE")
+        ],
+        "snapshotComplete": true
+    });
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({ "accounts": [current, other, card], "unsupported": [] }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_lbp_session(&app, member_id, "plain-state").await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let rows: Vec<(String, bool)> = picsou::db::query_as(
+        "SELECT description, budget_neutral FROM \"transaction\" \
+         WHERE description LIKE 'SHOP%' ORDER BY description",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![("SHOP EARLY".into(), false), ("SHOP LATE".into(), true)]
+    );
+}
+
+#[tokio::test]
 async fn an_immediate_debit_cards_lines_keep_counting_without_a_current_account_in_the_import() {
     let sidecar = MockServer::start().await;
     let card = json!({

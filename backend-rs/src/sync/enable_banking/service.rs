@@ -868,8 +868,9 @@ async fn upsert_all(
     let mut responses = Vec::new();
     let mut saved = Vec::new();
     // Enable Banking does not say which account a card draws on: any current account this sync
-    // wrote, rows included, stands for it. A deleted or hand-kept one is skipped, one whose rows
-    // the bank refused brings no copy, and a card still stored as Checking is no current account.
+    // wrote stands for it, by the rows stored so far. A deleted or hand-kept one is skipped, and a
+    // card still stored as Checking is no current account. One whose rows the bank refused this
+    // time still stands for it: the copies of the card's newest rows come with its next read.
     let mut current_accounts = Vec::new();
     for (d, transactions) in data.iter().zip(asked) {
         if let Some((response, account)) =
@@ -877,7 +878,6 @@ async fn upsert_all(
         {
             if d.account_type == AccountType::Checking
                 && account.account_type == AccountType::Checking
-                && transactions.is_some()
             {
                 current_accounts.push(account.id);
             }

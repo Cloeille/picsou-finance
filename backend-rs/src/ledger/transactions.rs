@@ -405,11 +405,12 @@ pub async fn earliest_synced_date<'e>(
 
 /// Leaves an immediate-debit card's synced rows out of every budget (#667): the current account
 /// it draws on carries each purchase too, and that line is the one counted. `drawn_on` are the
-/// current accounts this sync wrote that may be that account; only the card's rows dated from
-/// their oldest synced row on are flagged, since older purchases have no copy there and stay the
-/// only trace (none at all without such an account or rows). Manual rows are the member's own
-/// and keep counting. One way only: nothing here ever sets the flag back. Returns the date rows
-/// were flagged from, None when nothing was.
+/// current accounts this sync wrote that may be that account. Only the card's rows dated from
+/// the day all of them hold synced rows are left out: the card's own account is one of them, and
+/// any older purchase may have no copy there, so it stays the only trace. Every other synced row
+/// of the card counts again, so the rows come back once no such account remains (deleted here,
+/// taken over by hand). Manual rows are the member's own and keep counting. Nothing else sets the
+/// flag on such a card. Returns the date rows are left out from, None when none are.
 pub async fn leave_card_copies_out_of_budget(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -421,21 +422,19 @@ pub async fn leave_card_copies_out_of_budget(
     let mut since: Option<NaiveDate> = None;
     for id in drawn_on {
         if let Some(date) = earliest_synced_date(&mut *conn, *id).await? {
-            since = Some(since.map_or(date, |s| s.min(date)));
+            since = Some(since.map_or(date, |s| s.max(date)));
         }
     }
-    let Some(since) = since else {
-        return Ok(None);
-    };
     crate::db::query(
-        "UPDATE \"transaction\" SET budget_neutral = true \
-         WHERE account_id = $1 AND is_manual = false AND budget_neutral = false AND date >= $2",
+        "UPDATE \"transaction\" SET budget_neutral = ($2::date IS NOT NULL AND date >= $2) \
+         WHERE account_id = $1 AND is_manual = false \
+         AND budget_neutral <> ($2::date IS NOT NULL AND date >= $2)",
     )
     .bind(account.id)
     .bind(since)
     .execute(&mut *conn)
     .await?;
-    Ok(Some(since))
+    Ok(since)
 }
 
 /// Deletes the account's synced rows (all, or dated from a day on), keeping manual ones.

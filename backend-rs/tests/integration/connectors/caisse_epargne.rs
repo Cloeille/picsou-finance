@@ -937,6 +937,41 @@ async fn an_immediate_debit_cards_operations_keep_counting_beside_a_parent_delet
 }
 
 #[tokio::test]
+async fn an_immediate_debit_cards_operations_count_again_once_its_parent_is_deleted_here() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = app(&sidecar).await;
+    let snapshot = json!({ "accounts": [
+        account("1", "CURRENT_ACCOUNT", "100", json!({ "transactions": [
+            tx("a1", "2026-01-10", "-12.34", "CB SHOP", json!({})),
+        ] })),
+        account("5", "CARD", "0", json!({ "cardNature": "IMMEDIATE_DEBIT", "parentExternalId": "1", "transactions": [
+            tx("i1", "2026-01-10", "-12.34", "SHOP", json!({})),
+        ] })),
+    ] });
+    let neutral = || async {
+        picsou::db::query_scalar::<bool>(
+            "SELECT budget_neutral FROM \"transaction\" WHERE external_id = 'ce_i1'",
+        )
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+    };
+    sync_with(&sidecar, &app, &client, member_id, snapshot.clone()).await;
+    assert!(neutral().await);
+    // The parent's line leaves the budget with it: the card's comes back.
+    picsou::db::query("UPDATE account SET deleted_at = now() WHERE external_account_id = 'ce_1'")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sidecar.reset().await;
+    assert_eq!(
+        sync_with(&sidecar, &app, &client, member_id, snapshot).await["syncStatus"],
+        "SUCCESS"
+    );
+    assert!(!neutral().await);
+}
+
+#[tokio::test]
 async fn a_deferred_card_settlement_is_tagged_as_an_internal_transfer_once() {
     let sidecar = MockServer::start().await;
     let (app, client, member_id) = app(&sidecar).await;

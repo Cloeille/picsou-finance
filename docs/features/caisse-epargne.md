@@ -59,7 +59,7 @@ A `DEFERRED_DEBIT` card's operations count once as expenses on the card account.
 
 ### Budget of an immediate-debit card
 
-Each operation of an `IMMEDIATE_DEBIT` card is also debited, line by line, on its current account, and that line is the one counted. Every sync therefore marks the card's synced rows `budget_neutral` (#667, shared with Enable Banking, see [Bank sync](./bank-sync.md#account-type-detection)): they stay on the card's page and leave every budget query. Only when the sync also wrote the card's parent current account (`parentExternalId`), and only the card's rows dated from the parent's oldest synced row on: when the parent is missing from the import, deleted here or has no row yet, the card's rows are the purchases' only trace and keep counting. Rows the member typed on the card keep counting.
+Each operation of an `IMMEDIATE_DEBIT` card is also debited, line by line, on its current account, and that line is the one counted. Every sync therefore marks the card's synced rows `budget_neutral` (#667, shared with Enable Banking, see [Bank sync](./bank-sync.md#account-type-detection)): they stay on the card's page and leave every budget query. Only when the sync also wrote the card's parent current account (`parentExternalId`), and only the card's rows dated from the parent's oldest synced row on: when the parent is missing from the import, deleted here or has no row yet, the card's rows are the purchases' only trace and keep counting. The flag is recomputed on every sync, so deleting the parent brings the card's rows back on the next one. Rows the member typed on the card keep counting.
 
 ### Budget tagging of loan rows
 
