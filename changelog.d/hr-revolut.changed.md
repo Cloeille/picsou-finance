@@ -1,0 +1,1 @@
+- **Revolut:** balance curves are back-filled from the synced ledger after each sync, reconciled against stored snapshots so a partial ledger never distorts them.
