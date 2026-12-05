@@ -248,7 +248,8 @@ label (`transaction.type`, populated by Fortuneo's `Opération` column) names an
 exchange or conversion (`Echange`, `OST de mutation - Echange automatique`,
 `OST d'échange`, `Fusion`) are eligible; cancellations
 (`ANNUL. ...`), a change of form (`Conversion forme de titre`), transfers, bonus-share attributions, splits and unlabelled rows
-are ignored. Eligible movements are grouped by `(date, normalized_label)` so
+are ignored, and an exchange group is not replayed at all when a later or same-day
+`ANNUL. <exchange label>` row names one of its tickers. Eligible movements are grouped by `(date, normalized_label)` so
 unrelated operations on the same day cannot mix, and within each group only the
 unambiguous shape is read: exactly one movement whose quantity (signed negative
 exits take precedence when present, else positive unsigned quantities) is the

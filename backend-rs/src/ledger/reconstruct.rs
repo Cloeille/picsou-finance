@@ -689,10 +689,24 @@ fn conversion_kind(kind: Option<&str>) -> Option<String> {
     matched.then_some(normalized)
 }
 
+/// Whether `kind` labels the cancellation of an exchange or conversion (`annul. ` followed by a
+/// label [`conversion_kind`] recognises).
+fn is_cancelled_conversion_kind(kind: Option<&str>) -> bool {
+    kind.map(normalize_operation_kind)
+        .and_then(|normalized| {
+            normalized
+                .strip_prefix("annul. ")
+                .map(|rest| conversion_kind(Some(rest)).is_some())
+        })
+        .unwrap_or(false)
+}
+
 /// The untyped zero-amount movements up to `through` whose operation label (`Transaction.kind`)
-/// identifies a security exchange or conversion.
+/// identifies a security exchange or conversion. A whole `(date, label)` group is left out when a
+/// cancellation row (`annul. ` + an exchange label) names one of its tickers on that day or later:
+/// the exchange it cancels is then not replayed at all, as if it had never been reported.
 fn conversion_movements(ledger: &[Transaction], through: NaiveDate) -> Vec<&Transaction> {
-    ledger
+    let eligible: Vec<&Transaction> = ledger
         .iter()
         .filter(|tx| {
             tx.tx_type.is_none()
@@ -701,6 +715,35 @@ fn conversion_movements(ledger: &[Transaction], through: NaiveDate) -> Vec<&Tran
                 && tx.ticker.is_some()
                 && tx.quantity.is_some_and(|q| !q.is_zero())
                 && conversion_kind(tx.kind.as_deref()).is_some()
+        })
+        .collect();
+    let cancellations: Vec<(NaiveDate, &str)> = ledger
+        .iter()
+        .filter(|tx| is_cancelled_conversion_kind(tx.kind.as_deref()))
+        .filter_map(|tx| Some((tx.date, tx.ticker.as_deref()?)))
+        .collect();
+    if cancellations.is_empty() {
+        return eligible;
+    }
+    let mut cancelled_groups: HashSet<(NaiveDate, String)> = HashSet::new();
+    for tx in &eligible {
+        let (Some(ticker), Some(kind)) =
+            (tx.ticker.as_deref(), conversion_kind(tx.kind.as_deref()))
+        else {
+            continue;
+        };
+        if cancellations
+            .iter()
+            .any(|(date, cancelled)| *date >= tx.date && cancelled.eq_ignore_ascii_case(ticker))
+        {
+            cancelled_groups.insert((tx.date, kind));
+        }
+    }
+    eligible
+        .into_iter()
+        .filter(|tx| {
+            conversion_kind(tx.kind.as_deref())
+                .is_none_or(|kind| !cancelled_groups.contains(&(tx.date, kind)))
         })
         .collect()
 }
