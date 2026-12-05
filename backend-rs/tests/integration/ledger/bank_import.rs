@@ -910,3 +910,92 @@ async fn import_for_deduplicates_against_stored_sidecar_rows_for_every_provider(
         );
     }
 }
+
+/// An ASPSP whose `entry_reference` is the entry's position in the answer (#442): the same
+/// movement comes back under another id, and another movement may take its old one.
+#[tokio::test]
+async fn import_for_recognises_a_movement_the_bank_renumbers() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let mut salary = stored_row(&account, date(), "VIREMENT SALAIRE", "4378.07");
+    salary.external_transaction_id = Some("2026-11-30.1".to_owned());
+    f.store(&salary).await;
+
+    // Next sync: the salary is now `.2`, and `.1` is a debit that was not there before.
+    let fetched = [
+        tx_data(
+            Some("2026-11-30.1"),
+            date(),
+            Some("DEBIT CARTE"),
+            dec("-9710.97"),
+            Some("EUR"),
+        ),
+        tx_data(
+            Some("2026-11-30.2"),
+            date(),
+            Some("VIREMENT SALAIRE"),
+            dec("4378.07"),
+            Some("EUR"),
+        ),
+    ];
+    assert_eq!(
+        f.import_for(&account, &fetched).await,
+        1,
+        "only the debit is new"
+    );
+    let rows = f.rows(&account).await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].description, "DEBIT CARTE");
+
+    // Another sync renumbers both again: nothing new.
+    let fetched = [
+        tx_data(
+            Some("2026-11-30.2"),
+            date(),
+            Some("DEBIT CARTE"),
+            dec("-9710.97"),
+            Some("EUR"),
+        ),
+        tx_data(
+            Some("9__15"),
+            date(),
+            Some("VIREMENT SALAIRE"),
+            dec("4378.07"),
+            Some("EUR"),
+        ),
+    ];
+    assert_eq!(f.import_for(&account, &fetched).await, 0);
+    assert_eq!(f.rows(&account).await.len(), 2);
+}
+
+/// Two identical movements with their own ids stay two, whatever their order.
+#[tokio::test]
+async fn import_for_keeps_a_second_identical_movement_with_its_own_id() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let mut coffee = stored_row(&account, date(), "CAFE", "-2.00");
+    coffee.external_transaction_id = Some("tx-1".to_owned());
+    f.store(&coffee).await;
+
+    let first = tx_data(
+        Some("tx-1"),
+        date(),
+        Some("CAFE"),
+        dec("-2.00"),
+        Some("EUR"),
+    );
+    let second = tx_data(
+        Some("tx-2"),
+        date(),
+        Some("CAFE"),
+        dec("-2.00"),
+        Some("EUR"),
+    );
+    assert_eq!(
+        f.import_for(&account, &[second.clone(), first.clone()])
+            .await,
+        1
+    );
+    assert_eq!(f.import_for(&account, &[first, second]).await, 0);
+    assert_eq!(f.rows(&account).await.len(), 2);
+}

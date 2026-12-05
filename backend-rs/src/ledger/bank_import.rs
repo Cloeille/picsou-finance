@@ -161,8 +161,13 @@ struct Fingerprint {
 }
 
 /// The rows of fetched not stored yet. A stable bank id plus content matches one stored row
-/// one-for-one; the rest overlaps by content only with rows that carry no stable id (legacy and
-/// sidecar rows), each stored row consuming at most one incoming row.
+/// one-for-one; the rest overlaps by content with the stored rows still unmatched, each stored
+/// row consuming at most one incoming row. An incoming row whose id matched nothing may be one
+/// the bank now numbers differently: some ASPSPs give an `entry_reference` that is the entry's
+/// position in the answer (La Banque Postale's `2026-11-30.1`, #442's `9__15`), so the same
+/// movement comes back under a new id on the next sync. Matching its content against a stored
+/// row no incoming row claimed by id recognises it; two identical movements with their own ids
+/// stay two, since the first pass pairs the stored one with its own id.
 async fn select_new<'e>(
     db: impl DbExec<'e>,
     account: &Account,
@@ -192,7 +197,6 @@ fn select_against(
     let mut consumed_fetched = vec![false; fetched.len()];
     let mut by_stable: HashMap<(String, Fingerprint), VecDeque<usize>> = HashMap::new();
     let mut by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
-    let mut overlap_by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
 
     for (index, stored) in existing.iter().enumerate() {
         let stored_id = clean_external_id(stored.external_transaction_id.as_deref());
@@ -215,15 +219,9 @@ fn select_against(
                 .push_back(index);
         }
         by_fingerprint
-            .entry(fingerprint.clone())
+            .entry(fingerprint)
             .or_default()
             .push_back(index);
-        if stable_ids.is_empty() {
-            overlap_by_fingerprint
-                .entry(fingerprint)
-                .or_default()
-                .push_back(index);
-        }
     }
 
     for (index, data) in fetched.iter().enumerate() {
@@ -251,12 +249,8 @@ fn select_against(
             continue;
         };
         let fingerprint = content_fingerprint(date, amount, data.description.as_deref());
-        let candidates = if clean_external_id(data.external_id.as_deref()).is_none() {
-            by_fingerprint.get_mut(&fingerprint)
-        } else {
-            overlap_by_fingerprint.get_mut(&fingerprint)
-        };
-        if let Some(stored) = consume_next(candidates, &consumed_existing) {
+        if let Some(stored) = consume_next(by_fingerprint.get_mut(&fingerprint), &consumed_existing)
+        {
             consumed_existing[stored] = true;
             consumed_fetched[index] = true;
         }
