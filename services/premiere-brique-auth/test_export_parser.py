@@ -12,6 +12,7 @@ from decimal import Decimal
 from export_parser import (
     OPERATION_SHEET,
     parse_wallet_export,
+    pending_subscriptions,
     RENTAL_SHEET,
     SCHEDULE_SHEET,
     PortfolioFormatError,
@@ -285,6 +286,29 @@ class WalletExportTest(unittest.TestCase):
         ):
             with self.subTest(), self.assertRaises(PortfolioFormatError):
                 parse_wallet_export(data)
+
+
+class PendingSubscriptionsTest(unittest.TestCase):
+    def test_money_in_a_project_still_collecting_is_reported(self):
+        loans = parse_portfolio_export(export([loan("Projet Alpha", "Finalisée", 1000.0, 0.0)], []), TODAY)["loans"]
+        operations = parse_wallet_export(wallet_export(
+            movement("Souscription au projet Projet Alpha", "-1 000,00 €", when="01/02/2025 10:00:00"),
+            movement("Souscription au projet Résidence Sapin 🎄", "-200,00 €", when="04/12/2026 18:00:00"),
+            movement("Souscription au projet Résidence Sapin 🎄", "-50,00 €", when="05/12/2026 09:00:00"),
+            movement("Souscription au projet Projet Annulé", "-300,00 €"),
+            movement("Annulation de la souscription au projet Projet Annulé", "300,00 €"),
+            movement("Souscription au projet Projet Raté", "-80,00 €", status="Échec"),
+        ))
+        [pending] = pending_subscriptions(loans, operations)
+        self.assertEqual(pending["project"], "Résidence Sapin 🎄")
+        self.assertEqual(pending["amountEur"], Decimal("250.00"))
+        self.assertEqual(pending["subscribedAt"].isoformat(), "2026-12-04T18:00:00+01:00")
+        self.assertEqual(len(pending["operationIds"]), 2)
+
+    def test_a_loan_named_without_the_emoji_is_the_same_project(self):
+        loans = parse_portfolio_export(export([loan("Le Sapin", "Finalisée", 100.0, 0.0)], []), TODAY)["loans"]
+        operations = parse_wallet_export(wallet_export(movement("Souscription au projet Le Sapin 🎄", "-100,00 €")))
+        self.assertEqual(pending_subscriptions(loans, operations), [])
 
 
 class InstalmentsTest(unittest.TestCase):

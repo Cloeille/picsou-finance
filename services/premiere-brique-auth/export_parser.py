@@ -18,6 +18,7 @@ keeps in step.
 
 import hashlib
 import re
+import unicodedata
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
@@ -366,6 +367,37 @@ def parse_wallet_export(data: bytes) -> list[dict[str, Any]]:
             "executedAt": executed_at,
         })
     return operations
+
+
+def project_key(name: str) -> str:
+    """A project name to match the two exports: the wallet's labels carry emoji the loans' names do not."""
+    kept = "".join(c for c in name if unicodedata.category(c)[0] not in ("S", "C"))
+    return " ".join(kept.casefold().split())
+
+
+def pending_subscriptions(loans: list[dict[str, Any]], operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Money subscribed to projects the portfolio export does not list yet.
+
+    LPB adds a loan to its portfolio export only once the project's collection closes; until
+    then the subscription is a wallet debit with nothing to show for it. Per project with no
+    loan, the successful subscriptions less their cancellations; a project fully cancelled
+    drops out.
+    """
+    with_loan = {project_key(loan["name"]) for loan in loans}
+    pending: dict[str, dict[str, Any]] = {}
+    for op in operations:
+        if not op["succeeded"] or op["kind"] not in ("SUBSCRIPTION", "SUBSCRIPTION_CANCELLED") or not op["project"]:
+            continue
+        key = project_key(op["project"])
+        if not key or key in with_loan:
+            continue
+        entry = pending.setdefault(key, {
+            "project": op["project"], "amountEur": Decimal("0.00"), "subscribedAt": op["executedAt"], "operationIds": [],
+        })
+        entry["amountEur"] -= op["amountEur"]  # a subscription is a debit, a cancellation a credit
+        entry["subscribedAt"] = min(entry["subscribedAt"], op["executedAt"])
+        entry["operationIds"].append(op["operationId"])
+    return [entry for entry in pending.values() if entry["amountEur"] > 0]
 
 
 def parse_wallet_balance(text: str) -> Decimal:

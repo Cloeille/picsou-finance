@@ -61,6 +61,12 @@ the same session. A larger gap (a movement landing between the reads, a missing 
 refused; `walletOperationsTotalEur` carries the sum. `operationId` hashes the label, amount and execution time (numbered when
 several lines share all three), since the export has no id either.
 
+LPB lists a loan in its portfolio export only once the project's collection closes. Until then the
+subscription is only a wallet debit, so `pendingSubscriptions` lists, per project with no loan yet, the
+successful subscriptions less their cancellations (a fully cancelled project drops out), with the
+first subscription time and the operations behind it. Names are matched without emoji and case: the
+wallet's labels carry emoji ("🎄") the loans' names do not. It is null when the wallet operations are.
+
 The export carries no loan id: `loanId` is a hash of the product, the project name and the collection
 date (the member's own subscription date, set on every row), so it is stable from one export to the
 next. Two subscriptions to one project on one day are one

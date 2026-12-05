@@ -35,6 +35,7 @@ from export_parser import (
     parse_portfolio_export,
     parse_wallet_balance,
     parse_wallet_export,
+    pending_subscriptions,
 )
 from fastapi import HTTPException
 from picsou_sidecar import configure_logging, create_app, proxy_from_env
@@ -170,6 +171,15 @@ class WalletOperationPayload(BaseModel):
     executedAt: datetime
 
 
+class PendingSubscriptionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
+    amountEur: Decimal = Field(gt=0)
+    subscribedAt: datetime
+    operationIds: list[str]
+
+
 class PortfolioPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -182,6 +192,9 @@ class PortfolioPayload(BaseModel):
     walletOperations: list[WalletOperationPayload] | None
     walletOperationsTotalEur: Decimal | None
     walletReconciled: bool | None
+    # Subscriptions to projects still collecting, which the portfolio export does not list yet
+    # (read from the wallet operations, so None with them).
+    pendingSubscriptions: list[PendingSubscriptionPayload] | None
     snapshotComplete: bool
     sessionState: str
 
@@ -708,6 +721,9 @@ async def portfolio(req: SessionRequest) -> dict:
             walletOperationsTotalEur=operations_total,
             # Reported, not refused: the balance is LPB's own figure; the backend decides what an
             # unreconciled wallet means (a movement landing between the reads, a missing line).
+            pendingSubscriptions=(
+                pending_subscriptions(snapshot["loans"], operations) if operations is not None else None
+            ),
             walletReconciled=(
                 abs(operations_total - wallet) <= WALLET_TOLERANCE_EUR if operations_total is not None else None
             ),

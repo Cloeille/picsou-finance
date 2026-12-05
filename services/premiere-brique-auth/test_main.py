@@ -354,6 +354,7 @@ class EndpointTest(unittest.TestCase):
         # The failed top-up is listed but not counted: 20.00 - 7.66 is the balance.
         self.assertEqual(Decimal(str(body["walletOperationsTotalEur"])), Decimal("12.34"))
         self.assertTrue(body["walletReconciled"])
+        self.assertEqual(body["pendingSubscriptions"], [])
         self.assertTrue(body["snapshotComplete"])
         self.assertEqual([c.args[2] for c in download.await_args_list], [main.INVESTMENTS_URL, main.WALLET_URL])
         self.close.assert_awaited_once()
@@ -383,6 +384,7 @@ class EndpointTest(unittest.TestCase):
         self.assertEqual(len(body["loans"]), 1)
         self.assertIsNone(body["walletOperations"])
         self.assertIsNone(body["walletReconciled"])
+        self.assertIsNone(body["pendingSubscriptions"])
 
     def test_an_expired_session_during_the_wallet_export_fails_the_read(self):
         expired = HTTPException(status_code=401, detail="SESSION_EXPIRED")
