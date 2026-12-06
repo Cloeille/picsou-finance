@@ -192,7 +192,7 @@ Response types carry `#[serde_with::skip_serializing_none]` (a `null` field is o
 
 ## Don'ts
 
-- **Never change the schema outside a migration**, and never edit a migration that shipped.
+- **Never change the schema outside a migration.**
 - **Never use `f32` or `f64` for monetary values** — always `Decimal` / `NUMERIC(20, 8)`.
 - **Never read the system clock** in a query or a handler — use `state.clock`.
 - **Never skip `ON DELETE CASCADE`** on child table FKs unless orphan rows are intentional.

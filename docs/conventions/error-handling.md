@@ -147,8 +147,8 @@ now a thin `safeBackendMessage(err) ?? fallback`.
 
 **Rule of thumb:** in a component with `t` available, use `formatApiError(err, t)`
 (optionally a feature `fallbackKey`). Reserve bare `extractErrorMessage` for
-non-React contexts where no translator is in scope. Never display `err.message`,
-`err.response.data.detail`, or a `` `${status} — …` `` string directly.
+non-React contexts where no translator is in scope. Never display a `` `${status} — …` `` string
+directly (`design-guardrails.test.ts` already refuses `err.message` and `response.data.detail`).
 
 The shared Axios client redirects ordinary GET 5xx errors to `/error/500`. Use
 `skipGlobalErrorRedirect: true` only for queries whose failure is expected to be
