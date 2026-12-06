@@ -1,0 +1,23 @@
+{
+  "policies": {
+    "DisableDeveloperTools": true,
+    "BlockAboutConfig": true,
+    "BlockAboutProfiles": true,
+    "BlockAboutAddons": true,
+    "BlockAboutSupport": true,
+    "AllowFileSelectionDialogs": false,
+    "WebsiteFilter": {
+      "Block": ["<all_urls>"],
+      "Exceptions": [
+        "https://americanexpress.com/*",
+        "https://*.americanexpress.com/*"
+      ]
+    },
+    "DisableAppUpdate": true,
+    "DisableFeedbackCommands": true,
+    "DisablePasswordReveal": true,
+    "OfferToSaveLogins": false,
+    "DontCheckDefaultBrowser": true,
+    "NoDefaultBookmarks": true
+  }
+}
