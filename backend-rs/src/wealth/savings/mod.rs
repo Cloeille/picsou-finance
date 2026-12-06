@@ -178,6 +178,7 @@ async fn upsert_config(
             tax_rate_pct: req.tax_rate_pct,
             ceiling: req.ceiling,
         },
+        state.clock.now(),
     )
     .await?;
     account.account_type = if product == SavingsProduct::Lep {
