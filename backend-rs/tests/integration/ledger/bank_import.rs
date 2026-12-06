@@ -407,6 +407,30 @@ async fn import_for_keeps_reused_reference_rows_and_deduplicates_exact_repeats_a
 }
 
 #[tokio::test]
+async fn import_for_matches_a_stored_row_the_bank_re_describes_under_the_same_id() {
+    let f = Fixture::new().await;
+    let long = "PRLV SEPA MERCHANT 1111111111111/MERCHANT 1111111111111 RUM XXXXXXXX";
+    let short = "PRLV SEPA MERCHANT";
+    for (first, second) in [(long, short), (short, long)] {
+        let account = f.eb_account().await;
+        assert_eq!(
+            f.import_for(&account, &[data(Some("eb-redescribed"), first)])
+                .await,
+            1
+        );
+        let stored = f.rows(&account).await;
+
+        assert_eq!(
+            f.import_for(&account, &[data(Some("eb-redescribed"), second)])
+                .await,
+            0
+        );
+        assert_eq!(f.rows(&account).await, stored);
+        assert_eq!(stored[0].description, first);
+    }
+}
+
+#[tokio::test]
 async fn import_for_skips_transactions_whose_effective_currency_is_not_eur() {
     let f = Fixture::new().await;
     for (account_currency, transaction_currency, expected) in [
