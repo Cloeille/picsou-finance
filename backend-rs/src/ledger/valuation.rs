@@ -168,7 +168,7 @@ pub fn read_needs_for_batch(accounts: &[Account], batch: &ValuationBatch) -> Pri
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         if lines.is_empty() {
-            if account.provider_invested_eur.is_some() && account.is_synced_corum_life() {
+            if account.provider_invested_eur.is_some() && (account.is_synced_corum_life() || account.is_synced_yomoni_life()) {
                 continue;
             }
             if let Some(ticker) = account.ticker.as_deref().filter(|t| !java_is_blank(t)) {
@@ -315,7 +315,7 @@ async fn valuation_with_holdings(
         // A CORUM Life contract keeps its own cost basis without lines too; both figures are
         // the EUR amounts CORUM reported, so an edited account currency must not convert one.
         if let Some(invested) = account.provider_invested_eur
-            && account.is_synced_corum_life()
+            && (account.is_synced_corum_life() || account.is_synced_yomoni_life())
         {
             return Valuation::plain(account.current_balance, invested);
         }

@@ -35,6 +35,8 @@ const V9_SCHEMA_INDEX_CLEANUP: &str = include_str!("migrations/V9__schema_index_
 const V10_ACCOUNT_TYPE_CROWDFUNDING: &str =
     include_str!("migrations/V10__account_type_crowdfunding.sql");
 
+const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -169,6 +171,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V10_ACCOUNT_TYPE_CROWDFUNDING,
             checksum: sha256_checksum(V10_ACCOUNT_TYPE_CROWDFUNDING),
             mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "13",
+            description: "yomoni connection",
+            sql: V13_YOMONI_CONNECTION,
+            checksum: sha256_checksum(V13_YOMONI_CONNECTION),
+            mode: MigrationMode::Transactional,
         },
     ]
 }

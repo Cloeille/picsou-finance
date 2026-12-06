@@ -1594,6 +1594,14 @@
         "disconnectFailed": "Could not remove the connection. Please try again."
       }
     },
+    "yomoni": {
+      "title": "Yomoni",
+      "scope": "Suravenir life insurance in discretionary management, including fund holdings.",
+      "reauth": "Sign in to Yomoni again to resume syncing.",
+      "disconnect": "Disconnect Yomoni",
+      "forget": "Remove the stored connection? Imported accounts will stay in Picsou.",
+      "synced": "Contracts synced: {{count}}"
+    },
     "wise": {
       "title": "Wise Jars",
       "intro": "This connector is only for your Wise Jars. Use it only if Enable Banking does not already sync them (via the Enable Banking Control Panel), or they will be counted twice. Your Wise current account and its transactions stay on the Banks tab.",
