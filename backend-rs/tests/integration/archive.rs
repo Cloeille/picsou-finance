@@ -13,20 +13,20 @@ use picsou::testing::{DB_HOST, DB_PORT, DB_USER, TestApp, TestDatabase, fresh_da
 use sqlx::PgPool;
 use uuid::Uuid;
 
-const PASSPHRASE: &str = "a long enough passphrase";
+pub(super) const PASSPHRASE: &str = "a long enough passphrase";
 /// base64 of 32 bytes.
-const CRYPTO_KEY: &[u8] = b"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+pub(super) const CRYPTO_KEY: &[u8] = b"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 /// The target's own key before an import (not parsed by anything that reads it back).
-const TARGET_KEY: &[u8] = b"the-target-own-crypto-key-0123456";
+pub(super) const TARGET_KEY: &[u8] = b"the-target-own-crypto-key-0123456";
 
 /// One instance's files: `picsou.db`, `secrets/` and the Enable Banking key path, in a unique
 /// directory removed on drop.
-struct Instance {
-    root: PathBuf,
+pub(super) struct Instance {
+    pub(super) root: PathBuf,
 }
 
 impl Instance {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "picsou_archive_{tag}_{}_{}",
             std::process::id(),
@@ -36,15 +36,15 @@ impl Instance {
         Self { root }
     }
 
-    fn db(&self) -> PathBuf {
+    pub(super) fn db(&self) -> PathBuf {
         self.root.join("picsou.db")
     }
 
-    fn secrets(&self) -> PathBuf {
+    pub(super) fn secrets(&self) -> PathBuf {
         self.root.join("secrets")
     }
 
-    fn crypto_key(&self) -> PathBuf {
+    pub(super) fn crypto_key(&self) -> PathBuf {
         self.secrets().join("crypto_key")
     }
 
@@ -52,11 +52,11 @@ impl Instance {
         self.secrets().join("jwt_secret")
     }
 
-    fn banking_key(&self) -> PathBuf {
+    pub(super) fn banking_key(&self) -> PathBuf {
         self.root.join("keys").join("enablebanking-private.pem")
     }
 
-    fn env(&self) -> Env {
+    pub(super) fn env(&self) -> Env {
         Env::from_map([
             ("PICSOU_ARCHIVE_PASSPHRASE", PASSPHRASE.to_owned()),
             ("PICSOU_SECRETS_DIR", self.secrets().display().to_string()),
@@ -67,14 +67,14 @@ impl Instance {
         ])
     }
 
-    fn write_secrets(&self, crypto_key: &[u8]) {
+    pub(super) fn write_secrets(&self, crypto_key: &[u8]) {
         std::fs::create_dir_all(self.secrets()).expect("create secrets");
         std::fs::write(self.crypto_key(), crypto_key).expect("write crypto_key");
         std::fs::write(self.jwt_secret(), b"jwt-of-this-instance").expect("write jwt_secret");
     }
 
     /// A migrated SQLite database holding one member and one user per name.
-    fn seed_sqlite(&self, users: &[&str]) {
+    pub(super) fn seed_sqlite(&self, users: &[&str]) {
         let db = SqliteDb::open(&self.db()).expect("open the database");
         db.migrate().expect("migrate");
         db.with_conn(|conn| {
@@ -94,7 +94,7 @@ impl Instance {
         .expect("seed rows");
     }
 
-    fn usernames(&self) -> Vec<String> {
+    pub(super) fn usernames(&self) -> Vec<String> {
         let conn = rusqlite::Connection::open_with_flags(
             self.db(),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -123,10 +123,15 @@ fn backups(instance: &Instance) -> Vec<PathBuf> {
     entries.map(|e| e.expect("entry").path()).collect()
 }
 
-async fn export_sqlite(source: &Instance, out: &Path) -> archive::ExportReport {
-    archive::export_archive(ExportSource::Sqlite(&source.db()), out, &source.env())
-        .await
-        .expect("export the archive")
+pub(super) async fn export_sqlite(source: &Instance, out: &Path) -> archive::ExportReport {
+    archive::export_archive(
+        ExportSource::Sqlite(&source.db()),
+        out,
+        PASSPHRASE,
+        &source.env(),
+    )
+    .await
+    .expect("export the archive")
 }
 
 #[cfg(unix)]
@@ -163,7 +168,7 @@ async fn a_sqlite_instance_round_trips_into_a_fresh_one() {
     let target = Instance::new("dst");
     std::fs::create_dir_all(target.secrets()).expect("target secrets");
     std::fs::write(target.jwt_secret(), b"jwt-of-the-target").expect("target jwt");
-    let imported = import_archive(&out, &target.db(), false, &target.env())
+    let imported = import_archive(&out, &target.db(), PASSPHRASE, false, &target.env())
         .await
         .expect("import the archive");
 
@@ -191,18 +196,26 @@ async fn export_refuses_an_existing_output_and_a_weak_passphrase() {
     let out = source.root.join("out.picsou-archive");
     std::fs::write(&out, b"precious").expect("existing file");
 
-    let err = archive::export_archive(ExportSource::Sqlite(&source.db()), &out, &source.env())
-        .await
-        .expect_err("existing output");
+    let err = archive::export_archive(
+        ExportSource::Sqlite(&source.db()),
+        &out,
+        PASSPHRASE,
+        &source.env(),
+    )
+    .await
+    .expect_err("existing output");
     assert!(matches!(err, ArchiveError::OutputExists(_)));
     assert_eq!(std::fs::read(&out).expect("untouched"), b"precious");
 
     std::fs::remove_file(&out).expect("remove");
-    let mut env = source.env();
-    env.set("PICSOU_ARCHIVE_PASSPHRASE", "short");
-    let err = archive::export_archive(ExportSource::Sqlite(&source.db()), &out, &env)
-        .await
-        .expect_err("short passphrase");
+    let err = archive::export_archive(
+        ExportSource::Sqlite(&source.db()),
+        &out,
+        "short",
+        &source.env(),
+    )
+    .await
+    .expect_err("short passphrase");
     assert!(matches!(err, ArchiveError::PassphraseTooShort));
     assert!(!out.exists());
     let leftovers: Vec<_> = std::fs::read_dir(&source.root)
@@ -230,7 +243,7 @@ async fn import_refuses_a_target_with_users_unless_replace() {
     target.seed_sqlite(&["carol"]);
     let before = std::fs::read(target.db()).expect("db bytes");
 
-    let err = import_archive(&out, &target.db(), false, &target.env())
+    let err = import_archive(&out, &target.db(), PASSPHRASE, false, &target.env())
         .await
         .expect_err("a target with users");
     assert!(matches!(err, ArchiveError::TargetNotEmpty(_)));
@@ -252,7 +265,7 @@ async fn replace_moves_the_old_data_into_backups() {
     target.write_secrets(TARGET_KEY);
     target.seed_sqlite(&["carol"]);
 
-    let imported = import_archive(&out, &target.db(), true, &target.env())
+    let imported = import_archive(&out, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect("import with --replace");
 
@@ -302,11 +315,15 @@ async fn a_wrong_passphrase_writes_nothing() {
     export_sqlite(&source, &out).await;
 
     let target = Instance::new("dst4");
-    let mut env = target.env();
-    env.set("PICSOU_ARCHIVE_PASSPHRASE", "another long passphrase");
-    let err = import_archive(&out, &target.db(), true, &env)
-        .await
-        .expect_err("wrong passphrase");
+    let err = import_archive(
+        &out,
+        &target.db(),
+        "another long passphrase",
+        true,
+        &target.env(),
+    )
+    .await
+    .expect_err("wrong passphrase");
     assert!(matches!(err, ArchiveError::Decrypt));
     assert!(!target.db().exists());
     assert!(!target.secrets().exists());
@@ -323,7 +340,7 @@ async fn a_different_key_in_the_target_environment_is_refused() {
     let target = Instance::new("dst7");
     let mut env = target.env();
     env.set("CRYPTO_ENCRYPTION_KEY", "ffffffffffffffffffffffffffffffff");
-    let err = import_archive(&out, &target.db(), true, &env)
+    let err = import_archive(&out, &target.db(), PASSPHRASE, true, &env)
         .await
         .expect_err("the server would ignore the imported key");
     assert!(matches!(err, ArchiveError::KeyOverridden));
@@ -333,7 +350,7 @@ async fn a_different_key_in_the_target_environment_is_refused() {
         "CRYPTO_ENCRYPTION_KEY",
         String::from_utf8(CRYPTO_KEY.to_vec()).expect("ascii key"),
     );
-    import_archive(&out, &target.db(), false, &env)
+    import_archive(&out, &target.db(), PASSPHRASE, false, &env)
         .await
         .expect("the same key is accepted");
 }
@@ -365,7 +382,7 @@ async fn a_failed_verification_leaves_the_target_untouched() {
     target.write_secrets(TARGET_KEY);
     target.seed_sqlite(&["carol"]);
 
-    let err = import_archive(&bad, &target.db(), true, &target.env())
+    let err = import_archive(&bad, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect_err("a count mismatch");
     assert!(matches!(err, ArchiveError::Verification(_)), "{err}");
@@ -383,9 +400,10 @@ async fn a_postgres_instance_round_trips_into_sqlite() {
     let source = Instance::new("pg");
     source.write_secrets(CRYPTO_KEY);
     let out = source.root.join("out.picsou-archive");
-    let exported = archive::export_archive(ExportSource::Postgres(pg), &out, &source.env())
-        .await
-        .expect("export from PostgreSQL");
+    let exported =
+        archive::export_archive(ExportSource::Postgres(pg), &out, PASSPHRASE, &source.env())
+            .await
+            .expect("export from PostgreSQL");
     assert_eq!(exported.source_engine, SourceEngine::Postgres);
     assert!(exported.rows > 0);
 
@@ -397,7 +415,7 @@ async fn a_postgres_instance_round_trips_into_sqlite() {
     assert_eq!(pg_users, ["admin", "claire"]);
 
     let target = Instance::new("pg-dst");
-    let imported = import_archive(&out, &target.db(), false, &target.env())
+    let imported = import_archive(&out, &target.db(), PASSPHRASE, false, &target.env())
         .await
         .expect("import into SQLite");
     assert_eq!(imported.rows, exported.rows);
@@ -437,7 +455,7 @@ async fn a_manifest_that_omits_a_table_is_refused_before_anything_moves() {
     let target = Instance::new("dst8");
     target.write_secrets(TARGET_KEY);
     target.seed_sqlite(&["carol"]);
-    let err = import_archive(&bad, &target.db(), true, &target.env())
+    let err = import_archive(&bad, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect_err("a manifest that omits a table");
     assert!(
@@ -463,6 +481,7 @@ async fn the_key_is_written_where_startup_reads_it() {
     import_archive(
         &source.root.join("out.picsou-archive"),
         &target.db(),
+        PASSPHRASE,
         false,
         &env,
     )
@@ -491,7 +510,7 @@ async fn an_import_needs_a_secrets_directory_for_the_key() {
     let target = Instance::new("dst10");
     let mut env = target.env();
     env.set("PICSOU_SECRETS_DIR", "");
-    let err = import_archive(&out, &target.db(), false, &env)
+    let err = import_archive(&out, &target.db(), PASSPHRASE, false, &env)
         .await
         .expect_err("no key destination");
     assert!(matches!(err, ArchiveError::NoKeyDestination));
@@ -506,7 +525,7 @@ async fn the_exported_key_is_trimmed_and_must_parse() {
     let out = source.root.join("out.picsou-archive");
     export_sqlite(&source, &out).await;
     let target = Instance::new("dst11");
-    import_archive(&out, &target.db(), false, &target.env())
+    import_archive(&out, &target.db(), PASSPHRASE, false, &target.env())
         .await
         .expect("import");
     assert_eq!(std::fs::read(target.crypto_key()).expect("key"), CRYPTO_KEY);
@@ -517,6 +536,7 @@ async fn the_exported_key_is_trimmed_and_must_parse() {
     let err = archive::export_archive(
         ExportSource::Sqlite(&broken.db()),
         &broken.root.join("out.picsou-archive"),
+        PASSPHRASE,
         &broken.env(),
     )
     .await
@@ -536,13 +556,14 @@ async fn an_inline_enable_banking_key_is_archived_and_placed() {
         "-----BEGIN PRIVATE KEY-----\\nMIIB\\n-----END PRIVATE KEY-----",
     );
     let out = source.root.join("out.picsou-archive");
-    let exported = archive::export_archive(ExportSource::Sqlite(&source.db()), &out, &env)
-        .await
-        .expect("export");
+    let exported =
+        archive::export_archive(ExportSource::Sqlite(&source.db()), &out, PASSPHRASE, &env)
+            .await
+            .expect("export");
     assert!(exported.enablebanking_key);
 
     let target = Instance::new("dst13");
-    let imported = import_archive(&out, &target.db(), false, &target.env())
+    let imported = import_archive(&out, &target.db(), PASSPHRASE, false, &target.env())
         .await
         .expect("import");
     assert!(imported.enablebanking_key);
@@ -566,9 +587,14 @@ async fn an_unreadable_enable_banking_key_fails_the_export() {
         return;
     }
     let out = source.root.join("out.picsou-archive");
-    let err = archive::export_archive(ExportSource::Sqlite(&source.db()), &out, &source.env())
-        .await
-        .expect_err("an unreadable key is not 'no key'");
+    let err = archive::export_archive(
+        ExportSource::Sqlite(&source.db()),
+        &out,
+        PASSPHRASE,
+        &source.env(),
+    )
+    .await
+    .expect_err("an unreadable key is not 'no key'");
     assert!(matches!(err, ArchiveError::Io { .. }), "{err}");
     assert!(!out.exists());
 }
@@ -611,7 +637,7 @@ async fn a_backups_directory_that_cannot_be_written_loses_nothing() {
         return;
     }
 
-    let err = import_archive(&out, &target.db(), true, &target.env())
+    let err = import_archive(&out, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect_err("backups cannot be written");
     assert!(matches!(err, ArchiveError::Io { .. }), "{err}");
@@ -643,7 +669,7 @@ async fn a_target_open_by_a_running_picsou_is_refused_until_it_closes() {
     target.seed_sqlite(&["carol"]);
     let running = SqliteDb::open(&target.db()).expect("the running server's connection");
 
-    let err = import_archive(&out, &target.db(), true, &target.env())
+    let err = import_archive(&out, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect_err("the database is open");
     assert!(matches!(err, ArchiveError::InUse(_)), "{err}");
@@ -653,7 +679,7 @@ async fn a_target_open_by_a_running_picsou_is_refused_until_it_closes() {
 
     running.close().await;
     drop(running);
-    import_archive(&out, &target.db(), true, &target.env())
+    import_archive(&out, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect("the same import once the app is stopped");
     assert_eq!(target.usernames(), ["alice"]);
@@ -676,7 +702,7 @@ async fn export_from_postgres_refuses_a_history_ahead_of_this_binary() {
     let source = Instance::new("pg-future");
     source.write_secrets(CRYPTO_KEY);
     let out = source.root.join("out.picsou-archive");
-    let err = archive::export_archive(ExportSource::Postgres(pg), &out, &source.env())
+    let err = archive::export_archive(ExportSource::Postgres(pg), &out, PASSPHRASE, &source.env())
         .await
         .expect_err("the history is ahead of this binary");
     assert!(matches!(err, ArchiveError::SchemaMismatch(_)), "{err}");
@@ -701,7 +727,7 @@ async fn an_external_sqlite_connection_without_lockfile_is_still_refused() {
         .query_row("SELECT COUNT(*) FROM app_user", [], |r| r.get::<_, i64>(0))
         .expect("touch WAL");
 
-    let err = import_archive(&out, &target.db(), true, &target.env())
+    let err = import_archive(&out, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect_err("external WAL connection must block import");
     assert!(matches!(err, ArchiveError::InUse(_)), "{err}");
@@ -709,7 +735,7 @@ async fn an_external_sqlite_connection_without_lockfile_is_still_refused() {
     assert!(backups(&target).is_empty());
 
     drop(external);
-    import_archive(&out, &target.db(), true, &target.env())
+    import_archive(&out, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect("import succeeds once external connection closes");
     assert_eq!(target.usernames(), ["alice"]);
@@ -754,7 +780,7 @@ async fn a_failed_verification_leaves_an_uncheckpointed_target_wal_untouched() {
     let wal_before = std::fs::read(&target_wal).expect("read wal before");
     let db_before = std::fs::read(target.db()).expect("read db before");
 
-    let err = import_archive(&bad, &target.db(), true, &target.env())
+    let err = import_archive(&bad, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect_err("count mismatch must fail in staging");
     assert!(matches!(err, ArchiveError::Verification(_)), "{err}");
@@ -781,7 +807,7 @@ async fn a_stale_rollback_journal_is_moved_aside_on_replace() {
     let journal = PathBuf::from(format!("{}-journal", target.db().display()));
     std::fs::write(&journal, b"stale-rollback-journal").expect("write stale journal");
 
-    let imported = import_archive(&out, &target.db(), true, &target.env())
+    let imported = import_archive(&out, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect("import with --replace");
     assert!(
@@ -823,9 +849,10 @@ async fn empty_enablebanking_key_path_uses_inline_key_and_refuses_import_when_em
         "-----BEGIN PRIVATE KEY-----\\nINLINE\\n-----END PRIVATE KEY-----",
     );
     let out = source.root.join("out.picsou-archive");
-    let exported = archive::export_archive(ExportSource::Sqlite(&source.db()), &out, &env)
-        .await
-        .expect("export with empty key path and inline key");
+    let exported =
+        archive::export_archive(ExportSource::Sqlite(&source.db()), &out, PASSPHRASE, &env)
+            .await
+            .expect("export with empty key path and inline key");
     assert!(exported.enablebanking_key);
 
     let target = Instance::new("dst21");
@@ -833,7 +860,7 @@ async fn empty_enablebanking_key_path_uses_inline_key_and_refuses_import_when_em
     target.seed_sqlite(&["carol"]);
     let mut target_env = target.env();
     target_env.set("ENABLEBANKING_PRIVATE_KEY_PATH", "");
-    let err = import_archive(&out, &target.db(), true, &target_env)
+    let err = import_archive(&out, &target.db(), PASSPHRASE, true, &target_env)
         .await
         .expect_err("empty key destination refused when archive has Enable Banking key");
     assert!(
@@ -854,7 +881,7 @@ async fn empty_enablebanking_key_path_uses_inline_key_and_refuses_import_when_em
 
     std::fs::create_dir_all(target.banking_key().parent().expect("parent")).expect("keys dir");
     std::fs::write(target.banking_key(), b"-----BEGIN EXISTING KEY-----").expect("existing pem");
-    let imported = import_archive(&no_eb_out, &target.db(), true, &target.env())
+    let imported = import_archive(&no_eb_out, &target.db(), PASSPHRASE, true, &target.env())
         .await
         .expect("import archive without Enable Banking key");
     assert!(!imported.enablebanking_key);
@@ -889,7 +916,7 @@ async fn import_refuses_symlinked_key_destinations_before_moving_anything() {
     std::fs::write(&real_pem, b"-----BEGIN REAL TARGET KEY-----").expect("write real pem");
     std::os::unix::fs::symlink("real-eb.pem", target_eb.banking_key()).expect("symlink eb key");
 
-    let err = import_archive(&out, &target_eb.db(), true, &target_eb.env())
+    let err = import_archive(&out, &target_eb.db(), PASSPHRASE, true, &target_eb.env())
         .await
         .expect_err("symlinked Enable Banking key destination must be refused");
     assert!(
@@ -924,7 +951,7 @@ async fn import_refuses_symlinked_key_destinations_before_moving_anything() {
         .expect("symlink crypto_key");
     target_ck.seed_sqlite(&["carol"]);
 
-    let err = import_archive(&out, &target_ck.db(), true, &target_ck.env())
+    let err = import_archive(&out, &target_ck.db(), PASSPHRASE, true, &target_ck.env())
         .await
         .expect_err("symlinked crypto_key destination must be refused");
     assert!(
@@ -978,6 +1005,7 @@ async fn import_pg(
     import_archive_into(
         archive,
         ImportTarget::Postgres(&datasource(db)),
+        PASSPHRASE,
         replace,
         &target.env(),
     )
@@ -1112,9 +1140,10 @@ async fn a_postgres_instance_replaces_another_one_only_with_replace() {
     let source = Instance::new("pg-pg-src");
     source.write_secrets(CRYPTO_KEY);
     let out = source.root.join("out.picsou-archive");
-    let exported = archive::export_archive(ExportSource::Postgres(pg), &out, &source.env())
-        .await
-        .expect("export from PostgreSQL");
+    let exported =
+        archive::export_archive(ExportSource::Postgres(pg), &out, PASSPHRASE, &source.env())
+            .await
+            .expect("export from PostgreSQL");
     let source_users = pg_usernames(pg).await;
 
     let db = fresh_database().await;
