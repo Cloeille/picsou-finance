@@ -1604,6 +1604,21 @@ export type NatixisErrorCode =
 /** Natixis always asks for a code, typed from an SMS, a voice call or an e-mail. */
 export type NatixisAuthInitResponse = SidecarAuthInitResponse<'SMS' | 'VOICE' | 'EMAIL'>
 
+/** La Première Brique: one sign-in call, no second factor; the answer is the session status. */
+export type PremiereBriqueSessionStatus = SidecarSessionStatusOf<PremiereBriqueErrorCode>
+
+export type PremiereBriqueErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'SESSION_EXPIRED'
+  | 'CAPTCHA_BLOCKED'
+  | 'RATE_LIMITED'
+  | 'INVALID_SESSION_STATE'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
 export type CmesSessionStatus = SidecarSessionStatusOf<CmesErrorCode>
 
 export type CmesErrorCode =
