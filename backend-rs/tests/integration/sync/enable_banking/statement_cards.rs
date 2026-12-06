@@ -633,3 +633,22 @@ async fn a_settlement_waits_until_the_statements_purchases_are_imported() {
         Some("virement-interne")
     );
 }
+
+#[tokio::test]
+async fn two_identical_purchases_within_one_statement_are_both_kept() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        // Two coffees the same day in January, same reference, amount and label.
+        accounts[2].3.push(debit(
+            "A3",
+            "-80.00",
+            "2026-01-10",
+            "ACHAT CB SYNTHETIC MARKET",
+        ));
+    })
+    .await;
+
+    let (a, ..) = card(&b, A_JAN).await;
+    assert_eq!(operations(&b, a).await, ["A1", "A2", "A3", "A3"]);
+}

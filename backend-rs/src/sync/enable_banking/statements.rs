@@ -122,17 +122,24 @@ pub(super) fn fold(
                 any_asked = true;
                 since = Some(since.map_or(a.since, |s| s.min(a.since)));
                 // Two statements asked from the same day may both list an operation near their
-                // boundary: it is one operation of the card, kept once.
+                // boundary: it is one operation of the card, kept once. Only a copy from another
+                // statement is dropped, one for one: two identical purchases within one statement
+                // are two purchases, as the importer keeps them.
+                let earlier = rows.len();
+                let mut claimed = vec![false; earlier];
                 for row in &a.rows {
-                    let repeated = rows.iter().any(|r: &TransactionData| {
-                        r.external_id.is_some()
+                    let copy = (0..earlier).find(|&i| {
+                        let r: &TransactionData = &rows[i];
+                        !claimed[i]
+                            && r.external_id.is_some()
                             && r.external_id == row.external_id
                             && r.date == row.date
                             && r.amount == row.amount
                             && r.description == row.description
                     });
-                    if !repeated {
-                        rows.push(row.clone());
+                    match copy {
+                        Some(i) => claimed[i] = true,
+                        None => rows.push(row.clone()),
                     }
                 }
             }
@@ -313,17 +320,14 @@ async fn merge_into(
         .bind(duplicate.id)
         .execute(&mut *conn)
         .await?;
-    // A debt or a peer loan linked to the statement account follows it to the card (a soft delete
-    // would unlink it).
-    for table in ["debt", "peer_loan_terms"] {
-        db::query(&format!(
-            "UPDATE {table} SET linked_account_id = $2 WHERE linked_account_id = $1"
-        ))
+    // A debt linked to the statement account follows it to the card (a soft delete would unlink
+    // it). A peer loan does not: it may only link a cash account, which the card is not, so the
+    // soft delete unlinks it as before.
+    db::query("UPDATE debt SET linked_account_id = $2 WHERE linked_account_id = $1")
         .bind(duplicate.id)
         .bind(kept.id)
         .execute(&mut *conn)
         .await?;
-    }
     // Without its uid, the removed row never reads as a card the member deleted.
     db::query("UPDATE account SET external_account_id = NULL WHERE id = $1")
         .bind(duplicate.id)

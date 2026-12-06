@@ -410,8 +410,8 @@ the upsert:
   statement account still live. A card with an account taken over by hand (#560) is left alone:
   nothing is merged, re-pointed, renamed nor created next to it. Moving operations drops one the card already holds only
   when its reference, date, label and amount match (references can be reused, V88), keeping a
-  category the user set by hand on the copy that goes; debts and peer loans linked to the merged
-  account follow it to the card; operations two
+  category the user set by hand on the copy that goes; a debt linked to the merged account follows it to the
+  card (a peer loan, which may only link a cash account, is unlinked as before); operations two
   statements both list are kept once.
 - **Balance = what is still to be debited**: the sum of the statements whose debit date is after
   today; a settled statement owes nothing. A pending statement without a readable balance leaves the
