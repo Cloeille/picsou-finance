@@ -159,3 +159,4 @@
 159	163	account type crowdfunding	SQL	V163__account_type_crowdfunding.sql	-1065955138	t
 160	164	widen downstream ticker columns	SQL	V164__widen_downstream_ticker_columns.sql	-2055642213	t
 161	165	ibkr trade history	SQL	V165__ibkr_trade_history.sql	-198952618	t
+162	166	price alias	SQL	V166__price_alias.sql	1563163670	t

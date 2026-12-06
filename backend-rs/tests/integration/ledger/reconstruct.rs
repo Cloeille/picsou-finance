@@ -8,7 +8,7 @@ use picsou::db::AsDbHandle;
 use picsou::error::AppError;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
-use picsou::ledger::reconstruct::{reconstruct, reconstruct_member_accounts};
+use picsou::ledger::reconstruct::{self, reconstruct, reconstruct_member_accounts};
 use picsou::ledger::snapshots::{self, NewSnapshot};
 use picsou::ledger::transactions;
 use picsou::testing::TestApp;
@@ -3199,5 +3199,276 @@ async fn a_same_day_conversion_and_full_sale_on_an_unpriced_day_stays_balanced()
             .iter()
             .find(|(day, ..)| *day == days_ago(1).to_string()),
         Some(&(days_ago(1).to_string(), d("120"), d("60")))
+    );
+}
+
+async fn quote(app: &TestApp, ticker: &str, date: NaiveDate, eur: &str) {
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur, created_at) VALUES ($1, $2, $3, now())",
+    )
+    .bind(ticker)
+    .bind(date)
+    .bind(d(eur))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+/// A synced PEA that bought 2 LINE at 40 three days ago; LINE has no price of its own, REF is
+/// priced 50 every day, and the account holds LINE today.
+async fn pea_holding_an_unquoted_line(app: &TestApp, member: i64) -> Account {
+    let pea = insert_account(app, &synced_account(member, "PEA", AccountType::Pea, "EUR")).await;
+    anchor(app, pea.id, today(), "100").await;
+    for day in 1..=3 {
+        quote(app, "REF", days_ago(day), "50").await;
+    }
+    let mut buy = NewTransaction::new(pea.id, days_ago(3), "BUY LINE", d("-80"));
+    buy.is_manual = false;
+    buy.tx_type = Some(TransactionType::Buy);
+    buy.ticker = Some("LINE".to_owned());
+    buy.quantity = Some(d("2"));
+    buy.price_per_unit = Some(d("40"));
+    transactions::insert(&app.state.db, &buy, now())
+        .await
+        .unwrap();
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "LINE".to_owned(),
+            quantity: d("2"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    pea
+}
+async fn follow(app: &TestApp, member: i64, ticker: &str, target: &str) {
+    picsou::db::query("INSERT INTO price_alias (member_id, ticker, target) VALUES ($1, $2, $3)")
+        .bind(member)
+        .bind(ticker)
+        .bind(target)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+}
+#[tokio::test]
+async fn a_line_without_a_price_of_its_own_follows_its_price_alias() {
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    follow(&app, member, "LINE", "REF").await;
+    // The line's own price, when there is one, still wins over the one it follows.
+    quote(&app, "LINE", days_ago(1), "60").await;
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        &pea,
+        &prices,
+        d("100"),
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("100"), d("80")),
+            (days_ago(2).to_string(), d("100"), d("80")),
+            (days_ago(1).to_string(), d("120"), d("80")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
+#[tokio::test]
+async fn setting_an_alias_rebuilds_the_derived_days_already_drawn_and_keeps_manual_ones() {
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    // Days an earlier reconstruction drew (wrongly), and a balance the member typed.
+    for day in [3, 2] {
+        snapshots::insert(
+            &app.state.db,
+            &NewSnapshot::derived(pea.id, days_ago(day), d("999"), d("999")),
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    picsou::db::query(
+        "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source, created_at) \
+         VALUES ($1, $2, 77, 77, 'MANUAL', now())",
+    )
+    .bind(pea.id)
+    .bind(days_ago(1))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    follow(&app, member, "LINE", "REF").await;
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "line")
+        .await
+        .unwrap();
+
+    assert_eq!(written, 2);
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("100"), d("80")),
+            (days_ago(2).to_string(), d("100"), d("80")),
+            (days_ago(1).to_string(), d("77"), d("77")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
+#[tokio::test]
+async fn a_rebuild_without_a_trade_the_replay_accepts_leaves_the_history_alone() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    snapshots::insert(
+        &app.state.db,
+        &NewSnapshot::derived(pea.id, days_ago(2), d("90"), d("90")),
+        now(),
+    )
+    .await
+    .unwrap();
+    // A synced purchase without a quantity: the replay skips it, so nothing could be redrawn.
+    let mut buy = NewTransaction::new(pea.id, days_ago(3), "BUY LINE", d("-80"));
+    buy.is_manual = false;
+    buy.tx_type = Some(TransactionType::Buy);
+    buy.ticker = Some("LINE".to_owned());
+    transactions::insert(&app.state.db, &buy, now())
+        .await
+        .unwrap();
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "LINE".to_owned(),
+            quantity: d("2"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+
+    assert_eq!(written, 0);
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(2).to_string(), d("90"), d("90")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
+#[tokio::test]
+async fn a_rebuild_that_draws_nothing_leaves_the_history_alone() {
+    // The followed instrument has no stored prices yet: the replay draws nothing, and the days
+    // already drawn stay as they were.
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    for day in [3, 2] {
+        snapshots::insert(
+            &app.state.db,
+            &NewSnapshot::derived(pea.id, days_ago(day), d("95"), d("80")),
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    follow(&app, member, "LINE", "NOPRICES").await;
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+
+    assert_eq!(written, 0);
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("95"), d("80")),
+            (days_ago(2).to_string(), d("95"), d("80")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
+#[tokio::test]
+async fn a_rebuild_keeps_the_derived_days_the_replay_does_not_draw() {
+    // Daily syncs write DERIVED rows on weekends, holidays and before the first trade; the replay
+    // only draws priced trading days. Those other rows stay, and only the replayed days change.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "100").await;
+    // REF is priced on days 3 and 1 only: day 2 plays a weekend.
+    for day in [3, 1] {
+        quote(&app, "REF", days_ago(day), "50").await;
+    }
+    let mut buy = NewTransaction::new(pea.id, days_ago(3), "BUY LINE", d("-80"));
+    buy.is_manual = false;
+    buy.tx_type = Some(TransactionType::Buy);
+    buy.ticker = Some("LINE".to_owned());
+    buy.quantity = Some(d("2"));
+    buy.price_per_unit = Some(d("40"));
+    transactions::insert(&app.state.db, &buy, now())
+        .await
+        .unwrap();
+    picsou::ledger::holdings::insert(
+        &app.state.db,
+        pea.id,
+        &picsou::ledger::model::HoldingDraft {
+            ticker: "LINE".to_owned(),
+            quantity: d("2"),
+            ..Default::default()
+        },
+        now(),
+    )
+    .await
+    .unwrap();
+    for day in [5, 3, 2, 1] {
+        snapshots::insert(
+            &app.state.db,
+            &NewSnapshot::derived(pea.id, days_ago(day), d("70"), d("70")),
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    follow(&app, member, "LINE", "REF").await;
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+
+    assert_eq!(written, 2);
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            // Before the first trade: kept.
+            (days_ago(5).to_string(), d("70"), d("70")),
+            (days_ago(3).to_string(), d("100"), d("80")),
+            // No price that day: kept.
+            (days_ago(2).to_string(), d("70"), d("70")),
+            (days_ago(1).to_string(), d("100"), d("80")),
+            (today().to_string(), d("100"), d("100")),
+        ]
     );
 }
