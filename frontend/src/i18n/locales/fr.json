@@ -1606,6 +1606,14 @@
         "disconnectFailed": "Impossible de supprimer la connexion. Réessayez."
       }
     },
+    "yomoni": {
+      "title": "Yomoni",
+      "scope": "Assurance-vie Suravenir en gestion pilotée, avec le détail des supports.",
+      "reauth": "Reconnecte ton compte Yomoni pour reprendre la synchronisation.",
+      "disconnect": "Déconnecter Yomoni",
+      "forget": "Supprimer la connexion enregistrée ? Les comptes importés resteront dans Picsou.",
+      "synced": "Contrats synchronisés : {{count}}"
+    },
     "wise": {
       "title": "Wise Jars",
       "intro": "Ce connecteur sert uniquement à vos Jars Wise. Utilisez-le seulement si Enable Banking ne les synchronise pas déjà (via le Control Panel Enable Banking), sinon ils seront comptés en double. Votre compte courant Wise et ses transactions restent sur l'onglet Banques.",

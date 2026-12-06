@@ -1243,6 +1243,14 @@
         "disconnectFailed": "Verbindung konnte nicht entfernt werden. Bitte versuchen Sie es erneut."
       }
     },
+    "yomoni": {
+      "title": "Yomoni",
+      "scope": "Suravenir-Lebensversicherung mit Vermögensverwaltung und Fondspositionen.",
+      "reauth": "Melde dich erneut bei Yomoni an, um die Synchronisierung fortzusetzen.",
+      "disconnect": "Yomoni trennen",
+      "forget": "Gespeicherte Verbindung entfernen? Importierte Konten bleiben in Picsou.",
+      "synced": "Synchronisierte Verträge: {{count}}"
+    },
     "wise": {
       "title": "Wise Jars",
       "intro": "Dieser Connector ist nur für Ihre Wise Jars. Nutzen Sie ihn nur, wenn Enable Banking sie nicht bereits synchronisiert (über das Enable Banking Control Panel), sonst werden sie doppelt gezählt. Ihr Wise-Girokonto und seine Umsätze bleiben im Tab Banken.",

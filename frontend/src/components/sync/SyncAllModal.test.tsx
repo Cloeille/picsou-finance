@@ -73,6 +73,8 @@ function mockStatusEndpoints(exchanges: unknown[] = []) {
         return Promise.resolve({ data: { connected: false, connectionId: null, status: null, lastSyncedAt: null, maskedToken: null } })
       case '/simplefin/status':
         return Promise.resolve({ data: simplefinStatus })
+      case '/yomoni/status':
+        return Promise.resolve({ data: { connected: yomoniConnected, status: yomoniConnected ? 'CONNECTED' : null } })
       case '/wise/status':
         return Promise.resolve({ data: wiseStatus })
       case '/amex/status':
@@ -109,6 +111,7 @@ function mockStatusEndpoints(exchanges: unknown[] = []) {
 let banksFixture: unknown[] = []
 let amundiStatus: Record<string, unknown>
 let simplefinStatus: Record<string, unknown>
+let yomoniConnected = false
 let wiseStatus: Record<string, unknown>
 let accountsFixture: unknown[]
 let revolutStatus: Record<string, unknown>
@@ -226,6 +229,7 @@ function resetFixtures() {
   banksFixture = []
   amundiStatus = AMUNDI_INACTIVE
   simplefinStatus = SIMPLEFIN_DISCONNECTED
+  yomoniConnected = false
   wiseStatus = SIMPLEFIN_DISCONNECTED
   amexStatus = AMUNDI_INACTIVE
   caisseEpargneStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
@@ -456,6 +460,15 @@ describe('SyncAllModal session providers', () => {
     fireEvent.click(within(row).getByRole('button'))
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/simplefin/sync'))
+  })
+
+  it('syncs a connected Yomoni row', async () => {
+    yomoniConnected = true
+    apiPost.mockResolvedValue({ data: { contracts: 1 } })
+    renderModal()
+    const row = (await screen.findByText('Yomoni')).closest('[data-slot="card"]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/yomoni/sync'))
   })
 
   it('lists Wise Jars when connected and syncs through its endpoint', async () => {

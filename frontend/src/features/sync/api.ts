@@ -779,6 +779,11 @@ export const simplefinApi = {
   disconnect: () => api.delete('/simplefin/connection').then(r => r.data),
 }
 
+export const yomoniApi = {
+  getStatus: async () => (await api.get<{ connected: boolean; status: string | null }>('/yomoni/status')).data,
+  sync: async () => (await api.post<{ contracts: number }>('/yomoni/sync')).data,
+}
+
 export const wiseApi = {
   getStatus: () => api.get<WiseConnectionStatus>('/wise/status').then(r => r.data),
 

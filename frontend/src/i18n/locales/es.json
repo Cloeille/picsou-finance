@@ -1243,6 +1243,14 @@
         "disconnectFailed": "No se pudo eliminar la conexión. Inténtalo de nuevo."
       }
     },
+    "yomoni": {
+      "title": "Yomoni",
+      "scope": "Seguro de vida Suravenir de gestión delegada, con el detalle de las posiciones.",
+      "reauth": "Vuelve a iniciar sesión en Yomoni para sincronizar.",
+      "disconnect": "Desconectar Yomoni",
+      "forget": "¿Eliminar la conexión guardada? Las cuentas importadas permanecerán en Picsou.",
+      "synced": "Contratos sincronizados: {{count}}"
+    },
     "wise": {
       "title": "Wise Jars",
       "intro": "Este conector es solo para tus Jars de Wise. Úsalo solo si Enable Banking no los sincroniza ya (desde el Control Panel de Enable Banking), o se contarán por duplicado. Tu cuenta corriente de Wise y sus movimientos siguen en la pestaña Bancos.",

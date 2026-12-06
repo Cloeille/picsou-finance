@@ -745,6 +745,10 @@ column	wise_connection	last_synced_at	timestamptz
 column	wise_connection	member_id	int8
 column	wise_connection	status	varchar
 column	wise_connection	updated_at	timestamptz
+column	yomoni_connection	member_id	int8
+column	yomoni_connection	refresh_token	text
+column	yomoni_connection	revision	text
+column	yomoni_connection	status	text
 enum	account_type	ASSURANCE_VIE
 enum	account_type	BROKERAGE
 enum	account_type	CEL

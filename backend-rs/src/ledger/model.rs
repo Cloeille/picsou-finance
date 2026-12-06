@@ -318,6 +318,14 @@ pub struct Account {
 }
 
 impl Account {
+    pub fn is_synced_yomoni_life(&self) -> bool {
+        !self.is_manual
+            && self
+                .external_account_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("yomoni_life_"))
+    }
+
     /// A non-manual account the CORUM Life sync writes, recognised by its external id.
     pub fn is_synced_corum_life(&self) -> bool {
         !self.is_manual
