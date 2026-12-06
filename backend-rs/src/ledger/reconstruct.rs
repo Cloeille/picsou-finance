@@ -53,11 +53,98 @@ pub async fn reconstruct(
         return Ok(0);
     }
     let created = if securities_replay {
-        securities(conn, account, prices, &ledger, as_of, zone).await?
+        securities(conn, account, prices, &ledger, as_of, zone, false).await?
     } else {
         cash(conn, account, prices, &ledger, balance_as_of_eur, as_of).await?
     };
     persist(conn, account, &created, now).await
+}
+
+/// Rebuilds the derived history of the member's synced securities accounts that hold `ticker`,
+/// after the price that line follows changed (price aliases, #1034): the reconstruction only fills
+/// holes, so without this the days already drawn would keep the old prices. Only an account the
+/// replay can rebuild is touched (a PEA or securities account with a trade the replay accepts).
+/// The replay runs as if no DERIVED row existed, and its days replace the stored ones date by
+/// date ([`persist_replacing`]): MANUAL rows, and DERIVED rows on days the replay does not draw
+/// (weekends, holidays, days before the first trade, days without a price), stay as they were.
+/// Each account runs in its own savepoint. Returns how many snapshots were written.
+pub async fn rebuild_securities_history(
+    state: &AppState,
+    member_id: i64,
+    ticker: &str,
+) -> AppResult<usize> {
+    let today = state.clock.today();
+    let now = state.clock.now();
+    let needs =
+        super::valuation::currency_needs_of_member(&mut state.db.pool_handle(), member_id).await?;
+    state.ledger.prices.prefetch(&needs, today).await;
+    let mut rates = HashMap::new();
+    for currency in needs.currencies() {
+        let trimmed = currency.trim();
+        rates.insert(
+            trimmed.to_uppercase(),
+            state.ledger.prices.fx_rate_eur(trimmed).await,
+        );
+    }
+    let prices = FrozenRates { rates };
+    let mut tx = state.db.begin().await?;
+    super::members::lock_or_throw(&mut tx.as_handle(), member_id).await?;
+    let list = super::accounts::find_all_by_member(&mut tx.as_handle(), member_id).await?;
+    let mut total = 0usize;
+    for account in list.iter().filter(|a| {
+        !a.is_manual && matches!(a.account_type, AccountType::Pea | AccountType::CompteTitres)
+    }) {
+        let mut savepoint = tx.begin().await?;
+        let outcome: AppResult<usize> = async {
+            let holds = super::holdings::find_by_account(&mut savepoint.as_handle(), account.id)
+                .await?
+                .iter()
+                .any(|h| h.ticker.eq_ignore_ascii_case(ticker));
+            if !holds {
+                return Ok(0);
+            }
+            let Some(anchor) = snapshots::find_latest_on_or_before(
+                &mut savepoint.as_handle(),
+                account.id,
+                today,
+                None,
+            )
+            .await?
+            else {
+                return Ok(0);
+            };
+            let ledger =
+                transactions::find_synced_by_account(&mut savepoint.as_handle(), account.id, None)
+                    .await?;
+            let replayed = securities(
+                &mut savepoint.as_handle(),
+                account,
+                &prices,
+                &ledger,
+                anchor.date,
+                state.clock.zone(),
+                true,
+            )
+            .await?;
+            persist_replacing(&mut savepoint.as_handle(), account, &replayed, now).await
+        }
+        .await;
+        match outcome {
+            Ok(n) => {
+                total += n;
+                savepoint.commit().await?;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "History rebuild failed for account {} (member={member_id}) -- leaving its stored history as it was: {e}",
+                    account.id
+                );
+                savepoint.rollback().await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(total)
 }
 
 /// A PriceRead that answers only from rates resolved up front: lookups made while the sweep's
@@ -344,6 +431,7 @@ async fn securities(
     ledger: &[Transaction],
     as_of: NaiveDate,
     zone: Tz,
+    replace: bool,
 ) -> AppResult<Vec<NewSnapshot>> {
     // Include trades up to `as_of` plus any settlement-dated SELL after `as_of` when comparing
     // against live holdings: a pending T+2 sell whose shares already left holdings is not an
@@ -388,12 +476,36 @@ async fn securities(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let prices_map: HashMap<(String, NaiveDate), Decimal> =
-        super::prices::price_history(&mut *conn, &tickers, first_day, last_day)
-            .await?
-            .into_iter()
-            .map(|p| ((p.ticker, p.date), p.price_eur))
-            .collect();
+    // A line may follow another instrument's price (price aliases, #1034): its days without a
+    // price of their own take the target's.
+    let aliases = crate::accounts::price_alias::aliases_of(&mut *conn, account.member_id).await?;
+    let followed: Vec<(String, String)> = tickers
+        .iter()
+        .filter_map(|t| {
+            aliases
+                .get(&t.to_uppercase())
+                .map(|target| (t.clone(), target.clone()))
+        })
+        .collect();
+    let mut keys = tickers.clone();
+    keys.extend(followed.iter().map(|(_, target)| target.clone()));
+    keys.sort();
+    keys.dedup();
+    let rows = super::prices::price_history(&mut *conn, &keys, first_day, last_day).await?;
+    let mut prices_map: HashMap<(String, NaiveDate), Decimal> = HashMap::new();
+    for p in &rows {
+        prices_map.insert((p.ticker.clone(), p.date), p.price_eur);
+    }
+    for (line, target) in &followed {
+        for p in rows
+            .iter()
+            .filter(|p| p.ticker.eq_ignore_ascii_case(target))
+        {
+            prices_map
+                .entry((line.clone(), p.date))
+                .or_insert(p.price_eur);
+        }
+    }
     // No price data at all over the replay window (empty price_snapshot, or a failed backfill):
     // draw nothing rather than freezing flat fixed-line values a later sync could never overwrite.
     if prices_map.is_empty() {
@@ -410,6 +522,7 @@ async fn securities(
                 .flatten()
                 .flat_map(|key| [key.to_uppercase(), key])
         })
+        .chain(followed.iter().map(|(_, target)| target.to_uppercase()))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -422,6 +535,17 @@ async fn securities(
             .map(|t| t.to_uppercase())
             .collect()
     };
+    // A line that follows a priced instrument is priced through it: never a fixed line.
+    let ever_priced: HashSet<String> = ever_priced
+        .iter()
+        .cloned()
+        .chain(
+            followed
+                .iter()
+                .filter(|(_, target)| ever_priced.contains(&target.to_uppercase()))
+                .map(|(line, _)| line.to_uppercase()),
+        )
+        .collect();
     // The fixed lines are today's holdings: only an anchor at least as recent as their sync may
     // carry them back (the member sweep can anchor on an older snapshot). Both dates are in the
     // application timezone (`zone`) so midnight boundaries never skew the comparison.
@@ -448,7 +572,12 @@ async fn securities(
         .iter()
         .filter_map(|tx| tx.ticker.as_deref().map(str::to_uppercase))
         .collect();
-    let mut existing = existing_dates(conn, account.id, first_day, last_day).await?;
+    let mut existing = if replace {
+        // Replacing: only a typed balance is better evidence than the replay.
+        manual_dates(conn, account.id, first_day, last_day).await?
+    } else {
+        existing_dates(conn, account.id, first_day, last_day).await?
+    };
     let excess = unrecorded_exits(&holdings, &anchor_trades);
 
     let mut created = Vec::new();
@@ -1139,6 +1268,57 @@ fn value_on(
         .ok_or_else(overflow)?;
     let value = round8(value);
     Ok((value > Decimal::ZERO).then(|| (value, round8(invested))))
+}
+
+async fn manual_dates(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> sqlx::Result<HashSet<NaiveDate>> {
+    Ok(
+        snapshots::find_by_account_between(conn, account_id, from, to)
+            .await?
+            .into_iter()
+            .filter(|s| s.source == super::model::SnapshotSource::Manual)
+            .map(|s| s.date)
+            .collect(),
+    )
+}
+
+/// Writes a replayed history over the stored one, day by day: a DERIVED row on a replayed day
+/// takes the new figures, a missing day is inserted, and every other row (MANUAL ones, days the
+/// replay does not draw such as weekends, holidays or days before the first trade) is left alone.
+async fn persist_replacing(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    replayed: &[NewSnapshot],
+    now: DateTime<Utc>,
+) -> AppResult<usize> {
+    let mut written = 0usize;
+    for snapshot in replayed {
+        let updated = crate::db::query(
+            "UPDATE balance_snapshot SET balance = $3, invested_amount = $4 \
+             WHERE account_id = $1 AND date = $2 AND source = 'DERIVED'",
+        )
+        .bind(account.id)
+        .bind(snapshot.date)
+        .bind(snapshot.balance)
+        .bind(snapshot.invested_amount)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        written += if updated > 0 {
+            1
+        } else {
+            snapshots::insert_if_absent(&mut *conn, snapshot, now).await? as usize
+        };
+    }
+    tracing::info!(
+        "Rebuilt {written} balance snapshot(s) from the ledger (account={})",
+        account.id
+    );
+    Ok(written)
 }
 
 async fn existing_dates(
