@@ -51,6 +51,7 @@ log = configure_logging("natixis-auth", quiet=("httpx",))
 
 CLIENT_ID = "ad7e6480-cb40-4b44-9149-1738a24460fc"
 REDIRECT_URI = "https://epargnants.interepargne.natixis.fr/"
+CAISSE_EPARGNE_REDIRECT_URI = "https://epargnants.caisse-epargne.interepargne.natixis.fr/"
 SCOPE = (
     "readActiris readUsers readDistribution readInvestment manageAccount readSaving readCms "
     "readAccount readProfitSharing readTransfer readFunds readSaverGuide readConfidential offline_access"
@@ -114,6 +115,11 @@ class NatixisError(Exception):
         super().__init__(message)
         self.status = status
         self.code = code
+
+
+class PartnerPortalRedirect(NatixisError):
+    def __init__(self) -> None:
+        super().__init__(502, "UPSTREAM_FORMAT_CHANGED", "Natixis redirected the login to Caisse d’Épargne")
 
 
 # ─── Contract ───────────────────────────────────────────────────────────────
@@ -287,7 +293,7 @@ def _json(response: httpx.Response, what: str) -> Any:
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", f"{what} is not JSON") from exc
 
 
-def _error_codes(response: httpx.Response) -> list[str]:
+def _error_items(response: httpx.Response) -> list[dict[str, Any]]:
     try:
         body = response.json()
     except ValueError:
@@ -295,7 +301,11 @@ def _error_codes(response: httpx.Response) -> list[str]:
     errors = body.get("errors") if isinstance(body, dict) else None
     if not isinstance(errors, list):
         return []
-    return [e["code"] for e in errors if isinstance(e, dict) and isinstance(e.get("code"), str)]
+    return [item for item in errors if isinstance(item, dict)]
+
+
+def _error_codes(response: httpx.Response) -> list[str]:
+    return [code for item in _error_items(response) if isinstance(code := item.get("code"), str)]
 
 
 def _sanitize_error_codes(codes: list[str]) -> list[str]:
@@ -327,7 +337,7 @@ def _idp_headers(state: dict[str, Any]) -> dict[str, str]:
 # ─── Login ──────────────────────────────────────────────────────────────────
 
 
-async def _open_login(client: httpx.AsyncClient) -> dict[str, Any]:
+async def _open_login(client: httpx.AsyncClient, redirect_uri: str = REDIRECT_URI) -> dict[str, Any]:
     """authorize → the SAML request it auto-posts → the IdP page and its CSRF token."""
     verifier, challenge = _pkce()
     oauth_state = secrets.token_urlsafe(24)
@@ -335,7 +345,7 @@ async def _open_login(client: httpx.AsyncClient) -> dict[str, Any]:
         "response_type": "code",
         "client_id": CLIENT_ID,
         "state": oauth_state,
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": redirect_uri,
         "scope": SCOPE,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
@@ -356,6 +366,7 @@ async def _open_login(client: httpx.AsyncClient) -> dict[str, Any]:
     return {
         "verifier": verifier,
         "oauthState": oauth_state,
+        "redirectUri": redirect_uri,
         "csrf": csrf.group(1),
         "deviceId": str(uuid.uuid4()),
     }
@@ -372,6 +383,14 @@ async def _search_login_modes(
         headers=headers,
     )
     _upstream(response, "login modes")
+    if response.status_code in (400, 403):
+        for error in _error_items(response):
+            if error.get("code") != "REDIRECT":
+                continue
+            info = error.get("additionalInformation")
+            if isinstance(info, dict) and info.get("redirectUri") == CAISSE_EPARGNE_REDIRECT_URI:
+                raise PartnerPortalRedirect()
+            raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "Login redirected to an unsupported Natixis portal")
     if 400 <= response.status_code < 500:
         raise NatixisError(401, "INVALID_CREDENTIALS", _status_message("login modes", response))
     modes = {
@@ -508,7 +527,8 @@ async def _finish_login(client: httpx.AsyncClient, state: dict[str, Any]) -> dic
     _upstream(response, "SAML response")
     location = response.headers.get("location", "")
     query = parse_qs(urlsplit(location).query)
-    if response.status_code not in (302, 303) or not location.startswith(REDIRECT_URI) or "code" not in query:
+    redirect_uri = state["redirectUri"]
+    if response.status_code not in (302, 303) or not location.startswith(redirect_uri) or "code" not in query:
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "SAML response gave no authorization code")
     if query.get("state", [None])[0] != state["oauthState"]:
         raise NatixisError(502, "UPSTREAM_FORMAT_CHANGED", "Authorization state mismatch")
@@ -516,7 +536,7 @@ async def _finish_login(client: httpx.AsyncClient, state: dict[str, Any]) -> dic
     tokens = await _token(client, {
         "grant_type": "authorization_code",
         "code": query["code"][0],
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": redirect_uri,
         "code_verifier": state["verifier"],
     }, refused="AUTH_ATTEMPT_EXPIRED")
     employee_id = await _employee_id(client, tokens["access_token"])
@@ -726,7 +746,14 @@ async def initiate(req: InitiateRequest) -> dict:
     try:
         async with _errors("login"):
             state = await _open_login(client)
-            await _password_login(client, state, req.email, req.password, req.companyNumber)
+            try:
+                await _password_login(client, state, req.email, req.password, req.companyNumber)
+            except PartnerPortalRedirect:
+                # A different portal needs its own cookies, CSRF token and OAuth state.
+                await client.aclose()
+                client = attempt["client"] = _new_client()
+                state = await _open_login(client, CAISSE_EPARGNE_REDIRECT_URI)
+                await _password_login(client, state, req.email, req.password, req.companyNumber)
             mode = await _send_code(client, state)
             attempt.update(state)
             attempt["ready"] = ready = True
