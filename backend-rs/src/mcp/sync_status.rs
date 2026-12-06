@@ -7,8 +7,9 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use crate::AppState;
 use crate::ledger::sidecar::SidecarBank;
 
-const REAUTH_ON_INVALID_CREDENTIALS: &[&str] =
-    &["bourso", "cmes", "cic", "corum", "natixis", "lbp", "bnp"];
+const REAUTH_ON_INVALID_CREDENTIALS: &[&str] = &[
+    "bourso", "cmes", "cic", "corum", "natixis", "lbp", "bnp", "bricks",
+];
 
 pub async fn describe(state: &AppState, member_id: i64) -> String {
     let mut lines = Vec::new();
@@ -37,6 +38,7 @@ pub async fn describe(state: &AppState, member_id: i64) -> String {
     push_reader(&mut lines, "lbp", lbp_broker(state, member_id).await);
     for (source, bank) in [
         ("bnp", SidecarBank::Bnp),
+        ("bricks", SidecarBank::Bricks),
         ("fortuneo", SidecarBank::Fortuneo),
         ("amex", SidecarBank::Amex),
     ] {

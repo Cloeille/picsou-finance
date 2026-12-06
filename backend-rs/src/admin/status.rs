@@ -66,6 +66,7 @@ const SIDECARS: &[(&str, &str, Sessions)] = &[
     ("lbp-auth", BASE_CHROMIUM, Sessions::Table("lbp_session")),
     ("amex-auth", BASE_CAMOUFOX, Sessions::Bank("AMEX")),
     ("bnp-auth", BASE_CAMOUFOX, Sessions::Bank("BNP")),
+    ("bricks-auth", BASE_CAMOUFOX, Sessions::Bank("BRICKS")),
     (
         "revolut-auth",
         BASE_CAMOUFOX,

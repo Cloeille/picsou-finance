@@ -649,6 +649,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             K::Fortuneo => delete_sidecar(&mut *conn, SidecarBank::Fortuneo, member_id).await?,
             K::Corum => delete_sidecar(&mut *conn, SidecarBank::Corum, member_id).await?,
             K::Bnp => delete_sidecar(&mut *conn, SidecarBank::Bnp, member_id).await?,
+            K::Bricks => delete_sidecar(&mut *conn, SidecarBank::Bricks, member_id).await?,
             K::Degiro => {
                 let rows = crate::db::query("DELETE FROM degiro_session WHERE member_id = $1")
                     .bind(member_id)
@@ -1391,6 +1392,7 @@ impl SidecarSources for ConnectorSidecars {
             "natixis" => connectors::natixis::resync_reporting(state, member_id).await,
             "lbp" => connectors::lbp::resync_reporting(state, member_id).await,
             "bnp" => connectors::bnp::resync_reporting(state, member_id).await,
+            "bricks" => connectors::bricks::resync_reporting(state, member_id).await,
             _ => {
                 NoSidecarSessions
                     .resync_reporting(state, source, member_id)
