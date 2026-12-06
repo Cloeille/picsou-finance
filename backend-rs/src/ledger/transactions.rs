@@ -163,6 +163,18 @@ pub async fn exists_by_account_and_external_id<'e>(
     .await
 }
 
+pub async fn find_by_account_and_external_id<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    external_id: &str,
+) -> sqlx::Result<Option<Transaction>> {
+    crate::db::query_as(&select("t.account_id = $1 AND t.external_id = $2"))
+        .bind(account_id)
+        .bind(external_id)
+        .fetch_optional(db)
+        .await
+}
+
 /// The sum of every row of the account (zero without any).
 pub async fn sum_amount<'e>(db: impl DbExec<'e>, account_id: i64) -> sqlx::Result<Decimal> {
     let sum = if db.is_sqlite() {

@@ -111,6 +111,39 @@ balances, or snapshots. Finary-created accounts have `isManual = true`, so they 
 transaction-derived path. The MCP `add_transaction` tool goes through the same service and
 inherits the rule.
 
+### Taking a synced account over by hand (#560)
+
+A bank can keep listing an account it no longer refreshes: Enable Banking shows French livrets
+(Livret A, LDDS) under PSD2 without serving their balance or movements. Ticking **Manual** in the
+edit form of a synced **Enable Banking** cash-ledger account (`requisition_id IS NOT NULL`,
+`AccountType.isLedger()`, excluding `LOAN`) turns it into a manual ledger:
+
+- Eligibility is computed on the backend (`Account::can_be_taken_over`) and exposed on
+  `AccountResponse.canTakeOver`. Other connectors do not skip `is_manual` accounts on re-sync, so
+  the edit form hides the **Manual** checkbox and hint on non-Enable-Banking and non-ledger synced
+  accounts. Sending `isManual: true` on any other synced account returns HTTP `400`
+  (`ACCOUNT_TAKE_OVER_UNSUPPORTED`); editing a synced `LOAN` or `REAL_ESTATE` account ignores
+  `isManual` and keeps it synced.
+- Taking an account over clears its `requisition_id` (and `AccountConnectionService` ignores manual
+  accounts when counting live accounts on an Enable Banking requisition), so deleting the last
+  remaining synced sibling removes the requisition while Enable Banking still matches and skips the
+  manual account by `external_account_id` or `(iban, currency)`.
+- When snapshots exist, the first day of the newest run of equal snapshots becomes a `MANUAL`
+  statement carrying the imported balance, preserving its `statement_entered_at` (or `created_at`
+  when unset). The daily job copies a balance the bank stopped refreshing onto every later day;
+  those copies stay `DERIVED` for the rebuild. Every older snapshot becomes `MANUAL` too, so the
+  rebuild keeps the history the bank reported.
+- When no snapshot exists yet: a zero-balance account inserts no statement (so manual deposits
+  entered before the switch count from zero); a non-zero balance anchors on `last_synced_at`
+  (falling back to `created_at`) instead of `now`.
+- The balance is recomputed with `computeManualLedgerBalance`: the statement plus every row booked
+  after it, the annotations entered before the switch included. The history is rebuilt from there.
+- Enable Banking skips a manual account it still lists: no balance overwrite, no row import.
+
+Only the form's checkbox does this. The MCP `update_account` tool has no such choice, so an edit
+through it never takes a synced account over. Unticking **Manual** later does not give the account back to
+the bank: the flag only moves from synced to manual.
+
 ### Holdings derivation (investment accounts)
 
 `HoldingComputeService.recomputeHoldings(account)` is called after every manual transaction add, edit, or delete on a **manual** investment account (PEA, COMPTE_TITRES, CRYPTO, ASSURANCE_VIE, PER, PRECIOUS_METALS, or BROKERAGE). Synced investment accounts preserve provider-owned positions when manual transaction annotations change:

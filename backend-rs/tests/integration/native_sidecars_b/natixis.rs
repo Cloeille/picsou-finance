@@ -233,6 +233,90 @@ fn fixture_products() -> Value {
     })
 }
 
+/// The saver also holds a PER an insurer manages, in managed allocation ("gestion pilotée"):
+/// one more plan and product, counted in the internal total but not in Natixis' own. Fund 1001
+/// is held both on its own and through the allocation.
+fn fixture_with_insurer_per() -> (Value, Value) {
+    let mut savings = fixture_savings();
+    savings["items"].as_array_mut().unwrap().push(json!({
+        "id": "PERO-4242",
+        "accountManagerCompany": { "id": "2", "code": "INS", "label": "ASSUREUR EXEMPLE" },
+        "family": "PER",
+        "code": "PERO",
+        "conventionDenomination": "UES ACME",
+        "displayableProductCode": "PERO",
+        "displayableProductLabel": "PER Obligatoire",
+        "partnerContractId": "CONTRACT-0001",
+        "amount": { "value": 2000.0, "currencyCode": "EUR" },
+        "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" },
+        "compartments": [
+            {
+                "type": "COMPULSORY_CONTRIBUTIONS",
+                "label": "COMPULSORY_CONTRIBUTIONS",
+                "amount": { "value": 2000.0, "currencyCode": "EUR" },
+                "investmentOptions": [
+                    {
+                        "id": "FUND--1001", "fundId": 1001, "type": "FUND",
+                        "label": "FONDS ACTIONS EUROPE ISR R",
+                        "lastValue": { "date": "2024-06-14", "amount": { "value": 10.0, "currencyCode": "EUR" } },
+                        "units": 20.0,
+                        "amount": { "value": 200.0, "currencyCode": "EUR" },
+                        "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" }
+                    },
+                    {
+                        "id": "DIRECTED_SCHEME--EQUILIBRE-2040",
+                        "directedSchemeId": "EQUILIBRE-2040",
+                        "type": "DIRECTED_SCHEME",
+                        "label": "GESTION PILOTEE EQUILIBRE",
+                        "subscribed": true,
+                        "units": 90.0,
+                        "amount": { "value": 1800.0, "currencyCode": "EUR" },
+                        "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" },
+                        "adhesionFundList": [
+                            {
+                                "id": "1001", "type": "FUND",
+                                "label": "FONDS ACTIONS EUROPE ISR R",
+                                "lastValue": { "date": "2024-06-14", "amount": { "value": 10.0, "currencyCode": "EUR" } },
+                                "units": 30.0,
+                                "amount": { "value": 300.0, "currencyCode": "EUR" },
+                                "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" }
+                            },
+                            {
+                                "id": "2001", "type": "FUND",
+                                "label": "FONDS OBLIGATIONS EURO A",
+                                "lastValue": { "date": "2024-06-14", "amount": { "value": 25.0, "currencyCode": "EUR" } },
+                                "units": 60.0,
+                                "amount": { "value": 1500.0, "currencyCode": "EUR" },
+                                "gainsOrLossesAmount": { "value": 0.0, "currencyCode": "EUR" }
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }));
+    let mut products = fixture_products();
+    products["items"].as_array_mut().unwrap().push(json!({
+        "id": "SU5TLTktSU5T",
+        "code": "PERO",
+        "internalAccount": true,
+        "partnerContractId": "CONTRACT-0001",
+        "amounts": { "total": { "value": 2000.0, "currencyCode": "EUR" } }
+    }));
+    let info = &mut products["additionalInformation"];
+    info["globalAmounts"]["total"]["value"] = json!(5625.8);
+    info["internalAmounts"]["total"]["value"] = json!(5625.8);
+    info["internalAmountsManagedByInsurer"] =
+        json!({ "total": { "value": 2000.0, "currencyCode": "EUR" } });
+    (savings, products)
+}
+
+type Mutation = Box<dyn Fn(&mut Value)>;
+
+fn allocation(savings: &mut Value) -> &mut Value {
+    &mut savings["items"][2]["compartments"][0]["investmentOptions"][1]
+}
+
 fn fixture_transactions() -> Value {
     json!({
         "items": [
@@ -588,6 +672,187 @@ fn savings_optional_amount_without_value_is_none_and_sub_compartments_work() {
 }
 
 #[test]
+fn savings_managed_allocation_funds_are_the_lines() {
+    let (savings, products) = fixture_with_insurer_per();
+    let codes = HashMap::from([(2001_i64, Some("QS0000002001".to_owned()))]);
+    let result = parse_plans(&savings, &products, EMPLOYEE_ID, &codes).unwrap();
+    let kinds: Vec<_> = result.iter().map(|p| p.plan_kind.as_deref()).collect();
+    assert_eq!(kinds, vec![Some("PEE"), Some("PER"), Some("PER")]);
+    let per = &result[2];
+    assert_eq!(per.name, "PER Obligatoire");
+    assert_eq!(per.balance_eur, dec("2000"));
+    let labels: Vec<_> = per.positions.iter().map(|p| p.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        vec!["FONDS ACTIONS EUROPE ISR R", "FONDS OBLIGATIONS EURO A"]
+    );
+    // Held on its own (20 units) and through the allocation (30 units): one holding.
+    let held_twice = &per.positions[0];
+    assert_eq!(held_twice.fund_code.as_deref(), Some("NIE-1001"));
+    assert_eq!(held_twice.quantity, dec("50"));
+    assert_eq!(held_twice.value_eur, dec("500"));
+    let through_allocation = &per.positions[1];
+    assert_eq!(
+        through_allocation.fund_code.as_deref(),
+        Some("QS0000002001")
+    );
+    assert_eq!(through_allocation.quantity, dec("60"));
+    assert_eq!(through_allocation.unit_value, Some(dec("25")));
+    assert_eq!(through_allocation.value_eur, dec("1500"));
+
+    // Its funds are asked for their codes, each once.
+    let ids = fund_ids(&savings).unwrap();
+    assert_eq!(ids.len(), 7);
+    assert_eq!(ids.iter().filter(|id| **id == 1001).count(), 1);
+    assert_eq!(ids.last(), Some(&2001));
+
+    // A fund without a usable id is told by its label.
+    for raw in [
+        json!("FUND--2001"),
+        json!("20 01"),
+        json!("+2001"),
+        json!(""),
+        json!("\u{ff12}\u{ff10}\u{ff10}\u{ff11}"),
+        json!("11111111111111111"),
+        json!(2.5),
+        Value::Null,
+    ] {
+        let (mut savings, products) = fixture_with_insurer_per();
+        allocation(&mut savings)["adhesionFundList"][1]["id"] = raw.clone();
+        let plans = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+        let line = &plans[2].positions[1];
+        assert_eq!(line.fund_code, None, "id {raw}");
+        assert_eq!(line.label, "FONDS OBLIGATIONS EURO A");
+    }
+
+    // An id in digits is read as a number.
+    for (raw, code) in [
+        ("002001", "NIE-2001"),
+        ("1111111111111111", "NIE-1111111111111111"),
+    ] {
+        let (mut savings, products) = fixture_with_insurer_per();
+        allocation(&mut savings)["adhesionFundList"][1]["id"] = json!(raw);
+        let plans = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+        assert_eq!(plans[2].positions[1].fund_code.as_deref(), Some(code));
+    }
+
+    // The `fundId` field comes first.
+    let (mut savings, products) = fixture_with_insurer_per();
+    allocation(&mut savings)["adhesionFundList"][1]["fundId"] = json!(2002);
+    let plans = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+    assert_eq!(plans[2].positions[1].fund_code.as_deref(), Some("NIE-2002"));
+}
+
+#[test]
+fn savings_managed_allocation_funds_not_adding_up_are_portfolio_incomplete() {
+    let mutations: Vec<Mutation> = vec![
+        Box::new(|savings| {
+            allocation(savings)["adhesionFundList"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+        }),
+        Box::new(|savings| {
+            allocation(savings)["adhesionFundList"] = json!([]);
+        }),
+        // Moved to the fund held on its own: the plan still adds up, only the allocation's
+        // own amount tells.
+        Box::new(|savings| {
+            allocation(savings)["adhesionFundList"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+            savings["items"][2]["compartments"][0]["investmentOptions"][0]["amount"]["value"] =
+                json!(1700.0);
+        }),
+    ];
+    for (index, mutate) in mutations.iter().enumerate() {
+        let (mut savings, products) = fixture_with_insurer_per();
+        mutate(&mut savings);
+        let err = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap_err();
+        assert_eq!(err.code, PORTFOLIO_INCOMPLETE, "mutation {index}");
+    }
+}
+
+#[test]
+fn savings_managed_allocation_unexpected_shapes_are_format_changed() {
+    let mutations: Vec<Mutation> = vec![
+        Box::new(|option| {
+            option.as_object_mut().unwrap().remove("adhesionFundList");
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"] = json!({});
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("FUND"));
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"][0]["type"] = json!("DIRECTED_SCHEME");
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("units");
+        }),
+        Box::new(|option| {
+            option["adhesionFundList"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("label");
+        }),
+        Box::new(|option| {
+            option.as_object_mut().unwrap().remove("amount");
+        }),
+        Box::new(|option| {
+            option["type"] = json!("BCA");
+        }),
+    ];
+    for (index, mutate) in mutations.iter().enumerate() {
+        let (mut savings, products) = fixture_with_insurer_per();
+        mutate(allocation(&mut savings));
+        let err = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap_err();
+        assert_eq!(err.code, FORMAT_CHANGED, "mutation {index}");
+    }
+}
+
+#[test]
+fn savings_insurer_managed_plan_counts_in_the_internal_total() {
+    let (savings, products) = fixture_with_insurer_per();
+    let info = &products["additionalInformation"];
+    assert_ne!(
+        info["internalAmounts"]["total"],
+        info["internalAmountsManagedByNIE"]["total"]
+    );
+    let plans = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+    assert_eq!(plans.len(), 3);
+
+    // The plan missing from `savings`.
+    let (mut savings, products) = fixture_with_insurer_per();
+    savings["items"].as_array_mut().unwrap().pop();
+    let err = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap_err();
+    assert_eq!(err.code, PORTFOLIO_INCOMPLETE);
+
+    // The plan missing from the total.
+    let (savings, mut products) = fixture_with_insurer_per();
+    products["additionalInformation"]["internalAmounts"]["total"]["value"] = json!(3625.8);
+    let err = parse_plans(&savings, &products, EMPLOYEE_ID, &HashMap::new()).unwrap_err();
+    assert_eq!(err.code, PORTFOLIO_INCOMPLETE);
+
+    // Natixis' own total stands in when the internal one is absent.
+    let mut products = fixture_products();
+    products["additionalInformation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("internalAmounts");
+    let plans = parse_plans(&fixture_savings(), &products, EMPLOYEE_ID, &HashMap::new()).unwrap();
+    assert_eq!(plans.len(), 2);
+}
+
+#[test]
 fn savings_sub_compartments_nesting_past_depth_five_is_rejected() {
     let mut savings = fixture_savings();
     let mut deep = json!({ "type": "DEEP" });
@@ -771,6 +1036,52 @@ fn operations_finished_demands_and_link_validation() {
         assert!(
             finished_demands(&bad, EMPLOYEE_ID).is_err(),
             "href should be rejected: {href:?}"
+        );
+    }
+}
+
+#[test]
+fn operations_canceled_demand_without_detail_link_is_skipped() {
+    // A payment demand the saver canceled: listed as finished, with no detail link.
+    let canceled = json!({
+        "_links": {},
+        "date": "2023-09-04",
+        "finished": true,
+        "id": format!("{EMPLOYEE_ID}-PAYMENT_DEMANDS-2023-09-04-IND-2"),
+        "status": "CANCELED",
+        "type": "PAYMENT_DEMANDS"
+    });
+    let mut tx = fixture_transactions();
+    tx["items"]
+        .as_array_mut()
+        .unwrap()
+        .insert(1, canceled.clone());
+    // A canceled demand that still has a detail is read like any other.
+    tx["items"][0]["status"] = json!("CANCELED");
+    let demands = finished_demands(&tx, EMPLOYEE_ID).unwrap();
+    let types: Vec<_> = demands.iter().map(|d| d.kind.as_str()).collect();
+    assert_eq!(
+        types,
+        vec![
+            "INVESTMENT_DEMANDS",
+            "PAYMENT_DEMANDS",
+            "INVESTMENT_DEMANDS"
+        ]
+    );
+
+    // Any other finished demand without a detail link is still a format change.
+    for status in [
+        json!("PAID"),
+        json!("CANCELED_AFTER_EXECUTION"),
+        Value::Null,
+    ] {
+        let mut other = canceled.clone();
+        other["status"] = status;
+        let mut tx = fixture_transactions();
+        tx["items"].as_array_mut().unwrap().push(other);
+        assert_eq!(
+            finished_demands(&tx, EMPLOYEE_ID).unwrap_err().code,
+            FORMAT_CHANGED
         );
     }
 }

@@ -290,4 +290,13 @@ describe('AddTransactionModal default local date', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ date: expectedDate }))
   })
+
+  it('localizes the cash category label and default option instead of hardcoding French', () => {
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={1} accountType="CHECKING" onSubmit={vi.fn()} />)
+
+    expect(screen.getByText('budget.recurring.category')).toBeInTheDocument()
+    expect(screen.getByText('(common.optional)')).toBeInTheDocument()
+    expect(screen.getAllByText('budget.recurring.noCategory').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Sans catégorie/)).not.toBeInTheDocument()
+  })
 })

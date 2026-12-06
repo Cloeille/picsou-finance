@@ -2,6 +2,9 @@
 //! The typed login is stored encrypted: a sync whose session expired logs in again with it,
 //! replaying the previous session for its remembered-device cookie, and the saver can reconnect
 //! from it without typing it again.
+//!
+//! Crédit Mutuel runs the same platform on its own host, so the login also says which of the two
+//! sites it is for ([`Site`]). The site is stored with the credentials and names the accounts.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -18,7 +21,7 @@ use chrono::{DateTime, Utc};
 use regex::Regex;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::sidecar::flow::non_blank;
 use super::sidecar::pending::{Pending, PendingLogins};
@@ -38,13 +41,13 @@ use crate::http::rate_limit::policies;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType};
+use crate::ledger::providers;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{clean, limit};
 use crate::ledger::valuation::{self, SnapshotContext};
 use crate::routes::Routes;
 
 const BANK: SidecarBank = SidecarBank::Cic;
-const PROVIDER: &str = "CIC";
 const EXTERNAL_ID_PREFIX: &str = "cic_";
 /// What the sidecar may return; anything else is refused, not stored.
 const SUPPORTED_TYPES: &[AccountType] = &[
@@ -82,10 +85,67 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/cic/session", clear);
 }
 
+/// The site a login is for. CIC is the default, and is never written out: the stored credentials
+/// and the sidecar bodies of a CIC login stay what they were before Crédit Mutuel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Site {
+    Cic,
+    CreditMutuel,
+}
+
+impl Site {
+    const CREDIT_MUTUEL: &'static str = "CREDIT_MUTUEL";
+
+    /// By its exact name: no case folding, no guessing. None for a name that is neither site.
+    fn parse(bank: Option<&str>) -> Option<Self> {
+        match bank {
+            None | Some("CIC") => Some(Self::Cic),
+            Some(Self::CREDIT_MUTUEL) => Some(Self::CreditMutuel),
+            Some(_) => None,
+        }
+    }
+
+    /// The `bank` of a sidecar body and of the stored credentials; None for CIC.
+    fn code(self) -> Option<&'static str> {
+        match self {
+            Self::Cic => None,
+            Self::CreditMutuel => Some(Self::CREDIT_MUTUEL),
+        }
+    }
+
+    /// Stamped on account.provider.
+    fn provider(self) -> &'static str {
+        match self {
+            Self::Cic => providers::CIC,
+            Self::CreditMutuel => providers::CREDIT_MUTUEL,
+        }
+    }
+
+    /// The site of a stored session, read from its credentials: CIC without any, as before
+    /// Crédit Mutuel. None when they name a site this version does not know.
+    fn of_session(state: &AppState, session: &SidecarSession) -> Option<Self> {
+        let plain = session
+            .encrypted_credentials
+            .as_deref()
+            .and_then(|encrypted| state.crypto.decrypt(encrypted).ok());
+        match plain.and_then(|plain| serde_json::from_str::<Value>(&plain).ok()) {
+            Some(node) => Self::parse(stored_bank(&node).as_deref()),
+            None => Some(Self::Cic),
+        }
+    }
+
+    fn tag(self, body: &mut Map<String, Value>) {
+        if let Some(code) = self.code() {
+            body.insert("bank".into(), code.into());
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct InitiateRequest {
     login: Option<String>,
     password: Option<String>,
+    bank: Option<String>,
 }
 
 impl Validate for InitiateRequest {
@@ -94,6 +154,13 @@ impl Validate for InitiateRequest {
         e.not_blank("login", login).size("login", login, 0, 100);
         e.not_blank("password", password)
             .size("password", password, 0, 100);
+        if Site::parse(self.bank.as_deref()).is_none() {
+            let message = e.default_message(
+                "must be CIC or CREDIT_MUTUEL",
+                "doit être CIC ou CREDIT_MUTUEL",
+            );
+            e.add("bank", message);
+        }
     }
 }
 
@@ -181,13 +248,14 @@ async fn initiate(
     Json(req): Json<InitiateRequest>,
 ) -> AppResult<AxumJson<AuthInitResponse>> {
     consume(&state, &policies::CIC_AUTH, &ip, AUTH_RATE_LIMITED)?;
-    let response = initiate_auth(
-        &state,
-        &req.login.unwrap_or_default(),
-        &req.password.unwrap_or_default(),
-        auth.member_id,
-    )
-    .await?;
+    let site = Site::parse(req.bank.as_deref()).unwrap_or(Site::Cic);
+    let credentials = Credentials {
+        login: req.login.unwrap_or_default(),
+        password: req.password.unwrap_or_default(),
+        site,
+    };
+    let generation = logins(&state).generation(auth.member_id);
+    let response = initiate_with(&state, &credentials, auth.member_id, generation).await?;
     Ok(AxumJson(response))
 }
 
@@ -236,21 +304,56 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
     template().clear(state, member_id).await
 }
 
-fn login_body(
-    login: &str,
-    password: &str,
-    previous_state: Option<&str>,
-    unattended: bool,
-) -> Value {
+/// A login as typed or as stored: the identifier, the password and the site they belong to.
+struct Credentials {
+    login: String,
+    password: String,
+    site: Site,
+}
+
+impl Credentials {
+    /// What `sidecar_session.encrypted_credentials` holds, before encryption.
+    fn to_json(&self) -> String {
+        let mut stored = Map::new();
+        stored.insert("login".into(), self.login.as_str().into());
+        stored.insert("password".into(), self.password.as_str().into());
+        self.site.tag(&mut stored);
+        Value::Object(stored).to_string()
+    }
+
+    /// None when the identifier or the password is missing, or the site is not one of the two:
+    /// credentials are never sent to a site they were not typed for.
+    fn parse(plain: &str) -> Option<Self> {
+        let node: Value = serde_json::from_str(plain).ok()?;
+        let text = |key: &str| node.get(key).map(as_text).unwrap_or_default();
+        let (login, password) = (text("login"), text("password"));
+        let site = Site::parse(stored_bank(&node).as_deref())?;
+        (!login.trim().is_empty() && !password.trim().is_empty()).then_some(Self {
+            login,
+            password,
+            site,
+        })
+    }
+}
+
+fn stored_bank(credentials: &Value) -> Option<String> {
+    credentials
+        .get("bank")
+        .filter(|bank| !bank.is_null())
+        .map(as_text)
+}
+
+fn login_body(credentials: &Credentials, previous_state: Option<&str>, unattended: bool) -> Value {
     let mut body = Map::new();
     if unattended {
         body.insert("unattended".into(), Value::Bool(true));
     }
-    body.insert("login".into(), login.into());
-    body.insert("password".into(), password.into());
+    body.insert("login".into(), credentials.login.as_str().into());
+    body.insert("password".into(), credentials.password.as_str().into());
     if let Some(previous) = previous_state.filter(|s| !s.trim().is_empty()) {
         body.insert("sessionState".into(), previous.into());
     }
+    credentials.site.tag(&mut body);
     Value::Object(body)
 }
 
@@ -266,35 +369,19 @@ async fn post_initiate(state: &AppState, body: &Value) -> Result<SidecarInitiate
         .await
 }
 
-pub async fn initiate_auth(
-    state: &AppState,
-    login: &str,
-    password: &str,
-    member_id: i64,
-) -> AppResult<AuthInitResponse> {
-    let generation = logins(state).generation(member_id);
-    initiate_with(state, login, password, member_id, generation).await
-}
-
 async fn initiate_with(
     state: &AppState,
-    login: &str,
-    password: &str,
+    credentials: &Credentials,
     member_id: i64,
     generation: u64,
 ) -> AppResult<AuthInitResponse> {
     require_generation(state, member_id, generation)?;
     // Replaying the remembered-device cookie spares a reconnection a new confirmation.
-    let previous = previous_plain_state(state, member_id).await;
-    let result = post_initiate(
-        state,
-        &login_body(login, password, previous.as_deref(), false),
-    )
-    .await?;
+    let previous = previous_plain_state(state, member_id, credentials.site).await;
+    let result = post_initiate(state, &login_body(credentials, previous.as_deref(), false)).await?;
     if !result.mfa_required {
         let session_state = non_blank(result.session_state, "CIC did not return a session")?;
-        store_session_and_queue(state, session_state, member_id, login, password, generation)
-            .await?;
+        store_session_and_queue(state, session_state, member_id, credentials, generation).await?;
     } else if let Some(process_id) = &result.process_id {
         let now = state.clock.now();
         logins(state).evict_expired(now);
@@ -303,8 +390,9 @@ async fn initiate_with(
         logins(state).put(
             process_id.clone(),
             Pending {
-                login: login.to_owned(),
-                password: password.to_owned(),
+                login: credentials.login.clone(),
+                password: credentials.password.clone(),
+                site: credentials.site.code(),
                 expires_at: now + chrono::Duration::seconds(PENDING_CREDENTIALS_SECONDS),
                 member_id,
                 generation,
@@ -326,13 +414,13 @@ pub async fn reconnect(state: &AppState, member_id: i64) -> AppResult<AuthInitRe
         .await?
         .and_then(|s| s.encrypted_credentials)
         .ok_or_else(|| expired("No stored CIC credentials"))?;
-    let (login, password) = state
+    let credentials = state
         .crypto
         .decrypt(&encrypted)
         .ok()
-        .and_then(|plain| parse_credentials(&plain))
+        .and_then(|plain| Credentials::parse(&plain))
         .ok_or_else(|| expired("Stored CIC credentials are unreadable"))?;
-    let result = initiate_with(state, &login, &password, member_id, generation).await;
+    let result = initiate_with(state, &credentials, member_id, generation).await;
     if let Err(AppError::Coded { code, .. }) = &result
         && code == SidecarErrorCode::InvalidCredentials.as_str()
     {
@@ -382,6 +470,7 @@ fn same_attempt(a: &Pending, b: &Pending) -> bool {
         && a.expires_at == b.expires_at
         && a.login == b.login
         && a.password == b.password
+        && a.site == b.site
 }
 
 /// Removes the attempt only if it is still the one read earlier; called under the write lock.
@@ -401,7 +490,7 @@ pub async fn complete_auth(
     code: Option<String>,
     member_id: i64,
 ) -> AppResult<StatusResponse> {
-    let credentials = {
+    let attempt = {
         let _write = logins(state).write_lock().await;
         let found = logins(state)
             .get(process_id)
@@ -414,11 +503,16 @@ pub async fn complete_auth(
         require_generation(state, member_id, found.generation)?;
         found
     };
+    let site = Site::parse(attempt.site).ok_or_else(attempt_expired)?;
+    let mut body = Map::new();
+    body.insert("processId".into(), process_id.into());
+    body.insert("code".into(), code.into());
+    site.tag(&mut body);
     // A wrong SMS code fails here, before the attempt is dropped, so the next try can store it.
     let response: SidecarSessionState = client(state)
         .post(
             "/complete",
-            &json!({ "processId": process_id, "code": code }),
+            &Value::Object(body),
             VALIDATION_TIMEOUT,
             "Could not complete CIC authentication",
             Some(SidecarErrorCode::AppValidationTimeout),
@@ -427,20 +521,16 @@ pub async fn complete_auth(
     let plain_state = non_blank(response.session_state, "CIC did not return a session")?;
     let job = {
         let _write = logins(state).write_lock().await;
-        require_generation(state, member_id, credentials.generation)?;
-        if !remove_attempt(state, process_id, &credentials)
-            || credentials.expires_at <= state.clock.now()
-        {
+        require_generation(state, member_id, attempt.generation)?;
+        if !remove_attempt(state, process_id, &attempt) || attempt.expires_at <= state.clock.now() {
             return Err(attempt_expired().into());
         }
-        insert_session(
-            state,
-            plain_state,
-            member_id,
-            &credentials.login,
-            &credentials.password,
-        )
-        .await?
+        let credentials = Credentials {
+            login: attempt.login.clone(),
+            password: attempt.password.clone(),
+            site,
+        };
+        insert_session(state, plain_state, member_id, &credentials).await?
     };
     let status = get_status(state, member_id).await?;
     template().submit(state, job)?;
@@ -457,12 +547,14 @@ fn require_generation(state: &AppState, member_id: i64, generation: u64) -> Resu
     Ok(())
 }
 
-/// The stored session, even an expired one: only its remembered-device cookie is reused.
-async fn previous_plain_state(state: &AppState, member_id: i64) -> Option<String> {
+/// The stored session, even an expired one: only its remembered-device cookie is reused. A
+/// session of the other site is not replayed: its cookies mean nothing there.
+async fn previous_plain_state(state: &AppState, member_id: i64, site: Site) -> Option<String> {
     let stored = session::find(&state.db, BANK, member_id)
         .await
         .ok()
-        .flatten()?;
+        .flatten()
+        .filter(|stored| Site::of_session(state, stored) == Some(site))?;
     match state.crypto.decrypt(&stored.session_state) {
         Ok(plain) => Some(plain),
         Err(_) => {
@@ -476,14 +568,13 @@ async fn store_session_and_queue(
     state: &AppState,
     plain_state: String,
     member_id: i64,
-    login: &str,
-    password: &str,
+    credentials: &Credentials,
     generation: u64,
 ) -> AppResult<()> {
     let job = {
         let _write = logins(state).write_lock().await;
         require_generation(state, member_id, generation)?;
-        insert_session(state, plain_state, member_id, login, password).await?
+        insert_session(state, plain_state, member_id, credentials).await?
     };
     template().submit(state, job)
 }
@@ -494,12 +585,9 @@ async fn insert_session(
     state: &AppState,
     plain_state: String,
     member_id: i64,
-    login: &str,
-    password: &str,
+    credentials: &Credentials,
 ) -> AppResult<SyncJob> {
-    let credentials = state
-        .crypto
-        .encrypt(&json!({ "login": login, "password": password }).to_string())?;
+    let credentials = state.crypto.encrypt(&credentials.to_json())?;
     let mut tx = state.db.begin().await?;
     let job = template()
         .insert_queued(
@@ -566,9 +654,12 @@ struct Listing {
 
 /// /accounts/listing, or the bare /accounts list of an older sidecar, which answers 404 for the
 /// unknown route.
-async fn fetch_accounts(state: &AppState, plain_state: &str) -> JobResult<Listing> {
+async fn fetch_accounts(state: &AppState, plain_state: &str, site: Site) -> JobResult<Listing> {
     let client = client(state);
-    let body = json!({ "sessionState": plain_state });
+    let mut body = Map::new();
+    body.insert("sessionState".into(), plain_state.into());
+    site.tag(&mut body);
+    let body = Value::Object(body);
     let response = client
         .post_raw("/accounts/listing", &body, ACCOUNTS_TIMEOUT)
         .await
@@ -650,28 +741,17 @@ fn expired(message: &str) -> SyncError {
 /// The site's sessions last minutes, so nearly every scheduled sync lands here: the stored login
 /// replayed unattended with the previous session, the renewed session written over the running
 /// one. A login that still asks for a second factor cannot be finished and reads as expired.
-async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<Listing> {
-    let current = {
-        let mut tx = state.db.begin().await?;
-        let found = session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await?;
-        tx.commit().await?;
-        found
-    };
-    let Some(credentials) = current
-        .filter(|s| s.active && s.sync_status == SidecarSyncStatus::Running)
-        .and_then(|s| s.encrypted_credentials)
-    else {
+async fn reauthenticate_and_fetch(
+    state: &AppState,
+    job: &SyncJob,
+    credentials: Option<Credentials>,
+) -> JobResult<Listing> {
+    let Some(credentials) = credentials else {
         return Err(expired("CIC session expired").into());
     };
-    let (login, password) = state
-        .crypto
-        .decrypt(&credentials)
-        .ok()
-        .and_then(|plain| parse_credentials(&plain))
-        .ok_or_else(|| expired("CIC session expired"))?;
     let result = post_initiate(
         state,
-        &login_body(&login, &password, Some(&job.plain_state), true),
+        &login_body(&credentials, Some(&job.plain_state), true),
     )
     .await?;
     if result.mfa_required {
@@ -708,14 +788,25 @@ async fn reauthenticate_and_fetch(state: &AppState, job: &SyncJob) -> JobResult<
         "CIC re-logged in with stored credentials (member={})",
         job.member_id
     );
-    fetch_accounts(state, &new_state).await
+    fetch_accounts(state, &new_state, credentials.site).await
 }
 
-fn parse_credentials(plain: &str) -> Option<(String, String)> {
-    let node: Value = serde_json::from_str(plain).ok()?;
-    let text = |key: &str| node.get(key).map(as_text).unwrap_or_default();
-    let (login, password) = (text("login"), text("password"));
-    (!login.trim().is_empty() && !password.trim().is_empty()).then_some((login, password))
+/// What the running sync's session says about its login: the site its accounts are read from,
+/// and the stored credentials when they can log in again. A session that is gone, replaced, or
+/// whose credentials name an unknown site is read from no site at all.
+async fn login_of(state: &AppState, job: &SyncJob) -> JobResult<(Site, Option<Credentials>)> {
+    let current = session::find(&state.db, BANK, job.member_id)
+        .await?
+        .filter(|s| s.id == job.session_id)
+        .filter(|s| s.active && s.sync_status == SidecarSyncStatus::Running)
+        .ok_or_else(|| expired("CIC session changed"))?;
+    let site = Site::of_session(state, &current)
+        .ok_or_else(|| expired("Stored CIC credentials are unreadable"))?;
+    let credentials = current
+        .encrypted_credentials
+        .and_then(|encrypted| state.crypto.decrypt(&encrypted).ok())
+        .and_then(|plain| Credentials::parse(&plain));
+    Ok((site, credentials))
 }
 
 pub struct PreparedAccount {
@@ -728,6 +819,8 @@ pub struct PreparedAccount {
 pub struct Fetched {
     accounts: Vec<PreparedAccount>,
     categories_read: Option<HashSet<String>>,
+    /// The site's name, stamped on account.provider.
+    provider: &'static str,
 }
 
 fn stable_external_id(raw: Option<&str>) -> Result<String, SyncError> {
@@ -809,18 +902,20 @@ impl SyncStrategy for Strategy {
     type Prepared = Fetched;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Fetched> {
-        let listing = match fetch_accounts(state, &job.plain_state).await {
+        let (site, credentials) = login_of(state, job).await?;
+        let listing = match fetch_accounts(state, &job.plain_state, site).await {
             Ok(listing) => listing,
             Err(JobError::Sync(e))
                 if template().code_of(&e) == SidecarErrorCode::SessionExpired =>
             {
-                reauthenticate_and_fetch(state, job).await?
+                reauthenticate_and_fetch(state, job, credentials).await?
             }
             Err(e) => return Err(e),
         };
         Ok(Fetched {
             accounts: prepare_accounts(listing.accounts)?,
             categories_read: listing.categories_read,
+            provider: site.provider(),
         })
     }
 
@@ -840,14 +935,15 @@ impl SyncStrategy for Strategy {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
         let imported =
-            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, PROVIDER).await?;
+            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, fetched.provider)
+                .await?;
         let ctx = SnapshotContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),
             now: state.clock.now(),
         };
         for data in &fetched.accounts {
-            upsert_account(conn, &ctx, data, job.member_id, synced_at).await?;
+            upsert_account(conn, &ctx, data, fetched.provider, job.member_id, synced_at).await?;
         }
         close_unlisted_accounts(conn, &ctx, fetched, &imported, job.member_id, synced_at).await
     }
@@ -874,6 +970,7 @@ async fn upsert_account(
     conn: &mut DbHandle<'_>,
     ctx: &SnapshotContext<'_>,
     data: &PreparedAccount,
+    provider: &str,
     member_id: i64,
     synced_at: DateTime<Utc>,
 ) -> JobResult<()> {
@@ -883,7 +980,7 @@ async fn upsert_account(
         Some(mut account) => {
             account.name = data.name.clone();
             account.account_type = data.account_type;
-            account.provider = Some(PROVIDER.to_owned());
+            account.provider = Some(provider.to_owned());
             account.currency = "EUR".to_owned();
             account.is_manual = false;
             account.current_balance = data.balance_eur;
@@ -905,7 +1002,7 @@ async fn upsert_account(
             }
             let mut draft = NewAccount::new(member_id, data.name.clone(), data.account_type);
             draft.external_account_id = Some(data.external_id.clone());
-            draft.provider = Some(PROVIDER.to_owned());
+            draft.provider = Some(provider.to_owned());
             draft.is_manual = false;
             draft.color = if data.account_type == AccountType::Checking {
                 "#ec4899"

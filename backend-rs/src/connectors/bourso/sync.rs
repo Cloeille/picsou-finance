@@ -250,14 +250,9 @@ impl SyncStrategy for Strategy {
     fn price_needs(&self, prepared: &Snapshot) -> PriceNeeds {
         let mut needs = PriceNeeds::default();
         for account in &prepared.accounts {
-            needs.account(
-                account.account_type,
-                "EUR",
-                None,
-                account.positions.iter().map(|p| p.ticker.as_str()),
-            );
+            needs.account(account.account_type, "EUR", None, [""; 0]);
             for p in &account.positions {
-                needs.isin(p.isin.as_deref());
+                needs.line(account.account_type, &p.ticker, p.isin.as_deref());
             }
         }
         needs
@@ -364,6 +359,7 @@ pub async fn initiate_auth(
             Pending {
                 login: customer_id.to_owned(),
                 password: password.to_owned(),
+                site: None,
                 expires_at: now + PENDING_TTL,
                 member_id,
                 generation: 0,

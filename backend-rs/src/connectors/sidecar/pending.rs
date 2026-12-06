@@ -14,6 +14,8 @@ use zeroize::Zeroize;
 pub struct Pending {
     pub login: String,
     pub password: String,
+    /// The site the login is for, on a connector that serves several (CIC and Crédit Mutuel).
+    pub site: Option<&'static str>,
     pub expires_at: DateTime<Utc>,
     pub member_id: i64,
     pub generation: u64,
@@ -122,6 +124,7 @@ mod tests {
             Pending {
                 login: "alice".to_owned(),
                 password: "secret".to_owned(),
+                site: None,
                 expires_at: t0 + TimeDelta::seconds(600),
                 member_id: 1,
                 generation: 0,
@@ -132,6 +135,7 @@ mod tests {
             Pending {
                 login: "bob".to_owned(),
                 password: "secret".to_owned(),
+                site: None,
                 expires_at: t0 + TimeDelta::seconds(601),
                 member_id: 2,
                 generation: 0,

@@ -109,6 +109,16 @@ function takesGenericQuotes(accountType: Account['type']): boolean {
   return accountType !== 'CRYPTO'
 }
 
+// Whether a line is repriced through its ticker's generic quote. A non-crypto line with an ISIN
+// never is (#706): its ticker may be another listing of the same fund (#683), so the backend's
+// ISIN or bank value stands. Mirrors the backend rule in ledger::valuation.
+function isPricedByTicker(line: { accountType: Account['type']; ticker?: string | null; isin?: string | null }): boolean {
+  return takesGenericQuotes(line.accountType)
+    && !line.isin
+    && line.ticker != null
+    && line.ticker !== 'EUR'
+}
+
 const HOLDING_VALUE_FIELDS: readonly (keyof HoldingResponse)[] = [
   'quantity', 'currentPrice', 'quoteCurrency', 'currentValueEur', 'costBasisEur',
   'pnlEur', 'pnlPercent', 'priceAsOf', 'priceStale',
@@ -204,40 +214,42 @@ export function usePortfolio() {
       })
       const lines: PortfolioLine[] = []
 
-      // Accounts with holdings — expand each holding as a line
+      // Accounts with holdings — expand each holding as a line in one batched request.
       const holdingAccounts = accounts.filter(a => HOLDING_ACCOUNT_TYPES.includes(a.type))
-      // No per-account catch: dropping a failed account's holdings silently understated
+      // No partial fallback: dropping a failed account's holdings silently understated
       // every total built from these lines (portfolio value, allocation, P&L) with nothing
-      // on screen saying so. A failure now rejects the query and the surfaces render their
+      // on screen saying so. A failure rejects the query and the surfaces render their
       // error state instead of a plausible-looking wrong number.
-      const holdingResults = await Promise.all(
-        holdingAccounts.map(async (account): Promise<PortfolioLine[]> => {
-          const holdings = await accountsApi.holdings(account.id)
-          return holdings.map(h => ({
-            id: `${account.id}-${h.ticker}`,
-            name: h.name ?? h.ticker,
-            ticker: h.ticker,
-            isin: h.isin ?? null,
-            logoUrl: h.logoUrl,
-            logoUrlDark: h.logoUrlDark,
-            quantity: h.quantity,
-            accountId: account.id,
-            accountName: account.name,
-            accountType: account.type,
-            accountColor: account.color,
-            valueEur: h.currentValueEur ?? 0,
-            costBasisEur: h.costBasisEur,
-            averageBuyIn: h.averageBuyIn,
-            quoteCurrency: h.quoteCurrency ?? null,
-            pnlEur: h.pnlEur,
-            pnlPercent: h.pnlPercent,
-            priceUpdatedAt: h.priceUpdatedAt,
-            priceAsOf: h.priceAsOf ?? null,
-            priceStale: h.priceStale ?? false,
-          }))
-        }),
-      )
-      lines.push(...holdingResults.flat())
+      if (holdingAccounts.length > 0) {
+        const holdingsByAccount = await accountsApi.holdingsBatch(holdingAccounts.map(a => a.id))
+        for (const account of holdingAccounts) {
+          const holdings = holdingsByAccount[String(account.id)] ?? []
+          for (const h of holdings) {
+            lines.push({
+              id: `${account.id}-${h.ticker}`,
+              name: h.name ?? h.ticker,
+              ticker: h.ticker,
+              isin: h.isin ?? null,
+              logoUrl: h.logoUrl,
+              logoUrlDark: h.logoUrlDark,
+              quantity: h.quantity,
+              accountId: account.id,
+              accountName: account.name,
+              accountType: account.type,
+              accountColor: account.color,
+              valueEur: h.currentValueEur ?? 0,
+              costBasisEur: h.costBasisEur,
+              averageBuyIn: h.averageBuyIn,
+              quoteCurrency: h.quoteCurrency ?? null,
+              pnlEur: h.pnlEur,
+              pnlPercent: h.pnlPercent,
+              priceUpdatedAt: h.priceUpdatedAt,
+              priceAsOf: h.priceAsOf ?? null,
+              priceStale: h.priceStale ?? false,
+            })
+          }
+        }
+      }
 
       // PER accounts, and synced BPCE insurer assurance vie contracts, keep the euro-fund
       // balance separately from their account total. Do not use currentBalanceEur here: it
@@ -267,9 +279,9 @@ export function usePortfolio() {
 
       // Fetch live prices for all tickers
       const allTickers = [...new Set(lines
-        .filter(l => takesGenericQuotes(l.accountType))
+        .filter(isPricedByTicker)
         .map(l => l.ticker)
-        .filter((t): t is string => t != null && t !== 'EUR'))]
+        .filter((t): t is string => t != null))]
       let livePrices: Record<string, number> = {}
       if (allTickers.length > 0) {
         try {
@@ -279,7 +291,7 @@ export function usePortfolio() {
 
       const now = new Date().toISOString()
       const enriched = lines.map(l => {
-        if (!l.ticker || l.ticker === 'EUR' || !takesGenericQuotes(l.accountType)) return l
+        if (!l.ticker || !isPricedByTicker(l)) return l
         const livePrice = livePrices[l.ticker]
         if (livePrice == null) return l // keep backend priceUpdatedAt
         const recomputed = recomputeWithLivePrice(
@@ -487,14 +499,15 @@ export function useHoldingsWithLivePrices(id: number, enabled = true) {
         accountsApi.holdings(id),
         queryClient.ensureQueryData({ queryKey: ['accounts', id], queryFn: () => accountsApi.get(id) }),
       ])
-      if (holdings.length === 0 || !takesGenericQuotes(account.type)) return holdings
+      const pricedByTicker = (h: HoldingResponse) => isPricedByTicker({ accountType: account.type, ...h })
+      const tickers = [...new Set(holdings.filter(pricedByTicker).map(h => h.ticker))]
+      if (tickers.length === 0) return holdings
 
-      const tickers = [...new Set(holdings.map(h => h.ticker))]
       try {
         const livePrices = await accountsApi.prices(tickers)
         const now = new Date().toISOString()
         return holdings.map(h => {
-          const livePrice = livePrices[h.ticker]
+          const livePrice = pricedByTicker(h) ? livePrices[h.ticker] : undefined
           if (livePrice == null) return h // keep backend priceUpdatedAt
           const recomputed = recomputeWithLivePrice(
             { quantity: h.quantity, costBasisEur: h.costBasisEur },

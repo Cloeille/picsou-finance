@@ -115,8 +115,8 @@ Don't:
 - Hand-roll a regex on the error body — nested upstream JSON objects break naive
   patterns. The helper uses `indexOf('{') + slice + JSON.parse` for that reason.
 
-Status-to-message mapping (as in `TradeRepublicTab.formatAuthError` and
-`BoursoTab.formatError`) must happen **before** the helper — only the unmapped tail
+Status-to-message mapping (as in `formatTrAuthError` in `lib/errors.ts` and
+`formatError` in `BoursoPanel.tsx`) must happen **before** the helper — only the unmapped tail
 should fall through. Those formatters read the status/detail through the typed
 `unknown`-safe accessors `getErrorStatus(err): number | undefined` and
 `getErrorDetail(err): string | undefined` (same file) — never an inline

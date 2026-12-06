@@ -7,7 +7,6 @@ import tempfile
 from pathlib import Path
 
 from camoufox.addons import DefaultAddons, confirm_paths, get_addon_path
-from camoufox.locale import MMDB_FILE, geoip_allowed
 from camoufox.pkgman import CamoufoxFetcher, Version, unzip, webdl
 
 CAMOUFOX_VERSION = '152.0.4'
@@ -16,15 +15,6 @@ CAMOUFOX_SHA256 = {
     'x86_64': '5720d45b894ce1770543de024c6f10d514b38be560fa2dc3226b3d8586caf672',
     'arm64': '60447260af8bebdb0ec3f2aa72f687b879e5598367303de2e3fdbc7a5be8c124',
 }
-
-# Pin to a fixed release tag and SHA-256: GitHub API quotas are shared by CI
-# runners, and a fixed tag keeps builds reproducible and verified.
-MMDB_TAG = '2026.11.28'
-MMDB_URL = (
-    'https://github.com/P3TERX/GeoLite.mmdb/releases/download/'
-    f'{MMDB_TAG}/GeoLite2-City.mmdb'
-)
-MMDB_SHA256 = 'ce083051f013703ab55d89e9daa85ce2b53d9aa0df4f295313079857bbd5ea92'
 
 # Versioned AMO XPI URLs and SHA-256 digests for every DefaultAddons entry.
 PINNED_ADDONS = {
@@ -80,27 +70,6 @@ class Pinned(CamoufoxFetcher):
         return buffer
 
 
-def download_mmdb():
-    geoip_allowed()
-
-    target = Path(MMDB_FILE)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.parent / f'.GeoLite2-City.{secrets.token_hex(12)}.tmp'
-    database = open(tmp_path, 'x+b')
-    try:
-        with database:
-            webdl(
-                MMDB_URL,
-                desc='Downloading GeoIP database',
-                buffer=database,
-            )
-            verify_sha256(database, MMDB_SHA256, 'GeoLite2-City.mmdb')
-        os.replace(tmp_path, target)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
 def download_addons(addons=None):
     selected = list(DefaultAddons) if addons is None else list(addons)
     for addon in selected:
@@ -129,7 +98,6 @@ def download_addons(addons=None):
 
 def install():
     Pinned().install()
-    download_mmdb()
     download_addons()
 
 

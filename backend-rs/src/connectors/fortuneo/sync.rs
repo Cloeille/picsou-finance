@@ -665,6 +665,7 @@ async fn upsert_account(
         data.balance_eur,
         today,
         now,
+        state.clock.zone(),
     )
     .await?;
     Ok(())

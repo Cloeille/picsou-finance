@@ -7,6 +7,126 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.10] — 2026-12-05
+
+### Added
+
+- **Transaction hook for automations (#721).** `POST /mcp/hooks/transactions` books a payment on
+  a manual account with an access key that has the `transactions:write` scope, so an iOS Shortcut
+  can record each card payment from a bank SMS or Apple Pay. The answer gives the category it
+  got and how much of its envelope is used. A required idempotency key keeps a repeated trigger
+  from booking the payment twice.
+- **Import an archive into PostgreSQL (#865, #868).** `picsou import-archive <file> [--replace]`
+  now restores an archive into a PostgreSQL database too: the target is migrated, then reloaded in
+  one transaction and rolled back on any mismatch. Stop the app first (`docker compose stop app`),
+  run the import as a one-off `docker compose run --rm -e PICSOU_ARCHIVE_PASSPHRASE app import-archive ...`,
+  then start it. Full procedure: `docs/features/docker-desktop-archive.md`.
+- **Crédit Mutuel livrets.** The CIC connector also logs in to Crédit Mutuel, whose site is the
+  same platform: pick the bank on the login form of the **CIC / Crédit Mutuel (livrets)** tab. A
+  "Livret Bleu" is read as a Livret A.
+- **Interactive Brokers cash (#1089).** With the Cash Report section on the Flex Query (Base
+  Currency Summary, Currency and Ending Cash), the account's cash in every currency counts in its
+  balance and today's snapshot, and an account holding only cash is worth its cash. The balances
+  reconstructed for past days still count the securities only; the snapshots of later syncs
+  include the cash.
+- **Interactive Brokers Flex Query setup guide.** The Interactive Brokers panel shows, connected
+  or not, a collapsible step-by-step guide to the Flex Query sections, fields and delivery settings
+  the sync reads.
+- **Interactive Brokers trade history (#863).** With the Trades section and Date Opened (Account
+  Information) on the Flex Query, each sync imports the purchases and sales since each account
+  opened, a year per request, in the background, and rebuilds the account's past balances from
+  them; later syncs add the new trades.
+
+### Changed
+
+- **A line with an ISIN is never priced through a ticker (#706).** When no ISIN source quotes it,
+  it shows the bank's own value, or no price, instead of the price of the ticker it was mapped to,
+  which could be another listing (#683). Lines without an ISIN and crypto keep their ticker. Last
+  step of #698.
+- Smooth out scrolling on the Dashboard holdings list and long transaction lists by removing `mix-blend-mode` from `Avatar`, enabling lazy async image decoding on avatars and logos, sharing a single `MutationObserver` in `useDarkTheme`, and applying `content-visibility: auto` and row memoization.
+
+### Fixed
+
+- **A synced Enable Banking cash or savings account can be kept by hand (#560).** Ticking Manual
+  on an account Enable Banking lists but no longer refreshes keeps its last imported balance as the
+  starting point: the deposits entered afterwards add to it, and the history no longer drops below
+  zero.
+- **Camoufox sidecar Docker builds no longer break on deleted IP-database releases.** The shared
+  `sidecar-camoufox` image no longer downloads a third-party IP-location database at build time,
+  and the Revolut sidecar now sets its locale (`fr-FR`) and timezone (`Europe/Paris`) explicitly
+  just like American Express.
+- **Interactive Brokers positions without Account ID.** A Flex Query whose Open Positions section
+  did not export Account ID emptied the real account and filed every position under an "IBKR"
+  account with no number. The positions now sync to the account of the statement they sit in, and
+  that numberless account is emptied (worth zero, history kept) so it no longer counts twice; it
+  can then be deleted.
+- **La Banque Postale: the LDDS shown as "Livret de Développement Durable et Solidaire" no longer
+  fails the sync.** The bank now spells the product out in full; the unknown label stopped every
+  account from syncing with `UPSTREAM_FORMAT_CHANGED`. It is read as an LDDS again.
+- **Natixis Interépargne: a PER managed by an insurer and held in managed allocation now syncs (#854).**
+  The first sync failed with `UPSTREAM_FORMAT_CHANGED` when a plan held a "gestion pilotée"
+  option: its funds are now imported as holdings. The plans are checked against the total of
+  every internal account, which includes a PER an insurer manages, and a canceled demand
+  without a detail no longer drops the whole operations history. Both the native Rust sidecar
+  and the Python `natixis-auth` sidecar are fixed.
+- **Securities history follows a line converted into another one.** A conversion (shares turned
+  into a loyalty-bonus line under its own ISIN, for instance) reaches the ledger as two movements
+  that are neither a purchase nor a sale, so the rebuilt PEA/CTO history kept the old line until
+  today. It now ends the old line on the conversion day and, when the new line has prices, carries
+  on under it.
+- **Securities history no longer steps up on the day of the sync because of unlisted lines.** The
+  rebuilt PEA/CTO history only counted the lines it had market prices for, so lines that have no
+  price anywhere (unlisted shares, a loyalty-bonus line under its own ISIN) were missing from every
+  past day and appeared at once in today's value. They now join the history at today's value, in
+  proportion to the shares held each day. Days already drawn by an earlier version keep their
+  figures; the cash pocket is still left out of past days.
+- **Amundi and Bourse Direct behind an outbound proxy.** Their sidecars now hand `HTTPS_PROXY`
+  (and `NO_PROXY`) to the browser at launch, so the API calls Playwright makes outside the page
+  (Amundi positions, Bourse Direct accounts) go through the proxy like the page does instead of
+  failing on DNS.
+
+## [1.3.9] — 2026-12-04
+
+### Changed
+
+- **Faster Analysis tab loading.** Wealth pyramid, diversification, and projection no longer trigger unused instrument/CoinGecko logo lookups per account, and now batch holdings, coin registry, linked mortgage, and recurring-plan queries instead of querying per account.
+- Speed up the Dashboard and Goals pages by batching goal progress, monthly contribution, and account valuation queries.
+- **Faster app startup on Web and Desktop.** `/api/setup/status` now reads all setup and integration settings in one batched query, Desktop bootstrap issues session cookies directly when unlocked (removing a failing `/api/auth/refresh` round-trip), and the frontend prefetches setup status, session probe, and the landing dashboard chunk in parallel at boot.
+- **Faster dashboard loading and instant range switching.** Changing the dashboard time range no longer reloads the whole dashboard into a skeleton; the default net-worth curve reuses the 12-month history already returned by `/api/dashboard`, avoids a duplicate `/api/accounts` request from holdings, and skips `/api/real-estate/summary` when no property or SCPI account is present.
+- Improve typing, scrolling, and modal responsiveness across transaction lists and the categorization queue, and cache number and date formatters.
+- Speed up application startup and market-price lookups by running maintenance tasks asynchronously after startup, deduplicating concurrent price and FX requests, caching CoinGecko logos, and tuning embedded SQLite startup and page cache settings.
+- Batch `/api/history/pnl` and `/api/history/net-worth/intraday` database and price lookups across accounts, and enforce crypto-only isolation and case-insensitive snapshot keys in range P&L.
+- Batch portfolio holdings loading into a single `/api/accounts/holdings` request across all investment and crypto accounts.
+- Cap HTTP response compression to level 4 (`CompressionLevel::Precise(4)`) instead of Brotli's archival default (quality 11), and include `image/svg+xml` in compressible MIME types.
+- Coalesce concurrent ISIN quote lookups via single-flight in `IsinPriceService`, run `PriceRead::prefetch` groups concurrently, warm read-path valuations across accounts in one batched pass (`valuation::prefetch_batch`), and reuse account response valuations inside goal progress calculation.
+- Preload route JS chunks on navigation intent and lazy-load the What's New dialog with archived release notes to trim the initial frontend bundle.
+
+### Fixed
+
+- **Access key creation dialog.** Redesigned the create access key dialog and OAuth consent permission cards to hide raw technical scope slugs (`accounts:read`, `budget:rules-read`, etc.), replace the free-form expiration input with preset durations (7, 30, 60, 90 days, or never), improve card alignment and header/footer separation, and add one-click select-all / clear controls per permission group.
+- **Custom simulation & multi-column form alignment:** Bottom-align inputs across multi-column form rows (custom simulation scenarios, CSV import mapping, property details) so wrapped labels on smaller screens never stagger adjacent inputs, lay out custom shock inputs in 2 columns below `sm`, 3 columns from `sm`, and 5 columns from `2xl`, and omit the static hint line under the custom scenario form while all fields are valid.
+- Stack Enable Banking error banners vertically on narrow mobile screens and clarify restricted-mode scope in multi-member instances.
+- Fixed foreign-currency linked mortgages not being converted to EUR in Real Estate summary and Wealth Pyramid LTV calculations.
+- Fixed hidden accounts and child pockets leaking into Portfolio Diversification and global Upcoming Dividends forecasts.
+- Fixed savings interest projections mixing EUR snapshots with native-currency movements on non-EUR savings accounts.
+- Fix boolean `isManual` submission and validation error feedback in `AccountForm`, allow `0%` tax rate with `NumericInput` and error feedback in `SavingsConfigSection`, key account detail sub-sections on `account.id`, fetch full history on `ALL` charts without offering an empty `24H` tab, validate numeric input and show mutation errors in envelope and recurring forms, and avoid stale module-load dates or invalid `categoryId` queries.
+- Fixed admin profile impersonation getting stuck after deleting or activating an impersonated managed member.
+- Fixed privacy mode (`hideAmounts`) leaking SCPI share counts and Amex reward points/miles.
+- Fixed Finary account-mapping dropdown omitting existing account balances inside native `<option>` labels.
+- Refresh cached history, PnL, budget, goals, dividends, analysis, real-estate, family dashboard, and account transaction views after syncs, HomeBank imports, visibility toggles, goal overrides, peer-loan updates, and category edits, and reuse the shared live-priced holdings and categories queries inside the transaction modal.
+- Prevented decimal overflow panics in wealth projections and added upper-bound validation on goal amounts.
+- Fixed CSV trade imports rejecting rows where fees exceed the gross amount (preventing negative unit prices), validating `NUMERIC(20, 8)` bounds per row, and sanitizing invalid currency cells.
+- Fixed a potential SQLite deadlock when deleting the last account of a CMES, CIC, Natixis, or Trade Republic connection concurrently with a connector login or disconnect.
+- Fix holding price evolution range filtering on 7D/YTD, hide the empty 24H range and format short-range ticks on the accounts performance chart, invalidate caches after Finary sync and AI categorization, surface save/load errors in allocation/classification/goal-calendar forms, and localize the cash transaction category picker.
+- Widen downstream PostgreSQL ticker columns (`holding_classification`, `security_profile`, `dividend_source`, `instrument_logo`, `price_snapshot`) to `VARCHAR(100)` to match `account_holding.ticker`, preventing HTTP 500 errors and weekly refresh starvation on long instrument slugs.
+- Capitalize standalone goal detail and calendar labels across all locales, replace the truncated `obj.` prefix with the full localized label, and unify the year grid, calendar, and timeline month views with full month names, responsive columns, and visible monthly targets.
+- **Holding insight block view.** Replaced the cramped single-row partition bar in the ETF Insight *Blocks* view with a responsive wrapping grid of proportional-fill cards so every country, sector, and holding stays readable inside the detail drawer and on mobile, and fixed slice palette colors in both *Blocks* and *Line* views.
+
+### Security
+
+- Enforce requisition ownership on Enable Banking OAuth callbacks, clear stored AI API keys when the AI base URL origin changes, and exclude independent family members' private records from admin diagnostic logs.
+- Immediately invalidate OAuth2 and MCP access tokens upon connected-app revocation or authorization-code replay.
+
 ## [1.3.8] — 2026-12-02
 
 ### Added

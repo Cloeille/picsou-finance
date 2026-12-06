@@ -267,6 +267,109 @@ async fn intraday_negates_a_loan_and_holds_cash_constant_over_the_day() {
 }
 
 #[tokio::test]
+async fn pnl_range_keeps_crypto_isolated_from_equity_and_matches_lowercase_tickers() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let pea = account(&app, me, "PEA", "PEA", "0").await;
+    let crypto = account(&app, me, "Wallet", "CRYPTO", "0").await;
+
+    // Lowercase ticker on equity must match the uppercase price_snapshot row; unmapped crypto
+    // sharing the same ticker must stay crypto-only and never inherit the equity's range P&L.
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in) \
+             VALUES ({pea}, 'reg', 2, 40); \
+             INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in, provider_value_eur) \
+             VALUES ({crypto}, 'REG', 10, 1, 10); \
+             INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+             ('REG', '2025-12-16', 50), ('REG', '2026-01-14', 60);"
+        ),
+    )
+    .await;
+
+    let admin = app.login_admin().await;
+
+    let crypto_only = admin
+        .get(&format!(
+            "/api/history/pnl?accountIds={crypto}&from=2025-12-16"
+        ))
+        .send()
+        .await
+        .json();
+    assert!(
+        crypto_only.get("rangePnl").is_none(),
+        "unmapped crypto token must not inherit equity range P&L: {crypto_only}"
+    );
+
+    let pea_only = admin
+        .get(&format!(
+            "/api/history/pnl?accountIds={pea}&from=2025-12-16"
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(num(&pea_only["valueAtFrom"]), "100.0000000000000000");
+    assert_eq!(num(&pea_only["rangePnl"]), "20.0000000000000000");
+    assert_eq!(num(&pea_only["rangePnlPercent"]), "20.0");
+
+    let combined = admin
+        .get(&format!(
+            "/api/history/pnl?accountIds={pea},{crypto}&from=2025-12-16"
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(num(&combined["valueAtFrom"]), "100.0000000000000000");
+    assert_eq!(num(&combined["rangePnl"]), "20.0000000000000000");
+}
+
+#[tokio::test]
+async fn intraday_batches_insurer_snapshots_today_cash_snapshots_and_live_fallback() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let per = account(&app, me, "PER", "PER", "1050").await;
+    let cash_with_snap = account(&app, me, "Courant", "CHECKING", "400").await;
+    let cash_live = account(&app, me, "Livret", "SAVINGS", "300").await;
+    let loan = account(&app, me, "Prêt", "LOAN", "200").await;
+
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET provider = 'Caisse d''Epargne', is_manual = false WHERE id = {per}; \
+             INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in, provider_value_eur, provider_pnl_eur) \
+             VALUES ({per}, 'UC-1', 10, 90, 1050, 150); \
+             INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, source) VALUES \
+             ({per}, '2026-01-14', 1000, 900, 'DERIVED'), \
+             ({cash_with_snap}, '2026-01-15', 500, 500, 'DERIVED');"
+        ),
+    )
+    .await;
+
+    let body = app
+        .login_admin()
+        .await
+        .get(&format!(
+            "/api/history/net-worth/intraday?accountIds={per},{cash_with_snap},{cash_live},{loan}"
+        ))
+        .send()
+        .await
+        .json();
+    let points = body.as_array().unwrap();
+    assert_eq!(points.len(), 25);
+
+    // Earlier hours: insurer uses 2026-01-14 snapshot (1000 / invested 900); cash_with_snap uses
+    // today's snapshot (500); cash_live uses live balance (300); loan is negated (-200).
+    assert_eq!(num(&points[0]["total"]), "1600.00000000");
+    assert_eq!(num(&points[0]["invested"]), "1700.00000000");
+
+    // Current hour: insurer switches to live valuation (1050 / invested 900).
+    let last = points.last().unwrap();
+    assert_eq!(num(&last["total"]), "1650.00000000");
+    assert_eq!(num(&last["invested"]), "1700.00000000");
+}
+
+#[tokio::test]
 async fn deleting_the_last_bank_account_removes_its_requisition_but_a_sibling_keeps_it() {
     let app = TestApp::with_admin().await;
     let me = admin_member(&app).await;

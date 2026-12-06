@@ -46,7 +46,11 @@ pub async fn to_eur_or_fail(
     }
     let code = java_trim(currency).to_uppercase();
     match prices.fx_rate_eur(&code).await {
-        Some(rate) if rate > Decimal::ZERO => Ok(amount * rate),
+        Some(rate) if rate > Decimal::ZERO => amount.checked_mul(rate).ok_or_else(|| {
+            sync_error(format!(
+                "{amount} {currency} is too large to convert to EUR"
+            ))
+        }),
         _ => Err(sync_error(format!(
             "No EUR rate for {currency} -- cannot rebuild the balance history, try again once the rate is available"
         ))),

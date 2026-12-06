@@ -84,7 +84,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY targets/camoufox/requirements.txt /opt/sidecar-base/requirements-camoufox.txt
 RUN pip install --no-cache-dir -r /opt/sidecar-base/requirements-camoufox.txt
 
-# Download once as root, including the package-local GeoIP DB. Every sidecar user
+# Download once as root. Every sidecar user
 # reads the same cache; neither /app chowns nor per-user homes duplicate Firefox.
 COPY pin_camoufox.py entrypoint.sh smoke_camoufox.py /opt/sidecar-base/
 RUN python /opt/sidecar-base/pin_camoufox.py \

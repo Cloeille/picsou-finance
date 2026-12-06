@@ -73,6 +73,8 @@ function PnlTooltip({ active, payload, accounts, labels }: {
   )
 }
 
+const DAILY_RANGES: readonly TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
+
 function filterByRange(data: AccountsStackedChartProps['data'], range: TimeRange) {
   if (range === 'ALL') return data
   const now = new Date()
@@ -86,6 +88,17 @@ function filterByRange(data: AccountsStackedChartProps['data'], range: TimeRange
     case '1Y': from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break
   }
   return data.filter(p => toDate(p.date) >= from)
+}
+
+function formatXAxisTick(value: string, range: TimeRange, locale: string) {
+  const date = toDate(value)
+  if (range === '7D' || range === '1M') {
+    return date.toLocaleDateString(locale, { day: 'numeric', month: 'short' })
+  }
+  if (range === 'ALL') {
+    return capitalizeFirst(date.toLocaleDateString(locale, { month: 'short', year: '2-digit' }), locale)
+  }
+  return capitalizeFirst(date.toLocaleDateString(locale, { month: 'short' }), locale)
 }
 
 export function AccountsStackedChart({ accounts, data }: AccountsStackedChartProps) {
@@ -121,7 +134,7 @@ export function AccountsStackedChart({ accounts, data }: AccountsStackedChartPro
   return (
     <div>
       <div className="flex justify-end mb-3">
-        <TimeRangeSelector value={range} onChange={setRange} />
+        <TimeRangeSelector value={range} onChange={setRange} ranges={DAILY_RANGES} />
       </div>
       <ChartContainer config={chartConfig} className="h-[250px] w-full [&>div>div]:!w-full [&>div>div>svg]:!w-full">
         <LineChart data={filteredData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
@@ -129,7 +142,7 @@ export function AccountsStackedChart({ accounts, data }: AccountsStackedChartPro
           <XAxis
             dataKey="date"
             {...AXIS_PROPS}
-            tickFormatter={(value) => capitalizeFirst(toDate(value).toLocaleDateString(locale, { month: 'short' }), locale)}
+            tickFormatter={(value) => formatXAxisTick(String(value), range, locale)}
           />
           <YAxis
             {...AXIS_PROPS}

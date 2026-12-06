@@ -1,6 +1,6 @@
 # Feature: Natixis Interépargne sync
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-03
 
 ## Context
 
@@ -65,6 +65,10 @@ taken from `transaction/v1/employees/{id}/transactions` and one detail per opera
   line. The employer top-up (`additionalInvestment`) is a separate `BUY` labelled
   "Abondement employeur".
 - **A release** (early release, maturity) gives one `SELL` per fund line sold.
+
+A canceled demand (`status: CANCELED`) that Natixis lists as finished with no detail
+link is skipped: it moved nothing. Any other finished demand without a detail link is
+still `UPSTREAM_FORMAT_CHANGED`.
 
 The backend reconciles these rows on the plan accounts in the same transaction as
 the plans:
@@ -139,12 +143,27 @@ spending. The rows stay visible on the account page and in exports.
   their funds one level down, in `subCompartments`, which the parser walks too. A
   fund line without a Natixis `fundId` whose label is already taken is rejected
   (`UPSTREAM_FORMAT_CHANGED`) rather than merged on a guess.
+- **A managed allocation ("gestion pilotée") is read as its funds.** It comes as one
+  investment option of type `DIRECTED_SCHEME`, with no `fundId` and no unit value, whose
+  `adhesionFundList` lists the funds it holds. They must add up to its amount
+  (`PORTFOLIO_INCOMPLETE` otherwise), and each of them becomes a holding like any other
+  fund line, merged with the same fund held on its own in that plan. Their fund id is
+  `fundId` when present, else `id` when it is 1 to 16 digits; otherwise the line is told
+  by its label, like any fund line without an id. Their fund detail may carry an ISIN
+  and no `QS…` code: it is not read, so such a line keeps its `NIE-` id. Any other
+  option type is still `UPSTREAM_FORMAT_CHANGED`.
+- **A PER an insurer manages counts in `internalAmounts`, not in
+  `internalAmountsManagedByNIE`.** `savings` lists it with the other plans and
+  `products` marks it `internalAccount` like them, but totals it apart
+  (`internalAmountsManagedByInsurer`). The plans are therefore checked against
+  `internalAmounts`, the sum of both; Natixis' own total only stands in when that one
+  is absent.
 - **Every line has a stable `fundCode`:** the AMF `QS…` code when the fund detail
   gives one, or else `NIE-<fundId>`. Fund details are read four at a time within a
   10 s budget. Any failure there (an error, a timeout, a 401) only leaves the
   `NIE-` id and never fails the sync.
 - **Plans are counted as well as summed.** `savings` must list as many plans as
-  `products` lists Natixis products. Within the 0.1 % tolerance, a small plan could
+  `products` lists internal products (`internalAccount: true`). Within the 0.1 % tolerance, a small plan could
   otherwise go missing, and the backend would close it at zero. A saver with no plan
   left (an empty list, and a products total of 0) is a valid portfolio, and their
   old accounts close.

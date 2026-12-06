@@ -142,7 +142,7 @@ class ComposeHardeningTest(unittest.TestCase):
                     if name.endswith("-auth")
                     and "SIDECAR_BASE: sidecar-camoufox" in service_block(name, compose_file)
                 ]
-                self.assertEqual(sorted(camoufox_services), ["amex-auth", "bnp-auth", "revolut-auth"])
+                self.assertEqual(sorted(camoufox_services), ["amex-auth", "bnp-auth", "bricks-auth", "premiere-brique-auth", "revolut-auth"])
                 for name in camoufox_services:
                     with self.subTest(service=name):
                         self.assertRegex(service_block(name, compose_file), r"(?m)^    init: true$")

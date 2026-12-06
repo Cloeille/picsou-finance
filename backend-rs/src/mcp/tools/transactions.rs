@@ -188,5 +188,6 @@ fn parse_tx_request(args: &Map<String, Value>) -> AppResult<TransactionRequest> 
         currency,
         category_id: None,
         fees: None,
+        external_id: None,
     })
 }

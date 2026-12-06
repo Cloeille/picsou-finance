@@ -724,10 +724,12 @@ export function usePreviewFinaryApi() {
   })
 }
 
+const FINARY_VIEWS = [...ACCOUNT_VIEWS, ['real-estate'], ['analysis'], ['scpi-funds']] as const
+
 export function useImportFinary() {
   return useInvalidatingMutation({
     mutationFn: (request: FinaryImportRequest) => finaryApi.import(request),
-    invalidates: ACCOUNT_VIEWS,
+    invalidates: FINARY_VIEWS,
   })
 }
 
@@ -735,13 +737,13 @@ export function useExecuteFinaryApiSync() {
   return useInvalidatingMutation({
     mutationFn: ({ syncToken, mappings }: { syncToken: string; mappings: FinaryAccountMapping[] }) =>
       finaryApi.executeApiSync(syncToken, mappings),
-    invalidates: ACCOUNT_VIEWS,
+    invalidates: FINARY_VIEWS,
   })
 }
 
 export function useFinaryAutoSync() {
   return useInvalidatingMutation({
     mutationFn: () => finaryApi.autoSync(),
-    invalidates: data => (data.status === 'OK' ? [...ACCOUNT_VIEWS, syncKeys.finary()] : []),
+    invalidates: data => (data.status === 'OK' ? [...FINARY_VIEWS, syncKeys.finary()] : []),
   })
 }

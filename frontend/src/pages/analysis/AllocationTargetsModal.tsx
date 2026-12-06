@@ -18,6 +18,7 @@ import { useRecurring } from '@/features/budget/hooks'
 import { useMoney } from '@/hooks/use-money'
 import { recurringSummary } from '@/pages/budget/recurring-summary'
 import { formatPercent, parseAmount } from '@/lib/utils'
+import { extractErrorMessage } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import type { AllocationTargets, AllocationTargetsRequest, WealthTier } from '@/types/api'
 
@@ -47,12 +48,14 @@ function num(raw: string): number {
 function TargetsForm({
   targets,
   saving,
+  error,
   expensesInputRef,
   onSubmit,
   onClose,
 }: {
   targets: AllocationTargets
   saving: boolean
+  error: string | null
   expensesInputRef?: Ref<HTMLInputElement>
   onSubmit: (body: AllocationTargetsRequest) => void
   onClose: () => void
@@ -116,13 +119,26 @@ function TargetsForm({
     () => TARGET_TIERS.reduce((acc, tier) => acc + num(pcts[tier]), 0),
     [pcts],
   )
-  const balanced = Math.abs(sum - 100) < 0.005
+  const tiersValid = useMemo(
+    () =>
+      TARGET_TIERS.every((tier) => {
+        const raw = pcts[tier].trim()
+        if (raw === '') return true
+        const parsed = parseAmount(raw)
+        return Number.isFinite(parsed) && parsed >= 0 && parsed <= 100
+      }),
+    [pcts],
+  )
+  const balanced = tiersValid && Math.abs(sum - 100) < 0.005
 
   // An empty field means "I do not know", which the backend stores as null and the score reads
-  // as "unrated". A half-typed one is 0, not NaN — the Save button is what guards the rest.
-  const parsedExpenses = expenses.trim() === '' ? null : num(expenses)
+  // as "unrated". Non-empty values must be finite and >= 0 (matching the backend constraint).
+  const rawParsedExpenses = expenses.trim() === '' ? null : parseAmount(expenses)
+  const expensesValid =
+    rawParsedExpenses === null || (Number.isFinite(rawParsedExpenses) && rawParsedExpenses >= 0)
+  const parsedExpenses = expensesValid ? rawParsedExpenses : null
   const parsedMonths = num(months)
-  const monthsValid = parsedMonths >= 1 && parsedMonths <= 24
+  const monthsValid = Number.isFinite(parsedMonths) && parsedMonths >= 1 && parsedMonths <= 24
 
   const matchesSuggestion =
     suggestion !== null &&
@@ -237,11 +253,17 @@ function TargetsForm({
         </div>
       </div>
 
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>
           {t('common.cancel')}
         </Button>
-        <Button onClick={submit} disabled={!balanced || !monthsValid || saving}>
+        <Button onClick={submit} disabled={!balanced || !expensesValid || !monthsValid || saving}>
           {t('common.save')}
         </Button>
       </DialogFooter>
@@ -268,9 +290,13 @@ export function AllocationTargetsModal({
   // passed to mutate(). Owning the mutation here keeps a listener alive to close the dialog.
   const save = useSaveAllocationTargets()
   const expensesInputRef = useRef<HTMLInputElement>(null)
+  const handleOpenChange = (next: boolean) => {
+    if (!next) save.reset?.()
+    onOpenChange(next)
+  }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="sm:max-w-lg"
         onOpenAutoFocus={(event) => {
@@ -289,9 +315,10 @@ export function AllocationTargetsModal({
             key={JSON.stringify(targets)}
             targets={targets}
             saving={save.isPending}
+            error={save.error ? extractErrorMessage(save.error, t('common.error')) : null}
             expensesInputRef={expensesInputRef}
-            onSubmit={(body) => save.mutate(body, { onSuccess: () => onOpenChange(false) })}
-            onClose={() => onOpenChange(false)}
+            onSubmit={(body) => save.mutate(body, { onSuccess: () => handleOpenChange(false) })}
+            onClose={() => handleOpenChange(false)}
           />
         )}
       </DialogContent>

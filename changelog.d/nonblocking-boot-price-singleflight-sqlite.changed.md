@@ -1,1 +1,0 @@
-- Speed up application startup and market-price lookups by running maintenance tasks asynchronously after startup, deduplicating concurrent price and FX requests, caching CoinGecko logos, and tuning embedded SQLite startup and page cache settings.

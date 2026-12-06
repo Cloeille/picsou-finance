@@ -186,6 +186,7 @@ async fn initiate(
                 Pending {
                     login: String::new(),
                     password: String::new(),
+                    site: None,
                     expires_at: now + chrono::Duration::seconds(PENDING_ATTEMPT_SECONDS),
                     member_id,
                     generation,

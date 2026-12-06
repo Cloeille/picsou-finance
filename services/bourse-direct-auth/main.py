@@ -16,7 +16,7 @@ from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, proxy_from_env
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from playwright.async_api import (
     Browser,
@@ -880,7 +880,7 @@ async def initiate(req: InitiateRequest) -> dict:
     context: BrowserContext | None = None
     try:
         pw = await async_playwright().start()
-        browser = await pw.chromium.launch(headless=True)
+        browser = await pw.chromium.launch(headless=True, proxy=proxy_from_env())
         context = await browser.new_context(locale="fr-FR")
         await context.route(
             "**/*",
@@ -997,7 +997,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
     context: BrowserContext | None = None
     try:
         pw = await async_playwright().start()
-        browser = await pw.chromium.launch(headless=True)
+        browser = await pw.chromium.launch(headless=True, proxy=proxy_from_env())
         context = await browser.new_context(storage_state=storage_state, locale="fr-FR")
         await _mark_portfolio_onboarding_complete(context)
         modern = ModernPortfolioCollector()

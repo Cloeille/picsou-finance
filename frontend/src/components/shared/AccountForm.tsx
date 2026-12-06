@@ -15,7 +15,7 @@ import { LogoPicker } from '@/components/shared/LogoPicker'
 import { BankPicker } from '@/components/shared/BankPicker'
 import { INSURER_ACCOUNT_TYPES } from '@/lib/provider-logos'
 import { parseAmount, getLocale } from '@/lib/utils'
-import { ACCOUNT_TYPES, SUPPORTED_CURRENCIES } from '@/lib/constants'
+import { ACCOUNT_TYPES, NON_LEDGER_ACCOUNT_TYPES, SUPPORTED_CURRENCIES } from '@/lib/constants'
 
 /** RHF setValueAs: empty → undefined (optional), else comma-tolerant number. */
 const toOptionalNumber = (v: unknown): number | undefined =>
@@ -81,6 +81,8 @@ interface AccountFormProps {
   onOpenChange: (open: boolean) => void
   onSubmit: (data: AccountFormData) => void
   defaultValues?: Partial<AccountFormData>
+  /** True when editing a synced account the backend allows taking over by hand (#560). */
+  canTakeOver?: boolean
   title?: string
   loading?: boolean
   /**
@@ -115,7 +117,7 @@ const EMPTY_DEFAULTS: AccountFormData = {
   endDate: '',
 }
 
-export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, title, loading, accounts = [] }: AccountFormProps) {
+export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, canTakeOver, title, loading, accounts = [] }: AccountFormProps) {
   const { t } = useTranslation()
 
   return (
@@ -132,6 +134,7 @@ export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, title
             onOpenChange={onOpenChange}
             onSubmit={onSubmit}
             defaultValues={defaultValues}
+            canTakeOver={canTakeOver}
             loading={loading}
             accounts={accounts}
           />
@@ -145,11 +148,12 @@ interface AccountFormBodyProps {
   onOpenChange: (open: boolean) => void
   onSubmit: (data: AccountFormData) => void
   defaultValues?: Partial<AccountFormData>
+  canTakeOver?: boolean
   loading?: boolean
   accounts: Account[]
 }
 
-function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accounts }: AccountFormBodyProps) {
+function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, loading, accounts }: AccountFormBodyProps) {
   const { t } = useTranslation()
   const propertyAccounts = accounts.filter(a => a.type === 'REAL_ESTATE')
   const { register, handleSubmit, setValue, control, formState: { errors } } = useForm<AccountFormData>({
@@ -205,15 +209,27 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accou
     setValue('institutionId', institutionId)
   }
 
+  const isEditingSynced = defaultValues?.isManual === false
+  const isCashLedgerType = (type: AccountType) => !NON_LEDGER_ACCOUNT_TYPES.includes(type) && type !== 'LOAN'
+  const showTakeOver = isEditingSynced && canTakeOver === true && isCashLedgerType(selectedType)
+  const showManualToggle = !MANUAL_ONLY_TYPES.includes(selectedType) && (!isEditingSynced || showTakeOver)
+
   function handleFormSubmit(data: AccountFormData) {
     if (data.type === 'SCPI' || data.type === 'PEER_LOAN') {
-      // Unmounted fields keep their last value. A balance typed before the type change, or a
-      // synced account's isManual=false, must not be saved as if this were still that account.
-      onSubmit({ ...data, isManual: true, currentBalance: undefined, currency: 'EUR' })
+      // Unmounted fields keep their last value. A balance typed before the type change must not be
+      // saved; on edit of a synced account, never force isManual=true from the form (the backend
+      // enforces SCPI/PEER_LOAN invariants itself).
+      onSubmit({ ...data, isManual: !isEditingSynced, currentBalance: undefined, currency: 'EUR' })
       return
     }
-    if (data.type === 'REAL_ESTATE' || data.type === 'LOAN') {
-      onSubmit({ ...data, isManual: true })
+    if (MANUAL_ONLY_TYPES.includes(data.type)) {
+      // Editing a synced account keeps it synced; only new or already-manual accounts force isManual.
+      onSubmit({ ...data, isManual: !isEditingSynced })
+      return
+    }
+    if (isEditingSynced && !(canTakeOver === true && isCashLedgerType(data.type))) {
+      // If Manual was ticked before switching to a non-ledger type, do not submit it unmounted.
+      onSubmit({ ...data, isManual: false })
       return
     }
     onSubmit(data)
@@ -466,10 +482,16 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, loading, accou
             </div>
           )}
 
-          {!MANUAL_ONLY_TYPES.includes(selectedType) && (
-            <div className="flex min-h-10 items-center gap-2">
-              <input id="isManual" type="checkbox" {...register('isManual')} className="h-5 w-5 rounded accent-primary" />
-              <Label htmlFor="isManual">{t('accounts.manual')}</Label>
+          {showManualToggle && (
+            <div className="space-y-1">
+              <div className="flex min-h-10 items-center gap-2">
+                <input id="isManual" type="checkbox" {...register('isManual')} className="h-5 w-5 rounded accent-primary" />
+                <Label htmlFor="isManual">{t('accounts.manual')}</Label>
+              </div>
+              {/* A synced Enable Banking cash account ticked manual is taken over by hand (#560). */}
+              {showTakeOver && (
+                <p className="text-sm text-muted-foreground">{t('accounts.takeOverHint')}</p>
+              )}
             </div>
           )}
 

@@ -159,8 +159,8 @@ is rejected with the matching rule and expected pattern.
   - `DropdownMenu` / `Select` / autocomplete popovers (`[data-radix-popper-content-wrapper]`): `z-[60]`
   - `Tooltip`: `z-[70]`
 - **Popover collision padding & surface**: all Radix popovers (`DropdownMenuContent`,
-  `SelectContent`, `TooltipContent`) keep `collisionPadding={16}` (`12` for tooltips) and crisp
-  opaque `bg-popover border border-border/60 shadow-lg` surfaces so menus never clip off viewport
+  `SelectContent`, `TooltipContent`) keep `collisionPadding={16}` (`12` for tooltips); menus use
+  opaque `bg-popover border border-border/60 shadow-lg` surfaces and tooltips an inverted `bg-foreground` one, so menus never clip off viewport
   edges or bleed text through behind them.
 
 ### 6. Standard components (no native OS widgets)

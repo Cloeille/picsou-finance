@@ -275,6 +275,7 @@ column	holding_classification	ticker	varchar
 column	holding_classification	updated_at	timestamptz
 column	holding_classification	wealth_tier	varchar
 column	ibkr_connection	created_at	timestamptz
+column	ibkr_connection	credentials_generation	int4
 column	ibkr_connection	id	int8
 column	ibkr_connection	last_synced_at	timestamptz
 column	ibkr_connection	member_id	int8
@@ -282,6 +283,8 @@ column	ibkr_connection	query_id	varchar
 column	ibkr_connection	status	varchar
 column	ibkr_connection	token	varchar
 column	ibkr_connection	updated_at	timestamptz
+column	ibkr_trade_history	account_id	int8
+column	ibkr_trade_history	fetched_through	date
 column	instrument_logo	attempted_at	timestamptz
 column	instrument_logo	content_type	varchar
 column	instrument_logo	content_type_dark	varchar

@@ -42,7 +42,7 @@ import {
   useCreatePeerLoanFromTransaction,
   useOpenPeerLoans,
 } from '@/features/peer-loans/hooks'
-import { extractErrorMessage, formatApiError } from '@/lib/errors'
+import { extractErrorMessage, formatApiError, getErrorCode } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
 import { SavingsConfigSection } from '@/features/savings/SavingsConfigSection'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
@@ -197,7 +197,11 @@ export function AccountDetailPage() {
       }
       setShowEditForm(false)
     } catch (err) {
-      toast.error(formatApiError(err, t))
+      toast.error(
+        getErrorCode(err) === 'ACCOUNT_TAKE_OVER_UNSUPPORTED'
+          ? t('accounts.takeOverUnsupported')
+          : formatApiError(err, t),
+      )
     }
   }
 
@@ -832,6 +836,7 @@ export function AccountDetailPage() {
         onOpenChange={setShowEditForm}
         onSubmit={handleEditSubmit}
         defaultValues={editDefaultValues}
+        canTakeOver={account?.canTakeOver}
         accounts={accounts}
         title={t('accounts.editAccount')}
         loading={updateAccount.isPending || updateDebt.isPending}

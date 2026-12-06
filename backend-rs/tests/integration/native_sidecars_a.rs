@@ -552,9 +552,10 @@ async fn degiro_end_to_end_native_converts_usd_gbp_pence_and_chf_to_eur() {
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-    // The snapshot keeps the converted total. No quote is mocked for the four positions, and
-    // valuation leaves an unpriced line out of the cost basis, so only the cash is invested.
-    assert_eq!((snap_balance, snap_invested), (d("3279.50"), d("273.50")));
+    // The snapshot keeps the converted total. Each position carries its DEGIRO EUR value as
+    // provider_value_eur, so valuation includes all four converted cost bases alongside cash:
+    // 273.50 + 10*144 + 4*84 + 50*11.50 + 20*5.75 = 2739.50.
+    assert_eq!((snap_balance, snap_invested), (d("3279.50"), d("2739.50")));
 }
 
 #[tokio::test]
@@ -1749,6 +1750,10 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
         "LIVRET_A"
     );
     assert_eq!(
+        cic::account_type(cic::SAVINGS_CATEGORY, "LIVRET BLEU"),
+        "LIVRET_A"
+    );
+    assert_eq!(
         cic::account_type(cic::SAVINGS_CATEGORY, "Plan d\u{2019}épargne logement"),
         "PEL"
     );
@@ -2129,6 +2134,167 @@ async fn cic_end_to_end_native_through_test_app() {
     );
 
     let _ = SidecarBank::Cic; // verify bank enum linkage
+}
+
+/// A fake bank without a second factor: a login lands in the customer space at once.
+async fn cic_bank_without_second_factor() -> MockServer {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CicFakeBank {
+        second_factor: "",
+        authority_notice: AtomicUsize::new(0),
+        poll_calls: AtomicUsize::new(0),
+        poll_status: AtomicUsize::new(0),
+        cancelled: AtomicUsize::new(0),
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CicResponder(fake))
+        .mount(&bank)
+        .await;
+    bank
+}
+
+async fn requests_to(bank: &MockServer) -> usize {
+    bank.received_requests().await.expect("recorded").len()
+}
+
+#[tokio::test]
+async fn a_credit_mutuel_login_and_its_accounts_only_reach_the_credit_mutuel_host() {
+    let cic_bank = cic_bank_without_second_factor().await;
+    let credit_mutuel = cic_bank_without_second_factor().await;
+    let sidecar = NativeCic::with_base_urls(&cic_bank.uri(), &credit_mutuel.uri());
+
+    let init = sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret", "bank": cic::BANK_CREDIT_MUTUEL}),
+        )
+        .await
+        .unwrap();
+    let listing = sidecar
+        .call(
+            Method::POST,
+            "/accounts/listing",
+            json!({"sessionState": init["sessionState"], "bank": cic::BANK_CREDIT_MUTUEL}),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(listing["accounts"].as_array().unwrap().len(), 4);
+    assert_eq!(listing["accounts"][0]["externalId"], "cic_1000000012345601");
+    assert!(requests_to(&credit_mutuel).await > 0);
+    assert_eq!(requests_to(&cic_bank).await, 0);
+}
+
+#[tokio::test]
+async fn an_unknown_bank_is_refused_before_any_request_to_a_site() {
+    let cic_bank = cic_bank_without_second_factor().await;
+    let credit_mutuel = cic_bank_without_second_factor().await;
+    let sidecar = NativeCic::with_base_urls(&cic_bank.uri(), &credit_mutuel.uri());
+
+    for bank in ["credit_mutuel", "BECM", ""] {
+        let err = sidecar
+            .call(
+                Method::POST,
+                "/initiate",
+                json!({"login": "12345678", "password": "secret", "bank": bank}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.status, err.detail.as_str()),
+            (StatusCode::BAD_REQUEST, "INVALID_DATA"),
+            "{bank}"
+        );
+    }
+    assert_eq!(requests_to(&cic_bank).await, 0);
+    assert_eq!(requests_to(&credit_mutuel).await, 0);
+}
+
+#[tokio::test]
+async fn a_second_factor_started_at_one_site_cannot_be_completed_at_the_other() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CicFakeBank {
+        second_factor: "sms",
+        authority_notice: AtomicUsize::new(0),
+        poll_calls: AtomicUsize::new(0),
+        poll_status: AtomicUsize::new(0),
+        cancelled: AtomicUsize::new(0),
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CicResponder(fake))
+        .mount(&bank)
+        .await;
+    let sidecar = NativeCic::with_base_urls(&bank.uri(), &bank.uri());
+
+    let init = sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret", "bank": cic::BANK_CREDIT_MUTUEL}),
+        )
+        .await
+        .unwrap();
+    let pid = init["processId"].as_str().unwrap().to_owned();
+
+    let err = sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "code": "123456"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (err.status, err.detail.as_str()),
+        (StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED")
+    );
+    let done = sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "code": "123456", "bank": cic::BANK_CREDIT_MUTUEL}),
+        )
+        .await
+        .unwrap();
+    assert!(done["sessionState"].is_string());
+}
+
+#[tokio::test]
+async fn credit_mutuel_end_to_end_native_through_test_app() {
+    let cic_bank = cic_bank_without_second_factor().await;
+    let credit_mutuel = cic_bank_without_second_factor().await;
+    let app = TestApp::builder()
+        .with_admin()
+        .env("CIC_AUTH_URL", "native://cic-auth")
+        .env("CIC_BASE_URL", cic_bank.uri())
+        .env("CREDIT_MUTUEL_BASE_URL", credit_mutuel.uri())
+        .spawn()
+        .await;
+    let (client, member_id) = admin_client(&app).await;
+
+    let init = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({"login": "12345678", "password": "secret", "bank": "CREDIT_MUTUEL"}))
+        .send()
+        .await;
+    assert_eq!(init.status, 200, "{}", init.text());
+    assert_eq!(init.json()["mfaRequired"], false);
+    settle(&app).await;
+
+    let status = client.get("/api/cic/status").send().await.json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+    let rows: Vec<(String, String)> = picsou::db::query_as(
+        "SELECT external_account_id, provider FROM account WHERE member_id = $1 \
+         ORDER BY external_account_id",
+    )
+    .bind(member_id)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|(_, provider)| provider == "Crédit Mutuel"));
+    assert_eq!(requests_to(&cic_bank).await, 0);
 }
 
 // ---------------------------------------------------------------------------------------------

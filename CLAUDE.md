@@ -85,7 +85,7 @@ Authoritative design files: [`PRODUCT.md`](PRODUCT.md) (strategy: register, user
 - **Brand personality**: credible, warm, composed. Rejects generic fintech flash, cold technical dashboards, hollow marketing, and traditional banking apps.
 - **Palette**: restrained — **Emerald** (`#0B6B4F`, `oklch(0.471 0.094 166.5)` in light mode; `#49C89B`, `oklch(0.75 0.13 166)` with `#062A1F` Forest ink in dark mode) is the only saturated color on interactive chrome, ≤10% of any screen. Neutral white/gray surfaces stay pure (no beige, cream, or tinted canvas). **Growth Green** chart ramp (`--chart-1..5`) is reserved for charts/positive movement.
 - **Critical figures** (amounts, balances, alerts) render in **Ledger Ink** (oklch 0.145 0 0), never Quiet Slate — this is how the system meets AAA on the content the user came to read. AA everywhere else.
-- **Elevation**: flat by default; hairline ring (`ring-1 ring-foreground/10`) separates cards from canvas, no shadows at rest. Shadows only on floating elements (dialogs, sheets, popovers).
+- **Elevation**: flat by default; hairline border (`border border-border/60`) separates cards from canvas, no shadows at rest. Shadows only on floating elements (dialogs, sheets, popovers).
 - **Typography**: two bundled families — **Libre Franklin Variable** (`--font-heading`) for the logo and headings (`h1`–`h3`, `PageHeader`, card/dialog/sheet/section titles) and **DM Sans Variable** (`--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts); hierarchy from weight and size, never a third face. Card titles small-bold (1rem / 600).
 - **Motion**: feedback where it carries meaning (press-scale, sync), silent elsewhere. `prefers-reduced-motion` enforced globally.
 

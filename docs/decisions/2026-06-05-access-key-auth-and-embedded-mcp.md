@@ -4,6 +4,7 @@
 > Status: ✅ Active (amended 2026-10-04)
 > Amended by:
 > - [2026-08-11 — Deleting an account removes the connection behind it](./2026-08-11-account-deletion-removes-its-connection.md)
+> - [2026-12-03 — The transaction hook lives under /mcp](./2026-12-03-transaction-hook-under-mcp.md)
 > - [`docs/features/mcp-server.md`](../features/mcp-server.md)
 
 > **What changed.** The write surface is no longer limited to manual records and

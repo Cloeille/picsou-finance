@@ -415,6 +415,19 @@ handlers.set(key('PUT', '/accounts/1'), (config) => {
 handlers.set(key('DELETE', '/accounts/1'), () => ({}))
 
 // Account details: holdings for PEA (id=2), Compte Titres (id=3), Crypto (id=6)
+handlers.set(key('GET', '/accounts/holdings'), (config) => {
+  const raw = config.params?.accountIds
+  if (!raw) return {}
+  const parts = Array.isArray(raw) ? raw.map(String) : String(raw).split(',')
+  const result: Record<string, typeof mockHoldings[number]> = {}
+  for (const part of parts) {
+    const id = Number(part.trim())
+    if (Number.isInteger(id)) {
+      result[String(id)] = mockHoldings[id] ?? []
+    }
+  }
+  return result
+})
 handlers.set(key('GET', '/accounts/:id/holdings'), (_config, { id }) => mockHoldings[Number(id)] ?? [])
 
 // Per-product breakdown. Only the crypto account (id=6) has one, exactly like a real crypto

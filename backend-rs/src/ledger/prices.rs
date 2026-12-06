@@ -119,23 +119,37 @@ impl PriceNeeds {
         self
     }
 
+    /// A line an account is about to hold, asked as valuation::quotes_for reads it: the ISIN of
+    /// a line with one on a non-crypto account, the ticker of every other line. An ISIN line's
+    /// ticker is never priced (#706), so it is not asked for.
+    pub fn line(&mut self, kind: AccountType, ticker: &str, isin: Option<&str>) -> &mut Self {
+        match normalize_isin(isin) {
+            Some(isin) if kind != AccountType::Crypto => {
+                self.isins.insert(isin);
+            }
+            _ if kind == AccountType::Crypto => {
+                if !java_is_blank(ticker) {
+                    self.crypto_tickers.insert(ticker.to_uppercase());
+                }
+            }
+            _ => {
+                self.ticker(ticker);
+            }
+        }
+        self
+    }
+
     /// The same, for an account as it stands and the holdings it has.
     pub fn of(account: &Account, holdings: &[AccountHolding]) -> Self {
-        // As valuation::quotes_for reads them: ISINs on non-crypto accounts, plus tickers so the
-        // ticker fallback is already cached before a write transaction opens (SQLite single
-        // writer) whenever an ISIN lookup misses.
-        let by_isin = account.account_type != AccountType::Crypto;
         let mut needs = Self::default();
         needs.account(
             account.account_type,
             &account.currency,
             account.ticker.as_deref(),
-            holdings.iter().map(|h| h.ticker.as_str()),
+            [""; 0],
         );
-        if by_isin {
-            for h in holdings {
-                needs.isin(h.isin.as_deref());
-            }
+        for h in holdings {
+            needs.line(account.account_type, &h.ticker, h.isin.as_deref());
         }
         needs
     }
@@ -432,6 +446,31 @@ pub async fn latest_price_on_or_before<'e>(
     .await
 }
 
+/// Batched counterpart of [`latest_price_on_or_before`]: the newest `price_snapshot` row on or
+/// before `date` for each ticker in `tickers`, keyed by `price_snapshot.ticker`.
+pub async fn latest_prices_on_or_before<'e>(
+    db: impl DbExec<'e>,
+    tickers: &BTreeSet<String>,
+    date: NaiveDate,
+) -> sqlx::Result<HashMap<String, PriceSnapshot>> {
+    if tickers.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let tickers: Vec<&str> = tickers.iter().map(String::as_str).collect();
+    let rows: Vec<PriceSnapshot> = crate::db::query_as(
+        "SELECT id, ticker, date, price_eur, created_at \
+         FROM (SELECT id, ticker, date, price_eur, created_at, \
+               ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC, id DESC) AS rn \
+               FROM price_snapshot WHERE ticker = ANY($1) AND date <= $2) ranked \
+         WHERE rn = 1 ORDER BY ticker",
+    )
+    .bind(tickers.as_slice())
+    .bind(date)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.ticker.clone(), r)).collect())
+}
+
 /// findByTickerInAndDateBetween: the recorded series, by ticker then date.
 pub async fn price_history<'e>(
     db: impl DbExec<'e>,
@@ -466,6 +505,42 @@ pub async fn priced_tickers<'e>(
 #[cfg(test)]
 mod tests {
     use super::PriceNeeds;
+    use crate::ledger::model::AccountType;
+
+    const ISIN: &str = "LU1829219390";
+
+    fn tickers(needs: &PriceNeeds) -> Vec<&str> {
+        needs.tickers.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn line_with_an_isin_on_a_non_crypto_account_asks_the_isin_and_not_the_ticker() {
+        let mut needs = PriceNeeds::default();
+        needs.line(AccountType::CompteTitres, "mulyf", Some(ISIN));
+        assert!(tickers(&needs).is_empty());
+        assert!(needs.crypto_tickers.is_empty());
+        assert_eq!(needs.isins.iter().collect::<Vec<_>>(), vec![ISIN]);
+    }
+
+    #[test]
+    fn line_without_a_usable_isin_asks_the_ticker() {
+        let mut needs = PriceNeeds::default();
+        needs
+            .line(AccountType::Pea, "aapl", None)
+            .line(AccountType::Pea, "msft", Some("not-an-isin"))
+            .line(AccountType::Pea, " ", None);
+        assert_eq!(tickers(&needs), vec!["AAPL", "MSFT"]);
+        assert!(needs.isins.is_empty());
+    }
+
+    #[test]
+    fn line_on_a_crypto_account_asks_the_crypto_ticker_even_with_an_isin() {
+        let mut needs = PriceNeeds::default();
+        needs.line(AccountType::Crypto, "btc", Some(ISIN));
+        assert!(tickers(&needs).is_empty());
+        assert!(needs.isins.is_empty());
+        assert_eq!(needs.crypto_tickers.iter().collect::<Vec<_>>(), vec!["BTC"]);
+    }
 
     #[test]
     fn currency_trims_uppercases_deduplicates_and_skips_eur_or_blank() {

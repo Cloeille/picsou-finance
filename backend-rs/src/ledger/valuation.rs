@@ -730,43 +730,23 @@ pub fn price_key(account: &Account, holding: &AccountHolding) -> Option<String> 
     (!java_is_blank(&holding.ticker)).then(|| holding.ticker.to_uppercase())
 }
 
-/// Fallback ticker key for an ISIN-carrying line on a non-crypto account when the ISIN sources
-/// returned no quote nor a recorded ISIN price (temporary until #706 removes tickers).
-fn fallback_ticker_key(account: &Account, holding: &AccountHolding) -> Option<String> {
-    if account.account_type == AccountType::Crypto || holding.isin.is_none() {
-        return None;
-    }
-    (!java_is_blank(&holding.ticker)).then(|| holding.ticker.to_uppercase())
-}
-
-/// Resolves a holding's quote from `quotes`, returning `(key_used, quote)`. On a non-crypto
-/// account with an ISIN, the ISIN quote wins; when no ISIN quote is present, falls back to the
-/// holding's upper-cased ticker so holdings that were priced before #701 keep their price during
-/// ISIN source misses, outages, or unsupported domiciles.
+/// Resolves a holding's quote from `quotes`, returning `(key_used, quote)`. A line with an ISIN
+/// on a non-crypto account is read under its ISIN only: its ticker is never a price source
+/// (#706), so a miss leaves it to the bank's value, else unpriced.
 fn quote_for<'a>(
     account: &Account,
     holding: &AccountHolding,
     quotes: &'a HashMap<String, Quote>,
 ) -> (Option<String>, Option<&'a Quote>) {
-    let primary = price_key(account, holding);
-    if let Some(ref key) = primary
-        && let Some(quote) = quotes.get(key)
-    {
-        return (primary, Some(quote));
-    }
-    if let Some(fallback) = fallback_ticker_key(account, holding)
-        && let Some(quote) = quotes.get(&fallback)
-    {
-        return (Some(fallback), Some(quote));
-    }
-    (primary, None)
+    let key = price_key(account, holding);
+    let quote = key.as_ref().and_then(|k| quotes.get(k));
+    (key, quote)
 }
 
 /// Quotes for the account's holdings: a line with an ISIN on a non-crypto account is priced by
-/// its ISIN first, falling back to its ticker when the ISIN sources return nothing (until #706
-/// removes tickers). Lines without an ISIN, and every line of a
-/// CRYPTO account, are priced by ticker; a CRYPTO account is resolved crypto-only so an unmapped
-/// coin is never valued at a listed equity's price.
+/// its ISIN, never by its ticker (#706). Lines without an ISIN, and every line of a CRYPTO
+/// account, are priced by ticker; a CRYPTO account is resolved crypto-only so an unmapped coin is
+/// never valued at a listed equity's price.
 pub async fn quotes_for(
     prices: &dyn PriceRead,
     account: &Account,
@@ -791,16 +771,6 @@ pub async fn quotes_for(
     } else {
         prices.isin_quotes(&isins, today).await
     };
-    if !crypto {
-        for h in holdings {
-            if let Some(isin) = &h.isin
-                && !isin_quotes.contains_key(isin)
-                && !java_is_blank(&h.ticker)
-            {
-                tickers.insert(h.ticker.to_uppercase());
-            }
-        }
-    }
     let mut quotes = if tickers.is_empty() {
         Default::default()
     } else {

@@ -263,7 +263,7 @@ class ReviewRegressionsTest(unittest.TestCase):
 
     def test_camoufox_sidecars_enable_share_process_namespace(self):
         resources = self.resources()
-        for sidecar in ("revolut-auth", "amex-auth", "bnp-auth"):
+        for sidecar in ("revolut-auth", "amex-auth", "bnp-auth", "bricks-auth", "premiere-brique-auth"):
             with self.subTest(sidecar=sidecar):
                 deployment = next(
                     r for r in resources

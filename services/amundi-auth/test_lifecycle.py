@@ -17,6 +17,7 @@ from main import (
     _close_resources,
     _decode_session,
     _encode_session,
+    _new_browser,
     _pending,
     app,
 )
@@ -154,6 +155,57 @@ class BrowserSlotTest(unittest.IsolatedAsyncioTestCase):
             await _acquire_browser_slot()
         for _ in range(MAX_CONCURRENT_BROWSERS):
             await _release_browser_slot()
+
+
+class FakeContext:
+    def __init__(self):
+        self.handlers = {}
+
+    async def route(self, pattern, handler):
+        pass
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+
+class FakeBrowser:
+    async def new_context(self, **kwargs):
+        return FakeContext()
+
+
+class FakeChromium:
+    def __init__(self):
+        self.launch_kwargs = None
+
+    async def launch(self, **kwargs):
+        self.launch_kwargs = kwargs
+        return FakeBrowser()
+
+
+class FakePlaywright:
+    def __init__(self):
+        self.chromium = FakeChromium()
+
+
+class BrowserProxyTest(unittest.IsolatedAsyncioTestCase):
+    """The positions call is a `context.request`, which ignores HTTPS_PROXY
+    unless the browser was launched with the proxy."""
+
+    async def launch_kwargs(self, env):
+        pw = FakePlaywright()
+        with patch.dict(os.environ, env):
+            await _new_browser(pw)
+        await _release_browser_slot()
+        return pw.chromium.launch_kwargs
+
+    async def test_the_browser_is_launched_with_the_environment_proxy(self):
+        kwargs = await self.launch_kwargs({"HTTPS_PROXY": "http://egress:3128", "NO_PROXY": "localhost"})
+        self.assertEqual(kwargs["proxy"], {"server": "http://egress:3128", "bypass": "localhost"})
+
+    async def test_no_proxy_variable_means_a_direct_browser(self):
+        cleared = {name: "" for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")}
+        kwargs = await self.launch_kwargs(cleared)
+        self.assertIsNone(kwargs["proxy"])
 
 
 class PendingAuthenticationLifecycleTest(unittest.IsolatedAsyncioTestCase):

@@ -229,20 +229,13 @@ impl SyncStrategy for Strategy {
     fn price_needs(&self, prepared: &Prepared) -> PriceNeeds {
         let mut needs = PriceNeeds::default();
         for account in &prepared.accounts {
-            needs.account(
-                account.account_type,
-                "EUR",
-                None,
-                account
-                    .positions
-                    .iter()
-                    .filter_map(|position| prepared.tickers.get(&position.isin))
-                    .map(|resolved| resolved.ticker.as_str()),
-            );
-            if account.account_type != AccountType::Crypto {
-                for position in &account.positions {
-                    needs.isin(Some(&position.isin));
-                }
+            needs.account(account.account_type, "EUR", None, [""; 0]);
+            for position in &account.positions {
+                let ticker = prepared
+                    .tickers
+                    .get(&position.isin)
+                    .map_or("", |resolved| resolved.ticker.as_str());
+                needs.line(account.account_type, ticker, Some(&position.isin));
             }
         }
         needs

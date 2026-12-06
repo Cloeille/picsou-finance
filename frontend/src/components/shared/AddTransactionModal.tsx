@@ -293,13 +293,16 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
             <NumericInput value={cashAmount} onChange={e => setCashAmount(e.target.value)} required />
           </div>
           <div className="space-y-1">
-            <Label>Catégorie <span className="text-muted-foreground text-xs">(optionnelle)</span></Label>
+            <Label>
+              {t('budget.recurring.category')}{' '}
+              <span className="text-muted-foreground text-xs">({t('common.optional')})</span>
+            </Label>
             <NativeSelect
               value={categoryId}
               onChange={e => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
               className={SELECT_CLS}
             >
-              <option value="">Sans catégorie</option>
+              <option value="">{t('budget.recurring.noCategory')}</option>
               {(categories ?? []).filter(c => !c.archived).map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}

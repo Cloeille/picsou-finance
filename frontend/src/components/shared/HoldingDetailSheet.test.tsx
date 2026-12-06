@@ -233,4 +233,41 @@ describe('HoldingDetailSheet', () => {
     renderSheet(makeLine({ quantity: 0, valueEur: 100 }))
     expect(await screen.findByText('0 EUR')).toBeInTheDocument()
   })
+
+  it('computes price evolution over the selected 7D and YTD window rather than the full backend response', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-15T12:00:00Z'))
+    try {
+      // Backend returns 1 month of points for 7D (down from 200 -> 100 earlier, then UP 100 -> 120 in last 7 days).
+      priceHistory.mockImplementation((_ticker: string, months: number) => {
+        if (months === 1) {
+          return Promise.resolve([
+            { date: '2026-05-16', priceEur: 200 },
+            { date: '2026-06-10', priceEur: 100 },
+            { date: '2026-06-15', priceEur: 120 },
+          ])
+        }
+        // For YTD (months = 6 in June), backend includes prior-year Dec point (50 -> 100 -> 125).
+        return Promise.resolve([
+          { date: '2025-12-20', priceEur: 50 },
+          { date: '2026-01-05', priceEur: 100 },
+          { date: '2026-06-15', priceEur: 125 },
+        ])
+      })
+
+      renderSheet(makeLine())
+
+      fireEvent.click(await screen.findByRole('button', { name: 'dashboard.ranges.7D' }))
+      // Last 7 days: 100 -> 120 = +20,0% (unfiltered 1M would be 200 -> 120 = -40,0%).
+      expect(await screen.findByText(/\+20[.,]0%/)).toBeInTheDocument()
+      expect(screen.queryByText(/-40[.,]0%/)).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'dashboard.ranges.YTD' }))
+      // YTD since Jan 1: 100 -> 125 = +25,0% (unfiltered would be 50 -> 125 = +150,0%).
+      expect(await screen.findByText(/\+25[.,]0%/)).toBeInTheDocument()
+      expect(screen.queryByText(/\+150[.,]0%/)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

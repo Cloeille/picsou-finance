@@ -825,4 +825,23 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     ).toEqual([])
     expect(indexCss).not.toMatch(/text-transform\s*:\s*uppercase/i)
   })
+
+  it('forbids mix-blend-* utilities in UI components so scrolling lists never trigger GPU backdrop readbacks', () => {
+    const mixBlendRx = /\bmix-blend-/
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      if (!file.endsWith('.tsx')) continue
+      const lines = content.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const stripped = lines[i].replace(/(?<!:)\/\/.*$/, '')
+        if (mixBlendRx.test(stripped)) {
+          violations.push(`${file}:${i + 1}: ${stripped.trim()}`)
+        }
+      }
+    }
+    expect(
+      violations,
+      'Avoid mix-blend-* utilities on repeating UI elements such as Avatar: they force GPU backdrop readbacks during scroll.',
+    ).toEqual([])
+  })
 })

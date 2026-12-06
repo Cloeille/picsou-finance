@@ -12,7 +12,9 @@ mod xml;
 use axum::http::StatusCode;
 
 pub use self::seams::Hooks;
-pub use self::service::{connect, connection_status, delete_connection, resync_reporting, sync};
+pub use self::service::{
+    connect, connection_status, delete_connection, resync_reporting, sync, trade_history_running,
+};
 use crate::error::AppError;
 use crate::routes::Routes;
 

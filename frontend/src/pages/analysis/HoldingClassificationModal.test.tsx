@@ -111,4 +111,19 @@ describe('HoldingClassificationModal', () => {
       }),
     )
   })
+
+  it('shows a retryable error state when loading fails and displays save errors', async () => {
+    holdingClassification.mockRejectedValueOnce(new Error('Network down'))
+    renderModal(vi.fn())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network down')
+
+    holdingClassification.mockResolvedValueOnce(view)
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    await screen.findByText('common.save')
+
+    classifyHolding.mockRejectedValueOnce(new Error('Save failed'))
+    fireEvent.click(screen.getByText('common.save'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Save failed')
+  })
 })

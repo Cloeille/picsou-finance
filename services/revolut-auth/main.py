@@ -125,12 +125,15 @@ def _clear_stale_locks(member_id: str) -> None:
 
 
 def _camoufox(member_id: str, headless: bool):
-    """A persistent Camoufox context bound to the member's profile dir. os=linux +
-    geoip keep the fingerprint consistent with the host; humanize adds human-like
-    cursor motion. Camoufox manages UA/navigator/canvas/WebGL itself. Stale profile
-    locks are cleared first so a previously-killed browser doesn't wedge this launch."""
+    """A persistent Camoufox context bound to the member's profile dir. os=linux
+    plus explicit fr-FR / Europe/Paris locale and timezone (matching amex-auth,
+    without an IP-location database) keep the fingerprint consistent with the host;
+    humanize adds human-like cursor motion. Camoufox manages UA/navigator/canvas/
+    WebGL itself. Stale profile locks are cleared first so a previously-killed
+    browser doesn't wedge this launch."""
     _clear_stale_locks(member_id)
-    return AsyncCamoufox(headless=headless, humanize=True, os="linux", geoip=True,
+    return AsyncCamoufox(headless=headless, humanize=True, os="linux",
+                         locale="fr-FR", timezone_id="Europe/Paris",
                          firefox_user_prefs={"layout.css.getBoxQuads.enabled": True},
                          persistent_context=True, user_data_dir=_profile_dir(member_id))
 

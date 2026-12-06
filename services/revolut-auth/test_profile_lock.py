@@ -21,6 +21,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import main
 
@@ -211,6 +212,30 @@ class ProfileLockTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 main.PROFILES_ROOT = original_root
                 main._camoufox = original_camoufox
+
+    async def test_camoufox_uses_explicit_locale_and_timezone_without_ip_lookup(self):
+        """_camoufox passes fixed fr-FR / Europe/Paris locale and timezone kwargs and no
+        IP-lookup flag, matching amex-auth."""
+        with tempfile.TemporaryDirectory() as root:
+            original_root = main.PROFILES_ROOT
+            main.PROFILES_ROOT = root
+            try:
+                with patch.object(main, "AsyncCamoufox", return_value="fake-camoufox") as launcher:
+                    result = main._camoufox("1", headless=True)
+
+                self.assertEqual(result, "fake-camoufox")
+                launcher.assert_called_once_with(
+                    headless=True,
+                    humanize=True,
+                    os="linux",
+                    locale="fr-FR",
+                    timezone_id="Europe/Paris",
+                    firefox_user_prefs={"layout.css.getBoxQuads.enabled": True},
+                    persistent_context=True,
+                    user_data_dir=main._profile_dir("1"),
+                )
+            finally:
+                main.PROFILES_ROOT = original_root
 
 
 if __name__ == "__main__":
