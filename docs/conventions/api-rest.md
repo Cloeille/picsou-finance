@@ -33,7 +33,7 @@ The SPA authenticates with JWTs in **HttpOnly cookies with `SameSite=Lax`**. Acc
 
 Rate limits are policies of `backend-rs/src/http/rate_limit.rs`, consumed by handlers through `state.limits`.
 
-Each policy names its bucket and its budget (tokens per minutes) in `RateLimitConfig`; for example `LOGIN` allows 5 attempts per IP per 15 minutes.
+Policies are the constants of the `policies` module in that file. Each names its bucket and its budget: a capacity in tokens, all refilled at once every period. For example `policies::LOGIN` holds 5 tokens per IP and refills all 5 every 15 minutes, so 5 attempts just before a refill and 5 just after can pass within seconds. It is not a rolling window.
 
 When a limit is exceeded, the handler answers 429 directly.
 
