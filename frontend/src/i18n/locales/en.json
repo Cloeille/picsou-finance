@@ -152,6 +152,8 @@
     "loanParamsUnconfigured": "Parameters not configured",
     "amountDue": "Amount due",
     "dueOn": "Due {{date}}",
+    "lastStatement": "Last statement",
+    "debitedOn": "Debited {{date}}",
     "evolution": {
       "net": "Net worth evolution",
       "gross": "Gross assets evolution",
@@ -358,6 +360,8 @@
     "amex": {
       "amountDue": "Amount to pay",
       "dueDate": "Direct debit date",
+      "lastStatement": "Last statement",
+      "debitedOn": "Debited on",
       "miles": "Miles earned this cycle"
     },
     "colorSwatch": "Colour {{index}}"
