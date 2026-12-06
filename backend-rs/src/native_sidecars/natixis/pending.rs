@@ -21,6 +21,7 @@ use crate::native_sidecars::NativeError;
 pub(crate) struct LoginState {
     pub verifier: String,
     pub oauth_state: String,
+    pub redirect_uri: String,
     pub csrf: String,
     pub device_id: String,
     pub verification_url: String,
@@ -116,9 +117,10 @@ impl PendingStore {
     }
 
     /// Mark an initiating slot as ready once `/initiate` finishes sending the code.
-    pub fn mark_ready(&self, process_id: &str, state: LoginState) -> bool {
+    pub fn mark_ready(&self, process_id: &str, client: reqwest::Client, state: LoginState) -> bool {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = entries.get_mut(process_id) {
+            entry.client = client;
             entry.state = Some(state);
             entry.ready = true;
             true
