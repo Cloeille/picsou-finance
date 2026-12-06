@@ -1,0 +1,1 @@
+- **DEGIRO:** balance curves are back-filled from the synced ledger after each sync; days that already have a stored snapshot are reconciled against it (a mismatch skips the account) and stored snapshots are never overwritten.
