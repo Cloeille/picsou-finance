@@ -568,6 +568,11 @@ pub const NATIVE_SIDECAR_URLS: &[(&str, &str, &str)] = &[
     ("cmes", "CMES_BASE_URL", "https://www.creditmutuel-ere.fr"),
     ("sofidy", "SOFIDY_BASE_URL", "https://moncompte.sofidy.com"),
     ("cic", "CIC_BASE_URL", "https://www.cic.fr"),
+    (
+        "credit-mutuel",
+        "CREDIT_MUTUEL_BASE_URL",
+        "https://www.creditmutuel.fr",
+    ),
 ];
 
 /// Sidecars with built-in native Rust implementations (opted into via `APP_NATIVE_SIDECARS=true`

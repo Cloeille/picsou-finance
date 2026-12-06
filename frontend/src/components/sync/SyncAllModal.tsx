@@ -417,7 +417,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       running: isJobRunning(natixisStatus?.syncStatus),
     },
     {
-      type: 'cic' as const, name: 'CIC (livrets)', provider: 'CIC',
+      // Crédit Mutuel accounts are not matched by provider: Enable Banking names its own the
+      // same, so only a stored session lists the row for that bank.
+      type: 'cic' as const, name: 'CIC / Crédit Mutuel (livrets)', provider: 'CIC',
       active: cicStatus?.isActive ?? false, lastSyncedAt: cicStatus?.lastSyncCompletedAt ?? null,
       hasSession: cicStatus != null && cicStatus.syncStatus !== 'IDLE',
       failed: cicStatus?.syncStatus === 'FAILED',

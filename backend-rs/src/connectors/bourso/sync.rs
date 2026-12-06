@@ -359,6 +359,7 @@ pub async fn initiate_auth(
             Pending {
                 login: customer_id.to_owned(),
                 password: password.to_owned(),
+                site: None,
                 expires_at: now + PENDING_TTL,
                 member_id,
                 generation: 0,
