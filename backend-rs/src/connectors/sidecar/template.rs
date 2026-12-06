@@ -477,6 +477,23 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                     self.strategy.describe(&prepared)
                 );
                 self.strategy.after_commit(state, &job, &prepared).await;
+                // Back-propagate the ledger into the balance curves of this bank's own accounts
+                // (the other sources are swept once per sync cycle). Fortuneo is left to its own
+                // after_commit pass, which scopes to complete ledgers: a failure never fails the
+                // import.
+                if self.bank.provider() != crate::ledger::providers::FORTUNEO
+                    && let Err(e) = crate::ledger::reconstruct::reconstruct_provider_accounts(
+                        state,
+                        job.member_id,
+                        self.bank.provider(),
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        "{label} post-commit history reconstruction failed (member={}): {e}",
+                        job.member_id
+                    );
+                }
                 crate::ledger::transfers::after_import(
                     &state.db,
                     &*state.ledger.dividends,
