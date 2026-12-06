@@ -1,19 +1,14 @@
 # Project: Picsou
 
-Self-hosted personal-finance dashboard for an individual or a small family — bank sync, crypto, goals, net-worth tracking, multi-member sharing, 2FA.
+Self-hosted personal-finance dashboard. Product overview: [`README.md`](README.md).
 
 ## Stack
 
-- Backend: Rust (Axum, Tokio, sqlx), one crate in `backend-rs/`
-- Frontend: React 19 / TypeScript 5.9 / Vite 8 / Tailwind v4
-- DB: PostgreSQL 16 (Flyway-compatible migrations), or embedded SQLite (desktop app, single-container Docker)
-- Desktop: Tauri shell in `desktop/` that links the backend
-- Build: Cargo (backend, desktop), bun (frontend)
-- Deployment: Docker Compose; Kubernetes with the Helm chart in `charts/picsou`
+The manifests are the source of truth: `backend-rs/Cargo.toml`, `frontend/package.json`, `desktop/src-tauri/`, `docker/`, `charts/picsou`. The backend runs on PostgreSQL or embedded SQLite (see [`docs/conventions/database.md`](docs/conventions/database.md)).
 
 ## Essential commands
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md#commands): one `make` target per task, run from the repository root.
+Run `make help` from the repository root: one `make` target per task. Details in [`CONTRIBUTING.md`](CONTRIBUTING.md#commands).
 
 ## Code conventions
 
@@ -80,8 +75,6 @@ Maintainers only: a release is a tag on `main`. Merge what is ready, run `make c
 
 Authoritative design files: [`PRODUCT.md`](PRODUCT.md) (strategy: register, users, positioning, personality, anti-references, principles) and [`DESIGN.md`](DESIGN.md) (visual system: palette, typography, elevation, components, do's/don'ts). Sidecar with tonal ramps and component snippets lives at `.impeccable/design.json`.
 
-- **Register**: product (dashboard serves the product). **Platform**: web (iOS companion under evaluation).
-- **North Star**: "Le Coffre Lumineux" — a strongbox that doesn't need to look austere; credible without being cold, calm, private.
 - **Brand personality**: credible, warm, composed. Rejects generic fintech flash, cold technical dashboards, hollow marketing, and traditional banking apps.
 - **Palette**: restrained — **Emerald** (`#0B6B4F`, `oklch(0.471 0.094 166.5)` in light mode; `#49C89B`, `oklch(0.75 0.13 166)` with `#062A1F` Forest ink in dark mode) is the only saturated color on interactive chrome, ≤10% of any screen. Neutral white/gray surfaces stay pure (no beige, cream, or tinted canvas). **Growth Green** chart ramp (`--chart-1..5`) is reserved for charts/positive movement.
 - **Critical figures** (amounts, balances, alerts) render in **Ledger Ink** (oklch 0.145 0 0), never Quiet Slate — this is how the system meets AAA on the content the user came to read. AA everywhere else.
