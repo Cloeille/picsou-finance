@@ -44,8 +44,9 @@ The routes follow the other sidecar connectors: `POST /api/bricks/auth/initiate`
 `POST /api/bricks/sync`, `GET /api/bricks/status` and `DELETE /api/bricks/session`. Sign-ins are
 limited to 5 per 15 minutes per IP and codes to 10, so a mistyped code can be typed again. The session
 lives in `sidecar_session` (bank `BRICKS`, PostgreSQL V166, SQLite V13), encrypted, with no stored
-password: Bricks e-mails a code at every sign-in, so an expired session (`SESSION_EXPIRED`)
-deactivates the row and waits for the member to reconnect.
+password: Bricks e-mails a code at every sign-in, so an expired or unreadable session
+(`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) deactivates the row and waits for the member to
+reconnect. The scheduled sync and the MCP sync tools report it as `NEEDS_REAUTH`.
 
 Each sync writes, under the provider `Bricks`:
 
@@ -99,7 +100,8 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
   memory and let a second one start.
 - Each `propertyId` goes into a URL path. The parser refuses `.`, `..` and ids over 100 characters
   (`UPSTREAM_FORMAT_CHANGED`) before any detail read: percent-encoding keeps `.` and `..` as they are,
-  and the browser would resolve them as dot segments with the member's cookies.
+  and the browser would resolve them as dot segments with the member's cookies. The backend trims the
+  id and applies the same rule, nothing stricter, so one unusual id cannot stop every contract's sync.
 - A stored session is restored from its cookies only. Restoring its `origins` (localStorage) makes
   Playwright intercept a throwaway page with `bypassServiceWorker`, which Camoufox's Firefox refuses
   while the context blocks service workers: every sync then failed with `UPSTREAM_UNAVAILABLE`.

@@ -998,9 +998,15 @@ impl SourceSyncResult {
                     && (ends_with_provider_code(message, "1012")
                         || ends_with_provider_code(message, "1015"))
             }
-            "bourso" | "cmes" | "cic" | "corum" | "natixis" | "lbp" | "bnp" | "bricks" => {
+            "bourso" | "cmes" | "cic" | "corum" | "natixis" | "lbp" | "bnp" => {
                 matches!(code, Some("SESSION_EXPIRED" | "INVALID_CREDENTIALS"))
             }
+            // `SidecarSession::ends_session` ends a Bricks session on the two session codes;
+            // INVALID_CREDENTIALS comes from a failed sign-in, which leaves the session as it was.
+            "bricks" => matches!(
+                code,
+                Some("SESSION_EXPIRED" | "INVALID_CREDENTIALS" | "INVALID_SESSION_STATE")
+            ),
             "louve" => matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE")),
             "bourse-direct" | "amundi" | "fortuneo" | "amex" | "simplefin" | "wise" => {
                 code == Some("SESSION_EXPIRED")

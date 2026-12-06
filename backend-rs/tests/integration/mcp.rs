@@ -1732,6 +1732,43 @@ async fn goal_and_insight_tools_lifecycle() {
 }
 
 #[tokio::test]
+async fn broker_sync_reports_an_unreadable_bricks_session_as_needing_reauth() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("bricks-bob", "pass12345678").await;
+    // What a sync leaves when the sidecar answers INVALID_SESSION_STATE: the row deactivated.
+    picsou::db::query(
+        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, sync_status, last_sync_error) \
+         VALUES ('BRICKS', $1, 'unreadable', now(), false, 'FAILED', 'INVALID_SESSION_STATE')",
+    )
+    .bind(mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app
+        .create_access_key(uid, &["sync:read", "sync:trigger"])
+        .await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+
+    let triggered = mcp.call_tool_ok(2, "trigger_broker_sync", json!({})).await;
+    assert!(
+        triggered
+            .lines()
+            .any(|line| line.starts_with("bricks: NEEDS_REAUTH")),
+        "{triggered}"
+    );
+    let status = mcp.call_tool_ok(3, "get_sync_status", json!({})).await;
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("bricks:"))
+        .unwrap_or_else(|| panic!("missing bricks line in:\n{status}"));
+    assert!(line.contains("NEEDS_REAUTH"), "{line}");
+}
+
+#[tokio::test]
 async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
     let app = TestApp::builder()
         .with_admin()

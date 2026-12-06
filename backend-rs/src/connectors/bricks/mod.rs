@@ -65,8 +65,6 @@ const LOGIN: Login = Login {
 };
 
 static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4,10}$").expect("regex"));
-static PROPERTY_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]{1,100}$").expect("regex"));
 
 pub fn register(routes: &mut Routes) {
     routes
@@ -255,6 +253,13 @@ fn amount(value: Option<Decimal>) -> Result<Decimal, SyncError> {
     }
 }
 
+/// The sidecar's own rule (`portfolio_parser._property_id`): a stricter one here would stop every
+/// contract's sync over one id the sidecar passed.
+fn accepted_property_id(id: String) -> Option<String> {
+    let id = id.trim();
+    (!id.is_empty() && id.chars().count() <= 100 && id != "." && id != "..").then(|| id.to_owned())
+}
+
 /// The sidecar already reconciles to the cent; the same checks here keep a sidecar bug or an
 /// older image from writing a partial portfolio.
 fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
@@ -286,7 +291,7 @@ fn prepare(raw: RawPortfolio) -> Result<Prepared, SyncError> {
     for raw in raw_contracts {
         let property_id = raw
             .property_id
-            .filter(|id| PROPERTY_ID.is_match(id))
+            .and_then(accepted_property_id)
             .ok_or_else(|| format_changed("Bricks returned an unexpected contract id"))?;
         if !seen.insert(property_id.clone()) {
             return Err(format_changed("Bricks returned the same contract twice"));
@@ -500,7 +505,7 @@ mod tests {
     fn malformed_contracts_are_refused() {
         let cases = [
             (
-                json!([contract("p/1", false, "1.00")]),
+                json!([contract("..", false, "1.00")]),
                 "1.00",
                 SidecarErrorCode::UpstreamFormatChanged,
             ),
@@ -557,11 +562,32 @@ mod tests {
             prepared.contracts[0].external_id,
             format!("bricks_property_{longest}")
         );
-        let too_long = "a".repeat(101);
-        assert_eq!(
-            code(prepare(raw(json!([contract(&too_long, false, "0")]), "0"))),
-            SidecarErrorCode::UpstreamFormatChanged.as_str()
-        );
+        // Python's `len` counts code points, not bytes.
+        let accented = "é".repeat(100);
+        assert!(prepare(raw(json!([contract(&accented, false, "0")]), "0")).is_ok());
+        for too_long in ["a".repeat(101), "é".repeat(101)] {
+            assert_eq!(
+                code(prepare(raw(json!([contract(&too_long, false, "0")]), "0"))),
+                SidecarErrorCode::UpstreamFormatChanged.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn any_property_id_the_sidecar_passes_is_accepted() {
+        let prepared = prepare(raw(
+            json!([contract("p_1", false, "0"), contract("p/1 é", false, "0")]),
+            "0",
+        ))
+        .unwrap();
+        assert_eq!(prepared.contracts[0].external_id, "bricks_property_p_1");
+        assert_eq!(prepared.contracts[1].external_id, "bricks_property_p/1 é");
+        for refused in [".", " .. ", " "] {
+            assert_eq!(
+                code(prepare(raw(json!([contract(refused, false, "0")]), "0"))),
+                SidecarErrorCode::UpstreamFormatChanged.as_str()
+            );
+        }
     }
 
     #[test]
