@@ -16,6 +16,7 @@ import {
   ibkrApi,
   simplefinApi,
   wiseApi,
+  yomoniApi,
   louveApi,
 } from './api'
 import { ACCOUNT_VIEWS, syncKeys } from './keys'
@@ -577,6 +578,14 @@ export function useDisconnectSimplefin() {
 // ---------------------------------------------------------------------------
 // Wise
 // ---------------------------------------------------------------------------
+
+export function useYomoniStatus() {
+  return useQuery({ queryKey: syncKeys.yomoni(), queryFn: yomoniApi.getStatus, staleTime: QUERY_STALE_TIMES.sync })
+}
+
+export function useSyncYomoni() {
+  return useInvalidatingMutation({ mutationFn: yomoniApi.sync, when: 'settled', invalidates: [syncKeys.yomoni(), ...ACCOUNT_VIEWS] })
+}
 
 export function useWiseStatus() {
   return useQuery({

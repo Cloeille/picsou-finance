@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,8 @@ import { Label } from '@/components/ui/label'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { api } from '@/lib/api-client'
 import { extractErrorMessage } from '@/lib/errors'
-import { ACCOUNT_VIEWS, syncKeys } from '@/features/sync/keys'
+import { useYomoniStatus } from '@/features/sync/hooks'
+import { ACCOUNT_VIEWS } from '@/features/sync/keys'
 
 export function YomoniTab() {
   const { t } = useTranslation()
@@ -16,10 +17,7 @@ export function YomoniTab() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
-  const status = useQuery({
-    queryKey: syncKeys.yomoni(),
-    queryFn: async () => (await api.get<{ connected: boolean; status: string | null }>('/yomoni/status')).data,
-  })
+  const status = useYomoniStatus()
 
   async function run(action: 'connect' | 'sync' | 'disconnect', form?: HTMLFormElement) {
     setBusy(true)
