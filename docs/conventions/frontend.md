@@ -1,43 +1,8 @@
 # Convention: Frontend
 
-## Stack
+## Stack and layout
 
-| Technology | Version | Purpose |
-|-----------|---------|---------|
-| React | 19 | UI framework |
-| TypeScript | 5.9 (strict) | Type system |
-| Vite | 8 | Build tool |
-| TanStack Query | v5 | Server state (fetching, caching, syncing) |
-| Zustand | v5 | Client state (auth, app settings) |
-| shadcn/ui | latest | Component library (Radix primitives) |
-| Tailwind CSS | v4 | Styling |
-| React Router | v8 | Routing with lazy code splitting |
-| Axios | latest | HTTP client with interceptors |
-| react-i18next | latest | Internationalization (FR/EN/DE/ES) |
-| Recharts | v3 | Charts |
-| react-hook-form + Zod | latest | Form handling + validation |
-| Sonner | latest | Toast notifications |
-| Root `.dark` class + `useDarkTheme` | — | Dark/light/system mode |
-
-## Directory structure
-
-```
-src/
-  app/              Entry: providers.tsx, routes.tsx
-  pages/            Route pages (one file per route, lazy-loaded)
-  components/
-    layout/         AppSidebar, AppLayout (persistent shell)
-    ui/             shadcn/ui generated — DO NOT EDIT
-    shared/         App-specific reusable components
-  features/         Feature slices: api.ts + hooks.ts per domain
-  stores/           Zustand stores (auth, app settings, profile, setup flow, connectivity, desktop update)
-  hooks/            Generic UI hooks (use-money, use-mobile, use-table-sort, ...)
-  lib/              api-client.ts, utils.ts, constants.ts, query-client.ts
-  types/            api.ts (mirrors backend DTOs)
-  demo/             Demo mode interceptor + mock data
-  i18n/             i18next initialization
-  main.tsx          Bootstrap + demo mode setup
-```
+Versions and dependencies: `frontend/package.json`. Source layout: browse `frontend/src/`. Components in `components/ui/` are shadcn-generated: do not edit them.
 
 ## State management
 
@@ -52,31 +17,15 @@ export function useGoals() {
 }
 ```
 
-- Stale times configured in `frontend/src/lib/constants.ts`.
 - No Redux, no Context for server data.
 
 ### Mutations that refresh queries — `useInvalidatingMutation`
 
 Mutations that only need to invalidate (and optionally seed) query keys use `useInvalidatingMutation`
-(`frontend/src/hooks/use-invalidating-mutation.ts`) instead of repeating `useQueryClient()` and an
-`onSuccess` full of `invalidateQueries` calls:
-
-```typescript
-export function useUpdateAccount() {
-  return useInvalidatingMutation({
-    mutationFn: ({ id, data }: { id: number; data: AccountRequest }) => accountsApi.update(id, data),
-    invalidates: (_data, { id }) => [['accounts'], ['dashboard'], ['accounts', id]],
-  })
-}
-```
-
-- `invalidates`: a key list, or a function of the result and variables.
-- `writesTo`: key that receives the response (`setQueryData`) just before the invalidation.
-- `when: 'settled'`: invalidate after a failure too (`onSettled`) instead of only on success.
-- `awaitRefresh: true`: hold the mutation open until the refetches end. Off by default, which matches a
-  block-bodied `onSuccess`; turn it on only where the caller needs fresh data when `mutateAsync` resolves.
-- The caller's own `onSuccess` / `onSettled` still run, first. A mutation that invalidates with a
-  predicate or needs `onMutate` keeps plain `useMutation`.
+(`frontend/src/hooks/use-invalidating-mutation.ts`, options documented there) instead of repeating
+`useQueryClient()` and an `onSuccess` full of `invalidateQueries` calls. Leave `awaitRefresh` off unless
+the caller needs fresh data when `mutateAsync` resolves. A mutation that invalidates with a predicate or
+needs `onMutate` keeps plain `useMutation`.
 
 ### Client state — Zustand
 
@@ -141,90 +90,40 @@ in `eslint.config.js` rather than hand-edited. Do not add disables inside those 
 
 ## Adding a browser-sidecar provider
 
-Browser-sidecar providers (Bourse Direct, Amundi, CMES, CIC, Amex, CORUM, Sofidy...) share one set of
-session hooks and one panel. Adding a provider does not mean copying hooks:
-
-1. **Types** (`types/api.ts`): `type XSessionStatus = SidecarSessionStatusOf<XErrorCode, Extra?>` and
-   `type XAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>`, plus the `XErrorCode` union.
-2. **API** (`features/sync/api.ts`): for the standard `/x/auth/initiate`, `/x/auth/complete`, `/x/sync`,
-   `/x/status`, `DELETE /x/session` contract, `export const xApi = sidecarApi<XSessionStatus, XAuthInitResponse>('/x')`.
-   A provider that deviates (other body fields, response parsing) writes its own object.
-3. **Table entry** (`features/sync/providers.ts`): add the id to `sidecarProviders` with its query key
-   (`syncKeys`), `refreshOnSuccess` (the views a finished sync refreshes), and the `getStatus` / `initiate` /
-   `complete` / `sync` / `clear` functions, spreading `loginFlow(xApi)` for the standard shape. Quirks are
-   flags on the entry: `reconnect`, `refreshOnClear`, `settleMutations`, `singleAttemptComplete`,
-   `noSecondFactor`.
-4. **Panel**: `<SidecarSessionPanel provider="x" translationPrefix="sync.x" fieldIdPrefix="x" loginIcon={Icon} />`
-   and the `sync.x.*` i18n keys. Add the id to `SyncAllModal` through `useProviderStatus('x')` /
-   `useProviderSync('x')`.
-
-The hooks are `useProviderStatus(id)`, `useProviderInitiate(id)`, `useProviderComplete(id)`,
-`useProviderSync(id)`, `useProviderClear(id)`, `useProviderReconnect(id)`, or all at once with
-`useProviderSession(id)`; each is typed from the table entry, so `useProviderStatus('cic').data` is
-`CicSessionStatus`.
+Browser-sidecar providers share one set of session hooks and one panel. Adding a provider does not mean
+copying hooks: add an entry to `sidecarProviders` in `frontend/src/features/sync/providers.ts` (copy a
+neighbouring entry such as `cic`), and mount `SidecarSessionPanel` (`frontend/src/components/sync/SidecarSessionPanel.tsx`).
+A provider that deviates from the standard contract writes its own API object in `features/sync/api.ts`.
 
 ## API client
 
-The app's Axios instance lives in `frontend/src/lib/api-client.ts` (the public setup wizard has its own interceptor-free client in `features/setup/api.ts`):
+The app's Axios instance and its 401 auto-refresh interceptor live in `frontend/src/lib/api-client.ts`
+(the public setup wizard has its own interceptor-free client in `features/setup/api.ts`); the skip
+rules are pinned by `frontend/src/lib/api-client.test.ts`. Unauthenticated `/auth/*` endpoints and
+`POST /auth/change-password` must never trigger a silent refresh: a 401 there means refused credentials
+(or a failed refresh itself), and replaying it would loop or resend bad credentials.
 
-```typescript
-export const api = axios.create({
-  baseURL: '/api',
-  withCredentials: true,
-  headers: { 'Content-Type': 'application/json' },
-})
-```
-
-### 401 auto-refresh interceptor
-
-On 401, the interceptor calls `POST /api/auth/refresh` and retries the failed request. Only the unauthenticated `/auth/*` endpoints (`login`, `refresh`, `logout`, `desktop-bootstrap`, `desktop-autologin`, `mfa/verify`, `sso`, `activate/*`, matching the backend's `permit_all` routes), `POST /auth/change-password` (which returns 401 `BadCredentials` on a wrong current password without `REAUTH_FAILED`), and `REAUTH_FAILED` responses skip auto-refresh; authenticated `/auth/*` routes (MFA settings, sessions, username, sign-in methods) and bank connector `/*/auth/*` routes refresh normally, and all authenticated routes (including `change-password`) participate in offline connectivity detection. Concurrent 401s are marked `_retry` before queuing, replayed after a single refresh, and drained and rejected if refresh fails.
-
-```typescript
-api.interceptors.response.use(
-  res => res,
-  async error => {
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      await api.post('/auth/refresh')
-      return api(originalRequest)
-    }
-    // redirect to /login on refresh failure
-  }
-)
-```
-
-### Demo mode interceptor
-
-When `VITE_DEMO_MODE=true` (or runtime toggle via `app-store.ts`), a request interceptor short-circuits to mock handlers with simulated 200-600ms delay. Mock data lives in `demo/data/`.
+Demo mode (`VITE_DEMO_MODE=true`): see `frontend/src/demo/index.ts`.
 
 ## Routing and code splitting
 
-React Router v8 with `lazy()` per page:
+Routes are declared in `frontend/src/app/routes.tsx`, lazy page components in `frontend/src/app/lazy-pages.tsx`.
 
-Routing APIs come from `react-router`. The browser entry point imports
-`RouterProvider` from `react-router/dom`, which wires in `ReactDOM.flushSync`
-automatically. Use this DOM provider instead of a custom callback adapter so
-synchronous router updates preserve the callback's return value required by v8.
-
-```typescript
-const DashboardPage = lazy(() =>
-  import('@/pages/dashboard/DashboardPage').then(m => ({ default: m.DashboardPage }))
-)
-```
-
-- Auth-protected routes wrapped in `<RequireAuth>` guard.
-- Public-only routes (login) wrapped in `<PublicOnly>`.
-- `SuspensePage` wrapper with a `<RouteFallback />` fallback: a page-header bar and one block, shown only after 200 ms. Routes outside the app shell (guards, setup wizard) use `<RouteSpinner />` instead. `LoadingSkeleton` is the dashboard's own data-loading placeholder, not a route fallback.
-- Error routes (`*`, `/error/403`, `/error/500`) sit under `ErrorLayout`, which renders the app shell for a signed-in user and a bare full-screen page otherwise. It probes the cookie session like `RequireAuth`, so a Remember Me user keeps the shell. On `/error/*` the API client never redirects to another error page, because the shell's own queries could fail there and reload the page forever.
-- Vite path aliases: `@/` maps to `src/`.
+- The browser entry point imports `RouterProvider` from `react-router/dom`, which wires in `ReactDOM.flushSync`
+  automatically. Use it instead of a custom callback adapter so synchronous router updates preserve the
+  callback's return value required by v8.
+- Routes outside the app shell (guards, setup wizard) use `<RouteSpinner />`, not `<RouteFallback />`.
+  `LoadingSkeleton` is the dashboard's own data-loading placeholder, not a route fallback.
+- Error routes sit under `ErrorLayout`, which probes the cookie session like `RequireAuth`, so a Remember Me
+  user keeps the shell. On `/error/*` the API client never redirects to another error page, because the
+  shell's own queries could fail there and reload the page forever.
 
 ## Styling
 
 ### Tailwind CSS v4
 
-- Imported via `@import "tailwindcss"` in `index.css`.
-- oklch color tokens for both light and dark themes (defined in `:root` and `.dark`).
+- Theme tokens (light and dark) and the radius scale live in `frontend/src/index.css`.
 - Fonts: **Libre Franklin Variable** (`@fontsource-variable/libre-franklin`, `--font-heading`) for the logo and headings, and **DM Sans Variable** (`@fontsource-variable/dm-sans`, `--font-sans` / `--font-mono`) for everything else (body text, tabular amounts, buttons, inputs, tables, charts). Never add a third family or load remote CDN fonts.
-- Radius scale from `--radius` base.
 
 ### shadcn/ui
 
@@ -275,15 +174,6 @@ Top-level app pages should start flush with the main content column, not centere
 
 All theme color tokens are defined in the `@theme` block of `frontend/src/index.css`. **Never use raw palette classes** (`text-gray-*`, `bg-gray-*`, etc.) — they bypass the theme tokens and do not adapt to dark mode.
 
-| Intent | Use |
-|--------|-----|
-| Primary text | `text-foreground` |
-| Muted / secondary text | `text-muted-foreground` |
-| Subtle background | `bg-muted` |
-| Card background | `bg-card` |
-| Primary action color | `text-primary` / `bg-primary` |
-| Destructive / error | `text-destructive` |
-
 **Exception:** intentional green/red status colors are fine as semantic signals (sync status, gain/loss). Always include dark-mode variants. Amber, yellow, orange, violet and purple are refused by `design-guardrails.test.ts` outside its allowlist.
 
 ### Icons
@@ -292,10 +182,8 @@ Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilS
 
 ## Internationalization
 
-- react-i18next with FR (default), EN, DE, ES.
-- Translation files: `frontend/src/i18n/locales/{fr,en,de,es}.json` — identical key sets; when adding a key, add it to all four files.
+- Locales and translation files: `docs/features/i18n.md`. Key sets must be identical across files (`frontend/src/i18n/locales-parity.test.ts`).
 - Supported languages live in the `SUPPORTED_LOCALES` registry (`frontend/src/i18n/locales.ts`); selectors and `Intl` formatting derive from it — never hardcode language lists in components. Normalize raw tags with `resolveLocale()`.
-- Keys are nested by feature (`common.errors.network`).
 - All user-visible text must use `useTranslation()` — no hardcoded strings in any language.
 - A label followed by a value renders through `t('common.labelColon', { label: t('…') })`, never `{t('…')}:`. French needs a space before the colon.
 - Counts use i18next plurals (`_one` / `_other` suffixes, or the base key as singular), and the caller passes `count`.
@@ -306,7 +194,7 @@ Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilS
 
 ## Types
 
-`frontend/src/types/api.ts` mirrors backend DTO records exactly (e.g., `Account`, `GoalProgress`). When a backend DTO changes, update this file to match.
+`frontend/src/types/api.ts` mirrors backend DTO records exactly. When a backend DTO changes, update this file to match.
 
 ## Charts
 
@@ -318,17 +206,13 @@ Size a new or touched money Y axis with `yAxisWidth(values, money.tick)` (`lib/c
 
 Chart axes spread `AXIS_PROPS` (`lib/chart-axis.ts`: `tickLine={false} axisLine={false} tickMargin={8}`) instead of repeating the three props; `AXIS_PROPS_FLUSH` omits the margin. Keep `XAxis`/`YAxis` as direct children of the chart.
 
-A failed query on a tab renders `ErrorState`; pass `messageOnly` for the compact message plus retry button without the icon and heading.
-
-A destructive error banner (message, optional icon, optional dismiss) goes through `AlertBanner` (`components/shared/AlertBanner.tsx`); its `variant` picks the padding and shape of the older hand-rolled strings.
+A failed query on a tab renders `ErrorState`, and a destructive error banner goes through `AlertBanner` (`frontend/src/components/shared/ErrorState.tsx`, `frontend/src/components/shared/AlertBanner.tsx`), not hand-rolled markup.
 
 A new native `<select>` goes through `NativeSelect` (`components/shared/NativeSelect.tsx`), which shares `Input`'s 40px height, border and fill. A date field goes through `DateInput`, which displays the user's date format. A range input takes the `range-input` class and sets `--range-fill` to its value's percentage.
 
 ## Scripts
 
-Build tools and compiled CSS inputs (`@tailwindcss/vite`, `tailwindcss`,
-`tw-animate-css`, and the `shadcn` CLI) live in `devDependencies`. The `shadcn` CLI
-has no make target: run it with `bunx shadcn` from `frontend/`.
+The `shadcn` CLI has no make target: run it with `bunx shadcn` from `frontend/`.
 
 Develop, test and format through `make dev`, `make test-frontend`, `make test-e2e` and `make format`
 (Prettier), listed in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#commands). Vitest picks up

@@ -1,7 +1,5 @@
 # Coding Rules — non-negotiable charter
 
-> Last updated: 2026-07-12
-
 The **conventions** in [`docs/conventions/`](./conventions/) describe *how* we write code in each
 area. This file is shorter and stricter: it holds the **non-negotiables** — the rules whose
 violation has actually cost us, and the one meta-rule that keeps the conventions trustworthy. Read

@@ -137,29 +137,15 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 
 ## 5. Components
 
-### Buttons
-- **Shape:** rounded-lg (0.625rem), `bg-clip-padding` to keep backgrounds crisp on the radius.
-- **Primary:** Emerald (`bg-primary`) with `primary-foreground` text (white in light mode, Forest `#062A1F` in dark mode); hover drops to 80% opacity (`hover:bg-primary/80`) for a settled, not flashy, response. Default height 2.5rem (h-10), padding px-4.
-- **Active feedback:** `active:not-aria-[haspopup]:scale-[0.96]` — a subtle 4% press scale, the "posé et vivant" gesture. Buttons with popovers (dropdowns) do not scale, since the click opens rather than commits.
-- **Secondary / Outline / Ghost:** secondary uses Soft Secondary surface; outline uses Hairline Border with input-tinted background; ghost is transparent until hover, where it picks up Muted Surface. All share the same height, radius, and motion as Primary.
-- **Destructive:** a tinted red (`bg-destructive/10`), not a solid red — the danger is legible without shouting, and darkens on hover.
-- **Focus:** the global focus-visible ring (2px solid `--ring`, 4px `color-mix` halo at 20%).
-- **Icon buttons:** square (`size-10`), same radius, icon scaled to 1rem.
-
-### Badges
-- **Shape:** rounded-md (0.5rem), height 1.5rem (h-6), 0.75rem (`text-xs`) text — compact status chips and tags.
-- **Variants:** default (Emerald), secondary (Soft Secondary), destructive (Alert Red at 10% tint), outline (bordered, input-tinted). Same tonal logic as buttons, miniaturized.
-
-### Cards
-- **Corner:** rounded-xl (0.875rem) — soft containers that sit one step rounder than controls (`rounded-lg`).
-- **Background:** Card Light surface; hairline `border border-border/60` defines the edge. No shadow at rest.
-- **Padding:** 1rem (px-4, py-4) default; `size="sm"` tightens to 0.75rem. Header and footer pin to the card's rounded corners via `rounded-t-xl` / `rounded-b-xl`.
-- **Title:** `cn-card-title` (1rem, 600) — compact and confident per the Small-Bold Rule.
-
-### Inputs
-- **Shape:** rounded-lg (0.625rem), height 2.5rem (h-10), Hairline Border, background `bg-input/20` (a faint tint of the border color), padding `px-3.5 py-2`.
-- **Focus:** border and box-shadow transition together; invalid state rings Alert Red at 20% (40% in dark).
-- **Placeholder:** `placeholder:text-muted-foreground/45` — softly faded so placeholders never masquerade as prefilled values.
+### Buttons, Badges, Cards, Inputs
+Shape, sizing and variants are defined in `frontend/src/components/ui/{button,badge,card,input}.tsx`. The design intent:
+- **Radius ladder:** controls (buttons, inputs) are `rounded-lg`, badges `rounded-md`, cards one step rounder at `rounded-xl`. Cards sit rounder than the controls they hold.
+- **Primary** is Emerald with a settled hover (80% opacity), never flashy. Secondary, outline and ghost share the same height, radius and motion as Primary.
+- **Press feedback** is a subtle 4% scale, the "posé et vivant" gesture. Buttons that open a popover do not scale, since the click opens rather than commits.
+- **Destructive** is a tinted red (`bg-destructive/10`), not a solid red: the danger is legible without shouting.
+- **Cards** are flat: a hairline `border border-border/60` defines the edge, no shadow at rest. Titles use `cn-card-title` per the Small-Bold Rule.
+- **Inputs** use a faint `bg-input/20` tint, and placeholders are faded (`placeholder:text-muted-foreground/45`) so they never masquerade as prefilled values. Invalid state rings Alert Red.
+- **Focus** is the global focus-visible ring in `frontend/src/index.css`.
 
 ### Modals, Popovers & Controls
 - **Modals (`DialogContent`):** single-column grid (`grid-cols-1 *:min-w-0`), viewport-bounded (`max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-3rem)]`), scrolling vertically inside (`overflow-y-auto overflow-x-hidden overscroll-contain`).
@@ -172,7 +158,7 @@ In dark mode the same logic holds: the card surface lifts one tonal step (`oklch
 - **Sidebar (desktop):** single full-height sidebar (`w-64`), Picsou coin wordmark (`picsou-wordmark.svg`, 27px tall) pinned at top, navigation items aligned via shared `--page-header-height` / `--page-header-gap` CSS tokens so the top outline of the first tab lines up with the first card below `PageHeader`, "What's new" + GitHub star card above one unified bottom account menu (Settings, Sync, Hide/show amounts, Admin, Logout).
 - **Mobile bottom nav:** fixed `z-40` bottom bar on small screens.
 - **Tab bars:** unified bordered segmented bar (`rounded-lg border border-border/60 bg-background/80 p-1`) with solid `bg-primary text-primary-foreground` active pill. Tabs are text-only across every section (no leading icons). When categories exceed 5 active items, overflow and empty categories collapse into a right-aligned custom "More" dropdown.
-- **Sub-page back control:** every non-top-level sub-page (including utility pages unreachable from the mobile bottom bar such as `/admin` and `/sync`, plus `/login/mfa`) renders a quiet `BackLink` (`Button variant="ghost" asChild` wrapping a real `<Link>` with `ArrowLeft` at `size-4`, `text-muted-foreground hover:text-foreground`, 40px touch height on mobile) at the top-left of `PageHeader` above the surtitle/title — separate from right-hand actions — across every state (loading, error, not found). Top-level destinations and peer tabs omit it. Targets default to the explicit logical parent (preserving parent tab query params such as `/settings?tab=system`), with an optional validated internal `location.state.from` override, never a blind `history.back()`.
+- **Sub-page back control:** every non-top-level sub-page renders a quiet `BackLink` (`frontend/src/components/shared/BackLink.tsx`) at the top-left of `PageHeader`, separate from right-hand actions, in every state (loading, error, not found). Top-level destinations and peer tabs omit it. The target is the explicit logical parent, never a blind `history.back()`; the validated `location.state.from` override is in `frontend/src/lib/back-navigation.ts`.
 
 ### Icons (Phosphor Icons, macOS restraint)
 - **Library & weights:** `@phosphor-icons/react` exclusively (`weight="regular"` globally via `IconContext.Provider`), switching to `weight="fill"` on the active primary navigation destination (`AppSidebar`, `MobileBottomNav`) for macOS/iOS SF Symbols clarity.
