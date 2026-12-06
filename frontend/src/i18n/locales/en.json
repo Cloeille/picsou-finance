@@ -2432,7 +2432,7 @@
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Active session",
-      "scope": "Syncs positions, average cost, price, valuation and cash for PEA, securities, and current accounts, plus recent transactions.",
+      "scope": "Syncs positions, average cost, price, valuation and cash for PEA, securities, and current accounts, plus recent transactions, and the remaining capital, rate and term of home loans.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait.",
         "invalidCredentials": "Invalid Fortuneo credentials.",

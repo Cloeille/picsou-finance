@@ -40,6 +40,7 @@ from fortuneo_parser import (
     extract_accounts_from_equipment,
     fold_cash_pockets_into_securities_accounts,
     parse_equipment_multipart,
+    parse_mortgage_summary,
     attach_securities_isins,
     classify_securities_operation,
     fingerprint_securities_history,
@@ -58,6 +59,29 @@ BASE_URL = "https://mabanque.fortuneo.fr"
 LOGIN_URL = f"{BASE_URL}/"
 API_BASE_URL = "https://api.fortuneo.fr"
 EQUIPMENT_GRAPHQL_URL = f"{API_BASE_URL}/account-items-bff/graphql"
+# A home loan's contract summary: the GraphQL service of Fortuneo's own loan
+# page (front-credits-contract-summary, `${apigeeUrl}/contract-summary`, with
+# apigeeUrl = https://api.fortuneo.fr in the public /env.json). The page
+# queries it with the Equipment `mortgages` account id as `contractId`. Only
+# the loan figures are asked for: never the borrowers' names nor the debited
+# RIB the page also shows.
+MORTGAGE_SUMMARY_URL = f"{API_BASE_URL}/contract-summary/graphql"
+MORTGAGE_SUMMARY_QUERY = """
+query MortgageSummaryQuery($contractId: ID!) {
+  mortgageSummary(contractId: $contractId) {
+    contractId
+    loan {
+      borrowedAmount
+      durationsInMonths
+      endDate
+      monthlyPayment
+      rate
+      __typename
+    }
+    __typename
+  }
+}
+"""
 # The list behind "Voir toutes les transactions". That button fires no request
 # of its own -- the page already holds the whole list and renders only six of
 # it -- so this single call is what decides how much history is reachable.
@@ -409,16 +433,32 @@ class TransactionPayload(BaseModel):
         return value
 
 
+class LoanPayload(BaseModel):
+    """A home loan's contract summary; see fortuneo_parser.parse_mortgage_summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    borrowedAmount: Decimal | None = None
+    # A fraction (0.0352 for 3.52 %), the unit of Picsou's debt rate.
+    interestRate: Decimal | None = None
+    monthlyPayment: Decimal | None = None
+    durationMonths: int | None = Field(default=None, ge=1)
+    endDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
 class AccountPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     externalId: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=200)
-    type: Literal["PEA", "COMPTE_TITRES", "CHECKING", "SAVINGS"]
+    type: Literal["PEA", "COMPTE_TITRES", "CHECKING", "SAVINGS", "LOAN"]
+    # A LOAN's is its remaining capital, positive.
     balanceEur: Decimal
     cashBalance: Decimal
     positions: list[PositionPayload]
     transactions: list[TransactionPayload] = Field(default_factory=list)
+    # Only on a LOAN, and None when its summary could not be read.
+    loan: LoanPayload | None = None
     snapshotComplete: Literal[True]
 
 
@@ -1229,6 +1269,58 @@ async def _fetch_equipment(page: Page, api_key: str) -> dict[str, Any]:
     return parse_equipment_multipart(result["text"])
 
 
+async def _fetch_mortgage_summary(
+    page: Page,
+    api_key: str,
+    session_storage: dict[str, str],
+    contract_id: str,
+) -> dict[str, Any] | None:
+    """A home loan's figures, or None when Fortuneo does not answer with them.
+
+    Never fails the sync, and never ends the session: the remaining capital
+    comes from Equipment, so a refused or unreadable summary only means the
+    loan is imported without its rate, amount and term this time. Sends the
+    headers Fortuneo's own loan page adds to the Equipment ones, when the
+    session holds them. Logs a status or a reason, never a figure.
+    """
+    headers = _api_headers(api_key)
+    jwt_token = (session_storage.get("jwtToken") or "").strip()
+    person_number = (session_storage.get("personNumber") or "").strip()
+    if jwt_token:
+        headers["authentication"] = f"Bearer {jwt_token}"
+    if person_number:
+        headers["X-ARKEA-numeroPersonne"] = person_number
+    try:
+        result = await _page_fetch(
+            page,
+            MORTGAGE_SUMMARY_URL,
+            "POST",
+            headers,
+            json.dumps({
+                "operationName": "MortgageSummaryQuery",
+                "query": MORTGAGE_SUMMARY_QUERY,
+                "variables": {"contractId": contract_id},
+            }),
+        )
+    except PlaywrightError:
+        log.warning("Fortuneo mortgage summary unavailable (browser error)")
+        return None
+    status = result["status"]
+    if status == 0 or status >= 400:
+        log.warning("Fortuneo mortgage summary unavailable (status=%s)", status)
+        return None
+    try:
+        loan = parse_mortgage_summary(result["text"])
+    except PortfolioFormatError as exc:
+        log.warning("Fortuneo mortgage summary unreadable (%s)", exc)
+        return None
+    log.info(
+        "Fortuneo mortgage summary read (fields=%s)",
+        ",".join(sorted(k for k, v in loan.items() if v is not None)) or "none",
+    )
+    return loan
+
+
 def _transaction_type(raw: Any) -> str | None:
     """Normalizes Fortuneo's structured operation type, or None when unusable.
 
@@ -1760,6 +1852,23 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
                 raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")
             if not account["webId"]:
                 raise HTTPException(status_code=502, detail="INVALID_DATA")
+
+            if account["type"] == "LOAN":
+                loan = await _fetch_mortgage_summary(
+                    page, api_key, session_storage, account["webId"]
+                )
+                payloads.append(AccountPayload.model_validate({
+                    "externalId": account["webId"],
+                    "name": _account_name(account),
+                    "type": "LOAN",
+                    "balanceEur": account["balanceEur"],
+                    "cashBalance": account["cashBalance"],
+                    "positions": [],
+                    "transactions": [],
+                    "loan": loan,
+                    "snapshotComplete": True,
+                }))
+                continue
 
             positions: list[dict[str, Any]] = []
             securities_ledger: list[dict[str, Any]] = []

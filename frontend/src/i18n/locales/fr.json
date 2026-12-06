@@ -1399,7 +1399,7 @@
       "sofidy": "Suivez vos parts de SCPI Sofidy et leur valeur de retrait.",
       "louve": "Suivez, en lecture seule, vos parts de SCPI achetées via Louve Invest et leur valeur de retrait.",
       "property": "Estimez et suivez vos biens immobiliers (maison, appartement ou terrain).",
-      "fortuneo": "Synchronisez vos comptes courants, PEA et comptes-titres Fortuneo.",
+      "fortuneo": "Synchronisez vos comptes courants, PEA, comptes-titres et crédits immobiliers Fortuneo.",
       "caisseEpargne": "Compte courant, Livret A, LDDS, PEL, LEP, PER, assurance vie, prêts et cartes à la Caisse d'Epargne",
       "banquePopulaire": "Compte courant, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, compte à terme, parts sociales, PER et prêts personnels et immobiliers à la Banque Populaire",
       "lbp": "Compte courant, Livret A et LEP à La Banque Postale",
@@ -2432,7 +2432,7 @@
       "clearSession": "Déconnecter",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise les positions, le PRU, le cours, la valorisation et les liquidités de vos PEA, comptes-titres et comptes courants, ainsi que les transactions récentes.",
+      "scope": "Synchronise les positions, le PRU, le cours, la valorisation et les liquidités de vos PEA, comptes-titres et comptes courants, ainsi que les transactions récentes, et le capital restant dû, le taux et la durée de vos crédits immobiliers.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
         "invalidCredentials": "Identifiants Fortuneo invalides.",

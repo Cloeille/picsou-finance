@@ -1,6 +1,8 @@
 //! FortuneoSyncService and FortuneoAdapter: the sidecar calls, the strict validation of a snapshot
 //! (all or nothing), and its write: holdings, the ledger (reconciled by id when every row has one,
-//! else the trailing window), the day's snapshot and the history reconstructed before it.
+//! else the trailing window), the day's snapshot and the history reconstructed before it. A home
+//! loan is a `LOAN` account holding its remaining capital, with a debt filled from the contract
+//! summary when Fortuneo sends one.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
@@ -31,12 +33,16 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{
     clean, java_trim, limit, money_close, sum_complete, weighted_average,
 };
-use crate::ledger::{holdings, members, snapshots, transactions};
+use crate::ledger::{holdings, liabilities, members, snapshots, transactions};
 
 const BANK: SidecarBank = SidecarBank::Fortuneo;
 const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(120);
 const TRANSACTION_WINDOW_DAYS: u64 = 90;
 const MAX_TICKER_LENGTH: usize = 30;
+/// Longest loan the debt schedule is asked to cover (the schedule itself caps at 100 years).
+const MAX_LOAN_MONTHS: u32 = 1200;
+/// Exclusive bound of the debt amount columns (NUMERIC(30, 8) after rounding), as for BPCE loans.
+const DEBT_AMOUNT_BOUND: &str = "999999999999.999999995";
 const LOGIN: Login = Login {
     timeout: Duration::from_secs(45),
     initiate_message: "Could not initiate Fortuneo authentication",
@@ -81,6 +87,19 @@ struct Transaction {
     isin: Option<String>,
 }
 
+/// A home loan's contract summary. Every field is optional: the account's remaining capital
+/// comes from the account list, and a summary Fortuneo could not answer arrives as `null`.
+/// `interestRate` is a fraction (0.0352 for 3.52 %), the unit of `debt.interest_rate`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoanData {
+    borrowed_amount: Option<Decimal>,
+    interest_rate: Option<Decimal>,
+    monthly_payment: Option<Decimal>,
+    duration_months: Option<u32>,
+    end_date: Option<NaiveDate>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AccountData {
@@ -92,6 +111,7 @@ struct AccountData {
     cash_balance: Option<Decimal>,
     positions: Option<Vec<Option<Position>>>,
     transactions: Option<Vec<Option<Transaction>>>,
+    loan: Option<LoanData>,
     #[serde(default)]
     snapshot_complete: bool,
 }
@@ -105,6 +125,18 @@ pub struct PreparedAccount {
     invested_amount_eur: Decimal,
     positions: Vec<PreparedPosition>,
     transactions: Vec<PreparedTransaction>,
+    loan: Option<PreparedLoan>,
+}
+
+/// The loan fields Fortuneo sent with a usable value. An absent or odd field is left out, so the
+/// stored debt keeps what the member typed for it (the rate, say, when Fortuneo shows none).
+#[derive(Debug, Clone, Default, PartialEq)]
+struct PreparedLoan {
+    borrowed_amount: Option<Decimal>,
+    interest_rate: Option<Decimal>,
+    monthly_payment: Option<Decimal>,
+    /// Both or neither: the schedule needs the two ends of the term.
+    term: Option<(NaiveDate, NaiveDate)>,
 }
 
 #[derive(Debug, Clone)]
@@ -299,10 +331,15 @@ async fn prepare_accounts(
                     | AccountType::CompteTitres
                     | AccountType::Checking
                     | AccountType::Savings
+                    | AccountType::Loan
             )
         }) else {
             return Err(invalid("Fortuneo returned an unsupported account type"));
         };
+        if account_type == AccountType::Loan {
+            prepared.push(prepare_loan_account(external_id, account)?);
+            continue;
+        }
         let (Some(balance_eur), Some(cash_balance), Some(raw_positions)) =
             (account.balance_eur, account.cash_balance, account.positions)
         else {
@@ -338,9 +375,66 @@ async fn prepare_accounts(
             invested_amount_eur,
             positions,
             transactions,
+            loan: None,
         });
     }
     Ok(prepared)
+}
+
+/// A home loan: its remaining capital, sent positive like every `LOAN` balance, and no holdings
+/// or ledger. Its contract summary is optional; the capital is not.
+fn prepare_loan_account(
+    external_id: String,
+    account: AccountData,
+) -> Result<PreparedAccount, SyncError> {
+    let Some(balance_eur) = account.balance_eur.filter(|b| *b >= Decimal::ZERO) else {
+        return Err(invalid(
+            "Fortuneo returned a loan without its remaining capital",
+        ));
+    };
+    let has_positions = account
+        .positions
+        .as_ref()
+        .is_some_and(|positions| !positions.is_empty());
+    let has_transactions = account
+        .transactions
+        .as_ref()
+        .is_some_and(|transactions| !transactions.is_empty());
+    if has_positions || has_transactions {
+        return Err(invalid(
+            "Fortuneo returned positions or transactions for a loan",
+        ));
+    }
+    Ok(PreparedAccount {
+        external_id,
+        name: limit(account.name.as_deref(), 100, "Fortuneo loan"),
+        account_type: AccountType::Loan,
+        balance_eur,
+        cash_balance: Decimal::ZERO,
+        invested_amount_eur: Decimal::ZERO,
+        positions: Vec::new(),
+        transactions: Vec::new(),
+        loan: account.loan.map(prepare_loan),
+    })
+}
+
+fn prepare_loan(loan: LoanData) -> PreparedLoan {
+    let bound: Decimal = DEBT_AMOUNT_BOUND.parse().expect("debt bound");
+    let amount = |value: Option<Decimal>| value.filter(|a| *a > Decimal::ZERO && *a < bound);
+    let term = match (loan.duration_months, loan.end_date) {
+        (Some(months), Some(end)) if (1..=MAX_LOAN_MONTHS).contains(&months) => end
+            .checked_sub_months(Months::new(months))
+            .map(|start| (start, end)),
+        _ => None,
+    };
+    PreparedLoan {
+        borrowed_amount: amount(loan.borrowed_amount),
+        interest_rate: loan
+            .interest_rate
+            .filter(|r| *r >= Decimal::ZERO && *r <= Decimal::ONE),
+        monthly_payment: amount(loan.monthly_payment),
+        term,
+    }
 }
 
 async fn prepare_transactions(
@@ -601,6 +695,7 @@ fn color_for(account_type: AccountType) -> &'static str {
         AccountType::CompteTitres => "#3b82f6",
         AccountType::Checking => "#f59e0b",
         AccountType::Savings => "#8b5cf6",
+        AccountType::Loan => "#64748b",
         _ => "#6b7280",
     }
 }
@@ -657,6 +752,13 @@ async fn upsert_account(
         now,
     )
     .await?;
+    if data.account_type == AccountType::Loan {
+        // No ledger to rebuild a loan's past from: its history is the snapshots and the debt.
+        if let Some(loan) = &data.loan {
+            upsert_loan_debt(conn, &saved, loan, now).await?;
+        }
+        return Ok(());
+    }
     // A sync writes one point dated today; the ledger just imported establishes the days before.
     reconstruct::reconstruct(
         conn,
@@ -668,6 +770,57 @@ async fn upsert_account(
         state.clock.zone(),
     )
     .await?;
+    Ok(())
+}
+
+/// Creates or updates the loan's debt with the fields Fortuneo sent. A field it did not send keeps
+/// its stored value, so the rate, insurance, file fees or financed property the member typed
+/// survive a resync. No debt is created without the borrowed amount, which the table requires.
+async fn upsert_loan_debt(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    loan: &PreparedLoan,
+    now: DateTime<Utc>,
+) -> JobResult<()> {
+    let (start, end) = loan.term.unzip();
+    match liabilities::debt_of_account(&mut *conn, account.id).await? {
+        Some(debt) => {
+            crate::db::query(
+                "UPDATE debt SET borrowed_amount = $2, interest_rate = $3, monthly_payment = $4, \
+                 lender_name = $5, start_date = $6, end_date = $7 WHERE id = $1",
+            )
+            .bind(debt.id)
+            .bind(loan.borrowed_amount.unwrap_or(debt.borrowed_amount))
+            .bind(loan.interest_rate.or(debt.interest_rate))
+            .bind(loan.monthly_payment.or(debt.monthly_payment))
+            .bind(debt.lender_name.or_else(|| Some(PROVIDER.to_owned())))
+            .bind(start.or(debt.start_date))
+            .bind(end.or(debt.end_date))
+            .execute(&mut *conn)
+            .await?;
+        }
+        None => {
+            let Some(borrowed_amount) = loan.borrowed_amount else {
+                return Ok(());
+            };
+            crate::db::query(
+                "INSERT INTO debt (member_id, account_id, borrowed_amount, interest_rate, \
+                 monthly_payment, lender_name, start_date, end_date, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)",
+            )
+            .bind(account.member_id)
+            .bind(account.id)
+            .bind(borrowed_amount)
+            .bind(loan.interest_rate)
+            .bind(loan.monthly_payment)
+            .bind(PROVIDER)
+            .bind(start)
+            .bind(end)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
     Ok(())
 }
 
