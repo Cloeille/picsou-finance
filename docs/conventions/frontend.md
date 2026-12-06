@@ -255,10 +255,7 @@ and `px-4`, and the associated action button should be full-width on mobile
 then at least `min-w-36` on desktop. Avoid local `p-2`, `px-2 py-1.5`, and
 `text-xs` on these rows.
 
-Transitions must name the animated properties explicitly. Do not use
-`transition-all`; prefer bounded values such as
-`transition-[border-color,background-color,color]`, `transition-[width]`, or
-`transition-transform`.
+Transitions name the animated properties (`layer-guardrails.test.ts` refuses `transition-all`).
 
 #### Focus styling
 

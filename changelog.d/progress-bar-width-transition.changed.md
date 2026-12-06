@@ -1,0 +1,1 @@
+- **Steadier progress bars.** Budget envelope and cash-flow bars animate only their width.
