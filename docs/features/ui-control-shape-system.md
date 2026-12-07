@@ -42,7 +42,7 @@ code must not re-shape a control with a local `rounded-*` className.
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
 | Single `--radius` token, scale derived | One knob re-shapes the whole app coherently | Per-component hardcoded radii — drift, no single source of truth |
-| Controls at `rounded-lg` (tab triggers and menu items `rounded-md`), not `rounded-full` | Pills next to `rounded-lg` cards read as a foreign design system in a data-dense finance UI | Full-pill controls (would require pilling inputs/badges too to stay coherent) |
+| Controls at `rounded-lg` (tab triggers and menu items `rounded-md`), not `rounded-full` | Pills next to `rounded-xl` cards read as a foreign design system in a data-dense finance UI | Full-pill controls (would require pilling inputs/badges too to stay coherent) |
 | Radius owned by shadcn `ui/` primitives | Compose-and-inherit; pages never restyle shape | Per-page `rounded-*` overrides — the exact drift #29 introduced |
 
 ## Gotchas / Pitfalls
