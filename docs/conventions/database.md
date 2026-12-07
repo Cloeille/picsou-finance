@@ -28,7 +28,7 @@ V{n}__description.sql
 ```
 
 - `V` prefix for versioned migrations.
-- `{n}` is the next free integer above every version on up-to-date `main`, every `release/*` branch and the working tree, which is what `make new-migration` computes; gaps exist. The same scope applies when renumbering an unmerged migration by hand.
+- `{n}` is the next free integer above every version on `main`, every `release/*` branch and the working tree, which is what `make new-migration` computes; gaps exist. The command reads the remote-tracking refs `<remote>/main` and `<remote>/release/*` (never local branches) and fetches them first. With `NO_FETCH=1` those refs can be stale, so the number can be too low. The same scope applies when renumbering an unmerged migration by hand.
 - Double underscore before the description.
 - Description in snake_case.
 
@@ -42,7 +42,8 @@ The migrations are the files of `backend-rs/migrations/` (PostgreSQL) and
 1. **Scaffold both migrations:** run `make new-migration NAME=<snake_case>` (pass `REMOTE=upstream`
    from a fork, `DRY_RUN=1` to preview without writing, or `NO_FETCH=1` to skip `git fetch`). The
    command fetches the remote with `--prune`, computes the next free PostgreSQL `V{next}` and SQLite
-   `V{sqlite_next}` on up-to-date `main` and the local working tree, creates
+   `V{sqlite_next}` above the remote-tracking `main`, the `release/*` branches and the local working
+   tree, creates
    `backend-rs/migrations/V{next}__<name>.sql` and
    `backend-rs/src/db/sqlite/migrations/V{sqlite_next}__<name>.sql` with placeholder comments, and
    registers the SQLite file in `backend-rs/src/db/sqlite/migrate.rs` (defaulting to
