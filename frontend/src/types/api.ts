@@ -1884,7 +1884,10 @@ export interface Transaction {
   accountName?: string | null
   /** Per-trade broker fees folded into the PMP cost basis (null when none recorded). */
   fees: number | null
-  /** True for CORUM Life contract operations: shown on the account, excluded from the budget. */
+  /**
+   * Shown on its account only, excluded from the budget: a CORUM Life contract operation, an
+   * investment wrapper's internal move, or an immediate-debit card's purchase (#667).
+   */
   budgetNeutral: boolean
   /** The peer loan this row belongs to, if any: hides the link actions, links to the loan. */
   peerLoanLink?: PeerLoanLink | null
