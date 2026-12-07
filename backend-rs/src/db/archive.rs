@@ -17,7 +17,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::aead::{Aead, AeadInOut, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngExt;
 use rusqlite::{Connection, OpenFlags};
@@ -189,6 +189,7 @@ impl ArchiveError {
             Self::NoKeyDestination | Self::StagingUnavailable => "IMPORT_UNAVAILABLE",
             Self::TargetNotEmpty(_) | Self::DatabaseNotEmpty => "TARGET_NOT_EMPTY",
             Self::Verification(_) => "VERIFICATION_FAILED",
+            Self::TooLarge { .. } => "ARCHIVE_TOO_LARGE",
             _ => "ARCHIVE_FAILED",
         }
     }
@@ -352,6 +353,28 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Zeroizing<Vec<u8>>, Archive
         .map_err(|_| ArchiveError::Decrypt)
 }
 
+/// As [`open`], on a sealed archive it owns: the ciphertext is decrypted where it lies, so the
+/// plain zip reuses the upload's buffer instead of adding a second one of the same size.
+pub fn open_owned(file: Vec<u8>, passphrase: &str) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
+    let mut file = Zeroizing::new(file);
+    let header_len = MAGIC.len() + SALT_BYTES + NONCE_BYTES;
+    if file.len() < header_len || &file[..MAGIC.len()] != MAGIC {
+        return Err(ArchiveError::NotAnArchive);
+    }
+    if file.len() < header_len + TAG_BYTES {
+        return Err(ArchiveError::Decrypt);
+    }
+    let header = file[..header_len].to_vec();
+    let cipher = derive_cipher(passphrase, &header[MAGIC.len()..MAGIC.len() + SALT_BYTES])?;
+    let nonce =
+        Nonce::try_from(&header[MAGIC.len() + SALT_BYTES..]).map_err(|_| ArchiveError::Decrypt)?;
+    file.drain(..header_len);
+    cipher
+        .decrypt_in_place(&nonce, &header, &mut *file)
+        .map_err(|_| ArchiveError::Decrypt)?;
+    Ok(file)
+}
+
 /// Builds the zip of an archive.
 pub fn pack(contents: &Contents) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
     let manifest = serde_json::to_vec_pretty(&contents.manifest)
@@ -488,6 +511,14 @@ pub fn check_crypto_key(bytes: &[u8]) -> Result<(), ArchiveError> {
 /// Parses the zip of an archive and checks the entries and the manifest (format and migration)
 /// before anything else is looked at.
 pub fn unpack(zip_bytes: &[u8]) -> Result<Contents, ArchiveError> {
+    unpack_bounded(zip_bytes, MAX_ENTRY_BYTES)
+}
+
+/// As [`unpack`], with the database refused above `database_limit` bytes once decompressed (at
+/// most [`MAX_ENTRY_BYTES`]): a small upload can hold a far larger database, and that database
+/// is held in memory.
+pub fn unpack_bounded(zip_bytes: &[u8], database_limit: u64) -> Result<Contents, ArchiveError> {
+    let database_limit = database_limit.min(MAX_ENTRY_BYTES);
     let mut zip = zip::ZipArchive::new(Cursor::new(zip_bytes))
         .map_err(|_| corrupt("the content is not a zip"))?;
     if zip.has_duplicate_names() {
@@ -502,7 +533,10 @@ pub fn unpack(zip_bytes: &[u8]) -> Result<Contents, ArchiveError> {
     let manifest_bytes = read_entry(&mut zip, MANIFEST_ENTRY, MAX_MANIFEST_BYTES)?
         .ok_or_else(|| corrupt("manifest.json is missing"))?;
     let manifest = parse_manifest(&manifest_bytes)?;
-    let mut database = read_entry(&mut zip, DB_ENTRY, MAX_ENTRY_BYTES)?
+    if let Ok(entry) = zip.by_name(DB_ENTRY) {
+        check_size("the archived database", entry.size(), database_limit)?;
+    }
+    let mut database = read_entry(&mut zip, DB_ENTRY, database_limit)?
         .ok_or_else(|| corrupt(format!("{DB_ENTRY} is missing")))?;
     let crypto_key = read_entry(&mut zip, CRYPTO_KEY_ENTRY, MAX_KEY_BYTES)?
         .ok_or_else(|| corrupt(format!("{CRYPTO_KEY_ENTRY} is missing")))?;
@@ -1420,21 +1454,20 @@ impl Prepared {
     /// key destination that is a symbolic link.
     fn open(archive: &Path, passphrase: &str, env: &Env) -> Result<Self, ArchiveError> {
         check_passphrase(passphrase)?;
-        let file = read_sealed(archive)?;
-        let zip = open(&file, passphrase)?;
-        drop(file);
+        let zip = open_owned(read_sealed(archive)?, passphrase)?;
         Self::from_zip(&zip, env)
     }
 
     /// As [`Prepared::open`] on the bytes of a sealed archive, also returning the plain zip.
     fn open_keeping_zip(
-        file: &[u8],
+        file: Vec<u8>,
         passphrase: &str,
+        database_limit: u64,
         env: &Env,
     ) -> Result<(Zeroizing<Vec<u8>>, Self), ArchiveError> {
         check_passphrase(passphrase)?;
-        let zip = open(file, passphrase)?;
-        let prepared = Self::from_zip(&zip, env)?;
+        let zip = open_owned(file, passphrase)?;
+        let prepared = Self::from_contents(unpack_bounded(&zip, database_limit)?, env)?;
         Ok((zip, prepared))
     }
 
@@ -1616,15 +1649,20 @@ const STAGED_ARCHIVE: &str = "archive.zip";
 /// start: the decrypted zip goes to `<data dir>/import-pending/archive.zip`, in a private folder
 /// built beside it and renamed into place, so a crash never leaves a half-staged import. It
 /// replaces an import staged earlier and never touches the live data. The passphrase is not kept.
+///
+/// Memory: the upload is decrypted in place, so what is held while it is checked is the plain zip
+/// plus the database it contains, which is refused above `database_limit` bytes
+/// ([`ArchiveError::TooLarge`]).
 pub async fn stage_import(
     data_dir: &Path,
     file: Vec<u8>,
     passphrase: String,
+    database_limit: u64,
     env: &Env,
 ) -> Result<StagedSummary, ArchiveError> {
     let blocking_env = env.clone();
     let (zip, prepared) = tokio::task::spawn_blocking(move || {
-        Prepared::open_keeping_zip(&file, &passphrase, &blocking_env)
+        Prepared::open_keeping_zip(file, &passphrase, database_limit, &blocking_env)
     })
     .await
     .map_err(|_| corrupt("the archive check was interrupted"))??;
@@ -1963,6 +2001,46 @@ mod tests {
         let sealed = seal(b"zip bytes", PASSPHRASE).expect("seal");
         assert_eq!(&sealed[..8], MAGIC);
         assert_eq!(*open(&sealed, PASSPHRASE).expect("open"), b"zip bytes");
+    }
+
+    #[test]
+    fn open_owned_returns_what_open_returns_and_refuses_the_same_files() {
+        let sealed = seal(b"zip bytes", PASSPHRASE).expect("seal");
+        assert_eq!(
+            *open_owned(sealed.clone(), PASSPHRASE).expect("open"),
+            *open(&sealed, PASSPHRASE).expect("open")
+        );
+        assert!(matches!(
+            open_owned(sealed.clone(), "another passphrase"),
+            Err(ArchiveError::Decrypt)
+        ));
+        let mut tampered = sealed.clone();
+        *tampered.last_mut().expect("a byte") ^= 1;
+        assert!(matches!(
+            open_owned(tampered, PASSPHRASE),
+            Err(ArchiveError::Decrypt)
+        ));
+        assert!(matches!(
+            open_owned(b"not an archive".to_vec(), PASSPHRASE),
+            Err(ArchiveError::NotAnArchive)
+        ));
+    }
+
+    #[test]
+    fn a_database_over_the_given_limit_is_refused_before_it_is_read() {
+        let manifest = manifest_json();
+        let database = vec![0u8; 100_000];
+        let entries = vec![
+            (MANIFEST_ENTRY, manifest.as_slice()),
+            (DB_ENTRY, database.as_slice()),
+            (CRYPTO_KEY_ENTRY, KEY),
+        ];
+        let zip = zip_of(&entries);
+        assert!(zip.len() < 10_000, "zeros compress");
+        let err = unpack_bounded(&zip, 50_000).expect_err("over the limit");
+        assert!(matches!(err, ArchiveError::TooLarge { .. }), "{err}");
+        assert_eq!(err.code(), "ARCHIVE_TOO_LARGE");
+        assert!(unpack_bounded(&zip, 100_000).is_ok());
     }
 
     #[test]

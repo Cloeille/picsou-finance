@@ -141,8 +141,12 @@ part `passphrase`). Allowed on the first screen only: setup not complete and no 
 (otherwise `409 SETUP_ALREADY_STARTED`, or `410` once setup is complete). In Desktop Mode it
 needs the gate of the app's own window like every `POST /api/setup/**`. Rate-limited like the
 other setup routes (10 per minute per IP). The body is not capped by the 1 MiB anonymous cap but
-by `PICSOU_ARCHIVE_MAX_UPLOAD_BYTES` (default 1 GiB + 1 MiB); one upload at a time, the file is
-held in memory while it is opened.
+by `PICSOU_ARCHIVE_MAX_UPLOAD_BYTES` (default 192 MiB); one upload at a time. The file is held in
+memory while it is opened: it is decrypted in place, then the database inside is read beside it
+and refused above the same limit once decompressed (`413 ARCHIVE_TOO_LARGE`). The peak is about
+twice the limit, which the default keeps under the 512 MiB `mem_limit` of the `app` service in
+`docker/docker-compose.yml`. An instance with a bigger database and more memory raises the limit.
+The commands (`import-archive`) read the file from disk and keep the 1 GiB entry cap.
 
 The route runs every check that needs no access to the target, then **stages** the archive and
 asks the server to restart. It never changes the live database or key:
@@ -154,7 +158,7 @@ asks the server to restart. It never changes the live database or key:
 | 400 | `UPLOAD_MALFORMED`, `ARCHIVE_PART_MISSING`, `PASSPHRASE_INVALID` | not multipart, no `archive` part, passphrase not UTF-8 |
 | 409 | `KEY_OVERRIDDEN` | `CRYPTO_ENCRYPTION_KEY` is set and differs from the archived key |
 | 409 | `IMPORT_UNAVAILABLE`, `IMPORT_ALREADY_STAGED`, `IMPORT_IN_PROGRESS`, `SETUP_ALREADY_STARTED` | no data folder, already staged, busy, not a fresh instance |
-| 413 | `ARCHIVE_TOO_LARGE` | over the limit, announced or not; every part counts, and the passphrase is capped at 1024 bytes |
+| 413 | `ARCHIVE_TOO_LARGE` | over the limit, announced or not, or a database inside that is over it once decompressed; every part counts, and the passphrase is capped at 1024 bytes |
 | 422 | `CORRUPT_ARCHIVE`, `ARCHIVE_TOO_NEW`, `VERIFICATION_FAILED` | damaged file, or a newer Picsou is needed |
 
 **Staging.** The decrypted archive goes to `<data dir>/import-pending/archive.zip` (folder 0700,

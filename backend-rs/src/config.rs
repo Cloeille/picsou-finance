@@ -464,8 +464,12 @@ impl ArchiveEnv {
     }
 }
 
-/// An archive is bounded like its entries: the whole file is read into memory to open it.
-pub const DEFAULT_ARCHIVE_MAX_UPLOAD_BYTES: u64 = (1 << 30) + (1 << 20);
+/// The upload is held in memory and opened in place, and the database inside it, refused above
+/// the same size once decompressed, is held beside it: the peak is about twice this value. 192 MiB
+/// keeps that under the 512 MiB `mem_limit` of the `app` service in `docker/docker-compose.yml`.
+/// An operator with a larger database and more memory raises it with
+/// `PICSOU_ARCHIVE_MAX_UPLOAD_BYTES`.
+pub const DEFAULT_ARCHIVE_MAX_UPLOAD_BYTES: u64 = 192 << 20;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -1139,6 +1143,16 @@ mod tests {
             ("JWT_SECRET", "0123456789abcdef0123456789abcdef"),
             ("CRYPTO_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef"),
         ])
+    }
+
+    #[test]
+    fn the_default_upload_limit_leaves_room_for_the_archive_in_the_app_memory_budget() {
+        let config = Config::load(&base_env()).unwrap();
+        assert_eq!(config.archive_max_upload_bytes, 192 << 20);
+        assert!(2 * config.archive_max_upload_bytes < 512 << 20);
+        let mut env = base_env();
+        env.set("PICSOU_ARCHIVE_MAX_UPLOAD_BYTES", "4096");
+        assert_eq!(Config::load(&env).unwrap().archive_max_upload_bytes, 4096);
     }
 
     #[test]

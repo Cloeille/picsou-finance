@@ -301,6 +301,24 @@ fn streamed(parts: &[(&str, Vec<u8>)]) -> (String, reqwest::Body) {
 }
 
 #[tokio::test]
+async fn a_small_upload_holding_a_database_over_the_limit_is_refused() {
+    let (app, _home) = app_with(&[("PICSOU_ARCHIVE_MAX_UPLOAD_BYTES", "2000000")]).await;
+    let client = app.client();
+    let (_source, real) = sealed_archive("import_bomb_src", APP_KEY.as_bytes()).await;
+    let zip = archive::open(&real, PASSPHRASE).expect("open");
+    let mut contents = archive::unpack(&zip).expect("unpack");
+    contents.database = vec![0u8; 3_000_000];
+    let sealed = archive::seal(&archive::pack(&contents).expect("pack"), PASSPHRASE).expect("seal");
+    assert!(sealed.len() < 100_000, "zeros compress: {}", sealed.len());
+
+    let res = post_import(&client, Some(&sealed), Some(PASSPHRASE)).await;
+    assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", res.text());
+    assert_eq!(res.json()["code"], "ARCHIVE_TOO_LARGE");
+    assert!(!data_dir(&app).join(STAGING_DIR).exists());
+    assert!(!app.state.restart.is_requested());
+}
+
+#[tokio::test]
 async fn every_part_counts_against_the_upload_limit_even_one_the_route_ignores() {
     let (app, _home) = app_with(&[("PICSOU_ARCHIVE_MAX_UPLOAD_BYTES", "2000000")]).await;
     let client = app.client();
@@ -501,9 +519,15 @@ async fn the_next_start_applies_a_staged_import_into_sqlite() {
     drop(source);
     let target = Instance::new("apply_sqlite");
     let env = sqlite_env(&target);
-    archive::stage_import(&target.root, archive, PASSPHRASE.to_owned(), &env)
-        .await
-        .expect("stage");
+    archive::stage_import(
+        &target.root,
+        archive,
+        PASSPHRASE.to_owned(),
+        archive::MAX_ENTRY_BYTES,
+        &env,
+    )
+    .await
+    .expect("stage");
     assert!(target.root.join(STAGING_DIR).is_dir());
     assert!(
         !target.db().exists(),
@@ -548,9 +572,15 @@ async fn the_next_start_applies_a_staged_import_into_postgres() {
     let target = Instance::new("apply_pg");
     let database = fresh_database().await;
     let env = pg_env(&target, database.name());
-    archive::stage_import(&target.root, archive, PASSPHRASE.to_owned(), &env)
-        .await
-        .expect("stage");
+    archive::stage_import(
+        &target.root,
+        archive,
+        PASSPHRASE.to_owned(),
+        archive::MAX_ENTRY_BYTES,
+        &env,
+    )
+    .await
+    .expect("stage");
 
     let state = start(&env).await;
     assert!(state.db.is_postgres());
@@ -571,9 +601,15 @@ async fn a_failed_apply_keeps_the_previous_data_and_reports_it_once() {
     let target = Instance::new("apply_fail");
     target.seed_sqlite(&["bob"]);
     let env = sqlite_env(&target);
-    archive::stage_import(&target.root, archive, PASSPHRASE.to_owned(), &env)
-        .await
-        .expect("stage");
+    archive::stage_import(
+        &target.root,
+        archive,
+        PASSPHRASE.to_owned(),
+        archive::MAX_ENTRY_BYTES,
+        &env,
+    )
+    .await
+    .expect("stage");
 
     // An account was created between the staging and the start: the import must not overwrite it.
     let state = start(&env).await;

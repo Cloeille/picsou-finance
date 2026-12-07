@@ -86,6 +86,7 @@ fn refused(error: ArchiveError) -> AppError {
         | ArchiveError::NewerFormat(_)
         | ArchiveError::NewerSchema(_)
         | ArchiveError::Verification(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        ArchiveError::TooLarge { .. } => return too_large(),
         ArchiveError::KeyOverridden
         | ArchiveError::NoKeyDestination
         | ArchiveError::StagingUnavailable
@@ -233,6 +234,7 @@ async fn import(
         &data_dir,
         upload.archive,
         upload.passphrase,
+        state.config.archive_max_upload_bytes,
         state.config.archive_env.env(),
     )
     .await
