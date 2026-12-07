@@ -35,6 +35,35 @@ pub async fn reconstruct(
     now: DateTime<Utc>,
     zone: Tz,
 ) -> AppResult<usize> {
+    let no_cash = BTreeMap::new();
+    reconstruct_with_cash(
+        conn,
+        account,
+        prices,
+        balance_as_of_eur,
+        as_of,
+        now,
+        zone,
+        &no_cash,
+    )
+    .await
+}
+
+/// [`reconstruct`], adding to each replayed securities day the account's cash that day, as the
+/// provider reported it: the last entry of `cash` on or before the day (none before the first).
+/// For a broker whose cash sits in the same account (IBKR's Cash Report), so the history meets
+/// today's balance, which counts the cash too.
+#[allow(clippy::too_many_arguments)]
+pub async fn reconstruct_with_cash(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+    prices: &dyn PriceRead,
+    balance_as_of_eur: Decimal,
+    as_of: NaiveDate,
+    now: DateTime<Utc>,
+    zone: Tz,
+    cash_by_day: &BTreeMap<NaiveDate, Decimal>,
+) -> AppResult<usize> {
     // Only a ledger-summed balance can be walked back from the anchor; position-valued accounts
     // are replayed from their trades (securities) or skipped entirely.
     let securities_replay = matches!(
@@ -53,7 +82,7 @@ pub async fn reconstruct(
         return Ok(0);
     }
     let created = if securities_replay {
-        securities(conn, account, prices, &ledger, as_of, zone).await?
+        securities(conn, account, prices, &ledger, as_of, zone, cash_by_day).await?
     } else {
         cash(conn, account, prices, &ledger, balance_as_of_eur, as_of).await?
     };
@@ -344,6 +373,7 @@ async fn securities(
     ledger: &[Transaction],
     as_of: NaiveDate,
     zone: Tz,
+    cash_by_day: &BTreeMap<NaiveDate, Decimal>,
 ) -> AppResult<Vec<NewSnapshot>> {
     // Include trades up to `as_of` plus any settlement-dated SELL after `as_of` when comparing
     // against live holdings: a pending T+2 sell whose shares already left holdings is not an
@@ -468,6 +498,13 @@ async fn securities(
             fixed_on(&fixed, day, &held, &excess, &traded)?,
             &prices_map,
         )? {
+            // The cash counts on both sides, as in today's valuation: held, not a gain.
+            let cash = cash_by_day
+                .range(..=day)
+                .next_back()
+                .map_or(Decimal::ZERO, |(_, cash)| *cash);
+            let value = value.checked_add(cash).ok_or_else(overflow)?;
+            let invested = invested.checked_add(cash).ok_or_else(overflow)?;
             add_if_absent(&mut created, account, day, value, invested, &mut existing);
         }
         day = day + Days::new(1);

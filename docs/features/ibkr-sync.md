@@ -146,11 +146,19 @@ sync, and sold lines stay visible.
   `endingCash` of the `BASE_SUMMARY` row (every currency, in the base currency; with "Breakout by Day", the row with the latest `toDate`) is stored as the
   account's `cash_balance`, which the valuation adds to the holdings; an account with no
   position is worth its cash. Without the section the cash is not known (`cash_balance` null).
-  The cash needs a known EUR base currency: without AccountInformation it is ignored. The
-  reconstructed history still values the securities only (the snapshots saved by each sync from
-  then on include the cash), so today's point includes cash the reconstructed days do not, and a
-  sale shows as a drop until the money is invested again; dividends and other cash movements are
-  not imported.
+  The cash needs a known EUR base currency: without AccountInformation it is ignored.
+- **Cash in the history.** With the Cash Report's "Breakout by Day" option (and its From Date
+  and To Date fields), each dated statement the trade history fetches carries one `BASE_SUMMARY`
+  row per business day: its `endingCash` is stored in `ibkr_cash_history` (one row per account
+  and day, a later statement of the same day replacing it), through the day the trades were
+  fetched through. The replay adds to each day it draws the cash of that day, else the last day
+  before it with a row (weekends, holidays), on both the value and the invested amount, as
+  today's valuation does; before the first row it adds none. The figure is IBKR's own, exchange
+  differences on foreign-currency cash included, so nothing is walked back from cash movements
+  (those leave 1 to 2% unexplained a year on a real account). A summary covering several days
+  (the section without "Breakout by Day") gives one figure for the whole range and is left out,
+  with a warning: the history then values the securities only. A day without any security priced
+  is not drawn, cash or not.
 - **Date format.** Keep the Flex Query's default `yyyyMMdd` (or `yyyy-MM-dd`); the day-first
   and month-first formats are ambiguous and the trade is skipped.
 - **Validated against a live account (2026-12-03),** on a copy of a real database: three and a
