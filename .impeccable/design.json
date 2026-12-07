@@ -226,10 +226,10 @@
   ],
   "narrative": {
     "northStar": "Le Coffre Lumineux",
-    "overview": "Picsou is a strongbox that does not need to look austere. The interface carries real financial data — balances, holdings, net worth — and treats it with the calm seriousness of a private ledger, lit from within rather than bolted shut. The light is the point: the user opens the app to see where they stand, and every surface is arranged so the answer arrives in one glance, without flash, without noise.\n\nThe system rejects four traps: generic fintech flash (violet gradients, neon), cold technical dashboards (jargon, forgetting the human), hollow marketing (animated numbers without real data), and traditional banking apps (product catalog over patrimony). What sits between these rejections is the register: credible without being cold, warm without being childish, composed enough that the data breathes.\n\nDensity is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one deep emerald (#0B6B4F) carries the brand, pure white and neutral grays carry everything else, and a matching emerald chart ramp renders ordered series. Components are flat by default: depth is conveyed by tonal layering and a hairline ring, never by drop shadows.",
+    "overview": "Picsou is a strongbox that does not need to look austere. The interface carries real financial data — balances, holdings, net worth — and treats it with the calm seriousness of a private ledger, lit from within rather than bolted shut. The light is the point: the user opens the app to see where they stand, and every surface is arranged so the answer arrives in one glance, without flash, without noise.\n\nThe system rejects four traps: generic fintech flash (violet gradients, neon), cold technical dashboards (jargon, forgetting the human), hollow marketing (animated numbers without real data), and traditional banking apps (product catalog over patrimony). What sits between these rejections is the register: credible without being cold, warm without being childish, composed enough that the data breathes.\n\nDensity is earned, never default. A surface earns its whitespace; a figure earns its presence. The palette is restrained — one deep emerald (#0B6B4F) carries the brand, pure white and neutral grays carry everything else, and a matching emerald chart ramp renders ordered series. Components are flat by default: depth is conveyed by tonal layering and a hairline border, never by drop shadows.",
     "keyCharacteristics": [
       "Restrained palette — one deep emerald (#0B6B4F), honest neutrals, matching emerald growth ramp",
-      "Flat surfaces with hairline rings — no shadows at rest",
+      "Flat surfaces with hairline borders — no shadows at rest",
       "Two-family sans typographic hierarchy — Libre Franklin Variable for logo and headings, DM Sans Variable for everything else",
       "Calm motion — feedback where it carries meaning, silence elsewhere",
       "WCAG AA with AAA on every figure the user came to read"
@@ -262,7 +262,7 @@
       },
       {
         "name": "The Flat-By-Default Rule",
-        "body": "Surfaces are flat at rest. A ring or a tonal step separates them from the canvas. Shadows appear only on elements that float above the page (dialogs, sheets, popovers, tooltips) — never on cards, inputs, or buttons in their resting state.",
+        "body": "Surfaces are flat at rest. A hairline border or a tonal step separates them from the canvas. Shadows appear only on elements that float above the page (dialogs, sheets, popovers, tooltips) — never on cards, inputs, or buttons in their resting state.",
         "section": "elevation"
       },
       {
