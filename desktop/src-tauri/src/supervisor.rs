@@ -524,6 +524,11 @@ pub fn merge_backend_env(
     env
 }
 
+/// Whether `stop` has begun: the user quit, or the app is shutting down.
+pub fn is_stopping(stack: &Shared) -> bool {
+    stack.lock().unwrap_or_else(|e| e.into_inner()).stopping
+}
+
 /// Stops the WebView bridge, any running sidecars, and the backend once its requests in flight
 /// are answered so SQLite closes cleanly.
 pub fn stop(stack: &Shared) {
@@ -658,6 +663,14 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_stack_is_stopping_once_stop_has_begun() {
+        let stack = Shared::default();
+        assert!(!is_stopping(&stack));
+        stop(&stack);
+        assert!(is_stopping(&stack));
     }
 
     #[test]

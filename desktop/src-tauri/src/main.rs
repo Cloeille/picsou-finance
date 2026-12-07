@@ -383,10 +383,18 @@ fn main() {
                                 }
                                 if ready.serve() == picsou::Exit::Restart {
                                     // An archive import was staged from the welcome screen: the
-                                    // next launch applies it before the database opens.
-                                    tracing::info!("restarting to apply the staged archive");
-                                    supervisor::stop(&stack);
-                                    handle.restart();
+                                    // next launch applies it before the database opens. A Quit
+                                    // during the drain wins: the staged import then waits for
+                                    // the next launch the user chooses.
+                                    if supervisor::is_stopping(&stack) {
+                                        tracing::info!(
+                                            "quit during the restart for a staged archive: not relaunching"
+                                        );
+                                    } else {
+                                        tracing::info!("restarting to apply the staged archive");
+                                        supervisor::stop(&stack);
+                                        handle.restart();
+                                    }
                                 }
                             }
                             _ => {
