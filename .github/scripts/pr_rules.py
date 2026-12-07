@@ -15,7 +15,7 @@ import sys
 
 MIGRATION = re.compile(r"^backend-rs/(migrations|src/db/sqlite/migrations)/V[^/]+\.sql$")
 APP_CODE = re.compile(r"^(frontend/src|backend-rs/src)/")
-TEST = re.compile(r"\.test\.|/tests?/|/__tests__/")
+TEST = re.compile(r"\.test\.|/tests?/|/__tests__/|/tests\.rs$|/testing/")
 FRAGMENT = re.compile(r"^changelog\.d/(?!README\.md$)[^/]+\.md$")
 NEEDS_FRAGMENT = re.compile(r"^(feat|fix)(\([^)]*\))?!?:")
 
@@ -29,9 +29,9 @@ def migration_edits(files):
 def missing_fragment(title, files):
     if not NEEDS_FRAGMENT.match(title):
         return False
-    live = [(status, path) for status, path, _ in files if status != "removed"]
-    touches_app = any(APP_CODE.match(path) and not TEST.search(path) for _, path in live)
-    return touches_app and not any(FRAGMENT.match(path) for _, path in live)
+    touches_app = any(APP_CODE.match(path) and not TEST.search(path) for _, path, _ in files)
+    has_fragment = any(FRAGMENT.match(path) for status, path, _ in files if status != "removed")
+    return touches_app and not has_fragment
 
 
 def parse(lines):

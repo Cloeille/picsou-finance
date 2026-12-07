@@ -52,6 +52,25 @@ class FragmentTest(unittest.TestCase):
         readme = ("modified", "changelog.d/README.md", "")
         self.assertTrue(pr_rules.missing_fragment("fix: x", [self.CODE, readme]))
 
+    def test_rust_test_modules_and_the_test_harness_do_not_count(self):
+        rust_tests = [("modified", "backend-rs/src/transfer/homebank/tests.rs", ""),
+                      ("modified", "backend-rs/src/testing/mod.rs", "")]
+        self.assertFalse(pr_rules.missing_fragment("fix: x", rust_tests))
+        app = ("modified", "backend-rs/src/transfer/homebank/mod.rs", "")
+        self.assertTrue(pr_rules.missing_fragment("fix: x", [app, *rust_tests]))
+        lookalikes = [("modified", "backend-rs/src/ledger/contests.rs", ""),
+                      ("modified", "backend-rs/src/ledger/attesting.rs", "")]
+        for lookalike in lookalikes:
+            self.assertTrue(pr_rules.missing_fragment("fix: x", [lookalike]), lookalike[1])
+
+    def test_a_removed_application_file_needs_a_fragment_and_a_removed_fragment_does_not_count(self):
+        removed = ("removed", "frontend/src/pages/budget/OldTab.tsx", "")
+        self.assertTrue(pr_rules.missing_fragment("fix: drop the old tab", [removed]))
+        self.assertFalse(pr_rules.missing_fragment("fix: drop the old tab", [removed, self.FRAGMENT]))
+        self.assertTrue(pr_rules.missing_fragment("fix: x", [removed, ("removed", "changelog.d/1025.fixed.md", "")]))
+        removed_test = ("removed", "frontend/src/pages/a.test.tsx", "")
+        self.assertFalse(pr_rules.missing_fragment("fix: x", [removed_test]))
+
     def test_the_cli_reports_both_rules(self):
         tsv = f"modified\t{PG}\t\nmodified\tbackend-rs/src/ledger/merchants.rs\t\n"
         result = run("fix(ledger): mask cards", tsv)
