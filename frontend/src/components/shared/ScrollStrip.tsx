@@ -3,6 +3,8 @@ import { cn } from '@/lib/utils'
 
 const ACTIVE_ITEM = '[aria-current="page"], [aria-selected="true"], [aria-pressed="true"]'
 const FADE = '1.5rem'
+const MASK =
+  '[mask-image:linear-gradient(to_right,transparent,#000_var(--fade-start,0px),#000_calc(100%_-_var(--fade-end,0px)),transparent)]'
 
 /** Centers the active item, but only when it is outside the strip, so it never fights a visible one. */
 function centerActive(strip: HTMLElement) {
@@ -78,11 +80,7 @@ export function ScrollStrip({
   return (
     <div
       ref={ref}
-      className={cn('-mx-1 overflow-x-auto px-1 py-1', className)}
-      style={{
-        maskImage:
-          'linear-gradient(to right, transparent, #000 var(--fade-start, 0px), #000 calc(100% - var(--fade-end, 0px)), transparent)',
-      }}
+      className={cn('-mx-1 overflow-x-auto px-1 py-1', MASK, className)}
     >
       {children}
     </div>

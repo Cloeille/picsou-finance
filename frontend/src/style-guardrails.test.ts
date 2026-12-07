@@ -11,7 +11,61 @@ const sources = Object.entries(raw)
 const FORBIDDEN_IMPORT =
   /\b(?:from|import)\s*\(?\s*(['"])(?:[^'"]+\.module\.css|styled-components(?:\/[^'"]*)?|@emotion\/[^'"]+)\1/
 
+/** Splits an object body on its top-level commas, so `'rgb(0, 0, 0)'` stays one value. */
+function splitProps(body: string): string[] {
+  const props: string[] = []
+  let depth = 0
+  let quote = ''
+  let start = 0
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = ''
+    } else if (ch === '\'' || ch === '"' || ch === '`') quote = ch
+    else if (ch === '(' || ch === '[') depth++
+    else if (ch === ')' || ch === ']') depth--
+    else if (ch === ',' && depth === 0) {
+      props.push(body.slice(start, i))
+      start = i + 1
+    }
+  }
+  props.push(body.slice(start))
+  return props.filter((p) => p.trim())
+}
+
+// A value computed at render (a member colour, a width in %) needs style; a literal does not.
+const LITERAL_PROP = /^\s*[\w]+\s*:\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?)\s*$/
+const isAllLiteral = (body: string) => {
+  const props = splitProps(body)
+  return props.length > 0 && props.every((p) => LITERAL_PROP.test(p))
+}
+
 describe('styling guardrails', () => {
+  it('flags a style object whose values are all literals, commas inside values included', () => {
+    for (const body of [
+      ` color: 'red' `,
+      ` color: 'rgb(0, 0, 0)' `,
+      ` color: "rgb(0, 0, 0)", opacity: 0.5, `,
+      ` maskImage:\n 'linear-gradient(to right, transparent, #000 var(--fade-start, 0px), transparent)',\n`,
+      ` fontFamily: 'a, b', width: 10 `,
+    ]) {
+      expect(isAllLiteral(body), body).toBe(true)
+    }
+  })
+
+  it('allows a style object that holds a computed value', () => {
+    for (const body of [
+      ` color: member.color `,
+      ` color: 'rgb(0, 0, 0)', width: \`${'$'}{pct}%\` `,
+      ` background: shade(0, 1), opacity: 0.5 `,
+      ` width: pct, color: 'rgb(0, 0, 0)' `,
+      ` ...base, color: 'red' `,
+    ]) {
+      expect(isAllLiteral(body), body).toBe(false)
+    }
+  })
+
   it('flags CSS-module and CSS-in-JS imports in every import form', () => {
     for (const code of [
       `import styles from './Card.module.css'`,
@@ -46,13 +100,10 @@ describe('styling guardrails', () => {
   })
 
   it('writes constant styles as classes: a style object holds at least one computed value', () => {
-    // A value computed at render (a member colour, a width in %) needs style; a literal does not.
-    const literal = /^\s*[\w]+\s*:\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?)\s*$/
     const hits: string[] = []
     for (const [file, content] of sources) {
       for (const match of content.matchAll(/style=\{\{([^{}]*)\}\}/g)) {
-        const props = match[1].split(',').filter((p) => p.trim())
-        if (props.length > 0 && props.every((p) => literal.test(p))) {
+        if (isAllLiteral(match[1])) {
           hits.push(`${file}:${content.slice(0, match.index).split('\n').length}: ${match[0].slice(0, 80)}`)
         }
       }
