@@ -6,7 +6,8 @@ side of getting a change merged.
 ## Prerequisites
 
 GNU Make, Docker, Rust stable with `rustfmt` and `clippy`, [Bun](https://bun.sh), and Python 3
-(only for `make new-migration`).
+(for `make new-migration`, `make changelog`, `make desktop`, `make integration-backend SHARD=i/n`
+and the maintainers' release flow).
 
 ## Commands
 
@@ -22,6 +23,8 @@ the help does not carry:
 - `make test-backend` needs PostgreSQL 16 at `127.0.0.1:55432`, user `picsou`, trust
   authentication; for example `docker run -d --name picsou-test-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=picsou -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine`.
 - `make test-e2e` starts its own Vite: stop `make dev` first (port 5173).
+- After a `bun.lock` change run `make deps`: it is not in `make help`, and the other frontend targets
+  (`make test-frontend`, `make test-e2e`) only install when `frontend/node_modules` is missing.
 - `make desktop`: see [desktop-app.md](docs/features/desktop-app.md).
 - `make changelog` and `make release` are for maintainers (see [Releases](#releases)).
 
