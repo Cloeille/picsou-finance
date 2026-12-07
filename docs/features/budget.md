@@ -36,9 +36,24 @@ like hidden accounts, and the essential-expense estimator never matches one as t
 a transfer (it reads every row of the window itself, so it skips them explicitly). They move money inside an investment wrapper (a CORUM Life coupon, fee or
 switch, see [CORUM Life](./corum-life.md#operations)), or repeat on an immediate-debit card a
 purchase its current account already counts (#667, see
-[Bank sync](./bank-sync.md#account-type-detection)), and show on their account page only. A
+[Bank sync](./bank-sync.md#account-type-detection)), or are the bank's PayPal Europe debit or
+credit for a PayPal row (#1160, below), and show on their account page only. A
 CORUM Life *payment* is not neutral: it is a `TRANSFER` (`investissement`) row and counts as a
 contribution.
+
+**PayPal copies** (`ledger::paypal`, #1160): a PayPal purchase funded from a bank account is a row
+on the PayPal account, naming the merchant, and a `PRLV SEPA PayPal Europe …` debit on the current
+account 0 to 5 days later (a refund: a `VIR SEPA PayPal Europe …` credit). Nothing but the amount,
+the currency and the date ties them, so after every import (`transfers::after_import`, before
+transfer pairing) a synced row of a visible `CHECKING` account whose label contains
+`PAYPAL EUROPE` is left out when it and a row of a visible account whose provider is `PayPal`
+(an Enable Banking connection) have the same currency and signed amount and are each
+other's single candidate. The flag is recomputed both ways over the last 90 days: a bank row whose
+PayPal row is gone, or whose PayPal account is hidden, counts again. A PayPal debit with no PayPal
+row (a PayPal account not linked here) keeps counting. Known gaps: two identical purchases a few
+days apart stay counted twice; the accounts of two members are never paired; a PayPal account
+retyped from `CHECKING` still pairs, but its purchases then leave the expense analysis, which
+reads `CHECKING` accounts only.
 
 ### Information architecture (`/budget/*`)
 

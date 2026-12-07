@@ -1,0 +1,173 @@
+//! A PayPal purchase on both the PayPal account and the bank's PayPal Europe debit (#1160).
+
+use std::str::FromStr;
+
+use chrono::NaiveDate;
+use picsou::db::Db;
+use picsou::ledger::model::{AccountType, NewTransaction};
+use picsou::ledger::paypal::leave_paypal_copies_out_of_budget;
+use picsou::ledger::transfers::{NoDividendClassifier, after_import};
+use picsou::ledger::{accounts, transactions};
+use picsou::testing::{ADMIN_USERNAME, TestApp, epoch};
+use rust_decimal::Decimal;
+
+const DEBIT: &str = "PRLV SEPA PayPal Europe S.a.r.l. et Cie 1000000000001/PAYPAL";
+const REFUND: &str = "VIR SEPA PayPal Europe S.a.r.l. et Cie";
+
+fn today() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 11, 14).unwrap()
+}
+
+struct Fixture {
+    app: TestApp,
+    member: i64,
+    paypal: i64,
+    bank: i64,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let app = TestApp::with_admin().await;
+        let member = picsou::auth::users::find_by_username(&app.state.db, ADMIN_USERNAME)
+            .await
+            .unwrap()
+            .unwrap()
+            .member_id;
+        let paypal = Self::account(&app.state.db, member, Some("PayPal")).await;
+        let bank = Self::account(&app.state.db, member, Some("Synthetic Bank")).await;
+        Self {
+            app,
+            member,
+            paypal,
+            bank,
+        }
+    }
+
+    fn db(&self) -> &Db {
+        &self.app.state.db
+    }
+
+    async fn account(db: &Db, member: i64, provider: Option<&str>) -> i64 {
+        let mut new = accounts::NewAccount::new(member, "Account", AccountType::Checking);
+        new.provider = provider.map(str::to_owned);
+        accounts::insert(db, &new, epoch()).await.unwrap().id
+    }
+
+    async fn row(&self, account: i64, date: &str, label: &str, amount: &str, manual: bool) -> i64 {
+        let mut row = NewTransaction::new(
+            account,
+            NaiveDate::from_str(date).unwrap(),
+            label,
+            Decimal::from_str(amount).unwrap(),
+        );
+        row.is_manual = manual;
+        transactions::insert(self.db(), &row, epoch())
+            .await
+            .unwrap()
+            .id
+    }
+
+    async fn tx(&self, account: i64, date: &str, label: &str, amount: &str) -> i64 {
+        self.row(account, date, label, amount, false).await
+    }
+
+    async fn neutral(&self, id: i64) -> bool {
+        transactions::find_by_id_and_member(self.db(), id, self.member)
+            .await
+            .unwrap()
+            .unwrap()
+            .budget_neutral
+    }
+
+    async fn run(&self) -> usize {
+        leave_paypal_copies_out_of_budget(self.db(), self.member, today())
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn after_import_leaves_the_bank_debit_of_a_paypal_purchase_out_of_the_budget() {
+    let f = Fixture::new().await;
+    let purchase = f
+        .tx(f.paypal, "2026-11-02", "Example Merchant Ltd", "-12.50")
+        .await;
+    let debit = f.tx(f.bank, "2026-11-06", DEBIT, "-12.5").await;
+
+    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+
+    assert!(f.neutral(debit).await);
+    assert!(!f.neutral(purchase).await);
+    assert_eq!(f.run().await, 0);
+}
+
+#[tokio::test]
+async fn a_refund_credited_by_paypal_europe_leaves_the_budget_too() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-11-02", "Example Host S.A.", "12.84")
+        .await;
+    let credit = f.tx(f.bank, "2026-11-02", REFUND, "12.84").await;
+
+    assert_eq!(f.run().await, 1);
+    assert!(f.neutral(credit).await);
+}
+
+#[tokio::test]
+async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
+    let f = Fixture::new().await;
+    // No PayPal row: a PayPal account not linked here.
+    let unmatched = f.tx(f.bank, "2026-11-03", DEBIT, "-9.35").await;
+    // Six days after, and one day before, the PayPal row.
+    f.tx(f.paypal, "2026-10-01", "Shop A", "-20").await;
+    let late = f.tx(f.bank, "2026-10-07", DEBIT, "-20").await;
+    f.tx(f.paypal, "2026-10-11", "Shop B", "-30").await;
+    let early = f.tx(f.bank, "2026-10-10", DEBIT, "-30").await;
+    // Two PayPal rows for one debit.
+    f.tx(f.paypal, "2026-10-20", "Shop C", "-15").await;
+    f.tx(f.paypal, "2026-10-21", "Shop D", "-15").await;
+    let ambiguous = f.tx(f.bank, "2026-10-22", DEBIT, "-15").await;
+    // A card payment PayPal only processed, and a row the member typed.
+    f.tx(f.paypal, "2026-11-04", "Shop E", "-40").await;
+    let card = f.tx(f.bank, "2026-11-05", "PAYPAL *SHOPE", "-40").await;
+    f.tx(f.paypal, "2026-11-07", "Shop F", "-8").await;
+    let manual = f.row(f.bank, "2026-11-08", DEBIT, "-8", true).await;
+
+    assert_eq!(f.run().await, 0);
+    for id in [unmatched, late, early, ambiguous, card, manual] {
+        assert!(!f.neutral(id).await, "row {id}");
+    }
+}
+
+#[tokio::test]
+async fn the_debit_counts_again_once_its_paypal_account_is_hidden() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-11-02", "Example Merchant Ltd", "-12.50")
+        .await;
+    let debit = f.tx(f.bank, "2026-11-04", DEBIT, "-12.50").await;
+    assert_eq!(f.run().await, 1);
+
+    picsou::db::query("UPDATE account SET hidden = true WHERE id = $1")
+        .bind(f.paypal)
+        .execute(f.db())
+        .await
+        .unwrap();
+
+    assert_eq!(f.run().await, 1);
+    assert!(!f.neutral(debit).await);
+}
+
+#[tokio::test]
+async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget() {
+    let f = Fixture::new().await;
+    let other = f.app.create_managed_member("Other").await;
+    let paypal = Fixture::account(f.db(), other, Some("PayPal")).await;
+    f.tx(paypal, "2026-11-02", "Example Merchant Ltd", "-12.50")
+        .await;
+    let debit = f.tx(f.bank, "2026-11-04", DEBIT, "-12.50").await;
+
+    assert_eq!(f.run().await, 0);
+    leave_paypal_copies_out_of_budget(f.db(), other, today())
+        .await
+        .unwrap();
+    assert!(!f.neutral(debit).await);
+}

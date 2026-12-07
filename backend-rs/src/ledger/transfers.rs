@@ -242,9 +242,10 @@ impl DividendClassifier for NoDividendClassifier {
     }
 }
 
-/// ReceivedDividendClassifier.afterImport: classifies dividends, then pairs transfers, so a
-/// recognised dividend is never paired. Best effort: each pass is isolated, and a failure,
-/// its commit included, is logged and never reaches the caller.
+/// ReceivedDividendClassifier.afterImport: classifies dividends, leaves PayPal copies out of the
+/// budget, then pairs transfers, so neither a recognised dividend nor a copy is ever paired. Best
+/// effort: each pass is isolated, and a failure, its commit included, is logged and never
+/// reaches the caller.
 pub async fn after_import(
     db: &Db,
     classifier: &dyn DividendClassifier,
@@ -254,6 +255,9 @@ pub async fn after_import(
 ) {
     if let Err(e) = classifier.classify_recent(db, member_id, today, now).await {
         tracing::error!("Dividend classification failed for member {member_id}: {e}");
+    }
+    if let Err(e) = super::paypal::leave_paypal_copies_out_of_budget(db, member_id, today).await {
+        tracing::error!("PayPal copy detection failed for member {member_id}: {e}");
     }
     if let Err(e) = pair_recent(db, member_id, today, now).await {
         tracing::error!("Internal transfer pairing failed for member {member_id}: {e}");
