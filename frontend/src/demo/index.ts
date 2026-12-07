@@ -1497,6 +1497,31 @@ handlers.set(key('DELETE', '/wise/connection'), () => {
   return null
 })
 
+// Yomoni assurance-vie — same demo convention: connect flips to connected and stamps
+// lastSyncedAt, sync updates lastSyncedAt, disconnect resets.
+const demoYomoni = {
+  connected: false,
+  status: null as string | null,
+  lastSyncedAt: null as string | null,
+}
+handlers.set(key('GET', '/yomoni/status'), () => ({ ...demoYomoni }))
+handlers.set(key('POST', '/yomoni/connect'), () => {
+  demoYomoni.connected = true
+  demoYomoni.status = 'CONNECTED'
+  demoYomoni.lastSyncedAt = new Date().toISOString()
+  return { contracts: 0 }
+})
+handlers.set(key('POST', '/yomoni/sync'), () => {
+  demoYomoni.lastSyncedAt = new Date().toISOString()
+  return { contracts: 0 }
+})
+handlers.set(key('DELETE', '/yomoni/connection'), () => {
+  demoYomoni.connected = false
+  demoYomoni.status = null
+  demoYomoni.lastSyncedAt = null
+  return null
+})
+
 // Amundi Épargne Salariale — same demo convention: reads report a disconnected
 // session, mutations fake-succeed with the real response shapes.
 const demoAmundiStatus = {

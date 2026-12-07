@@ -16,6 +16,7 @@ import {
   ibkrApi,
   simplefinApi,
   wiseApi,
+  yomoniApi,
   louveApi,
 } from './api'
 import { ACCOUNT_VIEWS, syncKeys } from './keys'
@@ -571,6 +572,44 @@ export function useDisconnectSimplefin() {
   return useInvalidatingMutation({
     mutationFn: simplefinApi.disconnect,
     invalidates: [syncKeys.simplefin(), ['accounts']],
+  })
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Yomoni
+// ---------------------------------------------------------------------------
+
+export function useYomoniStatus() {
+  return useQuery({
+    queryKey: syncKeys.yomoni(),
+    queryFn: yomoniApi.getStatus,
+    staleTime: QUERY_STALE_TIMES.sync,
+  })
+}
+
+export function useConnectYomoni() {
+  return useInvalidatingMutation({
+    mutationFn: ({ username, password }: { username: string; password: string }) =>
+      yomoniApi.connect(username, password),
+    invalidates: [syncKeys.yomoni(), ...ACCOUNT_VIEWS],
+    awaitRefresh: true,
+  })
+}
+
+export function useSyncYomoni() {
+  return useInvalidatingMutation({
+    mutationFn: yomoniApi.sync,
+    // A failed sync stores ERROR or REAUTH_REQUIRED on the connection, so refresh status either way.
+    when: 'settled',
+    invalidates: [syncKeys.yomoni(), ...ACCOUNT_VIEWS],
+  })
+}
+
+export function useDisconnectYomoni() {
+  return useInvalidatingMutation({
+    mutationFn: yomoniApi.disconnect,
+    invalidates: [syncKeys.yomoni(), ['accounts']],
   })
 }
 

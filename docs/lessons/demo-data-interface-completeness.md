@@ -26,5 +26,5 @@ A quick check: copy the interface definition and compare field-by-field with the
 ## References
 
 - Commit: `eb66ced` (fix(frontend): add missing logoUrl property to Revolut demo accounts)
-- Interface: `frontend/src/types/api.ts` — `Account` interface, line 27–50
+- Interface: `frontend/src/types/api.ts` — `Account` interface
 - Demo data: `frontend/src/demo/data/accounts.ts`

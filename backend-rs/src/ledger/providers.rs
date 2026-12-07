@@ -11,6 +11,9 @@ pub const BOURSO: &str = "BoursoBank";
 pub const FORTUNEO: &str = "Fortuneo";
 pub const BNP: &str = "BNP Paribas";
 pub const HELLO_BANK: &str = "Hello bank!";
+pub const CIC: &str = "CIC";
+/// Crédit Mutuel accounts the CIC connector imports; Enable Banking names its own the same.
+pub const CREDIT_MUTUEL: &str = "Crédit Mutuel";
 pub const CAISSE_EPARGNE: &str = "Caisse d'Epargne";
 /// The externalAccountId prefix of Caisse d'Epargne accounts.
 pub const CAISSE_EPARGNE_ID_PREFIX: &str = "ce_";
@@ -52,6 +55,7 @@ pub fn is_fund_code(ticker: &str) -> bool {
 /// AccountService.isProviderValued: a synced CORUM Life contract, or a provider-valued provider.
 pub fn is_provider_valued(account: &Account) -> bool {
     account.is_synced_corum_life()
+        || account.is_synced_yomoni_life()
         || account
             .provider
             .as_deref()

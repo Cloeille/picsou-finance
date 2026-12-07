@@ -1,6 +1,8 @@
 # Lesson: test a constant-time fix by counting crypto ops, not wall-clock time
 
-> Recorded: 2026-06-27 · Module: backend (auth — `AuthController.login`)
+> Recorded: 2026-06-27 · Module: backend (auth, login). Written for the former Java backend; the Rust port
+> (`backend-rs/tests/integration/foundation/auth.rs`, `pending_activation_costs_a_bcrypt_round_too`) asserts a
+> 50 ms floor instead, which this lesson argues against.
 
 ## What happened
 

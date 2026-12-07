@@ -38,7 +38,8 @@ const V10_ACCOUNT_TYPE_CROWDFUNDING: &str =
 const V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS: &str =
     include_str!("migrations/V11__widen_downstream_ticker_columns.sql");
 const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_history.sql");
-const V13_PRICE_ALIAS: &str = include_str!("migrations/V13__price_alias.sql");
+const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
+const V14_PRICE_ALIAS: &str = include_str!("migrations/V14__price_alias.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -191,9 +192,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "13",
+            description: "yomoni connection",
+            sql: V13_YOMONI_CONNECTION,
+            checksum: sha256_checksum(V13_YOMONI_CONNECTION),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "14",
             description: "price alias",
-            sql: V13_PRICE_ALIAS,
-            checksum: sha256_checksum(V13_PRICE_ALIAS),
+            sql: V14_PRICE_ALIAS,
+            checksum: sha256_checksum(V14_PRICE_ALIAS),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -1054,5 +1062,66 @@ mod tests {
         })
         .expect("v10");
         db.verify_schema().expect("schema parity after V10");
+    }
+
+    #[test]
+    fn v13_creates_yomoni_connection_with_constraints_and_member_cascade() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &all)?, all.len());
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Alice', 0);",
+            )?;
+            conn.execute(
+                "INSERT INTO yomoni_connection (member_id, refresh_token, revision, status) \
+                 VALUES (1, 'enc-tok', 'rev-1', 'CONNECTED')",
+                [],
+            )?;
+            assert!(
+                conn.execute(
+                    "INSERT INTO yomoni_connection (member_id, refresh_token, revision, status) \
+                     VALUES (1, 'enc-tok-2', 'rev-2', 'CONNECTED')",
+                    [],
+                )
+                .is_err(),
+                "at most one Yomoni connection per member"
+            );
+            assert!(
+                conn.execute(
+                    "INSERT INTO yomoni_connection (member_id, refresh_token, revision, status) \
+                     VALUES (2, 'enc-tok', 'rev-1', 'CONNECTED')",
+                    [],
+                )
+                .is_err(),
+                "member_id must reference family_member"
+            );
+            assert!(
+                conn.execute(
+                    "UPDATE yomoni_connection SET status = 'BOGUS' WHERE member_id = 1",
+                    [],
+                )
+                .is_err(),
+                "status CHECK rejects unknown values"
+            );
+            for status in ["ERROR", "REAUTH_REQUIRED", "CONNECTED"] {
+                conn.execute(
+                    "UPDATE yomoni_connection SET status = ?1 WHERE member_id = 1",
+                    [status],
+                )?;
+            }
+            conn.execute("DELETE FROM family_member WHERE id = 1", [])?;
+            let remaining: i64 =
+                conn.query_row("SELECT count(*) FROM yomoni_connection", [], |row| {
+                    row.get(0)
+                })?;
+            assert_eq!(
+                remaining, 0,
+                "deleting a member cascades to yomoni_connection"
+            );
+            Ok(())
+        })
+        .expect("v13");
+        db.verify_schema().expect("schema parity after V13");
     }
 }

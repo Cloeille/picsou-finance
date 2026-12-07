@@ -14,7 +14,7 @@ sync day.
 ## How it works
 
 - **Data.** `price_alias (member_id, ticker, target)`, unique on `(member_id, ticker)`, both keys
-  upper-cased; PostgreSQL `V164__price_alias.sql`, SQLite `V11__price_alias.sql`. Keyed like
+  upper-cased; PostgreSQL `V167__price_alias.sql`, SQLite `V14__price_alias.sql`. Keyed like
   `holding_classification`: per member and per line key (ticker or ISIN), so it outlives resyncs
   (`account_holding` rows are replaced from each snapshot) and applies on every account.
   `ticker` is as wide as `account_holding.ticker` (100); a line cannot follow itself

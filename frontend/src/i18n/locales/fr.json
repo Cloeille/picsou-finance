@@ -152,6 +152,8 @@
     "loanParamsUnconfigured": "Paramètres non renseignés",
     "amountDue": "Montant à régler",
     "dueOn": "Prélevé le {{date}}",
+    "lastStatement": "Dernier relevé",
+    "debitedOn": "Prélevé le {{date}}",
     "evolution": {
       "net": "Évolution du patrimoine net",
       "gross": "Évolution du patrimoine brut",
@@ -194,6 +196,8 @@
     },
     "inContract": "Dans le contrat",
     "inContractHint": "Opération interne au contrat d'assurance-vie : elle ne compte pas dans votre budget.",
+    "notInBudget": "Hors budget",
+    "notInBudgetHint": "Ne compte pas dans votre budget : la même somme est déjà comptée sur un autre compte ou à l'intérieur d'un placement.",
     "lifeContract": {
       "title": "Contrat",
       "openedAt": "Ouvert le",
@@ -358,6 +362,8 @@
     "amex": {
       "amountDue": "Montant à payer",
       "dueDate": "Date de prélèvement",
+      "lastStatement": "Dernier relevé",
+      "debitedOn": "Prélevé le",
       "miles": "Miles gagnés ce cycle"
     },
     "colorSwatch": "Couleur {{index}}"
@@ -1408,6 +1414,7 @@
       "corum": "Suivez vos parts de SCPI et votre assurance-vie CORUM Life.",
       "sofidy": "Suivez vos parts de SCPI Sofidy et leur valeur de retrait.",
       "louve": "Suivez, en lecture seule, vos parts de SCPI achetées via Louve Invest et leur valeur de retrait.",
+      "yomoni": "Assurance-vie Suravenir en gestion pilotée, avec le détail des supports",
       "property": "Estimez et suivez vos biens immobiliers (maison, appartement ou terrain).",
       "fortuneo": "Synchronisez vos comptes courants, PEA et comptes-titres Fortuneo.",
       "caisseEpargne": "Compte courant, Livret A, LDDS, PEL, LEP, PER, assurance vie, prêts et cartes à la Caisse d'Epargne",
@@ -1589,6 +1596,7 @@
         "openPositions": "Dans la section Open Positions, choisissez l'option Summary et cochez au moins ces champs : Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price et Level Of Detail.",
         "accountInformation": "Dans la section Account Information, cochez Account ID, Currency et Date Opened (point de départ de l'historique des opérations). La devise de base du compte doit être l'euro.",
         "trades": "Pour importer aussi l'historique des opérations, ajoutez la section Trades avec l'option Execution et cochez au moins : Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash et Level Of Detail. Sans elle, seules les positions actuelles sont synchronisées.",
+        "cashReport": "Pour inclure les liquidités du compte, ajoutez la section Cash Report avec l'option Base Currency Summary et au moins Currency et Ending Cash. Sans elle, le compte ne vaut que ses positions.",
         "delivery": "En bas de la page, choisissez le format XML et la période Last Business Day, sans découpage par jour (Breakout by Day sur No). Enregistrez, puis notez l'identifiant de la requête (Query ID) affiché dans la liste.",
         "token": "Sur la même page, dans Flex Web Service Configuration, activez le service et générez un jeton. Par défaut, IBKR le fait expirer au bout de 6 heures : dans Expires After, choisissez une durée longue (jusqu'à un an) pour que la synchronisation quotidienne continue de fonctionner, et générez-en un nouveau avant son expiration. Collez ensuite le jeton et l'ID de la requête Flex dans le formulaire de Picsou."
       }
@@ -1612,6 +1620,42 @@
       "errors": {
         "connectFailed": "Connexion à SimpleFIN impossible. Vérifiez le jeton et réessayez.",
         "syncFailed": "Échec de la synchronisation SimpleFIN. Réessayez, ou créez un nouveau jeton si l'accès a été révoqué.",
+        "disconnectFailed": "Impossible de supprimer la connexion. Réessayez."
+      }
+    },
+    "yomoni": {
+      "title": "Yomoni",
+      "intro": "Synchronisez vos contrats d'assurance-vie Yomoni Suravenir en gestion pilotée, avec leur valorisation, leur montant net investi et le détail des supports.",
+      "setupHint": "Connectez-vous avec l'adresse e-mail et le mot de passe de votre espace Yomoni. Picsou conserve uniquement le jeton de renouvellement chiffré, jamais votre mot de passe.",
+      "reauthHint": "Yomoni a refusé la session enregistrée. Reconnectez-vous pour reprendre la synchronisation.",
+      "email": "Adresse e-mail Yomoni",
+      "emailPlaceholder": "nom@exemple.fr",
+      "password": "Mot de passe",
+      "connect": "Connecter",
+      "reconnect": "Reconnecter",
+      "sync": "Synchroniser",
+      "syncing": "Synchronisation…",
+      "disconnect": "Déconnecter",
+      "disconnectConfirm": "Supprimer la session Yomoni enregistrée ? Les comptes importés restent, et ne se mettent plus à jour.",
+      "connected": "Connecté",
+      "statusError": "Échec de la dernière synchronisation",
+      "statusReauth": "Reconnexion requise",
+      "lastSync": "Dernière synchronisation",
+      "neverSynced": "Jamais synchronisé",
+      "syncedToast": "Yomoni synchronisé : {{count}} contrat",
+      "syncedToast_other": "Yomoni synchronisé : {{count}} contrats",
+      "scopeNote": "Seuls les contrats d'assurance-vie Suravenir dotés d'un compartiment actif en gestion pilotée sont synchronisés dans cette première version. Les opérations et l'historique ne sont pas encore importés.",
+      "errors": {
+        "noImportableContract": "Aucun contrat Yomoni disponible à importer.",
+        "statusFailed": "Impossible de charger le statut de la connexion Yomoni.",
+        "invalidCredentials": "Yomoni a refusé cette adresse e-mail ou ce mot de passe. Vérifiez vos identifiants et réessayez.",
+        "reauthRequired": "Votre session Yomoni a expiré ou a été révoquée. Reconnectez-vous pour reprendre la synchronisation.",
+        "authChallenge": "Cette connexion Yomoni demande une étape de vérification supplémentaire qui n'est pas encore prise en charge.",
+        "portfolioIncomplete": "Yomoni a renvoyé un portefeuille incomplet. Vos positions précédentes ont été conservées.",
+        "unsupportedContract": "Votre espace Yomoni contient un type de contrat ou de compartiment non encore pris en charge.",
+        "rateLimited": "Yomoni limite les requêtes pour le moment. Réessayez dans quelques minutes.",
+        "connectFailed": "Connexion à Yomoni impossible. Vérifiez vos identifiants et réessayez.",
+        "syncFailed": "Échec de la synchronisation Yomoni. Réessayez dans un instant.",
         "disconnectFailed": "Impossible de supprimer la connexion. Réessayez."
       }
     },
@@ -2231,17 +2275,18 @@
       }
     },
     "cic": {
-      "title": "CIC (livrets)",
+      "title": "CIC / Crédit Mutuel (livrets)",
+      "bank": "Banque",
       "login": "Identifiant (n° client)",
       "password": "Mot de passe",
       "otpCode": "Code reçu par SMS",
       "otpPrompt": "Saisissez le code de confirmation reçu par SMS.",
-      "appValidationPrompt": "Ouvrez l'application CIC et confirmez la connexion (confirmation mobile).",
-      "appValidationHint": "Cette page se met à jour automatiquement dès que vous avez confirmé. CIC redemande une confirmation au moins toutes les 24 heures.",
+      "appValidationPrompt": "Ouvrez l'application de votre banque (CIC ou Crédit Mutuel) et confirmez la connexion (confirmation mobile).",
+      "appValidationHint": "Cette page se met à jour automatiquement dès que vous avez confirmé. La banque redemande régulièrement une confirmation, au moins toutes les 24 heures chez CIC.",
       "connect": "Se connecter",
       "connecting": "Connexion en cours…",
       "reconnect": "Reconnecter",
-      "reconnectHint": "Vos identifiants sont enregistrés : CIC enverra une demande de confirmation sur votre téléphone.",
+      "reconnectHint": "Vos identifiants sont enregistrés : votre banque enverra une demande de confirmation sur votre téléphone.",
       "validate": "Valider le code",
       "validating": "Validation en cours…",
       "sync": "Synchroniser",
@@ -2251,20 +2296,20 @@
       "clearSession": "Déconnecter",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise vos comptes courants et vos livrets d'épargne CIC (Livret A, LDDS, PEL et autres) que la connexion bancaire DSP2 ne remonte pas, en récupérant les soldes.",
+      "scope": "Synchronise vos comptes courants et vos livrets d'épargne CIC ou Crédit Mutuel (Livret A, LDDS, PEL et autres) que la connexion bancaire DSP2 ne remonte pas, en récupérant les soldes.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
-        "invalidCredentials": "Identifiant ou mot de passe CIC invalide.",
+        "invalidCredentials": "Identifiant ou mot de passe invalide. Vérifiez aussi la banque choisie.",
         "actionRequired": "Le site vous demande une action (conditions à accepter, coordonnées à compléter). Connectez-vous une fois sur le site, puis réessayez.",
         "mfaTypeUnsupported": "Le site demande un Digipass ou Safetrans, que Picsou ne sait pas gérer. Choisissez la confirmation mobile ou le SMS dans vos paramètres de sécurité.",
         "appValidationTimeout": "La confirmation mobile n'a pas été validée à temps. Recommencez la connexion.",
         "appValidationCancelled": "La confirmation mobile a été refusée dans l'application.",
         "authAttemptExpired": "La tentative d’authentification a expiré. Recommencez la connexion.",
         "sessionExpired": "La session a expiré et le site demande une nouvelle confirmation mobile. Veuillez vous reconnecter.",
-        "portfolioIncomplete": "Le site CIC a renvoyé une liste de comptes incomplète. Vos données existantes ont été conservées.",
-        "formatChanged": "Le format du site CIC a changé. Vos données existantes ont été conservées.",
-        "invalidData": "Le site CIC a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
-        "serverError": "Impossible de joindre le site CIC. Veuillez réessayer.",
+        "portfolioIncomplete": "Le site de la banque a renvoyé une liste de comptes incomplète. Vos données existantes ont été conservées.",
+        "formatChanged": "Le format du site de la banque a changé. Vos données existantes ont été conservées.",
+        "invalidData": "Le site de la banque a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
+        "serverError": "Impossible de joindre le site de la banque. Veuillez réessayer.",
         "invalidCode": "Code SMS erroné. Vérifiez-le et saisissez-le à nouveau."
       }
     },
