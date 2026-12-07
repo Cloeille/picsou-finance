@@ -33,8 +33,11 @@ On a fresh instance (setup not complete, no account), the welcome screen can res
 archive made by `picsou export-archive` or by Settings instead of creating an account:
 `POST /api/setup/import-archive` stages it and the server restarts to apply it. While that is
 pending, `GET /api/setup/status` returns `archiveImport: {"state": "pending"}`, then, once the
-server is back, `done` (with counts) or `failed` (with a `code`; the instance is untouched and
-still on the first screen). Details: [docker-desktop-archive.md](./docker-desktop-archive.md).
+server is back, `done` (with counts) or `failed` (with a `code`). A failed import keeps the
+existing data and the setup state as they were. Usually that is the first screen. If another
+request created an account after the archive was staged, the start rejects the import
+(`TARGET_NOT_EMPTY`), keeps that account, and setup stays where it had advanced to. Details:
+[docker-desktop-archive.md](./docker-desktop-archive.md).
 
 ### SSO admin step
 
