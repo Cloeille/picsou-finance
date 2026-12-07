@@ -441,6 +441,7 @@ impl ArchiveEnv {
             "PICSOU_SECRETS_DIR",
             "APP_CRYPTO_KEY_PATH",
             "CRYPTO_ENCRYPTION_KEY",
+            "ENABLEBANKING_PRIVATE_KEY",
             "APP_VERSION",
         ] {
             if let Some(value) = env.raw(key) {
@@ -1138,6 +1139,18 @@ mod tests {
             ("JWT_SECRET", "0123456789abcdef0123456789abcdef"),
             ("CRYPTO_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef"),
         ])
+    }
+
+    #[test]
+    fn the_archive_environment_keeps_the_inline_enable_banking_key() {
+        let mut env = base_env();
+        env.set("ENABLEBANKING_PRIVATE_KEY_PATH", "");
+        env.set("ENABLEBANKING_PRIVATE_KEY", "inline-key");
+        let config = Config::load(&env).unwrap();
+        assert_eq!(
+            config.archive_env.env().raw("ENABLEBANKING_PRIVATE_KEY"),
+            Some("inline-key")
+        );
     }
 
     #[test]
