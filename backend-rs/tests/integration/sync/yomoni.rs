@@ -676,17 +676,27 @@ async fn disconnect_cancels_the_first_sign_in() {
     let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
         "AuthenticationResult": {"IdToken": "id-1", "RefreshToken": "refresh-1"}
     })));
-    Mock::given(method("POST")).respond_with(slow).mount(&y.cognito).await;
-    y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0)).await;
+    Mock::given(method("POST"))
+        .respond_with(slow)
+        .mount(&y.cognito)
+        .await;
+    y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
+        .await;
     let cancel = async {
         asked.notified().await;
-        assert_eq!(client.delete("/api/yomoni/connection").send().await.status, StatusCode::NO_CONTENT);
+        assert_eq!(
+            client.delete("/api/yomoni/connection").send().await.status,
+            StatusCode::NO_CONTENT
+        );
     };
     let (response, ()) = tokio::join!(connect(&client, "alice@example.com", "pw"), cancel);
     assert_eq!(response.status, StatusCode::CONFLICT);
     assert!(y.connection_row(member_id).await.is_none());
     let count: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account WHERE member_id = $1")
-        .bind(member_id).fetch_one(&y.app.state.db).await.unwrap();
+        .bind(member_id)
+        .fetch_one(&y.app.state.db)
+        .await
+        .unwrap();
     assert_eq!(count, 0);
 }
 
@@ -695,22 +705,40 @@ async fn terminal_refresh_failure_invalidates_an_inflight_success() {
     let y = Yomoni::start().await;
     let (member_id, client) = y.member("alice").await;
     y.stub_login("id-1", "refresh-1").await;
-    y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0)).await;
-    assert_eq!(connect(&client, "alice@example.com", "pw").await.status, StatusCode::OK);
+    y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
+        .await;
+    assert_eq!(
+        connect(&client, "alice@example.com", "pw").await.status,
+        StatusCode::OK
+    );
     y.cognito.reset().await;
     let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
         "AuthenticationResult": {"IdToken": "id-2"}
     })));
-    Mock::given(method("POST")).respond_with(slow).up_to_n_times(1).mount(&y.cognito).await;
-    Mock::given(method("POST")).respond_with(ResponseTemplate::new(400).set_body_json(json!({
-        "__type": "NotAuthorizedException"
-    }))).mount(&y.cognito).await;
-    y.stub_portfolio("id-2", 220.0, 120.0, two_supports(120.0, 100.0)).await;
+    Mock::given(method("POST"))
+        .respond_with(slow)
+        .up_to_n_times(1)
+        .mount(&y.cognito)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "__type": "NotAuthorizedException"
+        })))
+        .mount(&y.cognito)
+        .await;
+    y.stub_portfolio("id-2", 220.0, 120.0, two_supports(120.0, 100.0))
+        .await;
     let revoked = async {
         asked.notified().await;
-        assert_eq!(client.post("/api/yomoni/sync").send().await.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            client.post("/api/yomoni/sync").send().await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
     };
     let (response, ()) = tokio::join!(client.post("/api/yomoni/sync").send(), revoked);
     assert_eq!(response.status, StatusCode::CONFLICT);
-    assert_eq!(y.connection_row(member_id).await.unwrap().2, "REAUTH_REQUIRED");
+    assert_eq!(
+        y.connection_row(member_id).await.unwrap().2,
+        "REAUTH_REQUIRED"
+    );
 }

@@ -195,12 +195,20 @@ async fn connect(
     let result = finish_connect(&state, auth.member_id, body, &attempt).await;
     if result.is_err() {
         db::query("DELETE FROM yomoni_connect_attempt WHERE member_id = $1 AND nonce = $2")
-            .bind(auth.member_id).bind(&attempt).execute(&state.db).await?;
+            .bind(auth.member_id)
+            .bind(&attempt)
+            .execute(&state.db)
+            .await?;
     }
     result
 }
 
-async fn finish_connect(state: &AppState, member_id: i64, body: Credentials, attempt: &str) -> AppResult<axum::Json<SyncResponse>> {
+async fn finish_connect(
+    state: &AppState,
+    member_id: i64,
+    body: Credentials,
+    attempt: &str,
+) -> AppResult<axum::Json<SyncResponse>> {
     let cognito_url = state.config.sync_url("yomoni-cognito");
     let api_url = state.config.sync_url("yomoni-api");
     let tokens = client::authenticate(
@@ -379,10 +387,17 @@ async fn commit_connect(
 ) -> AppResult<usize> {
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
-    let claimed = db::query("DELETE FROM yomoni_connect_attempt WHERE member_id = $1 AND nonce = $2")
-        .bind(member_id).bind(attempt).execute(&mut tx).await?;
+    let claimed =
+        db::query("DELETE FROM yomoni_connect_attempt WHERE member_id = $1 AND nonce = $2")
+            .bind(member_id)
+            .bind(attempt)
+            .execute(&mut tx)
+            .await?;
     if claimed.rows_affected() != 1 {
-        return Err(AppError::status(StatusCode::CONFLICT, "The Yomoni sign-in was cancelled or replaced."));
+        return Err(AppError::status(
+            StatusCode::CONFLICT,
+            "The Yomoni sign-in was cancelled or replaced.",
+        ));
     }
     let now = state.clock.now();
     let imported = write_portfolio(state, &mut tx.as_handle(), member_id, portfolio, now).await?;
@@ -551,7 +566,9 @@ async fn write_contract(
 /// Removes the member's stored Yomoni refresh token; imported accounts stay.
 pub async fn delete_connection(db: &mut DbHandle<'_>, member_id: i64) -> sqlx::Result<bool> {
     db::query("DELETE FROM yomoni_connect_attempt WHERE member_id = $1")
-        .bind(member_id).execute(&mut *db).await?;
+        .bind(member_id)
+        .execute(&mut *db)
+        .await?;
     let deleted = db::query("DELETE FROM yomoni_connection WHERE member_id = $1")
         .bind(member_id)
         .execute(db)
