@@ -911,6 +911,8 @@ export interface DashboardLiability {
   paymentDueAmountEur?: number | null
   /** Credit cards only, `yyyy-MM-dd`. */
   paymentDueDate?: string | null
+  /** Credit cards only: a past due date reads as the last statement on deferred-debit cards. */
+  cardNature?: CardNature | null
 }
 
 export interface DashboardDistributionItem {
