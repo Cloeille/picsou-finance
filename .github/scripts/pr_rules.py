@@ -1,12 +1,15 @@
 """Pull request rules that used to live only in prose (CLAUDE.md, CONTRIBUTING.md, CODING_RULES.md).
 
   gh api --paginate repos/R/pulls/N/files --jq '.[] | [.status, .filename, .previous_filename // ""] | @tsv' \\
-    | TITLE="<pull request title>" pr_rules.py
+    | TITLE="<pull request title>" CHANGED_FILES=<changed_files of the pull request> pr_rules.py
 
 Fails when the pull request
 - modifies, renames or deletes a migration (a database that applied it refuses the new checksum,
   or runs the renamed file a second time), or
 - is a `feat` or `fix` that changes application code without a `changelog.d/` fragment.
+
+The files API returns at most 3000 files, so a pull request that reaches that count fails: the
+list is incomplete and neither rule can be checked.
 """
 
 import os
@@ -18,6 +21,7 @@ APP_CODE = re.compile(r"^(frontend/src|backend-rs/src)/")
 TEST = re.compile(r"\.test\.|/tests?/|/__tests__/|/tests\.rs$|/testing/")
 FRAGMENT = re.compile(r"^changelog\.d/(?!README\.md$)[^/]+\.md$")
 NEEDS_FRAGMENT = re.compile(r"^(feat|fix)(\([^)]*\))?!?:")
+FILES_API_LIMIT = 3000
 
 
 def migration_edits(files):
@@ -34,6 +38,11 @@ def missing_fragment(title, files):
     return touches_app and not has_fragment
 
 
+def incomplete(files, changed_files):
+    """True when the files API may have dropped files: it stops at 3000, however many pages are read."""
+    return max(len(files), changed_files) >= FILES_API_LIMIT
+
+
 def parse(lines):
     files = []
     for line in lines:
@@ -46,7 +55,11 @@ def parse(lines):
 def main():
     files = parse(sys.stdin)
     title = os.environ.get("TITLE", "")
-    errors = [f"{path}: a migration on main is never edited, renamed or deleted; add a new V<n> file "
+    errors = []
+    if incomplete(files, int(os.environ.get("CHANGED_FILES") or 0)):
+        errors.append(f"the pull request has {FILES_API_LIMIT} files or more, more than the files API lists, "
+                      "so the migration and changelog rules cannot be checked; split it (one concern per pull request)")
+    errors += [f"{path}: a migration on main is never edited, renamed or deleted; add a new V<n> file "
               "(make new-migration NAME=...)" for path in migration_edits(files)]
     if missing_fragment(title, files):
         errors.append("a feat or fix pull request that changes frontend/src or backend-rs/src adds one "

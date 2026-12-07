@@ -1,10 +1,15 @@
 """Migrations on main stay untouched, and a feat or fix changing application code ships a fragment."""
 
 import importlib.util
+import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
+import tempfile
 import unittest
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/scripts/pr_rules.py"
@@ -16,9 +21,19 @@ PG = "backend-rs/migrations/V164__x.sql"
 SQLITE = "backend-rs/src/db/sqlite/migrations/V40__x.sql"
 
 
-def run(title, tsv):
-    return subprocess.run([sys.executable, str(SCRIPT)], input=tsv, capture_output=True, text=True,
-                          env={"TITLE": title})
+CI = ROOT / ".github/workflows/ci.yml"
+
+
+def run(title, tsv, changed_files=None):
+    env = {"TITLE": title}
+    if changed_files is not None:
+        env["CHANGED_FILES"] = str(changed_files)
+    return subprocess.run([sys.executable, str(SCRIPT)], input=tsv, capture_output=True, text=True, env=env)
+
+
+def rules_step():
+    steps = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["changes"]["steps"]
+    return next(step for step in steps if step.get("name") == "Check the pull request rules")
 
 
 class MigrationTest(unittest.TestCase):
@@ -79,6 +94,40 @@ class FragmentTest(unittest.TestCase):
         ok = run("fix(ledger): mask cards", "modified\tbackend-rs/src/ledger/merchants.rs\t\n"
                                             "added\tchangelog.d/1029.fixed.md\t\n")
         self.assertEqual((ok.returncode, ok.stdout), (0, ""))
+
+
+class FilesApiLimitTest(unittest.TestCase):
+    def test_a_list_at_the_files_api_limit_is_incomplete(self):
+        self.assertFalse(pr_rules.incomplete([("added", "a", "")] * 2999, 2999))
+        self.assertTrue(pr_rules.incomplete([("added", "a", "")] * 3000, 3000))
+        self.assertTrue(pr_rules.incomplete([], 3500))
+
+    def test_the_cli_fails_instead_of_checking_a_truncated_list(self):
+        tsv = "added\tdocs/a.md\t\n"
+        result = run("chore: big", tsv, changed_files=3200)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::", result.stdout)
+        self.assertEqual(run("chore: small", tsv, changed_files=12).returncode, 0)
+        self.assertEqual(run("chore: no count", tsv).returncode, 0)
+
+
+class WorkflowStepTest(unittest.TestCase):
+    def test_a_title_edit_reruns_the_workflow(self):
+        workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
+        self.assertIn("edited", workflow[True]["pull_request"]["types"])
+
+    def test_the_step_passes_the_changed_file_count(self):
+        self.assertEqual(rules_step()["env"]["CHANGED_FILES"], "${{ github.event.pull_request.changed_files }}")
+
+    def test_a_failed_gh_api_call_fails_the_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp) / "gh"
+            gh.write_text("#!/bin/sh\nexit 1\n")
+            gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "FILES_URL": "x", "TITLE": "fix: x"}
+            result = subprocess.run(["bash", "-e", "-c", rules_step()["run"]], cwd=ROOT, env=env,
+                                    capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":

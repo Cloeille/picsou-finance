@@ -3,8 +3,9 @@ name: CI
 on:
   pull_request:
     # ready_for_review: a draft runs the light selection (sidecars.py DRAFT_SKIPPED),
-    # so marking it ready starts the full run.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # so marking it ready starts the full run. edited: the pull request rules read the title,
+    # so a title change must be checked again (a description edit reruns the workflow too).
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main, 'release/**']
     tags: ['[0-9]*', 'v[0-9]*']
@@ -102,7 +103,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
           TITLE: ${{ github.event.pull_request.title }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        # pipefail: a failed `gh api` must fail the step, not hand the script an empty list.
         run: |
+          set -o pipefail
           gh api --paginate "$FILES_URL" --jq '.[] | [.status, .filename, .previous_filename // ""] | @tsv' \
             | python3 .github/scripts/pr_rules.py
       - name: List the release smoke cases
