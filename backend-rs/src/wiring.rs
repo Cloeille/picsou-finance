@@ -682,6 +682,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                         .rows_affected();
                 rows > 0
             }
+            K::Yomoni => crate::sync::yomoni::delete_connection(&mut *conn, member_id).await?,
             K::Wise => crate::sync::wise::delete_connection(&mut *conn, member_id).await?,
             K::Louve => {
                 let removal =

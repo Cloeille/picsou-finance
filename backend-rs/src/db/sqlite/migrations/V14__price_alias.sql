@@ -1,5 +1,5 @@
 -- A line without a price of its own follows another instrument's price (PostgreSQL
--- V166__price_alias).
+-- V167__price_alias).
 CREATE TABLE IF NOT EXISTS price_alias (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     member_id INTEGER NOT NULL,
