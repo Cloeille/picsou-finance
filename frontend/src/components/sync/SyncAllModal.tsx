@@ -78,7 +78,7 @@ import { useAccounts } from '@/features/accounts/hooks'
 import { formatTimeAgo, isHttpUrl } from '@/lib/utils'
 import type { Account } from '@/types/api'
 import { extractTypedErrorCode } from '@/lib/connector-report'
-import { formatApiError, formatCryptoExchangeError, formatTrAuthError, isTrAttemptOverError, isTrInvalidSessionStateError, isTrSessionDeadError } from '@/lib/errors'
+import { formatApiError, formatCryptoExchangeError, formatTrAuthError, formatYomoniError, isTrAttemptOverError, isTrInvalidSessionStateError, isTrSessionDeadError } from '@/lib/errors'
 import { TrAppConfirmation } from '@/components/sync/TrAppConfirmation'
 import { syncKeys } from '@/features/sync/keys'
 import { isRevolutReady, revolutErrorLabel } from '@/features/sync/revolut-phase'
@@ -138,7 +138,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   degiro: ChartLineUp,
   ibkr: ChartLineUp,
   simplefin: Bank,
-  yomoni: Bank,
+  yomoni: ChartLineUp,
   wise: PiggyBank,
   amex: CreditCard,
   corum: Buildings,
@@ -372,8 +372,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     },
     {
       type: 'yomoni' as const, name: 'Yomoni', provider: 'Yomoni',
-      active: yomoniStatus?.connected ?? false, lastSyncedAt: null,
-      failed: yomoniStatus?.status === 'REAUTH_REQUIRED', reauth: yomoniStatus?.status === 'REAUTH_REQUIRED',
+      active: yomoniStatus?.connected ?? false, lastSyncedAt: yomoniStatus?.lastSyncedAt ?? null,
+      failed: yomoniStatus?.status === 'ERROR' || yomoniStatus?.status === 'REAUTH_REQUIRED',
+      reauth: yomoniStatus?.status === 'REAUTH_REQUIRED',
     },
     {
       type: 'wise' as const, name: 'Wise Jars', provider: 'Wise Jars',
@@ -725,7 +726,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
         syncSimplefinMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
       case 'yomoni':
-        syncYomoniMutation.mutate(undefined, rowCallbacks(formatGeneric))
+        syncYomoniMutation.mutate(undefined, rowCallbacks(err => formatYomoniError(err, t, 'sync.yomoni.errors.syncFailed')))
         break
       case 'wise':
         syncWiseMutation.mutate(undefined, rowCallbacks(formatGeneric))

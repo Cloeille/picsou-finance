@@ -136,6 +136,12 @@ vi.mock('@/components/sync/WisePanel', () => ({
   ),
 }))
 
+vi.mock('@/components/sync/YomoniPanel', () => ({
+  YomoniPanel: ({ onConnected }: { onConnected?: () => void }) => (
+    <button onClick={onConnected}>yomoni-wizard</button>
+  ),
+}))
+
 vi.mock('@/components/sync/AmexPanel', () => ({
   AmexPanel: ({ onConnected }: { onConnected?: () => void }) => (
     <button onClick={onConnected}>amex-wizard</button>

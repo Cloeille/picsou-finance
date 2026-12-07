@@ -42,6 +42,7 @@ pub struct SyncHooks {
     pub enable_banking: enable_banking::Hooks,
     pub louve: louve::Hooks,
     pub wise: wise::Hooks,
+    pub yomoni: yomoni::Hooks,
 }
 
 impl SyncHooks {
@@ -56,6 +57,7 @@ impl SyncHooks {
             enable_banking: enable_banking::Hooks::new(),
             louve: louve::Hooks::new(db),
             wise: wise::Hooks::new(),
+            yomoni: yomoni::Hooks::new(),
         }
     }
 

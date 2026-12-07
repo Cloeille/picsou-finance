@@ -20,7 +20,9 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
 use crate::ledger::accounts;
 use crate::ledger::locks::LockedConnection;
-use crate::ledger::model::{Account, AccountType, CORUM_LIFE_EXTERNAL_ID_PREFIX};
+use crate::ledger::model::{
+    Account, AccountType, CORUM_LIFE_EXTERNAL_ID_PREFIX, YOMONI_LIFE_EXTERNAL_ID_PREFIX,
+};
 use crate::ledger::providers;
 
 #[serde_with::skip_serializing_none]
@@ -89,7 +91,7 @@ const SINGLETON_PREFIXES: [(&str, ConnectionKind); 14] = [
     ("ft_", ConnectionKind::Fortuneo),
     ("ibkr_", ConnectionKind::Ibkr),
     ("sfin_", ConnectionKind::Simplefin),
-    ("yomoni_life_", ConnectionKind::Yomoni),
+    (YOMONI_LIFE_EXTERNAL_ID_PREFIX, ConnectionKind::Yomoni),
     ("wise_jar_", ConnectionKind::Wise),
     ("lbp_", ConnectionKind::Lbp),
     ("bnp_", ConnectionKind::Bnp),
@@ -308,6 +310,7 @@ pub async fn delete_account_with_impact(
     let locked = match connection.as_ref().map(|c| c.kind) {
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
+        Some(ConnectionKind::Yomoni) => Some(LockedConnection::Yomoni),
         _ => None,
     };
     if let Some(locked) = locked {

@@ -273,6 +273,8 @@ string_enum!(ValuationConfidence {
 
 /// The externalAccountId prefix the CORUM Life sync writes.
 pub const CORUM_LIFE_EXTERNAL_ID_PREFIX: &str = "corum_life_";
+/// The externalAccountId prefix the Yomoni assurance-vie sync writes.
+pub const YOMONI_LIFE_EXTERNAL_ID_PREFIX: &str = "yomoni_life_";
 
 /// An account row (soft-deleted rows are never loaded, as Account's @SQLRestriction).
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
@@ -318,12 +320,13 @@ pub struct Account {
 }
 
 impl Account {
+    /// A non-manual account the Yomoni sync writes, recognised by its external id.
     pub fn is_synced_yomoni_life(&self) -> bool {
         !self.is_manual
             && self
                 .external_account_id
                 .as_deref()
-                .is_some_and(|id| id.starts_with("yomoni_life_"))
+                .is_some_and(|id| id.starts_with(YOMONI_LIFE_EXTERNAL_ID_PREFIX))
     }
 
     /// A non-manual account the CORUM Life sync writes, recognised by its external id.

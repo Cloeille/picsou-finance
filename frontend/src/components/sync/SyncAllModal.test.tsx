@@ -74,7 +74,7 @@ function mockStatusEndpoints(exchanges: unknown[] = []) {
       case '/simplefin/status':
         return Promise.resolve({ data: simplefinStatus })
       case '/yomoni/status':
-        return Promise.resolve({ data: { connected: yomoniConnected, status: yomoniConnected ? 'CONNECTED' : null } })
+        return Promise.resolve({ data: yomoniStatus })
       case '/wise/status':
         return Promise.resolve({ data: wiseStatus })
       case '/amex/status':
@@ -111,7 +111,7 @@ function mockStatusEndpoints(exchanges: unknown[] = []) {
 let banksFixture: unknown[] = []
 let amundiStatus: Record<string, unknown>
 let simplefinStatus: Record<string, unknown>
-let yomoniConnected = false
+let yomoniStatus: Record<string, unknown>
 let wiseStatus: Record<string, unknown>
 let accountsFixture: unknown[]
 let revolutStatus: Record<string, unknown>
@@ -229,7 +229,7 @@ function resetFixtures() {
   banksFixture = []
   amundiStatus = AMUNDI_INACTIVE
   simplefinStatus = SIMPLEFIN_DISCONNECTED
-  yomoniConnected = false
+  yomoniStatus = { connected: false, status: null, lastSyncedAt: null }
   wiseStatus = SIMPLEFIN_DISCONNECTED
   amexStatus = AMUNDI_INACTIVE
   caisseEpargneStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0 }
@@ -463,12 +463,21 @@ describe('SyncAllModal session providers', () => {
   })
 
   it('syncs a connected Yomoni row', async () => {
-    yomoniConnected = true
+    yomoniStatus = { connected: true, status: 'CONNECTED', lastSyncedAt: '2026-12-06T08:00:00Z' }
     apiPost.mockResolvedValue({ data: { contracts: 1 } })
     renderModal()
     const row = (await screen.findByText('Yomoni')).closest('[data-slot="card"]') as HTMLElement
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/yomoni/sync'))
+  })
+
+  it('sends a Yomoni row requiring re-authentication to its tab instead of retrying it', async () => {
+    yomoniStatus = { connected: true, status: 'REAUTH_REQUIRED', lastSyncedAt: '2026-12-06T08:00:00Z' }
+    renderModal()
+    const row = (await screen.findByText('Yomoni')).closest('[data-slot="card"]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=yomoni'))
+    expect(apiPost).not.toHaveBeenCalledWith('/yomoni/sync')
   })
 
   it('lists Wise Jars when connected and syncs through its endpoint', async () => {

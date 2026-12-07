@@ -13,27 +13,40 @@ appear in the web client. Their response shapes still need holder verification.
 
 ## Proposed first slice
 
-- Implement the provider client in Rust. Use the ID token for portfolio reads
-  and keep it in memory. Persist only the encrypted refresh token, scoped to
-  the member. An expired or revoked refresh token requires a fresh login.
-  A timeout or provider outage must preserve the stored session for retry.
-- Import one account per supported contract using a stable provider contract
-  identifier. Use the contract valuation for its balance and its net invested
-  amount for performance. Map each support's ISIN, units, unit price and
-  provider valuation to the corresponding holding fields.
-- Reconcile the support valuations with their compartment and contract totals
-  before replacing holdings. Follow the [CORUM Life reconciliation convention](./2026-11-05-corum-life-sync.md).
-  An incomplete response must leave the last successful snapshot intact.
-- Keep operations and historical balances for a later slice. Unsupported
-  envelopes and authentication challenges need explicit handling before the
-  connector can claim support for them.
+- Implement the provider client directly in Rust (`backend-rs/src/sync/yomoni`),
+  using `YOMONI_COGNITO_URL` and `YOMONI_API_URL` overrides for wiremock tests.
+  Authenticate via Cognito `InitiateAuth` (`Content-Type: application/x-amz-json-1.1`),
+  keep the short-lived ID token in memory, and persist only the AES-256-GCM
+  encrypted refresh token scoped to the member (`yomoni_connection`, PostgreSQL
+  `V166` / SQLite `V13`). A revoked or unreadable refresh token transitions to
+  `REAUTH_REQUIRED` and requires a fresh login; a timeout, rate limit, or
+  incomplete portfolio marks `ERROR` and preserves the stored token for retry.
+- Import one `ASSURANCE_VIE` account per supported contract keyed by
+  `yomoni_life_<contractUuid>`. Follow the
+  [CORUM Life valuation convention](./2026-11-05-corum-life-sync.md): treat
+  synced Yomoni contracts as provider-valued (`amountEuros` as balance,
+  `contributionWithdrawal` as `provider_invested_eur`), populate optional
+  contract metadata (`openingDate`, `deposits`, `scheduledPayment`), and map
+  each support's ISIN, label, units, NAV price, NAV date and EUR valuation to
+  the corresponding holding fields.
+- Reconcile support valuations against their compartment and contract totals
+  (`lines_close`) and enforce ledger numeric bounds (`fits_ledger_amount`)
+  before opening a write transaction. An incomplete response or unsupported
+  contract leaves the last successful snapshot intact.
+- Fence in-flight resyncs with a session revision under the member lock so a
+  disconnect or newer login is never overwritten; serialize last-account
+  deletion with the same member lock.
+- Keep operations and historical balance backfill for a later slice. Unsupported
+  envelopes, multi-compartment setups, and Cognito MFA challenges fail closed
+  with explicit error codes until verified live by an account holder.
 
 ## Acceptance checks
 
-Exercise login, refresh, a repeated sync of the same contract, incomplete
-holdings, and a revoked session using synthetic fixtures. Verify the persisted
-account and holdings on SQLite and PostgreSQL. Verify that a failed read
-preserves the prior portfolio and that retrying cannot duplicate it.
+Exercise login, refresh, repeated sync, user-edit preservation, incomplete
+holdings, unsupported envelopes, rate limiting, revoked/corrupted sessions,
+concurrent disconnect fencing, last-account deletion, MCP sync status and
+SQLite writer-gate non-blocking using synthetic fixtures on SQLite and
+PostgreSQL.
 
 The maintainer requests a holder-run login and sync on the actual PR revision
 and another run after review changes. Record the revision, outcome, field names

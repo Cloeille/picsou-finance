@@ -1163,6 +1163,16 @@ export interface WiseConnectionStatus {
   maskedToken: string | null
 }
 
+export interface YomoniConnectionStatus {
+  connected: boolean
+  status: 'CONNECTED' | 'ERROR' | 'REAUTH_REQUIRED' | null
+  lastSyncedAt: string | null
+}
+
+export interface YomoniSyncResponse {
+  contracts: number
+}
+
 /**
  * Session status every browser-sidecar provider answers with: a failed sync
  * carries one of the provider's error codes, any other state carries none.

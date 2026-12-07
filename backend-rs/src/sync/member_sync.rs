@@ -136,19 +136,8 @@ async fn run_source(state: &AppState, source: &'static str, member_id: i64) -> S
         "enable-banking-retry" => enable_banking::retry_failed_reporting(state, member_id).await,
         "ibkr" => ibkr::resync_reporting(state, member_id).await,
         simplefin::SOURCE => simplefin::resync_reporting(state, member_id).await,
-        yomoni::SOURCE => match yomoni::resync(state, member_id).await {
-            Ok(_) => result(source, SyncStatus::Synced, ""),
-            Err(crate::error::AppError::NotFound(_)) => result(
-                source,
-                SyncStatus::SkippedNotConnected,
-                "No Yomoni connection",
-            ),
-            Err(crate::error::AppError::Coded { code, .. }) if code == "REAUTH_REQUIRED" => {
-                result(source, SyncStatus::NeedsReauth, "Sign in to Yomoni again")
-            }
-            Err(_) => result(source, SyncStatus::Failed, "Yomoni sync failed"),
-        },
         wise::SOURCE => wise::resync_reporting(state, member_id).await,
+        yomoni::SOURCE => yomoni::resync_reporting(state, member_id).await,
         "crypto-exchanges" => exchanges::resync_all_reporting(state, member_id).await,
         "wallets" => match wallets::resync_all(state, member_id).await {
             Ok(summary) => wallets_result(&summary),

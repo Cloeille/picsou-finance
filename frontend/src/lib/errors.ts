@@ -282,6 +282,33 @@ export function formatCryptoExchangeError(err: unknown, t: TFunc, fallbackKey?: 
   return key ? t(key) : formatApiError(err, t, fallbackKey)
 }
 
+const YOMONI_ERROR_KEYS: Record<string, string> = {
+  INVALID_CREDENTIALS: 'sync.yomoni.errors.invalidCredentials',
+  REAUTH_REQUIRED: 'sync.yomoni.errors.reauthRequired',
+  AUTH_CHALLENGE: 'sync.yomoni.errors.authChallenge',
+  PORTFOLIO_INCOMPLETE: 'sync.yomoni.errors.portfolioIncomplete',
+  UNSUPPORTED_CONTRACT: 'sync.yomoni.errors.unsupportedContract',
+  RATE_LIMITED: 'sync.yomoni.errors.rateLimited',
+}
+
+/**
+ * Maps any Yomoni connect/sync error to a translated message. Shared by YomoniPanel
+ * and SyncAllModal so coded errors (including 502 PORTFOLIO_INCOMPLETE) and local/upstream
+ * 429 rate limits always show localized guidance instead of raw English details.
+ */
+export function formatYomoniError(
+  err: unknown,
+  t: TFunc,
+  fallbackKey = 'sync.yomoni.errors.syncFailed',
+): string {
+  const key = YOMONI_ERROR_KEYS[getErrorCode(err) ?? '']
+  if (key) return t(key)
+  if (getErrorStatus(err) === 429) return t('sync.yomoni.errors.rateLimited')
+  const status = getErrorStatus(err)
+  if (status && status >= 500) return t(fallbackKey)
+  return formatApiError(err, t, fallbackKey)
+}
+
 export function formatApiError(err: unknown, t: TFunc, fallbackKey = 'common.error'): string {
   const status = (err as { response?: { status?: number } })?.response?.status
   const code = (err as { code?: string })?.code

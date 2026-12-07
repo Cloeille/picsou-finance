@@ -2,26 +2,39 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use chrono::NaiveDate;
-use reqwest::{Client, RequestBuilder, StatusCode};
+use reqwest::header::CONTENT_TYPE;
+use reqwest::{Client, StatusCode};
 use rust_decimal::Decimal;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
-use crate::ledger::{instrument::normalize_isin, sync_values::lines_close};
+use crate::ledger::bank_import::{clip, fits_ledger_amount};
+use crate::ledger::instrument::normalize_isin;
+use crate::ledger::model::RecurringCadence;
+use crate::ledger::sync_values::lines_close;
 use crate::native_sidecars::common::read_capped_bytes;
 
-const COGNITO: &str = "https://cognito-idp.eu-central-1.amazonaws.com/";
-const PORTFOLIO: &str = "https://yomoni.fr/private";
 const CLIENT_ID: &str = "3j13mdv6j1hilb53thbf2bbk58";
+const COGNITO_CONTENT_TYPE: &str = "application/x-amz-json-1.1";
+const COGNITO_INITIATE_TARGET: &str = "AWSCognitoIdentityProviderService.InitiateAuth";
+const HOLDING_NAME_MAX: usize = 255;
 
-pub(super) fn http() -> AppResult<Client> {
+pub(super) const CODE_INVALID_CREDENTIALS: &str = "INVALID_CREDENTIALS";
+pub(super) const CODE_REAUTH_REQUIRED: &str = "REAUTH_REQUIRED";
+pub(super) const CODE_AUTH_CHALLENGE: &str = "AUTH_CHALLENGE";
+pub(super) const CODE_RATE_LIMITED: &str = "RATE_LIMITED";
+pub(super) const CODE_PORTFOLIO_INCOMPLETE: &str = "PORTFOLIO_INCOMPLETE";
+pub(super) const CODE_UNSUPPORTED_CONTRACT: &str = "UNSUPPORTED_CONTRACT";
+
+pub(super) fn http_client() -> Client {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|_| unavailable())
+        .expect("Yomoni HTTP client")
 }
 
 fn unavailable() -> AppError {
@@ -31,12 +44,38 @@ fn unavailable() -> AppError {
     )
 }
 
+fn rate_limited() -> AppError {
+    AppError::coded(
+        StatusCode::TOO_MANY_REQUESTS,
+        CODE_RATE_LIMITED,
+        "Yomoni rate-limited the request. Try again in a moment.",
+    )
+}
+
 fn incomplete() -> AppError {
     AppError::coded(
         StatusCode::BAD_GATEWAY,
-        "PORTFOLIO_INCOMPLETE",
-        "Yomoni returned an incomplete or unsupported portfolio.",
+        CODE_PORTFOLIO_INCOMPLETE,
+        "Yomoni returned an incomplete portfolio.",
     )
+}
+
+fn unsupported() -> AppError {
+    AppError::coded(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        CODE_UNSUPPORTED_CONTRACT,
+        "This Yomoni contract type is not supported yet.",
+    )
+}
+
+pub(super) enum AuthFlow<'a> {
+    Login {
+        username: &'a str,
+        password: &'a str,
+    },
+    Refresh {
+        refresh_token: &'a str,
+    },
 }
 
 #[derive(Deserialize)]
@@ -48,21 +87,33 @@ pub(super) struct Tokens {
 
 pub(super) async fn authenticate(
     client: &Client,
-    flow: &str,
-    parameters: Value,
+    cognito_url: &str,
+    flow: AuthFlow<'_>,
 ) -> AppResult<Tokens> {
-    initiate(client, COGNITO, flow, parameters).await
-}
+    let (auth_flow, parameters, is_login) = match flow {
+        AuthFlow::Login { username, password } => (
+            "USER_PASSWORD_AUTH",
+            json!({ "USERNAME": username, "PASSWORD": password }),
+            true,
+        ),
+        AuthFlow::Refresh { refresh_token } => (
+            "REFRESH_TOKEN_AUTH",
+            json!({ "REFRESH_TOKEN": refresh_token }),
+            false,
+        ),
+    };
+    let payload = serde_json::to_vec(&json!({
+        "AuthFlow": auth_flow,
+        "ClientId": CLIENT_ID,
+        "AuthParameters": parameters,
+    }))
+    .map_err(|_| unavailable())?;
 
-async fn initiate(client: &Client, url: &str, flow: &str, parameters: Value) -> AppResult<Tokens> {
     let reply = client
-        .post(url)
-        .header("Content-Type", "application/x-amz-json-1.1")
-        .header(
-            "X-Amz-Target",
-            "AWSCognitoIdentityProviderService.InitiateAuth",
-        )
-        .json(&json!({"AuthFlow": flow, "ClientId": CLIENT_ID, "AuthParameters": parameters}))
+        .post(cognito_url)
+        .header(CONTENT_TYPE, COGNITO_CONTENT_TYPE)
+        .header("X-Amz-Target", COGNITO_INITIATE_TARGET)
+        .body(payload)
         .send()
         .await
         .map_err(|_| unavailable())?;
@@ -70,28 +121,61 @@ async fn initiate(client: &Client, url: &str, flow: &str, parameters: Value) -> 
     let body = read_capped_bytes(reply, 64 * 1024)
         .await
         .map_err(|_| unavailable())?;
-    let data: Value = serde_json::from_slice(&body).map_err(|_| unavailable())?;
+    let data: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+
     if !status.is_success() {
-        let kind = data["__type"].as_str().unwrap_or("").rsplit('#').next();
+        let kind = data
+            .get("__type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .rsplit('#')
+            .next();
+        if status == StatusCode::TOO_MANY_REQUESTS
+            || matches!(
+                kind,
+                Some("TooManyRequestsException" | "LimitExceededException")
+            )
+        {
+            return Err(rate_limited());
+        }
         if matches!(
             kind,
-            Some("NotAuthorizedException" | "UserNotFoundException")
+            Some(
+                "NotAuthorizedException"
+                    | "UserNotFoundException"
+                    | "PasswordResetRequiredException"
+                    | "UserNotConfirmedException"
+            )
         ) {
-            return Err(AppError::coded(
-                StatusCode::BAD_REQUEST,
-                "REAUTH_REQUIRED",
-                "Yomoni refused the credentials.",
-            ));
+            return Err(if is_login {
+                AppError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    CODE_INVALID_CREDENTIALS,
+                    "Yomoni refused the email or password.",
+                )
+            } else {
+                AppError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    CODE_REAUTH_REQUIRED,
+                    "Yomoni refused the stored session. Sign in again.",
+                )
+            });
         }
         return Err(unavailable());
     }
-    if data.get("ChallengeName").is_some() {
+
+    if data
+        .get("ChallengeName")
+        .and_then(Value::as_str)
+        .is_some_and(|name| !name.is_empty())
+    {
         return Err(AppError::coded(
-            StatusCode::BAD_REQUEST,
-            "AUTH_CHALLENGE",
-            "This Yomoni authentication challenge is unsupported.",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            CODE_AUTH_CHALLENGE,
+            "This Yomoni authentication challenge is not supported yet.",
         ));
     }
+
     serde_json::from_value::<Tokens>(data["AuthenticationResult"].clone())
         .ok()
         .filter(|t| !t.id_token.is_empty())
@@ -105,6 +189,30 @@ struct Contract {
     fiscal_envelope: String,
     partner: String,
     amount_euros: Decimal,
+    #[serde(default)]
+    deposits: Option<Decimal>,
+    #[serde(default)]
+    opening_date: Option<NaiveDate>,
+    #[serde(default)]
+    scheduled_payment: Option<ScheduledPayment>,
+    #[serde(default)]
+    project: Option<ContractProject>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduledPayment {
+    #[serde(default)]
+    montant_euros: Option<Decimal>,
+    #[serde(default)]
+    periodicite: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContractProject {
+    #[serde(default)]
+    label: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -131,17 +239,51 @@ pub(super) struct Support {
 
 pub(super) struct Snapshot {
     pub id: Uuid,
+    pub label: Option<String>,
     pub total: Decimal,
     pub invested: Decimal,
+    pub paid_in: Option<Decimal>,
+    pub opened_at: Option<NaiveDate>,
+    pub scheduled_payment_eur: Option<Decimal>,
+    pub scheduled_payment_cadence: Option<RecurringCadence>,
     pub supports: Vec<Support>,
 }
 
-async fn get<T: DeserializeOwned>(request: RequestBuilder, token: &str) -> AppResult<T> {
-    let res = request
+fn parse_scheduled_payment(
+    payment: Option<&ScheduledPayment>,
+) -> (Option<Decimal>, Option<RecurringCadence>) {
+    let Some(payment) = payment else {
+        return (None, None);
+    };
+    let (Some(amount), Some(frequency)) = (payment.montant_euros, payment.periodicite.as_deref())
+    else {
+        return (None, None);
+    };
+    if amount <= Decimal::ZERO || !fits_ledger_amount(amount) {
+        return (None, None);
+    }
+    let cadence = match frequency.trim().to_ascii_uppercase().as_str() {
+        "MENSUEL" | "MONTHLY" => Some(RecurringCadence::Monthly),
+        "TRIMESTRIEL" | "QUARTERLY" => Some(RecurringCadence::Quarterly),
+        "ANNUEL" | "ANNUAL" | "YEARLY" => Some(RecurringCadence::Yearly),
+        _ => None,
+    };
+    match cadence {
+        Some(cadence) => (Some(amount), Some(cadence)),
+        None => (None, None),
+    }
+}
+
+async fn get_json<T: DeserializeOwned>(client: &Client, url: &str, token: &str) -> AppResult<T> {
+    let res = client
+        .get(url)
         .bearer_auth(token)
         .send()
         .await
         .map_err(|_| unavailable())?;
+    if res.status() == StatusCode::TOO_MANY_REQUESTS {
+        return Err(rate_limited());
+    }
     if !res.status().is_success() {
         return Err(unavailable());
     }
@@ -160,19 +302,27 @@ fn assemble(
     let mut sum = Decimal::ZERO;
     for s in &mut supports {
         s.isin = normalize_isin(&s.isin).ok_or_else(incomplete)?;
+        let trimmed = s.label.trim();
         if !isins.insert(s.isin.clone())
-            || s.label.trim().is_empty()
-            || s.label.chars().count() > 255
+            || trimmed.is_empty()
             || s.number_of_shares < Decimal::ZERO
             || s.share_price < Decimal::ZERO
             || s.outstanding < Decimal::ZERO
+            || !fits_ledger_amount(s.number_of_shares)
+            || !fits_ledger_amount(s.share_price)
+            || !fits_ledger_amount(s.outstanding)
         {
             return Err(incomplete());
         }
+        s.label = clip(trimmed, HOLDING_NAME_MAX);
         sum = sum.checked_add(s.outstanding).ok_or_else(incomplete)?;
     }
+
     if contract.amount_euros < Decimal::ZERO
         || compartment.outstanding < Decimal::ZERO
+        || !fits_ledger_amount(contract.amount_euros)
+        || !fits_ledger_amount(compartment.outstanding)
+        || !fits_ledger_amount(compartment.contribution_withdrawal)
         || (supports.is_empty()
             && (!contract.amount_euros.is_zero() || !compartment.outstanding.is_zero()))
         || !lines_close(sum, compartment.outstanding, supports.len() as i32)
@@ -180,44 +330,67 @@ fn assemble(
     {
         return Err(incomplete());
     }
+
+    let paid_in = contract
+        .deposits
+        .filter(|d| *d >= Decimal::ZERO && fits_ledger_amount(*d));
+    let (scheduled_payment_eur, scheduled_payment_cadence) =
+        parse_scheduled_payment(contract.scheduled_payment.as_ref());
+    let label = contract
+        .project
+        .and_then(|p| p.label)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    let min_opened_at = NaiveDate::from_ymd_opt(1900, 1, 1).expect("valid date");
+    let opened_at = contract.opening_date.filter(|d| *d > min_opened_at);
+
     Ok(Snapshot {
         id: contract.id,
+        label,
         total: contract.amount_euros,
         invested: compartment.contribution_withdrawal,
+        paid_in,
+        opened_at,
+        scheduled_payment_eur,
+        scheduled_payment_cadence,
         supports,
     })
 }
 
-pub(super) async fn fetch(client: &Client, token: &str) -> AppResult<Vec<Snapshot>> {
-    read_portfolio(client, PORTFOLIO, token).await
-}
-
-async fn read_portfolio(client: &Client, base: &str, token: &str) -> AppResult<Vec<Snapshot>> {
-    let contracts: Vec<Contract> = get(client.get(format!("{base}/v2/contracts")), token).await?;
+pub(super) async fn fetch(
+    client: &Client,
+    api_base: &str,
+    token: &str,
+) -> AppResult<Vec<Snapshot>> {
+    let base = api_base.trim_end_matches('/');
+    let contracts: Vec<Contract> = get_json(client, &format!("{base}/v2/contracts"), token).await?;
     let mut seen = HashSet::new();
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(contracts.len());
     for contract in contracts {
-        if contract.fiscal_envelope != "ASSURANCE_VIE"
-            || contract.partner != "SURAVENIR"
-            || !seen.insert(contract.id)
-        {
+        if !seen.insert(contract.id) {
             return Err(incomplete());
         }
+        if contract.fiscal_envelope != "ASSURANCE_VIE" || contract.partner != "SURAVENIR" {
+            return Err(unsupported());
+        }
         let id = contract.id;
-        let compartments: Vec<Compartment> = get(
-            client.get(format!("{base}/v2/contracts/{id}/compartments")),
+        let compartments: Vec<Compartment> = get_json(
+            client,
+            &format!("{base}/v2/contracts/{id}/compartments"),
             token,
         )
         .await?;
-        let [compartment]: [Compartment; 1] = compartments.try_into().map_err(|_| incomplete())?;
+        let [compartment]: [Compartment; 1] = compartments.try_into().map_err(|_| unsupported())?;
         if compartment.kind != "DISCRETIONARY" || compartment.status != "USED" {
-            return Err(incomplete());
+            return Err(unsupported());
         }
-        let supports = get(
-            client.get(format!(
+        let supports: Vec<Support> = get_json(
+            client,
+            &format!(
                 "{base}/contracts/{id}/compartments/{}/supports",
                 compartment.id
-            )),
+            ),
             token,
         )
         .await?;
