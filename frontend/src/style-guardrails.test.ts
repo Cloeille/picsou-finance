@@ -7,10 +7,41 @@ const sources = Object.entries(raw)
   .filter(([file]) => !file.includes('.test.'))
   .map(([file, content]) => [file.replace(/^\.\//, ''), content] as const)
 
+// Matches `from 'x'`, a side-effect `import 'x'` and a dynamic `import('x')`, in either quote style.
+const FORBIDDEN_IMPORT =
+  /\b(?:from|import)\s*\(?\s*(['"])(?:[^'"]+\.module\.css|styled-components(?:\/[^'"]*)?|@emotion\/[^'"]+)\1/
+
 describe('styling guardrails', () => {
+  it('flags CSS-module and CSS-in-JS imports in every import form', () => {
+    for (const code of [
+      `import styles from './Card.module.css'`,
+      `import styles from "./Card.module.css"`,
+      `import './Card.module.css'`,
+      `import "./Card.module.css"`,
+      `import styled from 'styled-components'`,
+      `import { css } from "@emotion/react"`,
+      `import {\n  css,\n} from '@emotion/react'`,
+      `export { default } from './Card.module.css'`,
+      `const m = await import('./Card.module.css')`,
+    ]) {
+      expect(FORBIDDEN_IMPORT.test(code), code).toBe(true)
+    }
+  })
+
+  it('allows ordinary imports', () => {
+    for (const code of [
+      `import { cn } from '@/lib/utils'`,
+      `import "./index.css"`,
+      `import card from './Card.css'`,
+      `import { styled } from 'my-styled-components-helper'`,
+      `import { x } from "./module.css.ts"`,
+    ]) {
+      expect(FORBIDDEN_IMPORT.test(code), code).toBe(false)
+    }
+  })
+
   it('imports no CSS module and no CSS-in-JS library', () => {
-    const rx = /from '[^']+\.module\.css'|from '(?:styled-components|@emotion\/[^']+)'/
-    const hits = sources.filter(([, content]) => rx.test(content)).map(([file]) => file)
+    const hits = sources.filter(([, content]) => FORBIDDEN_IMPORT.test(content)).map(([file]) => file)
     expect(hits, 'Style with Tailwind classes.').toEqual([])
   })
 
