@@ -82,6 +82,7 @@ fn data_dir(app: &TestApp) -> PathBuf {
     app.state.config.data_dir().expect("a data folder")
 }
 
+#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
@@ -135,8 +136,11 @@ async fn an_import_is_staged_and_a_restart_requested_without_touching_the_data()
 
     let staging = data_dir(&app).join(STAGING_DIR);
     assert!(staging.join("archive.zip").is_file());
-    assert_eq!(mode(&staging), 0o700);
-    assert_eq!(mode(&staging.join("archive.zip")), 0o600);
+    #[cfg(unix)]
+    {
+        assert_eq!(mode(&staging), 0o700);
+        assert_eq!(mode(&staging.join("archive.zip")), 0o600);
+    }
     // What is staged is the plain zip: the passphrase is not needed again, and is not kept.
     let staged = std::fs::read(staging.join("archive.zip")).expect("staged");
     assert_eq!(&staged[..2], b"PK");
