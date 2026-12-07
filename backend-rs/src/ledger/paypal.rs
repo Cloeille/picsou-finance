@@ -5,7 +5,9 @@
 //!
 //! Nothing shared but the amount, the currency and the date ties the two rows, so a bank row is
 //! left out only when it and a PayPal row are each other's single candidate. A bank row without
-//! one, from a PayPal account not linked here for instance, keeps counting.
+//! one, from a PayPal account not linked here for instance, keeps counting. A PayPal row paid
+//! from the PayPal balance can still claim, by coincidence, such a debit of the same amount a few
+//! days later. This pass owns the flag on the bank rows it reads: it sets it both ways.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,8 +24,9 @@ use crate::db::Db;
 pub const MAX_DAY_GAP: u64 = 5;
 /// The institution name Enable Banking gives PayPal, stored as the account's provider.
 const PAYPAL_PROVIDER: &str = "PayPal";
-/// The SEPA creditor name on the bank's PayPal debits and credits, at every bank.
-const BANK_LABEL: &str = "PAYPAL EUROPE";
+/// The SEPA creditor name on the bank's PayPal debits and credits, compared on letters and digits
+/// only: banks write `PayPal Europe` or `PAYPAL (EUROPE)`.
+const BANK_LABEL: &str = "PAYPALEUROPE";
 
 /// Recomputes, both ways, which of the member's recent bank rows are copies of a PayPal row, and
 /// returns how many rows changed. Only synced rows of visible current accounts labelled PayPal
@@ -65,7 +68,7 @@ pub async fn leave_paypal_copies_out_of_budget(
         transactions::find_by_accounts_between(&mut tx, &bank_ids, load_from, today)
             .await?
             .into_iter()
-            .filter(|t| !t.is_manual && t.description.to_uppercase().contains(BANK_LABEL))
+            .filter(|t| !t.is_manual && is_paypal_label(&t.description))
             .collect();
     let copies = copies_of(&paypal_rows, &bank_rows);
     let (out, back): (Vec<i64>, Vec<i64>) = bank_rows
@@ -88,6 +91,14 @@ pub async fn leave_paypal_copies_out_of_budget(
     }
     tx.commit().await?;
     Ok(usize::try_from(changed).unwrap_or(usize::MAX))
+}
+
+fn is_paypal_label(description: &str) -> bool {
+    let letters: String = description
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    letters.to_uppercase().contains(BANK_LABEL)
 }
 
 /// Ids of the bank rows that are each one PayPal row's single candidate, and whose PayPal row is

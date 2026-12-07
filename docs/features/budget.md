@@ -44,14 +44,16 @@ contribution.
 **PayPal copies** (`ledger::paypal`, #1160): a PayPal purchase funded from a bank account is a row
 on the PayPal account, naming the merchant, and a `PRLV SEPA PayPal Europe …` debit on the current
 account 0 to 5 days later (a refund: a `VIR SEPA PayPal Europe …` credit). Nothing but the amount,
-the currency and the date ties them, so after every import (`transfers::after_import`, before
-transfer pairing) a synced row of a visible `CHECKING` account whose label contains
-`PAYPAL EUROPE` is left out when it and a row of a visible account whose provider is `PayPal`
+the currency and the date ties them, so whenever `transfers::after_import` runs (after a sync,
+not yet when a connection is first linked; before transfer pairing) a synced row of a visible
+`CHECKING` account whose label reads `PAYPAL EUROPE`, spaces and punctuation aside, is left out when it and a row of a visible account whose provider is `PayPal`
 (an Enable Banking connection) have the same currency and signed amount and are each
-other's single candidate. The flag is recomputed both ways over the last 90 days: a bank row whose
-PayPal row is gone, or whose PayPal account is hidden, counts again. A PayPal debit with no PayPal
+other's single candidate. The pass owns the flag on those bank rows and recomputes it both ways over the last 90
+days: a bank row whose PayPal row is gone, or whose PayPal account is hidden, counts again from
+the next sync. A PayPal debit with no PayPal
 row (a PayPal account not linked here) keeps counting. Known gaps: two identical purchases a few
-days apart stay counted twice; the accounts of two members are never paired; a PayPal account
+days apart stay counted twice; a PayPal row paid from the PayPal balance can take out, by
+coincidence, a debit of the same amount from an unlinked PayPal account; the accounts of two members are never paired; a PayPal account
 retyped from `CHECKING` still pairs, but its purchases then leave the expense analysis, which
 reads `CHECKING` accounts only.
 

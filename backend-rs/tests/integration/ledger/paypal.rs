@@ -12,7 +12,7 @@ use picsou::testing::{ADMIN_USERNAME, TestApp, epoch};
 use rust_decimal::Decimal;
 
 const DEBIT: &str = "PRLV SEPA PayPal Europe S.a.r.l. et Cie 1000000000001/PAYPAL";
-const REFUND: &str = "VIR SEPA PayPal Europe S.a.r.l. et Cie";
+const REFUND: &str = "VIR SEPA PAYPAL (EUROPE) S.A R.L. ET CIE";
 
 fn today() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 11, 14).unwrap()
