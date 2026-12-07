@@ -18,6 +18,7 @@ use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -870,6 +871,12 @@ async fn upsert_all(
     let folded = statements::fold(data, asked, state.clock.today());
     let cards = statements::card_by_uid(&folded.cards);
     let mut responses = Vec::new();
+    let mut saved = Vec::new();
+    // Enable Banking does not say which account a card draws on: any current account this sync
+    // wrote stands for it, by the rows stored so far. A deleted or hand-kept one is skipped, and a
+    // card still stored as Checking is no current account. One whose rows the bank refused this
+    // time still stands for it: the copies of the card's newest rows come with its next read.
+    let mut current_accounts = Vec::new();
     // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
     // purchase, so its settlement must not be tagged either.
     let mut written: Vec<&str> = Vec::new();
@@ -894,8 +901,16 @@ async fn upsert_all(
                 continue;
             }
         }
-        if let Some(response) = upsert_account(state, conn, d, req, transactions.as_ref()).await? {
+        if let Some((response, account)) =
+            upsert_account(state, conn, d, req, transactions.as_ref()).await?
+        {
+            if d.account_type == AccountType::Checking
+                && account.account_type == AccountType::Checking
+            {
+                current_accounts.push(account.id);
+            }
             responses.push(response);
+            saved.push(account);
         }
         if let Some(card) = cards.get(d.external_id.as_str()) {
             statements::finish(conn, card, req.member_id, now).await?;
@@ -909,6 +924,10 @@ async fn upsert_all(
         .cloned()
         .collect();
     statements::tag_settlements(conn, &written_cards, req.id, req.member_id, now).await?;
+    for account in &saved {
+        // Also without new rows: rows stored before, or before the card was recognised, catch up.
+        transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;
+    }
     Ok(responses)
 }
 
@@ -978,7 +997,7 @@ async fn upsert_account(
     data: &AccountData,
     req: &Requisition,
     transactions: Option<&AskedTransactions>,
-) -> Result<Option<serde_json::Value>, EbError> {
+) -> Result<Option<(serde_json::Value, Account)>, EbError> {
     let member_id = req.member_id;
     let currency = data.currency.clone().unwrap_or_else(|| "EUR".to_owned());
     let is_card = data.account_type == AccountType::CreditCard;
@@ -1093,7 +1112,7 @@ async fn upsert_account(
         .accounts
         .to_response(state, conn, &account)
         .await?;
-    Ok(Some(response))
+    Ok(Some((response, account)))
 }
 
 /// Brings a savings account synced before the provider's savings type was read up to date, as
