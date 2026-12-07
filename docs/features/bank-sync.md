@@ -410,7 +410,9 @@ the upsert:
   statement account still live. A card with an account taken over by hand (#560) is left alone:
   nothing is merged, re-pointed, renamed nor created next to it. Moving operations drops one the card already holds only
   when its reference, date, label and amount match (references can be reused, V88), keeping a
-  category the user set by hand on the copy that goes; a debt linked to the merged account follows it to the
+  category the user set by hand on the copy that goes when the one that stays has none (when
+  both were set by hand, the card's own wins), and moving a peer loan recorded from the copy to
+  the one that stays; a debt linked to the merged account follows it to the
   card (a peer loan, which may only link a cash account, is unlinked as before); operations two
   statements both list are kept once.
 - **Balance = what is still to be debited**: the sum of the statements whose debit date is after
@@ -420,15 +422,18 @@ the upsert:
   the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
   Prélevé le …") rather than an amount due.
 - **Operations** of every statement are imported into the card account.
-- **Settlement tagging.** Once the statement's purchases are imported (its transactions answered
-  this sync; tagging the debit while they are missing would drop both from the budget), for each
-  settled statement the current-account debit for exactly the
-  statement's amount, on the debit day or the nearest day within three days of it (a weekend or
-  holiday debit date is booked a day or two off), (any non-card account of the same requisition, synced, still
-  uncategorised) is tagged with the `virement-interne` transfer category, as the BPCE connector
-  does: the card operations already count as expenses. All candidates must be one operation (one
-  account, one label): the same debit imported twice is tagged twice, two different debits are left
-  alone.
+- **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
+  over by hand), and once the statement's purchases are imported (its transactions answered this
+  sync with at least one operation; tagging the debit while they are missing would drop both from
+  the budget). For each settled statement, the candidates are the debits of exactly the
+  statement's amount on a current account (`CHECKING`) of the same requisition, synced, not
+  already taken by another statement of the same pass, on the debit day or the nearest day
+  within three days of it (a weekend or holiday debit date is booked a day or two off). They must
+  be one debit: a single operation, or copies of one (same account, label and bank reference);
+  two debits that only share an amount, a day and a label are left alone. The candidates still
+  uncategorised are then tagged with the `virement-interne` transfer category, as the BPCE
+  connector does: the card operations already count as expenses. A categorised debit on the
+  nearest day stays as it is and still counts as that day's candidate.
 - **The name** is replaced only while the stored one was generated (`Account`, or the statement's
   `details`); a name the user typed is kept. A known nature is never overwritten.
 
@@ -439,8 +444,8 @@ fold (the card owes less, or a second card is created and merged on the next syn
 card key on the account would close both. The API reply of the sync that first links the card
 still carries the statement's generated name. Statements that left the list before this fold existed (already
 `ASPSP_ACCOUNT_NOT_ACCESSIBLE`) cannot be tied to their card and stay as they were; the user deletes
-them. The running outstanding of the current month is not published, so the card owes nothing
-between two statements.
+them. The unpublished running outstanding of the current month is not counted: the card owes only
+the published statements still to be debited.
 
 Known gaps (#664 follow-ups):
 - **Immediate-debit purchases count twice in the budget.** Boursorama lists each purchase both on
@@ -448,7 +453,7 @@ Known gaps (#664 follow-ups):
   #664; typing the account as a card does not change it (#667).
 - **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
   account and no settlement tagging: Enable Banking says neither which account a card is debited
-  from nor when (#668). Cards published statement by statement are the exception (see above). The card's balance is its `XPCD` balance (the real-time amount still owed).
+  from nor when (#668). Cards published statement by statement are the exception for the payment due and the settlement tagging only (see above): they are still not linked to a current account; their settlement is found by amount among the requisition's current accounts. The card's balance is its `XPCD` balance (the real-time amount still owed).
 - **A card never stores or matches an IBAN**: a card may carry its current account's IBAN, and
   matching on it would turn that account into the card, while storing it would leave two accounts
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN

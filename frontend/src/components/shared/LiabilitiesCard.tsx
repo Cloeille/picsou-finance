@@ -108,12 +108,13 @@ function LoanProgress({ liability }: { liability: DashboardLiability }) {
 /** A card has no amortisation: what matters is the next statement, when the provider knows it. */
 function CardStatement({ liability }: { liability: DashboardLiability }) {
   const { t } = useTranslation()
-  const { paymentDueAmountEur, paymentDueDate } = liability
+  const { paymentDueAmountEur, paymentDueDate, cardNature } = liability
 
   if (paymentDueAmountEur == null && !paymentDueDate) return null
   // A due date already behind us is the last statement, already debited: say so, not "due".
   // Debited on its date: from that day on it is the last statement (as the sync counts it).
-  const settled = paymentDueDate != null && paymentDueDate <= toLocalIsoDate()
+  const settled = cardNature === 'DEFERRED_DEBIT'
+    && paymentDueDate != null && paymentDueDate <= toLocalIsoDate()
 
   return (
     <p className="text-xs text-muted-foreground">

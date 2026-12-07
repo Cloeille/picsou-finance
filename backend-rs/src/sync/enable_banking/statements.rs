@@ -51,7 +51,7 @@ pub(super) struct Card {
 }
 
 impl Card {
-    fn latest_uid(&self) -> &str {
+    pub(super) fn latest_uid(&self) -> &str {
         &self.uids[0]
     }
 }
@@ -109,10 +109,11 @@ pub(super) fn fold(
                 // A pending statement without a readable balance leaves the stored one as is.
                 owed = owed.zip(d.balance).map(|(sum, b)| sum + b);
             } else if let Some(amount) = d.balance.filter(|b| *b < Decimal::ZERO)
-                && a.is_some()
+                && a.as_ref().is_some_and(|a| !a.rows.is_empty())
             {
-                // Tagged only once the statement's purchases are imported: tagging the debit
-                // while they are missing would drop both from the budget.
+                // Tagged only once the statement's purchases are imported (its transactions
+                // answered with at least one): tagging the debit while they are missing, or on an
+                // empty answer, would drop both from the budget.
                 settled.push((statement.debit_date, amount));
             }
             if let Some(name) = &d.legacy_name {
@@ -136,6 +137,7 @@ pub(super) fn fold(
                             && r.date == row.date
                             && r.amount == row.amount
                             && r.description == row.description
+                            && r.currency == row.currency
                     });
                     match copy {
                         Some(i) => claimed[i] = true,
@@ -231,6 +233,16 @@ pub(super) async fn adopt(
     }
     live.sort_by_key(|a| a.id);
     let mut kept = live.remove(0);
+    if kept.account_type != AccountType::CreditCard {
+        // An account an earlier release made for a statement becomes the card: a peer loan may
+        // only link a cash account, so its link to this one goes.
+        db::query(
+            "UPDATE peer_loan_terms SET linked_account_id = NULL WHERE linked_account_id = $1",
+        )
+        .bind(kept.id)
+        .execute(&mut *conn)
+        .await?;
+    }
     for duplicate in &live {
         merge_into(&mut *conn, duplicate, &kept, member_id, now, zone).await?;
     }
@@ -295,6 +307,14 @@ async fn merge_into(
             .execute(&mut *conn)
             .await?;
         }
+        // A peer loan recorded from the copy keeps its cash movement: the one that stays.
+        db::query(
+            "UPDATE peer_loan_terms SET lending_transaction_id = $2 WHERE lending_transaction_id = $1",
+        )
+        .bind(copy)
+        .bind(stays)
+        .execute(&mut *conn)
+        .await?;
         db::query("DELETE FROM transaction WHERE id = $1")
             .bind(copy)
             .execute(&mut *conn)
@@ -369,6 +389,21 @@ pub(super) async fn finish(
     Ok(())
 }
 
+/// A settlement candidate: id, account, label, category and bank reference.
+type Candidate = (i64, i64, String, Option<i64>, Option<String>);
+
+/// A current-account operation a settlement may be: id, account, label, category, date, amount
+/// and bank reference.
+type SettlementRow = (
+    i64,
+    i64,
+    String,
+    Option<i64>,
+    NaiveDate,
+    Decimal,
+    Option<String>,
+);
+
 /// Days around a statement's debit date where its settlement may be booked.
 const SETTLEMENT_SLACK_DAYS: u64 = 3;
 
@@ -400,15 +435,17 @@ pub(super) async fn tag_settlements(
         return Ok(());
     };
     let (mut tagged, mut left) = (0, 0);
+    // A debit pays one statement: once taken, a later statement of the same pass looks further.
+    let mut used: Vec<i64> = Vec::new();
     for (date, amount) in cards.iter().flat_map(|c| c.settled.iter()) {
         // Amounts compare in Rust: SQLite stores them as text, where `-120.00` and
-        // `-120.00000000` differ.
-        let rows: Vec<(i64, i64, String, Option<i64>, NaiveDate, Decimal)> = db::query_as(
-            "SELECT t.id, t.account_id, t.description, t.category_id, t.date, t.amount \
-             FROM transaction t \
+        // `-120.00000000` differ. Only a current account pays a card.
+        let rows: Vec<SettlementRow> = db::query_as(
+            "SELECT t.id, t.account_id, t.description, t.category_id, t.date, t.amount, \
+             t.external_transaction_id FROM transaction t \
              JOIN account a ON a.id = t.account_id \
              WHERE a.requisition_id = $1 AND a.member_id = $2 AND a.deleted_at IS NULL \
-             AND a.type <> 'CREDIT_CARD' AND t.is_manual = false AND t.date BETWEEN $3 AND $4",
+             AND a.type = 'CHECKING' AND t.is_manual = false AND t.date BETWEEN $3 AND $4",
         )
         .bind(requisition_id)
         .bind(member_id)
@@ -420,28 +457,37 @@ pub(super) async fn tag_settlements(
         // holding the amount is the settlement.
         let matching: Vec<_> = rows
             .into_iter()
-            .filter(|(.., value)| value == amount)
+            .filter(|(id, .., value, _)| value == amount && !used.contains(id))
             .collect();
         let nearest = matching
             .iter()
-            .map(|(.., day, _)| (*day - *date).num_days().abs())
+            .map(|(_, _, _, _, day, ..)| (*day - *date).num_days().abs())
             .min();
-        let candidates: Vec<(i64, i64, String, Option<i64>)> = matching
+        let candidates: Vec<Candidate> = matching
             .into_iter()
-            .filter(|(.., day, _)| Some((*day - *date).num_days().abs()) == nearest)
-            .map(|(id, account, label, category, ..)| (id, account, label, category))
+            .filter(|(_, _, _, _, day, ..)| Some((*day - *date).num_days().abs()) == nearest)
+            .map(|(id, account, label, category, _, _, reference)| {
+                (id, account, label, category, reference)
+            })
             .collect();
-        let one_operation = candidates.first().is_some_and(|(_, account, label, _)| {
-            candidates
-                .iter()
-                .all(|(_, a, l, _)| a == account && l == label)
-        });
+        // One debit, or copies of one: the same bank reference on the same account and label.
+        // Two debits that only share an amount, a day and a label are left alone.
+        let one_operation = match candidates.as_slice() {
+            [_] => true,
+            [(_, account, label, _, Some(reference)), rest @ ..] => {
+                rest.iter().all(|(_, a, l, _, r)| {
+                    a == account && l == label && r.as_deref() == Some(reference.as_str())
+                })
+            }
+            _ => false,
+        };
         if !one_operation {
             left += 1;
             continue;
         }
         let mut changed = false;
-        for (id, _, _, category) in &candidates {
+        for (id, _, _, category, _) in &candidates {
+            used.push(*id);
             if category.is_none() {
                 db::query(
                     "UPDATE transaction SET category_id = $2 WHERE id = $1 AND category_id IS NULL",

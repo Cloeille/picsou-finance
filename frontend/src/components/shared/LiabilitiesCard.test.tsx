@@ -114,17 +114,27 @@ describe('LiabilitiesCard', () => {
   it('shows a statement already debited as the last statement, not as an amount due', () => {
     const { container } = render(
       <LiabilitiesCard
-        liabilities={[{ ...baseCard, paymentDueAmountEur: 120, paymentDueDate: '2026-10-31' }]}
+        liabilities={[{ ...baseCard, paymentDueAmountEur: 120, paymentDueDate: '2026-10-31', cardNature: 'DEFERRED_DEBIT' }]}
       />
     )
     expect(container).toHaveTextContent('dashboard.lastStatement 120 · dashboard.debitedOn formatted(2026-10-31)')
     expect(container).not.toHaveTextContent('dashboard.amountDue')
   })
 
+  it('keeps an amount due on another card whose due date has passed', () => {
+    const { container } = render(
+      <LiabilitiesCard
+        liabilities={[{ ...baseCard, paymentDueAmountEur: 120, paymentDueDate: '2026-10-31', cardNature: 'CREDIT' }]}
+      />
+    )
+    expect(container).toHaveTextContent('dashboard.amountDue')
+    expect(container).not.toHaveTextContent('dashboard.lastStatement')
+  })
+
   it('reads a statement debited today as the last statement', () => {
     const { container } = render(
       <LiabilitiesCard
-        liabilities={[{ ...baseCard, paymentDueAmountEur: 120, paymentDueDate: '2026-11-01' }]}
+        liabilities={[{ ...baseCard, paymentDueAmountEur: 120, paymentDueDate: '2026-11-01', cardNature: 'DEFERRED_DEBIT' }]}
       />
     )
     expect(container).toHaveTextContent('dashboard.lastStatement')

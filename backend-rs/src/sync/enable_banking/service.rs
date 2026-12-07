@@ -870,6 +870,9 @@ async fn upsert_all(
     let folded = statements::fold(data, asked, state.clock.today());
     let cards = statements::card_by_uid(&folded.cards);
     let mut responses = Vec::new();
+    // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
+    // purchase, so its settlement must not be tagged either.
+    let mut written: Vec<&str> = Vec::new();
     for (d, transactions) in folded.data.iter().zip(&folded.asked) {
         if let Some(card) = cards.get(d.external_id.as_str()) {
             let adopted =
@@ -896,9 +899,16 @@ async fn upsert_all(
         }
         if let Some(card) = cards.get(d.external_id.as_str()) {
             statements::finish(conn, card, req.member_id, now).await?;
+            written.push(d.external_id.as_str());
         }
     }
-    statements::tag_settlements(conn, &folded.cards, req.id, req.member_id, now).await?;
+    let written_cards: Vec<statements::Card> = folded
+        .cards
+        .iter()
+        .filter(|card| written.contains(&card.latest_uid()))
+        .cloned()
+        .collect();
+    statements::tag_settlements(conn, &written_cards, req.id, req.member_id, now).await?;
     Ok(responses)
 }
 

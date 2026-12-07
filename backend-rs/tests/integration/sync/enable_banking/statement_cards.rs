@@ -652,3 +652,63 @@ async fn two_identical_purchases_within_one_statement_are_both_kept() {
     let (a, ..) = card(&b, A_JAN).await;
     assert_eq!(operations(&b, a).await, ["A1", "A2", "A3", "A3"]);
 }
+
+#[tokio::test]
+async fn an_empty_answer_does_not_count_as_imported_purchases() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        // December's statement answers no operation this time.
+        accounts[1].3 = Vec::new();
+    })
+    .await;
+
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn a_card_taken_over_by_hand_does_not_tag_its_settlement() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let manual = stored_statement(&b, A_DEC, "-120.00", req).await;
+    picsou::db::query("UPDATE account SET is_manual = true WHERE id = $1")
+        .bind(manual)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+
+    sync(&b).await;
+
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn a_settlement_is_only_looked_for_on_a_current_account() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        // The matching debit sits on a savings account, not the current one.
+        accounts[0].1 = json!({"account_id": {"iban": "FR00SYNTHETICCURRENT"}, "name": "SYNTHETIC HOLDER",
+            "details": "LIVRET SYNTHETIC", "cash_account_type": "SVGS", "currency": "EUR"});
+    })
+    .await;
+
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn two_debits_that_only_share_amount_day_and_label_are_left_alone() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        accounts[0].3.push(debit(
+            "C2",
+            "-120.00",
+            "2025-12-31",
+            "DEBIT CARTE BANCAIRE DIFFERE",
+        ));
+    })
+    .await;
+
+    assert_eq!(settlement_category(&b).await, None);
+}
