@@ -194,15 +194,18 @@ setup is complete (the usual case: an archive comes from a working instance) the
 returns it and clears it. It is memory only: a later restart reports nothing.
 
 **`POST /api/admin/archive`** (admin session, JSON `{"passphrase", "reAuth"}`). Same proof as
-`POST /api/me/export`: `reAuth` (password, and TOTP when 2FA is on) or the `reauth_proof` cookie;
-`401 REAUTH_FAILED` otherwise. Limited like the other exports (5 per hour per user). The sealed
-file is built in a scratch folder under the data folder and streamed as
+`POST /api/me/export`: `reAuth` (`totpCode` when 2FA is on, `password` otherwise) or the
+`reauth_proof` cookie; `401 REAUTH_FAILED` otherwise. Limited like the other exports (5 per hour
+per user). The sealed file is built in a scratch folder under the data folder and streamed as
 `picsou-<date>.picsou-archive` (`application/octet-stream`, `Cache-Control: no-store`); the folder
 is deleted when the stream ends or the client drops. Works on a PostgreSQL and a SQLite source.
-In Desktop Mode, the quick-start account has a random password nobody knows: the window's gate
-stands in for the proof (`reauth::verify`, the same path as `/api/me/export`), so a request from
-the app's own window needs no `reAuth`. A browser on the same machine without the gate does need a
-password: the UI asks the user to set one in Settings first.
+In Desktop Mode the quick-start account has a random password nobody knows, so the window's gate
+can stand in for the proof (`reauth::verify`, the same path as `/api/me/export`). It does so only
+for the account autologin signs in (`desktop::autologin_admits`): the desktop password lock is
+off, the user is the primary active account, and 2FA is off. With the lock on, or for any other
+account, a request from the window needs the normal `reAuth` like any other client. A browser on
+the same machine without the gate also needs it: the UI asks the user to set a password in
+Settings first.
 
 ### Key files
 
