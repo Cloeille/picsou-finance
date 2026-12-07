@@ -151,9 +151,10 @@ asks the server to restart. It never changes the live database or key:
 |--------|--------|---------|
 | 202 | — | `{"restarting": true, "tables": n, "rows": n}`; poll `/api/setup/status` |
 | 400 | `PASSPHRASE_REQUIRED`, `PASSPHRASE_TOO_SHORT`, `WRONG_PASSPHRASE`, `NOT_AN_ARCHIVE` | nothing staged |
+| 400 | `UPLOAD_MALFORMED`, `ARCHIVE_PART_MISSING`, `PASSPHRASE_INVALID` | not multipart, no `archive` part, passphrase not UTF-8 |
 | 409 | `KEY_OVERRIDDEN` | `CRYPTO_ENCRYPTION_KEY` is set and differs from the archived key |
 | 409 | `IMPORT_UNAVAILABLE`, `IMPORT_ALREADY_STAGED`, `IMPORT_IN_PROGRESS`, `SETUP_ALREADY_STARTED` | no data folder, already staged, busy, not a fresh instance |
-| 413 | `ARCHIVE_TOO_LARGE` | over the limit, announced or not |
+| 413 | `ARCHIVE_TOO_LARGE` | over the limit, announced or not; every part counts, and the passphrase is capped at 1024 bytes |
 | 422 | `CORRUPT_ARCHIVE`, `ARCHIVE_TOO_NEW`, `VERIFICATION_FAILED` | damaged file, or a newer Picsou is needed |
 
 **Staging.** The decrypted archive goes to `<data dir>/import-pending/archive.zip` (folder 0700,

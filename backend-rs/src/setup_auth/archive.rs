@@ -104,6 +104,14 @@ fn too_large() -> AppError {
     )
 }
 
+fn malformed() -> AppError {
+    AppError::coded(
+        StatusCode::BAD_REQUEST,
+        "UPLOAD_MALFORMED",
+        "Expected a multipart/form-data body.",
+    )
+}
+
 /// The first screen only: setup not complete and no account yet. Once an account exists the
 /// instance holds data an import would have to overwrite.
 async fn require_fresh_instance(state: &AppState) -> AppResult<()> {
@@ -126,7 +134,8 @@ struct Upload {
 }
 
 /// Reads the `archive` file part and the `passphrase` text part, refusing more than `max` bytes
-/// in all, whether the request announces its length or not.
+/// in all (every part counts, the ones this route ignores too), whether the request announces its
+/// length or not.
 async fn read_upload(state: &AppState, request: Request) -> AppResult<Upload> {
     let max = state.config.archive_max_upload_bytes;
     let announced = request
@@ -137,38 +146,54 @@ async fn read_upload(state: &AppState, request: Request) -> AppResult<Upload> {
     if announced.is_some_and(|len| len > max.saturating_add(64 * 1024)) {
         return Err(too_large());
     }
-    let bad = || AppError::BadRequest("Expected a multipart/form-data body.".into());
     let mut form = Multipart::from_request(request, state)
         .await
-        .map_err(|_| bad())?;
+        .map_err(|_| malformed())?;
     let (mut archive, mut passphrase) = (None::<Vec<u8>>, None::<Vec<u8>>);
     let mut total: u64 = 0;
-    while let Some(mut field) = form.next_field().await.map_err(|_| bad())? {
-        let target = match field.name() {
-            Some(ARCHIVE_PART) => &mut archive,
-            Some(PASSPHRASE_PART) => &mut passphrase,
-            _ => continue,
-        };
+    while let Some(mut field) = form.next_field().await.map_err(|_| malformed())? {
+        let name = field.name().map(str::to_owned);
         let mut bytes = Vec::new();
-        while let Some(chunk) = field.chunk().await.map_err(|_| bad())? {
-            total += chunk.len() as u64;
-            if total > max
-                || (field.name() == Some(PASSPHRASE_PART) && bytes.len() > MAX_PASSPHRASE_BYTES)
-            {
+        while let Some(chunk) = field.chunk().await.map_err(|_| malformed())? {
+            total = total.saturating_add(chunk.len() as u64);
+            if total > max {
                 return Err(too_large());
             }
-            bytes.extend_from_slice(&chunk);
+            match name.as_deref() {
+                Some(ARCHIVE_PART) => bytes.extend_from_slice(&chunk),
+                Some(PASSPHRASE_PART) => {
+                    if bytes.len() + chunk.len() > MAX_PASSPHRASE_BYTES {
+                        return Err(too_large());
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                _ => {}
+            }
         }
-        *target = Some(bytes);
+        match name.as_deref() {
+            Some(ARCHIVE_PART) => archive = Some(bytes),
+            Some(PASSPHRASE_PART) => passphrase = Some(bytes),
+            _ => {}
+        }
     }
     let passphrase = passphrase
         .map(String::from_utf8)
         .transpose()
-        .map_err(|_| AppError::BadRequest("The passphrase must be UTF-8 text.".into()))?
+        .map_err(|_| {
+            AppError::coded(
+                StatusCode::BAD_REQUEST,
+                "PASSPHRASE_INVALID",
+                "The passphrase must be UTF-8 text.",
+            )
+        })?
         .unwrap_or_default();
     Ok(Upload {
         archive: archive.ok_or_else(|| {
-            AppError::BadRequest(format!("Required part '{ARCHIVE_PART}' is not present."))
+            AppError::coded(
+                StatusCode::BAD_REQUEST,
+                "ARCHIVE_PART_MISSING",
+                format!("Required part '{ARCHIVE_PART}' is not present."),
+            )
         })?,
         passphrase,
     })

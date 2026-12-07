@@ -204,7 +204,7 @@ async fn a_refused_archive_stages_nothing_and_asks_for_no_restart() {
             None,
             Some(PASSPHRASE),
             StatusCode::BAD_REQUEST,
-            "",
+            "ARCHIVE_PART_MISSING",
         ),
     ];
     for (what, file, passphrase, status, code) in cases {
@@ -278,6 +278,97 @@ async fn an_import_is_limited_but_not_by_the_one_mebibyte_cap_of_anonymous_route
         .send()
         .await;
     assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// A multipart body of `(name, bytes)` parts, sent as chunks so the request announces no length.
+fn streamed(parts: &[(&str, Vec<u8>)]) -> (String, reqwest::Body) {
+    let mut body = Vec::new();
+    for (name, bytes) in parts {
+        body.extend_from_slice(
+            format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n")
+                .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    let chunks: Vec<Result<Vec<u8>, std::io::Error>> =
+        body.chunks(16 * 1024).map(|c| Ok(c.to_vec())).collect();
+    (
+        format!("multipart/form-data; boundary={BOUNDARY}"),
+        reqwest::Body::wrap_stream(futures::stream::iter(chunks)),
+    )
+}
+
+#[tokio::test]
+async fn every_part_counts_against_the_upload_limit_even_one_the_route_ignores() {
+    let (app, _home) = app_with(&[("PICSOU_ARCHIVE_MAX_UPLOAD_BYTES", "2000000")]).await;
+    let client = app.client();
+    let (content_type, body) = streamed(&[
+        ("unrelated", vec![b'x'; 2_100_000]),
+        ("passphrase", PASSPHRASE.as_bytes().to_vec()),
+    ]);
+    let res = client
+        .post("/api/setup/import-archive")
+        .body(&content_type, body)
+        .send()
+        .await;
+    assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", res.text());
+    assert_eq!(res.json()["code"], "ARCHIVE_TOO_LARGE");
+}
+
+#[tokio::test]
+async fn the_passphrase_limit_does_not_depend_on_how_the_body_is_cut_into_chunks() {
+    let (app, _home) = app_with(&[]).await;
+    let client = app.client();
+    let (content_type, body) = streamed(&[
+        ("archive", b"PICSOUA1 not really".to_vec()),
+        ("passphrase", vec![b'p'; 1025]),
+    ]);
+    let res = client
+        .post("/api/setup/import-archive")
+        .body(&content_type, body)
+        .send()
+        .await;
+    assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", res.text());
+    assert_eq!(res.json()["code"], "ARCHIVE_TOO_LARGE");
+
+    let (content_type, body) = streamed(&[
+        ("archive", b"PICSOUA1 not really".to_vec()),
+        ("passphrase", vec![b'p'; 1024]),
+    ]);
+    let res = client
+        .post("/api/setup/import-archive")
+        .body(&content_type, body)
+        .send()
+        .await;
+    assert_ne!(res.status, StatusCode::PAYLOAD_TOO_LARGE, "{}", res.text());
+}
+
+#[tokio::test]
+async fn malformed_uploads_carry_a_stable_code() {
+    let (app, _home) = app_with(&[]).await;
+    let client = app.client();
+
+    let res = client
+        .post("/api/setup/import-archive")
+        .body("application/json", b"{}".to_vec())
+        .send()
+        .await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    assert_eq!(res.json()["code"], "UPLOAD_MALFORMED");
+
+    let (content_type, body) = streamed(&[
+        ("archive", b"whatever".to_vec()),
+        ("passphrase", vec![0xff, 0xfe, 0xfd]),
+    ]);
+    let res = client
+        .post("/api/setup/import-archive")
+        .body(&content_type, body)
+        .send()
+        .await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    assert_eq!(res.json()["code"], "PASSPHRASE_INVALID");
 }
 
 #[tokio::test]
