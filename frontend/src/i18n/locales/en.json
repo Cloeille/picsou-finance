@@ -1632,6 +1632,8 @@
       "syncedToast_other": "Yomoni synced: {{count}} contracts",
       "scopeNote": "Only Suravenir life-insurance contracts with a single active discretionary compartment are synced in this first version. Operations and historical balances are not imported yet.",
       "errors": {
+        "noImportableContract": "No Yomoni contract is available to import.",
+        "statusFailed": "Could not load the Yomoni connection status.",
         "invalidCredentials": "Yomoni refused this email or password. Check your credentials and try again.",
         "reauthRequired": "Your Yomoni session expired or was revoked. Sign in again to resume syncing.",
         "authChallenge": "This Yomoni sign-in requires an authentication challenge that is not supported yet.",

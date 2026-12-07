@@ -1269,6 +1269,8 @@
       "syncedToast_other": "Yomoni synchronisiert: {{count}} Verträge",
       "scopeNote": "Diese erste Version synchronisiert nur Suravenir-Lebensversicherungsverträge mit einem aktiven Vermögensverwaltungs-Kompartiment. Transaktionen und historische Stände werden noch nicht importiert.",
       "errors": {
+        "noImportableContract": "Es ist kein Yomoni-Vertrag zum Importieren verfügbar.",
+        "statusFailed": "Der Status der Yomoni-Verbindung konnte nicht geladen werden.",
         "invalidCredentials": "Yomoni hat diese E-Mail-Adresse oder dieses Passwort abgelehnt. Prüfen Sie Ihre Zugangsdaten und versuchen Sie es erneut.",
         "reauthRequired": "Ihre Yomoni-Sitzung ist abgelaufen oder wurde widerrufen. Melden Sie sich erneut an.",
         "authChallenge": "Diese Yomoni-Anmeldung erfordert eine zusätzliche Prüfung, die noch nicht unterstützt wird.",

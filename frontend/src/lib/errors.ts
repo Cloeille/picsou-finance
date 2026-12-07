@@ -283,6 +283,7 @@ export function formatCryptoExchangeError(err: unknown, t: TFunc, fallbackKey?: 
 }
 
 const YOMONI_ERROR_KEYS: Record<string, string> = {
+  NO_IMPORTABLE_CONTRACT: 'sync.yomoni.errors.noImportableContract',
   INVALID_CREDENTIALS: 'sync.yomoni.errors.invalidCredentials',
   REAUTH_REQUIRED: 'sync.yomoni.errors.reauthRequired',
   AUTH_CHALLENGE: 'sync.yomoni.errors.authChallenge',

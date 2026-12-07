@@ -7,7 +7,8 @@ and sign in with the email address and password used for the Yomoni customer
 space. The first sync imports each supported contract as an assurance-vie
 account. Subsequent syncs update its balance, net invested amount, paid-in
 amount, scheduled payment and fund holdings. User edits to the account name and
-opening date are preserved.
+opening date are preserved. Reconnecting with only previously deleted contracts returns
+`NO_IMPORTABLE_CONTRACT` and does not create a new connection.
 
 The connector supports Suravenir assurance-vie contracts with exactly one compartment, which must be active and
 discretionary (`DISCRETIONARY` / `USED`). It fetches and checks the

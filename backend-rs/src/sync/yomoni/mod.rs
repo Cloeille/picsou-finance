@@ -136,7 +136,7 @@ async fn mark_status(
     revision: &str,
     status: &str,
     now: DateTime<Utc>,
-) {
+) -> AppResult<()> {
     let res = db::query(
         "UPDATE yomoni_connection SET status = $3, updated_at = $4, \
          revision = CASE WHEN $3 = 'REAUTH_REQUIRED' THEN $5 ELSE revision END \
@@ -148,12 +148,18 @@ async fn mark_status(
     .bind(now)
     .bind(uuid::Uuid::new_v4().to_string())
     .execute(db)
-    .await;
-    if let Err(err) = res {
-        tracing::error!(
-            "Yomoni: could not record connection status {status} for member {member_id}: {err}"
-        );
+    .await?;
+    if res.rows_affected() != 1 {
+        return Err(superseded_sync());
     }
+    Ok(())
+}
+
+fn superseded_sync() -> AppError {
+    AppError::status(
+        StatusCode::CONFLICT,
+        "The Yomoni connection changed during the sync. Retry the sync.",
+    )
 }
 
 async fn status(
@@ -300,80 +306,66 @@ async fn resync(state: &AppState, member_id: i64) -> AppResult<usize> {
             "Yomoni refused the stored session. Sign in again.",
         ));
     }
-    let refresh = match state.crypto.decrypt(&current.refresh_token) {
-        Ok(token) => token,
-        Err(_) => {
-            tracing::error!("Yomoni: stored refresh token unreadable for member {member_id}");
-            mark_status(
-                &state.db,
-                member_id,
-                &current.revision,
-                STATUS_REAUTH_REQUIRED,
-                state.clock.now(),
-            )
-            .await;
-            return Err(AppError::coded(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                CODE_REAUTH_REQUIRED,
-                "Could not decrypt the stored Yomoni session. Sign in again.",
-            ));
-        }
-    };
+    let result = refresh_and_import(state, member_id, &current).await;
+    if let Err(err) = &result {
+        let status = if matches!(err, AppError::Coded { code, .. } if code == CODE_REAUTH_REQUIRED)
+        {
+            STATUS_REAUTH_REQUIRED
+        } else {
+            STATUS_ERROR
+        };
+        mark_status(
+            &state.db,
+            member_id,
+            &current.revision,
+            status,
+            state.clock.now(),
+        )
+        .await?;
+    }
+    result
+}
 
-    let cognito_url = state.config.sync_url("yomoni-cognito");
-    let api_url = state.config.sync_url("yomoni-api");
-    let tokens = match client::authenticate(
+async fn refresh_and_import(
+    state: &AppState,
+    member_id: i64,
+    current: &Session,
+) -> AppResult<usize> {
+    let refresh = state.crypto.decrypt(&current.refresh_token).map_err(|_| {
+        tracing::error!("Yomoni: stored refresh token unreadable for member {member_id}");
+        AppError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            CODE_REAUTH_REQUIRED,
+            "Could not decrypt the stored Yomoni session. Sign in again.",
+        )
+    })?;
+    let tokens = client::authenticate(
         &state.sync.yomoni.http,
-        cognito_url,
+        state.config.sync_url("yomoni-cognito"),
         AuthFlow::Refresh {
             refresh_token: &refresh,
         },
     )
-    .await
-    {
-        Ok(tokens) => tokens,
-        Err(err) => {
-            let next_status = if matches!(
-                &err,
-                AppError::Coded { code, .. } if code == CODE_REAUTH_REQUIRED
-            ) {
-                STATUS_REAUTH_REQUIRED
-            } else {
-                STATUS_ERROR
-            };
-            mark_status(
-                &state.db,
-                member_id,
-                &current.revision,
-                next_status,
-                state.clock.now(),
-            )
-            .await;
-            return Err(err);
-        }
-    };
-
-    let portfolio = match client::fetch(&state.sync.yomoni.http, api_url, &tokens.id_token).await {
-        Ok(portfolio) => portfolio,
-        Err(err) => {
-            mark_status(
-                &state.db,
-                member_id,
-                &current.revision,
-                STATUS_ERROR,
-                state.clock.now(),
-            )
-            .await;
-            return Err(err);
-        }
-    };
-
-    let encrypted = match tokens.refresh_token {
-        Some(token) if !token.is_empty() => state.crypto.encrypt(&token)?,
-        _ => current.refresh_token,
-    };
-    let contracts =
-        commit_resync(state, member_id, &current.revision, &encrypted, &portfolio).await?;
+    .await?;
+    let portfolio = client::fetch(
+        &state.sync.yomoni.http,
+        state.config.sync_url("yomoni-api"),
+        &tokens.id_token,
+    )
+    .await?;
+    let encrypted = tokens
+        .refresh_token
+        .filter(|token| !token.is_empty())
+        .map(|token| state.crypto.encrypt(&token))
+        .transpose()?;
+    let contracts = commit_resync(
+        state,
+        member_id,
+        &current.revision,
+        encrypted.as_deref().unwrap_or(&current.refresh_token),
+        &portfolio,
+    )
+    .await?;
     tracing::info!("Yomoni sync complete for member {member_id}: {contracts} contract(s) updated");
     Ok(contracts)
 }
@@ -401,6 +393,13 @@ async fn commit_connect(
     }
     let now = state.clock.now();
     let imported = write_portfolio(state, &mut tx.as_handle(), member_id, portfolio, now).await?;
+    if imported == 0 {
+        return Err(AppError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "NO_IMPORTABLE_CONTRACT",
+            "There are no Yomoni contracts available to import.",
+        ));
+    }
     let revision = uuid::Uuid::new_v4().to_string();
     db::query(
         "INSERT INTO yomoni_connection \
@@ -447,10 +446,7 @@ async fn commit_resync(
     .execute(&mut tx)
     .await?;
     if claimed.rows_affected() != 1 {
-        return Err(AppError::status(
-            StatusCode::CONFLICT,
-            "The Yomoni connection changed during the sync. Retry the sync.",
-        ));
+        return Err(superseded_sync());
     }
     let imported = write_portfolio(state, &mut tx.as_handle(), member_id, portfolio, now).await?;
     tx.commit().await?;

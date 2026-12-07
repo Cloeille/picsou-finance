@@ -551,7 +551,7 @@ describe('AddAccountModal SimpleFIN wizard', () => {
   })
 })
 
-describe.each(['wise', 'amex', 'corum', 'sofidy'])('AddAccountModal %s wizard', (key) => {
+describe.each(['wise', 'amex', 'corum', 'sofidy', 'yomoni'])('AddAccountModal %s wizard', (key) => {
   it('lists the source, opens the connector and closes after authentication', () => {
     const onOpenChange = vi.fn()
     render(<AddAccountModal open onOpenChange={onOpenChange} />)

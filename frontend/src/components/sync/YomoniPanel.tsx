@@ -14,7 +14,7 @@ import {
   useSyncYomoni,
   useDisconnectYomoni,
 } from '@/features/sync/hooks'
-import { extractErrorMessage, formatYomoniError } from '@/lib/errors'
+import { formatYomoniError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/utils'
 
 const STATUS_ERROR = 'ERROR'
@@ -32,7 +32,7 @@ export function YomoniPanel({ onConnected }: YomoniPanelProps = {}) {
   const [error, setError] = useState<string | null>(null)
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false)
 
-  const { data: status, isLoading: statusLoading } = useYomoniStatus()
+  const { data: status, isLoading: statusLoading, error: statusError, refetch } = useYomoniStatus()
 
   const isConnected = status?.connected ?? false
   const needsReauth = status?.status === STATUS_REAUTH_REQUIRED
@@ -42,25 +42,30 @@ export function YomoniPanel({ onConnected }: YomoniPanelProps = {}) {
   const syncMutation = useSyncYomoni()
   const disconnectMutation = useDisconnectYomoni()
 
-  async function handleConnect(e: React.FormEvent) {
+  function handleConnect(e: React.FormEvent) {
     e.preventDefault()
     if (!email.trim() || !password) return
     setError(null)
-    try {
-      const result = await connectMutation.mutateAsync({
-        username: email.trim(),
-        password,
-      })
-      setPassword('')
-      toast.success(t('sync.yomoni.syncedToast', { count: result.contracts }))
-      onConnected?.()
-    } catch (err: unknown) {
-      setError(formatYomoniError(err, t, 'sync.yomoni.errors.connectFailed'))
-    }
+    connectMutation.mutate({ username: email.trim(), password }, {
+      onSuccess: (result) => {
+        setPassword('')
+        toast.success(t('sync.yomoni.syncedToast', { count: result.contracts }))
+        onConnected?.()
+      },
+      onError: (err) => setError(formatYomoniError(err, t, 'sync.yomoni.errors.connectFailed')),
+    })
   }
 
   if (statusLoading) {
     return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+  }
+  if (!status && statusError) {
+    return (
+      <div role="alert" className="space-y-2">
+        <p>{formatYomoniError(statusError, t, 'sync.yomoni.errors.statusFailed')}</p>
+        <Button variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
+      </div>
+    )
   }
 
   const loginForm = (
@@ -207,7 +212,7 @@ export function YomoniPanel({ onConnected }: YomoniPanelProps = {}) {
           },
           onError: (err: unknown) => {
             setShowDisconnectConfirm(false)
-            setError(extractErrorMessage(err, t('sync.yomoni.errors.disconnectFailed')))
+            setError(formatYomoniError(err, t, 'sync.yomoni.errors.disconnectFailed'))
           },
         })}
         loading={disconnectMutation.isPending}

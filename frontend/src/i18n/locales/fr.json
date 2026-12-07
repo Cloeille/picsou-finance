@@ -1632,6 +1632,8 @@
       "syncedToast_other": "Yomoni synchronisé : {{count}} contrats",
       "scopeNote": "Seuls les contrats d'assurance-vie Suravenir dotés d'un compartiment actif en gestion pilotée sont synchronisés dans cette première version. Les opérations et l'historique ne sont pas encore importés.",
       "errors": {
+        "noImportableContract": "Aucun contrat Yomoni disponible à importer.",
+        "statusFailed": "Impossible de charger le statut de la connexion Yomoni.",
         "invalidCredentials": "Yomoni a refusé cette adresse e-mail ou ce mot de passe. Vérifiez vos identifiants et réessayez.",
         "reauthRequired": "Votre session Yomoni a expiré ou a été révoquée. Reconnectez-vous pour reprendre la synchronisation.",
         "authChallenge": "Cette connexion Yomoni demande une étape de vérification supplémentaire qui n'est pas encore prise en charge.",

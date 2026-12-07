@@ -1,6 +1,9 @@
 //! Yomoni assurance-vie: /api/yomoni over HTTP, Cognito and portfolio API stubbed with wiremock
 //! (YOMONI_COGNITO_URL, YOMONI_API_URL).
 
+mod gate;
+
+use gate::CognitoGate;
 use std::time::Duration;
 
 use picsou::ledger::sidecar::SyncStatus;
@@ -31,9 +34,20 @@ struct Yomoni {
 impl Yomoni {
     async fn start() -> Self {
         let cognito = MockServer::start().await;
+        let url = cognito.uri();
+        Self::with_cognito(cognito, url).await
+    }
+
+    async fn gated() -> (Self, CognitoGate) {
+        let cognito = MockServer::start().await;
+        let gate = CognitoGate::start(cognito.uri()).await;
+        (Self::with_cognito(cognito, gate.url.clone()).await, gate)
+    }
+
+    async fn with_cognito(cognito: MockServer, url: String) -> Self {
         let api = MockServer::start().await;
         let app = TestApp::builder()
-            .env("YOMONI_COGNITO_URL", cognito.uri())
+            .env("YOMONI_COGNITO_URL", url)
             .env("YOMONI_API_URL", api.uri())
             .with_admin()
             .spawn()
@@ -409,6 +423,81 @@ async fn revoked_or_unreadable_refresh_token_marks_reauth_required_and_skips_fur
 }
 
 #[tokio::test]
+async fn snapshot_write_failure_rolls_back_the_import_and_can_be_retried() {
+    let y = Yomoni::start().await;
+    let (member_id, client) = y.member("alice").await;
+    y.stub_login("id-1", "refresh-1").await;
+    y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
+        .await;
+    assert_eq!(
+        connect(&client, "alice@example.com", "pw").await.status,
+        StatusCode::OK
+    );
+    let initial = y.connection_row(member_id).await.unwrap();
+    let db = &y.app.state.db;
+    let account_id: i64 = picsou::db::query_scalar("SELECT id FROM account WHERE member_id = $1")
+        .bind(member_id)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    // Reject the final write, after the new session, account and holdings have been staged.
+    let drop_trigger = if db.is_sqlite() {
+        picsou::db::query("CREATE TRIGGER reject_snapshot BEFORE INSERT ON balance_snapshot BEGIN SELECT RAISE(ABORT, 'snapshot rejected'); END")
+            .execute(db).await.unwrap();
+        "DROP TRIGGER reject_snapshot"
+    } else {
+        picsou::db::query("CREATE FUNCTION fail_snapshot() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'snapshot rejected'; END; $$ LANGUAGE plpgsql")
+            .execute(db).await.unwrap();
+        picsou::db::query("CREATE TRIGGER reject_snapshot BEFORE INSERT ON balance_snapshot FOR EACH ROW EXECUTE FUNCTION fail_snapshot()")
+            .execute(db).await.unwrap();
+        "DROP TRIGGER reject_snapshot ON balance_snapshot"
+    };
+    y.stub_refresh("refresh-1", "id-2").await;
+    y.stub_portfolio("id-2", 240.0, 180.0, two_supports(150.0, 90.0))
+        .await;
+    assert_eq!(
+        client.post("/api/yomoni/sync").send().await.status,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        y.connection_row(member_id).await.unwrap(),
+        (initial.0, initial.1, "ERROR".to_owned())
+    );
+    let account_balance: Decimal =
+        picsou::db::query_scalar("SELECT current_balance FROM account WHERE id = $1")
+            .bind(account_id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    let snapshot_balance: Decimal =
+        picsou::db::query_scalar("SELECT balance FROM balance_snapshot WHERE account_id = $1")
+            .bind(account_id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    let holding = picsou::ledger::holdings::find_by_account_and_ticker(db, account_id, ISIN_A)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(account_balance, Decimal::new(150, 0));
+    assert_eq!(snapshot_balance, account_balance);
+    assert_eq!(holding.provider_value_eur, Some(Decimal::new(100, 0)));
+    picsou::db::query(drop_trigger).execute(db).await.unwrap();
+    assert_eq!(
+        client.post("/api/yomoni/sync").send().await.status,
+        StatusCode::OK
+    );
+    assert_eq!(y.connection_row(member_id).await.unwrap().2, "CONNECTED");
+    let new_balance: Decimal =
+        picsou::db::query_scalar("SELECT balance FROM balance_snapshot WHERE account_id = $1")
+            .bind(account_id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    assert_eq!(new_balance, Decimal::new(240, 0));
+}
+
+#[tokio::test]
 async fn last_account_deletion_removes_connection_and_soft_deleted_contract_is_not_resurrected() {
     let y = Yomoni::start().await;
     let (member_id, client) = y.member("alice").await;
@@ -448,8 +537,9 @@ async fn last_account_deletion_removes_connection_and_soft_deleted_contract_is_n
 
     // Reconnecting must not resurrect the soft-deleted account.
     let reconnect = connect(&client, "alice@example.com", "pw").await;
-    assert_eq!(reconnect.status, StatusCode::OK);
-    assert_eq!(reconnect.json(), json!({ "contracts": 0 }));
+    assert_eq!(reconnect.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reconnect.json()["code"], "NO_IMPORTABLE_CONTRACT");
+    assert!(y.connection_row(member_id).await.is_none());
     assert!(
         picsou::ledger::accounts::find_all_by_member(&y.app.state.db, member_id)
             .await
@@ -490,8 +580,12 @@ async fn disconnect_member_isolation_rate_limit_and_mcp_sync_status() {
 
     // Rate limit (6/min) blocks the 7th connect/sync call while allowing status/disconnect.
     y.pass_rate_limit();
+    y.stub_refresh("refresh-secret-value", "id-1").await;
     for _ in 0..6 {
-        let _ = alice.post("/api/yomoni/sync").send().await;
+        assert_eq!(
+            alice.post("/api/yomoni/sync").send().await.status,
+            StatusCode::OK
+        );
     }
     assert_eq!(
         alice.post("/api/yomoni/sync").send().await.status,
@@ -550,15 +644,7 @@ async fn database_stays_writable_while_yomoni_http_calls_are_in_flight() {
 
 #[tokio::test]
 async fn resync_overtaken_by_disconnect_does_not_resurrect_connection_or_write_accounts() {
-    let cognito = MockServer::start().await;
-    let api = MockServer::start().await;
-    let app = TestApp::builder()
-        .env("YOMONI_COGNITO_URL", cognito.uri())
-        .env("YOMONI_API_URL", api.uri())
-        .with_admin()
-        .spawn()
-        .await;
-    let y = Yomoni { app, cognito, api };
+    let (y, gate) = Yomoni::gated().await;
     let (member_id, client) = y.member("alice").await;
     y.stub_login("id-1", "refresh-1").await;
     y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
@@ -571,9 +657,9 @@ async fn resync_overtaken_by_disconnect_does_not_resurrect_connection_or_write_a
     // Pause the refresh call in flight so disconnect finishes before resync tries to commit.
     y.cognito.reset().await;
     y.api.reset().await;
-    let (slow_refresh, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+    let slow_refresh = ResponseTemplate::new(200).set_body_json(json!({
         "AuthenticationResult": { "IdToken": "id-2" }
-    })));
+    }));
     Mock::given(method("POST"))
         .respond_with(slow_refresh)
         .mount(&y.cognito)
@@ -583,13 +669,12 @@ async fn resync_overtaken_by_disconnect_does_not_resurrect_connection_or_write_a
 
     let sync_fut = client.post("/api/yomoni/sync").send();
     let disconnect_meanwhile = async {
-        asked.notified().await;
         assert_eq!(
             client.delete("/api/yomoni/connection").send().await.status,
             StatusCode::NO_CONTENT
         );
     };
-    let (sync_res, ()) = tokio::join!(sync_fut, disconnect_meanwhile);
+    let (sync_res, ()) = gate.during(sync_fut, disconnect_meanwhile).await;
     assert_eq!(sync_res.status, StatusCode::CONFLICT, "{}", sync_res.text());
     assert!(y.connection_row(member_id).await.is_none());
 
@@ -606,15 +691,7 @@ async fn resync_overtaken_by_disconnect_does_not_resurrect_connection_or_write_a
 
 #[tokio::test]
 async fn overlapping_resync_cannot_clobber_newer_resync_status_or_token() {
-    let cognito = MockServer::start().await;
-    let api = MockServer::start().await;
-    let app = TestApp::builder()
-        .env("YOMONI_COGNITO_URL", cognito.uri())
-        .env("YOMONI_API_URL", api.uri())
-        .with_admin()
-        .spawn()
-        .await;
-    let y = Yomoni { app, cognito, api };
+    let (y, gate) = Yomoni::gated().await;
     let (member_id, client) = y.member("alice").await;
     y.stub_login("id-1", "refresh-1").await;
     y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
@@ -629,9 +706,9 @@ async fn overlapping_resync_cannot_clobber_newer_resync_status_or_token() {
     // clobber Sync A's CONNECTED status back to REAUTH_REQUIRED.
     y.cognito.reset().await;
     y.api.reset().await;
-    let (slow_fail, asked) = Slow::answering(ResponseTemplate::new(400).set_body_json(json!({
+    let slow_fail = ResponseTemplate::new(400).set_body_json(json!({
         "__type": "NotAuthorizedException"
-    })));
+    }));
     Mock::given(method("POST"))
         .and(body_partial_json(
             json!({ "AuthFlow": "REFRESH_TOKEN_AUTH" }),
@@ -654,12 +731,11 @@ async fn overlapping_resync_cannot_clobber_newer_resync_status_or_token() {
 
     let slow_sync_fut = client.post("/api/yomoni/sync").send();
     let fast_sync_meanwhile = async {
-        asked.notified().await;
         let fast = client.post("/api/yomoni/sync").send().await;
         assert_eq!(fast.status, StatusCode::OK, "{}", fast.text());
     };
-    let (slow_res, ()) = tokio::join!(slow_sync_fut, fast_sync_meanwhile);
-    assert_eq!(slow_res.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (slow_res, ()) = gate.during(slow_sync_fut, fast_sync_meanwhile).await;
+    assert_eq!(slow_res.status, StatusCode::CONFLICT);
 
     let (stored_token, _, status) = y.connection_row(member_id).await.expect("connection");
     assert_eq!(status, "CONNECTED");
@@ -671,11 +747,11 @@ async fn overlapping_resync_cannot_clobber_newer_resync_status_or_token() {
 
 #[tokio::test]
 async fn disconnect_cancels_the_first_sign_in() {
-    let y = Yomoni::start().await;
+    let (y, gate) = Yomoni::gated().await;
     let (member_id, client) = y.member("alice").await;
-    let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+    let slow = ResponseTemplate::new(200).set_body_json(json!({
         "AuthenticationResult": {"IdToken": "id-1", "RefreshToken": "refresh-1"}
-    })));
+    }));
     Mock::given(method("POST"))
         .respond_with(slow)
         .mount(&y.cognito)
@@ -683,13 +759,14 @@ async fn disconnect_cancels_the_first_sign_in() {
     y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
         .await;
     let cancel = async {
-        asked.notified().await;
         assert_eq!(
             client.delete("/api/yomoni/connection").send().await.status,
             StatusCode::NO_CONTENT
         );
     };
-    let (response, ()) = tokio::join!(connect(&client, "alice@example.com", "pw"), cancel);
+    let (response, ()) = gate
+        .during(connect(&client, "alice@example.com", "pw"), cancel)
+        .await;
     assert_eq!(response.status, StatusCode::CONFLICT);
     assert!(y.connection_row(member_id).await.is_none());
     let count: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account WHERE member_id = $1")
@@ -702,7 +779,7 @@ async fn disconnect_cancels_the_first_sign_in() {
 
 #[tokio::test]
 async fn terminal_refresh_failure_invalidates_an_inflight_success() {
-    let y = Yomoni::start().await;
+    let (y, gate) = Yomoni::gated().await;
     let (member_id, client) = y.member("alice").await;
     y.stub_login("id-1", "refresh-1").await;
     y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
@@ -712,9 +789,9 @@ async fn terminal_refresh_failure_invalidates_an_inflight_success() {
         StatusCode::OK
     );
     y.cognito.reset().await;
-    let (slow, asked) = Slow::answering(ResponseTemplate::new(200).set_body_json(json!({
+    let slow = ResponseTemplate::new(200).set_body_json(json!({
         "AuthenticationResult": {"IdToken": "id-2"}
-    })));
+    }));
     Mock::given(method("POST"))
         .respond_with(slow)
         .up_to_n_times(1)
@@ -729,13 +806,14 @@ async fn terminal_refresh_failure_invalidates_an_inflight_success() {
     y.stub_portfolio("id-2", 220.0, 120.0, two_supports(120.0, 100.0))
         .await;
     let revoked = async {
-        asked.notified().await;
         assert_eq!(
             client.post("/api/yomoni/sync").send().await.status,
             StatusCode::UNPROCESSABLE_ENTITY
         );
     };
-    let (response, ()) = tokio::join!(client.post("/api/yomoni/sync").send(), revoked);
+    let (response, ()) = gate
+        .during(client.post("/api/yomoni/sync").send(), revoked)
+        .await;
     assert_eq!(response.status, StatusCode::CONFLICT);
     assert_eq!(
         y.connection_row(member_id).await.unwrap().2,

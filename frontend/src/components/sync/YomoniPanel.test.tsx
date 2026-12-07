@@ -50,7 +50,7 @@ function renderPanel(props: { onConnected?: () => void } = {}) {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  return render(<YomoniPanel {...props} />, { wrapper: Wrapper })
+  return { ...render(<YomoniPanel {...props} />, { wrapper: Wrapper }), client }
 }
 
 async function fillAndSubmit(email: string, password: string, buttonKey = 'sync.yomoni.connect') {
@@ -68,6 +68,39 @@ describe('YomoniPanel', () => {
     apiPost.mockReset()
     apiDelete.mockReset()
     toastSuccess.mockReset()
+  })
+
+  it('retries an unavailable status before offering sign-in', async () => {
+    apiGet.mockRejectedValueOnce({ response: { status: 500 } }).mockResolvedValue(DISCONNECTED)
+    renderPanel()
+    expect(await screen.findByText('sync.yomoni.errors.statusFailed')).toBeInTheDocument()
+    expect(screen.queryByLabelText('sync.yomoni.email')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(await screen.findByLabelText('sync.yomoni.email')).toBeInTheDocument()
+  })
+
+  it('ignores a successful sign-in callback after its panel unmounts', async () => {
+    const onConnected = vi.fn()
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    apiGet.mockResolvedValue(DISCONNECTED)
+    apiPost.mockReturnValue(pending.then(() => ({ data: { contracts: 1 } })))
+    const panel = renderPanel({ onConnected })
+    await fillAndSubmit('alice@example.com', 'pw')
+    await waitFor(() => expect(apiPost).toHaveBeenCalled())
+    panel.unmount()
+    finish()
+    await waitFor(() => expect(panel.client.isMutating()).toBe(0))
+    expect(onConnected).not.toHaveBeenCalled()
+  })
+
+  it('translates a server error on disconnect', async () => {
+    apiGet.mockResolvedValue(connected())
+    apiDelete.mockRejectedValue({ response: { status: 500, data: { detail: 'An unexpected error occurred' } } })
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.yomoni.disconnect' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'common.delete' }))
+    expect(await screen.findByText('sync.yomoni.errors.disconnectFailed')).toBeInTheDocument()
   })
 
   describe('disconnected', () => {
@@ -105,6 +138,7 @@ describe('YomoniPanel', () => {
     })
 
     it.each([
+      ['NO_IMPORTABLE_CONTRACT', 'sync.yomoni.errors.noImportableContract'],
       ['INVALID_CREDENTIALS', 'sync.yomoni.errors.invalidCredentials'],
       ['AUTH_CHALLENGE', 'sync.yomoni.errors.authChallenge'],
       ['UNSUPPORTED_CONTRACT', 'sync.yomoni.errors.unsupportedContract'],

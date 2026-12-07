@@ -1269,6 +1269,8 @@
       "syncedToast_other": "Yomoni sincronizado: {{count}} contratos",
       "scopeNote": "Esta primera versión solo sincroniza contratos de seguro de vida Suravenir con un único compartimento activo de gestión delegada. Las operaciones y el historial aún no se importan.",
       "errors": {
+        "noImportableContract": "No hay ningún contrato de Yomoni disponible para importar.",
+        "statusFailed": "No se pudo cargar el estado de la conexión de Yomoni.",
         "invalidCredentials": "Yomoni rechazó este correo electrónico o contraseña. Comprueba tus credenciales e inténtalo de nuevo.",
         "reauthRequired": "Tu sesión de Yomoni ha caducado o fue revocada. Vuelve a iniciar sesión para continuar.",
         "authChallenge": "Este inicio de sesión en Yomoni requiere una verificación adicional aún no compatible.",
