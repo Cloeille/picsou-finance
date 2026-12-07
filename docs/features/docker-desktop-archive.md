@@ -185,12 +185,23 @@ It checks the target again, so an account created since the staging makes the im
 instead of overwriting it, then places the archive as `import-archive` does. One outcome per
 staged import, held by the process that applied it:
 
-- done: staging removed, the archived key is loaded (a `CRYPTO_ENCRYPTION_KEY` in the
-  environment always wins and was already checked), outcome `done` with the table and row counts.
-- failed: the data and keys stay as they were (the import already rolls back), the staging folder
-  moves to `backups/<unix-seconds>-failed-import/` (deleted if it cannot move: it is never applied
-  twice), outcome `failed` with the error `code`. The server still starts.
+- done: the staging folder is renamed out of `import-pending` (to `.picsou-applied-<unix-seconds>`)
+  and then deleted, so a folder that cannot be deleted is never applied a second time. The
+  archived key is loaded (a `CRYPTO_ENCRYPTION_KEY` in the environment always wins and was already
+  checked). Outcome `done` with the table and row counts.
+- failed, for an import whose rollback completed: the data and keys stay as they were, the staging
+  folder moves to `backups/<unix-seconds>-failed-import/` (deleted if it cannot move: it is never
+  applied twice), outcome `failed` with the error `code`. The server still starts.
 - PostgreSQL unreachable: neither; the start fails and the staging is kept for the next start.
+- Unknown state: the start fails with the error, the staging folder and any key already placed are
+  kept, and no `failed` outcome is reported. This covers `CommitUnknown` (the `COMMIT` reply was
+  lost, so the rows may be stored and only the archived key decrypts them) and
+  `RollbackIncomplete` (a step of the rollback failed, so the previous data is not guaranteed).
+  Check which rows the database holds and which key matches them, as the error says. If the rows
+  are the imported ones, delete `import-pending` and keep the archived key. If they are the old
+  ones, delete `import-pending` and put the old key back from `backups/`. Without that, the next
+  start applies the staging again: on stored rows it reports `TARGET_NOT_EMPTY` and sets the
+  staging aside, with the archived key in place.
 
 **`GET /api/setup/status`** gains `archiveImport`, absent when there is nothing to say:
 `{"state": "pending"}` (staged, restarting), `{"state": "done", "tables": n, "rows": n}` or

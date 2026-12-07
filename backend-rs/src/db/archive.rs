@@ -1643,6 +1643,8 @@ pub enum ImportOutcome {
 /// The folder (inside the data folder) holding an import waiting for the next start.
 pub const STAGING_DIR: &str = "import-pending";
 const STAGED_ARCHIVE: &str = "archive.zip";
+/// An applied staging folder is renamed to this prefix plus a timestamp before it is deleted.
+const RETIRED_PREFIX: &str = ".picsou-applied-";
 
 /// Checks everything about an uploaded archive that needs no access to the target's database
 /// (passphrase, format, migration, key, the archived database itself) and stages it for the next
@@ -1706,11 +1708,15 @@ async fn place_in_staging(
 /// of overwriting data. On SQLite the old, empty files go to `backups/`; on PostgreSQL the key
 /// files do.
 ///
-/// Done: the staging folder is removed and the key just placed is the one to use.
-/// Failed: the previous data stays (the import rolls back), the staging folder moves to
+/// Done: the staging folder is retired (renamed out of `import-pending`, then removed) and the
+/// key just placed is the one to use.
+/// Failed: the rollback completed, so the previous data stays; the staging folder moves to
 /// `backups/<unix-secs>-failed-import/` and the outcome carries a stable code.
-/// An unreachable PostgreSQL is neither: the staging is kept and the start fails, so the next
-/// start tries again.
+/// An unreachable PostgreSQL, an unknown `COMMIT` result ([`ArchiveError::CommitUnknown`]) and a
+/// rollback that could not finish ([`ArchiveError::RollbackIncomplete`]) are neither: the staging
+/// and any key already placed are kept and the start fails with the error, which names the key
+/// files. The next start tries again; after an unknown commit that already stored the rows it
+/// reports `TARGET_NOT_EMPTY` and sets the staging aside, with the imported key in place.
 pub async fn apply_pending(
     config: &crate::config::Config,
     now: chrono::DateTime<chrono::Utc>,
@@ -1744,14 +1750,27 @@ pub async fn apply_pending(
     };
     let outcome = import_staged(&zip, target, config.archive_env.env()).await;
     drop(zip);
+    settle_applied(&data_dir, &staging, now, outcome)
+}
+
+/// What the start does with the result of applying the staged import.
+///
+/// Done: the staging leaves the pending namespace first (a rename), then is deleted as far as it
+/// can be, so a folder that cannot be deleted never makes the next start apply the import again
+/// and report a false failure.
+/// An unreachable PostgreSQL, an unknown `COMMIT` result and an incomplete rollback are errors:
+/// the start stops, the staging and any key already placed stay where they are, and the error
+/// names what to reconcile. Any other error is a confirmed rollback: the previous data is kept
+/// and the staging is set aside.
+fn settle_applied(
+    data_dir: &Path,
+    staging: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+    outcome: Result<ImportReport, ArchiveError>,
+) -> Result<Option<ImportOutcome>, ArchiveError> {
     match outcome {
         Ok(report) => {
-            if let Err(error) = std::fs::remove_dir_all(&staging) {
-                tracing::error!(
-                    "the staged import was applied but its folder cannot be removed ({error}): remove {} before the next start",
-                    staging.display()
-                );
-            }
+            retire_staging(data_dir, staging, now);
             tracing::info!(
                 "Applied the staged archive import: {} tables, {} rows",
                 report.tables,
@@ -1765,10 +1784,39 @@ pub async fn apply_pending(
         Err(ArchiveError::Import { table, source }) if table == "<connection>" => {
             Err(ArchiveError::Import { table, source })
         }
+        Err(
+            error @ (ArchiveError::CommitUnknown { .. } | ArchiveError::RollbackIncomplete { .. }),
+        ) => {
+            tracing::error!(
+                "The staged archive import left the database or the keys in an unknown state, the start is stopped: {error}"
+            );
+            Err(error)
+        }
         Err(error) => {
             tracing::error!("The staged archive import failed, the previous data is kept: {error}");
-            Ok(Some(set_aside(&data_dir, &staging, now, error.code())))
+            Ok(Some(set_aside(data_dir, staging, now, error.code())))
         }
+    }
+}
+
+/// Takes an applied staging folder out of `import-pending` and deletes it. When the rename fails
+/// the folder is deleted in place; when that fails too the error says what to remove by hand.
+fn retire_staging(data_dir: &Path, staging: &Path, now: chrono::DateTime<chrono::Utc>) {
+    let mut retired = data_dir.join(format!("{RETIRED_PREFIX}{}", now.timestamp()));
+    let mut attempt = 1;
+    while retired.exists() {
+        attempt += 1;
+        retired = data_dir.join(format!("{RETIRED_PREFIX}{}-{attempt}", now.timestamp()));
+    }
+    let folder = match std::fs::rename(staging, &retired) {
+        Ok(()) => retired,
+        Err(_) => staging.to_path_buf(),
+    };
+    if let Err(error) = std::fs::remove_dir_all(&folder) {
+        tracing::error!(
+            "the staged import was applied but its folder cannot be removed ({error}): remove {} by hand",
+            folder.display()
+        );
     }
 }
 
@@ -2041,6 +2089,91 @@ mod tests {
         assert!(matches!(err, ArchiveError::TooLarge { .. }), "{err}");
         assert_eq!(err.code(), "ARCHIVE_TOO_LARGE");
         assert!(unpack_bounded(&zip, 100_000).is_ok());
+    }
+
+    fn staged(dir: &Path) -> PathBuf {
+        let staging = dir.join(STAGING_DIR);
+        std::fs::create_dir_all(&staging).expect("staging");
+        std::fs::write(staging.join(STAGED_ARCHIVE), b"zip").expect("zip");
+        staging
+    }
+
+    fn the_time() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::from_timestamp(1_790_000_000, 0).expect("a time")
+    }
+
+    #[test]
+    fn an_unknown_commit_or_an_incomplete_rollback_stops_the_start_and_keeps_the_staging() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-settle").expect("dir");
+        let staging = staged(&dir.0);
+        let unknown = ArchiveError::CommitUnknown {
+            keys: " (keys)".into(),
+        };
+        let incomplete = ArchiveError::RollbackIncomplete {
+            primary: Box::new(corrupt("x")),
+            failures: vec!["a key".into()],
+        };
+        for (what, error) in [
+            ("unknown commit", unknown),
+            ("incomplete rollback", incomplete),
+        ] {
+            let outcome = settle_applied(&dir.0, &staging, the_time(), Err(error));
+            assert!(outcome.is_err(), "{what}: the start must stop");
+            assert!(
+                staging.join(STAGED_ARCHIVE).is_file(),
+                "{what}: staging kept"
+            );
+            assert!(!dir.0.join("backups").exists(), "{what}: nothing set aside");
+        }
+    }
+
+    #[test]
+    fn a_confirmed_rollback_sets_the_staging_aside_and_the_start_goes_on() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-aside").expect("dir");
+        let staging = staged(&dir.0);
+        let outcome = settle_applied(&dir.0, &staging, the_time(), Err(corrupt("x")));
+        assert!(matches!(
+            outcome,
+            Ok(Some(ImportOutcome::Failed {
+                code: "CORRUPT_ARCHIVE"
+            }))
+        ));
+        assert!(!staging.exists());
+        assert!(dir.0.join("backups/1790000000-failed-import").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_applied_staging_that_cannot_be_deleted_is_not_applied_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-retire").expect("dir");
+        let staging = staged(&dir.0);
+        let stuck = staging.join("stuck");
+        std::fs::create_dir(&stuck).expect("stuck");
+        std::fs::write(stuck.join("file"), b"x").expect("file");
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+
+        let report = ImportReport {
+            tables: 1,
+            rows: 2,
+            backup_dir: None,
+            enablebanking_key: false,
+        };
+        let outcome = settle_applied(&dir.0, &staging, the_time(), Ok(report));
+        let left = dir
+            .0
+            .join(format!("{RETIRED_PREFIX}1790000000"))
+            .join("stuck");
+        // Undo the lock first so the scratch folder can be removed whatever the assertions say.
+        let _ = std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o700));
+        assert!(matches!(
+            outcome,
+            Ok(Some(ImportOutcome::Done { tables: 1, rows: 2 }))
+        ));
+        assert!(
+            !staging.exists(),
+            "the next start must not find a pending import"
+        );
     }
 
     #[test]
