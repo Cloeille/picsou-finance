@@ -110,7 +110,7 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
             })
             .catch((err: unknown) => {
               setError(
-                getErrorDetail(err) || (err as { message?: string })?.message || t('sync.banks.initiateError'),
+                formatApiError(err, t, 'sync.banks.initiateError'),
                 extractTypedErrorCode(err),
               )
             })
@@ -120,7 +120,7 @@ export function BankWizard({ onDone, onBack }: { onDone: () => void; onBack: () 
         },
         onError: (err: unknown) => {
           setError(
-            getErrorDetail(err) || (err as { message?: string })?.message || t('sync.banks.initiateError'),
+            formatApiError(err, t, 'sync.banks.initiateError'),
             extractTypedErrorCode(err),
           )
         },
