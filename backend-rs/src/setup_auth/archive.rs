@@ -155,6 +155,12 @@ async fn read_upload(state: &AppState, request: Request) -> AppResult<Upload> {
     while let Some(mut field) = form.next_field().await.map_err(|_| malformed())? {
         let name = field.name().map(str::to_owned);
         let mut bytes = Vec::new();
+        if name.as_deref() == Some(ARCHIVE_PART) {
+            // The announced length is already capped near `max`: sizing once avoids the copy of
+            // a doubling buffer. A chunked request announces nothing and grows as it reads.
+            let reserve = announced.map_or(0, |len| len.min(max));
+            bytes.reserve_exact(usize::try_from(reserve).unwrap_or(0));
+        }
         while let Some(chunk) = field.chunk().await.map_err(|_| malformed())? {
             total = total.saturating_add(chunk.len() as u64);
             if total > max {

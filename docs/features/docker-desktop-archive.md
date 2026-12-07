@@ -144,8 +144,10 @@ other setup routes (10 per minute per IP). The body is not capped by the 1 MiB a
 by `PICSOU_ARCHIVE_MAX_UPLOAD_BYTES` (default 192 MiB); one upload at a time. The file is held in
 memory while it is opened: it is decrypted in place, then the database inside is read beside it
 and refused above the same limit once decompressed (`413 ARCHIVE_TOO_LARGE`). The peak is about
-twice the limit, which the default keeps under the 512 MiB `mem_limit` of the `app` service in
-`docker/docker-compose.yml`. An instance with a bigger database and more memory raises the limit.
+twice the limit when the request announces its length (the buffer is sized once). A chunked
+request grows its buffer by doubling and can need more for a moment. For the announced case the
+default stays under the 512 MiB `mem_limit` of the `app` service in `docker/docker-compose.yml`.
+An instance with a bigger database and more memory raises the limit.
 The commands (`import-archive`) read the file from disk and keep the 1 GiB entry cap.
 
 The route runs every check that needs no access to the target, then **stages** the archive and
