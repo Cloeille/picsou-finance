@@ -6,7 +6,7 @@ See [`CONTRIBUTING.md`](../CONTRIBUTING.md#commands).
 
 ## Architecture
 
-Layout: browse `frontend/src/`. `components/ui/` is shadcn-generated: do not edit it.
+Layout: browse `frontend/src/`. `components/ui/` is shadcn-generated: avoid one-off product styling in it. App-wide primitive standards are allowed; see `docs/conventions/frontend.md`.
 
 ## Key patterns
 

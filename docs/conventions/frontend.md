@@ -2,7 +2,7 @@
 
 ## Stack and layout
 
-Versions and dependencies: `frontend/package.json`. Source layout: browse `frontend/src/`. Components in `components/ui/` are shadcn-generated: do not edit them.
+Versions and dependencies: `frontend/package.json`. Source layout: browse `frontend/src/`. Components in `components/ui/` are shadcn-generated: avoid one-off product styling in them. App-wide primitive standards are allowed; see the shadcn/ui note in the styling section.
 
 ## State management
 
@@ -228,7 +228,7 @@ e2e specs (which need a browser) and fail. Keep unit tests under `src/`, e2e und
 - **Never create API functions in components** — all API calls go in `features/*/api.ts`.
 - **Never create hooks outside `features/`** — domain hooks live in `features/*/hooks.ts`. Only generic UI hooks (like `use-mobile`) go in `hooks/`.
 - **Never use Redux, Context, or global state for server data** — TanStack Query only.
-- **Never edit files in `components/ui/`** — these are shadcn/ui generated. Customize via theme tokens or the shadcn CLI. In particular, never inflate a primitive's radius away from the shadcn scale (e.g. `rounded-lg`→`rounded-full` on `Button`, `rounded-lg`→`rounded-2xl` on `DropdownMenu`).
+- **Do not add one-off product styling in `components/ui/`** — these are shadcn/ui generated. App-wide primitive standards are allowed; document them in this file. Customize via theme tokens or the shadcn CLI. In particular, never inflate a primitive's radius away from the shadcn scale (e.g. `rounded-lg`→`rounded-full` on `Button`, `rounded-lg`→`rounded-2xl` on `DropdownMenu`).
 - **Never hardcode `rounded-full` / `rounded-xl` / `rounded-2xl` on interactive text controls** (buttons, filter chips, tabs, segmented items, menu items) or use a `rounded-full` className to override a shadcn primitive. Shape follows the `--radius` theme and lives in the `components/ui` primitives. `rounded-full` is only for avatars, switches, badges, and status dots.
 - **Never use icon libraries other than `@phosphor-icons/react`.**
 - **Never hardcode user-visible strings** — always use `useTranslation()`.
