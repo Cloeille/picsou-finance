@@ -181,6 +181,8 @@
     },
     "inContract": "Im Vertrag",
     "inContractHint": "Interner Vorgang des Lebensversicherungsvertrags: Er zählt nicht zu deinem Budget.",
+    "notInBudget": "Nicht im Budget",
+    "notInBudgetHint": "Zählt nicht zu deinem Budget: Derselbe Betrag wird bereits auf einem anderen Konto oder innerhalb einer Anlage gezählt.",
     "lifeContract": {
       "title": "Vertrag",
       "openedAt": "Eröffnet am",

@@ -194,6 +194,8 @@
     },
     "inContract": "Inside the contract",
     "inContractHint": "Internal operation of the life insurance contract: it does not count in your budget.",
+    "notInBudget": "Not in budget",
+    "notInBudgetHint": "Does not count in your budget: the same money is already counted on another account or inside an investment.",
     "lifeContract": {
       "title": "Contract",
       "openedAt": "Opened on",

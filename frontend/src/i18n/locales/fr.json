@@ -194,6 +194,8 @@
     },
     "inContract": "Dans le contrat",
     "inContractHint": "Opération interne au contrat d'assurance-vie : elle ne compte pas dans votre budget.",
+    "notInBudget": "Hors budget",
+    "notInBudgetHint": "Ne compte pas dans votre budget : la même somme est déjà comptée sur un autre compte ou à l'intérieur d'un placement.",
     "lifeContract": {
       "title": "Contrat",
       "openedAt": "Ouvert le",
