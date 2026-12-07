@@ -17,12 +17,52 @@ function hits(entries: readonly (readonly [string, string])[], rx: RegExp): stri
   return out
 }
 
+// Matches whole import declarations, so a specifier list split over several lines is still caught.
+// Lines only locate the match for the diagnostic.
+const FORBIDDEN_IMPORT = new RegExp(
+  [
+    String.raw`\bfrom\s*(['"])@\/lib\/api-client\1`,
+    String.raw`\bimport\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{[^}]*\b(?:useQuery|useQueries|useInfiniteQuery|useSuspenseQuery|useMutation)\b[^}]*\}\s*from\s*(['"])@tanstack\/react-query\2`,
+  ].join('|'),
+  'g',
+)
+
+function blankComments(content: string): string {
+  return content
+    .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
+    .replace(/(?<!:)\/\/.*$/gm, '')
+}
+
+function importHits(entries: readonly (readonly [string, string])[], rx: RegExp): string[] {
+  const out: string[] = []
+  for (const [file, content] of entries) {
+    const code = blankComments(content)
+    for (const match of code.matchAll(rx)) {
+      const line = code.slice(0, match.index).split('\n').length
+      out.push(`${file}:${line}: ${match[0].replace(/\s+/g, ' ').slice(0, 100)}`)
+    }
+  }
+  return out
+}
+
 describe('frontend layer guardrails', () => {
+  it('detects forbidden imports over complete declarations, single or multi-line', () => {
+    const found = (code: string) => importHits([['x.tsx', code]], FORBIDDEN_IMPORT).length
+    expect(found(`import { useQuery } from '@tanstack/react-query'`)).toBe(1)
+    expect(found(`import {\n  useQuery,\n  useMutation,\n} from '@tanstack/react-query'`)).toBe(1)
+    expect(found(`import {\n  type QueryKey,\n  useQueries,\n} from "@tanstack/react-query"`)).toBe(1)
+    expect(found(`import {\n  api,\n} from '@/lib/api-client'`)).toBe(1)
+    expect(found(`import { useQueryClient } from '@tanstack/react-query'`)).toBe(0)
+    expect(found(`import {\n  useQueryClient,\n  type QueryKey,\n} from '@tanstack/react-query'`)).toBe(0)
+    expect(found(`// import { useQuery } from '@tanstack/react-query'`)).toBe(0)
+    expect(found(`/*\nimport {\n  useQuery,\n} from '@tanstack/react-query'\n*/`)).toBe(0)
+    expect(importHits([['x.tsx', `const a = 1\nimport {\n  useQuery,\n} from '@tanstack/react-query'`]], FORBIDDEN_IMPORT)[0]).toMatch(/^x\.tsx:2: /)
+  })
+
   it('keeps API calls and TanStack query hooks in features/, out of pages and components', () => {
     const appUi = sources.filter(([file]) => /^(pages|components)\//.test(file) && !file.startsWith('components/ui/'))
-    const rx = /from '@\/lib\/api-client'|import \{[^}]*\b(?:useQuery|useQueries|useInfiniteQuery|useSuspenseQuery|useMutation)\b[^}]*\} from '@tanstack\/react-query'/
     expect(
-      hits(appUi, rx),
+      importHits(appUi, FORBIDDEN_IMPORT),
       'Put the call in features/<domain>/api.ts and the hook in features/<domain>/hooks.ts; pages and components consume the hook.',
     ).toEqual([])
   })
