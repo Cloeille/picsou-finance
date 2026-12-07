@@ -96,8 +96,9 @@ runs `python -m unittest discover` in the image, from the checkout mounted read-
 with the test-only helpers the image does not ship mounted back in.
 
 The checkout is mounted read-only, so a test must not write next to itself. A test that needs a
-live account or a real login is a script, not a `test_*.py` module, so discovery runs nothing
-from it. Targets: `test-sidecar` and `test-sidecar-base` in the `Makefile`.
+live account or a real login is a script whose file name does not match `test*.py` (unittest
+imports `testlogin.py` too, and runs its top level), so discovery does not import it. Targets:
+`test-sidecar` and `test-sidecar-base` in the `Makefile`.
 
 ## Running tests
 
