@@ -91,9 +91,20 @@ in `eslint.config.js` rather than hand-edited. Do not add disables inside those 
 ## Adding a browser-sidecar provider
 
 Browser-sidecar providers share one set of session hooks and one panel. Adding a provider does not mean
-copying hooks: add an entry to `sidecarProviders` in `frontend/src/features/sync/providers.ts` (copy a
-neighbouring entry such as `cic`), and mount `SidecarSessionPanel` (`frontend/src/components/sync/SidecarSessionPanel.tsx`).
-A provider that deviates from the standard contract writes its own API object in `features/sync/api.ts`.
+copying hooks. For a standard provider:
+
+1. Add `export const <id>Api = sidecarApi<...>('/<id>')` in `frontend/src/features/sync/api.ts`.
+   A provider that deviates from the standard contract writes its own API object there instead.
+2. Add a query key to `syncKeys` in `frontend/src/features/sync/keys.ts`.
+3. Add an entry to `sidecarProviders` in `frontend/src/features/sync/providers.ts` (copy a
+   neighbouring entry such as `cic`, which spreads `loginFlow(cicApi)`).
+4. Add the slug to `BANK_CONNECTOR_IDS` and a key to `SIDECAR_PROVIDER_TO_CONNECTOR_ID` in
+   `frontend/src/lib/connector-report.ts`. Type-checking fails until both exist.
+5. Mount `SidecarSessionPanel` (`frontend/src/components/sync/SidecarSessionPanel.tsx`) with a
+   `translationPrefix` of `sync.<id>`. Add the `sync.<id>.*` keys to every file in `frontend/src/i18n/locales/`.
+
+`SidecarProviderId` is derived from the `sidecarProviders` keys: do not declare a separate ID type.
+Status and login types are needed only when a provider deviates from the shared contract.
 
 ## API client
 
