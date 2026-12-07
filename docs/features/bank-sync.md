@@ -405,8 +405,11 @@ Known gaps (#664 follow-ups):
 - **Some purchases count nowhere.** Until the card's next sync after its current account is
   deleted; until the current account's first or next read for the card's purchases a sync brings
   while the bank refuses that account's rows (another current account of the session then sets the
-  date); for good after the card is retyped, by the member or the bank (its rows keep the flag),
-  after hiding a current account that is not a copy, or for a card drawn on an account outside the
+  date); for good once the card is no longer an immediate-debit card while its rows keep the
+  flag: a Caisse d'Epargne or La Banque Postale sync that reports it as another type, or the member
+  retyping it to a type other than `CHECKING` on Enable Banking (Enable Banking never retypes a
+  stored card, and turns a card set back to `CHECKING` into a card again on its next sync); after
+  hiding a current account that is not a copy, or for a card drawn on an account outside the
   session while another current account is in it.
 - **Some purchases count twice:** those between two current accounts' oldest rows, when the card
   draws on the one with the longer history; and, from the card's next sync on, those a current
