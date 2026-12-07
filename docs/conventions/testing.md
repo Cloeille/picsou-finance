@@ -28,7 +28,7 @@ mod tests {
   are several tests, or one loop that names the failing case in the assertion message.
 - **A parser of outside content gets a robustness test**: the synthetic page, mangled
   (truncated, a character removed, multi-byte and markup characters inserted), must never panic
-  and never hang (`assert_never_panics` in `tests/integration/native_sidecars_a.rs`).
+  and never hang (`assert_never_panics` in `backend-rs/tests/integration/native_sidecars_a.rs`).
 
 ## Backend: integration tests
 
@@ -65,8 +65,8 @@ async fn a_member_only_sees_their_own_accounts() {
 
 Some tests exist to fail a build that breaks a project rule (unique migration versions in
 `backend-rs/src/db/flyway.rs`, checksums and `schema.tsv` in
-`tests/integration/foundation/migrations.rs`, `no_floats.rs`, `routes.rs`). Keep them, and add one
-when a rule can be checked.
+`backend-rs/tests/integration/foundation/migrations.rs`, `no_floats.rs`, `routes.rs`). Keep them,
+and add one when a rule can be checked.
 
 ### The HTTP contract harness
 

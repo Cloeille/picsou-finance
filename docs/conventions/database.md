@@ -122,7 +122,7 @@ Reads outside a transaction use the WAL reader pool and are not affected.
     the database as it was at its first read. On SQLite it is a WAL snapshot on a reader of its
     own, with slots apart from the read pool; on PostgreSQL, a repeatable-read transaction. The
     data export streams from one, at the pace of its download, without ever holding the writer.
-  - The test helper `tests/integration/writer_free.rs` proves a flow follows the rule: a stubbed
+  - The test helper `backend-rs/tests/integration/writer_free.rs` proves a flow follows the rule: a stubbed
     provider answers slowly, and writes made from then until the flow is done have to go through
     (`stays_writable_while`). It says something on SQLite only, so it counts in the
     `PICSOU_TEST_DB=sqlite` run. Add a case with every flow that calls a provider and writes.
