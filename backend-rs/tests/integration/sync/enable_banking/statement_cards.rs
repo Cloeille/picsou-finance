@@ -6,6 +6,7 @@
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::enable_banking::requisitions::RequisitionStatus;
 use picsou::sync::enable_banking::resync_all_reporting;
+use reqwest::StatusCode;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
@@ -57,6 +58,14 @@ async fn sync_with(b: &Bank, change: impl FnOnce(&mut Vec<Resource>)) {
 
 /// As `sync_with`, the transactions of the `failing` uids answering an error.
 async fn sync_failing(b: &Bank, change: impl FnOnce(&mut Vec<Resource>), failing: &[&str]) {
+    mount(b, change, failing).await;
+    let result = resync_all_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+}
+
+/// Mounts the session, after `change` adjusted its resources, the transactions of the `failing`
+/// uids answering an error.
+async fn mount(b: &Bank, change: impl FnOnce(&mut Vec<Resource>), failing: &[&str]) {
     let mut accounts: Vec<Resource> = vec![
         (
             CURRENT,
@@ -136,8 +145,6 @@ async fn sync_failing(b: &Bank, change: impl FnOnce(&mut Vec<Resource>), failing
             .await;
     }
     empty_catalog(&b.server).await;
-    let result = resync_all_reporting(&b.app.state, b.member_id).await;
-    assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
 }
 
 async fn linked(b: &Bank) -> i64 {
@@ -224,12 +231,72 @@ async fn operations(b: &Bank, account_id: i64) -> Vec<String> {
 }
 
 async fn settlement_category(b: &Bank) -> Option<String> {
+    let mut categories = categories(b, "C1").await;
+    assert_eq!(categories.len(), 1);
+    categories.remove(0)
+}
+
+/// The category of each current-account operation with the bank reference `reference`.
+async fn categories(b: &Bank, reference: &str) -> Vec<Option<String>> {
     picsou::db::query_scalar(
         "SELECT c.slug FROM transaction t JOIN account a ON a.id = t.account_id \
          LEFT JOIN category c ON c.id = t.category_id \
-         WHERE a.external_account_id = $1 AND t.external_transaction_id = 'C1'",
+         WHERE a.external_account_id = $1 AND t.external_transaction_id = $2 ORDER BY t.date",
     )
     .bind(CURRENT)
+    .bind(reference)
+    .fetch_all(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// A peer loan to a synthetic counterparty, lent through `lent_with` and its cash on `linked`.
+async fn peer_loan(b: &Bank, linked: Option<i64>, lent_with: Option<i64>) -> i64 {
+    let db = &b.app.state.db;
+    let account: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color, \
+         created_at, updated_at) VALUES ($1, 'Lent', 'PEER_LOAN', 'EUR', 70, true, '#000000', now(), now()) \
+         RETURNING id",
+    )
+    .bind(b.member_id)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let counterparty: i64 = picsou::db::query_scalar(
+        "INSERT INTO peer_counterparty (member_id, name) VALUES ($1, 'Synthetic friend') RETURNING id",
+    )
+    .bind(b.member_id)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO peer_loan_terms (account_id, counterparty_id, principal, lent_at, \
+         linked_account_id, lending_transaction_id) VALUES ($1, $2, 70, '2025-12-01', $3, $4)",
+    )
+    .bind(account)
+    .bind(counterparty)
+    .bind(linked)
+    .bind(lent_with)
+    .execute(db)
+    .await
+    .unwrap();
+    account
+}
+
+async fn peer_loan_link(b: &Bank, loan: i64) -> Option<i64> {
+    picsou::db::query_scalar("SELECT linked_account_id FROM peer_loan_terms WHERE account_id = $1")
+        .bind(loan)
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap()
+}
+
+async fn operation_id(b: &Bank, account_id: i64, reference: &str) -> i64 {
+    picsou::db::query_scalar(
+        "SELECT id FROM transaction WHERE account_id = $1 AND external_transaction_id = $2",
+    )
+    .bind(account_id)
+    .bind(reference)
     .fetch_one(&b.app.state.db)
     .await
     .unwrap()
@@ -710,5 +777,113 @@ async fn two_debits_that_only_share_amount_day_and_label_are_left_alone() {
     })
     .await;
 
-    assert_eq!(settlement_category(&b).await, None);
+    assert_eq!(categories(&b, "C1").await, vec![None]);
+    assert_eq!(categories(&b, "C2").await, vec![None]);
+}
+
+#[tokio::test]
+async fn two_debits_with_one_reference_either_side_of_the_debit_date_are_left_alone() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        accounts[0].3 = vec![
+            debit(
+                "C1",
+                "-120.00",
+                "2025-12-30",
+                "DEBIT CARTE BANCAIRE DIFFERE",
+            ),
+            debit(
+                "C1",
+                "-120.00",
+                "2026-01-01",
+                "DEBIT CARTE BANCAIRE DIFFERE",
+            ),
+        ];
+    })
+    .await;
+
+    assert_eq!(categories(&b, "C1").await, vec![None, None]);
+}
+
+#[tokio::test]
+async fn the_sync_answer_shows_the_statement_just_written() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    mount(&b, |_| {}, &[]).await;
+
+    let synced = b.admin.post(&format!("/api/sync/{req}/retry")).send().await;
+
+    assert_eq!(synced.status, StatusCode::OK);
+    let body = synced.json();
+    let card = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == PRODUCT_A)
+        .expect("card A in the answer");
+    assert_eq!(card["paymentDueDate"], "2026-01-31");
+    assert_eq!(d(&card["paymentDueAmount"].to_string()), d("80"));
+}
+
+#[tokio::test]
+async fn merging_keeps_a_repayment_on_the_operation_that_stays() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let first = stored_statement(&b, A_DEC, "-120.00", req).await;
+    let second = stored_statement(&b, A_JAN, "-80.00", req).await;
+    stored_operation(&b, first, "A1", "-70.00").await;
+    stored_operation(&b, second, "A1", "-70.00").await;
+    let copy = operation_id(&b, second, "A1").await;
+    let loan = peer_loan(&b, None, None).await;
+    picsou::db::query(
+        "INSERT INTO peer_loan_repayment (account_id, paid_on, amount, cash_transaction_id, \
+         cash_leg_owned) VALUES ($1, '2025-12-31', 70, $2, false)",
+    )
+    .bind(loan)
+    .bind(copy)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+
+    sync(&b).await;
+
+    let repaid_with: Option<i64> = picsou::db::query_scalar(
+        "SELECT cash_transaction_id FROM peer_loan_repayment WHERE account_id = $1",
+    )
+    .bind(loan)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(repaid_with, Some(operation_id(&b, first, "A1").await));
+}
+
+#[tokio::test]
+async fn a_peer_loan_link_goes_once_its_account_becomes_the_card() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let statement = stored_statement(&b, A_JAN, "-80.00", req).await;
+    let loan = peer_loan(&b, Some(statement), None).await;
+
+    sync(&b).await;
+
+    assert_eq!(card(&b, A_JAN).await.1, "CREDIT_CARD");
+    assert_eq!(peer_loan_link(&b, loan).await, None);
+}
+
+#[tokio::test]
+async fn a_peer_loan_link_stays_on_an_account_left_a_current_account() {
+    let b = bank().await;
+    let req = linked(&b).await;
+    let statement = stored_statement(&b, A_JAN, "10.00", req).await;
+    let loan = peer_loan(&b, Some(statement), None).await;
+
+    sync_with(&b, |accounts| {
+        // January's balance cannot be read: the account waits as a current account.
+        accounts[2].2 = json!([]);
+    })
+    .await;
+
+    assert_eq!(card(&b, A_JAN).await.1, "CHECKING");
+    assert_eq!(peer_loan_link(&b, loan).await, Some(statement));
 }

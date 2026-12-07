@@ -901,21 +901,31 @@ async fn upsert_all(
                 continue;
             }
         }
-        if let Some((response, account)) =
+        let Some((mut response, mut account)) =
             upsert_account(state, conn, d, req, transactions.as_ref()).await?
-        {
-            if d.account_type == AccountType::Checking
-                && account.account_type == AccountType::Checking
-            {
-                current_accounts.push(account.id);
-            }
-            responses.push(response);
-            saved.push(account);
-        }
+        else {
+            // Skipped (deleted or taken over by hand since `adopt` read it): nothing written.
+            continue;
+        };
         if let Some(card) = cards.get(d.external_id.as_str()) {
-            statements::finish(conn, card, req.member_id, now).await?;
+            if let Some(finished) = statements::finish(conn, card, req.member_id, now).await? {
+                // The response shows the statement just written, not the one stored before.
+                response = state
+                    .sync
+                    .enable_banking
+                    .accounts
+                    .to_response(state, conn, &finished)
+                    .await?;
+                account = finished;
+            }
             written.push(d.external_id.as_str());
         }
+        if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
+        {
+            current_accounts.push(account.id);
+        }
+        responses.push(response);
+        saved.push(account);
     }
     let written_cards: Vec<statements::Card> = folded
         .cards

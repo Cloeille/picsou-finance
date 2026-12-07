@@ -394,7 +394,8 @@ its debt counted after the current account had paid it, and two accounts appeare
 `balances::statement_of` recognises such a resource (a `CARD` with an identification hash whose
 `details` ends with a parseable date-time) and records `AccountData.statement`: the card key (the
 hash) and the debit date. For it, a product containing `DEBIT DIFF` (La Banque Postale's wording) gives
-the `DEFERRED_DEBIT` nature, and the product is the name; a card published statement by statement
+the `DEFERRED_DEBIT` nature, and the product is the name (without a product, the resource's `name`,
+then `Card`); a card published statement by statement
 is debited later by construction, so the fold does not depend on that nature. `statements.rs` then folds the statements of one card before
 the upsert:
 
@@ -410,10 +411,11 @@ the upsert:
   statement account still live. A card with an account taken over by hand (#560) is left alone:
   nothing is merged, re-pointed, renamed nor created next to it. Moving operations drops one the card already holds only
   when its reference, date, label and amount match (references can be reused, V88), keeping a
-  category the user set by hand on the copy that goes when the one that stays has none (when
-  both were set by hand, the card's own wins), and moving a peer loan recorded from the copy to
-  the one that stays; a debt linked to the merged account follows it to the
-  card (a peer loan, which may only link a cash account, is unlinked as before); operations two
+  category the user set by hand on the copy that goes unless the one that stays was also set by
+  hand (an automatic category gives way), and moving a peer loan lent or repaid through the copy
+  to the one that stays; a debt linked to the merged account follows it to the
+  card. A peer loan, which may only link a cash account, is unlinked once the account is written
+  as a card, not while it waits as a current account (no readable balance yet); operations two
   statements both list are kept once.
 - **Balance = what is still to be debited**: the sum of the statements whose debit date is after
   today; a settled statement owes nothing. A pending statement without a readable balance leaves the
@@ -488,7 +490,7 @@ Known gaps (#664 follow-ups):
   until a later sync recognises it.
 - **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
   account and no settlement tagging: Enable Banking says neither which account a card is debited
-  from nor when (#668). Cards published statement by statement are the exception for the payment due and the settlement tagging only (see above): they are still not linked to a current account; their settlement is found by amount among the requisition's current accounts. The card's balance is its `XPCD` balance (the real-time amount still owed).
+  from nor when (#668). The balance of such a card is its `XPCD` balance (the real-time amount still owed). Cards published statement by statement are the exception for the payment due, the settlement tagging and the balance (see above): their balance is the sum of the statements still to be debited (`OTHR`); they are still not linked to a current account, and their settlement is found by amount among the requisition's current accounts.
 - **A card never stores or matches an IBAN**: a card may carry its current account's IBAN, and
   matching on it would turn that account into the card, while storing it would leave two accounts
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN

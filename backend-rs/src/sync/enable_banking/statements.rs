@@ -174,6 +174,30 @@ pub(super) fn fold(
     folded
 }
 
+/// Deletes an operation the card account already holds. A peer loan lent or repaid through the
+/// copy keeps its cash movement: the operation that stays.
+async fn drop_copy(conn: &mut DbHandle<'_>, copy: i64, stays: i64) -> Result<(), EbError> {
+    db::query(
+        "UPDATE peer_loan_terms SET lending_transaction_id = $2 WHERE lending_transaction_id = $1",
+    )
+    .bind(copy)
+    .bind(stays)
+    .execute(&mut *conn)
+    .await?;
+    db::query(
+        "UPDATE peer_loan_repayment SET cash_transaction_id = $2 WHERE cash_transaction_id = $1",
+    )
+    .bind(copy)
+    .bind(stays)
+    .execute(&mut *conn)
+    .await?;
+    db::query("DELETE FROM transaction WHERE id = $1")
+        .bind(copy)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Whether the folded entry of a card may be written.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Adopted {
@@ -233,16 +257,6 @@ pub(super) async fn adopt(
     }
     live.sort_by_key(|a| a.id);
     let mut kept = live.remove(0);
-    if kept.account_type != AccountType::CreditCard {
-        // An account an earlier release made for a statement becomes the card: a peer loan may
-        // only link a cash account, so its link to this one goes.
-        db::query(
-            "UPDATE peer_loan_terms SET linked_account_id = NULL WHERE linked_account_id = $1",
-        )
-        .bind(kept.id)
-        .execute(&mut *conn)
-        .await?;
-    }
     for duplicate in &live {
         merge_into(&mut *conn, duplicate, &kept, member_id, now, zone).await?;
     }
@@ -307,30 +321,25 @@ async fn merge_into(
             .execute(&mut *conn)
             .await?;
         }
-        // A peer loan recorded from the copy keeps its cash movement: the one that stays.
-        db::query(
-            "UPDATE peer_loan_terms SET lending_transaction_id = $2 WHERE lending_transaction_id = $1",
-        )
-        .bind(copy)
-        .bind(stays)
-        .execute(&mut *conn)
-        .await?;
-        db::query("DELETE FROM transaction WHERE id = $1")
-            .bind(copy)
-            .execute(&mut *conn)
-            .await?;
+        drop_copy(&mut *conn, copy, stays).await?;
         removed.push(copy);
         claimed.push(stays);
     }
-    db::query(
-        "DELETE FROM transaction WHERE account_id = $1 AND external_id IS NOT NULL \
-         AND external_id IN (SELECT external_id FROM transaction \
-         WHERE account_id = $2 AND external_id IS NOT NULL)",
+    let same_id: Vec<(i64, i64)> = db::query_as(
+        "SELECT d.id, MIN(k.id) FROM transaction d \
+         JOIN transaction k ON k.external_id = d.external_id \
+         WHERE d.account_id = $1 AND k.account_id = $2 AND d.external_id IS NOT NULL \
+         GROUP BY d.id ORDER BY d.id",
     )
     .bind(duplicate.id)
     .bind(kept.id)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
+    for (copy, stays) in same_id {
+        if !removed.contains(&copy) {
+            drop_copy(&mut *conn, copy, stays).await?;
+        }
+    }
     db::query("UPDATE transaction SET account_id = $2 WHERE account_id = $1")
         .bind(duplicate.id)
         .bind(kept.id)
@@ -364,15 +373,22 @@ pub(super) async fn finish(
     card: &Card,
     member_id: i64,
     now: DateTime<Utc>,
-) -> Result<(), EbError> {
+) -> Result<Option<Account>, EbError> {
     let Some(mut account) =
         accounts::find_by_external_id_and_member(&mut *conn, card.latest_uid(), member_id).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     if account.account_type != AccountType::CreditCard || account.is_manual {
-        return Ok(());
+        return Ok(None);
     }
+    // An account an earlier release made for a statement is now the card: a peer loan may only
+    // link a cash account, so its link to this one goes. Not before: an account left a current
+    // account (no readable balance yet) keeps it.
+    db::query("UPDATE peer_loan_terms SET linked_account_id = NULL WHERE linked_account_id = $1")
+        .bind(account.id)
+        .execute(&mut *conn)
+        .await?;
     if let Some(name) = &card.name
         && (account.name == GENERIC_NAME || card.generated_names.contains(&account.name))
     {
@@ -385,12 +401,11 @@ pub(super) async fn finish(
         account.payment_due_amount = Some(amount);
         account.payment_due_date = Some(date);
     }
-    accounts::update(&mut *conn, &account, now).await?;
-    Ok(())
+    Ok(Some(accounts::update(&mut *conn, &account, now).await?))
 }
 
-/// A settlement candidate: id, account, label, category and bank reference.
-type Candidate = (i64, i64, String, Option<i64>, Option<String>);
+/// A settlement candidate: id, account, label, category, day and bank reference.
+type Candidate = (i64, i64, String, Option<i64>, NaiveDate, Option<String>);
 
 /// A current-account operation a settlement may be: id, account, label, category, date, amount
 /// and bank reference.
@@ -466,17 +481,21 @@ pub(super) async fn tag_settlements(
         let candidates: Vec<Candidate> = matching
             .into_iter()
             .filter(|(_, _, _, _, day, ..)| Some((*day - *date).num_days().abs()) == nearest)
-            .map(|(id, account, label, category, _, _, reference)| {
-                (id, account, label, category, reference)
+            .map(|(id, account, label, category, day, _, reference)| {
+                (id, account, label, category, day, reference)
             })
             .collect();
-        // One debit, or copies of one: the same bank reference on the same account and label.
-        // Two debits that only share an amount, a day and a label are left alone.
+        // One debit, or copies of one: the same bank reference on the same account, day and
+        // label. Two debits that only share an amount, a day and a label are left alone, as are
+        // two on either side of the debit date.
         let one_operation = match candidates.as_slice() {
             [_] => true,
-            [(_, account, label, _, Some(reference)), rest @ ..] => {
-                rest.iter().all(|(_, a, l, _, r)| {
-                    a == account && l == label && r.as_deref() == Some(reference.as_str())
+            [(_, account, label, _, day, Some(reference)), rest @ ..] => {
+                rest.iter().all(|(_, a, l, _, d, r)| {
+                    a == account
+                        && l == label
+                        && d == day
+                        && r.as_deref() == Some(reference.as_str())
                 })
             }
             _ => false,
@@ -486,7 +505,7 @@ pub(super) async fn tag_settlements(
             continue;
         }
         let mut changed = false;
-        for (id, _, _, category, _) in &candidates {
+        for (id, _, _, category, ..) in &candidates {
             used.push(*id);
             if category.is_none() {
                 db::query(

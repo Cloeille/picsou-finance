@@ -131,6 +131,16 @@ describe('LiabilitiesCard', () => {
     expect(container).not.toHaveTextContent('dashboard.lastStatement')
   })
 
+  it('keeps an amount due on a deferred-debit statement still to come', () => {
+    const { container } = render(
+      <LiabilitiesCard
+        liabilities={[{ ...baseCard, paymentDueAmountEur: 80, paymentDueDate: '2026-11-30', cardNature: 'DEFERRED_DEBIT' }]}
+      />
+    )
+    expect(container).toHaveTextContent('dashboard.amountDue 80 · dashboard.dueOn formatted(2026-11-30)')
+    expect(container).not.toHaveTextContent('dashboard.lastStatement')
+  })
+
   it('reads a statement debited today as the last statement', () => {
     const { container } = render(
       <LiabilitiesCard
