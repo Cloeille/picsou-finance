@@ -299,8 +299,10 @@ the checklist below.
    and **deletes its data and its generated `CRYPTO_ENCRYPTION_KEY`**. Dump what you need first
    (`pg_dump`) and keep the key (`docker exec picsou-db printenv PICSOU_DEV_CRYPTO_ENCRYPTION_KEY`),
    because encrypted credentials in a dump cannot be read without it.
-7. **Changelog**: a `feat` or `fix` that changes application code needs a
-   [`changelog.d/`](changelog.d/README.md) fragment, CI checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
+7. **Changelog**: a user-visible change needs a [`changelog.d/`](changelog.d/README.md)
+   fragment, whatever its type (a `perf` or `refactor` that users notice included). CI checks
+   only a `feat` or `fix` that changes `frontend/src` or `backend-rs/src` outside tests, so for
+   the other types the reviewer checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and
