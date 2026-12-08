@@ -431,12 +431,15 @@ async fn import_for_matches_a_stored_row_the_bank_re_describes_under_the_same_id
 }
 
 /// A bank may reuse a reference for another movement: only a description that extends the other
-/// is a re-description, and a positional reference identifies nothing.
+/// by whole words is a re-description, never a blank one, and a positional reference identifies
+/// nothing.
 #[tokio::test]
 async fn import_for_keeps_a_same_day_same_amount_movement_that_is_not_a_re_description() {
     let f = Fixture::new().await;
     for (id, second) in [
         ("eb-reused", "CB OTHER SHOP"),
+        ("eb-blank", " "),
+        ("eb-longer-word", "PRLV SEPA MERCHANTS 2222222222222"),
         (
             "2026-11-30.1",
             "PRLV SEPA MERCHANT 2222222222222 RUM XXXXXXXX",
