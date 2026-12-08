@@ -11,7 +11,8 @@
 //! one, from a PayPal account not linked here for instance, keeps counting. A bank row the member
 //! typed or categorised by hand is never a copy, though it still makes a match ambiguous: a hand
 //! categorisation is how a wrong match is put back, at the next sync. This pass owns the flag on
-//! the synced bank rows it reads.
+//! the synced bank rows it reads. A PayPal row in a transfer category (a withdrawal, or one transfer
+//! pairing took first because its bank copy synced late) takes no part.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +22,7 @@ use rust_decimal::Decimal;
 use super::accounts;
 use super::model::{AccountType, Transaction};
 use super::transactions;
-use super::transfers::LOOKBACK_DAYS;
+use super::transfers::{self, LOOKBACK_DAYS};
 use crate::db::Db;
 
 /// The largest gap, in days, from the PayPal row (its purchase date) to the bank's debit.
@@ -65,12 +66,16 @@ pub async fn leave_paypal_copies_out_of_budget(
     let history_from = load_from - Days::new(REFUND_DAYS.unsigned_abs());
     let paypal_ids: Vec<i64> = paypal.iter().map(|a| a.id).collect();
     let bank_ids: Vec<i64> = banks.iter().map(|a| a.id).collect();
-    let paypal_rows: Vec<Transaction> =
+    let mut paypal_rows: Vec<Transaction> =
         transactions::find_by_accounts_between(db, &paypal_ids, history_from, today)
             .await?
             .into_iter()
             .filter(|t| !t.budget_neutral && !t.amount.is_zero())
             .collect();
+    // A transfer leg (a withdrawal, or a row transfer pairing took first) is no purchase.
+    let categories: Vec<i64> = paypal_rows.iter().filter_map(|t| t.category_id).collect();
+    let transfer = transfers::transfer_category_ids(db, &categories).await?;
+    paypal_rows.retain(|t| !t.category_id.is_some_and(|id| transfer.contains(&id)));
     let bank_rows: Vec<Transaction> =
         transactions::find_by_accounts_between(db, &bank_ids, load_from, today)
             .await?
@@ -89,17 +94,25 @@ pub async fn leave_paypal_copies_out_of_budget(
     // Opened only to write: on SQLite a transaction holds the one writer.
     let mut tx = db.begin().await?;
     let mut changed = 0;
-    // Written from reads made before: a change in between is undone by the next run.
-    for (ids, neutral) in [(out, true), (back, false)] {
+    // A row typed or categorised by hand since the read keeps counting; the second write is the
+    // one that brings such a row back, so it re-checks nothing.
+    for (ids, sql) in [
+        (
+            out,
+            "UPDATE \"transaction\" SET budget_neutral = true \
+             WHERE id = ANY($1) AND is_manual = false AND category_manual = false",
+        ),
+        (
+            back,
+            "UPDATE \"transaction\" SET budget_neutral = false WHERE id = ANY($1)",
+        ),
+    ] {
         if !ids.is_empty() {
-            changed += crate::db::query(
-                "UPDATE \"transaction\" SET budget_neutral = $1 WHERE id = ANY($2)",
-            )
-            .bind(neutral)
-            .bind(&ids)
-            .execute(&mut tx)
-            .await?
-            .rows_affected();
+            changed += crate::db::query(sql)
+                .bind(&ids)
+                .execute(&mut tx)
+                .await?
+                .rows_affected();
         }
     }
     tx.commit().await?;

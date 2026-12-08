@@ -58,6 +58,9 @@ is gone, or whose PayPal account is hidden, counts again from the next sync. Nev
 - a bank row typed or categorised by hand (it still makes a match ambiguous): a hand
   categorisation is how a wrong match is put back, at the next sync.
 
+A PayPal row in a transfer category takes no part: a withdrawal, or a row transfer pairing took
+first, as when a bank's refund credit syncs before the PayPal refund and pairs with the purchase.
+
 Known gaps:
 - Two identical purchases a few days apart stay counted twice, and so do partial refunds and
   debits categorised by hand before this pass existed.
@@ -69,8 +72,6 @@ Known gaps:
 - Only the last 90 days are processed: older rows stay counted twice, and hiding or deleting the
   PayPal account brings back only the last 90 days of its debits.
 - A connection linked for the first time is processed at its next sync.
-- A PayPal purchase whose bank debit transfer pairing had already paired with its PayPal refund,
-  before this pass existed, keeps that refund in the transfer category, so it counts in full.
 - A bank account retyped from `CHECKING` keeps the flags the pass last set; a PayPal account
   retyped from `CHECKING` still pairs, but its purchases leave the expense analysis, which reads
   `CHECKING` accounts only. The accounts of two members are never paired.

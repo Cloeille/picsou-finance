@@ -238,3 +238,32 @@ async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget
         .unwrap();
     assert!(!f.neutral(debit).await);
 }
+
+/// The bank's refund credit syncs before the PayPal refund: transfer pairing has meanwhile paired
+/// it with the PayPal purchase. Once paired, a PayPal row takes no part, so the purchase is not
+/// taken out of the budget a second time through its bank debit.
+#[tokio::test]
+async fn a_paypal_row_paired_as_a_transfer_takes_no_part() {
+    let f = Fixture::new().await;
+    let purchase = f
+        .tx(f.paypal, "2026-11-01", "Example Merchant Ltd", "-50")
+        .await;
+    let debit = f.tx(f.bank, "2026-11-03", DEBIT, "-50").await;
+    let credit = f.tx(f.bank, "2026-11-04", REFUND, "50").await;
+    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    f.tx(f.paypal, "2026-11-03", "Example Merchant Ltd", "50")
+        .await;
+
+    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+
+    let purchase = transactions::find_by_id_and_member(f.db(), purchase, f.member)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        purchase.category_id.is_some(),
+        "the purchase is a transfer leg"
+    );
+    assert!(!f.neutral(debit).await);
+    assert!(!f.neutral(credit).await);
+}
