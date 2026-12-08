@@ -549,22 +549,24 @@ pub async fn fetch_transactions(
             .as_deref()
             .is_none_or(crate::ledger::sync_values::java_is_blank)
         {
+            let fetched = entries::fetched(collected);
             // Never log amounts, descriptions or counterparties (financial PII).
             tracing::info!(
                 "Fetched {} transactions for account {} since {}",
-                collected.len(),
+                fetched.rows.len(),
                 fingerprint(Some(external_account_id)),
                 date_from.map_or("null".to_owned(), |d| d.to_string())
             );
-            return Ok(entries::fetched(collected));
+            return Ok(fetched);
         }
     }
+    let fetched = entries::fetched(collected);
     tracing::warn!(
         "Stopped paging transactions for account {} after {MAX_TRANSACTION_PAGES} pages — importing the {} collected so far",
         fingerprint(Some(external_account_id)),
-        collected.len()
+        fetched.rows.len()
     );
-    Ok(entries::fetched(collected))
+    Ok(fetched)
 }
 
 #[derive(Deserialize)]

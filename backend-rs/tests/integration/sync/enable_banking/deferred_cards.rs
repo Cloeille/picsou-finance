@@ -1,7 +1,8 @@
 //! Deferred-debit cards published as one resource (Boursorama through Enable Banking, #668): every
 //! operation is booked on the debit date of its statement, pending ones too, so the operations of a
-//! past debit date, all booked, are a settled statement. Synthetic data only; the TestApp clock is
-//! fixed at 2026-01-15.
+//! past debit date, all booked, are a settled statement; once its debit is found on the current
+//! account, it is the card's payment due. Synthetic data only; the TestApp clock is fixed at
+//! 2026-01-15.
 
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::enable_banking::requisitions::RequisitionStatus;
@@ -130,7 +131,7 @@ async fn the_last_settled_statement_is_the_payment_due_and_its_debit_a_transfer(
 }
 
 #[tokio::test]
-async fn a_statement_that_does_not_add_up_to_the_debit_is_not_tagged() {
+async fn a_statement_that_does_not_add_up_to_its_debit_is_neither_due_nor_tagged() {
     let b = bank().await;
     linked(&b).await;
     // An operation the bank booked on this statement, then moved to the next one.
@@ -138,6 +139,7 @@ async fn a_statement_that_does_not_add_up_to_the_debit_is_not_tagged() {
     card.push(entry("K4", "-20.00", "BOOK", Some("2026-01-02")));
     sync(&b, "delayed_debit", card).await;
 
+    assert_eq!(due(&b).await, (None, None));
     assert_eq!(settlement_category(&b).await, None);
 }
 
@@ -154,14 +156,14 @@ async fn a_statement_with_a_pending_operation_is_not_settled() {
 }
 
 #[tokio::test]
-async fn an_answer_with_only_an_older_statement_keeps_the_stored_due() {
+async fn an_answer_without_a_settled_statement_keeps_the_stored_due() {
     let b = bank().await;
     linked(&b).await;
     sync(&b, "delayed_debit", card_entries()).await;
     sync(
         &b,
         "delayed_debit",
-        vec![entry("K0", "-50.00", "BOOK", Some("2025-12-01"))],
+        vec![entry("K3", "-30.00", "OTHR", Some("2026-02-02"))],
     )
     .await;
 
@@ -169,6 +171,22 @@ async fn an_answer_with_only_an_older_statement_keeps_the_stored_due() {
         due(&b).await,
         (Some(d("775.20")), Some("2026-01-02".to_owned()))
     );
+}
+
+#[tokio::test]
+async fn a_card_booking_each_purchase_on_its_day_has_no_statement() {
+    let b = bank().await;
+    linked(&b).await;
+    // Nothing booked ahead: a purchase of the debit's amount on its day is no statement.
+    sync(
+        &b,
+        "delayed_debit",
+        vec![entry("K1", "-775.20", "BOOK", Some("2026-01-02"))],
+    )
+    .await;
+
+    assert_eq!(due(&b).await, (None, None));
+    assert_eq!(settlement_category(&b).await, None);
 }
 
 #[tokio::test]

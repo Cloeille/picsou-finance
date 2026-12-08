@@ -886,8 +886,10 @@ async fn upsert_all(
     // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
     // purchase, so its settlement must not be tagged either.
     let mut written: Vec<&str> = Vec::new();
-    // Statements settled by the cards published as one resource this run wrote.
+    // Statements settled by the cards published as one resource this run wrote, and each such
+    // card: its index in `saved` and the range of its statements in `settled`.
     let mut settled = Vec::new();
+    let mut one_resource_cards = Vec::new();
     for (d, transactions) in folded.data.iter().zip(&folded.asked) {
         if let Some(card) = cards.get(d.external_id.as_str()) {
             let adopted =
@@ -932,15 +934,7 @@ async fn upsert_all(
             && let Some(asked) = transactions
         {
             let card = statements::settled_of(&asked.statements, state.clock.today());
-            if statements::take_latest_due(&mut account, &card) {
-                account = accounts::update(&mut *conn, &account, now).await?;
-                response = state
-                    .sync
-                    .enable_banking
-                    .accounts
-                    .to_response(state, conn, &account)
-                    .await?;
-            }
+            one_resource_cards.push((saved.len(), settled.len()..settled.len() + card.len()));
             settled.extend(card);
         }
         if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
@@ -957,7 +951,22 @@ async fn upsert_all(
             .filter(|card| written.contains(&card.latest_uid()))
             .flat_map(|card| card.settled.iter().copied()),
     );
-    statements::tag_settlements(conn, &settled, req.id, req.member_id, now).await?;
+    let found = statements::tag_settlements(conn, &settled, req.id, req.member_id, now).await?;
+    for (index, range) in one_resource_cards {
+        let debited: Vec<_> = range.filter(|i| found[*i]).map(|i| settled[i]).collect();
+        let account = &mut saved[index];
+        if let Some((amount, date)) = statements::latest_due(account.payment_due_date, &debited) {
+            account.payment_due_amount = Some(amount);
+            account.payment_due_date = Some(date);
+            *account = accounts::update(&mut *conn, account, now).await?;
+            responses[index] = state
+                .sync
+                .enable_banking
+                .accounts
+                .to_response(state, conn, account)
+                .await?;
+        }
+    }
     for account in &saved {
         // Also without new rows: rows stored before, or before the card was recognised, catch up.
         transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;
