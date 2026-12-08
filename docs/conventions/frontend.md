@@ -42,6 +42,9 @@ export const useAuthStore = create<AuthState>((set) => ({
 ```
 
 Auth cookies are HttpOnly — the Zustand store is the JS-readable signal, persisted in `sessionStorage`.
+Log out through `useLogout()` (`features/auth/hooks.ts`), never the store's `logout()`: only the hook
+revokes the server session and clears the query cache, so `RequireAuth`'s cached session probe
+cannot bring back a session the UI shows as logged out.
 
 ## Hooks and React Compiler rules
 
