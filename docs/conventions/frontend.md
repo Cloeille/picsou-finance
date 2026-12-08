@@ -102,6 +102,9 @@ copying hooks. For a standard provider:
    `frontend/src/lib/connector-report.ts`. Type-checking fails until both exist.
 5. Mount `SidecarSessionPanel` (`frontend/src/components/sync/SidecarSessionPanel.tsx`) with a
    `translationPrefix` of `sync.<id>`. Add the `sync.<id>.*` keys to every file in `frontend/src/i18n/locales/`.
+6. Add the provider to Sync all by hand in `frontend/src/components/sync/SyncAllModal.tsx`: a
+   `useProviderStatus('<id>')`, a row in the provider list, a `useProviderSync('<id>')` and its case in
+   the sync dispatch (copy every `cic` entry of that file). Without it the provider never appears in Sync all.
 
 `SidecarProviderId` is derived from the `sidecarProviders` keys: do not declare a separate ID type.
 Status and login types are needed only when a provider deviates from the shared contract.
