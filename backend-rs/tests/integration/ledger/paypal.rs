@@ -169,6 +169,10 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
     f.tx(f.paypal, "2026-09-20", "Shop H", "-9").await;
     f.row(f.bank, "2026-09-21", DEBIT, "-9", true).await;
     let typed_rival = f.tx(f.bank, "2026-09-22", DEBIT, "-9").await;
+    // A credit 92 days after a purchase of the same amount is no refund.
+    f.tx(f.paypal, "2026-08-12", "Shop I", "-60").await;
+    f.tx(f.paypal, "2026-11-12", "Example Friend", "60").await;
+    let late_credit = f.tx(f.bank, "2026-11-13", REFUND, "60").await;
 
     assert_eq!(f.run().await, 0);
     for (case, id) in [
@@ -181,6 +185,7 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
         ("withdrawal", withdrawal),
         ("rival of a hand-categorised row", rival),
         ("rival of a typed row", typed_rival),
+        ("credit past the refund delay", late_credit),
     ] {
         assert!(!f.neutral(id).await, "{case}");
     }

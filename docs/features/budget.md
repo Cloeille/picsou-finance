@@ -67,6 +67,8 @@ Known gaps:
 - Only the last 90 days are processed: older rows stay counted twice, and hiding or deleting the
   PayPal account brings back only the last 90 days of its debits.
 - A connection linked for the first time is processed at its next sync.
+- A PayPal purchase whose bank debit transfer pairing had already paired with its PayPal refund,
+  before this pass existed, keeps that refund in the transfer category, so it counts in full.
 - A bank account retyped from `CHECKING` keeps the flags the pass last set; a PayPal account
   retyped from `CHECKING` still pairs, but its purchases leave the expense analysis, which reads
   `CHECKING` accounts only. The accounts of two members are never paired.

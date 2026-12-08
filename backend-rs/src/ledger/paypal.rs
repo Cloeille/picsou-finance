@@ -89,23 +89,17 @@ pub async fn leave_paypal_copies_out_of_budget(
     // Opened only to write: on SQLite a transaction holds the one writer.
     let mut tx = db.begin().await?;
     let mut changed = 0;
-    // A hand categorisation made since the read wins.
-    for (ids, sql) in [
-        (
-            out,
-            "UPDATE \"transaction\" SET budget_neutral = true WHERE id = ANY($1) AND category_manual = false",
-        ),
-        (
-            back,
-            "UPDATE \"transaction\" SET budget_neutral = false WHERE id = ANY($1)",
-        ),
-    ] {
+    // Written from reads made before: a change in between is undone by the next run.
+    for (ids, neutral) in [(out, true), (back, false)] {
         if !ids.is_empty() {
-            changed += crate::db::query(sql)
-                .bind(&ids)
-                .execute(&mut tx)
-                .await?
-                .rows_affected();
+            changed += crate::db::query(
+                "UPDATE \"transaction\" SET budget_neutral = $1 WHERE id = ANY($2)",
+            )
+            .bind(neutral)
+            .bind(&ids)
+            .execute(&mut tx)
+            .await?
+            .rows_affected();
         }
     }
     tx.commit().await?;
