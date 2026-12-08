@@ -3603,6 +3603,8 @@ async fn an_untraded_line_follows_its_alias_instead_of_dropping_out() {
     transactions::insert(&app.state.db, &buy, now())
         .await
         .unwrap();
+    // The grant, on the day of the first REF buy: the bonus counts from then.
+    movement(&app, pea.id, days_ago(3), None, "BONUS", "2").await;
     for ticker in ["REF", "BONUS"] {
         picsou::ledger::holdings::insert(
             &app.state.db,
@@ -3669,4 +3671,95 @@ async fn reconstructed_row(app: &TestApp, account_id: i64, date: NaiveDate, eur:
     )
     .await
     .unwrap();
+}
+
+/// A PEA that bought 2 REF ten days ago (REF at 50 every day since) and holds 2 BONUS that follow
+/// REF, granted `granted` days ago by a ledger row of their own, or with no such row. Returns the
+/// reconstructed days before today.
+async fn bonus_granted_after_the_first_trade(
+    granted: Option<u64>,
+) -> Vec<(String, Decimal, Decimal)> {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "200").await;
+    for day in 1..=10 {
+        quote(&app, "REF", days_ago(day), "50").await;
+    }
+    movement(
+        &app,
+        pea.id,
+        days_ago(10),
+        Some(TransactionType::Buy),
+        "REF",
+        "2",
+    )
+    .await;
+    if let Some(day) = granted {
+        movement(&app, pea.id, days_ago(day), None, "BONUS", "2").await;
+    }
+    for ticker in ["REF", "BONUS"] {
+        picsou::ledger::holdings::insert(
+            &app.state.db,
+            pea.id,
+            &picsou::ledger::model::HoldingDraft {
+                ticker: ticker.to_owned(),
+                quantity: d("2"),
+                provider_value_eur: Some(d("100")),
+                ..Default::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    follow(&app, member, "BONUS", "REF").await;
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        &pea,
+        &prices,
+        d("200"),
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    snapshots_of(&app, pea.id)
+        .await
+        .into_iter()
+        .filter(|(date, _, _)| *date != today().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_bonus_granted_after_the_first_trade_counts_from_its_grant_only() {
+    let history = bonus_granted_after_the_first_trade(Some(3)).await;
+    assert_eq!(history.len(), 10);
+    for (date, value, _) in &history {
+        // 2 REF at 50, plus the 2 BONUS at REF's price from their grant on.
+        let expected = if *date >= days_ago(3).to_string() {
+            d("200")
+        } else {
+            d("100")
+        };
+        assert_eq!(value, &expected, "{date}");
+    }
+}
+
+#[tokio::test]
+async fn a_bonus_without_a_grant_row_is_not_backdated_to_the_first_trade() {
+    // No row of its own: the line is held from the day its holding was stored (today), never
+    // from REF's first buy, so no past day carries it.
+    let history = bonus_granted_after_the_first_trade(None).await;
+    assert_eq!(history.len(), 10);
+    for (date, value, _) in &history {
+        assert_eq!(value, &d("100"), "{date}");
+    }
 }

@@ -40,8 +40,14 @@ sync day.
   prices on the days the line has no price of its own (an own price always wins). A traded line
   is valued with the positions. A line the trades never move (loyalty-bonus shares attributed,
   shares transferred in), which #1032 counts at the bank's value, counts instead today's shares
-  at the followed price each day, from its first ledger row on; a day without that price is not
-  drawn, like a day a held position has no price.
+  at the followed price each day, from the first day the data shows it held: its first own
+  ledger row (the grant), else the day the holding was first stored (in the application time
+  zone). Never from another instrument's first trade, which would backdate a 2025 grant to an
+  account's 2021 days. A connector that rewrites its holdings at each sync moves that stored day
+  to its last sync, so without a grant row the line is drawn late rather than early. A day
+  without the followed price is not drawn, like a day a held position has no price. The replay
+  starts at the account's first trade: on an account without any purchase or sale it does not
+  run, and the line is not drawn in the past.
 - **Rebuild.** The reconstruction only fills holes, so a new alias would never reach the days
   already drawn. Saving or removing an alias runs `reconstruct::rebuild_securities_history` on the
   member's synced PEA / securities accounts that hold or traded the line (a line sold or

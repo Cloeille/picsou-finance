@@ -599,7 +599,7 @@ async fn securities(
             &own_priced,
             &follows_priced,
             &traded,
-            first_day,
+            zone,
         )
     } else {
         Vec::new()
@@ -648,7 +648,11 @@ struct Replay {
 
 /// A held line the trades never move (a loyalty bonus attributed, shares transferred in) that has
 /// no price of its own and follows a priced instrument (#1034): today's shares at the followed
-/// price each day, from its first ledger row on, as a fixed line would count from then.
+/// price each day, from the first day the data shows the line held. That is its first own ledger
+/// row (the grant), else the day the holding was first stored, never another instrument's first
+/// trade: shares granted in 2025 must not add value to an account's days since 2021. A connector
+/// that rewrites its holdings at each sync moves that stored day to its last sync, so without a
+/// grant row the line is drawn late rather than early.
 #[derive(Debug, Clone)]
 struct FollowedLine {
     /// The key the replay's price map holds the followed prices under (the holding's ticker).
@@ -665,7 +669,7 @@ fn followed_lines(
     own_priced: &HashSet<String>,
     follows_priced: &HashSet<String>,
     traded: &HashSet<String>,
-    first_day: NaiveDate,
+    zone: Tz,
 ) -> Vec<FollowedLine> {
     let mut lines: Vec<FollowedLine> = Vec::new();
     for holding in holdings {
@@ -704,7 +708,7 @@ fn followed_lines(
             })
             .map(|tx| tx.date)
             .min()
-            .unwrap_or(first_day);
+            .unwrap_or_else(|| holding.created_at.with_timezone(&zone).date_naive());
         lines.push(FollowedLine {
             key: holding.ticker.clone(),
             from,
