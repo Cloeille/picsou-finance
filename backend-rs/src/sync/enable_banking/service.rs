@@ -8,6 +8,7 @@ use super::balances::AccountData;
 use super::connector::{self, FetchedBalances, InstitutionData};
 use super::error::{self, EbError};
 use super::requisitions::{self, NewRequisition, Requisition, RequisitionStatus};
+use super::statements;
 use super::wire::fingerprint;
 use crate::AppState;
 use crate::error::{AppError, AppResult};
@@ -17,6 +18,7 @@ use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -215,7 +217,7 @@ async fn link_session(
     };
     let asked = ask_first(state, &data, requisition.member_id, session_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &requisition, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &requisition, asked).await?;
     let now = state.clock.now();
     requisition.requisition_id = session_id.to_owned();
     requisition.oauth_state = None;
@@ -308,7 +310,7 @@ async fn retry_sync_inner(
     };
     let asked = ask_first(state, &data, member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, asked).await?;
     let now = state.clock.now();
     req.status = RequisitionStatus::Linked;
     req.error_code = None;
@@ -490,7 +492,7 @@ async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<(),
     };
     let asked = ask_first(state, &data, req.member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    upsert_all(state, &mut tx.as_handle(), &data, req, &asked).await?;
+    upsert_all(state, &mut tx.as_handle(), &data, req, asked).await?;
     let now = state.clock.now();
     req.error_code = None;
     req.last_synced_at = Some(now);
@@ -612,7 +614,7 @@ async fn resync_latest(
     };
     let asked = ask_first(state, &data, member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, &asked).await?;
+    let responses = upsert_all(state, &mut tx.as_handle(), &data, &req, asked).await?;
     let now = state.clock.now();
     req.error_code = None;
     req.last_synced_at = Some(now);
@@ -787,10 +789,10 @@ fn find_institution<'a>(
 }
 
 /// The transactions of one bank entry, asked of the bank before the write transaction opens.
-struct AskedTransactions {
+pub(super) struct AskedTransactions {
     /// The day they were asked from.
-    since: NaiveDate,
-    rows: Vec<TransactionData>,
+    pub(super) since: NaiveDate,
+    pub(super) rows: Vec<TransactionData>,
 }
 
 /// Everything the write needs from outside, asked before its transaction opens: each entry's
@@ -862,13 +864,79 @@ async fn upsert_all(
     conn: &mut DbHandle<'_>,
     data: &[AccountData],
     req: &Requisition,
-    asked: &[Option<AskedTransactions>],
+    asked: Vec<Option<AskedTransactions>>,
 ) -> Result<Vec<serde_json::Value>, EbError> {
+    let now = state.clock.now();
+    // A card published statement by statement becomes one entry (statements.rs).
+    let folded = statements::fold(data, asked, state.clock.today());
+    let cards = statements::card_by_uid(&folded.cards);
     let mut responses = Vec::new();
-    for (d, transactions) in data.iter().zip(asked) {
-        if let Some(response) = upsert_account(state, conn, d, req, transactions.as_ref()).await? {
-            responses.push(response);
+    let mut saved = Vec::new();
+    // Enable Banking does not say which account a card draws on: any current account this sync
+    // wrote stands for it, by the rows stored so far. A deleted or hand-kept one is skipped, and a
+    // card still stored as Checking is no current account. One whose rows the bank refused this
+    // time still stands for it: the copies of the card's newest rows come with its next read.
+    let mut current_accounts = Vec::new();
+    // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
+    // purchase, so its settlement must not be tagged either.
+    let mut written: Vec<&str> = Vec::new();
+    for (d, transactions) in folded.data.iter().zip(&folded.asked) {
+        if let Some(card) = cards.get(d.external_id.as_str()) {
+            let adopted =
+                statements::adopt(conn, card, req.member_id, now, state.clock.zone()).await?;
+            if adopted == statements::Adopted::Deleted {
+                tracing::info!(
+                    "Skipping resurrection of soft-deleted card externalId={} member={}",
+                    fingerprint(Some(&d.external_id)),
+                    req.member_id
+                );
+                continue;
+            }
+            if adopted == statements::Adopted::Manual {
+                tracing::info!(
+                    "Skipping card externalId={} member={}: taken over by hand",
+                    fingerprint(Some(&d.external_id)),
+                    req.member_id
+                );
+                continue;
+            }
         }
+        let Some((mut response, mut account)) =
+            upsert_account(state, conn, d, req, transactions.as_ref()).await?
+        else {
+            // Skipped (deleted or taken over by hand since `adopt` read it): nothing written.
+            continue;
+        };
+        if let Some(card) = cards.get(d.external_id.as_str()) {
+            if let Some(finished) = statements::finish(conn, card, req.member_id, now).await? {
+                // The response shows the statement just written, not the one stored before.
+                response = state
+                    .sync
+                    .enable_banking
+                    .accounts
+                    .to_response(state, conn, &finished)
+                    .await?;
+                account = finished;
+            }
+            written.push(d.external_id.as_str());
+        }
+        if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
+        {
+            current_accounts.push(account.id);
+        }
+        responses.push(response);
+        saved.push(account);
+    }
+    let written_cards: Vec<statements::Card> = folded
+        .cards
+        .iter()
+        .filter(|card| written.contains(&card.latest_uid()))
+        .cloned()
+        .collect();
+    statements::tag_settlements(conn, &written_cards, req.id, req.member_id, now).await?;
+    for account in &saved {
+        // Also without new rows: rows stored before, or before the card was recognised, catch up.
+        transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;
     }
     Ok(responses)
 }
@@ -939,7 +1007,7 @@ async fn upsert_account(
     data: &AccountData,
     req: &Requisition,
     transactions: Option<&AskedTransactions>,
-) -> Result<Option<serde_json::Value>, EbError> {
+) -> Result<Option<(serde_json::Value, Account)>, EbError> {
     let member_id = req.member_id;
     let currency = data.currency.clone().unwrap_or_else(|| "EUR".to_owned());
     let is_card = data.account_type == AccountType::CreditCard;
@@ -1054,7 +1122,7 @@ async fn upsert_account(
         .accounts
         .to_response(state, conn, &account)
         .await?;
-    Ok(Some(response))
+    Ok(Some((response, account)))
 }
 
 /// Brings a savings account synced before the provider's savings type was read up to date, as

@@ -136,6 +136,12 @@ vi.mock('@/components/sync/WisePanel', () => ({
   ),
 }))
 
+vi.mock('@/components/sync/YomoniPanel', () => ({
+  YomoniPanel: ({ onConnected }: { onConnected?: () => void }) => (
+    <button onClick={onConnected}>yomoni-wizard</button>
+  ),
+}))
+
 vi.mock('@/components/sync/AmexPanel', () => ({
   AmexPanel: ({ onConnected }: { onConnected?: () => void }) => (
     <button onClick={onConnected}>amex-wizard</button>
@@ -545,7 +551,7 @@ describe('AddAccountModal SimpleFIN wizard', () => {
   })
 })
 
-describe.each(['wise', 'amex', 'corum', 'sofidy'])('AddAccountModal %s wizard', (key) => {
+describe.each(['wise', 'amex', 'corum', 'sofidy', 'yomoni'])('AddAccountModal %s wizard', (key) => {
   it('lists the source, opens the connector and closes after authentication', () => {
     const onOpenChange = vi.fn()
     render(<AddAccountModal open onOpenChange={onOpenChange} />)

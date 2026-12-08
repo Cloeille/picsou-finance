@@ -7,6 +7,13 @@ import fr from './locales/fr.json'
 
 const resources = { fr, en, de, es }
 
+function flatten(tree: object, prefix = ''): Record<string, unknown> {
+  return Object.entries(tree).reduce<Record<string, unknown>>((flat, [key, value]) => {
+    if (value && typeof value === 'object') return { ...flat, ...flatten(value, `${prefix}${key}.`) }
+    return { ...flat, [`${prefix}${key}`]: value }
+  }, {})
+}
+
 async function translatorFor(lng: keyof typeof resources) {
   const instance = i18next.createInstance()
   await instance.init({ lng, resources: { [lng]: { translation: resources[lng] } } })
@@ -44,6 +51,34 @@ describe('translations', () => {
     const t = await translatorFor(lng)
     expect(t('sync.bpceContracts.notImported', { count: 1 })).toBe(one)
     expect(t('sync.bpceContracts.notImported', { count: 3 })).toBe(other)
+  })
+
+  it.each(['fr', 'en', 'de', 'es'] as const)(
+    '%s gives every plural key an explicit _one form, never the bare key',
+    (lng) => {
+      const keys = Object.keys(flatten(resources[lng]))
+      const bare = keys.filter((key) => key.endsWith('_other')).map((key) => key.slice(0, -'_other'.length))
+      expect(bare.filter((base) => !keys.includes(`${base}_one`))).toEqual([])
+      expect(bare.filter((base) => keys.includes(base))).toEqual([])
+    },
+  )
+
+  it.each([
+    ['fr', 'accounts.importSuccess', '1000000 transactions importées'],
+    ['es', 'pockets.subAccountsCount', '1000000 subcuentas'],
+  ] as const)('%s pluralizes a count in the many category', async (lng, key, text) => {
+    const t = await translatorFor(lng)
+    expect(t(key, { count: 1_000_000 })).toBe(text)
+  })
+
+  it('picks the setup integrations hint from the count', async () => {
+    const t = await translatorFor('fr')
+    expect(t('setup.integrations.hint.some', { count: 1 })).toBe(
+      '1 intégration sélectionnée. Nous allons vous guider pour sa configuration.',
+    )
+    expect(t('setup.integrations.hint.some', { count: 2 })).toBe(
+      "2 intégrations sélectionnées. Nous allons vous guider pour chacune d'elles.",
+    )
   })
 
   it('puts a no-break space before the colon of a French label only', async () => {

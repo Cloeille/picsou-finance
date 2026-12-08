@@ -7,7 +7,7 @@ REMOTE   ?= origin
 PYTHON   ?= $(if $(shell command -v python3 2>/dev/null),python3,python)
 
 .PHONY: help changelog dev db dev-backend dev-frontend format deps test test-backend lint-backend unit-backend integration-backend \
-        test-frontend lint-frontend unit-frontend test-e2e test-sidecars test-sidecar-base test-sidecar build desktop release \
+        test-frontend lint-frontend unit-frontend test-e2e test-sidecars test-sidecar-base test-sidecar test-repo build desktop release \
         new-migration
 
 help:
@@ -26,6 +26,7 @@ help:
 	@echo "make test-e2e                  Playwright in demo mode"
 	@echo "make test-sidecar SIDECAR=x    one sidecar image and its tests (x: $(firstword $(SIDECARS)), ...)"
 	@echo "make test-sidecars             the shared base, then every sidecar"
+	@echo "make test-repo [TEST=pattern]  the repository checks in .github/tests (docs, workflows, conventions; needs PyYAML)"
 	@echo "make build [SERVICES=...]      the app and sidecar images, through Compose"
 	@echo "make changelog VERSION=x.y.z   move changelog.d/ and [Unreleased] into a [x.y.z] section"
 	@echo "make release VERSION=x.y.z     check CHANGELOG.md, tag, push the tag (CI publishes)"
@@ -127,6 +128,10 @@ lint-frontend: | frontend/node_modules
 # CI runs one shard per job and checks the JSON reports together cover every test file.
 unit-frontend: | frontend/node_modules
 	cd frontend && bun run test $(if $(SHARD),--shard=$(SHARD)) $(if $(VITEST_JSON),--reporter=default --reporter=json --outputFile.json=$(abspath $(VITEST_JSON)))
+
+# The .github folder is not an importable package, so these tests run through discovery.
+test-repo:
+	$(PYTHON) -m unittest discover -s .github/tests $(if $(TEST),-k $(TEST))
 
 # PLAYWRIGHT_DEPS=--with-deps also installs Chromium's system libraries through apt. CI no
 # longer sets it: it installs them only when a headless launch probe fails.
