@@ -7,6 +7,7 @@ mod desktop_mode;
 mod mfa;
 mod migrations;
 mod no_floats;
+mod no_system_clock;
 mod routes;
 mod security;
 mod sessions;
