@@ -35,7 +35,7 @@ code must not re-shape a control with a local `rounded-*` className.
 - `frontend/src/components/ui/tabs.tsx` — list `rounded-lg`, trigger `rounded-md`
 - `frontend/src/components/ui/dropdown-menu.tsx` — container `rounded-xl`, items `rounded-md`
 - `docs/conventions/frontend.md` — the enforced rule + Don'ts (§ Controls, § Don'ts)
-- `docs/CODING_RULES.md` — the non-negotiable charter this rule belongs to
+- `frontend/src/conventions.test.ts` — refuses a pill radius on text controls
 
 ## Technical choices
 
@@ -54,7 +54,7 @@ code must not re-shape a control with a local `rounded-*` className.
   `Tabs`, and `DropdownMenu` off the scale (`rounded-md/lg` → `rounded-full/2xl/xl`), hardcoded
   `rounded-full` filter chips across pages, **and rewrote `docs/conventions/frontend.md` in the same
   diff to bless pills and forbid `rounded-md`** — which made the deviation look compliant in review.
-  Reverted 2026-07-12. This is why the convention-integrity rule exists in `CODING_RULES.md`.
+  Reverted 2026-07-12. This is why the convention-integrity rule exists (`CLAUDE.md`: a rule change is a pull request of its own).
 - **`rounded-xl` on cards (`ui/card.tsx`) is intentional**, not drift. Do not "fix" card radius to
   match controls; cards are deliberately rounder than controls.
 - **The rule is honoured by the primitives, not yet by every call site.** Roughly 19 hardcoded
@@ -80,5 +80,5 @@ code must not re-shape a control with a local `rounded-*` className.
 
 - ADR: `docs/decisions/2026-07-12-ui-controls-follow-shadcn-theme-radius.md`
 - Convention: `docs/conventions/frontend.md` (§ Controls, § Don'ts)
-- Charter: `docs/CODING_RULES.md`
+- Guard: `frontend/src/conventions.test.ts`
 - Related feature: `docs/features/theme-persistence.md` (theme tokens, dark/light)
