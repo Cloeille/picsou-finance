@@ -6,7 +6,7 @@ import { TimeRangeSelector, type TimeRange } from '@/components/shared/TimeRange
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, localeFromLanguage, capitalizeFirst, toDate } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
-import { fittedYTicks, ticksWidth, AXIS_PROPS } from '@/lib/chart-axis'
+import { fittedTickFormatter, fittedYTicks, ticksWidth, AXIS_PROPS } from '@/lib/chart-axis'
 import { EmptyChartState } from '@/components/shared/EmptyChartState'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { IntradayPoint } from '@/features/dashboard/api'
@@ -356,7 +356,8 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
   const yTicks = useMemo(() => fittedYTicks(
     filteredData.flatMap(d => [d.total, showInvested ? d.invested : null, d.target, d.projection].filter(v => typeof v === 'number')),
   ), [filteredData, showInvested])
-  const yWidth = useMemo(() => ticksWidth(yTicks, money.tick), [yTicks, money])
+  const yFormat = useMemo(() => fittedTickFormatter(yTicks, money), [yTicks, money])
+  const yWidth = useMemo(() => ticksWidth(yTicks, yFormat), [yTicks, yFormat])
 
   const resolvedTotalLabel = totalLabel ?? t('dashboard.netWorth')
 
@@ -455,7 +456,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
           {...AXIS_PROPS}
           domain={[yTicks[0], yTicks[yTicks.length - 1]]}
           ticks={yTicks}
-          tickFormatter={money.tick}
+          tickFormatter={yFormat}
           width={yWidth}
         />
         <ChartTooltip content={<NetWorthTooltip labels={labels} is24H={is24H} showGainLoss={showInvested} />} />

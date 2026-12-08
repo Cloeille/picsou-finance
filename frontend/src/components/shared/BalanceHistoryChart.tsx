@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart'
 import { localeFromLanguage, toDate } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
-import { AXIS_PROPS, fittedYTicks, ticksWidth } from '@/lib/chart-axis'
+import { AXIS_PROPS, fittedTickFormatter, fittedYTicks, ticksWidth } from '@/lib/chart-axis'
 
 interface BalanceHistoryChartProps {
   data: { date: string; balance: number }[]
@@ -22,7 +22,8 @@ export function BalanceHistoryChart({ data }: BalanceHistoryChartProps) {
   const { i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const yTicks = useMemo(() => fittedYTicks(data.map((d) => d.balance)), [data])
-  const yWidth = useMemo(() => ticksWidth(yTicks, money.tick), [yTicks, money])
+  const yFormat = useMemo(() => fittedTickFormatter(yTicks, money), [yTicks, money])
+  const yWidth = useMemo(() => ticksWidth(yTicks, yFormat), [yTicks, yFormat])
 
   if (data.length === 0) return null
   return (
@@ -44,7 +45,7 @@ export function BalanceHistoryChart({ data }: BalanceHistoryChartProps) {
           {...AXIS_PROPS}
           domain={[yTicks[0], yTicks[yTicks.length - 1]]}
           ticks={yTicks}
-          tickFormatter={money.tick}
+          tickFormatter={yFormat}
           width={yWidth}
         />
         <ChartTooltip

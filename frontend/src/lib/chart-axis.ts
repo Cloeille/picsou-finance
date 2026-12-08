@@ -1,4 +1,5 @@
 import { getNiceTickValues } from 'recharts'
+import type { MoneyFormatter } from '@/lib/money'
 
 /** Spread into every `<XAxis>`/`<YAxis>`: no tick line, no axis line, 8px between ticks and labels. */
 export const AXIS_PROPS = { tickLine: false, axisLine: false, tickMargin: 8 } as const
@@ -44,10 +45,36 @@ export function fittedYTicks(values: Iterable<number>): number[] {
 }
 
 /**
+ * The Y tick formatter of an axis drawing `ticks`: `money.tick`, unless two adjacent ticks would
+ * read the same, as 56 500 and 56 501 do in `56,5 k €`. It then spells the amounts out in full,
+ * with as many fraction digits as the smallest step needs.
+ *
+ * Hand the result to both `tickFormatter` and {@link ticksWidth}, so the width is measured on the
+ * labels the axis draws. A masked axis keeps `money.tick`'s mask.
+ */
+export function fittedTickFormatter(
+  ticks: readonly number[],
+  money: Pick<MoneyFormatter, 'hidden' | 'tick' | 'amount'>,
+): (value: number) => string {
+  if (money.hidden) return money.tick
+  let step = Infinity
+  let collides = false
+  for (let i = 1; i < ticks.length; i++) {
+    const gap = Math.abs(ticks[i] - ticks[i - 1])
+    if (gap === 0) continue
+    step = Math.min(step, gap)
+    if (money.tick(ticks[i]) === money.tick(ticks[i - 1])) collides = true
+  }
+  if (!collides) return money.tick
+  const digits = Math.min(6, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)))
+  return (value) => money.amount(value, undefined, { maximumFractionDigits: digits })
+}
+
+/**
  * Width of a Y axis drawing `ticks`, sized for the longest label.
  *
- * `format` must be the formatter handed to the axis (`money.tick`), so a masked axis is
- * sized for the mask.
+ * `format` must be the formatter handed to the axis (see {@link fittedTickFormatter}), so a
+ * masked axis is sized for the mask.
  *
  * `tickSize` is reserved even under `tickLine={false}`: Recharts still offsets the tick text by
  * it (6px by default), so leaving it out clips the label's first glyph.
