@@ -67,7 +67,7 @@ pub struct Statement {
     pub debit_date: NaiveDate,
     /// Negative is money out.
     pub amount: Decimal,
-    /// Every entry of it is booked, so imported.
+    /// Every entry of it is booked in euros, so imported.
     pub booked: bool,
     /// Its first and last purchase days (`transaction_date`); none once an entry has none.
     pub purchased: Option<(NaiveDate, NaiveDate)>,
@@ -92,7 +92,7 @@ fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
         match result.iter_mut().find(|s| s.debit_date == day) {
             Some(statement) => {
                 statement.amount += amount;
-                statement.booked &= is_booked(item);
+                statement.booked &= is_imported(item);
                 statement.purchased = statement
                     .purchased
                     .zip(bought)
@@ -101,12 +101,23 @@ fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
             None => result.push(Statement {
                 debit_date: day,
                 amount,
-                booked: is_booked(item),
+                booked: is_imported(item),
                 purchased: bought.map(|day| (day, day)),
             }),
         }
     }
     result
+}
+
+/// Booked, and in euros (or no currency): what the import keeps.
+fn is_imported(item: &TransactionItem) -> bool {
+    is_booked(item)
+        && item
+            .transaction_amount
+            .as_ref()
+            .and_then(|a| a.currency.as_deref())
+            .filter(|c| !java_is_blank(c))
+            .is_none_or(|c| java_trim(c).eq_ignore_ascii_case("EUR"))
 }
 
 fn is_booked(item: &TransactionItem) -> bool {
@@ -247,6 +258,7 @@ mod tests {
                 {"status": "BOOK", "booking_date": "2026-12-01", "transaction_date": "2026-11-20", "transaction_amount": {"amount": "5.20"}, "credit_debit_indicator": "CRDT"},
                 {"status": "OTHR", "booking_date": "2027-01-04", "transaction_amount": {"amount": "11.56"}, "credit_debit_indicator": "DBIT"},
                 {"status": "BOOK", "booking_date": "2027-01-04", "transaction_amount": {"amount": "8.00"}, "credit_debit_indicator": "DBIT"},
+                {"status": "BOOK", "booking_date": "2026-12-15", "transaction_amount": {"amount": "3.00", "currency": "USD"}, "credit_debit_indicator": "DBIT"},
                 {"status": "OTHR", "entry_reference": "avis-1", "transaction_date": "2026-12-08", "transaction_amount": {"amount": "12.00"}, "credit_debit_indicator": "DBIT"}
             ]))
             .unwrap(),
@@ -267,9 +279,15 @@ mod tests {
                     booked: false,
                     purchased: None,
                 },
+                Statement {
+                    debit_date: day(12, 15),
+                    amount: "-3.00".parse().unwrap(),
+                    booked: false,
+                    purchased: None,
+                },
             ]
         );
-        assert_eq!(fetched.rows.len(), 3);
+        assert_eq!(fetched.rows.len(), 4);
     }
 
     #[test]

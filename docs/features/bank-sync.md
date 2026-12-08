@@ -454,11 +454,13 @@ the published statements still to be debited.
 Other ASPSPs publish a deferred-debit card as one `CARD` resource (observed at Boursorama) and
 book every operation, the pending (`OTHR`) ones too, on the debit date of the statement it falls
 in. The operations of one booking date are therefore one statement; an entry without a booking
-date (Boursorama's `avis-` authorisations) is in none. A statement whose debit date is past,
-whose operations are all `BOOK` (so all imported) and were bought (`transaction_date`) on at least
-two days before it is settled, for the amount they add up to. Only an answer holding an operation
-already booked on a future debit date has this shape. A bank that books each purchase on its day,
-or the next, groups no two purchase days on one date, so its days are no statements. For a card stored as
+date (Boursorama's `avis-` authorisations) is in none. A statement is settled, for the amount its
+operations add up to, when its debit date is before today (on the day itself the budget forecast
+still shows the payment to come), its operations are all `BOOK` in euros (so all imported), and
+they were bought (`transaction_date`) on at least two days, the last at least five days before the
+debit date (Boursorama: six). Only an answer holding an operation already booked on a future debit
+date has this shape. A bank that books each purchase on its day, or the next business day (a
+weekend grouped on Monday), has no such statement. For a card stored as
 `DEFERRED_DEBIT` and not published statement by statement, each sync (`entries::fetched`,
 `statements::settled_of`):
 

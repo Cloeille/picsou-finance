@@ -426,6 +426,11 @@ type SettlementRow = (
     Option<String>,
 );
 
+/// Days a one-resource card's statement closes at least before its debit date: more than a long
+/// weekend, which a bank booking on the next business day groups on one date (observed at
+/// Boursorama: six).
+const STATEMENT_CLOSE_DAYS: u64 = 5;
+
 /// Days around a statement's debit date where its settlement may be booked.
 const SETTLEMENT_SLACK_DAYS: u64 = 3;
 
@@ -455,7 +460,7 @@ pub(super) async fn tag_settlements(
     if transfer.is_none() {
         // The debits are still looked for: a card's payment due follows the one found.
         tracing::warn!(
-            "Enable Banking card settlement tagging skipped: no transfer category (member={member_id})"
+            "Enable Banking card settlements: no transfer category, debits looked for but not tagged (member={member_id})"
         );
     }
     let (mut tagged, mut left) = (0, 0);
@@ -539,22 +544,27 @@ pub(super) async fn tag_settlements(
 }
 
 /// A deferred-debit card published as one resource (Boursorama) books every operation on its
-/// statement's debit date, the pending ones too: the operations of a past debit date, all booked
-/// (so imported) and bought over several days before it, are a settled statement. Debit date and
-/// the (negative) amount debited; none unless an operation is already booked on a future debit
-/// date. A bank booking each purchase on its day, or the next, has no such statement.
+/// statement's debit date, the pending ones too: the operations of a debit date before today (on
+/// the day, the forecast still shows it to come), all imported, bought over several days and at
+/// least [`STATEMENT_CLOSE_DAYS`] before it, are a settled statement. Debit date and the (negative)
+/// amount debited; none unless an operation is already booked on a future debit date. A bank
+/// booking each purchase on its day, or the next business day, has no such statement.
 pub(super) fn settled_of(statements: &[Statement], today: NaiveDate) -> Vec<(NaiveDate, Decimal)> {
+    let closed = |last: NaiveDate, debit: NaiveDate| {
+        last.checked_add_days(Days::new(STATEMENT_CLOSE_DAYS))
+            .is_some_and(|closed| closed <= debit)
+    };
     if !statements.iter().any(|s| s.debit_date > today) {
         return Vec::new();
     }
     statements
         .iter()
         .filter(|s| {
-            s.debit_date <= today
+            s.debit_date < today
                 && s.booked
                 && s.amount < Decimal::ZERO
                 && s.purchased
-                    .is_some_and(|(first, last)| first < last && last < s.debit_date)
+                    .is_some_and(|(first, last)| first < last && closed(last, s.debit_date))
         })
         .map(|s| (s.debit_date, s.amount))
         .collect()
@@ -594,16 +604,17 @@ mod tests {
     }
 
     #[test]
-    fn a_booked_statement_debited_up_to_today_is_settled_once_one_is_booked_ahead() {
+    fn a_booked_statement_debited_before_today_is_settled_once_one_is_booked_ahead() {
         let today = day(15);
         let mut statements = vec![
             statement(2, "-10", true),
-            statement(15, "-20", true),
+            statement(14, "-20", true),
+            statement(15, "-25", true),
             statement(5, "-30", false),
-            // Bought on one day: a day's purchases booked the next, no statement.
+            // A weekend's purchases booked on Monday: no statement.
             Statement {
-                purchased: Some((day(6), day(6))),
-                ..statement(7, "-40", true)
+                purchased: Some((day(10), day(11))),
+                ..statement(12, "-40", true)
             },
         ];
         assert_eq!(settled_of(&statements, today), []);
@@ -612,7 +623,7 @@ mod tests {
             settled_of(&statements, today),
             [
                 (day(2), "-10".parse().unwrap()),
-                (day(15), "-20".parse().unwrap())
+                (day(14), "-20".parse().unwrap())
             ]
         );
     }

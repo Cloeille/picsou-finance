@@ -186,17 +186,22 @@ async fn an_answer_without_a_settled_statement_keeps_the_stored_due() {
 }
 
 #[tokio::test]
-async fn a_card_booking_each_purchase_on_its_day_has_no_statement() {
+async fn a_card_booking_purchases_on_the_next_business_day_has_no_statement() {
     let b = bank().await;
     linked(&b).await;
-    // The purchases of the debit's day add up to its amount, and one is pending ahead.
-    let day = |entry| bought(entry, "2026-01-02");
+    // Two days' purchases booked together add up to the debit's amount, one is pending ahead.
     sync(
         &b,
         "delayed_debit",
         vec![
-            day(entry("K1", "-700.00", "BOOK", Some("2026-01-02"))),
-            day(entry("K2", "-75.20", "BOOK", Some("2026-01-02"))),
+            bought(
+                entry("K1", "-700.00", "BOOK", Some("2026-01-02")),
+                "2025-12-31",
+            ),
+            bought(
+                entry("K2", "-75.20", "BOOK", Some("2026-01-02")),
+                "2026-01-01",
+            ),
             entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
         ],
     )
