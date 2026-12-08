@@ -69,4 +69,4 @@ This trade-off is acceptable because:
 
 - Feature note: `docs/features/mcp-budget-oauth2.md`
 - Related ADR: [2026-07-03 OAuth2 authorization server for native app](./2026-07-03-oauth2-authorization-server-for-native-app.md)
-- Stop protocol: [Lesson: stop protocol in action](../lessons/stop-protocol-discovers-false-hypotheses.md)
+- Stop protocol: the lesson `docs/lessons/stop-protocol-discovers-false-hypotheses.md` (removed once the Java backend it described was gone; in git history)
