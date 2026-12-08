@@ -31,7 +31,7 @@ the guard tests (`frontend/src/conventions.test.ts`, `frontend/src/design-guardr
 - Update the feature note the change touches, in English, in the same pull request; an
   architectural choice gets an ADR (`docs/templates/`, or the `/decision` and `/document` commands).
 - Pull requests follow [`CONTRIBUTING.md`](CONTRIBUTING.md#before-you-open-a-pull-request): one
-  concern, about 600 changed lines, a `changelog.d/` fragment for a user-visible change, a new
-  migration numbered with `make new-migration`, and your whole diff reviewed by a reviewer agent
+  concern, about 600 changed lines, a `changelog.d/` fragment for a user-visible change, a schema
+  change as a new migration numbered with `make new-migration`, and your whole diff reviewed by a reviewer agent
   before each push, its findings in the description.
 - Releases are for maintainers: [`CONTRIBUTING.md`](CONTRIBUTING.md#releases).

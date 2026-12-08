@@ -90,7 +90,7 @@ MCP tools use one of the documented workarounds:
 - **Pros**: full control of the protocol version, independent of Spring AI's release cadence.
 - **Cons**: throws away the auto-configuration, the scope-enforcement AOP layer, and the security
   context propagation that took real work to get right (see
-  `lessons/thread-local-context-across-async-hop.md`, removed once the Java backend it described
+  `docs/lessons/thread-local-context-across-async-hop.md`, removed once the Java backend it described
   was gone; in git history).
   Maintaining a bespoke protocol implementation is a permanent cost for a self-hosted side feature.
 

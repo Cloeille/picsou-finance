@@ -87,8 +87,9 @@ class SidecarTestLayoutTest(unittest.TestCase):
         self.assertEqual([n for n in tracked("services/*/tests/*")], [])
 
     def test_sidecar_tests_use_unittest_not_pytest(self):
+        # unittest discover skips a bare module-level test function, so it would never run.
         offenders = [str(p.relative_to(ROOT)) for p in self.sidecar_tests()
-                     if re.search(r"^\s*(import pytest|from pytest\b)", p.read_text(encoding="utf-8"), re.M)]
+                     if re.search(r"^\s*(import pytest|from pytest\b)|^(async )?def test_", p.read_text(encoding="utf-8"), re.M)]
         self.assertEqual(offenders, [])
 
     def test_only_live_scripts_edit_sys_path(self):
@@ -109,11 +110,12 @@ class SidecarTestLayoutTest(unittest.TestCase):
 
 class SqliteMigrationTest(unittest.TestCase):
     def test_sqlite_migrations_store_numbers_as_text(self):
-        # Money is exact: a NUMERIC column is TEXT on SQLite, never a binary float.
+        # Money is exact: a PostgreSQL NUMERIC column is TEXT on SQLite. NUMERIC and DECIMAL get
+        # numeric affinity there and round like a float.
         offenders = []
         for name in tracked("backend-rs/src/db/sqlite/migrations/*.sql"):
             sql = re.sub(r"--[^\n]*", "", (ROOT / name).read_text(encoding="utf-8"))
-            if re.search(r"\b(REAL|FLOAT|DOUBLE)\b", sql, re.I):
+            if re.search(r"\b(REAL|FLOAT|DOUBLE|NUMERIC|DECIMAL)\b", sql, re.I):
                 offenders.append(name)
         self.assertEqual(offenders, [])
 
