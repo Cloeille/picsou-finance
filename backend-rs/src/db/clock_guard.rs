@@ -29,12 +29,14 @@ fn has_sql_word(line: &str) -> bool {
         .any(|word| SQL_WORDS.contains(&word))
 }
 
-/// Where a scan sits relative to Rust string literals; carried from one physical line to the next.
+/// Where a scan sits relative to Rust string literals and block comments (nesting depth); carried from one
+/// physical line to the next.
 #[derive(Clone, Copy, PartialEq)]
 enum Lit {
     Code,
     Str,
     Raw(usize),
+    Block(usize),
 }
 
 /// Walks one physical line from `state`. Returns, per byte, whether it is inside a string literal,
@@ -48,6 +50,9 @@ fn scan_line(line: &str, mut state: Lit) -> (Vec<bool>, Lit) {
             Lit::Code => {
                 if b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
                     break;
+                } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                    state = Lit::Block(1);
+                    i += 1;
                 } else if b[i] == b'"' {
                     state = Lit::Str;
                 } else if b[i] == b'\''
@@ -89,6 +94,19 @@ fn scan_line(line: &str, mut state: Lit) -> (Vec<bool>, Lit) {
                     inside[i] = false;
                     state = Lit::Code;
                     i += hashes;
+                }
+            }
+            Lit::Block(depth) => {
+                if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                    state = Lit::Block(depth + 1);
+                    i += 1;
+                } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                    state = if depth == 1 {
+                        Lit::Code
+                    } else {
+                        Lit::Block(depth - 1)
+                    };
+                    i += 1;
                 }
             }
         }
@@ -219,4 +237,22 @@ fn the_detector_keeps_sql_context_across_continuation_lines() {
     ]
     .concat();
     assert_eq!(sql_now_lines(&after_literal), []);
+
+    let after_comment = [
+        "/* A \" character /* nested \" */ is allowed here.\n",
+        "   still a comment \" */\n",
+        "f(",
+        NEEDLE,
+        ", max);\n",
+    ]
+    .concat();
+    assert_eq!(sql_now_lines(&after_comment), []);
+
+    let sql_after_comment = [
+        "/* \" */ let q = \"UPDATE t SET at = \\\n  ",
+        NEEDLE,
+        "\";\n",
+    ]
+    .concat();
+    assert_eq!(sql_now_lines(&sql_after_comment).len(), 1);
 }
