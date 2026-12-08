@@ -17,7 +17,7 @@ interface SortableTableHeadProps<K extends string> {
  * A `TableHead` whose label is a sort control.
  *
  * It wraps the shadcn primitive rather than extending it: `components/ui/` is generated and
- * marked do-not-edit (`docs/CODING_RULES.md` rule 1), and a future `shadcn add table` would
+ * kept free of one-off styling (`docs/conventions/frontend.md`), and a future `shadcn add table` would
  * overwrite anything added there.
  *
  * The trigger is a bare `<button>`, not the shadcn `Button`. That primitive is `h-10 px-8` by

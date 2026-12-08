@@ -27,4 +27,5 @@ export const authApi = {
     })),
   activate: (token: string, password: string, acknowledgedWarning: boolean) =>
     api.post(`/auth/activate/${token}`, { password, acknowledgedWarning }),
+  changeUsername: (newUsername: string) => api.patch('/auth/username', { newUsername }),
 }
