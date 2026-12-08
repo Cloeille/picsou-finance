@@ -18,7 +18,7 @@ help:
 	@echo "make test-backend [TEST=name]  backend: fmt, clippy, tests (PostgreSQL 16 on 127.0.0.1:55432, trust), then on SQLite"
 	@echo "make lint-backend              cargo fmt --check and clippy"
 	@echo "make unit-backend [TEST=name]  the backend's unit and doc tests"
-	@echo "make integration-backend [DB=sqlite] [SHARD=i/n]  the integration tests, optionally one shard"
+	@echo "make integration-backend [DB=sqlite] [TEST=name] [SHARD=i/n]  the integration tests, filtered or one shard"
 	@echo "make desktop                   the desktop app bundle (Rust, Tauri CLI, bun)"
 	@echo "make test-frontend             lint, typecheck, Vitest"
 	@echo "make lint-frontend             ESLint (zero warnings) and TypeScript"
