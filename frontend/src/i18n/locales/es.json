@@ -1269,7 +1269,7 @@
       "statusReauth": "Reconexión necesaria",
       "lastSync": "Última sincronización",
       "neverSynced": "Nunca sincronizado",
-      "syncedToast": "Yomoni sincronizado: {{count}} contrato",
+      "syncedToast_one": "Yomoni sincronizado: {{count}} contrato",
       "syncedToast_other": "Yomoni sincronizado: {{count}} contratos",
       "scopeNote": "Esta primera versión solo sincroniza contratos de seguro de vida Suravenir con un único compartimento activo de gestión delegada. Las operaciones y el historial aún no se importan.",
       "errors": {
