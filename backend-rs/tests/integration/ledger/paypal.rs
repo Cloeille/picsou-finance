@@ -131,9 +131,13 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
     let card = f.tx(f.bank, "2026-11-05", "PAYPAL *SHOPE", "-40").await;
     f.tx(f.paypal, "2026-11-07", "Shop F", "-8").await;
     let manual = f.row(f.bank, "2026-11-08", DEBIT, "-8", true).await;
+    // Money received on PayPal, then withdrawn to the bank: a transfer, not a copy.
+    f.tx(f.paypal, "2026-09-01", "Example Friend", "50").await;
+    f.tx(f.paypal, "2026-09-05", "Withdrawal", "-50").await;
+    let withdrawal = f.tx(f.bank, "2026-09-06", REFUND, "50").await;
 
     assert_eq!(f.run().await, 0);
-    for id in [unmatched, late, early, ambiguous, card, manual] {
+    for id in [unmatched, late, early, ambiguous, card, manual, withdrawal] {
         assert!(!f.neutral(id).await, "row {id}");
     }
 }
