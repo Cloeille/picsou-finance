@@ -470,14 +470,19 @@ weekend grouped on Monday), has no such statement. For a card stored as
   the last statement. Finding the debit proves the
   statement complete: one cut short (paging cap, a `date_from` the bank reads as the purchase date,
   an entry in another currency the import skips) matches no debit and changes nothing. An answer
-  without one keeps the stored due, which is never replaced by an older statement.
+  without one keeps the stored due, which is never replaced by an older statement. A debit the
+  member put in another category than the transfer one is no settlement.
+- **Transactions are asked 40 days further back** than the usual window (latest row minus a week):
+  the latest row is the last debit date, and the next statement's purchases started about a month
+  before it, which an ASPSP reading `date_from` as the purchase date would otherwise leave out.
 
 Known gaps: only booked operations are imported, dated by their booking date, so the card shows
 nothing between two statements and a statement's purchases are dated on its debit date. An
 operation the bank moves from one statement to the next after it was imported stays on the first,
 so that statement no longer adds up to its debit, which is left untagged (and the due unchanged),
 and the operation counts twice once booked again. Without a current account in the same connection,
-the card gets no payment due.
+the card gets no payment due. A statement whose purchases all fall on one day is never settled,
+so its debit keeps counting next to them, as before.
 
 An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
 each one both on the card and on the current account (observed: 177 of 178 rows). The current

@@ -518,7 +518,10 @@ pub(super) async fn tag_settlements(
             left += 1;
             continue;
         }
-        found[index] = true;
+        // A debit the member put in another category was no settlement.
+        found[index] = candidates.iter().all(|(_, _, _, category, ..)| {
+            category.is_none() || *category == transfer.as_ref().map(|t| t.id)
+        });
         let mut changed = false;
         for (id, _, _, category, ..) in &candidates {
             used.push(*id);

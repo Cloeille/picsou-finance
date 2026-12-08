@@ -242,3 +242,46 @@ async fn the_payment_due_does_not_need_a_transfer_category() {
     );
     assert_eq!(settlement_category(&b).await, None);
 }
+
+#[tokio::test]
+async fn a_debit_the_member_put_in_another_category_is_no_settlement() {
+    let b = bank().await;
+    linked(&b).await;
+    sync(&b, "delayed_debit", card_entries()).await;
+    let db = &b.app.state.db;
+    picsou::db::query(
+        "UPDATE transaction SET category_id = (SELECT min(id) FROM category \
+         WHERE member_id = $1 AND kind = 'EXPENSE') WHERE external_transaction_id = 'C1'",
+    )
+    .bind(b.member_id)
+    .execute(db)
+    .await
+    .unwrap();
+    picsou::db::query("UPDATE account SET payment_due_amount = NULL, payment_due_date = NULL")
+        .execute(db)
+        .await
+        .unwrap();
+    sync(&b, "delayed_debit", card_entries()).await;
+
+    assert_eq!(due(&b).await, (None, None));
+}
+
+#[tokio::test]
+async fn the_card_is_asked_a_statement_period_further_back() {
+    let b = bank().await;
+    linked(&b).await;
+    sync(&b, "delayed_debit", card_entries()).await;
+    sync(&b, "delayed_debit", card_entries()).await;
+
+    // The latest row is 2026-01-02: a week of overlap, then forty days.
+    let asked: Vec<String> = b
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.url.path() == format!("/accounts/{CARD}/transactions"))
+        .filter_map(|r| r.url.query().map(str::to_owned))
+        .collect();
+    assert_eq!(asked, ["date_from=2025-11-16"]);
+}

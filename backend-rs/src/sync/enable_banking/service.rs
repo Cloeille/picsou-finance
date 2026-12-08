@@ -21,7 +21,7 @@ use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
-use chrono::NaiveDate;
+use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 
 pub const SOURCE: &str = "enable-banking";
@@ -789,6 +789,9 @@ fn find_institution<'a>(
         })
 }
 
+/// Days of purchases a deferred-debit card's statement holds, and more.
+const STATEMENT_PERIOD_DAYS: u64 = 40;
+
 /// The transactions of one bank entry, asked of the bank before the write transaction opens.
 pub(super) struct AskedTransactions {
     /// The day they were asked from.
@@ -821,13 +824,26 @@ async fn ask_first(
                 // The account is valued as stored: a balance the bank left out keeps its
                 // currency, and its ticker and holdings are the member's.
                 needs.merge(valuation::needs_of(&mut conn, &account).await?);
-                bank_import::window_start(
+                let since = bank_import::window_start(
                     &mut conn,
                     account.id,
                     today,
                     DEFAULT_INITIAL_HISTORY_DAYS,
                 )
-                .await?
+                .await?;
+                // A one-resource deferred card's latest row is its last debit date: its next
+                // statement's purchases started about a month before, which a bank reading
+                // date_from as the purchase date would otherwise leave out.
+                if d.statement.is_none()
+                    && account.account_type == AccountType::CreditCard
+                    && account.card_nature == Some(CardNature::DeferredDebit)
+                {
+                    since
+                        .checked_sub_days(Days::new(STATEMENT_PERIOD_DAYS))
+                        .unwrap_or(since)
+                } else {
+                    since
+                }
             }
             Stored::None => bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS),
         };
