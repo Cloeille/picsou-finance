@@ -40,7 +40,7 @@ function FlowBarRow({ bar, sideTotal, t }: { bar: FlowBar; sideTotal: number; t:
         aria-valuetext={formatPercent(percent, { fractionDigits: 0 })}
       >
         <div
-          className="h-full rounded-full transition-[width]"
+          className="h-full rounded-full transition-all"
           style={{ width: `${Math.max(share * 100, 2)}%`, backgroundColor: color }}
         />
       </div>

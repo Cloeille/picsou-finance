@@ -41,7 +41,7 @@ import {
   ArrowsClockwise,
   CircleNotch,
 } from '@phosphor-icons/react'
-import { authApi } from '@/features/auth/api'
+import { api } from '@/lib/api-client'
 import { APP_VERSION } from '@/lib/app-version'
 import { PICSOU_GITHUB_URL } from '@/lib/whats-new-latest'
 import { useInstanceStatus } from '@/features/admin/hooks'
@@ -289,7 +289,7 @@ export function SettingsPage() {
     setUsernameSaving(true)
     setUsernameError(null)
     try {
-      await authApi.changeUsername(trimmed)
+      await api.patch('/auth/username', { newUsername: trimmed })
       setUsername(trimmed)
       setEditingUsername(false)
     } catch (err: unknown) {

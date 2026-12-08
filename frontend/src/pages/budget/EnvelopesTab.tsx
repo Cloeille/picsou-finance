@@ -217,7 +217,7 @@ function EnvelopeRow({
           aria-valuetext={percent}
         >
           <div
-            className={`h-full rounded-full transition-[width] ${barTone}`}
+            className={`h-full rounded-full transition-all ${barTone}`}
             style={{ width: `${pct}%` }}
           />
         </div>
