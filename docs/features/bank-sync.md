@@ -471,10 +471,11 @@ weekend grouped on Monday), has no such statement. For a card stored as
   statement complete: one cut short (paging cap, a `date_from` the bank reads as the purchase date,
   an entry in another currency the import skips) matches no debit and changes nothing. An answer
   without one keeps the stored due, which is never replaced by an older statement. A debit the
-  member put in another category than the transfer one is no settlement.
-- **Transactions are asked 40 days further back** than the usual window (latest row minus a week):
-  the latest row is the last debit date, and the next statement's purchases started about a month
-  before it, which an ASPSP reading `date_from` as the purchase date would otherwise leave out.
+  member put in a category other than a transfer one is no settlement.
+- **Transactions are asked 40 days further back** than the usual window (latest row minus a week)
+  once a statement was found, never before a first sync's 90 days: the latest row is the last debit
+  date, and the next statement's purchases started about a month before it, which an ASPSP reading
+  `date_from` as the purchase date would otherwise leave out.
 
 Known gaps: only booked operations are imported, dated by their booking date, so the card shows
 nothing between two statements and a statement's purchases are dated on its debit date. An

@@ -463,6 +463,12 @@ pub(super) async fn tag_settlements(
             "Enable Banking card settlements: no transfer category, debits looked for but not tagged (member={member_id})"
         );
     }
+    let transfers: Vec<i64> = categorize::categories_of_member(&mut *conn, member_id, true)
+        .await?
+        .into_iter()
+        .filter(|c| c.kind == CategoryKind::Transfer)
+        .map(|c| c.id)
+        .collect();
     let (mut tagged, mut left) = (0, 0);
     // A debit pays one statement: once taken, a later statement of the same pass looks further.
     let mut used: Vec<i64> = Vec::new();
@@ -518,10 +524,10 @@ pub(super) async fn tag_settlements(
             left += 1;
             continue;
         }
-        // A debit the member put in another category was no settlement.
-        found[index] = candidates.iter().all(|(_, _, _, category, ..)| {
-            category.is_none() || *category == transfer.as_ref().map(|t| t.id)
-        });
+        // A debit the member put in a category other than a transfer was no settlement.
+        found[index] = candidates
+            .iter()
+            .all(|(_, _, _, category, ..)| category.is_none_or(|c| transfers.contains(&c)));
         let mut changed = false;
         for (id, _, _, category, ..) in &candidates {
             used.push(*id);

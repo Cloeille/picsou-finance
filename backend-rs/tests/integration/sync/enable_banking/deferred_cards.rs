@@ -119,6 +119,18 @@ async fn settlement_category(b: &Bank) -> Option<String> {
     .unwrap()
 }
 
+/// The query of each request for the card's transactions in the last sync.
+async fn card_asked_from(b: &Bank) -> Vec<String> {
+    b.server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.url.path() == format!("/accounts/{CARD}/transactions"))
+        .filter_map(|r| r.url.query().map(str::to_owned))
+        .collect()
+}
+
 fn d(text: &str) -> Decimal {
     text.parse().unwrap()
 }
@@ -273,15 +285,38 @@ async fn the_card_is_asked_a_statement_period_further_back() {
     sync(&b, "delayed_debit", card_entries()).await;
     sync(&b, "delayed_debit", card_entries()).await;
 
-    // The latest row is 2026-01-02: a week of overlap, then forty days.
-    let asked: Vec<String> = b
-        .server
-        .received_requests()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|r| r.url.path() == format!("/accounts/{CARD}/transactions"))
-        .filter_map(|r| r.url.query().map(str::to_owned))
-        .collect();
-    assert_eq!(asked, ["date_from=2025-11-16"]);
+    // The latest row is 2026-01-02: a week of overlap, then forty days (the first sync's reach,
+    // 90 days back from 2026-01-15, is 2025-10-17).
+    assert_eq!(card_asked_from(&b).await, ["date_from=2025-11-16"]);
+}
+
+#[tokio::test]
+async fn a_card_without_a_found_statement_keeps_the_usual_window() {
+    let b = bank().await;
+    linked(&b).await;
+    let mut card = card_entries();
+    card.push(entry("K4", "-20.00", "BOOK", Some("2026-01-02")));
+    sync(&b, "delayed_debit", card.clone()).await;
+    sync(&b, "delayed_debit", card).await;
+
+    assert_eq!(card_asked_from(&b).await, ["date_from=2025-12-26"]);
+}
+
+#[tokio::test]
+async fn the_card_is_never_asked_further_back_than_a_first_sync() {
+    let b = bank().await;
+    linked(&b).await;
+    sync(&b, "delayed_debit", card_entries()).await;
+    // Its latest row is now 2025-11-01: forty days before the week of overlap is 2025-09-15.
+    picsou::db::query(
+        "UPDATE transaction SET date = '2025-11-01' WHERE account_id = \
+         (SELECT id FROM account WHERE external_account_id = $1)",
+    )
+    .bind(CARD)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+    sync(&b, "delayed_debit", card_entries()).await;
+
+    assert_eq!(card_asked_from(&b).await, ["date_from=2025-10-17"]);
 }

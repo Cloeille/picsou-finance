@@ -831,16 +831,23 @@ async fn ask_first(
                     DEFAULT_INITIAL_HISTORY_DAYS,
                 )
                 .await?;
-                // A one-resource deferred card's latest row is its last debit date: its next
-                // statement's purchases started about a month before, which a bank reading
-                // date_from as the purchase date would otherwise leave out.
+                // A one-resource deferred card (one whose statement was found) has its last
+                // debit date as latest row: its next statement's purchases started about a month
+                // before, which a bank reading date_from as the purchase date would leave out.
+                // Never before the first sync's reach, which every bank serves.
                 if d.statement.is_none()
                     && account.account_type == AccountType::CreditCard
                     && account.card_nature == Some(CardNature::DeferredDebit)
+                    && account.payment_due_date.is_some()
                 {
                     since
                         .checked_sub_days(Days::new(STATEMENT_PERIOD_DAYS))
                         .unwrap_or(since)
+                        .max(bank_import::shared_history_start(
+                            today,
+                            DEFAULT_INITIAL_HISTORY_DAYS,
+                        ))
+                        .min(since)
                 } else {
                     since
                 }
@@ -985,7 +992,10 @@ async fn upsert_all(
         {
             account.payment_due_amount = Some(amount);
             account.payment_due_date = Some(date);
+            // The response keeps the balance as the bank sent it, not as the column rescaled it.
+            let balance = account.current_balance;
             *account = accounts::update(&mut *conn, account, now).await?;
+            account.current_balance = balance;
             responses[index] = state
                 .sync
                 .enable_banking
