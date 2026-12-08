@@ -1,0 +1,182 @@
+//! Deferred-debit cards published as one resource (Boursorama through Enable Banking, #668): every
+//! operation is booked on the debit date of its statement, pending ones too, so the operations of a
+//! past debit date, all booked, are a settled statement. Synthetic data only; the TestApp clock is
+//! fixed at 2026-01-15.
+
+use picsou::ledger::sidecar::SyncStatus;
+use picsou::sync::enable_banking::requisitions::RequisitionStatus;
+use picsou::sync::enable_banking::resync_all_reporting;
+use rust_decimal::Decimal;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+use super::support::{Bank, bank, empty_catalog, requisition};
+
+const SESSION: &str = "sess-deferred";
+const CURRENT: &str = "uid-current";
+const CARD: &str = "uid-card";
+
+fn entry(reference: &str, amount: &str, status: &str, booking_date: Option<&str>) -> Value {
+    json!({"entry_reference": reference, "transaction_amount": {"amount": amount, "currency": "EUR"},
+           "credit_debit_indicator": "DBIT", "status": status, "booking_date": booking_date,
+           "transaction_date": "2025-12-20", "remittance_information": [format!("CARTE {reference}")]})
+}
+
+/// The statement debited on 2026-01-02 (775.20), the next one still open, and an authorisation.
+fn card_entries() -> Vec<Value> {
+    vec![
+        entry("K1", "-700.00", "BOOK", Some("2026-01-02")),
+        entry("K2", "-75.20", "BOOK", Some("2026-01-02")),
+        entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
+        entry("avis-1", "-12.00", "OTHR", None),
+    ]
+}
+
+/// Syncs a session holding a current account, debited 775.20 on 2026-01-02, and a card of
+/// `nature` listing `card`.
+async fn sync(b: &Bank, nature: &str, card: Vec<Value>) {
+    let current = (
+        CURRENT,
+        json!({"name": "Synthetic current account", "cash_account_type": "CACC", "currency": "EUR"}),
+        vec![entry("C1", "-775.20", "BOOK", Some("2026-01-02"))],
+    );
+    let card = (
+        CARD,
+        json!({"name": "Carte Visa Synthetic", "details": nature, "cash_account_type": "CARD", "currency": "EUR"}),
+        card,
+    );
+    let session =
+        json!({"accounts": [CURRENT, CARD], "aspsp": {"name": "Synthetic Bank", "country": "FR"}});
+    b.server.reset().await;
+    let mut routes = vec![(format!("/sessions/{SESSION}"), session)];
+    for (uid, details, transactions) in [current, card] {
+        routes.push((format!("/accounts/{uid}/details"), details));
+        routes.push((
+            format!("/accounts/{uid}/balances"),
+            json!({"balances": [{"name": "Balance temps réel", "balance_type": "XPCD",
+                                 "balance_amount": {"currency": "EUR", "amount": "-30.00"}}]}),
+        ));
+        routes.push((
+            format!("/accounts/{uid}/transactions"),
+            json!({ "transactions": transactions }),
+        ));
+    }
+    for (route, body) in routes {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&b.server)
+            .await;
+    }
+    empty_catalog(&b.server).await;
+    let result = resync_all_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+}
+
+async fn linked(b: &Bank) {
+    requisition(
+        &b.app,
+        b.member_id,
+        SESSION,
+        "Synthetic Bank::FR::personal",
+        RequisitionStatus::Linked,
+        None,
+    )
+    .await;
+}
+
+/// The card's payment due amount and date.
+async fn due(b: &Bank) -> (Option<Decimal>, Option<String>) {
+    picsou::db::query_as(
+        "SELECT payment_due_amount, payment_due_date::text FROM account \
+         WHERE external_account_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(CARD)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// The category of the current account's debit.
+async fn settlement_category(b: &Bank) -> Option<String> {
+    picsou::db::query_scalar(
+        "SELECT c.slug FROM transaction t LEFT JOIN category c ON c.id = t.category_id \
+         WHERE t.external_transaction_id = 'C1'",
+    )
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+fn d(text: &str) -> Decimal {
+    text.parse().unwrap()
+}
+
+#[tokio::test]
+async fn the_last_settled_statement_is_the_payment_due_and_its_debit_a_transfer() {
+    let b = bank().await;
+    linked(&b).await;
+    sync(&b, "delayed_debit", card_entries()).await;
+
+    assert_eq!(
+        due(&b).await,
+        (Some(d("775.20")), Some("2026-01-02".to_owned()))
+    );
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+#[tokio::test]
+async fn a_statement_that_does_not_add_up_to_the_debit_is_not_tagged() {
+    let b = bank().await;
+    linked(&b).await;
+    // An operation the bank booked on this statement, then moved to the next one.
+    let mut card = card_entries();
+    card.push(entry("K4", "-20.00", "BOOK", Some("2026-01-02")));
+    sync(&b, "delayed_debit", card).await;
+
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn a_statement_with_a_pending_operation_is_not_settled() {
+    let b = bank().await;
+    linked(&b).await;
+    let mut card = card_entries();
+    card[1] = entry("K2", "-75.20", "OTHR", Some("2026-01-02"));
+    sync(&b, "delayed_debit", card).await;
+
+    assert_eq!(due(&b).await, (None, None));
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn an_answer_with_only_an_older_statement_keeps_the_stored_due() {
+    let b = bank().await;
+    linked(&b).await;
+    sync(&b, "delayed_debit", card_entries()).await;
+    sync(
+        &b,
+        "delayed_debit",
+        vec![entry("K0", "-50.00", "BOOK", Some("2025-12-01"))],
+    )
+    .await;
+
+    assert_eq!(
+        due(&b).await,
+        (Some(d("775.20")), Some("2026-01-02".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn an_immediate_debit_card_has_no_statement() {
+    let b = bank().await;
+    linked(&b).await;
+    sync(&b, "immediat_debit", card_entries()).await;
+
+    assert_eq!(due(&b).await, (None, None));
+    assert_eq!(settlement_category(&b).await, None);
+}

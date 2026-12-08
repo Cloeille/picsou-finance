@@ -1,6 +1,7 @@
 //! The mapping of Enable Banking transaction entries to BankConnectorPort.TransactionData.
 
 use chrono::NaiveDate;
+use rust_decimal::Decimal;
 use serde::Deserialize;
 
 use super::wire::{lenient_string, parse_big_decimal, truncate_utf16};
@@ -53,16 +54,65 @@ pub struct BankTransactionCode {
     pub description: Option<String>,
 }
 
+/// An account's entries as one fetch answered them.
+pub struct Fetched {
+    pub rows: Vec<TransactionData>,
+    pub statements: Vec<Statement>,
+}
+
+/// The entries booked on one day. A deferred-debit card published as one resource (Boursorama)
+/// books every operation, pending ones too, on the debit date of the statement it falls in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Statement {
+    pub debit_date: NaiveDate,
+    /// Negative is money out.
+    pub amount: Decimal,
+    /// Every entry of it is booked, so imported.
+    pub booked: bool,
+}
+
+pub fn fetched(items: Vec<Option<TransactionItem>>) -> Fetched {
+    Fetched {
+        statements: statements(&items),
+        rows: to_transactions(Some(items)),
+    }
+}
+
+/// Entries without a booking date (Boursorama's `avis-` authorisations) are in no statement.
+fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
+    let mut result: Vec<Statement> = Vec::new();
+    for item in items.iter().flatten() {
+        let (Some(day), Some(amount)) = (parse_date(&item.booking_date), signed_amount(item))
+        else {
+            continue;
+        };
+        match result.iter_mut().find(|s| s.debit_date == day) {
+            Some(statement) => {
+                statement.amount += amount;
+                statement.booked &= is_booked(item);
+            }
+            None => result.push(Statement {
+                debit_date: day,
+                amount,
+                booked: is_booked(item),
+            }),
+        }
+    }
+    result
+}
+
+fn is_booked(item: &TransactionItem) -> bool {
+    item.status
+        .as_deref()
+        .is_none_or(|s| s.eq_ignore_ascii_case(STATUS_BOOKED))
+}
+
 /// Booked entries with a usable date and amount; pending ones are skipped (they carry no stable
 /// reference and come back booked once settled).
 pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<TransactionData> {
     let mut result = Vec::new();
     for item in items.unwrap_or_default().into_iter().flatten() {
-        if item
-            .status
-            .as_deref()
-            .is_some_and(|s| !s.eq_ignore_ascii_case(STATUS_BOOKED))
-        {
+        if !is_booked(&item) {
             continue;
         }
         let (Some(date), Some(amount)) = (transaction_date(&item), signed_amount(&item)) else {
@@ -88,14 +138,18 @@ pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<Trans
 fn transaction_date(item: &TransactionItem) -> Option<NaiveDate> {
     [&item.booking_date, &item.value_date, &item.transaction_date]
         .into_iter()
-        .flatten()
+        .find_map(parse_date)
+}
+
+fn parse_date(raw: &Option<String>) -> Option<NaiveDate> {
+    raw.as_deref()
         .filter(|raw| !java_is_blank(raw))
-        .find_map(|raw| NaiveDate::parse_from_str(java_trim(raw), "%Y-%m-%d").ok())
+        .and_then(|raw| NaiveDate::parse_from_str(java_trim(raw), "%Y-%m-%d").ok())
 }
 
 /// Negative is money out. The magnitude is taken before the indicator applies: some ASPSPs sign
 /// the amount string as well as the indicator.
-fn signed_amount(item: &TransactionItem) -> Option<rust_decimal::Decimal> {
+fn signed_amount(item: &TransactionItem) -> Option<Decimal> {
     let raw = item.transaction_amount.as_ref()?.amount.as_deref()?;
     let magnitude = parse_big_decimal(java_trim(raw))?.abs();
     Some(if is_debit(item) {
@@ -175,6 +229,37 @@ mod tests {
         assert_eq!(rows[0].amount, Some("-12.34".parse().unwrap()));
         assert_eq!(rows[1].amount, Some("5.00".parse().unwrap()));
         assert_eq!(rows[0].description.as_deref(), Some("Transaction"));
+    }
+
+    #[test]
+    fn entries_fall_into_one_statement_per_booking_date() {
+        let fetched = fetched(
+            serde_json::from_value(json!([
+                {"status": "BOOK", "booking_date": "2026-12-01", "transaction_amount": {"amount": "30.00"}, "credit_debit_indicator": "DBIT"},
+                {"status": "BOOK", "booking_date": "2026-12-01", "transaction_amount": {"amount": "5.20"}, "credit_debit_indicator": "CRDT"},
+                {"status": "OTHR", "booking_date": "2027-01-04", "transaction_amount": {"amount": "11.56"}, "credit_debit_indicator": "DBIT"},
+                {"status": "BOOK", "booking_date": "2027-01-04", "transaction_amount": {"amount": "8.00"}, "credit_debit_indicator": "DBIT"},
+                {"status": "OTHR", "entry_reference": "avis-1", "transaction_date": "2026-12-08", "transaction_amount": {"amount": "12.00"}, "credit_debit_indicator": "DBIT"}
+            ]))
+            .unwrap(),
+        );
+        let day = |m, d| NaiveDate::from_ymd_opt(if m == 1 { 2027 } else { 2026 }, m, d).unwrap();
+        assert_eq!(
+            fetched.statements,
+            vec![
+                Statement {
+                    debit_date: day(12, 1),
+                    amount: "-24.80".parse().unwrap(),
+                    booked: true
+                },
+                Statement {
+                    debit_date: day(1, 4),
+                    amount: "-19.56".parse().unwrap(),
+                    booked: false
+                },
+            ]
+        );
+        assert_eq!(fetched.rows.len(), 3);
     }
 
     #[test]

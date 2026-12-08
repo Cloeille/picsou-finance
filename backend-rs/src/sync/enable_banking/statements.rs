@@ -19,6 +19,7 @@ use chrono::{DateTime, Days, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
 use super::balances::{AccountData, CardStatement};
+use super::entries::Statement;
 use super::error::EbError;
 use super::service::AskedTransactions;
 use super::wire::fingerprint;
@@ -168,6 +169,7 @@ pub(super) fn fold(
         folded.asked.push(any_asked.then(|| AskedTransactions {
             since: since.unwrap_or(today),
             rows,
+            statements: Vec::new(),
         }));
         folded.cards.push(card);
     }
@@ -431,12 +433,12 @@ const GENERIC_NAME: &str = "Account";
 /// the same debit imported twice is still that debit, two different ones are left alone.
 pub(super) async fn tag_settlements(
     conn: &mut DbHandle<'_>,
-    cards: &[Card],
+    settled: &[(NaiveDate, Decimal)],
     requisition_id: i64,
     member_id: i64,
     now: DateTime<Utc>,
 ) -> Result<(), EbError> {
-    if cards.iter().all(|c| c.settled.is_empty()) {
+    if settled.is_empty() {
         return Ok(());
     }
     let transfer = categorize::categories_by_slug_on(&mut *conn, member_id, now)
@@ -452,7 +454,7 @@ pub(super) async fn tag_settlements(
     let (mut tagged, mut left) = (0, 0);
     // A debit pays one statement: once taken, a later statement of the same pass looks further.
     let mut used: Vec<i64> = Vec::new();
-    for (date, amount) in cards.iter().flat_map(|c| c.settled.iter()) {
+    for (date, amount) in settled {
         // Amounts compare in Rust: SQLite stores them as text, where `-120.00` and
         // `-120.00000000` differ. Only a current account pays a card.
         let rows: Vec<SettlementRow> = db::query_as(
@@ -526,6 +528,35 @@ pub(super) async fn tag_settlements(
         "Enable Banking card settlements: tagged={tagged}, left alone={left} (member={member_id})"
     );
     Ok(())
+}
+
+/// A deferred-debit card published as one resource (Boursorama) books every operation on its
+/// statement's debit date: the operations of a past debit date, all booked (so imported), are a
+/// settled statement. Debit date and the (negative) amount debited.
+pub(super) fn settled_of(statements: &[Statement], today: NaiveDate) -> Vec<(NaiveDate, Decimal)> {
+    statements
+        .iter()
+        .filter(|s| s.debit_date <= today && s.booked && s.amount < Decimal::ZERO)
+        .map(|s| (s.debit_date, s.amount))
+        .collect()
+}
+
+/// Makes the latest settled statement the card's payment due, never an older one than stored.
+/// True when it changed.
+pub(super) fn take_latest_due(account: &mut Account, settled: &[(NaiveDate, Decimal)]) -> bool {
+    let Some((date, amount)) = settled.iter().max_by_key(|(date, _)| *date) else {
+        return false;
+    };
+    if account
+        .payment_due_date
+        .is_some_and(|stored| stored > *date)
+        || (account.payment_due_date == Some(*date) && account.payment_due_amount == Some(-*amount))
+    {
+        return false;
+    }
+    account.payment_due_amount = Some(-*amount);
+    account.payment_due_date = Some(*date);
+    true
 }
 
 /// The statement uids of every folded card, to tell a card entry apart in the upsert loop.

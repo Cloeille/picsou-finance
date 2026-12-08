@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::balances::AccountData;
 use super::connector::{self, FetchedBalances, InstitutionData};
+use super::entries;
 use super::error::{self, EbError};
 use super::requisitions::{self, NewRequisition, Requisition, RequisitionStatus};
 use super::statements;
@@ -15,7 +16,7 @@ use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
 use crate::ledger::members;
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::transactions;
@@ -793,6 +794,7 @@ pub(super) struct AskedTransactions {
     /// The day they were asked from.
     pub(super) since: NaiveDate,
     pub(super) rows: Vec<TransactionData>,
+    pub(super) statements: Vec<entries::Statement>,
 }
 
 /// Everything the write needs from outside, asked before its transaction opens: each entry's
@@ -847,7 +849,11 @@ async fn ask_transactions(
         return None;
     }
     match connector::fetch_transactions(state, &data.external_id, Some(since)).await {
-        Ok(rows) => Some(AskedTransactions { since, rows }),
+        Ok(fetched) => Some(AskedTransactions {
+            since,
+            rows: fetched.rows,
+            statements: fetched.statements,
+        }),
         Err(e) => {
             tracing::warn!(
                 "Could not fetch transactions for account externalId={} since {since}: {}",
@@ -880,6 +886,8 @@ async fn upsert_all(
     // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
     // purchase, so its settlement must not be tagged either.
     let mut written: Vec<&str> = Vec::new();
+    // Statements settled by the cards published as one resource this run wrote.
+    let mut settled = Vec::new();
     for (d, transactions) in folded.data.iter().zip(&folded.asked) {
         if let Some(card) = cards.get(d.external_id.as_str()) {
             let adopted =
@@ -919,6 +927,21 @@ async fn upsert_all(
                 account = finished;
             }
             written.push(d.external_id.as_str());
+        } else if account.account_type == AccountType::CreditCard
+            && account.card_nature == Some(CardNature::DeferredDebit)
+            && let Some(asked) = transactions
+        {
+            let card = statements::settled_of(&asked.statements, state.clock.today());
+            if statements::take_latest_due(&mut account, &card) {
+                account = accounts::update(&mut *conn, &account, now).await?;
+                response = state
+                    .sync
+                    .enable_banking
+                    .accounts
+                    .to_response(state, conn, &account)
+                    .await?;
+            }
+            settled.extend(card);
         }
         if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
         {
@@ -927,13 +950,14 @@ async fn upsert_all(
         responses.push(response);
         saved.push(account);
     }
-    let written_cards: Vec<statements::Card> = folded
-        .cards
-        .iter()
-        .filter(|card| written.contains(&card.latest_uid()))
-        .cloned()
-        .collect();
-    statements::tag_settlements(conn, &written_cards, req.id, req.member_id, now).await?;
+    settled.extend(
+        folded
+            .cards
+            .iter()
+            .filter(|card| written.contains(&card.latest_uid()))
+            .flat_map(|card| card.settled.iter().copied()),
+    );
+    statements::tag_settlements(conn, &settled, req.id, req.member_id, now).await?;
     for account in &saved {
         // Also without new rows: rows stored before, or before the card was recognised, catch up.
         transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;

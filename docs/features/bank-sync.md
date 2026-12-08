@@ -449,6 +449,26 @@ still carries the statement's generated name. Statements that left the list befo
 them. The unpublished running outstanding of the current month is not counted: the card owes only
 the published statements still to be debited.
 
+### Deferred-debit cards published as one resource
+
+Other ASPSPs publish a deferred-debit card as one `CARD` resource (observed at Boursorama) and
+book every operation, the pending (`OTHR`) ones too, on the debit date of the statement it falls
+in. The operations of one booking date are therefore one statement; an entry without a booking
+date (Boursorama's `avis-` authorisations) is in none. A statement whose debit date is past and
+whose operations are all `BOOK` (so all imported) is settled, for the amount they add up to. For a
+card stored as `DEFERRED_DEBIT` and not published statement by statement, each sync
+(`entries::fetched`, `statements::settled_of`):
+
+- **Payment due = the latest settled statement** in the answer, shown as the last statement once
+  its debit date is past. An answer without one, or with only an older one, keeps the stored due.
+- **Settlement tagging** as above, with the same rules, for each settled statement in the answer.
+
+Known gaps: only booked operations are imported, dated by their booking date, so the card shows
+nothing between two statements and a statement's purchases are dated on its debit date. An
+operation the bank moves from one statement to the next after it was imported stays on the first,
+so that statement no longer adds up to its debit, which is left untagged, and the operation counts
+twice once booked again.
+
 An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
 each one both on the card and on the current account (observed: 177 of 178 rows). The current
 account's line is the one counted, so every sync leaves the card's synced rows out of the budget
@@ -488,9 +508,12 @@ Known gaps (#664 follow-ups):
 - **A card whose consent expired, or taken over by hand (#560),** keeps the flags its last sync
   set. A card read from a shared balance list has no nature and stays `CHECKING`: its rows count
   until a later sync recognises it.
-- **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
-  account and no settlement tagging: Enable Banking says neither which account a card is debited
-  from nor when (#668). The balance of such a card is its `XPCD` balance (the real-time amount still owed). Cards published statement by statement are the exception for the payment due, the settlement tagging and the balance (see above): their balance is the sum of the statements still to be debited (`OTHR`); they are still not linked to a current account, and their settlement is found by amount among the requisition's current accounts.
+- **Deferred-debit cards** have no link to their current account: Enable Banking does not say
+  which account a card is debited from (#668). Their payment due and settlement tagging come from
+  their statements (see the two sections above), and a settlement is found by amount among the
+  requisition's current accounts. The balance of a card published as one resource is its `XPCD`
+  balance (the real-time amount still owed); a card published statement by statement owes the sum
+  of the statements still to be debited (`OTHR`).
 - **A card never stores or matches an IBAN**: a card may carry its current account's IBAN, and
   matching on it would turn that account into the card, while storing it would leave two accounts
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN
