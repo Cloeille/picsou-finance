@@ -112,7 +112,7 @@
     "grossWorth": "Bruttovermögen",
     "financialWorth": "Finanzvermögen",
     "syncAccounts": "Konten synchronisieren",
-    "bankSyncFailed": "{{institution}} konnte nicht synchronisiert werden.",
+    "bankSyncFailed_one": "{{institution}} konnte nicht synchronisiert werden.",
     "bankSyncFailed_other": "{{count}} Bankverbindungen konnten nicht synchronisiert werden.",
     "fixConnections": "Verbindungen reparieren",
     "invested": "Investiertes Kapital",
@@ -135,7 +135,7 @@
     "noGoals": "Keine Ziele definiert",
     "newGoal": "Neues Ziel",
     "achieved": "erreicht",
-    "otherGoals": "{{count}} weiteres Ziel",
+    "otherGoals_one": "{{count}} weiteres Ziel",
     "otherGoals_other": "{{count}} weitere Ziele",
     "holdings": "Bestände",
     "holdingsDescription": "Dein Portfolio auf einen Blick",
@@ -157,6 +157,8 @@
     "loanParamsUnconfigured": "Parameter nicht konfiguriert",
     "amountDue": "Fälliger Betrag",
     "dueOn": "Fällig am {{date}}",
+    "lastStatement": "Letzte Abrechnung",
+    "debitedOn": "Abgebucht am {{date}}",
     "viewAllHistory": "Gesamten Zeitraum anzeigen",
     "rangeTitles": {
       "24H": "Letzte 24 Stunden",
@@ -181,6 +183,8 @@
     },
     "inContract": "Im Vertrag",
     "inContractHint": "Interner Vorgang des Lebensversicherungsvertrags: Er zählt nicht zu deinem Budget.",
+    "notInBudget": "Nicht im Budget",
+    "notInBudgetHint": "Zählt nicht zu deinem Budget: Derselbe Betrag wird bereits auf einem anderen Konto oder innerhalb einer Anlage gezählt.",
     "lifeContract": {
       "title": "Vertrag",
       "openedAt": "Eröffnet am",
@@ -316,7 +320,7 @@
     "collapseAccount": "Konto einklappen",
     "pinToDashboard": "An das Dashboard anheften",
     "expandAccount": "Konto ausklappen",
-    "collapsedRecap": "{{count}} eingeklapptes Konto",
+    "collapsedRecap_one": "{{count}} eingeklapptes Konto",
     "collapsedRecap_other": "{{count}} eingeklappte Konten",
     "collapsedHint": "Weiterhin in allen Summen und Diagrammen enthalten.",
     "manageCollapsed": "Verwalten",
@@ -327,7 +331,7 @@
       "description": "Wählen Sie die zu exportierenden Konten. Die Excel-Datei enthält ein Blatt pro Konto mit dessen Positionen und Details.",
       "selectAll": "Alle auswählen",
       "selectNone": "Auswahl aufheben",
-      "selected": "{{count}} Konto ausgewählt",
+      "selected_one": "{{count}} Konto ausgewählt",
       "selected_other": "{{count}} Konten ausgewählt",
       "submit": "Exportieren",
       "success": "Export abgeschlossen: {{filename}}",
@@ -336,15 +340,17 @@
     "tabOverview": "Overview",
     "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
-    "importSuccess": "{{count}} transaction imported",
+    "importSuccess_one": "{{count}} transaction imported",
     "importSuccess_other": "{{count}} transactions imported",
-    "importSuccessWithSkipped": "{{count}} transaction imported ({{skipped}} already present)",
+    "importSuccessWithSkipped_one": "{{count}} transaction imported ({{skipped}} already present)",
     "importSuccessWithSkipped_other": "{{count}} transactions imported ({{skipped}} already present)",
     "importAlreadyDone": "No new transactions — CSV already imported.",
     "importError": "Import error: {{message}}",
     "amex": {
       "amountDue": "Zu zahlender Betrag",
       "dueDate": "Lastschriftdatum",
+      "lastStatement": "Letzte Abrechnung",
+      "debitedOn": "Abgebucht am",
       "miles": "In diesem Zeitraum gesammelte Meilen"
     },
     "colorSwatch": "Farbe {{index}}"
@@ -502,9 +508,9 @@
       "andMore": "und {{count}} weitere."
     },
     "drilldown": {
-      "holdingCount": "aus {{count}} Position",
+      "holdingCount_one": "aus {{count}} Position",
       "holdingCount_other": "aus {{count}} Positionen",
-      "others": "und {{count}} weitere",
+      "others_one": "und {{count}} weitere",
       "others_other": "und {{count}} weitere"
     },
     "alerts": {
@@ -675,9 +681,9 @@
       "scheduled": "Geplant bis heute",
       "actual": "Tatsächlich",
       "plannedInterest": "Geplante Zinsen",
-      "behind": "{{count}} Rate im Rückstand",
+      "behind_one": "{{count}} Rate im Rückstand",
       "behind_other": "{{count}} Raten im Rückstand",
-      "ahead": "{{count}} Rate im Voraus",
+      "ahead_one": "{{count}} Rate im Voraus",
       "ahead_other": "{{count}} Raten im Voraus",
       "onTrack": "Im Plan",
       "disclaimer": "Unverbindliche Prognose.",
@@ -1077,6 +1083,7 @@
       "corum": "CORUM-SCPI und CORUM-Life-Lebensversicherung: Anteile, Bewertung und Umsätze",
       "sofidy": "Sofidy-SCPI-Anteile zum Rücknahmepreis",
       "louve": "Über Louve Invest gekaufte SCPI-Anteile, nur lesend, zum Rücknahmepreis",
+      "yomoni": "Suravenir-Lebensversicherung mit Vermögensverwaltung und Fondspositionen",
       "property": "Haus, Wohnung, Grundstück…",
       "revolut": "Phone + passcode, on-demand sync",
       "fortuneo": "Fortuneo-Konten synchronisieren",
@@ -1243,6 +1250,42 @@
         "disconnectFailed": "Verbindung konnte nicht entfernt werden. Bitte versuchen Sie es erneut."
       }
     },
+    "yomoni": {
+      "title": "Yomoni",
+      "intro": "Synchronisieren Sie Ihre Yomoni-Suravenir-Lebensversicherungsverträge mit Vermögensverwaltung inklusive Bewertung, Nettoeinzahlungen und Fondspositionen.",
+      "setupHint": "Melden Sie sich mit der E-Mail-Adresse und dem Passwort Ihres Yomoni-Kontos an. Picsou speichert nur den verschlüsselten Refresh-Token, niemals Ihr Passwort.",
+      "reauthHint": "Yomoni hat die gespeicherte Sitzung abgelehnt. Melden Sie sich erneut an, um die Synchronisierung fortzusetzen.",
+      "email": "Yomoni-E-Mail",
+      "emailPlaceholder": "name@beispiel.de",
+      "password": "Passwort",
+      "connect": "Verbinden",
+      "reconnect": "Erneut verbinden",
+      "sync": "Synchronisieren",
+      "syncing": "Synchronisierung…",
+      "disconnect": "Trennen",
+      "disconnectConfirm": "Gespeicherte Yomoni-Sitzung entfernen? Importierte Konten bleiben erhalten, werden aber nicht mehr aktualisiert.",
+      "connected": "Verbunden",
+      "statusError": "Letzte Synchronisierung fehlgeschlagen",
+      "statusReauth": "Erneute Anmeldung erforderlich",
+      "lastSync": "Letzte Synchronisierung",
+      "neverSynced": "Nie synchronisiert",
+      "syncedToast": "Yomoni synchronisiert: {{count}} Vertrag",
+      "syncedToast_other": "Yomoni synchronisiert: {{count}} Verträge",
+      "scopeNote": "Diese erste Version synchronisiert nur Suravenir-Lebensversicherungsverträge mit einem aktiven Vermögensverwaltungs-Kompartiment. Transaktionen und historische Stände werden noch nicht importiert.",
+      "errors": {
+        "noImportableContract": "Es ist kein Yomoni-Vertrag zum Importieren verfügbar.",
+        "statusFailed": "Der Status der Yomoni-Verbindung konnte nicht geladen werden.",
+        "invalidCredentials": "Yomoni hat diese E-Mail-Adresse oder dieses Passwort abgelehnt. Prüfen Sie Ihre Zugangsdaten und versuchen Sie es erneut.",
+        "reauthRequired": "Ihre Yomoni-Sitzung ist abgelaufen oder wurde widerrufen. Melden Sie sich erneut an.",
+        "authChallenge": "Diese Yomoni-Anmeldung erfordert eine zusätzliche Prüfung, die noch nicht unterstützt wird.",
+        "portfolioIncomplete": "Yomoni hat ein unvollständiges Portfolio zurückgegeben. Ihre bisherigen Positionen wurden beibehalten.",
+        "unsupportedContract": "Ihr Yomoni-Konto enthält einen Vertrags- oder Kompartimenttyp, der noch nicht unterstützt wird.",
+        "rateLimited": "Yomoni begrenzt derzeit die Anfragen. Bitte versuchen Sie es in einigen Minuten erneut.",
+        "connectFailed": "Verbindung zu Yomoni fehlgeschlagen. Prüfen Sie Ihre Zugangsdaten und versuchen Sie es erneut.",
+        "syncFailed": "Yomoni-Synchronisierung fehlgeschlagen. Bitte versuchen Sie es gleich erneut.",
+        "disconnectFailed": "Verbindung konnte nicht entfernt werden. Bitte versuchen Sie es erneut."
+      }
+    },
     "wise": {
       "title": "Wise Jars",
       "intro": "Dieser Connector ist nur für Ihre Wise Jars. Nutzen Sie ihn nur, wenn Enable Banking sie nicht bereits synchronisiert (über das Enable Banking Control Panel), sonst werden sie doppelt gezählt. Ihr Wise-Girokonto und seine Umsätze bleiben im Tab Banken.",
@@ -1259,7 +1302,7 @@
       "statusError": "Letzte Synchronisierung fehlgeschlagen",
       "lastSync": "Letzte Sync",
       "neverSynced": "Nie synchronisiert",
-      "syncedToast": "Wise synchronisiert: {{count}} Jar",
+      "syncedToast_one": "Wise synchronisiert: {{count}} Jar",
       "syncedToast_other": "Wise synchronisiert: {{count}} Jars",
       "statusTokenRefused": "Token von Wise abgelehnt",
       "replaceTokenHint": "Wise hat das gespeicherte Token abgelehnt. Erstellen Sie auf wise.com ein neues und fügen Sie es hier ein, um die Synchronisierung fortzusetzen.",
@@ -2977,7 +3020,7 @@
       },
       "hint": {
         "none": "Gerade nichts zu aktivieren? Kein Problem, du kannst überspringen und alles später konfigurieren.",
-        "some": "{{count}} Integration ausgewählt. Wir führen dich durch jede einzelne.",
+        "some_one": "{{count}} Integration ausgewählt. Wir führen dich durch jede einzelne.",
         "some_other": "{{count}} Integrationen ausgewählt. Wir führen dich durch jede einzelne."
       },
       "searchPlaceholder": "Bank, Broker oder Plattform suchen...",
@@ -3586,14 +3629,14 @@
       "incomeVsExpense": "{{income}} ein · {{expense}} aus",
       "envelopes": "Envelopes",
       "onTrack": "Everything on track",
-      "overBudget": "{{count}} envelope over budget",
+      "overBudget_one": "{{count}} envelope over budget",
       "overBudget_other": "{{count}} envelopes over budget",
       "upcoming30": "Upcoming (30 d)",
-      "upcomingCount": "{{count}} payment due",
+      "upcomingCount_one": "{{count}} payment due",
       "upcomingCount_other": "{{count}} payments due",
       "investable": "Savings & invest.",
       "contributedThisCycle": "{{amount}} in diesem Zyklus eingezahlt",
-      "toCategorize": "{{count}} transaction to categorize",
+      "toCategorize_one": "{{count}} transaction to categorize",
       "toCategorize_other": "{{count}} transactions to categorize",
       "topEnvelopes": "Most-used envelopes",
       "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
@@ -3622,7 +3665,7 @@
       "colDirection": "Direction",
       "colName": "Item",
       "colAmount": "Amount",
-      "transactionsCount": "{{count}} transaction",
+      "transactionsCount_one": "{{count}} transaction",
       "transactionsCount_other": "{{count}} transactions",
       "node": {
         "hub": "Budget",
@@ -3721,10 +3764,8 @@
         "perMonth": "pro Monat",
         "activeCount_one": "{{count}} aktiv",
         "activeCount_other": "{{count}} aktiv",
-        "activeCount": "{{count}} aktiv",
         "dueCount_one": "{{count}} fällig",
-        "dueCount_other": "{{count}} fällig",
-        "dueCount": "{{count}} fällig"
+        "dueCount_other": "{{count}} fällig"
       },
       "labels": {
         "transferFrom": "Überweisung von {{name}}",
@@ -3807,7 +3848,7 @@
       "matchAll": "All words (AND)",
       "matchAny": "Any word (OR)",
       "previewLoading": "Loading preview…",
-      "previewCount": "{{count}} transaction will change",
+      "previewCount_one": "{{count}} transaction will change",
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
@@ -3869,7 +3910,7 @@
     "revokeDescription": "This app immediately loses access to your data. You can reconnect it later from the app."
   },
   "pockets": {
-    "subAccountsCount": "{{count}} Unterkonto",
+    "subAccountsCount_one": "{{count}} Unterkonto",
     "subAccountsCount_other": "{{count}} Unterkonten"
   },
   "savings": {
@@ -3898,7 +3939,7 @@
     "projectionFullYear": "Full year estimate",
     "projectionNextCapitalization": "Next capitalization",
     "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
-    "suggestionsBanner": "{{count}} savings account to configure",
+    "suggestionsBanner_one": "{{count}} savings account to configure",
     "suggestionsBanner_other": "{{count}} savings accounts to configure",
     "configureSavings": "Configure"
   },
