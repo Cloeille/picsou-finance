@@ -5,13 +5,12 @@
 //!
 //! Nothing shared but the amount, the currency and the date ties the two rows, so a bank row is
 //! left out only when it and a PayPal row are each other's single candidate. A bank row without
-//! one, from a PayPal account not linked here for instance, keeps counting. A PayPal row paid
-//! from the PayPal balance can still claim, by coincidence, such a debit of the same amount a few
-//! days later. A bank row with a PayPal row of the opposite amount nearby is a move between
-//! PayPal and the bank (a withdrawal, a top-up), left to transfer pairing: never a copy, so a
-//! purchase refunded within days stays on both. A bank row the member categorised by hand is
-//! never a copy either: that is how a wrong match is put back. This pass owns the flag on the
-//! bank rows it reads: it sets it both ways.
+//! one, from a PayPal account not linked here for instance, keeps counting. An amount the PayPal
+//! account shows both ways in the window (a purchase and its refund, money received then
+//! withdrawn) is left alone on the bank side: those rows count as they did, twice but with the
+//! right net, and a withdrawal stays to transfer pairing. A bank row the member categorised by
+//! hand is never a copy, though it still makes a match ambiguous: that is how a wrong match is
+//! put back, at the next sync. This pass owns the flag on the bank rows it reads.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +20,7 @@ use rust_decimal::Decimal;
 use super::accounts;
 use super::model::{AccountType, Transaction};
 use super::transactions;
-use super::transfers::{self, LOOKBACK_DAYS};
+use super::transfers::LOOKBACK_DAYS;
 use crate::db::Db;
 
 /// The largest gap, in days, from the PayPal row (its purchase date) to the bank's debit.
@@ -85,16 +84,23 @@ pub async fn leave_paypal_copies_out_of_budget(
     // Opened only to write: on SQLite a transaction holds the one writer.
     let mut tx = db.begin().await?;
     let mut changed = 0;
-    for (ids, neutral) in [(out, true), (back, false)] {
+    // A hand categorisation made since the read wins.
+    for (ids, sql) in [
+        (
+            out,
+            "UPDATE \"transaction\" SET budget_neutral = true WHERE id = ANY($1) AND category_manual = false",
+        ),
+        (
+            back,
+            "UPDATE \"transaction\" SET budget_neutral = false WHERE id = ANY($1)",
+        ),
+    ] {
         if !ids.is_empty() {
-            changed += crate::db::query(
-                "UPDATE \"transaction\" SET budget_neutral = $1 WHERE id = ANY($2)",
-            )
-            .bind(neutral)
-            .bind(&ids)
-            .execute(&mut tx)
-            .await?
-            .rows_affected();
+            changed += crate::db::query(sql)
+                .bind(&ids)
+                .execute(&mut tx)
+                .await?
+                .rows_affected();
         }
     }
     tx.commit().await?;
@@ -110,31 +116,25 @@ fn is_paypal_label(description: &str) -> bool {
 }
 
 /// Ids of the bank rows that are each one PayPal row's single candidate, and whose PayPal row is
-/// theirs alone: same currency and signed amount, booked 0 to MAX_DAY_GAP days after it. Never a
-/// candidate: a bank row categorised by hand, or one with a PayPal row of the opposite amount
-/// within transfer pairing's own gap either way (a transfer leg).
+/// theirs alone: same currency and signed amount, booked 0 to MAX_DAY_GAP days after it. An amount
+/// the PayPal rows hold both ways pairs nothing; a bank row categorised by hand is only a rival.
 fn copies_of(paypal: &[Transaction], bank: &[Transaction]) -> HashSet<i64> {
     let key = |t: &Transaction| (t.native_currency.to_uppercase(), t.amount);
-    let near = |a: &Transaction, b: &Transaction| {
-        (a.date - b.date).num_days().unsigned_abs() <= transfers::MAX_DAY_GAP
-    };
-    let is_transfer_leg = |b: &Transaction| {
-        paypal.iter().any(|p| {
-            p.amount == -b.amount
-                && p.native_currency.eq_ignore_ascii_case(&b.native_currency)
-                && near(p, b)
-        })
-    };
-    let mut bank_by_key: HashMap<(String, Decimal), Vec<&Transaction>> = HashMap::new();
-    for row in bank
+    let paypal_keys: HashSet<(String, Decimal)> = paypal.iter().map(key).collect();
+    let one_way =
+        |t: &Transaction| !paypal_keys.contains(&(t.native_currency.to_uppercase(), -t.amount));
+    let by_hand: HashSet<i64> = bank
         .iter()
-        .filter(|b| !b.category_manual && !is_transfer_leg(b))
-    {
+        .filter(|b| b.category_manual)
+        .map(|b| b.id)
+        .collect();
+    let mut bank_by_key: HashMap<(String, Decimal), Vec<&Transaction>> = HashMap::new();
+    for row in bank {
         bank_by_key.entry(key(row)).or_default().push(row);
     }
     let mut candidates_by_paypal: Vec<Vec<i64>> = Vec::new();
     let mut paypal_count_by_bank: HashMap<i64, usize> = HashMap::new();
-    for row in paypal {
+    for row in paypal.iter().filter(|p| one_way(p)) {
         let candidates: Vec<i64> = bank_by_key
             .get(&key(row))
             .into_iter()
@@ -152,7 +152,7 @@ fn copies_of(paypal: &[Transaction], bank: &[Transaction]) -> HashSet<i64> {
     candidates_by_paypal
         .into_iter()
         .filter_map(|candidates| match candidates[..] {
-            [id] if paypal_count_by_bank[&id] == 1 => Some(id),
+            [id] if paypal_count_by_bank[&id] == 1 && !by_hand.contains(&id) => Some(id),
             _ => None,
         })
         .collect()

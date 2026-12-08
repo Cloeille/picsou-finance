@@ -71,6 +71,14 @@ impl Fixture {
         self.row(account, date, label, amount, false).await
     }
 
+    async fn categorise_by_hand(&self, id: i64) {
+        picsou::db::query("UPDATE \"transaction\" SET category_manual = true WHERE id = $1")
+            .bind(id)
+            .execute(self.db())
+            .await
+            .unwrap();
+    }
+
     async fn neutral(&self, id: i64) -> bool {
         transactions::find_by_id_and_member(self.db(), id, self.member)
             .await
@@ -135,6 +143,11 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
     f.tx(f.paypal, "2026-09-01", "Example Friend", "50").await;
     f.tx(f.paypal, "2026-09-05", "Withdrawal", "-50").await;
     let withdrawal = f.tx(f.bank, "2026-09-06", REFUND, "50").await;
+    // A debit categorised by hand still makes the other one ambiguous.
+    f.tx(f.paypal, "2026-09-10", "Shop G", "-70").await;
+    let hand = f.tx(f.bank, "2026-09-11", DEBIT, "-70").await;
+    f.categorise_by_hand(hand).await;
+    let rival = f.tx(f.bank, "2026-09-12", DEBIT, "-70").await;
 
     assert_eq!(f.run().await, 0);
     for (case, id) in [
@@ -145,6 +158,7 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
         ("card", card),
         ("manual", manual),
         ("withdrawal", withdrawal),
+        ("rival of a hand-categorised row", rival),
     ] {
         assert!(!f.neutral(id).await, "{case}");
     }
@@ -158,11 +172,7 @@ async fn categorising_the_bank_debit_by_hand_puts_it_back_in_the_budget() {
     let debit = f.tx(f.bank, "2026-11-04", DEBIT, "-12.50").await;
     assert_eq!(f.run().await, 1);
 
-    picsou::db::query("UPDATE \"transaction\" SET category_manual = true WHERE id = $1")
-        .bind(debit)
-        .execute(f.db())
-        .await
-        .unwrap();
+    f.categorise_by_hand(debit).await;
 
     assert_eq!(f.run().await, 1);
     assert!(!f.neutral(debit).await);
@@ -203,14 +213,16 @@ async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget
 }
 
 #[tokio::test]
-async fn an_opposite_paypal_row_past_transfer_pairings_gap_leaves_the_copy_alone() {
+async fn a_purchase_refunded_in_the_window_stays_on_both_accounts() {
     let f = Fixture::new().await;
-    f.tx(f.paypal, "2026-11-01", "Example Merchant Ltd", "-25")
+    f.tx(f.paypal, "2026-11-01", "Example Merchant Ltd", "-50")
         .await;
-    let debit = f.tx(f.bank, "2026-11-03", DEBIT, "-25").await;
-    // Four days after the debit: too far for transfer pairing to take it.
-    f.tx(f.paypal, "2026-11-07", "Example Friend", "25").await;
+    let debit = f.tx(f.bank, "2026-11-03", DEBIT, "-50").await;
+    f.tx(f.paypal, "2026-11-05", "Example Merchant Ltd", "50")
+        .await;
+    let credit = f.tx(f.bank, "2026-11-06", REFUND, "50").await;
 
-    assert_eq!(f.run().await, 1);
-    assert!(f.neutral(debit).await);
+    assert_eq!(f.run().await, 0);
+    assert!(!f.neutral(debit).await);
+    assert!(!f.neutral(credit).await);
 }
