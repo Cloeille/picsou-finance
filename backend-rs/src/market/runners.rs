@@ -268,9 +268,9 @@ pub async fn schedule_security_profile_recheck(state: &AppState) -> AppResult<u6
     Ok(marked)
 }
 
-/// One-shot startup pass behind `app_setting`, for the profiles of lines held under their ISIN
-/// that were left `NO_DATA` with type `UNKNOWN` before a share's type was read from its own
-/// listing. It makes them due at once, as batch 0 of `schedule_security_profile_recheck` does;
+/// One-shot startup pass behind `app_setting`, for the profiles that know their ISIN (held under
+/// it, or under a ticker the chart endpoint does not know) and were left `NO_DATA` with type
+/// `UNKNOWN` before a share's type was read from its own listing. It makes them due at once, as batch 0 of `schedule_security_profile_recheck` does;
 /// left alone they would wait out the 30-day refresh. No stagger: one instance holds few such
 /// lines, and a pass refreshes a bounded number of profiles.
 ///
@@ -299,7 +299,7 @@ pub async fn schedule_isin_share_profile_recheck(state: &AppState) -> AppResult<
                     WHEN last_attempt_at IS NOT NULL AND last_attempt_at > $1 THEN $1 \
                     ELSE last_attempt_at \
                 END \
-          WHERE status = 'NO_DATA' AND asset_type = 'UNKNOWN' AND isin = ticker \
+          WHERE status = 'NO_DATA' AND asset_type = 'UNKNOWN' AND isin IS NOT NULL \
             AND refreshed_at > $1",
     )
     .bind(due)

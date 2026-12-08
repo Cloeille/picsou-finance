@@ -2785,6 +2785,76 @@ async fn profile_refresh_classifies_a_share_held_under_its_isin() {
 }
 
 #[tokio::test]
+async fn profile_refresh_classifies_a_share_whose_ticker_yahoo_does_not_chart_by_its_isin() {
+    use std::collections::BTreeSet;
+    use wiremock::matchers::query_param;
+
+    let yahoo = MockServer::start().await;
+    let boursorama = MockServer::start().await;
+    let justetf = MockServer::start().await;
+    // A broker's own code: Yahoo neither charts it nor indexes it, but the ISIN is known.
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/LVMHX"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&yahoo)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .and(query_param("q", "FR0000121014"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "quotes": [{
+                "symbol": "MC.PA",
+                "quoteType": "EQUITY",
+                "isYahooFinance": true,
+                "sector": "Consumer Cyclical"
+            }]
+        })))
+        .mount(&yahoo)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .env("BOURSORAMA_BASE_URL", boursorama.uri())
+        .env("JUSTETF_BASE_URL", justetf.uri())
+        .spawn()
+        .await;
+    picsou::db::query(
+        "INSERT INTO security_profile (ticker, asset_type, isin, status, created_at, updated_at) \
+         VALUES ('LVMHX', 'UNKNOWN', 'FR0000121014', 'NEVER_FETCHED', $1, $1)",
+    )
+    .bind(app.state.clock.now())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let refreshed = app
+        .state
+        .accounts
+        .analysis
+        .profile_runner
+        .refresh_stale(&app.state.db, &BTreeSet::from(["LVMHX".to_owned()]), 1)
+        .await;
+    assert_eq!(refreshed, 1);
+    let profile: (String, String, Option<String>, Option<String>) = picsou::db::query_as(
+        "SELECT asset_type, status, sector_key, country_key FROM security_profile \
+         WHERE ticker = 'LVMHX'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        profile,
+        (
+            "STOCK".to_owned(),
+            "OK".to_owned(),
+            Some("consumer_cyclical".to_owned()),
+            Some("FR".to_owned())
+        )
+    );
+}
+
+#[tokio::test]
 async fn profile_refresh_leaves_a_new_line_held_under_its_isin_untouched_on_a_yahoo_429() {
     use std::collections::BTreeSet;
     use wiremock::matchers::query_param;

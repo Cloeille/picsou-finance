@@ -671,8 +671,8 @@ async fn isin_share_recheck_makes_no_data_profiles_held_under_their_isin_due_onc
     let yesterday = now - chrono::Duration::days(1);
     let long_ago = now - chrono::Duration::days(60);
     // 1 and 2: lines held under their ISIN, looked up yesterday and left without data; 2 was
-    // never retried. 3: the ticker is not the ISIN. 4: a fund held under its ISIN that resolved.
-    // 5: already due. The last three stay as they are.
+    // never retried. 3: a ticker Yahoo does not chart, with its ISIN known. 4: a fund held under
+    // its ISIN that resolved. 5: already due. 6: no ISIN to search. The last three stay as they are.
     picsou::db::query(
         "INSERT INTO security_profile \
          (id, ticker, asset_type, isin, status, last_attempt_at, refreshed_at, created_at, updated_at) VALUES \
@@ -680,7 +680,8 @@ async fn isin_share_recheck_makes_no_data_profiles_held_under_their_isin_due_onc
          (2, 'FR0000120271', 'UNKNOWN', 'FR0000120271', 'NO_DATA', NULL, $1, $1, $1), \
          (3, 'RAW_ISIN', 'UNKNOWN', 'FR0013412020', 'NO_DATA', $1, $1, $1, $1), \
          (4, 'FR0011550185', 'ETF', 'FR0011550185', 'OK', $1, $1, $1, $1), \
-         (5, 'NL0000235190', 'UNKNOWN', 'NL0000235190', 'NO_DATA', $2, $2, $2, $2)",
+         (5, 'NL0000235190', 'UNKNOWN', 'NL0000235190', 'NO_DATA', $2, $2, $2, $2), \
+         (6, 'NO_ISIN', 'UNKNOWN', NULL, 'NO_DATA', $1, $1, $1, $1)",
     )
     .bind(yesterday)
     .bind(long_ago)
@@ -692,7 +693,7 @@ async fn isin_share_recheck_makes_no_data_profiles_held_under_their_isin_due_onc
         schedule_isin_share_profile_recheck(&app.state)
             .await
             .unwrap(),
-        2
+        3
     );
 
     type RecheckTimestamps = (
@@ -712,15 +713,20 @@ async fn isin_share_recheck_makes_no_data_profiles_held_under_their_isin_due_onc
         vec![
             ("FR0000121014".to_owned(), Some(due), Some(due)),
             ("FR0000120271".to_owned(), Some(due), None),
-            ("RAW_ISIN".to_owned(), Some(yesterday), Some(yesterday)),
+            ("RAW_ISIN".to_owned(), Some(due), Some(due)),
             ("FR0011550185".to_owned(), Some(yesterday), Some(yesterday)),
             ("NL0000235190".to_owned(), Some(long_ago), Some(long_ago)),
+            ("NO_ISIN".to_owned(), Some(yesterday), Some(yesterday)),
         ]
     );
 
-    // The line is due at once: the next pass looks it up, where yesterday's lookup alone would
-    // have kept it waiting.
-    let tickers = BTreeSet::from(["FR0000121014".to_owned(), "RAW_ISIN".to_owned()]);
+    // The lines that know their ISIN are due at once: the next pass looks them up, where
+    // yesterday's lookup alone keeps the line without an ISIN waiting.
+    let tickers = BTreeSet::from([
+        "FR0000121014".to_owned(),
+        "RAW_ISIN".to_owned(),
+        "NO_ISIN".to_owned(),
+    ]);
     let refreshed = app
         .state
         .accounts
@@ -728,7 +734,7 @@ async fn isin_share_recheck_makes_no_data_profiles_held_under_their_isin_due_onc
         .profile_runner
         .refresh_stale(&app.state.db, &tickers, 10)
         .await;
-    assert_eq!(refreshed, 1);
+    assert_eq!(refreshed, 2);
     let status: String =
         picsou::db::query_scalar("SELECT status FROM security_profile WHERE id = 1")
             .fetch_one(&app.state.db)

@@ -1109,7 +1109,15 @@ impl MarketSecurityProfiles {
             !slices.is_empty() || has_facts
         } else if insight.asset_type == "STOCK" {
             let mut sources: Vec<&'static str> = Vec::new();
-            if let Some(sector) = self.yahoo.equity_sector(upper).await {
+            let mut sector = self.yahoo.equity_sector(upper).await;
+            if sector.is_none()
+                && let Some(known_isin) = isin.as_deref().filter(|i| *i != upper)
+            {
+                // A ticker Yahoo does not chart has no search quote of its own; the ISIN's
+                // listing names the same company.
+                sector = self.yahoo.equity_sector(known_isin).await;
+            }
+            if let Some(sector) = sector {
                 sector_key = Some(sector);
                 sources.push("Yahoo Finance");
             }

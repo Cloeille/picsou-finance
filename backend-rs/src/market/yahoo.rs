@@ -20,6 +20,7 @@ use tokio::sync::watch;
 
 use crate::clock::AppClock;
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
+use crate::ledger::instrument::normalize_isin;
 use crate::ledger::providers;
 
 use super::cooldown::YahooCooldown;
@@ -47,12 +48,6 @@ static SYMBOL: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ISIN_SHAPE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Z]{2}[A-Z0-9]{9}[A-Z0-9]$").expect("regex"));
-
-/// Whether the ticker is an ISIN rather than a symbol: the chart endpoint has nothing under it.
-fn is_isin_shaped(ticker: &str) -> bool {
-    let upper = ticker.to_uppercase();
-    upper.chars().count() == 12 && ISIN_SHAPE.is_match(&upper)
-}
 
 /// The first sector the search quotes carry, as Yahoo spells it.
 fn listing_sector(quotes: &[Value]) -> Option<&str> {
@@ -227,7 +222,7 @@ impl YahooFinance {
         if providers::is_fund_code(&upper) {
             return false;
         }
-        if is_isin_shaped(&upper) {
+        if upper.chars().count() == 12 && ISIN_SHAPE.is_match(&upper) {
             return false;
         }
         SYMBOL.is_match(&upper)
@@ -571,8 +566,8 @@ impl YahooFinance {
     /// For a line held under its ISIN, the sector of the listing Yahoo indexes under that ISIN.
     /// The caller builds EquityProfile(sector, null, "Yahoo Finance", false) from it.
     pub async fn equity_sector(&self, ticker: &str) -> Option<String> {
-        let quotes = if is_isin_shaped(ticker) {
-            self.isin_listings(ticker).await?
+        let quotes = if let Some(isin) = normalize_isin(ticker) {
+            self.isin_listings(&isin).await?
         } else {
             if !Self::supports(ticker) {
                 return None;
@@ -617,13 +612,11 @@ impl YahooFinance {
     }
 
     /// The quotes Yahoo indexes itself under an ISIN, in its relevance order: an ISIN names one
-    /// security, so each of them is a listing of it. None when `isin` is not one or the search
-    /// failed.
+    /// security, so each of them is a listing of it. None when `isin` is not one (its check digit
+    /// included: a 12-character symbol is not searched as an ISIN) or the search failed.
     async fn isin_listings(&self, isin: &str) -> Option<Vec<Value>> {
-        if !is_isin_shaped(isin) {
-            return None;
-        }
-        let mut quotes = self.profile_search(isin).await?;
+        let isin = normalize_isin(isin)?;
+        let mut quotes = self.profile_search(&isin).await?;
         quotes.retain(|q| q.get("isYahooFinance").and_then(Value::as_bool) == Some(true));
         Some(quotes)
     }

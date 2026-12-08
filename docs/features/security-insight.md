@@ -21,9 +21,11 @@ Boursorama + justETF, then caches the result in memory for a few days.
   `UNKNOWN`). When `assetType` is `UNKNOWN` and an ISIN is known (or the ticker itself has ISIN
   shape, which Yahoo's chart endpoint rejects), `get_insight` still queries the ETF composition
   providers and upgrades `assetType` to `ETF` if a composition or fund facts come back. When
-  that still leaves `UNKNOWN` and the ticker itself is an ISIN, the type is the `quoteType` Yahoo's
-  search gives the listings it indexes under that ISIN, mapped the same way: a share held under
-  its ISIN is a `STOCK`. Yahoo files an exchange-traded commodity as `EQUITY` on some exchanges,
+  that still leaves `UNKNOWN` and an ISIN is known (the line's own, or the ticker itself), the
+  type is the `quoteType` Yahoo's search gives the listings it indexes under that ISIN, mapped the
+  same way: a share held under its ISIN, or under a ticker Yahoo does not chart, is a `STOCK`.
+  Only an ISIN whose check digit holds (`normalize_isin`) is searched, so a 12-character symbol
+  is never taken for one. Yahoo files an exchange-traded commodity as `EQUITY` on some exchanges,
   so a fund type on any listing wins (an `ETF` without a composition), and `EQUITY` alone is
   believed only when a listing carries a sector, as a share's does; otherwise the type stays
   `UNKNOWN`.
@@ -115,7 +117,7 @@ HoldingDetailSheet (open)
           ├─ classify(): CoinGecko? → CRYPTO | Yahoo instrumentType → ETF/STOCK/CRYPTO/UNKNOWN
           ├─ if ETF: first supporting EtfCompositionProvider.fetch() → pre-aggregated EtfComposition
           │           └─ Boursorama: /recherche → 302 /cours/{SYMBOL}/ → composition page → parse
-          └─ still UNKNOWN and the ticker is an ISIN: Yahoo search quoteType of that ISIN's listing
+          └─ still UNKNOWN and an ISIN is known: Yahoo search quoteType of that ISIN's listing
        → cache + return SecurityInsightResponse
   → HoldingInsightSection: type badge (+ 3 breakdowns for ETF, line or block view, Others remainder, source/asOf)
 ```

@@ -160,6 +160,9 @@ pub async fn get_insight<'e>(
     let raw_isin = isin_ref
         .map(str::to_owned)
         .or_else(|| crate::ledger::instrument::is_isin(&upper).then(|| upper.clone()));
+    let listing_isin = raw_isin
+        .as_deref()
+        .and_then(crate::ledger::instrument::normalize_isin);
     let composition = if asset_type == "ETF" || (asset_type == "UNKNOWN" && raw_isin.is_some()) {
         let comp = resolve_composition(
             seams,
@@ -177,12 +180,16 @@ pub async fn get_insight<'e>(
     } else {
         None
     };
-    // A line held under its ISIN has no symbol to ask the type of. Still unknown here means no
-    // fund published a composition for it either: what the quote source indexes under that ISIN
-    // says what it is, a share most of the time.
+    // A line held under its ISIN, or whose ticker the quote source does not chart, has no symbol
+    // to ask the type of. Still unknown here means no fund published a composition for it
+    // either: what the quote source indexes under the ISIN says what it is, a share most of the
+    // time. Only a valid ISIN is searched, so a 12-character symbol is never taken for one.
     if asset_type == "UNKNOWN"
-        && crate::ledger::instrument::is_isin(&upper)
-        && let Some(kind) = seams.instrument_types.isin_instrument_type(&upper).await
+        && let Some(listing_isin) = listing_isin.as_deref()
+        && let Some(kind) = seams
+            .instrument_types
+            .isin_instrument_type(listing_isin)
+            .await
     {
         asset_type = asset_type_of(&kind);
     }
@@ -1115,6 +1122,44 @@ mod tests {
             .unwrap();
         assert_eq!(resp.asset_type, "ETF");
         assert!(resp.composition.is_some());
+        assert!(types.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_line_whose_ticker_is_not_charted_takes_the_type_of_its_isin_listing() {
+        let db = in_memory_db();
+        let t0 = Utc.with_ymd_and_hms(2026, 1, 15, 10, 0, 0).unwrap();
+        let types = Arc::new(IsinListingTypes {
+            kind: "EQUITY",
+            asked: Mutex::default(),
+        });
+        let seams = AnalysisSeams {
+            instrument_types: types.clone(),
+            ..AnalysisSeams::default()
+        };
+        let resp = get_insight(&db, &seams, "LVMH", None, Some("fr0000121014"), t0)
+            .await
+            .unwrap();
+        assert_eq!(resp.asset_type, "STOCK");
+        assert_eq!(*types.asked.lock().unwrap(), ["FR0000121014"]);
+    }
+
+    #[tokio::test]
+    async fn a_ticker_shaped_like_an_isin_with_a_wrong_check_digit_is_not_searched() {
+        let db = in_memory_db();
+        let t0 = Utc.with_ymd_and_hms(2026, 1, 15, 10, 0, 0).unwrap();
+        let types = Arc::new(IsinListingTypes {
+            kind: "EQUITY",
+            asked: Mutex::default(),
+        });
+        let seams = AnalysisSeams {
+            instrument_types: types.clone(),
+            ..AnalysisSeams::default()
+        };
+        let resp = get_insight(&db, &seams, "FR0000121015", None, None, t0)
+            .await
+            .unwrap();
+        assert_eq!(resp.asset_type, "UNKNOWN");
         assert!(types.asked.lock().unwrap().is_empty());
     }
 
