@@ -22,6 +22,7 @@ SQLITE = "backend-rs/src/db/sqlite/migrations/V40__x.sql"
 
 
 CI = ROOT / ".github/workflows/ci.yml"
+RULES = ROOT / ".github/workflows/pr-rules.yml"
 
 
 def run(title, tsv, changed_files=None):
@@ -32,7 +33,7 @@ def run(title, tsv, changed_files=None):
 
 
 def rules_step():
-    steps = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["changes"]["steps"]
+    steps = yaml.safe_load(RULES.read_text(encoding="utf-8"))["jobs"]["rules"]["steps"]
     return next(step for step in steps if step.get("name") == "Check the pull request rules")
 
 
@@ -113,8 +114,23 @@ class FilesApiLimitTest(unittest.TestCase):
 
 class WorkflowStepTest(unittest.TestCase):
     def test_a_title_edit_reruns_the_workflow(self):
-        workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
+        workflow = yaml.safe_load(RULES.read_text(encoding="utf-8"))
         self.assertIn("edited", workflow[True]["pull_request"]["types"])
+
+    def test_an_edit_does_not_cancel_the_main_ci_run(self):
+        ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
+        self.assertNotIn("edited", ci[True]["pull_request"]["types"])
+        self.assertNotIn("pr_rules.py", CI.read_text(encoding="utf-8"))
+        rules = yaml.safe_load(RULES.read_text(encoding="utf-8"))
+        self.assertNotEqual(rules["concurrency"]["group"], ci["concurrency"]["group"])
+        self.assertTrue(rules["concurrency"]["group"].startswith("${{ github.workflow }}-"))
+
+    def test_the_rules_job_is_least_privilege_and_not_a_ci_ok_need(self):
+        rules = yaml.safe_load(RULES.read_text(encoding="utf-8"))
+        self.assertEqual(rules["permissions"], {"contents": "read"})
+        self.assertEqual(rules["jobs"]["rules"]["permissions"], {"contents": "read", "pull-requests": "read"})
+        ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
+        self.assertNotIn("rules", ci["jobs"]["ci-ok"]["needs"])
 
     def test_the_step_passes_the_changed_file_count(self):
         self.assertEqual(rules_step()["env"]["CHANGED_FILES"], "${{ github.event.pull_request.changed_files }}")

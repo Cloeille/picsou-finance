@@ -1,0 +1,35 @@
+name: PR rules
+
+# Migrations only added, and a feat/fix changing app code ships a fragment (pr_rules.py).
+# Its own small workflow so that `edited` (the rules read the title) reruns only this check:
+# in ci.yml an edit, such as CodeRabbit's description edit, would cancel the full run in
+# progress. Make the `rules` job a required check next to `ci-ok`.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {contents: read}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: read, pull-requests: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: .github/scripts}
+      - name: Check the pull request rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          TITLE: ${{ github.event.pull_request.title }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        # pipefail: a failed `gh api` must fail the step, not hand the script an empty list.
+        run: |
+          set -o pipefail
+          gh api --paginate "$FILES_URL" --jq '.[] | [.status, .filename, .previous_filename // ""] | @tsv' \
+            | python3 .github/scripts/pr_rules.py
