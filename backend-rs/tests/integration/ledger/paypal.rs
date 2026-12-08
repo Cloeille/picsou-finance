@@ -110,11 +110,28 @@ async fn after_import_leaves_the_bank_debit_of_a_paypal_purchase_out_of_the_budg
 }
 
 #[tokio::test]
-async fn a_refund_credited_by_paypal_europe_leaves_the_budget_too() {
+async fn a_refunded_purchase_leaves_the_budget_on_both_sides() {
     let f = Fixture::new().await;
-    f.tx(f.paypal, "2026-11-02", "Example Host S.A.", "12.84")
+    f.tx(f.paypal, "2026-11-01", "Example Merchant Ltd", "-50")
         .await;
-    let credit = f.tx(f.bank, "2026-11-02", REFUND, "12.84").await;
+    let debit = f.tx(f.bank, "2026-11-03", DEBIT, "-50").await;
+    f.tx(f.paypal, "2026-11-05", "Example Merchant Ltd", "50")
+        .await;
+    let credit = f.tx(f.bank, "2026-11-06", REFUND, "50").await;
+
+    assert_eq!(f.run().await, 2);
+    assert!(f.neutral(debit).await);
+    assert!(f.neutral(credit).await);
+}
+
+#[tokio::test]
+async fn a_refund_whose_purchase_is_older_than_the_window_still_leaves_the_budget() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-08-01", "Example Host S.A.", "-12.84")
+        .await;
+    f.tx(f.paypal, "2026-08-20", "Example Host S.A.", "12.84")
+        .await;
+    let credit = f.tx(f.bank, "2026-08-20", REFUND, "12.84").await;
 
     assert_eq!(f.run().await, 1);
     assert!(f.neutral(credit).await);
@@ -148,6 +165,10 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
     let hand = f.tx(f.bank, "2026-09-11", DEBIT, "-70").await;
     f.categorise_by_hand(hand).await;
     let rival = f.tx(f.bank, "2026-09-12", DEBIT, "-70").await;
+    // A row the member typed for the same purchase is a rival too.
+    f.tx(f.paypal, "2026-09-20", "Shop H", "-9").await;
+    f.row(f.bank, "2026-09-21", DEBIT, "-9", true).await;
+    let typed_rival = f.tx(f.bank, "2026-09-22", DEBIT, "-9").await;
 
     assert_eq!(f.run().await, 0);
     for (case, id) in [
@@ -159,6 +180,7 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
         ("manual", manual),
         ("withdrawal", withdrawal),
         ("rival of a hand-categorised row", rival),
+        ("rival of a typed row", typed_rival),
     ] {
         assert!(!f.neutral(id).await, "{case}");
     }
@@ -210,19 +232,4 @@ async fn another_members_paypal_account_takes_nothing_out_of_this_members_budget
         .await
         .unwrap();
     assert!(!f.neutral(debit).await);
-}
-
-#[tokio::test]
-async fn a_purchase_refunded_in_the_window_stays_on_both_accounts() {
-    let f = Fixture::new().await;
-    f.tx(f.paypal, "2026-11-01", "Example Merchant Ltd", "-50")
-        .await;
-    let debit = f.tx(f.bank, "2026-11-03", DEBIT, "-50").await;
-    f.tx(f.paypal, "2026-11-05", "Example Merchant Ltd", "50")
-        .await;
-    let credit = f.tx(f.bank, "2026-11-06", REFUND, "50").await;
-
-    assert_eq!(f.run().await, 0);
-    assert!(!f.neutral(debit).await);
-    assert!(!f.neutral(credit).await);
 }

@@ -1,16 +1,17 @@
 //! A PayPal purchase funded from a bank account is on both (#1160): a row on the PayPal account,
 //! which names the merchant, and a PayPal Europe direct debit on the current account a few days
 //! later. The PayPal row is the one counted; the bank row leaves the budget (`budget_neutral`).
-//! Refunds go the same way, as credits.
+//! A refund goes the same way, as a credit: a PayPal credit pairs only when the PayPal account
+//! holds a debit of the same amount up to REFUND_DAYS before it (the purchase). Money received on
+//! PayPal and then withdrawn to the bank is no refund, so the bank's credit stays to transfer
+//! pairing; a partial refund stays on both accounts.
 //!
 //! Nothing shared but the amount, the currency and the date ties the two rows, so a bank row is
 //! left out only when it and a PayPal row are each other's single candidate. A bank row without
-//! one, from a PayPal account not linked here for instance, keeps counting. An amount the PayPal
-//! account shows both ways in the window (a purchase and its refund, money received then
-//! withdrawn) is left alone on the bank side: those rows count as they did, twice but with the
-//! right net, and a withdrawal stays to transfer pairing. A bank row the member categorised by
-//! hand is never a copy, though it still makes a match ambiguous: that is how a wrong match is
-//! put back, at the next sync. This pass owns the flag on the bank rows it reads.
+//! one, from a PayPal account not linked here for instance, keeps counting. A bank row the member
+//! typed or categorised by hand is never a copy, though it still makes a match ambiguous: a hand
+//! categorisation is how a wrong match is put back, at the next sync. This pass owns the flag on
+//! the synced bank rows it reads.
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,6 +26,8 @@ use crate::db::Db;
 
 /// The largest gap, in days, from the PayPal row (its purchase date) to the bank's debit.
 pub const MAX_DAY_GAP: u64 = 5;
+/// How long before a PayPal credit its purchase may be, for the credit to count as a refund.
+const REFUND_DAYS: i64 = 90;
 /// The institution name Enable Banking gives PayPal, stored as the account's provider.
 const PAYPAL_PROVIDER: &str = "PayPal";
 /// The SEPA creditor name on the bank's PayPal debits and credits, compared on letters and digits
@@ -56,12 +59,14 @@ pub async fn leave_paypal_copies_out_of_budget(
         return Ok(0);
     }
     let from = today - Days::new(LOOKBACK_DAYS);
-    // Rows up to MAX_DAY_GAP days before the window are loaded only as rivals.
+    // Rows up to MAX_DAY_GAP days before the window are loaded only as rivals, and PayPal rows
+    // REFUND_DAYS further back only as the purchases a refund in the window may follow.
     let load_from = from - Days::new(MAX_DAY_GAP);
+    let history_from = load_from - Days::new(REFUND_DAYS.unsigned_abs());
     let paypal_ids: Vec<i64> = paypal.iter().map(|a| a.id).collect();
     let bank_ids: Vec<i64> = banks.iter().map(|a| a.id).collect();
     let paypal_rows: Vec<Transaction> =
-        transactions::find_by_accounts_between(db, &paypal_ids, load_from, today)
+        transactions::find_by_accounts_between(db, &paypal_ids, history_from, today)
             .await?
             .into_iter()
             .filter(|t| !t.budget_neutral && !t.amount.is_zero())
@@ -70,12 +75,12 @@ pub async fn leave_paypal_copies_out_of_budget(
         transactions::find_by_accounts_between(db, &bank_ids, load_from, today)
             .await?
             .into_iter()
-            .filter(|t| !t.is_manual && is_paypal_label(&t.description))
+            .filter(|t| is_paypal_label(&t.description))
             .collect();
-    let copies = copies_of(&paypal_rows, &bank_rows);
+    let copies = copies_of(&paypal_rows, &bank_rows, load_from);
     let (out, back): (Vec<i64>, Vec<i64>) = bank_rows
         .iter()
-        .filter(|t| t.date >= from && t.budget_neutral != copies.contains(&t.id))
+        .filter(|t| !t.is_manual && t.date >= from && t.budget_neutral != copies.contains(&t.id))
         .map(|t| t.id)
         .partition(|id| copies.contains(id));
     if out.is_empty() && back.is_empty() {
@@ -116,16 +121,20 @@ fn is_paypal_label(description: &str) -> bool {
 }
 
 /// Ids of the bank rows that are each one PayPal row's single candidate, and whose PayPal row is
-/// theirs alone: same currency and signed amount, booked 0 to MAX_DAY_GAP days after it. An amount
-/// the PayPal rows hold both ways pairs nothing; a bank row categorised by hand is only a rival.
-fn copies_of(paypal: &[Transaction], bank: &[Transaction]) -> HashSet<i64> {
+/// theirs alone: same currency and signed amount, booked 0 to MAX_DAY_GAP days after it. Only
+/// PayPal rows from `match_from` on take part, and a PayPal credit only as a refund; a bank row
+/// typed or categorised by hand is only a rival.
+fn copies_of(paypal: &[Transaction], bank: &[Transaction], match_from: NaiveDate) -> HashSet<i64> {
     let key = |t: &Transaction| (t.native_currency.to_uppercase(), t.amount);
-    let paypal_keys: HashSet<(String, Decimal)> = paypal.iter().map(key).collect();
-    let one_way =
-        |t: &Transaction| !paypal_keys.contains(&(t.native_currency.to_uppercase(), -t.amount));
+    let is_refund = |credit: &Transaction| {
+        paypal.iter().any(|purchase| {
+            key(purchase) == (credit.native_currency.to_uppercase(), -credit.amount)
+                && (0..=REFUND_DAYS).contains(&(credit.date - purchase.date).num_days())
+        })
+    };
     let by_hand: HashSet<i64> = bank
         .iter()
-        .filter(|b| b.category_manual)
+        .filter(|b| b.is_manual || b.category_manual)
         .map(|b| b.id)
         .collect();
     let mut bank_by_key: HashMap<(String, Decimal), Vec<&Transaction>> = HashMap::new();
@@ -134,7 +143,10 @@ fn copies_of(paypal: &[Transaction], bank: &[Transaction]) -> HashSet<i64> {
     }
     let mut candidates_by_paypal: Vec<Vec<i64>> = Vec::new();
     let mut paypal_count_by_bank: HashMap<i64, usize> = HashMap::new();
-    for row in paypal.iter().filter(|p| one_way(p)) {
+    let matched = paypal
+        .iter()
+        .filter(|p| p.date >= match_from && (p.amount.is_sign_negative() || is_refund(p)));
+    for row in matched {
         let candidates: Vec<i64> = bank_by_key
             .get(&key(row))
             .into_iter()

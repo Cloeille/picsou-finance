@@ -43,7 +43,8 @@ contribution.
 
 **PayPal copies** (`ledger::paypal`, #1160): a PayPal purchase funded from a bank account is a row
 on the PayPal account, naming the merchant, and a `PRLV SEPA PayPal Europe …` debit on the current
-account 0 to 5 days later (a refund: a `VIR SEPA PayPal Europe …` credit). Nothing but the amount,
+account 0 to 5 days later; a refund, a PayPal credit following a PayPal debit of the same amount
+by up to 90 days, is a `VIR SEPA PayPal Europe …` credit. Nothing but the amount,
 the currency and the date ties them. Whenever `transfers::after_import` runs (after a sync, before
 transfer pairing), a synced row of a visible `CHECKING` account whose label reads
 `PAYPAL EUROPE`, spaces and punctuation aside, leaves the budget when it and a row of a visible
@@ -52,15 +53,14 @@ signed amount, 0 to 5 days apart, and are each other's single candidate. The pas
 those bank rows and recomputes it both ways over the last 90 days, so a bank row whose PayPal row
 is gone, or whose PayPal account is hidden, counts again from the next sync. Never left out:
 - a PayPal debit with no PayPal row (a PayPal account not linked here);
-- an amount the PayPal account shows both ways in the window (a purchase and its refund, money
-  received then withdrawn): those rows count as before, twice with the right net, and a
-  withdrawal stays to transfer pairing;
-- a bank row categorised by hand (it still makes a match ambiguous): that is how a wrong match is
-  put back, at the next sync.
+- the bank credit for money received on PayPal and withdrawn: that PayPal credit follows no
+  purchase, so the withdrawal stays to transfer pairing;
+- a bank row typed or categorised by hand (it still makes a match ambiguous): a hand
+  categorisation is how a wrong match is put back, at the next sync.
 
 Known gaps:
-- Two identical purchases a few days apart stay counted twice, and so do debits categorised by
-  hand before this pass existed.
+- Two identical purchases a few days apart stay counted twice, and so do partial refunds and
+  debits categorised by hand before this pass existed.
 - A PayPal row paid from the PayPal balance can take out, by coincidence, a debit of the same
   amount from an unlinked PayPal account.
 - A bank that names PayPal only as the creditor, not in the label, is not recognised.
