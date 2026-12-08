@@ -35,7 +35,7 @@ Rate limits are policies of `backend-rs/src/http/rate_limit.rs`, consumed by han
 
 Policies are the constants of the `policies` module in that file. Each names its bucket and its budget: one or more limits, each with its own capacity in tokens, all refilled at once every period. A request must pass every limit of its policy. For example `policies::LOGIN` has one limit: 5 tokens per IP, all 5 refilled every 15 minutes, so 5 attempts just before a refill and 5 just after can pass within seconds. It is not a rolling window. `policies::MCP_MEMBER_SYNC` has two: 1 sync per 15 minutes and 4 per day, per member. Once the 4 daily tokens are spent, a sync fails even if the 15-minute token is back.
 
-When a limit is exceeded, the handler answers 429 directly.
+When a limit is exceeded, a REST handler answers 429 directly. An MCP tool does not: `MCP_MEMBER_SYNC` refusals come back as a normal tool result carrying the cooldown message (HTTP 200, `isError: false`), so an MCP client reads the text, not the status code.
 
 ### Success responses
 

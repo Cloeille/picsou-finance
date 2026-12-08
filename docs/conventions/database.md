@@ -28,7 +28,7 @@ V{n}__description.sql
 ```
 
 - `V` prefix for versioned migrations.
-- `{n}` is the next free integer above every version on `main`, every `release/*` branch and the working tree, which is what `make new-migration` computes; gaps exist. The command reads the remote-tracking refs `<remote>/main` and `<remote>/release/*` (never local branches) and fetches them first. With `NO_FETCH=1` those refs can be stale, so the number can be too low. The same scope applies when renumbering an unmerged migration by hand.
+- `{n}` is the next free integer above every version on `main`, every `release/*` branch and the working tree, which is what `make new-migration` computes; gaps exist. The command reads the remote-tracking refs `<remote>/main` and `<remote>/release/*` (never local branches) after a plain `git fetch --prune <remote>`, which follows the remote's configured fetch refspecs: a single-branch clone never updates `<remote>/release/*`. With such a clone, or with `NO_FETCH=1`, those refs can be stale or missing, so the number can be too low. The same scope applies when renumbering an unmerged migration by hand.
 - Double underscore before the description.
 - Description in snake_case.
 
