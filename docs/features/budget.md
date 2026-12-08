@@ -48,8 +48,9 @@ the currency and the date ties them, so whenever `transfers::after_import` runs 
 not yet when a connection is first linked; before transfer pairing) a synced row of a visible
 `CHECKING` account whose label reads `PAYPAL EUROPE`, spaces and punctuation aside, is left out when it and a row of a visible account whose provider is `PayPal`
 (an Enable Banking connection) have the same currency and signed amount and are each
-other's single candidate, whatever its category. A bank row with a PayPal row of the opposite
-amount within 5 days either way is a move between PayPal and the bank (a withdrawal, a top-up),
+other's single candidate, whatever its category unless the member set it by hand: categorising
+the bank row by hand is how a wrong match is put back. A bank row with a PayPal row of the
+opposite amount within 3 days either way (transfer pairing's gap) is a move between PayPal and the bank (a withdrawal, a top-up),
 left to transfer pairing, so a purchase refunded within days stays on both accounts. The pass owns the flag on those bank rows and recomputes it both ways over the last 90
 days: a bank row whose PayPal row is gone, or whose PayPal account is hidden, counts again from
 the next sync. A PayPal debit with no PayPal

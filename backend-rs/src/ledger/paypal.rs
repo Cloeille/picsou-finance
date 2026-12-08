@@ -9,8 +9,9 @@
 //! from the PayPal balance can still claim, by coincidence, such a debit of the same amount a few
 //! days later. A bank row with a PayPal row of the opposite amount nearby is a move between
 //! PayPal and the bank (a withdrawal, a top-up), left to transfer pairing: never a copy, so a
-//! purchase refunded within days stays on both. This pass owns the flag on the bank rows it
-//! reads, whatever their category: it sets it both ways.
+//! purchase refunded within days stays on both. A bank row the member categorised by hand is
+//! never a copy either: that is how a wrong match is put back. This pass owns the flag on the
+//! bank rows it reads: it sets it both ways.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,7 +21,7 @@ use rust_decimal::Decimal;
 use super::accounts;
 use super::model::{AccountType, Transaction};
 use super::transactions;
-use super::transfers::LOOKBACK_DAYS;
+use super::transfers::{self, LOOKBACK_DAYS};
 use crate::db::Db;
 
 /// The largest gap, in days, from the PayPal row (its purchase date) to the bank's debit.
@@ -109,13 +110,13 @@ fn is_paypal_label(description: &str) -> bool {
 }
 
 /// Ids of the bank rows that are each one PayPal row's single candidate, and whose PayPal row is
-/// theirs alone: same currency and signed amount, booked 0 to MAX_DAY_GAP days after it. A bank
-/// row with a PayPal row of the opposite amount within MAX_DAY_GAP days either way is a transfer
-/// leg, never a candidate.
+/// theirs alone: same currency and signed amount, booked 0 to MAX_DAY_GAP days after it. Never a
+/// candidate: a bank row categorised by hand, or one with a PayPal row of the opposite amount
+/// within transfer pairing's own gap either way (a transfer leg).
 fn copies_of(paypal: &[Transaction], bank: &[Transaction]) -> HashSet<i64> {
     let key = |t: &Transaction| (t.native_currency.to_uppercase(), t.amount);
     let near = |a: &Transaction, b: &Transaction| {
-        (a.date - b.date).num_days().unsigned_abs() <= MAX_DAY_GAP
+        (a.date - b.date).num_days().unsigned_abs() <= transfers::MAX_DAY_GAP
     };
     let is_transfer_leg = |b: &Transaction| {
         paypal.iter().any(|p| {
@@ -125,7 +126,10 @@ fn copies_of(paypal: &[Transaction], bank: &[Transaction]) -> HashSet<i64> {
         })
     };
     let mut bank_by_key: HashMap<(String, Decimal), Vec<&Transaction>> = HashMap::new();
-    for row in bank.iter().filter(|b| !is_transfer_leg(b)) {
+    for row in bank
+        .iter()
+        .filter(|b| !b.category_manual && !is_transfer_leg(b))
+    {
         bank_by_key.entry(key(row)).or_default().push(row);
     }
     let mut candidates_by_paypal: Vec<Vec<i64>> = Vec::new();
