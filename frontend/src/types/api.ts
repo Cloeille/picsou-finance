@@ -911,6 +911,8 @@ export interface DashboardLiability {
   paymentDueAmountEur?: number | null
   /** Credit cards only, `yyyy-MM-dd`. */
   paymentDueDate?: string | null
+  /** Credit cards only: a past due date reads as the last statement on deferred-debit cards. */
+  cardNature?: CardNature | null
 }
 
 export interface DashboardDistributionItem {
@@ -1161,6 +1163,16 @@ export interface WiseConnectionStatus {
   status: string | null
   lastSyncedAt: string | null
   maskedToken: string | null
+}
+
+export interface YomoniConnectionStatus {
+  connected: boolean
+  status: 'CONNECTED' | 'ERROR' | 'REAUTH_REQUIRED' | null
+  lastSyncedAt: string | null
+}
+
+export interface YomoniSyncResponse {
+  contracts: number
 }
 
 /**
@@ -1649,6 +1661,9 @@ export type CicErrorCode =
 /** `mfaType` is `APP_PUSH` for a mobile confirmation, `SMS` for a code to type. */
 export type CicAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 
+/** The site a login of the CIC connector is for: both banks run the same platform. */
+export type CicBank = 'CIC' | 'CREDIT_MUTUEL'
+
 /** `mfaType` is `APP_PUSH` when the user must approve in the Mon Épargne app, `SMS` otherwise. */
 export type AmundiAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 
@@ -1881,7 +1896,10 @@ export interface Transaction {
   accountName?: string | null
   /** Per-trade broker fees folded into the PMP cost basis (null when none recorded). */
   fees: number | null
-  /** True for CORUM Life contract operations: shown on the account, excluded from the budget. */
+  /**
+   * Shown on its account only, excluded from the budget: a CORUM Life contract operation, an
+   * investment wrapper's internal move, or an immediate-debit card's purchase (#667).
+   */
   budgetNeutral: boolean
   /** The peer loan this row belongs to, if any: hides the link actions, links to the loan. */
   peerLoanLink?: PeerLoanLink | null

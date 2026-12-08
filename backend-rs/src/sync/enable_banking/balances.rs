@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use chrono::{NaiveDate, NaiveDateTime};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
@@ -32,6 +33,9 @@ pub struct AccountDetails {
     pub product: Option<String>,
     pub currency: Option<String>,
     pub cash_account_type: Option<String>,
+    /// Enable Banking's fingerprint of the account identification: the same for every statement
+    /// resource of one card, whatever its uid.
+    pub identification_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -75,6 +79,18 @@ pub struct AccountData {
     /// The name an earlier release would have given this account, when it differs from `name`: a
     /// stored name still equal to it was never chosen by the user and may be replaced.
     pub legacy_name: Option<String>,
+    /// Set when the resource is one monthly statement of a deferred-debit card rather than the
+    /// card itself (La Banque Postale): one resource, with its own uid, per statement.
+    pub statement: Option<CardStatement>,
+}
+
+/// One statement of a card the ASPSP publishes statement by statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardStatement {
+    /// The same for every statement of the card: Enable Banking's identification hash.
+    pub card_key: String,
+    /// The day the statement is debited from the current account.
+    pub debit_date: NaiveDate,
 }
 
 /// Whether one account uid's balances endpoint answers for that account alone.
@@ -313,6 +329,7 @@ fn account_data(
         account_type: details.map_or(AccountType::Checking, account_type_of),
         card_nature: None,
         legacy_name: None,
+        statement: None,
     })
 }
 
@@ -349,17 +366,32 @@ fn card_data(
         .or_else(|| real_currency(details.currency.as_deref()))
         .unwrap_or_else(|| "EUR".to_owned());
     let account_name = account_name(details);
-    let nature = card_nature_of(details.details.as_deref());
+    let statement = statement_of(details);
+    let nature = card_nature_of(details.details.as_deref()).or_else(|| {
+        statement
+            .as_ref()
+            .and_then(|_| card_nature_of_product(details.product.as_deref()))
+    });
     // Only a known technical token in `details` (Boursorama: `immediat_debit`) is worth skipping:
     // `name` is then the label the holder sees, e.g. the brand and holder. Elsewhere `details`
     // describes the card better than the holder's name does, so the usual order stays.
-    let card_name = match nature {
-        None => account_name.clone(),
-        Some(_) => display_name(&[
-            details.name.as_deref(),
+    let card_name = if statement.is_some() {
+        // `details` carries the holder and the statement date, `name` the holder: the product
+        // ("CARTE VISA ... DEBIT DIFF") is what tells the cards apart.
+        display_name(&[
             details.product.as_deref(),
+            details.name.as_deref(),
             Some("Card"),
-        ]),
+        ])
+    } else {
+        match nature {
+            None => account_name.clone(),
+            Some(_) => display_name(&[
+                details.name.as_deref(),
+                details.product.as_deref(),
+                Some("Card"),
+            ]),
+        }
     };
     Ok(AccountData {
         external_id: uid.to_owned(),
@@ -370,7 +402,38 @@ fn card_data(
         balance,
         account_type: AccountType::CreditCard,
         card_nature: nature,
+        statement,
     })
+}
+
+/// A card resource that is one statement: `details` ends with the statement's debit date as an
+/// ISO local date-time (La Banque Postale: `HOLDER/NAME-2026-11-30T00:00:00`), and the resource
+/// carries an identification hash to tie the statements of one card together. Anything else is
+/// the card itself.
+fn statement_of(details: &AccountDetails) -> Option<CardStatement> {
+    let card_key = first_non_blank(&[details.identification_hash.as_deref()])?;
+    let text = java_trim(details.details.as_deref().unwrap_or(""));
+    let start = text.len().checked_sub(STATEMENT_DATE_TIME_LENGTH)?;
+    let stamp = text.get(start..)?;
+    let debit_date = NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H:%M:%S")
+        .ok()?
+        .date();
+    Some(CardStatement {
+        card_key,
+        debit_date,
+    })
+}
+
+/// `YYYY-MM-DDTHH:MM:SS`.
+const STATEMENT_DATE_TIME_LENGTH: usize = 19;
+
+/// The nature a statement card's product names (La Banque Postale: "CARTE VISA PLATINUM DEBIT
+/// DIFF", "CARTE VISA 1ER DEBIT DIFFERE"). Only consulted for statement cards: a card published
+/// statement by statement is debited later by construction.
+fn card_nature_of_product(product: Option<&str>) -> Option<CardNature> {
+    let product = java_trim(product.unwrap_or("")).to_uppercase();
+    (product.contains("DEBIT DIFF") || product.contains("DÉBIT DIFF"))
+        .then_some(CardNature::DeferredDebit)
 }
 
 fn is_card(details: &AccountDetails) -> bool {
@@ -855,6 +918,7 @@ mod tests {
                     account_type: AccountType::CreditCard,
                     card_nature: nature,
                     legacy_name: legacy.map(Into::into),
+                    statement: None,
                 },
                 "{token}"
             );
@@ -1164,5 +1228,55 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    fn statement_card(details: &str, hash: Option<&str>) -> Value {
+        json!({
+            "account_id": {"iban": null, "other": {"identification": "SYNTHETIC", "scheme_name": "CPAN"}},
+            "name": "SYNTHETIC HOLDER", "details": details, "cash_account_type": "CARD",
+            "product": "CARTE VISA SYNTHETIC DEBIT DIFF", "currency": "EUR", "identification_hash": hash
+        })
+    }
+
+    #[tokio::test]
+    async fn a_card_resource_dated_by_its_details_is_one_statement_of_a_deferred_card() {
+        let card = only(
+            statement_card("HOLDER/SYNTHETIC.MR-2026-11-30T00:00:00", Some("hash-a")),
+            json!([balance(Some("L'encours de votre carte"), "-120.00", "OTHR")]),
+            Scope::AccountScoped,
+        )
+        .await;
+        assert_eq!(
+            card.statement,
+            Some(CardStatement {
+                card_key: "hash-a".into(),
+                debit_date: NaiveDate::from_ymd_opt(2026, 11, 30).unwrap(),
+            })
+        );
+        assert_eq!(card.card_nature, Some(CardNature::DeferredDebit));
+        assert_eq!(
+            card.name.as_deref(),
+            Some("CARTE VISA SYNTHETIC DEBIT DIFF")
+        );
+        assert_eq!(card.balance, Some("-120.00".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn without_a_date_or_a_hash_a_card_is_the_card_itself() {
+        for (details, hash) in [
+            ("HOLDER/SYNTHETIC.MR", Some("hash-a")),
+            ("HOLDER/SYNTHETIC.MR-2026-11-30T00:00:00", None),
+            ("HOLDER/SYNTHETIC.MR-2026-13-30T00:00:00", Some("hash-a")),
+        ] {
+            let card = only(
+                statement_card(details, hash),
+                json!([balance(Some("Balance"), "-120.00", "OTHR")]),
+                Scope::AccountScoped,
+            )
+            .await;
+            assert_eq!(card.statement, None, "{details} {hash:?}");
+            // Only a statement card reads its nature from the product.
+            assert_eq!(card.card_nature, None, "{details} {hash:?}");
+        }
     }
 }

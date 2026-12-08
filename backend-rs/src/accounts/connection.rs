@@ -20,7 +20,10 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
 use crate::ledger::accounts;
 use crate::ledger::locks::LockedConnection;
-use crate::ledger::model::{Account, AccountType, CORUM_LIFE_EXTERNAL_ID_PREFIX};
+use crate::ledger::model::{
+    Account, AccountType, CORUM_LIFE_EXTERNAL_ID_PREFIX, YOMONI_LIFE_EXTERNAL_ID_PREFIX,
+};
+use crate::ledger::providers;
 
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -77,7 +80,7 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 13] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 14] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
     ("cic_", ConnectionKind::Cic),
@@ -88,6 +91,7 @@ const SINGLETON_PREFIXES: [(&str, ConnectionKind); 13] = [
     ("ft_", ConnectionKind::Fortuneo),
     ("ibkr_", ConnectionKind::Ibkr),
     ("sfin_", ConnectionKind::Simplefin),
+    (YOMONI_LIFE_EXTERNAL_ID_PREFIX, ConnectionKind::Yomoni),
     ("wise_jar_", ConnectionKind::Wise),
     ("lbp_", ConnectionKind::Lbp),
     ("bnp_", ConnectionKind::Bnp),
@@ -188,7 +192,11 @@ async fn label(
         K::Exchange => connection.discriminator.clone(),
         K::Amundi => "Amundi".to_owned(),
         K::Cmes => "Crédit Mutuel / CIC Épargne Salariale".to_owned(),
-        K::Cic => "CIC".to_owned(),
+        // One connector for two banks: the connection is named after the one it logged in to.
+        K::Cic if account.provider.as_deref() == Some(providers::CREDIT_MUTUEL) => {
+            providers::CREDIT_MUTUEL.to_owned()
+        }
+        K::Cic => providers::CIC.to_owned(),
         K::Natixis => "Natixis Interépargne".to_owned(),
         K::TradeRepublic => "Trade Republic".to_owned(),
         K::BourseDirect => "Bourse Direct".to_owned(),
@@ -201,6 +209,7 @@ async fn label(
         K::Bnp => "BNP Paribas".to_owned(),
         K::Ibkr => "Interactive Brokers".to_owned(),
         K::Simplefin => "SimpleFIN".to_owned(),
+        K::Yomoni => "Yomoni".to_owned(),
         K::Wise => "Wise Jars".to_owned(),
         K::EnableBanking => {
             let name: Option<Option<String>> =
@@ -301,6 +310,7 @@ pub async fn delete_account_with_impact(
     let locked = match connection.as_ref().map(|c| c.kind) {
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
+        Some(ConnectionKind::Yomoni) => Some(LockedConnection::Yomoni),
         _ => None,
     };
     if let Some(locked) = locked {
@@ -368,7 +378,7 @@ pub async fn delete_account_with_impact(
 }
 
 /// AccountService.delete: soft-deletes the row after detaching what still points at it.
-async fn soft_delete(
+pub(crate) async fn soft_delete(
     conn: &mut DbHandle<'_>,
     account: &Account,
     member_id: i64,

@@ -2,6 +2,8 @@ import { api } from '@/lib/api-client'
 import { z } from 'zod'
 import type {
   Account,
+  YomoniConnectionStatus,
+  YomoniSyncResponse,
   AddCryptoExchangeRequest,
   ChainType,
   ExchangeStatus,
@@ -58,6 +60,7 @@ import type {
   NatixisAuthInitResponse,
   CicSessionStatus,
   CicAuthInitResponse,
+  CicBank,
   AmexSessionStatus,
   AmexAuthInitResponse,
   AmexOtpMethod,
@@ -528,10 +531,14 @@ export const natixisApi = {
     ).then(r => r.data),
 }
 
-// --- CIC online banking (livrets the PSD2 connection does not expose) ---
+// --- CIC and Crédit Mutuel online banking (livrets the PSD2 connection does not expose) ---
 
 export const cicApi = {
   ...sidecarApi<CicSessionStatus, CicAuthInitResponse>('/cic'),
+
+  // `bank` is the site the login is for: the two banks share the connector.
+  initiateAuth: (login: string, password: string, bank: CicBank = 'CIC') =>
+    api.post<CicAuthInitResponse>('/cic/auth/initiate', { login, password, bank }).then(r => r.data),
 
   // Logs in again from the credentials stored at the last login.
   reconnect: () =>
@@ -772,6 +779,17 @@ export const simplefinApi = {
   sync: () => api.post<Account[]>('/simplefin/sync').then(r => r.data),
 
   disconnect: () => api.delete('/simplefin/connection').then(r => r.data),
+}
+
+export const yomoniApi = {
+  getStatus: () => api.get<YomoniConnectionStatus>('/yomoni/status').then(r => r.data),
+
+  connect: (username: string, password: string) =>
+    api.post<YomoniSyncResponse>('/yomoni/connect', { username, password }).then(r => r.data),
+
+  sync: () => api.post<YomoniSyncResponse>('/yomoni/sync').then(r => r.data),
+
+  disconnect: () => api.delete('/yomoni/connection').then(r => r.data),
 }
 
 export const wiseApi = {

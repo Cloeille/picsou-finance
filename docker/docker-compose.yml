@@ -151,7 +151,7 @@ services:
 
   sidecar-camoufox:
     image: ghcr.io/cloeille/picsou-finance/sidecar-camoufox:latest
-    profiles: ["amex", "bnp", "bricks", "revolut", "all-connectors"]
+    profiles: ["amex", "bnp", "bricks", "premiere-brique", "revolut", "all-connectors"]
     build:
       context: ../services/base
       target: camoufox
@@ -391,6 +391,24 @@ services:
         sidecar-python: service:sidecar-python
     restart: unless-stopped
     mem_limit: 256m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      APP_SIDECAR_API_KEY: ${APP_SIDECAR_API_KEY:-}
+
+  premiere-brique-auth:
+    image: ghcr.io/cloeille/picsou-finance/premiere-brique-auth:latest
+    profiles: ["premiere-brique", "all-connectors"]
+    build:
+      context: ../services/premiere-brique-auth
+      dockerfile: Dockerfile
+      args:
+        SIDECAR_BASE: sidecar-camoufox
+      additional_contexts:
+        sidecar-camoufox: service:sidecar-camoufox
+    restart: unless-stopped
+    init: true
+    mem_limit: 1g
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:

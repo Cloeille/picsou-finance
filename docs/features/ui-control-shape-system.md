@@ -18,8 +18,9 @@ scale; they never hardcode a pixel radius or a pill shape:
 
 | Surface | Radius class | ≈ px |
 |---------|-------------|------|
-| Interactive text control (button, filter chip, tab/segment item, menu item) | `rounded-md` | 8 |
-| Control container (segmented control, dropdown/popover) | `rounded-lg` | 10 |
+| Button, input, select trigger, tab list | `rounded-lg` | 10 |
+| Tab trigger, menu item | `rounded-md` | 8 |
+| Dropdown / select popover | `rounded-xl` | 14 |
 | Cards / large surfaces | `rounded-xl` … `rounded-4xl` | 14+ |
 | Circular by nature (avatar, switch thumb, badge, status dot, scrollbar) | `rounded-full` | — |
 
@@ -30,9 +31,9 @@ code must not re-shape a control with a local `rounded-*` className.
 ### Key files
 
 - `frontend/src/index.css` — `--radius` base token and the derived radius scale
-- `frontend/src/components/ui/button.tsx` — `rounded-md` base (do not edit off-scale)
+- `frontend/src/components/ui/button.tsx` — `rounded-lg` base (do not edit off-scale)
 - `frontend/src/components/ui/tabs.tsx` — list `rounded-lg`, trigger `rounded-md`
-- `frontend/src/components/ui/dropdown-menu.tsx` — container `rounded-lg`, items `rounded-md`
+- `frontend/src/components/ui/dropdown-menu.tsx` — container `rounded-xl`, items `rounded-md`
 - `docs/conventions/frontend.md` — the enforced rule + Don'ts (§ Controls, § Don'ts)
 - `docs/CODING_RULES.md` — the non-negotiable charter this rule belongs to
 
