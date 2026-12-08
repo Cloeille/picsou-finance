@@ -9,25 +9,11 @@ export const AXIS_PROPS_FLUSH = { tickLine: false, axisLine: false } as const
 /** Upper bound of one tick glyph's advance at the charts' `text-xs` (12px DM Sans). */
 const TICK_CHAR_PX = 7.5
 
-/**
- * Width of a Y axis that fits its longest tick label.
- *
- * Recharts picks "nice" ticks that need not match any plotted value: PnL spanning -1 to 10 000
- * gets -3 500 and 10 500 ticks. The ticks are therefore generated the way a default `<YAxis>`
- * does (domain `[0, 'auto']` widened to the data, 5 ticks, adaptive steps) and each is measured.
- *
- * `format` must be the formatter handed to the axis (`money.tick`), so a masked axis is
- * sized for the mask.
- *
- * `tickSize` is reserved even under `tickLine={false}`: Recharts still offsets the tick text by
- * it (6px by default), so leaving it out clips the label's first glyph.
- */
-export function yAxisWidth(
-  values: Iterable<number>,
-  format: (value: number) => string,
-  tickMargin: number = AXIS_PROPS.tickMargin,
-  tickSize = 6,
-): number {
+/** Share of the plotted span left empty above and below the curve on a fitted axis. */
+const FIT_PADDING = 0.1
+
+/** Smallest and largest finite value, or `[0, 0]` when there is none. */
+function extent(values: Iterable<number>): [number, number] {
   let min = Infinity
   let max = -Infinity
   for (const v of values) {
@@ -35,8 +21,62 @@ export function yAxisWidth(
     if (v < min) min = v
     if (v > max) max = v
   }
-  const domain: [number, number] = min > max ? [0, 0] : max < 0 ? [min, max] : [Math.min(0, min), max]
-  const ticks = getNiceTickValues(domain, 5, true, 'adaptive')
+  return min > max ? [0, 0] : [min, max]
+}
+
+/**
+ * Ticks of a Y axis fitted to the plotted values rather than anchored at zero, so a portfolio
+ * moving between 56 500 and 57 500 fills the chart instead of drawing a flat line at the top.
+ *
+ * The span is padded by {@link FIT_PADDING} on each side (a flat series by 1% of its value),
+ * then widened to Recharts' nice ticks (5 ticks, adaptive steps), so the first and last ticks
+ * are the axis bounds. The padding never crosses zero: a series that is never negative keeps a
+ * zero floor once it comes close to it, and one that is never positive a zero ceiling.
+ *
+ * Pass the result as `ticks`, and its first and last entries as `domain`.
+ */
+export function fittedYTicks(values: Iterable<number>): number[] {
+  const [min, max] = extent(values)
+  const pad = max > min ? (max - min) * FIT_PADDING : Math.abs(max) * 0.01 || 1
+  const low = min >= 0 ? Math.max(0, min - pad) : min - pad
+  const high = max <= 0 ? Math.min(0, max + pad) : max + pad
+  return getNiceTickValues([low, high], 5, true, 'adaptive')
+}
+
+/**
+ * Width of a Y axis drawing `ticks`, sized for the longest label.
+ *
+ * `format` must be the formatter handed to the axis (`money.tick`), so a masked axis is
+ * sized for the mask.
+ *
+ * `tickSize` is reserved even under `tickLine={false}`: Recharts still offsets the tick text by
+ * it (6px by default), so leaving it out clips the label's first glyph.
+ */
+export function ticksWidth(
+  ticks: readonly number[],
+  format: (value: number) => string,
+  tickMargin: number = AXIS_PROPS.tickMargin,
+  tickSize = 6,
+): number {
   const longest = Math.max(...ticks.map((v) => format(v).length))
   return Math.ceil(longest * TICK_CHAR_PX) + tickMargin + tickSize
+}
+
+/**
+ * Width of a default `<YAxis>` (no `domain`, no `ticks`) that fits its longest tick label.
+ *
+ * Recharts picks "nice" ticks that need not match any plotted value: PnL spanning -1 to 10 000
+ * gets -3 500 and 10 500 ticks. The ticks are therefore generated the way a default `<YAxis>`
+ * does (domain `[0, 'auto']` widened to the data, 5 ticks, adaptive steps) and each is measured.
+ * An axis fitted with {@link fittedYTicks} measures its own ticks with {@link ticksWidth}.
+ */
+export function yAxisWidth(
+  values: Iterable<number>,
+  format: (value: number) => string,
+  tickMargin: number = AXIS_PROPS.tickMargin,
+  tickSize = 6,
+): number {
+  const [min, max] = extent(values)
+  const domain: [number, number] = max < 0 ? [min, max] : [Math.min(0, min), max]
+  return ticksWidth(getNiceTickValues(domain, 5, true, 'adaptive'), format, tickMargin, tickSize)
 }

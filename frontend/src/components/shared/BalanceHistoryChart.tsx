@@ -1,10 +1,10 @@
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart'
 import { localeFromLanguage, toDate } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
-import { MONEY_AXIS_WIDTH } from '@/lib/money'
-import { AXIS_PROPS } from '@/lib/chart-axis'
+import { AXIS_PROPS, fittedYTicks, ticksWidth } from '@/lib/chart-axis'
 
 interface BalanceHistoryChartProps {
   data: { date: string; balance: number }[]
@@ -21,6 +21,8 @@ export function BalanceHistoryChart({ data }: BalanceHistoryChartProps) {
   const money = useMoney()
   const { i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const yTicks = useMemo(() => fittedYTicks(data.map((d) => d.balance)), [data])
+  const yWidth = useMemo(() => ticksWidth(yTicks, money.tick), [yTicks, money])
 
   if (data.length === 0) return null
   return (
@@ -40,8 +42,10 @@ export function BalanceHistoryChart({ data }: BalanceHistoryChartProps) {
         />
         <YAxis
           {...AXIS_PROPS}
+          domain={[yTicks[0], yTicks[yTicks.length - 1]]}
+          ticks={yTicks}
           tickFormatter={money.tick}
-          width={MONEY_AXIS_WIDTH}
+          width={yWidth}
         />
         <ChartTooltip
           content={<ChartTooltipContent formatter={(value) => money.amount(value as number)} />}

@@ -235,7 +235,7 @@ the intraday series would be a flat line drawn from the live balance.
   range selector and shows `EmptyChartState` with `dashboard.noHistoryForRange`, so `ALL` stays
   one click away.
 - **Styling & privacy**: draws the Growth Green (`--chart-1`) dot-free area curve with a hairline
-  grid, dynamic `yAxisWidth` (`money.tick`), neutral Ledger Ink tooltip amounts, and full privacy-mode
+  grid, a Y axis fitted to the selected range (`fittedYTicks`, sized by `ticksWidth` with `money.tick`), neutral Ledger Ink tooltip amounts, and full privacy-mode
   masking on both the Y axis and tooltip.
 
 ### Asset type filters

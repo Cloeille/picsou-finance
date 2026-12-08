@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { render } from '@testing-library/react'
 import { Line, LineChart, YAxis } from 'recharts'
-import { yAxisWidth } from './chart-axis'
+import { fittedYTicks, ticksWidth, yAxisWidth } from './chart-axis'
 
 const thousandsTwoDecimals = (v: number) => `${(v / 1_000).toFixed(2)}k`
 const signedThousands = (v: number) => {
@@ -32,6 +32,47 @@ function renderedTicks(values: number[], format: (value: number) => string): str
   unmount()
   return labels
 }
+
+describe('fittedYTicks', () => {
+  it('fits a portfolio moving between 56 500 and 57 500 with room above and below the curve', () => {
+    const ticks = fittedYTicks([56_500, 57_500, 57_100])
+    expect(ticks).toEqual([56_400, 56_700, 57_000, 57_300, 57_600])
+  })
+
+  it('keeps a zero floor when the padding would cross it for a series that is never negative', () => {
+    expect(fittedYTicks([1_000, 57_000])[0]).toBe(0)
+  })
+
+  it('goes below zero only when a value does', () => {
+    const ticks = fittedYTicks([-500, 2_000])
+    expect(ticks[0]).toBeLessThan(-500)
+    expect(ticks[ticks.length - 1]).toBeGreaterThan(2_000)
+  })
+
+  it('keeps a zero ceiling for a series that is never positive', () => {
+    const ticks = fittedYTicks([-480, -120])
+    expect(ticks[0]).toBeLessThan(-480)
+    expect(ticks[ticks.length - 1]).toBeLessThanOrEqual(0)
+    expect(ticks[ticks.length - 1]).toBeGreaterThan(-120)
+  })
+
+  it('gives a flat series a band around its value', () => {
+    const ticks = fittedYTicks([57_000, 57_000])
+    expect(ticks[0]).toBeGreaterThan(50_000)
+    expect(ticks[0]).toBeLessThan(57_000)
+    expect(ticks[ticks.length - 1]).toBeGreaterThan(57_000)
+  })
+
+  it('stays usable with no data', () => {
+    expect(fittedYTicks([]).length).toBeGreaterThan(0)
+  })
+})
+
+describe('ticksWidth', () => {
+  it('fits the longest tick label it is given', () => {
+    expect(textRoom(ticksWidth([56_250, 58_050], thousandsTwoDecimals))).toBeGreaterThanOrEqual(labelPx('58.05k'))
+  })
+})
 
 describe('yAxisWidth', () => {
   it.each([
