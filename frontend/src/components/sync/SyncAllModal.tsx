@@ -853,7 +853,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     prevRevolutRunningRef.current = running
     // revolutProgress.data/confirmRevolutMutation/t are read through the running dep on purpose
     // (same pattern as RevolutTab) — the mutation object is a fresh one every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the running dep is the trigger; the rest is read on purpose
   }, [revolutPolling, revolutProgress.data?.running])
 
   const handleSync = useCallback((connection: SyncConnection) => {

@@ -128,8 +128,7 @@ export function LouvePanel({ onConnected }: LouvePanelProps = {}) {
           toast.error(message)
         }
       })
-    // Runs once per callback visit; the ref guards StrictMode's double effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per callback visit; the ref guards StrictMode's double effect
   }, [onCallback])
 
   function handleConnect() {

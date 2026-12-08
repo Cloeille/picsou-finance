@@ -500,8 +500,7 @@ export function SidecarSessionPanel({
     autoReconnectHandled.current = true
     onAutoReconnectStarted?.()
     if (!connected && canReconnect && authState === "IDLE") startReconnect()
-    // startReconnect is a fresh closure every render; the ref makes this run once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- startReconnect is a fresh closure every render; the ref makes this run once
   }, [autoReconnect, status.isLoading, connected, canReconnect, authState, onAutoReconnectStarted])
 
   useEffect(() => {

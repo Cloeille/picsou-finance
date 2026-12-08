@@ -26,6 +26,23 @@ function offending(test: (file: string, content: string) => boolean): string[] {
 // double quotes here (frontend/.prettierrc), so a single-quote-only pattern let them through.
 const API_CLIENT_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*)(['"])@\/lib\/api-client\1/
 
+// Comments go first, so a comment that quotes fetch(url) is not a call. A line comment starts the
+// line or follows whitespace, which keeps the // of a URL string in code.
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
+}
+
+// The global fetch, bare or through window, globalThis or self, with or without a space before the
+// parenthesis. A method of another object (api.fetch, queryClient.fetchQuery) is not it.
+const FETCH_CALL = /(?:^|[^.\w$]|\b(?:window|globalThis|self)\.)fetch\s*\(/m
+const callsFetch = (source: string) => FETCH_CALL.test(withoutComments(source))
+
+// An eslint-disable directive, line or block form. Its reason goes after " -- " on the same line,
+// ESLint's own description syntax: a comment above could be about anything, so it never counts.
+const ESLINT_DISABLE = /(?:\/\/|\/\*)\s*eslint-disable(?:-next-line|-line)?(?=\s|\*\/|$)/
+const DESCRIBED = /eslint-disable[^\n]*?\s--\s+(?!\*\/)\S/
+const undescribedDisable = (line: string) => ESLINT_DISABLE.test(line) && !DESCRIBED.test(line)
+
 describe('frontend conventions', () => {
   it('recognises an API client import in either quote style, static or dynamic', () => {
     expect(API_CLIENT_IMPORT.test(`import { api } from '@/lib/api-client'`)).toBe(true)
@@ -47,27 +64,46 @@ describe('frontend conventions', () => {
     expect(offending((file, content) => !allowed(file) && API_CLIENT_IMPORT.test(content))).toEqual([])
   })
 
+  it('recognises a global fetch call and ignores one quoted in a comment', () => {
+    expect(callsFetch('const r = await fetch(url)')).toBe(true)
+    expect(callsFetch('const r = await fetch (url)')).toBe(true)
+    expect(callsFetch('window.fetch(url)')).toBe(true)
+    expect(callsFetch('globalThis.fetch(url)')).toBe(true)
+    expect(callsFetch("fetch('https://example.test/a') // then parse")).toBe(true)
+    expect(callsFetch('// fetch(url) would skip the interceptors')).toBe(false)
+    expect(callsFetch('/* fetch(url) */ const a = 1')).toBe(false)
+    expect(callsFetch('/**\n * Never fetch(url) here.\n */')).toBe(false)
+    expect(callsFetch("const u = 'https://example.test' // not fetch(url)")).toBe(false)
+    expect(callsFetch('queryClient.fetchQuery(key)')).toBe(false)
+    expect(callsFetch('api.fetch(url)')).toBe(false)
+    expect(callsFetch('prefetch(url)')).toBe(false)
+  })
+
   it('calls fetch() only in the lib or for the actuator probes that must bypass /api', () => {
     const allowed = new Set([
       'components/shared/ConnectionGuard.tsx', // /actuator/health: must answer while the API client is offline
       'features/desktop/hooks.ts', // /actuator/info: outside /api, no auth, no interceptors
     ])
     expect(
-      offending((file, content) => !file.startsWith('lib/') && !allowed.has(file) && /(^|[^.\w])fetch\(/m.test(content)),
+      offending((file, content) => !file.startsWith('lib/') && !allowed.has(file) && callsFetch(content)),
     ).toEqual([])
   })
 
-  it('gives every eslint-disable directive its reason, inline after -- or in the comment just above', () => {
-    const undocumented: string[] = []
-    for (const [file, content] of sources) {
-      const lines = content.split('\n')
-      lines.forEach((line, i) => {
-        if (!/eslint-disable/.test(line) || / -- \S/.test(line)) return
-        const above = (lines[i - 1] ?? '').trim()
-        if (!/^(\/\/|\*|\/\*)/.test(above)) undocumented.push(`${file}:${i + 1}`)
-      })
-    }
-    expect(undocumented).toEqual([])
+  it('recognises an eslint-disable directive without its inline reason', () => {
+    expect(undescribedDisable('// eslint-disable-next-line react-hooks/exhaustive-deps')).toBe(true)
+    expect(undescribedDisable('// eslint-disable-next-line react-hooks/exhaustive-deps --')).toBe(true)
+    expect(undescribedDisable('/* eslint-disable no-console -- */')).toBe(true)
+    expect(undescribedDisable('{/* eslint-disable-next-line jsx-a11y/no-autofocus */}')).toBe(true)
+    expect(undescribedDisable('// eslint-disable-next-line rule -- the ref makes it run once')).toBe(false)
+    expect(undescribedDisable('/* eslint-disable no-console -- a CLI script prints */')).toBe(false)
+    expect(undescribedDisable('// a note that mentions eslint-disable-next-line in prose')).toBe(false)
+  })
+
+  it('gives every eslint-disable directive its reason after --, on the same line', () => {
+    const undescribed = sources.flatMap(([file, content]) =>
+      content.split('\n').flatMap((line, i) => (undescribedDisable(line) ? [`${file}:${i + 1}`] : [])),
+    )
+    expect(undescribed).toEqual([])
   })
 
   it('prints a label and its value through common.labelColon, never {t(...)}:', () => {
