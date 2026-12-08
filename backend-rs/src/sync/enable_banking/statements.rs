@@ -623,6 +623,12 @@ mod tests {
                 purchased: Some((day(10), day(11))),
                 ..statement(12, "-40", true)
             },
+            // One purchase day (a subscription), and refunds netting to a credit: no statement.
+            Statement {
+                purchased: Some((day(1), day(1))),
+                ..statement(9, "-50", true)
+            },
+            statement(8, "60", true),
         ];
         assert_eq!(settled_of(&statements, day(15)), []);
         statements.push(statement(31, "-5", false));
