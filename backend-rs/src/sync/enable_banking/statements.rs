@@ -463,12 +463,6 @@ pub(super) async fn tag_settlements(
             "Enable Banking card settlements: no transfer category, debits looked for but not tagged (member={member_id})"
         );
     }
-    let transfers: Vec<i64> = categorize::categories_of_member(&mut *conn, member_id, true)
-        .await?
-        .into_iter()
-        .filter(|c| c.kind == CategoryKind::Transfer)
-        .map(|c| c.id)
-        .collect();
     let (mut tagged, mut left) = (0, 0);
     // A debit pays one statement: once taken, a later statement of the same pass looks further.
     let mut used: Vec<i64> = Vec::new();
@@ -524,10 +518,10 @@ pub(super) async fn tag_settlements(
             left += 1;
             continue;
         }
-        // A debit the member put in a category other than a transfer was no settlement.
-        found[index] = candidates
-            .iter()
-            .all(|(_, _, _, category, ..)| category.is_none_or(|c| transfers.contains(&c)));
+        // A debit the member put in another category was no settlement.
+        found[index] = candidates.iter().all(|(_, _, _, category, ..)| {
+            category.is_none_or(|c| transfer.as_ref().is_some_and(|t| t.id == c))
+        });
         let mut changed = false;
         for (id, _, _, category, ..) in &candidates {
             used.push(*id);
@@ -602,11 +596,16 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 1, d).unwrap()
     }
 
-    fn statement(d: u32, amount: &str, booked: bool) -> Statement {
+    fn amount(text: &str) -> Decimal {
+        text.parse().unwrap()
+    }
+
+    /// Debited on January `d`, bought from 20 to 27 December.
+    fn statement(d: u32, debited: &str, booked: bool) -> Statement {
         let december = |d| NaiveDate::from_ymd_opt(2025, 12, d).unwrap();
         Statement {
             debit_date: day(d),
-            amount: amount.parse().unwrap(),
+            amount: amount(debited),
             booked,
             purchased: Some((december(20), december(27))),
         }
@@ -614,7 +613,6 @@ mod tests {
 
     #[test]
     fn a_booked_statement_debited_before_today_is_settled_once_one_is_booked_ahead() {
-        let today = day(15);
         let mut statements = vec![
             statement(2, "-10", true),
             statement(14, "-20", true),
@@ -626,31 +624,20 @@ mod tests {
                 ..statement(12, "-40", true)
             },
         ];
-        assert_eq!(settled_of(&statements, today), []);
+        assert_eq!(settled_of(&statements, day(15)), []);
         statements.push(statement(31, "-5", false));
         assert_eq!(
-            settled_of(&statements, today),
-            [
-                (day(2), "-10".parse().unwrap()),
-                (day(14), "-20".parse().unwrap())
-            ]
+            settled_of(&statements, day(15)),
+            [(day(2), amount("-10")), (day(14), amount("-20"))]
         );
     }
 
     #[test]
     fn the_latest_debited_statement_is_due_unless_a_later_one_is_stored() {
-        let debited = [
-            (day(2), "-10".parse().unwrap()),
-            (day(5), "-30".parse().unwrap()),
-        ];
-        assert_eq!(
-            latest_due(None, &debited),
-            Some(("30".parse().unwrap(), day(5)))
-        );
-        assert_eq!(
-            latest_due(Some(day(5)), &debited),
-            Some(("30".parse().unwrap(), day(5)))
-        );
+        let debited = [(day(2), amount("-10")), (day(5), amount("-30"))];
+        let due = Some((amount("30"), day(5)));
+        assert_eq!(latest_due(None, &debited), due);
+        assert_eq!(latest_due(Some(day(5)), &debited), due);
         assert_eq!(latest_due(Some(day(6)), &debited), None);
         assert_eq!(latest_due(None, &[]), None);
     }

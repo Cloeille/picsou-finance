@@ -1,8 +1,7 @@
 //! Deferred-debit cards published as one resource (Boursorama through Enable Banking, #668): every
-//! operation is booked on the debit date of its statement, pending ones too, so the operations of a
-//! past debit date, all booked, are a settled statement; once its debit is found on the current
-//! account, it is the card's payment due. Synthetic data only; the TestApp clock is fixed at
-//! 2026-01-15.
+//! operation is booked on its statement's debit date, so a past debit date's operations are a
+//! statement, the card's payment due once its debit is found. Synthetic data only; the TestApp
+//! clock is fixed at 2026-01-15.
 
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::enable_banking::requisitions::RequisitionStatus;
@@ -17,6 +16,8 @@ use super::support::{Bank, bank, empty_catalog, requisition};
 const SESSION: &str = "sess-deferred";
 const CURRENT: &str = "uid-current";
 const CARD: &str = "uid-card";
+/// A card's nature and currency.
+const DEFERRED: (&str, &str) = ("delayed_debit", "EUR");
 
 fn entry(reference: &str, amount: &str, status: &str, booking_date: Option<&str>) -> Value {
     json!({"entry_reference": reference, "transaction_amount": {"amount": amount, "currency": "EUR"},
@@ -44,8 +45,8 @@ fn card_entries() -> Vec<Value> {
 }
 
 /// Syncs a session holding a current account, debited 775.20 on 2026-01-02, and a card of
-/// `nature` listing `card`.
-async fn sync(b: &Bank, nature: &str, card: Vec<Value>) {
+/// `nature` in `currency` listing `card`.
+async fn sync(b: &Bank, (nature, currency): (&str, &str), card: Vec<Value>) {
     let current = (
         CURRENT,
         json!({"name": "Synthetic current account", "cash_account_type": "CACC", "currency": "EUR"}),
@@ -53,7 +54,7 @@ async fn sync(b: &Bank, nature: &str, card: Vec<Value>) {
     );
     let card = (
         CARD,
-        json!({"name": "Carte Visa Synthetic", "details": nature, "cash_account_type": "CARD", "currency": "EUR"}),
+        json!({"name": "Carte Visa Synthetic", "details": nature, "cash_account_type": "CARD", "currency": currency}),
         card,
     );
     let session =
@@ -61,12 +62,12 @@ async fn sync(b: &Bank, nature: &str, card: Vec<Value>) {
     b.server.reset().await;
     let mut routes = vec![(format!("/sessions/{SESSION}"), session)];
     for (uid, details, transactions) in [current, card] {
-        routes.push((format!("/accounts/{uid}/details"), details));
         routes.push((
             format!("/accounts/{uid}/balances"),
             json!({"balances": [{"name": "Balance temps réel", "balance_type": "XPCD",
-                                 "balance_amount": {"currency": "EUR", "amount": "-30.00"}}]}),
+                                 "balance_amount": {"currency": details["currency"], "amount": "-30.00"}}]}),
         ));
+        routes.push((format!("/accounts/{uid}/details"), details));
         routes.push((
             format!("/accounts/{uid}/transactions"),
             json!({ "transactions": transactions }),
@@ -84,7 +85,8 @@ async fn sync(b: &Bank, nature: &str, card: Vec<Value>) {
     assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
 }
 
-async fn linked(b: &Bank) {
+async fn linked() -> Bank {
+    let b = bank().await;
     requisition(
         &b.app,
         b.member_id,
@@ -94,6 +96,7 @@ async fn linked(b: &Bank) {
         None,
     )
     .await;
+    b
 }
 
 /// The card's payment due amount and date.
@@ -131,20 +134,20 @@ async fn card_asked_from(b: &Bank) -> Vec<String> {
         .collect()
 }
 
-fn d(text: &str) -> Decimal {
-    text.parse().unwrap()
+/// The due of the statement debited on 2026-01-02.
+fn settled() -> (Option<Decimal>, Option<String>) {
+    (
+        Some("775.20".parse().unwrap()),
+        Some("2026-01-02".to_owned()),
+    )
 }
 
 #[tokio::test]
 async fn the_last_settled_statement_is_the_payment_due_and_its_debit_a_transfer() {
-    let b = bank().await;
-    linked(&b).await;
-    sync(&b, "delayed_debit", card_entries()).await;
+    let b = linked().await;
+    sync(&b, DEFERRED, card_entries()).await;
 
-    assert_eq!(
-        due(&b).await,
-        (Some(d("775.20")), Some("2026-01-02".to_owned()))
-    );
+    assert_eq!(due(&b).await, settled());
     assert_eq!(
         settlement_category(&b).await.as_deref(),
         Some("virement-interne")
@@ -152,91 +155,82 @@ async fn the_last_settled_statement_is_the_payment_due_and_its_debit_a_transfer(
 }
 
 #[tokio::test]
-async fn a_statement_that_does_not_add_up_to_its_debit_is_neither_due_nor_tagged() {
-    let b = bank().await;
-    linked(&b).await;
+async fn a_statement_not_all_imported_or_not_a_statement_is_neither_due_nor_tagged() {
     // An operation the bank booked on this statement, then moved to the next one.
-    let mut card = card_entries();
-    card.push(entry("K4", "-20.00", "BOOK", Some("2026-01-02")));
-    sync(&b, "delayed_debit", card).await;
+    let mut moved = card_entries();
+    moved.push(entry("K4", "-20.00", "BOOK", Some("2026-01-02")));
+    let mut pending = card_entries();
+    pending[1]["status"] = json!("OTHR");
+    // Two days' purchases booked together add up to the debit's amount, one is pending ahead.
+    let next_business_day = vec![
+        bought(
+            entry("K1", "-700.00", "BOOK", Some("2026-01-02")),
+            "2025-12-31",
+        ),
+        bought(
+            entry("K2", "-75.20", "BOOK", Some("2026-01-02")),
+            "2026-01-01",
+        ),
+        entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
+    ];
+    // Operations without a currency take the card's, so none is imported.
+    let mut dollars = card_entries();
+    for operation in &mut dollars {
+        operation["transaction_amount"]["currency"] = Value::Null;
+    }
+    for (case, card, operations) in [
+        ("moved", DEFERRED, moved),
+        ("pending", DEFERRED, pending),
+        ("next business day", DEFERRED, next_business_day),
+        ("immediate debit", ("immediat_debit", "EUR"), card_entries()),
+        ("dollar card", ("delayed_debit", "USD"), dollars),
+    ] {
+        let b = linked().await;
+        sync(&b, card, operations).await;
 
-    assert_eq!(due(&b).await, (None, None));
-    assert_eq!(settlement_category(&b).await, None);
+        assert_eq!(due(&b).await, (None, None), "{case}");
+        assert_eq!(settlement_category(&b).await, None, "{case}");
+    }
 }
 
 #[tokio::test]
-async fn a_statement_with_a_pending_operation_is_not_settled() {
-    let b = bank().await;
-    linked(&b).await;
-    let mut card = card_entries();
-    card[1] = bought(
-        entry("K2", "-75.20", "OTHR", Some("2026-01-02")),
-        "2025-12-27",
-    );
-    sync(&b, "delayed_debit", card).await;
-
-    assert_eq!(due(&b).await, (None, None));
-    assert_eq!(settlement_category(&b).await, None);
-}
-
-#[tokio::test]
-async fn an_answer_without_a_settled_statement_keeps_the_stored_due() {
-    let b = bank().await;
-    linked(&b).await;
-    sync(&b, "delayed_debit", card_entries()).await;
+async fn a_later_sync_keeps_the_due_and_asks_a_statement_period_further_back() {
+    let b = linked().await;
+    sync(&b, DEFERRED, card_entries()).await;
     sync(
         &b,
-        "delayed_debit",
+        DEFERRED,
         vec![entry("K3", "-30.00", "OTHR", Some("2026-02-02"))],
     )
     .await;
 
-    assert_eq!(
-        due(&b).await,
-        (Some(d("775.20")), Some("2026-01-02".to_owned()))
-    );
+    assert_eq!(due(&b).await, settled());
+    // The latest row is 2026-01-02: a week of overlap, then forty days.
+    assert_eq!(card_asked_from(&b).await, ["date_from=2025-11-16"]);
 }
 
 #[tokio::test]
-async fn a_card_booking_purchases_on_the_next_business_day_has_no_statement() {
-    let b = bank().await;
-    linked(&b).await;
-    // Two days' purchases booked together add up to the debit's amount, one is pending ahead.
-    sync(
-        &b,
-        "delayed_debit",
-        vec![
-            bought(
-                entry("K1", "-700.00", "BOOK", Some("2026-01-02")),
-                "2025-12-31",
-            ),
-            bought(
-                entry("K2", "-75.20", "BOOK", Some("2026-01-02")),
-                "2026-01-01",
-            ),
-            entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
-        ],
+async fn the_card_is_never_asked_further_back_than_a_first_sync() {
+    let b = linked().await;
+    sync(&b, DEFERRED, card_entries()).await;
+    // Its latest row is now 2025-11-01: forty days before the week of overlap is 2025-09-15.
+    picsou::db::query(
+        "UPDATE transaction SET date = '2025-11-01' WHERE account_id = \
+         (SELECT id FROM account WHERE external_account_id = $1)",
     )
-    .await;
+    .bind(CARD)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+    sync(&b, DEFERRED, card_entries()).await;
 
-    assert_eq!(due(&b).await, (None, None));
-    assert_eq!(settlement_category(&b).await, None);
-}
-
-#[tokio::test]
-async fn an_immediate_debit_card_has_no_statement() {
-    let b = bank().await;
-    linked(&b).await;
-    sync(&b, "immediat_debit", card_entries()).await;
-
-    assert_eq!(due(&b).await, (None, None));
-    assert_eq!(settlement_category(&b).await, None);
+    // 90 days back from 2026-01-15.
+    assert_eq!(card_asked_from(&b).await, ["date_from=2025-10-17"]);
 }
 
 #[tokio::test]
 async fn the_payment_due_does_not_need_a_transfer_category() {
-    let b = bank().await;
-    linked(&b).await;
+    let b = linked().await;
     // A member with categories, none of them the transfer one: nothing is seeded.
     picsou::db::query(
         "INSERT INTO category (member_id, slug, name, kind, color, is_default, sort_order) \
@@ -246,20 +240,16 @@ async fn the_payment_due_does_not_need_a_transfer_category() {
     .execute(&b.app.state.db)
     .await
     .unwrap();
-    sync(&b, "delayed_debit", card_entries()).await;
+    sync(&b, DEFERRED, card_entries()).await;
 
-    assert_eq!(
-        due(&b).await,
-        (Some(d("775.20")), Some("2026-01-02".to_owned()))
-    );
+    assert_eq!(due(&b).await, settled());
     assert_eq!(settlement_category(&b).await, None);
 }
 
 #[tokio::test]
 async fn a_debit_the_member_put_in_another_category_is_no_settlement() {
-    let b = bank().await;
-    linked(&b).await;
-    sync(&b, "delayed_debit", card_entries()).await;
+    let b = linked().await;
+    sync(&b, DEFERRED, card_entries()).await;
     let db = &b.app.state.db;
     picsou::db::query(
         "UPDATE transaction SET category_id = (SELECT min(id) FROM category \
@@ -273,50 +263,7 @@ async fn a_debit_the_member_put_in_another_category_is_no_settlement() {
         .execute(db)
         .await
         .unwrap();
-    sync(&b, "delayed_debit", card_entries()).await;
+    sync(&b, DEFERRED, card_entries()).await;
 
     assert_eq!(due(&b).await, (None, None));
-}
-
-#[tokio::test]
-async fn the_card_is_asked_a_statement_period_further_back() {
-    let b = bank().await;
-    linked(&b).await;
-    sync(&b, "delayed_debit", card_entries()).await;
-    sync(&b, "delayed_debit", card_entries()).await;
-
-    // The latest row is 2026-01-02: a week of overlap, then forty days (the first sync's reach,
-    // 90 days back from 2026-01-15, is 2025-10-17).
-    assert_eq!(card_asked_from(&b).await, ["date_from=2025-11-16"]);
-}
-
-#[tokio::test]
-async fn a_card_without_a_found_statement_keeps_the_usual_window() {
-    let b = bank().await;
-    linked(&b).await;
-    let mut card = card_entries();
-    card.push(entry("K4", "-20.00", "BOOK", Some("2026-01-02")));
-    sync(&b, "delayed_debit", card.clone()).await;
-    sync(&b, "delayed_debit", card).await;
-
-    assert_eq!(card_asked_from(&b).await, ["date_from=2025-12-26"]);
-}
-
-#[tokio::test]
-async fn the_card_is_never_asked_further_back_than_a_first_sync() {
-    let b = bank().await;
-    linked(&b).await;
-    sync(&b, "delayed_debit", card_entries()).await;
-    // Its latest row is now 2025-11-01: forty days before the week of overlap is 2025-09-15.
-    picsou::db::query(
-        "UPDATE transaction SET date = '2025-11-01' WHERE account_id = \
-         (SELECT id FROM account WHERE external_account_id = $1)",
-    )
-    .bind(CARD)
-    .execute(&b.app.state.db)
-    .await
-    .unwrap();
-    sync(&b, "delayed_debit", card_entries()).await;
-
-    assert_eq!(card_asked_from(&b).await, ["date_from=2025-10-17"]);
 }

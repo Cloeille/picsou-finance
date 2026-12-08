@@ -263,28 +263,33 @@ mod tests {
             ]))
             .unwrap(),
         );
-        let day = |m, d| NaiveDate::from_ymd_opt(if m == 1 { 2027 } else { 2026 }, m, d).unwrap();
+        let read: Vec<_> = fetched
+            .statements
+            .iter()
+            .map(|s| {
+                let days = s.purchased.map(|(first, last)| format!("{first}..{last}"));
+                (
+                    s.debit_date.to_string(),
+                    s.amount.to_string(),
+                    s.booked,
+                    days,
+                )
+            })
+            .collect();
+        let statement = |day: &str, amount: &str, booked, days: Option<&str>| {
+            (
+                day.to_owned(),
+                amount.to_owned(),
+                booked,
+                days.map(str::to_owned),
+            )
+        };
         assert_eq!(
-            fetched.statements,
-            vec![
-                Statement {
-                    debit_date: day(12, 1),
-                    amount: "-24.80".parse().unwrap(),
-                    booked: true,
-                    purchased: Some((day(11, 20), day(11, 24))),
-                },
-                Statement {
-                    debit_date: day(1, 4),
-                    amount: "-19.56".parse().unwrap(),
-                    booked: false,
-                    purchased: None,
-                },
-                Statement {
-                    debit_date: day(12, 15),
-                    amount: "-3.00".parse().unwrap(),
-                    booked: false,
-                    purchased: None,
-                },
+            read,
+            [
+                statement("2026-12-01", "-24.80", true, Some("2026-11-20..2026-11-24")),
+                statement("2027-01-04", "-19.56", false, None),
+                statement("2026-12-15", "-3.00", false, None),
             ]
         );
         assert_eq!(fetched.rows.len(), 4);

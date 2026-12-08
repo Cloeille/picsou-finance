@@ -452,38 +452,30 @@ the published statements still to be debited.
 ### Deferred-debit cards published as one resource
 
 Other ASPSPs publish a deferred-debit card as one `CARD` resource (observed at Boursorama) and
-book every operation, the pending (`OTHR`) ones too, on the debit date of the statement it falls
-in. The operations of one booking date are therefore one statement; an entry without a booking
-date (Boursorama's `avis-` authorisations) is in none. A statement is settled, for the amount its
-operations add up to, when its debit date is before today (on the day itself the budget forecast
-still shows the payment to come), its operations are all `BOOK` in euros (so all imported), and
-they were bought (`transaction_date`) on at least two days, the last at least five days before the
-debit date (Boursorama: six). Only an answer holding an operation already booked on a future debit
-date has this shape. A bank that books each purchase on its day, or the next business day (a
-weekend grouped on Monday), has no such statement. For a card stored as
-`DEFERRED_DEBIT` and not published statement by statement, each sync (`entries::fetched`,
-`statements::settled_of`):
+book every operation, pending (`OTHR`) ones too, on its statement's debit date, so the operations
+of one booking date are one statement (`entries::fetched`; `avis-` authorisations, without a
+booking date, are in none). For a euro card stored as `DEFERRED_DEBIT` and not published statement
+by statement, a statement is settled (`statements::settled_of`) when the answer also holds an
+operation booked on a future date, its debit date is before today (on the day the forecast still
+shows the payment to come), its operations are all `BOOK` in euros, so all imported, and they were
+bought (`transaction_date`) on at least two days, the last at least five before the debit
+(Boursorama: six). A bank booking each purchase on its day, or a weekend on Monday, has none.
 
-- **Settlement tagging** as above, with the same rules, for each settled statement in the answer.
-- **Payment due = the latest settled statement whose debit was found** that way (tagged now or
-  earlier, already categorised, or found without a transfer category to tag it with), shown as
-  the last statement. Finding the debit proves the
-  statement complete: one cut short (paging cap, a `date_from` the bank reads as the purchase date,
-  an entry in another currency the import skips) matches no debit and changes nothing. An answer
-  without one keeps the stored due, which is never replaced by an older statement. A debit the
-  member put in a category other than a transfer one is no settlement.
-- **Transactions are asked 40 days further back** than the usual window (latest row minus a week)
-  once a statement was found, never before a first sync's 90 days: the latest row is the last debit
-  date, and the next statement's purchases started about a month before it, which an ASPSP reading
-  `date_from` as the purchase date would otherwise leave out.
+- **Settlement tagging** as above, for each settled statement in the answer.
+- **Payment due = the latest settled statement whose debit was found**, uncategorised or tagged
+  `virement-interne` (untagged without that category), shown as the last statement. A statement
+  cut short (paging cap, an operation in another currency) matches no debit and changes nothing;
+  a debit the member put in another category is no settlement; the stored due is never replaced
+  by an older statement.
+- **Transactions are asked 40 days further back** than the usual window, never before a first
+  sync's 90 days: the latest row is a debit date, and Boursorama reads `date_from` as the purchase
+  date, so the usual window would cut the statement debited on that date short.
 
 Known gaps: only booked operations are imported, dated by their booking date, so the card shows
 nothing between two statements and a statement's purchases are dated on its debit date. An
-operation the bank moves from one statement to the next after it was imported stays on the first,
-so that statement no longer adds up to its debit, which is left untagged (and the due unchanged),
-and the operation counts twice once booked again. Without a current account in the same connection,
-the card gets no payment due. A statement whose purchases all fall on one day is never settled,
-so its debit keeps counting next to them, as before.
+operation the bank moves to the next statement after it was imported leaves the first untagged
+(due unchanged) and counts twice once booked again. Without a current account in the same
+connection, or for a statement bought on a single day, there is no payment due.
 
 An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
 each one both on the card and on the current account (observed: 177 of 178 rows). The current

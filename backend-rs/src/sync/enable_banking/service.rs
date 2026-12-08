@@ -792,6 +792,11 @@ fn find_institution<'a>(
 /// Days of purchases a deferred-debit card's statement holds, and more.
 const STATEMENT_PERIOD_DAYS: u64 = 40;
 
+fn is_deferred_card(account: &Account) -> bool {
+    account.account_type == AccountType::CreditCard
+        && account.card_nature == Some(CardNature::DeferredDebit)
+}
+
 /// The transactions of one bank entry, asked of the bank before the write transaction opens.
 pub(super) struct AskedTransactions {
     /// The day they were asked from.
@@ -831,25 +836,15 @@ async fn ask_first(
                     DEFAULT_INITIAL_HISTORY_DAYS,
                 )
                 .await?;
-                // A one-resource deferred card (one whose statement was found) has its last
-                // debit date as latest row: its next statement's purchases started about a month
-                // before, which a bank reading date_from as the purchase date would leave out.
-                // Never before the first sync's reach, which every bank serves.
-                if d.statement.is_none()
-                    && account.account_type == AccountType::CreditCard
-                    && account.card_nature == Some(CardNature::DeferredDebit)
-                    && account.payment_due_date.is_some()
-                {
-                    since
-                        .checked_sub_days(Days::new(STATEMENT_PERIOD_DAYS))
-                        .unwrap_or(since)
-                        .max(bank_import::shared_history_start(
-                            today,
-                            DEFAULT_INITIAL_HISTORY_DAYS,
-                        ))
-                        .min(since)
-                } else {
-                    since
+                // A one-resource deferred card's latest row is a debit date, and its bank reads
+                // date_from as the purchase date (Boursorama): ask back to the purchases of the
+                // statement debited then, never before the first sync's reach.
+                let reach = bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS);
+                match since.checked_sub_days(Days::new(STATEMENT_PERIOD_DAYS)) {
+                    Some(back) if d.statement.is_none() && is_deferred_card(&account) => {
+                        back.max(reach).min(since)
+                    }
+                    _ => since,
                 }
             }
             Stored::None => bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS),
@@ -952,8 +947,10 @@ async fn upsert_all(
                 account = finished;
             }
             written.push(d.external_id.as_str());
-        } else if account.account_type == AccountType::CreditCard
-            && account.card_nature == Some(CardNature::DeferredDebit)
+        } else if is_deferred_card(&account)
+            // Rows without a currency take the account's: a card stored in another one imports
+            // none of them, so its statements are not what was imported.
+            && account.currency.eq_ignore_ascii_case("EUR")
             && let Some(asked) = transactions
         {
             let card = statements::settled_of(&asked.statements, state.clock.today());
