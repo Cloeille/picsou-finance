@@ -55,18 +55,14 @@ async fn a_member_only_sees_their_own_accounts() {
   authentication: the harness migrates one template database per run and clones it per test),
   then again on embedded SQLite with `PICSOU_TEST_DB=sqlite`. `make test-backend` and CI run
   both.
-- **CI runs the suite in shards.** One leg runs `make lint-backend`, another `make unit-backend`; the
-  others each run `make integration-backend SHARD=k/n`, three on PostgreSQL and two on SQLite
-  (`DB=sqlite`). A shard takes every nth test of the binary's sorted list, so a new test needs
-  no entry anywhere, and `ci-ok` checks the shards' outputs together ran every test exactly once
-  on each engine. A test must therefore not depend on another test having run in its process.
+- **A test must not depend on another test having run in its process**: CI shards the binary.
 
 ### Tests that guard a rule
 
-Some tests exist to fail a build that breaks a project rule (unique migration versions in
-`backend-rs/src/db/flyway.rs`, checksums and `schema.tsv` in
-`backend-rs/tests/integration/foundation/migrations.rs`, `no_floats.rs`, `routes.rs`). Keep them,
-and add one when a rule can be checked.
+Some tests exist to fail a build that breaks a project rule (`backend-rs/tests/integration/foundation/`,
+`frontend/src/conventions.test.ts`, `frontend/src/design-guardrails.test.ts`,
+`.github/tests/test_repo_conventions.py`). Keep them, and add one when a rule can be checked
+instead of writing the rule down.
 
 ### The HTTP contract harness
 
@@ -87,9 +83,8 @@ shape. A golden only changes when the contract is meant to change.
 ## Sidecar tests
 
 Every `services/<name>-auth` folder keeps its tests next to `main.py` as `test_*.py`
-modules for the standard library's `unittest`: no pytest, no `tests/` subfolder, no
-`sys.path` edits. CI discovers them, so adding a connector or a test file touches no
-workflow file. The only inputs are the folder and the `ARG SIDECAR_BASE=picsou-sidecar-…`
+`unittest` modules (the layout is checked by `test_repo_conventions.py`). CI discovers them, so
+adding a connector or a test file touches no workflow file. The only inputs are the folder and the `ARG SIDECAR_BASE=picsou-sidecar-…`
 line of its Dockerfile (`.github/scripts/sidecars.py` lists them). The `sidecar` job
 runs `make test-sidecar SIDECAR=<name>-auth`: it builds the base and the image, then
 runs `python -m unittest discover` in the image, from the checkout mounted read-only,
