@@ -161,8 +161,8 @@ struct Fingerprint {
 }
 
 /// The rows of fetched not stored yet. A stable bank id plus content matches one stored row
-/// one-for-one; then the same stable id, date and amount, as banks re-describe a movement between
-/// syncs (#1096); the rest overlaps by content only with rows that carry no stable id (legacy and
+/// one-for-one; then the same stable id, date and amount when one description extends the other,
+/// as banks re-describe a movement between syncs (#1096); the rest overlaps by content only with rows that carry no stable id (legacy and
 /// sidecar rows, and positional references, see [`is_positional_reference`]), each stored row
 /// consuming at most one incoming row.
 async fn select_new<'e>(
@@ -193,7 +193,7 @@ fn select_against(
     let mut consumed_existing = vec![false; existing.len()];
     let mut consumed_fetched = vec![false; fetched.len()];
     let mut by_stable: HashMap<(String, Fingerprint), VecDeque<usize>> = HashMap::new();
-    let mut by_stable_date_amount: HashMap<(String, NaiveDate, String), VecDeque<usize>> =
+    let mut by_stable_date_amount: HashMap<(String, NaiveDate, String), Vec<(usize, String)>> =
         HashMap::new();
     let mut by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
     let mut overlap_by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
@@ -220,7 +220,7 @@ fn select_against(
             by_stable_date_amount
                 .entry((id.clone(), fingerprint.date, fingerprint.amount.clone()))
                 .or_default()
-                .push_back(index);
+                .push((index, fingerprint.description.clone()));
         }
         by_fingerprint
             .entry(fingerprint.clone())
@@ -261,13 +261,20 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
+        let fingerprint = content_fingerprint(date, amount, data.description.as_deref());
+        let incoming = fingerprint.description;
         let key = (
             bounded_external_transaction_id(external_id),
-            date,
-            canonical_amount(amount),
+            fingerprint.date,
+            fingerprint.amount,
         );
-        if let Some(stored) = consume_next(by_stable_date_amount.get_mut(&key), &consumed_existing)
-        {
+        let stored = by_stable_date_amount.get(&key).and_then(|candidates| {
+            candidates.iter().find(|(stored, description)| {
+                !consumed_existing[*stored]
+                    && (description.starts_with(&incoming) || incoming.starts_with(description))
+            })
+        });
+        if let Some(&(stored, _)) = stored {
             consumed_existing[stored] = true;
             consumed_fetched[index] = true;
         }
