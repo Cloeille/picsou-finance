@@ -1,6 +1,6 @@
 # Feature: Price alias (a line follows another instrument's price)
 
-> Last updated: 2026-12-02 (issue #1034)
+> Last updated: 2026-12-08 (issue #1034)
 
 ## Context
 
@@ -30,19 +30,30 @@ sync day.
   (there is no DELETE route, as for the classification). A blank line ticker or one over 100
   characters, and following itself, are a 400; a malformed target (letters, digits, `.`, `-`,
   `=`, `^`, 30 characters at most) is a 422.
-- **Prices of the target.** Saving an alias first fetches a year of the target's daily prices,
-  outside the transaction: by ISIN for an ISIN (Yahoo refuses ISINs; stored under the ISIN, #702),
-  by ticker otherwise. The Fortuneo backfill and the startup price backfill split their keys the
-  same way, and the startup backfill includes every alias target.
+- **Prices of the target.** Saving an alias first fetches the target's daily prices from the
+  line's first ledger row (a year at least), outside the transaction: by ISIN for an ISIN (Yahoo
+  refuses ISINs; stored under the ISIN, #702), by ticker otherwise. The Fortuneo and IBKR
+  backfills add the targets of the lines they import (IBKR from the line's first trade), the
+  market backfill splits ISINs from tickers the same way, and the startup backfill includes every
+  alias target.
 - **History.** `reconstruct::securities` reads, for each line with an alias, the target's daily
-  prices on the days the line has no price of its own (an own price always wins).
+  prices on the days the line has no price of its own (an own price always wins). A traded line
+  is valued with the positions. A line the trades never move (loyalty-bonus shares attributed,
+  shares transferred in), which #1032 counts at the bank's value, counts instead today's shares
+  at the followed price each day, from its first ledger row on; a day without that price is not
+  drawn, like a day a held position has no price.
 - **Rebuild.** The reconstruction only fills holes, so a new alias would never reach the days
   already drawn. Saving or removing an alias runs `reconstruct::rebuild_securities_history` on the
-  member's synced PEA / securities accounts holding the line: the replay runs as if no DERIVED row
-  existed (MANUAL rows are still kept), then each replayed day updates its DERIVED row or is
-  inserted. Nothing is deleted: DERIVED rows on days the replay does not draw (weekends,
-  holidays, days before the first trade, days without a price) stay as they were. One savepoint
-  per account; a failure is logged and leaves that account unchanged, the alias stays saved.
+  member's synced PEA / securities accounts that hold or traded the line (a line sold or
+  converted since included). It only rewrites the rows a reconstruction wrote: a DERIVED row
+  stored after its own day. A bank sync and the daily job write the day they run, and their rows
+  count the cash the securities replay cannot see, so they stay, like MANUAL rows. Over the
+  replay's window (first trade to the day before the anchor), a reconstructed row on a replayed
+  day takes the new figures, one on a day the replay no longer draws is removed (the next sync's
+  reconstruction fills it again once it can), and an empty day is filled. Rows before the first
+  trade are outside the window. A replay that cannot run (no trade it accepts, no price at all)
+  changes nothing. One savepoint per account; a failure is logged and leaves that account
+  unchanged, the alias stays saved.
 
 ## Out of scope
 
@@ -50,6 +61,8 @@ sync day.
   quote and no bank value is not yet priced through its alias (valuation reads quotes through
   `PriceRead` without the member's aliases; a follow-up).
 - A ratio other than one to one, and detecting loyalty-bonus lines automatically.
+- Removing an alias on an account where nothing else has a price leaves the days it drew: with no
+  price at all, the replay cannot run, so it changes nothing.
 
 ## Tests
 
@@ -58,6 +71,8 @@ sync day.
   reads the owner's alias but cannot set it, and cannot read an alias of a line the shared
   account does not hold.
 - `tests/integration/ledger/reconstruct.rs`: a line without a price of its own follows its alias,
-  its own price still wins; setting an alias rebuilds the replayed days and keeps a MANUAL row;
-  DERIVED rows on days the replay does not draw (no price, before the first trade) are kept; a
-  rebuild that draws nothing changes nothing; a trade without a quantity changes nothing.
+  its own price still wins; an untraded line follows its alias instead of dropping out; setting an
+  alias rebuilds the replayed days and keeps a MANUAL row; the bank's own daily rows are never
+  overwritten, a reconstructed row on a day without a price goes, rows before the first trade
+  stay; removing an alias removes the days it drew; a line sold since is rebuilt; a rebuild that
+  draws nothing changes nothing; a trade without a quantity changes nothing.

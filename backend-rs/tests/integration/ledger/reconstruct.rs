@@ -3408,9 +3408,11 @@ async fn a_rebuild_that_draws_nothing_leaves_the_history_alone() {
     );
 }
 #[tokio::test]
-async fn a_rebuild_keeps_the_derived_days_the_replay_does_not_draw() {
-    // Daily syncs write DERIVED rows on weekends, holidays and before the first trade; the replay
-    // only draws priced trading days. Those other rows stay, and only the replayed days change.
+async fn a_rebuild_redraws_only_reconstructed_days_and_keeps_the_banks_own() {
+    // A daily sync writes the bank's balance (cash included) on the day it runs; an earlier
+    // reconstruction wrote its days afterwards. Only the latter are the replay's to redraw: one on
+    // a replayed day takes the new figures, one on a day without a price goes. Rows before the
+    // first trade and the bank's own rows stay.
     let (app, member) = app().await;
     let pea = insert_account(
         &app,
@@ -3443,14 +3445,36 @@ async fn a_rebuild_keeps_the_derived_days_the_replay_does_not_draw() {
     )
     .await
     .unwrap();
-    for day in [5, 3, 2, 1] {
-        snapshots::insert(
-            &app.state.db,
-            &NewSnapshot::derived(pea.id, days_ago(day), d("70"), d("70")),
-            now(),
-        )
+    bank_row(&app, pea.id, days_ago(5), "70").await;
+    reconstructed_row(&app, pea.id, days_ago(3), "70").await;
+    reconstructed_row(&app, pea.id, days_ago(2), "70").await;
+    bank_row(&app, pea.id, days_ago(1), "130").await;
+    follow(&app, member, "LINE", "REF").await;
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "LINE")
         .await
         .unwrap();
+
+    assert_eq!(written, 1);
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(5).to_string(), d("70"), d("70")),
+            (days_ago(3).to_string(), d("100"), d("80")),
+            (days_ago(1).to_string(), d("130"), d("130")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_rebuild_never_overwrites_the_banks_daily_balances() {
+    // The bank's rows count 30 of cash the securities replay cannot see: setting an alias must
+    // not wipe it from every day.
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    for day in [3, 2, 1] {
+        bank_row(&app, pea.id, days_ago(day), "130").await;
     }
     follow(&app, member, "LINE", "REF").await;
 
@@ -3458,17 +3482,191 @@ async fn a_rebuild_keeps_the_derived_days_the_replay_does_not_draw() {
         .await
         .unwrap();
 
-    assert_eq!(written, 2);
+    assert_eq!(written, 0);
     assert_eq!(
         snapshots_of(&app, pea.id).await,
         vec![
-            // Before the first trade: kept.
-            (days_ago(5).to_string(), d("70"), d("70")),
-            (days_ago(3).to_string(), d("100"), d("80")),
-            // No price that day: kept.
-            (days_ago(2).to_string(), d("70"), d("70")),
-            (days_ago(1).to_string(), d("100"), d("80")),
+            (days_ago(3).to_string(), d("130"), d("130")),
+            (days_ago(2).to_string(), d("130"), d("130")),
+            (days_ago(1).to_string(), d("130"), d("130")),
             (today().to_string(), d("100"), d("100")),
         ]
     );
+}
+
+#[tokio::test]
+async fn removing_an_alias_removes_the_days_it_drew() {
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    // Another line with its own price, so the account still has something to replay.
+    for day in 1..=3 {
+        quote(&app, "OTHER", days_ago(day), "10").await;
+    }
+    let mut buy = NewTransaction::new(pea.id, days_ago(3), "BUY OTHER", d("-10"));
+    buy.is_manual = false;
+    buy.tx_type = Some(TransactionType::Buy);
+    buy.ticker = Some("OTHER".to_owned());
+    buy.quantity = Some(d("1"));
+    buy.price_per_unit = Some(d("10"));
+    transactions::insert(&app.state.db, &buy, now())
+        .await
+        .unwrap();
+    follow(&app, member, "LINE", "REF").await;
+    reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+    assert_eq!(snapshots_of(&app, pea.id).await.len(), 4);
+    picsou::db::query("DELETE FROM price_alias WHERE member_id = $1")
+        .bind(member)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+
+    // LINE has no price of its own any more: no day can be drawn with it.
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![(today().to_string(), d("100"), d("100"))]
+    );
+}
+
+#[tokio::test]
+async fn a_rebuild_reaches_a_line_sold_since() {
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "0.01").await;
+    for day in 1..=4 {
+        quote(&app, "REF", days_ago(day), "50").await;
+    }
+    for (day, kind, label, amount) in [
+        (4, TransactionType::Buy, "BUY OLD", "-80"),
+        (1, TransactionType::Sell, "SELL OLD", "100"),
+    ] {
+        let mut trade = NewTransaction::new(pea.id, days_ago(day), label, d(amount));
+        trade.is_manual = false;
+        trade.tx_type = Some(kind);
+        trade.ticker = Some("OLD".to_owned());
+        trade.quantity = Some(d("2"));
+        trade.price_per_unit = Some(d("40"));
+        transactions::insert(&app.state.db, &trade, now())
+            .await
+            .unwrap();
+    }
+    for day in [4, 3, 2] {
+        reconstructed_row(&app, pea.id, days_ago(day), "999").await;
+    }
+    follow(&app, member, "OLD", "REF").await;
+
+    let written = reconstruct::rebuild_securities_history(&app.state, member, "OLD")
+        .await
+        .unwrap();
+
+    assert_eq!(written, 3);
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(4).to_string(), d("100"), d("80")),
+            (days_ago(3).to_string(), d("100"), d("80")),
+            (days_ago(2).to_string(), d("100"), d("80")),
+            (today().to_string(), d("0.01"), d("0.01")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_untraded_line_follows_its_alias_instead_of_dropping_out() {
+    // Issue #1034's case: loyalty-bonus shares the account never bought, held today at the bank's
+    // value, next to the listed share they follow.
+    let (app, member) = app().await;
+    let pea = insert_account(
+        &app,
+        &synced_account(member, "PEA", AccountType::Pea, "EUR"),
+    )
+    .await;
+    anchor(&app, pea.id, today(), "240").await;
+    for (day, price) in [(3, "50"), (2, "55"), (1, "60")] {
+        quote(&app, "REF", days_ago(day), price).await;
+    }
+    let mut buy = NewTransaction::new(pea.id, days_ago(3), "BUY REF", d("-100"));
+    buy.is_manual = false;
+    buy.tx_type = Some(TransactionType::Buy);
+    buy.ticker = Some("REF".to_owned());
+    buy.quantity = Some(d("2"));
+    buy.price_per_unit = Some(d("50"));
+    transactions::insert(&app.state.db, &buy, now())
+        .await
+        .unwrap();
+    for ticker in ["REF", "BONUS"] {
+        picsou::ledger::holdings::insert(
+            &app.state.db,
+            pea.id,
+            &picsou::ledger::model::HoldingDraft {
+                ticker: ticker.to_owned(),
+                quantity: d("2"),
+                provider_value_eur: Some(d("120")),
+                ..Default::default()
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    follow(&app, member, "BONUS", "REF").await;
+
+    let prices = FakePrices::with(&[]);
+    let mut tx = app.state.db.begin().await.unwrap();
+    reconstruct(
+        &mut tx.as_handle(),
+        &pea,
+        &prices,
+        d("240"),
+        today(),
+        now(),
+        app.state.clock.zone(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    // Without the alias the bonus line counts a flat 120; with it, 2 shares at REF's price. Its
+    // cost is unknown, so its basis is its value.
+    assert_eq!(
+        snapshots_of(&app, pea.id).await,
+        vec![
+            (days_ago(3).to_string(), d("200"), d("200")),
+            (days_ago(2).to_string(), d("220"), d("210")),
+            (days_ago(1).to_string(), d("240"), d("220")),
+            (today().to_string(), d("240"), d("240")),
+        ]
+    );
+}
+
+/// A DERIVED row the bank wrote on its own day (a daily sync or the daily job).
+async fn bank_row(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
+    let written_at = Utc.from_utc_datetime(&date.and_hms_opt(18, 0, 0).unwrap());
+    snapshots::insert(
+        &app.state.db,
+        &NewSnapshot::derived(account_id, date, d(eur), d(eur)),
+        written_at,
+    )
+    .await
+    .unwrap();
+}
+
+/// A DERIVED row a reconstruction wrote, after its day.
+async fn reconstructed_row(app: &TestApp, account_id: i64, date: NaiveDate, eur: &str) {
+    snapshots::insert(
+        &app.state.db,
+        &NewSnapshot::derived(account_id, date, d(eur), d(eur)),
+        now(),
+    )
+    .await
+    .unwrap();
 }
