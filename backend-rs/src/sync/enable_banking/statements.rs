@@ -12,6 +12,11 @@
 //! - the latest statement's amount and debit date are its payment due amount and date;
 //! - the debit of a statement already settled is tagged on the current account as an internal
 //!   transfer, since the card operations already count as expenses.
+//!
+//! Other ASPSPs publish a deferred-debit card as one resource (Boursorama) and book each operation
+//! on its statement's debit date: its statements come from its operations (`settled_of`), their
+//! debits are tagged the same way, and the latest whose debit was found is its payment due
+//! (`latest_due`).
 
 use std::collections::HashMap;
 
@@ -447,12 +452,12 @@ pub(super) async fn tag_settlements(
         .await?
         .remove(TRANSFER_SLUG)
         .filter(|c| c.kind == CategoryKind::Transfer);
-    let Some(transfer) = transfer else {
+    if transfer.is_none() {
+        // The debits are still looked for: a card's payment due follows the one found.
         tracing::warn!(
             "Enable Banking card settlement tagging skipped: no transfer category (member={member_id})"
         );
-        return Ok(found);
-    };
+    }
     let (mut tagged, mut left) = (0, 0);
     // A debit pays one statement: once taken, a later statement of the same pass looks further.
     let mut used: Vec<i64> = Vec::new();
@@ -512,7 +517,7 @@ pub(super) async fn tag_settlements(
         let mut changed = false;
         for (id, _, _, category, ..) in &candidates {
             used.push(*id);
-            if category.is_none() {
+            if let (None, Some(transfer)) = (category, &transfer) {
                 db::query(
                     "UPDATE transaction SET category_id = $2 WHERE id = $1 AND category_id IS NULL",
                 )
@@ -535,16 +540,22 @@ pub(super) async fn tag_settlements(
 
 /// A deferred-debit card published as one resource (Boursorama) books every operation on its
 /// statement's debit date, the pending ones too: the operations of a past debit date, all booked
-/// (so imported), are a settled statement. Debit date and the (negative) amount debited; none
-/// unless an operation is already booked on a future debit date, the sign of that shape (a bank
-/// booking each purchase on its day has none).
+/// (so imported) and bought over several days before it, are a settled statement. Debit date and
+/// the (negative) amount debited; none unless an operation is already booked on a future debit
+/// date. A bank booking each purchase on its day, or the next, has no such statement.
 pub(super) fn settled_of(statements: &[Statement], today: NaiveDate) -> Vec<(NaiveDate, Decimal)> {
     if !statements.iter().any(|s| s.debit_date > today) {
         return Vec::new();
     }
     statements
         .iter()
-        .filter(|s| s.debit_date <= today && s.booked && s.amount < Decimal::ZERO)
+        .filter(|s| {
+            s.debit_date <= today
+                && s.booked
+                && s.amount < Decimal::ZERO
+                && s.purchased
+                    .is_some_and(|(first, last)| first < last && last < s.debit_date)
+        })
         .map(|s| (s.debit_date, s.amount))
         .collect()
 }
@@ -573,10 +584,12 @@ mod tests {
     }
 
     fn statement(d: u32, amount: &str, booked: bool) -> Statement {
+        let december = |d| NaiveDate::from_ymd_opt(2025, 12, d).unwrap();
         Statement {
             debit_date: day(d),
             amount: amount.parse().unwrap(),
             booked,
+            purchased: Some((december(20), december(27))),
         }
     }
 
@@ -587,6 +600,11 @@ mod tests {
             statement(2, "-10", true),
             statement(15, "-20", true),
             statement(5, "-30", false),
+            // Bought on one day: a day's purchases booked the next, no statement.
+            Statement {
+                purchased: Some((day(6), day(6))),
+                ..statement(7, "-40", true)
+            },
         ];
         assert_eq!(settled_of(&statements, today), []);
         statements.push(statement(31, "-5", false));

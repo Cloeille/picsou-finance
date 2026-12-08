@@ -24,11 +24,20 @@ fn entry(reference: &str, amount: &str, status: &str, booking_date: Option<&str>
            "transaction_date": "2025-12-20", "remittance_information": [format!("CARTE {reference}")]})
 }
 
+/// `entry`, bought on `day`.
+fn bought(mut entry: Value, day: &str) -> Value {
+    entry["transaction_date"] = json!(day);
+    entry
+}
+
 /// The statement debited on 2026-01-02 (775.20), the next one still open, and an authorisation.
 fn card_entries() -> Vec<Value> {
     vec![
         entry("K1", "-700.00", "BOOK", Some("2026-01-02")),
-        entry("K2", "-75.20", "BOOK", Some("2026-01-02")),
+        bought(
+            entry("K2", "-75.20", "BOOK", Some("2026-01-02")),
+            "2025-12-27",
+        ),
         entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
         entry("avis-1", "-12.00", "OTHR", None),
     ]
@@ -148,7 +157,10 @@ async fn a_statement_with_a_pending_operation_is_not_settled() {
     let b = bank().await;
     linked(&b).await;
     let mut card = card_entries();
-    card[1] = entry("K2", "-75.20", "OTHR", Some("2026-01-02"));
+    card[1] = bought(
+        entry("K2", "-75.20", "OTHR", Some("2026-01-02")),
+        "2025-12-27",
+    );
     sync(&b, "delayed_debit", card).await;
 
     assert_eq!(due(&b).await, (None, None));
@@ -177,11 +189,16 @@ async fn an_answer_without_a_settled_statement_keeps_the_stored_due() {
 async fn a_card_booking_each_purchase_on_its_day_has_no_statement() {
     let b = bank().await;
     linked(&b).await;
-    // Nothing booked ahead: a purchase of the debit's amount on its day is no statement.
+    // The purchases of the debit's day add up to its amount, and one is pending ahead.
+    let day = |entry| bought(entry, "2026-01-02");
     sync(
         &b,
         "delayed_debit",
-        vec![entry("K1", "-775.20", "BOOK", Some("2026-01-02"))],
+        vec![
+            day(entry("K1", "-700.00", "BOOK", Some("2026-01-02"))),
+            day(entry("K2", "-75.20", "BOOK", Some("2026-01-02"))),
+            entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
+        ],
     )
     .await;
 
@@ -196,5 +213,27 @@ async fn an_immediate_debit_card_has_no_statement() {
     sync(&b, "immediat_debit", card_entries()).await;
 
     assert_eq!(due(&b).await, (None, None));
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn the_payment_due_does_not_need_a_transfer_category() {
+    let b = bank().await;
+    linked(&b).await;
+    // A member with categories, none of them the transfer one: nothing is seeded.
+    picsou::db::query(
+        "INSERT INTO category (member_id, slug, name, kind, color, is_default, sort_order) \
+         VALUES ($1, 'courses', 'Courses', 'EXPENSE', '#64748b', false, 0)",
+    )
+    .bind(b.member_id)
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+    sync(&b, "delayed_debit", card_entries()).await;
+
+    assert_eq!(
+        due(&b).await,
+        (Some(d("775.20")), Some("2026-01-02".to_owned()))
+    );
     assert_eq!(settlement_category(&b).await, None);
 }

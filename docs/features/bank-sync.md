@@ -454,16 +454,18 @@ the published statements still to be debited.
 Other ASPSPs publish a deferred-debit card as one `CARD` resource (observed at Boursorama) and
 book every operation, the pending (`OTHR`) ones too, on the debit date of the statement it falls
 in. The operations of one booking date are therefore one statement; an entry without a booking
-date (Boursorama's `avis-` authorisations) is in none. A statement whose debit date is past and
-whose operations are all `BOOK` (so all imported) is settled, for the amount they add up to. Only
-an answer holding an operation already booked on a future debit date has this shape: a bank that
-books each purchase on its day has none, and its days are no statements. For a card stored as
+date (Boursorama's `avis-` authorisations) is in none. A statement whose debit date is past,
+whose operations are all `BOOK` (so all imported) and were bought (`transaction_date`) on at least
+two days before it is settled, for the amount they add up to. Only an answer holding an operation
+already booked on a future debit date has this shape. A bank that books each purchase on its day,
+or the next, groups no two purchase days on one date, so its days are no statements. For a card stored as
 `DEFERRED_DEBIT` and not published statement by statement, each sync (`entries::fetched`,
 `statements::settled_of`):
 
 - **Settlement tagging** as above, with the same rules, for each settled statement in the answer.
 - **Payment due = the latest settled statement whose debit was found** that way (tagged now or
-  earlier, or already categorised), shown as the last statement. Finding the debit proves the
+  earlier, already categorised, or found without a transfer category to tag it with), shown as
+  the last statement. Finding the debit proves the
   statement complete: one cut short (paging cap, a `date_from` the bank reads as the purchase date,
   an entry in another currency the import skips) matches no debit and changes nothing. An answer
   without one keeps the stored due, which is never replaced by an older statement.

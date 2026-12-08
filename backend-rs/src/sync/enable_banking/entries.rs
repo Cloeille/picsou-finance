@@ -69,6 +69,8 @@ pub struct Statement {
     pub amount: Decimal,
     /// Every entry of it is booked, so imported.
     pub booked: bool,
+    /// Its first and last purchase days (`transaction_date`); none once an entry has none.
+    pub purchased: Option<(NaiveDate, NaiveDate)>,
 }
 
 pub fn fetched(items: Vec<Option<TransactionItem>>) -> Fetched {
@@ -86,15 +88,21 @@ fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
         else {
             continue;
         };
+        let bought = parse_date(&item.transaction_date);
         match result.iter_mut().find(|s| s.debit_date == day) {
             Some(statement) => {
                 statement.amount += amount;
                 statement.booked &= is_booked(item);
+                statement.purchased = statement
+                    .purchased
+                    .zip(bought)
+                    .map(|((first, last), day)| (first.min(day), last.max(day)));
             }
             None => result.push(Statement {
                 debit_date: day,
                 amount,
                 booked: is_booked(item),
+                purchased: bought.map(|day| (day, day)),
             }),
         }
     }
@@ -235,8 +243,8 @@ mod tests {
     fn entries_fall_into_one_statement_per_booking_date() {
         let fetched = fetched(
             serde_json::from_value(json!([
-                {"status": "BOOK", "booking_date": "2026-12-01", "transaction_amount": {"amount": "30.00"}, "credit_debit_indicator": "DBIT"},
-                {"status": "BOOK", "booking_date": "2026-12-01", "transaction_amount": {"amount": "5.20"}, "credit_debit_indicator": "CRDT"},
+                {"status": "BOOK", "booking_date": "2026-12-01", "transaction_date": "2026-11-24", "transaction_amount": {"amount": "30.00"}, "credit_debit_indicator": "DBIT"},
+                {"status": "BOOK", "booking_date": "2026-12-01", "transaction_date": "2026-11-20", "transaction_amount": {"amount": "5.20"}, "credit_debit_indicator": "CRDT"},
                 {"status": "OTHR", "booking_date": "2027-01-04", "transaction_amount": {"amount": "11.56"}, "credit_debit_indicator": "DBIT"},
                 {"status": "BOOK", "booking_date": "2027-01-04", "transaction_amount": {"amount": "8.00"}, "credit_debit_indicator": "DBIT"},
                 {"status": "OTHR", "entry_reference": "avis-1", "transaction_date": "2026-12-08", "transaction_amount": {"amount": "12.00"}, "credit_debit_indicator": "DBIT"}
@@ -250,12 +258,14 @@ mod tests {
                 Statement {
                     debit_date: day(12, 1),
                     amount: "-24.80".parse().unwrap(),
-                    booked: true
+                    booked: true,
+                    purchased: Some((day(11, 20), day(11, 24))),
                 },
                 Statement {
                     debit_date: day(1, 4),
                     amount: "-19.56".parse().unwrap(),
-                    booked: false
+                    booked: false,
+                    purchased: None,
                 },
             ]
         );

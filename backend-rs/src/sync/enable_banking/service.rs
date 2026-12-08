@@ -887,8 +887,8 @@ async fn upsert_all(
     // purchase, so its settlement must not be tagged either.
     let mut written: Vec<&str> = Vec::new();
     // Statements settled by the cards published as one resource this run wrote, and each such
-    // card: its index in `saved` and the range of its statements in `settled`.
-    let mut settled = Vec::new();
+    // card: its index in `saved` and the range of its statements in `one_resource`.
+    let mut one_resource = Vec::new();
     let mut one_resource_cards = Vec::new();
     for (d, transactions) in folded.data.iter().zip(&folded.asked) {
         if let Some(card) = cards.get(d.external_id.as_str()) {
@@ -934,8 +934,11 @@ async fn upsert_all(
             && let Some(asked) = transactions
         {
             let card = statements::settled_of(&asked.statements, state.clock.today());
-            one_resource_cards.push((saved.len(), settled.len()..settled.len() + card.len()));
-            settled.extend(card);
+            one_resource_cards.push((
+                saved.len(),
+                one_resource.len()..one_resource.len() + card.len(),
+            ));
+            one_resource.extend(card);
         }
         if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
         {
@@ -944,18 +947,26 @@ async fn upsert_all(
         responses.push(response);
         saved.push(account);
     }
-    settled.extend(
-        folded
-            .cards
-            .iter()
-            .filter(|card| written.contains(&card.latest_uid()))
-            .flat_map(|card| card.settled.iter().copied()),
-    );
+    // Statement-by-statement cards first: they were matched alone before one-resource cards were.
+    let mut settled: Vec<_> = folded
+        .cards
+        .iter()
+        .filter(|card| written.contains(&card.latest_uid()))
+        .flat_map(|card| card.settled.iter().copied())
+        .collect();
+    let offset = settled.len();
+    settled.extend(one_resource);
     let found = statements::tag_settlements(conn, &settled, req.id, req.member_id, now).await?;
     for (index, range) in one_resource_cards {
-        let debited: Vec<_> = range.filter(|i| found[*i]).map(|i| settled[i]).collect();
+        let debited: Vec<_> = range
+            .map(|i| i + offset)
+            .filter(|i| found[*i])
+            .map(|i| settled[i])
+            .collect();
         let account = &mut saved[index];
-        if let Some((amount, date)) = statements::latest_due(account.payment_due_date, &debited) {
+        if let Some((amount, date)) = statements::latest_due(account.payment_due_date, &debited)
+            && (account.payment_due_amount, account.payment_due_date) != (Some(amount), Some(date))
+        {
             account.payment_due_amount = Some(amount);
             account.payment_due_date = Some(date);
             *account = accounts::update(&mut *conn, account, now).await?;
