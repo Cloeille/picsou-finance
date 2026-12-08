@@ -16,7 +16,7 @@ use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
 use crate::ledger::decimal::divide;
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::{access, loans, valuation};
 
 const HUNDRED: Decimal = Decimal::from_parts(100, 0, 0, false, 0);
@@ -73,6 +73,9 @@ pub struct LiabilityEntry {
     #[serde(with = "jdecimal::option")]
     payment_due_amount_eur: Option<Decimal>,
     payment_due_date: Option<NaiveDate>,
+    /// A card's nature: the liabilities card reads a past due date as the last statement only
+    /// for a deferred-debit card.
+    card_nature: Option<CardNature>,
 }
 
 /// The months of history a dashboard range shows; the range never filters the totals.
@@ -288,6 +291,9 @@ pub async fn get_dashboard(
             percent_paid,
             payment_due_amount_eur: due_amount,
             payment_due_date: due_date,
+            card_nature: a
+                .card_nature
+                .filter(|_| a.account_type == AccountType::CreditCard),
         });
     }
     let visible_ids: HashSet<i64> = visible.iter().map(|a| a.id).collect();

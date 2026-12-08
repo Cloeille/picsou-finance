@@ -2,6 +2,8 @@ import { api } from '@/lib/api-client'
 import { z } from 'zod'
 import type {
   Account,
+  YomoniConnectionStatus,
+  YomoniSyncResponse,
   AddCryptoExchangeRequest,
   ChainType,
   ExchangeStatus,
@@ -768,6 +770,17 @@ export const simplefinApi = {
   sync: () => api.post<Account[]>('/simplefin/sync').then(r => r.data),
 
   disconnect: () => api.delete('/simplefin/connection').then(r => r.data),
+}
+
+export const yomoniApi = {
+  getStatus: () => api.get<YomoniConnectionStatus>('/yomoni/status').then(r => r.data),
+
+  connect: (username: string, password: string) =>
+    api.post<YomoniSyncResponse>('/yomoni/connect', { username, password }).then(r => r.data),
+
+  sync: () => api.post<YomoniSyncResponse>('/yomoni/sync').then(r => r.data),
+
+  disconnect: () => api.delete('/yomoni/connection').then(r => r.data),
 }
 
 export const wiseApi = {
