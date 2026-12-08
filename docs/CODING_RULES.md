@@ -35,7 +35,7 @@ In review, this is a hard gate:
 
 shadcn/ui primitives are generated. Customize via **theme tokens** (`--radius`, color tokens in
 `index.css`) or the shadcn CLI — never by editing the primitive off its scale. In particular, never
-inflate a control's radius (e.g. `rounded-md` → `rounded-full` on `Button`). See
+inflate a control's radius (e.g. `rounded-lg` → `rounded-full` on `Button`). See
 [`docs/features/ui-control-shape-system.md`](./features/ui-control-shape-system.md) and
 [`docs/conventions/frontend.md`](./conventions/frontend.md).
 
@@ -49,7 +49,7 @@ Radius, color, and control sizing come from `--radius` and the semantic color to
 
 - API calls only in `features/*/api.ts`; domain hooks only in `features/*/hooks.ts`. No `fetch` in
   components, no server state in Zustand/Context (TanStack Query only). — [frontend.md](./conventions/frontend.md)
-- Business logic only in the framework-free core; adapters are 1:1 delegation. — [api-rest.md](./conventions/api-rest.md)
+- Backend: ports only for swappable providers. — [ADR](./decisions/2026-11-02-ports-only-for-swappable-providers.md)
 
 ## 4. Migrations and versioning
 

@@ -16,6 +16,11 @@ Auth flow:
   POST /accounts {sessionState}
     → [{externalId, name, type, balanceEur, snapshotComplete}]
 
+Every body takes an optional `bank`, "CIC" (the default) or "CREDIT_MUTUEL":
+Crédit Mutuel's customer site (www.creditmutuel.fr) is the same platform on
+another host. Each site keeps its own pending second factors, so a confirmation
+started at one cannot be completed at the other.
+
 The site runs on the same platform as Crédit Mutuel Épargne Salariale: the login
 and second-factor code is the shared euro_information package's. Once the second
 factor is passed, the site sets a remembered-device cookie (`auth_client_state`, 90 days on the
@@ -31,18 +36,25 @@ storage. Credentials are held in memory for one request and are never logged;
 neither are cookies, field values or balances.
 """
 
+import asyncio
 import os
+from dataclasses import replace
 from decimal import Decimal
 from typing import Literal
 
 import httpx
 from euro_information.client import (
+    CompleteRequest,
+    InitiateRequest,
+    InitiateResponse,
+    SessionResponse,
     Site,
     UpstreamError,
-    auth_router,
     fetch_page,
+    finish_login,
     http_errors,
     pending_store,
+    start_login,
     with_session,
 )
 from picsou_sidecar import configure_logging, create_app, otp_field_detail
@@ -79,14 +91,56 @@ SITE = Site(
     default_cancel_path=DEFAULT_CANCEL_PATH,
 )
 
+CREDIT_MUTUEL_BASE_URL = os.environ.get("CREDIT_MUTUEL_BASE_URL", "https://www.creditmutuel.fr").rstrip("/")
+# Crédit Mutuel: CIC's pages, paths and notices under its own host.
+CREDIT_MUTUEL_SITE = replace(SITE, name="Crédit Mutuel", base_url=CREDIT_MUTUEL_BASE_URL)
+
+Bank = Literal["CIC", "CREDIT_MUTUEL"]
+SITES: dict[str, Site] = {"CIC": SITE, "CREDIT_MUTUEL": CREDIT_MUTUEL_SITE}
+
 _pending = pending_store(log)
+_pending_credit_mutuel = pending_store(log)
+_STORES = {"CIC": _pending, "CREDIT_MUTUEL": _pending_credit_mutuel}
+
+
+class _Stores:
+    """Both sites' pending second factors, swept and closed with the app."""
+
+    async def sweeper(self) -> None:
+        await asyncio.gather(*(store.sweeper() for store in _STORES.values()))
+
+    async def close_all(self) -> None:
+        for store in _STORES.values():
+            await store.close_all()
+
+
 app = create_app(
     request_log=(log, "CIC"),
-    background=_pending,
+    background=_Stores(),
     validation_detail=otp_field_detail("INVALID_OTP"),
 )
 
-app.include_router(auth_router(SITE, _pending))
+
+class BankInitiateRequest(InitiateRequest):
+    bank: Bank = "CIC"
+
+
+class BankCompleteRequest(CompleteRequest):
+    bank: Bank = "CIC"
+
+
+@app.post("/initiate", response_model=InitiateResponse)
+async def initiate(req: BankInitiateRequest) -> dict:
+    site = SITES[req.bank]
+    with http_errors(site, "login"):
+        return await start_login(site, _STORES[req.bank], req)
+
+
+@app.post("/complete", response_model=SessionResponse)
+async def complete(req: BankCompleteRequest) -> dict:
+    site = SITES[req.bank]
+    with http_errors(site, "second factor"):
+        return await finish_login(site, _STORES[req.bank], req)
 
 
 # ─── Contract ───────────────────────────────────────────────────────────────
@@ -96,6 +150,7 @@ class AccountsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sessionState: str = Field(min_length=2, max_length=2_000_000)
+    bank: Bank = "CIC"
 
 
 class AccountPayload(BaseModel):
@@ -120,16 +175,12 @@ class AccountsResponse(BaseModel):
 # ─── Accounts ───────────────────────────────────────────────────────────────
 
 
-async def _accounts_page(client: httpx.AsyncClient) -> str:
-    return await fetch_page(SITE, client, ACCOUNTS_PATH, "Accounts")
-
-
-async def _collect_accounts(client: httpx.AsyncClient) -> AccountsResponse:
-    page = await _accounts_page(client)
+async def _collect_accounts(site: Site, client: httpx.AsyncClient) -> AccountsResponse:
+    page = await fetch_page(site, client, ACCOUNTS_PATH, "Accounts")
     accounts, skipped, categories = parse_accounts_listing(page)
     if skipped:
         # Category names only: insurance, links to sister sites and the like.
-        log.info("CIC: skipped out-of-scope categories %s", [category[:60] for category in skipped])
+        log.info("%s: skipped out-of-scope categories %s", site.name, [category[:60] for category in skipped])
     if not accounts:
         raise UpstreamError("PORTFOLIO_INCOMPLETE", "No current or savings account on the page")
     return AccountsResponse(
@@ -163,5 +214,6 @@ async def accounts_listing(req: AccountsRequest) -> AccountsResponse:
 
 
 async def _read_accounts(req: AccountsRequest) -> AccountsResponse:
-    with http_errors(SITE, "accounts", AccountsFormatError, validated=True):
-        return await with_session(SITE, req.sessionState, _collect_accounts)
+    site = SITES[req.bank]
+    with http_errors(site, "accounts", AccountsFormatError, validated=True):
+        return await with_session(site, req.sessionState, lambda client: _collect_accounts(site, client))

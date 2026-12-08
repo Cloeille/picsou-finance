@@ -1,5 +1,6 @@
 # Lesson: thread-bound context is lost across a framework's async thread hop
 
+> Note: written for the former Java/Spring backend, replaced by `backend-rs/` ([ADR](../decisions/2026-11-21-rust-backend.md)). The classes named below no longer exist; the general lesson still holds.
 > Recorded: 2026-06-26 · Module: backend (Spring Security × Spring AI MCP)
 
 ## What happened

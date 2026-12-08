@@ -604,6 +604,12 @@ pub const SYNC_URLS: &[(&str, &str, &str)] = &[
     ("binance", "BINANCE_BASE_URL", "https://api.binance.com"),
     ("wise", "WISE_API_URL", "https://api.wise.com"),
     (
+        "yomoni-cognito",
+        "YOMONI_COGNITO_URL",
+        "https://cognito-idp.eu-central-1.amazonaws.com",
+    ),
+    ("yomoni-api", "YOMONI_API_URL", "https://yomoni.fr/private"),
+    (
         "ibkr-flex",
         "IBKR_FLEX_URL",
         "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService",
@@ -664,6 +670,11 @@ pub const NATIVE_SIDECAR_URLS: &[(&str, &str, &str)] = &[
     ("cmes", "CMES_BASE_URL", "https://www.creditmutuel-ere.fr"),
     ("sofidy", "SOFIDY_BASE_URL", "https://moncompte.sofidy.com"),
     ("cic", "CIC_BASE_URL", "https://www.cic.fr"),
+    (
+        "credit-mutuel",
+        "CREDIT_MUTUEL_BASE_URL",
+        "https://www.creditmutuel.fr",
+    ),
 ];
 
 /// Sidecars with built-in native Rust implementations (opted into via `APP_NATIVE_SIDECARS=true`
