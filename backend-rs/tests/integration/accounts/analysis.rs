@@ -2709,6 +2709,128 @@ async fn profile_refresh_on_yahoo_429_does_not_freeze_new_never_fetched_or_exist
 }
 
 #[tokio::test]
+async fn profile_refresh_classifies_a_share_held_under_its_isin() {
+    use std::collections::BTreeSet;
+    use wiremock::matchers::query_param;
+
+    let yahoo = MockServer::start().await;
+    let boursorama = MockServer::start().await;
+    let justetf = MockServer::start().await;
+
+    // The line's ticker is its ISIN (#1102): there is no symbol to chart, and no fund publishes a
+    // composition for a share. Yahoo indexes the share's own listing under the ISIN.
+    Mock::given(method("GET"))
+        .and(path("/v8/finance/chart/FR0000121014"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(0)
+        .mount(&yahoo)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .and(query_param("q", "FR0000121014"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "quotes": [{
+                "symbol": "MC.PA",
+                "quoteType": "EQUITY",
+                "isYahooFinance": true,
+                "sector": "Consumer Cyclical"
+            }]
+        })))
+        .mount(&yahoo)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .env("BOURSORAMA_BASE_URL", boursorama.uri())
+        .env("JUSTETF_BASE_URL", justetf.uri())
+        .spawn()
+        .await;
+
+    let refreshed = app
+        .state
+        .accounts
+        .analysis
+        .profile_runner
+        .refresh_stale(
+            &app.state.db,
+            &BTreeSet::from(["FR0000121014".to_owned()]),
+            1,
+        )
+        .await;
+    assert_eq!(refreshed, 1);
+    let profile: (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = picsou::db::query_as(
+        "SELECT asset_type, status, sector_key, country_key, isin FROM security_profile \
+         WHERE ticker = 'FR0000121014'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        profile,
+        (
+            "STOCK".to_owned(),
+            "OK".to_owned(),
+            Some("consumer_cyclical".to_owned()),
+            Some("FR".to_owned()),
+            Some("FR0000121014".to_owned())
+        )
+    );
+}
+
+#[tokio::test]
+async fn profile_refresh_leaves_a_new_line_held_under_its_isin_untouched_on_a_yahoo_429() {
+    use std::collections::BTreeSet;
+    use wiremock::matchers::query_param;
+
+    let yahoo = MockServer::start().await;
+    let boursorama = MockServer::start().await;
+    let justetf = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .and(query_param("q", "FR0000121014"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .mount(&yahoo)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .env("BOURSORAMA_BASE_URL", boursorama.uri())
+        .env("JUSTETF_BASE_URL", justetf.uri())
+        .spawn()
+        .await;
+
+    let refreshed = app
+        .state
+        .accounts
+        .analysis
+        .profile_runner
+        .refresh_stale(
+            &app.state.db,
+            &BTreeSet::from(["FR0000121014".to_owned()]),
+            1,
+        )
+        .await;
+    assert_eq!(refreshed, 0);
+    // The search by ISIN arms the cooldown like any other Yahoo call: no NO_DATA row is written,
+    // so the line is looked up again as soon as the cooldown clears.
+    let rows: i64 = picsou::db::query_scalar(
+        "SELECT count(*) FROM security_profile WHERE ticker = 'FR0000121014'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[tokio::test]
 async fn analysis_endpoints_never_fetch_crypto_logos_and_batch_property_debts() {
     let coingecko = MockServer::start().await;
     // Before this fix, pyramid and projection called holdings_of -> logos_for -> CoinGecko::logo_urls

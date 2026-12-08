@@ -733,6 +733,10 @@ impl InstrumentTypeSource for YahooInstrumentTypes {
         self.0.instrument_type(upper_ticker).await
     }
 
+    async fn isin_instrument_type(&self, isin: &str) -> Option<String> {
+        self.0.isin_instrument_type(isin).await
+    }
+
     fn rate_limited(&self) -> bool {
         self.0.cooldown().active()
     }

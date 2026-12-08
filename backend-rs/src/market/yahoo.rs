@@ -48,6 +48,21 @@ static SYMBOL: LazyLock<Regex> = LazyLock::new(|| {
 static ISIN_SHAPE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Z]{2}[A-Z0-9]{9}[A-Z0-9]$").expect("regex"));
 
+/// Whether the ticker is an ISIN rather than a symbol: the chart endpoint has nothing under it.
+fn is_isin_shaped(ticker: &str) -> bool {
+    let upper = ticker.to_uppercase();
+    upper.chars().count() == 12 && ISIN_SHAPE.is_match(&upper)
+}
+
+/// The first sector the search quotes carry, as Yahoo spells it.
+fn listing_sector(quotes: &[Value]) -> Option<&str> {
+    quotes
+        .iter()
+        .filter_map(|q| q.get("sector").and_then(Value::as_str))
+        .map(str::trim)
+        .find(|sector| !sector.is_empty())
+}
+
 /// What Spring's URI template encoding escapes in a path variable.
 pub(crate) const PATH_SEGMENT: &AsciiSet = &CONTROLS
     .add(b' ')
@@ -212,7 +227,7 @@ impl YahooFinance {
         if providers::is_fund_code(&upper) {
             return false;
         }
-        if upper.chars().count() == 12 && ISIN_SHAPE.is_match(&upper) {
+        if is_isin_shaped(&upper) {
             return false;
         }
         SYMBOL.is_match(&upper)
@@ -553,36 +568,80 @@ impl YahooFinance {
 
     /// EquityProfileProvider.fetch: the sector key (Yahoo's taxonomy, lower-cased and
     /// underscored) of the search quote whose symbol is the ticker itself, never quotes[0].
+    /// For a line held under its ISIN, the sector of the listing Yahoo indexes under that ISIN.
     /// The caller builds EquityProfile(sector, null, "Yahoo Finance", false) from it.
     pub async fn equity_sector(&self, ticker: &str) -> Option<String> {
-        if !Self::supports(ticker) {
+        let quotes = if is_isin_shaped(ticker) {
+            self.isin_listings(ticker).await?
+        } else {
+            if !Self::supports(ticker) {
+                return None;
+            }
+            let mut quotes = self.profile_search(ticker).await?;
+            quotes.retain(|q| {
+                q.get("symbol")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.eq_ignore_ascii_case(ticker))
+            });
+            quotes
+        };
+        listing_sector(&quotes).map(|s| s.to_lowercase().replace(' ', "_"))
+    }
+
+    /// The instrument type ("EQUITY", "ETF", "MUTUALFUND"...) of the security Yahoo indexes under
+    /// an ISIN, for a line held under its ISIN: the chart endpoint `instrument_type` reads takes
+    /// no ISIN. Yahoo files an exchange-traded commodity or note as a share on some exchanges, so
+    /// a fund on any listing is a fund, and "EQUITY" is believed only when a listing carries the
+    /// sector a share's has. None when `isin` is not one, on failure, without a match or when
+    /// nothing says what the security is.
+    pub async fn isin_instrument_type(&self, isin: &str) -> Option<String> {
+        let listings = self.isin_listings(isin).await?;
+        let kinds: Vec<&str> = listings
+            .iter()
+            .filter_map(|q| q.get("quoteType").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|kind| !kind.is_empty())
+            .collect();
+        let kind = kinds
+            .iter()
+            .find(|kind| {
+                ["ETF", "MUTUALFUND"]
+                    .iter()
+                    .any(|f| kind.eq_ignore_ascii_case(f))
+            })
+            .or(kinds.first())?;
+        if kind.eq_ignore_ascii_case("EQUITY") && listing_sector(&listings).is_none() {
             return None;
         }
-        let quotes = match self.search(ticker).await {
-            Ok(quotes) => quotes,
+        Some((*kind).to_owned())
+    }
+
+    /// The quotes Yahoo indexes itself under an ISIN, in its relevance order: an ISIN names one
+    /// security, so each of them is a listing of it. None when `isin` is not one or the search
+    /// failed.
+    async fn isin_listings(&self, isin: &str) -> Option<Vec<Value>> {
+        if !is_isin_shaped(isin) {
+            return None;
+        }
+        let mut quotes = self.profile_search(isin).await?;
+        quotes.retain(|q| q.get("isYahooFinance").and_then(Value::as_bool) == Some(true));
+        Some(quotes)
+    }
+
+    /// `search` for a profile lookup: None on failure, a 429 arming the cooldown.
+    async fn profile_search(&self, query: &str) -> Option<Vec<Value>> {
+        match self.search(query).await {
+            Ok(quotes) => Some(quotes),
             Err(e) => {
                 if let YahooError::Status { retry_after, .. } = &e
                     && e.is_rate_limited()
                 {
                     self.cooldown.arm(retry_after.as_deref());
                 }
-                tracing::debug!(
-                    "Yahoo equity profile fetch failed for {}: {e}",
-                    safe(ticker)
-                );
-                return None;
+                tracing::debug!("Yahoo equity profile fetch failed for {}: {e}", safe(query));
+                None
             }
-        };
-        quotes
-            .iter()
-            .filter(|q| {
-                q.get("symbol")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s.eq_ignore_ascii_case(ticker))
-            })
-            .filter_map(|q| q.get("sector").and_then(Value::as_str))
-            .find(|s| !s.trim().is_empty())
-            .map(|s| s.trim().to_lowercase().replace(' ', "_"))
+        }
     }
 
     /// getInstrumentType: "ETF", "EQUITY", "MUTUALFUND"... from the chart meta; None when

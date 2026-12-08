@@ -16,6 +16,12 @@ use crate::accounts::security::{EtfComposition, InsightCache, SecurityRef};
 pub trait InstrumentTypeSource: Send + Sync {
     async fn instrument_type(&self, upper_ticker: &str) -> Option<String>;
 
+    /// The instrument type of the security the provider indexes under an ISIN, for a line held
+    /// under its ISIN: such a line has no symbol to ask `instrument_type` about.
+    async fn isin_instrument_type(&self, _isin: &str) -> Option<String> {
+        None
+    }
+
     /// Whether the underlying provider is currently paused by a rate-limit cooldown (e.g. Yahoo
     /// HTTP 429). Used so transient rate-limit misses are not cached as `UNKNOWN`.
     fn rate_limited(&self) -> bool {
