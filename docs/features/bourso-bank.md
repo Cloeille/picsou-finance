@@ -1,6 +1,6 @@
 # Feature: BoursoBank sync
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-09
 > Status: ✅ **Validated end-to-end against a live BoursoBank account**
 > (2026-08-11) — login, dashboard, PEA with 9 positions, reconciled exactly.
 > See "Verification boundaries" for what that run did and did not exercise.
@@ -212,13 +212,22 @@ than falling back to DOM order, which is shuffled.
 
 `GET /dashboard/liste-comptes?rumroute=dashboard.new_accounts&_hinclude=1`
 returns HTML grouped into `data-summary-bank` / `-savings` / `-trading` /
-`-loan` / `-insurance` / `-assurance` / `-child`. Balances come out of each card's `aria-label` (`Solde : 11 010,00 €`),
+`-loan` / `-insurance` / `-assurance` / `-child` / `-others`. Balances come out of each card's `aria-label` (`Solde : 11 010,00 €`),
 negatives use U+2212 rather than an ASCII hyphen. Insurance sections and the
 children's section ("Comptes de mes enfants", accounts the holder manages for a
 minor, which belong to the child rather than to the holder's net worth) are
 recognized so their cards can be skipped explicitly, the same way loans are:
 an unparsed card inside a known section still fails the sync, while a card in
 an unknown section keeps failing it too.
+
+The `data-summary-others` list can contain both current accounts and livrets
+([#346](https://github.com/Cloeille/picsou-finance/issues/346)). The Python and
+Rust parsers read the entire list, including accounts after a nested card list.
+They classify BoursoBank cards by their link prefix (`/compte/cav/` for current
+accounts and `/compte/epargne/` for livrets) so they get the same IBAN and
+transaction reads as accounts in the usual sections. Aggregated third-party
+cards are still counted and skipped. A BoursoBank card with an unknown product
+path still raises `UPSTREAM_FORMAT_CHANGED`.
 
 Every text field goes through `text_value()`, which strips tags, then decodes
 HTML entities once, then collapses whitespace. BoursoBank escapes apostrophes

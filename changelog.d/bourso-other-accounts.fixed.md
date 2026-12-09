@@ -1,0 +1,1 @@
+- **BoursoBank sync reads the other-accounts list (#346).** Current accounts and livrets listed there sync with their balances and transaction history.
