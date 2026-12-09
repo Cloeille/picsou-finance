@@ -17,6 +17,7 @@ mod degiro;
 mod fortuneo;
 mod lbp;
 mod natixis;
+mod premiere_brique;
 mod revolut;
 mod sidecar;
 mod sofidy;

@@ -206,7 +206,7 @@
 | CORUM Life (assurance-vie) sync | 2026-11-05 | [corum-life.md](./features/corum-life.md) |
 | Yomoni assurance-vie | 2026-12-06 | [yomoni.md](./features/yomoni.md) |
 | Bricks.co sidecar (`bricks-auth`, Camoufox) | 2026-12-02 | [bricks.md](./features/bricks.md) |
-| La Première Brique sidecar (`premiere-brique-auth`, Camoufox) | 2026-12-03 | [la-premiere-brique.md](./features/la-premiere-brique.md) |
+| La Première Brique connector and sidecar (`premiere-brique-auth`, Camoufox) | 2026-12-05 | [la-premiere-brique.md](./features/la-premiere-brique.md) |
 | Precious metals (gold bullion and coins) | 2026-11-06 | [precious-metals.md](./features/precious-metals.md) |
 | Ownership shares | 2026-08-10 | [account-ownership-shares.md](./features/account-ownership-shares.md) |
 | 2FA (TOTP) and Remember Me | 2026-11-04 | [mfa-and-remember-me.md](./features/mfa-and-remember-me.md) |

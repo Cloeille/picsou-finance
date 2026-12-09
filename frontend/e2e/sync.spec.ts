@@ -36,6 +36,7 @@ test.describe('Sync page tabs', () => {
       'American Express',
       'CORUM',
       'Sofidy',
+      'La Première Brique',
       'Louve Invest',
       'Actual Budget',
       'Finary',

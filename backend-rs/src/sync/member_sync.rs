@@ -39,6 +39,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     "natixis",
     "lbp",
     "bnp",
+    "premiere-brique",
     "louve",
 ];
 

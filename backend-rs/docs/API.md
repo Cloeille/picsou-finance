@@ -2491,6 +2491,63 @@ Wise failures), 429
 
 ---
 
+### 16e. La Première Brique — `/api/premiere-brique`
+
+One session per member, kept by the `premiere-brique-auth` sidecar (Camoufox) as the browser's
+cookies, encrypted. Signing in is one call with the LPB e-mail and password; no password is
+stored, and nothing signs in again on its own (LPB's form carries a reCAPTCHA). An import writes
+one `CROWDFUNDING` account per loan still owing capital, one per subscription to a project still
+collecting, and the wallet as a `CHECKING` account. See
+[`docs/features/la-premiere-brique.md`](../../docs/features/la-premiere-brique.md).
+
+#### `POST /api/premiere-brique/auth`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 3 / 15 min
+
+**Request body:**
+```json
+{ "email": "LPB e-mail (required, 3 to 254 characters)", "password": "LPB password (required, at most 200 characters)" }
+```
+
+**Response `200` — `SessionStatusResponse`:** the new session, its first import queued
+(`syncStatus: "QUEUED"`).
+
+**Errors:** 422 (blank or oversized field; also `INVALID_CREDENTIALS`, and `CAPTCHA_BLOCKED`:
+LPB's reCAPTCHA refused the sign-in; try again later), 429, 502
+
+---
+
+#### `POST /api/premiere-brique/sync`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — the shared sync budget
+
+**Response `202` — `SessionStatusResponse`:** the import queued. The scheduled sync queues the
+same import with the stored session.
+
+---
+
+#### `GET /api/premiere-brique/status`
+
+- **Auth:** Required
+
+**Response `200` — `SessionStatusResponse`:** `isActive`, `syncStatus`, `lastSyncStartedAt`,
+`lastSyncCompletedAt` and `lastSyncError` (one of `INVALID_CREDENTIALS`, `SESSION_EXPIRED`,
+`CAPTCHA_BLOCKED`, `RATE_LIMITED`, `INVALID_SESSION_STATE`, `PORTFOLIO_INCOMPLETE`,
+`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`, `INVALID_DATA`, `INTERNAL_ERROR`).
+`SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the session: sign in again.
+
+---
+
+#### `DELETE /api/premiere-brique/session`
+
+- **Auth:** Required
+
+**Response `204`:** the session is forgotten in Picsou; LPB's own session is not signed out.
+
+---
+
 ### 17. Member profile — `/api/me/profile`
 
 The authenticated member's personal and fiscal context: age, marginal tax rate, household,
