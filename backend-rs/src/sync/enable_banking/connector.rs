@@ -560,7 +560,9 @@ pub async fn fetch_transactions(
             return Ok(fetched);
         }
     }
-    let fetched = entries::fetched(collected);
+    let mut fetched = entries::fetched(collected);
+    // A statement may go on in the pages left: none is read from a cut answer.
+    fetched.statements.clear();
     tracing::warn!(
         "Stopped paging transactions for account {} after {MAX_TRANSACTION_PAGES} pages — importing the {} collected so far",
         fingerprint(Some(external_account_id)),

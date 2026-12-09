@@ -46,7 +46,13 @@ fn card_entries() -> Vec<Value> {
 
 /// Syncs a session holding a current account, debited 775.20 on 2026-01-02, and a card of
 /// `nature` in `currency` listing `card`.
-async fn sync(b: &Bank, (nature, currency): (&str, &str), card: Vec<Value>) {
+async fn sync(b: &Bank, card: (&str, &str), operations: Vec<Value>) {
+    mount(b, card, operations).await;
+    run(b).await;
+}
+
+/// `sync`'s bank, not yet synced.
+async fn mount(b: &Bank, (nature, currency): (&str, &str), card: Vec<Value>) {
     let current = (
         CURRENT,
         json!({"name": "Synthetic current account", "cash_account_type": "CACC", "currency": "EUR"}),
@@ -81,6 +87,9 @@ async fn sync(b: &Bank, (nature, currency): (&str, &str), card: Vec<Value>) {
             .await;
     }
     empty_catalog(&b.server).await;
+}
+
+async fn run(b: &Bank) {
     let result = resync_all_reporting(&b.app.state, b.member_id).await;
     assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
 }
@@ -191,6 +200,30 @@ async fn a_statement_not_all_imported_or_not_a_statement_is_neither_due_nor_tagg
         assert_eq!(due(&b).await, (None, None), "{case}");
         assert_eq!(settlement_category(&b).await, None, "{case}");
     }
+}
+
+#[tokio::test]
+async fn an_answer_cut_at_the_page_cap_has_no_statement() {
+    let b = linked().await;
+    mount(&b, DEFERRED, Vec::new()).await;
+    // The whole statement on the first page, then pages that never end.
+    let card = format!("/accounts/{CARD}/transactions");
+    for (priority, operations, times) in [(1, card_entries(), 1), (2, Vec::new(), 100)] {
+        Mock::given(method("GET"))
+            .and(path(card.as_str()))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"transactions": operations, "continuation_key": "more"})),
+            )
+            .with_priority(priority)
+            .up_to_n_times(times)
+            .mount(&b.server)
+            .await;
+    }
+    run(&b).await;
+
+    assert_eq!(due(&b).await, (None, None));
+    assert_eq!(settlement_category(&b).await, None);
 }
 
 #[tokio::test]

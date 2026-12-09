@@ -84,15 +84,18 @@ pub fn fetched(items: Vec<Option<TransactionItem>>) -> Fetched {
 fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
     let mut result: Vec<Statement> = Vec::new();
     for item in items.iter().flatten() {
-        let (Some(day), Some(amount)) = (parse_date(&item.booking_date), signed_amount(item))
-        else {
+        let Some(day) = parse_date(&item.booking_date) else {
             continue;
         };
+        // An entry without a usable amount is not imported: its statement is not all imported.
+        let amount = signed_amount(item);
+        let imported = amount.is_some() && is_imported(item);
+        let amount = amount.unwrap_or_default();
         let bought = parse_date(&item.transaction_date);
         match result.iter_mut().find(|s| s.debit_date == day) {
             Some(statement) => {
                 statement.amount += amount;
-                statement.booked &= is_imported(item);
+                statement.booked &= imported;
                 statement.purchased = statement
                     .purchased
                     .zip(bought)
@@ -101,7 +104,7 @@ fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
             None => result.push(Statement {
                 debit_date: day,
                 amount,
-                booked: is_imported(item),
+                booked: imported,
                 purchased: bought.map(|day| (day, day)),
             }),
         }
@@ -259,6 +262,7 @@ mod tests {
                 {"status": "OTHR", "booking_date": "2027-01-04", "transaction_amount": {"amount": "11.56"}, "credit_debit_indicator": "DBIT"},
                 {"status": "BOOK", "booking_date": "2027-01-04", "transaction_amount": {"amount": "8.00"}, "credit_debit_indicator": "DBIT"},
                 {"status": "BOOK", "booking_date": "2026-12-15", "transaction_amount": {"amount": "3.00", "currency": "USD"}, "credit_debit_indicator": "DBIT"},
+                {"status": "BOOK", "booking_date": "2026-12-20", "transaction_amount": {}},
                 {"status": "OTHR", "entry_reference": "avis-1", "transaction_date": "2026-12-08", "transaction_amount": {"amount": "12.00"}, "credit_debit_indicator": "DBIT"}
             ]))
             .unwrap(),
@@ -290,6 +294,7 @@ mod tests {
                 statement("2026-12-01", "-24.80", true, Some("2026-11-20..2026-11-24")),
                 statement("2027-01-04", "-19.56", false, None),
                 statement("2026-12-15", "-3.00", false, None),
+                statement("2026-12-20", "0", false, None),
             ]
         );
         assert_eq!(fetched.rows.len(), 4);

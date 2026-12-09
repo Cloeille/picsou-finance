@@ -464,7 +464,8 @@ bought (`transaction_date`) on at least two days, the last at least five before 
 - **Settlement tagging** as above, for each settled statement in the answer.
 - **Payment due = the latest settled statement whose debit was found**, uncategorised or tagged
   `virement-interne` (untagged without that category), shown as the last statement. A statement
-  cut short (paging cap, an operation in another currency) matches no debit and changes nothing;
+  cut short (an operation in another currency or without an amount) is not settled, and an answer
+  whose paging stopped early (page cap, empty page) has none;
   a debit the member put in another category is no settlement; the stored due is never replaced
   by an older statement.
 - **Transactions are asked 40 days further back** than the usual window, never before a first
