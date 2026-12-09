@@ -559,10 +559,24 @@ async fn upsert_account(
     }
 
     require_eur_base_currency(data)?;
+    // The positions fall back to EUR without AccountInformation, but an unconverted cash total
+    // in an unknown base currency would be stored as euros: it needs a known EUR base.
+    let cash = match (data.cash, data.base_currency.as_deref()) {
+        (Some(_), None) => {
+            tracing::warn!(
+                "IBKR: account {} reports cash without AccountInformation/baseCurrency; cash ignored",
+                masked_account(&data.account_id)
+            );
+            None
+        }
+        (cash, _) => cash,
+    };
 
     let mut account = match existing {
         Some(mut account) => {
             account.last_synced_at = Some(now);
+            // The statement's cash, or none when the query has no Cash Report section.
+            account.cash_balance = cash;
             accounts::update(&mut *conn, &account, now).await?
         }
         None => {
@@ -576,6 +590,7 @@ async fn upsert_account(
             );
             draft.provider = Some("Interactive Brokers".to_owned());
             draft.current_balance = Decimal::ZERO;
+            draft.cash_balance = cash;
             draft.last_synced_at = Some(now);
             draft.external_account_id = Some(external_id);
             draft.is_manual = false;
@@ -670,9 +685,10 @@ async fn upsert_account(
 
     let prices = &*state.ledger.prices;
     // With nothing held the live path would fall back to the stored, now stale balance; a
-    // holdings-driven account with no holding is worth zero (cash lines are not modeled).
+    // holdings-driven account with no holding is worth its cash (zero without a Cash Report).
+    // The valuation adds the cash to the holdings otherwise.
     let live_eur = if persisted == 0 {
-        Decimal::ZERO
+        account.cash_balance.unwrap_or_default()
     } else {
         valuation::live_balance_eur(&mut *conn, prices, &account, today).await?
     };

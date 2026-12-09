@@ -26,6 +26,7 @@ export const syncKeys = {
   louve: () => [...syncKeys.all, 'louve'] as const,
   ibkr: () => [...syncKeys.all, 'ibkr'] as const,
   simplefin: () => [...syncKeys.all, 'simplefin'] as const,
+  yomoni: () => [...syncKeys.all, 'yomoni'] as const,
   wise: () => [...syncKeys.all, 'wise'] as const,
   exchanges: () => [...syncKeys.all, 'exchanges'] as const,
   wallets: () => [...syncKeys.all, 'wallets'] as const,

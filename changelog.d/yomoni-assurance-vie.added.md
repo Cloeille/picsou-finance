@@ -1,0 +1,1 @@
+- Sync supported Yomoni Suravenir life-insurance contracts and their holdings from the Sync page.

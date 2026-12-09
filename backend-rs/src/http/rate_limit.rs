@@ -91,6 +91,7 @@ pub mod policies {
         AMEX_WEBVIEW = "amexWebviewBuckets": [10 / 15];
         IBKR_SYNC = "ibkrSyncBuckets": [6 / 1];
         SIMPLEFIN_REQUEST = "simplefinRequestBuckets": [6 / 1];
+        YOMONI_REQUEST = "yomoniRequestBuckets": [6 / 1];
         WISE_REQUEST = "wiseRequestBuckets": [6 / 1];
         SETUP = "setupBuckets": [10 / 1];
         DESKTOP_AUTOLOGIN = "desktopAutologinBuckets": [20 / 1];

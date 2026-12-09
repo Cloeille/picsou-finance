@@ -16,7 +16,7 @@ connector turns that read into `CROWDFUNDING` and `CHECKING` accounts (issue #10
 
 `/api/premiere-brique` (see `backend-rs/docs/API.md`): `POST /auth` with the e-mail and password
 signs in through the sidecar and stores the session (the browser's cookies, encrypted) in
-`sidecar_session` (bank `PREMIERE_BRIQUE`, migration V166 / SQLite V13), then queues the first
+`sidecar_session` (bank `PREMIERE_BRIQUE`, migration V167 / SQLite V14), then queues the first
 import; `POST /sync`, `GET /status`, `DELETE /session`. No password is stored. The scheduled sync
 (`premiere-brique` in `member_sync`) reuses the session and never signs in: LPB's form carries a
 reCAPTCHA, so an expired session (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) ends it and waits for
@@ -99,7 +99,8 @@ LPB lists a loan in its portfolio export only once the project's collection clos
 subscription is only a wallet debit, so `pendingSubscriptions` lists, per project with no loan yet, the
 successful subscriptions less their cancellations (a fully cancelled project drops out), with the
 first subscription time and the operations behind it. Names are matched without emoji and case: the
-wallet's labels carry emoji ("🎄") the loans' names do not. It is null when the wallet operations are.
+wallet's labels carry emoji ("🎄") the loans' names do not. An emoji's variation selector (U+FE0F in
+"🏗️") goes with it, and accents are composed first, so a combining accent matches the letter. It is null when the wallet operations are.
 
 `snapshotComplete` is true only when both exports were read. If the browser dies after the loans are
 read, the session the read started with is returned unchanged rather than losing the loans.
@@ -112,7 +113,7 @@ loan. One browser runs at a time.
 ### Key files
 
 - `backend-rs/src/connectors/premiere_brique/` — routes, sign-in, import strategy, account mapping
-- `backend-rs/migrations/V166__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V13__premiere_brique_sidecar_session.sql`
+- `backend-rs/migrations/V167__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V14__premiere_brique_sidecar_session.sql`
 - `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
 
 - `services/premiere-brique-auth/main.py` — endpoints, browser plumbing, request guard, export socket

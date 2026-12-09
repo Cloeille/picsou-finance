@@ -29,6 +29,7 @@ const TradeRepublicTab = lazyWithRetry(() => import('./TradeRepublicTab').then((
 const RevolutTab = lazyWithRetry(() => import('./RevolutTab').then((m) => ({ default: m.RevolutTab })))
 const IbkrTab = lazyWithRetry(() => import('./IbkrTab').then((m) => ({ default: m.IbkrTab })))
 const SimplefinTab = lazyWithRetry(() => import('./SimplefinTab').then((m) => ({ default: m.SimplefinTab })))
+const YomoniTab = lazyWithRetry(() => import('./YomoniTab').then((m) => ({ default: m.YomoniTab })))
 const WiseTab = lazyWithRetry(() => import('./WiseTab').then((m) => ({ default: m.WiseTab })))
 const FinaryTab = lazyWithRetry(() => import('./FinaryTab').then((m) => ({ default: m.FinaryTab })))
 const HomeBankTab = lazyWithRetry(() => import('./HomeBankTab').then((m) => ({ default: m.HomeBankTab })))
@@ -130,6 +131,7 @@ export function SyncPage() {
       case 'degiro': return <DegiroTab />
       case 'ibkr': return <IbkrTab />
       case 'simplefin': return <SimplefinTab />
+      case 'yomoni': return <YomoniTab />
       case 'wise': return <WiseTab />
       case 'amundi': return <AmundiTab />
       case 'cmes': return <CmesTab />

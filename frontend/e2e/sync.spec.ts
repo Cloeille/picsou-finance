@@ -27,6 +27,7 @@ test.describe('Sync page tabs', () => {
       'Interactive Brokers',
       'SimpleFIN',
       'Wise Jars',
+      'Yomoni',
       'Amundi',
       'Crédit Mutuel / CIC Épargne Salariale',
       'Natixis Interépargne',

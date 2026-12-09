@@ -258,6 +258,15 @@ export function PremiereBriqueLogo({ className }: LogoProps) {
   )
 }
 
+/** Yomoni — geometric monochrome Y emblem. */
+export function YomoniLogo({ className }: LogoProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M3.5 3.5h3.8l4.7 7.6 4.7-7.6h3.8l-6.7 10.6v6.4h-3.6v-6.4L3.5 3.5Z" />
+    </svg>
+  )
+}
+
 /** SimpleFIN — monochrome dorsal-fin wave emblem. */
 export function SimplefinLogo({ className }: LogoProps) {
   return (

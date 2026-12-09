@@ -1,4 +1,4 @@
--- La Première Brique sessions in sidecar_session (PostgreSQL V166__premiere_brique_sidecar_session).
+-- La Première Brique sessions in sidecar_session (PostgreSQL V167__premiere_brique_sidecar_session).
 -- SQLite cannot alter a CHECK constraint in place, so the table is rebuilt with the same columns
 -- (skipped_accounts from V6 included), constraints and index, and only PREMIERE_BRIQUE added to
 -- the bank list and to the codes check.

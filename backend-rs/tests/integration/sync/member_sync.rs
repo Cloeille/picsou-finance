@@ -147,10 +147,10 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
     assert_eq!(results[0].source, "revolut");
     assert_eq!(results[1].source, "enable-banking");
     assert_eq!(results[2].source, "enable-banking-retry");
-    assert_eq!(results[15].source, "degiro");
-    assert_eq!(results[15].status, SyncStatus::Skipped);
-    assert_eq!(results[15].message, "Unattended DEGIRO sync is disabled");
-    assert_eq!(results[23].source, "louve");
+    assert_eq!(results[16].source, "degiro");
+    assert_eq!(results[16].status, SyncStatus::Skipped);
+    assert_eq!(results[16].message, "Unattended DEGIRO sync is disabled");
+    assert_eq!(results[24].source, "louve");
 
     assert!(
         !sidecars.calls().contains(&"degiro"),
@@ -183,6 +183,7 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
         "ibkr",
         "simplefin",
         "wise",
+        "yomoni",
         "crypto-exchanges",
         "wallets",
         "finary",

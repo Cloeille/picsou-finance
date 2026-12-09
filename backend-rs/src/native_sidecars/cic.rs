@@ -9,7 +9,7 @@
 //! - `POST /accounts/listing` `{sessionState}` -> `{accounts: [...], categoriesRead: ["CHECKING"|"SAVINGS"]}`
 //!
 //! Every `POST` body takes an optional `bank`, `"CIC"` (the default) or `"CREDIT_MUTUEL"`: the
-//! site the request is for. The Python sidecar does not know the field and refuses it.
+//! site the request is for. The Python sidecar takes the same field.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
