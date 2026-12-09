@@ -33,6 +33,7 @@ import { LouvePanel } from '@/components/sync/LouvePanel'
 import { IbkrPanel } from '@/components/sync/IbkrPanel'
 import { SimplefinPanel } from '@/components/sync/SimplefinPanel'
 import { WisePanel } from '@/components/sync/WisePanel'
+import { YomoniPanel } from '@/components/sync/YomoniPanel'
 import { useCreateAccount, useUpdateDebtMetadata } from '@/features/accounts/hooks'
 import { useDesktopUnavailable } from '@/features/desktop/hooks'
 import {
@@ -77,6 +78,7 @@ const PANEL_STEPS: Partial<Record<WizardStep, ComponentType<{ onConnected?: () =
   ibkr: IbkrPanel,
   simplefin: SimplefinPanel,
   wise: WisePanel,
+  yomoni: YomoniPanel,
   amundi: AmundiPanel,
   natixis: NatixisPanel,
   fortuneo: FortuneoPanel,

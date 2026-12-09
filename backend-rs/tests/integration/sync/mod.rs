@@ -9,3 +9,4 @@ mod member_sync;
 mod simplefin;
 mod wallets;
 mod wise;
+mod yomoni;

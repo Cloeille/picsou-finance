@@ -9,6 +9,7 @@ pub mod member_sync;
 pub mod simplefin;
 pub mod wallets;
 pub mod wise;
+pub mod yomoni;
 
 use std::sync::{Arc, RwLock};
 
@@ -23,6 +24,7 @@ pub fn register(routes: &mut Routes) {
     ibkr::register(routes);
     simplefin::register(routes);
     wise::register(routes);
+    yomoni::register(routes);
     louve::register(routes);
     finary::register(routes);
 }
@@ -40,6 +42,7 @@ pub struct SyncHooks {
     pub enable_banking: enable_banking::Hooks,
     pub louve: louve::Hooks,
     pub wise: wise::Hooks,
+    pub yomoni: yomoni::Hooks,
 }
 
 impl SyncHooks {
@@ -54,6 +57,7 @@ impl SyncHooks {
             enable_banking: enable_banking::Hooks::new(),
             louve: louve::Hooks::new(db),
             wise: wise::Hooks::new(),
+            yomoni: yomoni::Hooks::new(),
         }
     }
 

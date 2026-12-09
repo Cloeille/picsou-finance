@@ -12,6 +12,7 @@ use crate::error::AppResult;
 pub enum LockedConnection {
     Corum,
     Louve,
+    Yomoni,
 }
 
 #[async_trait]

@@ -7,5 +7,6 @@ mod connector;
 mod controller;
 mod resync;
 mod savings;
+mod statement_cards;
 mod support;
 mod tracked;

@@ -19,12 +19,12 @@ Both providers implement the `BankConnectorPort` interface: `initiateConnection`
 
 ### Transaction ingestion (1.1.0)
 
-Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)`, persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
+Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content; the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. Rows are persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
 
 `BankTransactionImportService` also stores SimpleFIN's transactions, which arrive with the
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
 clips description and category to their column widths, skips an amount that does not fit
-`numeric(20,8)`, and hashes an external id longer than 255 characters into an `fp:` key. The
+`numeric(20,8)`, and hashes an external id longer than 128 characters into an `id:` key. The
 fingerprint rounds the amount to 8 decimals before hashing, so it matches the stored value.
 Rows on an investment-typed account (PEA, compte-titres, brokerage...) are stored budget-neutral for
 both providers, so they stay out of budgets and cashflow; rows stored before an account was retyped
@@ -379,13 +379,118 @@ Known gaps:
   every sync even after the user sets it back to `CHECKING`; its debits then leave the expense
   analysis, which reads `CHECKING` accounts only. Setting another type (e.g. `OTHER`) sticks.
 
+### Deferred-debit cards published statement by statement
+
+Some ASPSPs publish a deferred-debit card through Enable Banking as one `CARD` resource per monthly
+statement, each with its own uid. Observed at La Banque Postale; nothing below depends on the bank,
+only on these signals: `details` ends with the statement's debit date as an ISO
+local date-time (`HOLDER/NAME-2026-11-30T00:00:00`), `product` names the card (`CARTE VISA ...
+DEBIT DIFF`), the balance (`OTHR`, "L'encours de votre carte") is that statement's amount, and
+`identification_hash` is the same for every statement of one card. Only closed statements are
+published (about three months), never the running outstanding, and a statement that leaves the list
+answers `ASPSP_ACCOUNT_NOT_ACCESSIBLE`. Imported as they came, every statement became an account,
+its debt counted after the current account had paid it, and two accounts appeared each month.
+
+`balances::statement_of` recognises such a resource (a `CARD` with an identification hash whose
+`details` ends with a parseable date-time) and records `AccountData.statement`: the card key (the
+hash) and the debit date. For it, a product containing `DEBIT DIFF` (La Banque Postale's wording) gives
+the `DEFERRED_DEBIT` nature, and the product is the name (without a product, the resource's `name`,
+then `Card`); a card published statement by statement
+is debited later by construction, so the fold does not depend on that nature. `statements.rs` then folds the statements of one card before
+the upsert:
+
+- **One account per card.** The folded entry is the latest statement's (latest debit date, uid as
+  tie-break) and the account follows its uid. Accounts an earlier sync stored for other statements
+  of the card (found by any of their uids) are merged into the oldest one, which keeps the user's
+  settings: operations are moved (one the card already holds, by `external_transaction_id` or
+  `external_id`, is dropped), the duplicate's snapshots are deleted, its uid cleared, and it is
+  soft-deleted, so it never reads as a card the user deleted. A card counts as deleted by the user
+  only when a deleted account holds its latest statement's uid or was already a folded card (it
+  carries the deferred-debit nature): an account a release before this fold made for a single
+  statement, deleted by hand, does not hide the card. A deleted latest statement wins over an older
+  statement account still live. A card with an account taken over by hand (#560) is left alone:
+  nothing is merged, re-pointed, renamed nor created next to it. Moving operations drops one the card already holds only
+  when its reference, date, label and amount match (references can be reused, V88), keeping a
+  category the user set by hand on the copy that goes unless the one that stays was also set by
+  hand (an automatic category gives way), and moving a peer loan lent or repaid through the copy
+  to the one that stays; a debt linked to the merged account follows it to the
+  card. A peer loan, which may only link a cash account, is unlinked once the account is written
+  as a card, not while it waits as a current account (no readable balance yet); operations two
+  statements both list are kept once.
+- **Balance = what is still to be debited**: the sum of the statements whose debit date is after
+  today; a settled statement owes nothing. A pending statement without a readable balance leaves the
+  stored balance as is.
+- **Payment due = the latest statement**: its amount and debit date. When that date is already past,
+  the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
+  Prélevé le …") rather than an amount due.
+- **Operations** of every statement are imported into the card account.
+- **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
+  over by hand), and once the statement's purchases are imported (its transactions answered this
+  sync with at least one operation; tagging the debit while they are missing would drop both from
+  the budget). For each settled statement, the candidates are the debits of exactly the
+  statement's amount on a current account (`CHECKING`) of the same requisition, synced, not
+  already taken by another statement of the same pass, on the debit day or the nearest day
+  within three days of it (a weekend or holiday debit date is booked a day or two off). They must
+  be one debit: a single operation, or copies of one (same account, label and bank reference);
+  two debits that only share an amount, a day and a label are left alone. The candidates still
+  uncategorised are then tagged with the `virement-interne` transfer category, as the BPCE
+  connector does: the card operations already count as expenses. A categorised debit on the
+  nearest day stays as it is and still counts as that day's candidate.
+- **The name** is replaced only while the stored one was generated (`Account`, or the statement's
+  `details`); a name the user typed is kept. A known nature is never overwritten.
+
+Known gaps: the card is found by the statement uids the bank lists now, so a card the user
+deleted can come back once all its listed statements have left the list (about three months),
+and a statement whose details or balances fail to load for one sync is left out of that sync's
+fold (the card owes less, or a second card is created and merged on the next sync); storing the
+card key on the account would close both. The API reply of the sync that first links the card
+still carries the statement's generated name. Statements that left the list before this fold existed (already
+`ASPSP_ACCOUNT_NOT_ACCESSIBLE`) cannot be tied to their card and stay as they were; the user deletes
+them. The unpublished running outstanding of the current month is not counted: the card owes only
+the published statements still to be debited.
+
+An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
+each one both on the card and on the current account (observed: 177 of 178 rows). The current
+account's line is the one counted, so every sync leaves the card's synced rows out of the budget
+(`budget_neutral`, see [Budget](./budget.md)), new rows and rows stored before the card was
+recognised alike, even when the sync brings no new row (`leave_card_copies_out_of_budget`, #667).
+Only when the sync also wrote a current account of the session with synced rows: Enable Banking
+does not say which account a card draws on, so any account both the bank and Picsou call
+`CHECKING` stands for it, a card the shared-list fallback imports as `CHECKING` included. A card
+consented alone, beside a current account deleted here or taken over by hand (both skipped by the
+sync), or beside a card the sync recognises but that is still stored as `CHECKING`, keeps its
+rows counted, since they are then the purchases' only trace. A hidden current account still
+stands for it: it is often a second connector's copy, whose visible twin counts. Only the card's
+rows dated from the day every such current account holds synced rows leave the budget (the latest
+of their oldest rows): the one the card draws on may be the one with the shortest history, and
+older purchases, from a card synced alone before, may have no copy there, so they keep counting.
+The flag is recomputed on every sync, both ways: once no such current account remains (deleted or
+taken over by hand), the card's next sync brings its rows back into the budget. A current account
+whose rows the bank refuses this time still stands for the card by the rows stored before (one
+with none does not).
+They stay on the card's page and in its export; rows the member typed on the card keep counting.
+Categories put on the card's rows leave the budget with them.
+
 Known gaps (#664 follow-ups):
-- **Immediate-debit purchases count twice in the budget.** Boursorama lists each purchase both on
-  the immediate-debit card and on the current account (observed: 177 of 178 rows). This predates
-  #664; typing the account as a card does not change it (#667).
+- **Some purchases count nowhere.** Until the card's next sync after its current account is
+  deleted; until the current account's first or next read for the card's purchases a sync brings
+  while the bank refuses that account's rows (another current account of the session then sets the
+  date); for good once the card is no longer an immediate-debit card while its rows keep the
+  flag: a Caisse d'Epargne or La Banque Postale sync that reports it as another type, or the member
+  retyping it to a type other than `CHECKING` on Enable Banking (Enable Banking never retypes a
+  stored card, and turns a card set back to `CHECKING` into a card again on its next sync); after
+  hiding a current account that is not a copy, or for a card drawn on an account outside the
+  session while another current account is in it.
+- **Some purchases count twice:** those between two current accounts' oldest rows, when the card
+  draws on the one with the longer history; and, from the card's next sync on, those a current
+  account taken over by hand already holds, since it keeps its rows but no longer stands for the
+  card.
+- **A card whose consent expired, or taken over by hand (#560),** keeps the flags its last sync
+  set. A card read from a shared balance list has no nature and stays `CHECKING`: its rows count
+  until a later sync recognises it.
 - **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
   account and no settlement tagging: Enable Banking says neither which account a card is debited
-  from nor when (#668). The card's balance is its `XPCD` balance (the real-time amount still owed).
+  from nor when (#668). The balance of such a card is its `XPCD` balance (the real-time amount still owed). Cards published statement by statement are the exception for the payment due, the settlement tagging and the balance (see above): their balance is the sum of the statements still to be debited (`OTHR`); they are still not linked to a current account, and their settlement is found by amount among the requisition's current accounts.
 - **A card never stores or matches an IBAN**: a card may carry its current account's IBAN, and
   matching on it would turn that account into the card, while storing it would leave two accounts
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN

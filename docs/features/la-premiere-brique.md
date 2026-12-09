@@ -1,6 +1,6 @@
 # Feature: La Première Brique sidecar (`premiere-brique-auth`)
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-05
 
 ## Context
 
@@ -67,7 +67,8 @@ LPB lists a loan in its portfolio export only once the project's collection clos
 subscription is only a wallet debit, so `pendingSubscriptions` lists, per project with no loan yet, the
 successful subscriptions less their cancellations (a fully cancelled project drops out), with the
 first subscription time and the operations behind it. Names are matched without emoji and case: the
-wallet's labels carry emoji ("🎄") the loans' names do not. It is null when the wallet operations are.
+wallet's labels carry emoji ("🎄") the loans' names do not. An emoji's variation selector (U+FE0F in
+"🏗️") goes with it, and accents are composed first, so a combining accent matches the letter. It is null when the wallet operations are.
 
 `snapshotComplete` is true only when both exports were read. If the browser dies after the loans are
 read, the session the read started with is returned unchanged rather than losing the loans.

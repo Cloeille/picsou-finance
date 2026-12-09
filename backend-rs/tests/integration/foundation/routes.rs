@@ -50,6 +50,10 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/accounts/{}/restore"),
     ("PUT", "/api/admin/settings/sync-schedule"),
     ("PUT", "/api/accounts/{}/pinned"),
+    ("POST", "/api/yomoni/connect"),
+    ("POST", "/api/yomoni/sync"),
+    ("GET", "/api/yomoni/status"),
+    ("DELETE", "/api/yomoni/connection"),
 ];
 
 /// Spring and axum share the {name} syntax; a regex constraint ({id:\d+}) and the variable name

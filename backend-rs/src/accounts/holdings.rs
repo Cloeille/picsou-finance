@@ -430,6 +430,7 @@ async fn list(
 /// never-market-priced account): the P&L is then recomputed from the edited cost basis.
 pub(crate) fn invalidate_provider_valuation(account: &Account, draft: &mut HoldingDraft) {
     if !account.is_synced_corum_life()
+        && !account.is_synced_yomoni_life()
         && !providers::is_insurer_contract(account)
         && !providers::is_never_market_priced(account)
     {

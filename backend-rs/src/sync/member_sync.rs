@@ -8,7 +8,7 @@ use std::panic::AssertUnwindSafe;
 use async_trait::async_trait;
 use futures::FutureExt;
 
-use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise};
+use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise, yomoni};
 use crate::AppState;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::transfers;
@@ -28,6 +28,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     "ibkr",
     simplefin::SOURCE,
     wise::SOURCE,
+    yomoni::SOURCE,
     "crypto-exchanges",
     "wallets",
     "finary",
@@ -136,6 +137,7 @@ async fn run_source(state: &AppState, source: &'static str, member_id: i64) -> S
         "ibkr" => ibkr::resync_reporting(state, member_id).await,
         simplefin::SOURCE => simplefin::resync_reporting(state, member_id).await,
         wise::SOURCE => wise::resync_reporting(state, member_id).await,
+        yomoni::SOURCE => yomoni::resync_reporting(state, member_id).await,
         "crypto-exchanges" => exchanges::resync_all_reporting(state, member_id).await,
         "wallets" => match wallets::resync_all(state, member_id).await {
             Ok(summary) => wallets_result(&summary),
