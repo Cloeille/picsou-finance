@@ -14,6 +14,7 @@ export function SaxoPanel({ onConnected }: SaxoPanelProps = {}) {
       fieldIdPrefix="saxo"
       loginIcon={ChartLineUp}
       appPush
+      otpRetryable
       onConnected={onConnected}
     />
   )

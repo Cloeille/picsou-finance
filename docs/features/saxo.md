@@ -1,6 +1,8 @@
 # Feature: Saxo sync (SaxoInvestor browser sidecar)
 
-> Last updated: 2026-11-28
+> Last updated: 2026-12-09 (review of #877: strict pagination and position types, unreadable
+> currencies refused, lines reconciled with Saxo's own total, PEA from the subtype only, a wrong
+> code can be typed again, no debug screenshots)
 
 ## Context
 
@@ -20,18 +22,26 @@ itself reads from the OpenAPI. Decision:
    code field (`mfaType: "OTP"`, SMS or authenticator) or an instruction to approve in the app
    (`mfaType: "APP_PUSH"`). While the login form still shows, only its error counts
    (`INVALID_CREDENTIALS`): the form's own text (the app download badges) is never read as a
-   second factor. A pending second factor keeps its browser for ten minutes.
+   second factor. Both outcomes share one deadline (80 s, under the backend's 90 s): a second
+   factor found later is not parked, so no browser is left waiting for an answer nobody reads. A
+   pending second factor keeps its browser (and its slot, out of four) for ten minutes at most.
 3. `POST /api/saxo/auth/complete {processId, code?}`: the code is typed and submitted, or, for an
    app approval, the sidecar waits up to 120 s (every answer stays under the backend's 150 s).
    Without a sign-in, a code field or error still shown is `INVALID_OTP`, the approval prompt
-   still shown `APP_VALIDATION_TIMEOUT`, and any other screen `UPSTREAM_FORMAT_CHANGED`.
+   still shown `APP_VALIDATION_TIMEOUT`, and any other screen `UPSTREAM_FORMAT_CHANGED`. After a
+   wrong code with the code field still shown, the attempt is parked again under the same
+   `processId` (its ten minutes unchanged) and the panel (`otpRetryable`) stays on the code form;
+   the third wrong code disposes of it, before Saxo locks the login, and is answered
+   `AUTH_ATTEMPT_EXPIRED` so the panel goes back to the login form.
 4. The session stored (encrypted, `sidecar_session`, bank `SAXO`) is Playwright's storage state
    plus the platform's sessionStorage; the first import is queued.
 
 **Sign-in signal.** The login page's own OpenAPI calls carry no Authorization header. A successful
 call under `https://gateway.saxobank.com/openapi` or `https://www.saxoinvestor.fr/oapi` that
-carries a bearer, or any successful `/port/` call there, means signed in; it gives the base and
-the header the data calls repeat (the latest one, as the platform renews its token).
+carries a bearer, or any successful `/port/` call there, means signed in, and gives the header the
+data calls repeat (the latest one, as the platform renews its token). The first base seen that way
+is the sign-in base; the portfolio is read from the base of a successful `/port/` call, else
+Saxo's gateway, else the relay, and only a 404 there moves on to the next one.
 
 ### Import
 
@@ -44,28 +54,42 @@ the header the data calls repeat (the latest one, as the platform renews its tok
    `/port/v1/clients/me`, `/port/v1/accounts/me`, then per active EUR account
    `/port/v1/balances?ClientKey&AccountKey` and
    `/port/v1/positions?ClientKey&AccountKey&FieldGroups=PositionBase,PositionView,DisplayAndFormat&$top=500`;
-   a `__next` link under either known base is moved onto the platform's base, anything else is
-   refused, 20 pages at most. A 401 is `SESSION_EXPIRED`; a 403 (Saxo's edge) is
+   a `__next` link under either known base and on the same collection is moved onto the
+   platform's base, anything else is refused, 20 pages at most. Only an absent or `null` `__next`
+   ends a list (any other non-link value is `UPSTREAM_FORMAT_CHANGED`), and when Saxo gives
+   `__count` the items read must match it (else `PORTFOLIO_INCOMPLETE`). An account row that is
+   not an object, or has no readable `Currency`, is `INVALID_DATA`: only rows Saxo marks inactive
+   and rows in another currency are left out. A 401 is `SESSION_EXPIRED`; a 403 (Saxo's edge) is
    `UPSTREAM_UNAVAILABLE` and leaves the session alone;
 3. maps each account (`saxo_parser.py`): shares, ETFs, ETCs, ETNs, funds and bonds; quantity
    `Amount`; value `MarketValueInBaseCurrency` (else `MarketValue` for an EUR instrument, else
    `ExposureInBaseCurrency` for a non-bond); cost `MarketValueOpenInBaseCurrency / Amount` (else
    the EUR open price, never a bond's); P&L `ProfitLossOnTradeInBaseCurrency`; the ticker is the
    Saxo symbol in Yahoo form; balance = cash + values. A reportable line without a value fails the
-   snapshot.
+   snapshot; so does a position without `AssetType` (`INVALID_DATA`) or of a type that is neither
+   reportable nor a known margin product (CFDs, FX, futures, options), such as a warrant
+   (`PORTFOLIO_INCOMPLETE`). The balance must be in EUR (`Currency`), and its
+   `NonMarginPositionsValue`, Saxo's own total of those lines, is sent as
+   `providerPositionsValueEur`.
 
 The backend (`connectors/saxo/sync.rs`) checks the snapshot again (complete, no duplicate,
-supported type, lines adding up to balance minus cash), merges lots of one ticker and writes
-through `sidecar::portfolio::write`: account `saxo_<AccountKey>` (`COMPTE_TITRES`, or `PEA` when
-Saxo names it so), holdings replaced wholesale with Saxo's EUR value, P&L and today's price date,
-then today's snapshot. A deleted account is not brought back.
+supported type), reconciles the lines with Saxo's own total (`providerPositionsValueEur`, else
+`PORTFOLIO_INCOMPLETE`) and the balance with cash plus lines (else `INVALID_DATA`), merges lots of
+one ticker (each lot's cost kept, so the invested amount survives a merge) and writes through
+`sidecar::portfolio::write`: account `saxo_<AccountKey>` (`PEA` when Saxo's `AccountSubType` is
+`Pea` or `PEA_PME`, never from the member's nickname; `COMPTE_TITRES` otherwise), holdings
+replaced wholesale with Saxo's EUR value, P&L and today's price date, then today's snapshot. A
+deleted account is not brought back.
 
 ### Key files
 
 - `services/saxo-auth/main.py` — login, second factor, session signal, portfolio reads
 - `services/saxo-auth/saxo_parser.py` — OpenAPI answers to the accounts payload, ticker mapping
 - `backend-rs/src/connectors/saxo/` — `/api/saxo/*`, queued sync, validation, write
-- `frontend/src/components/sync/SaxoPanel.tsx` — the shared `SidecarSessionPanel`, app approval on
+- `frontend/src/components/sync/SaxoPanel.tsx` — the shared `SidecarSessionPanel`, app approval and
+  code retry on
+- `backend-rs/migrations/V167__saxo_sidecar_session.sql`, SQLite `V14__saxo_sidecar_session.sql` —
+  `SAXO` in the `sidecar_session` CHECKs (the SQLite rebuild keeps `skipped_accounts`)
 
 ## Technical choices
 
@@ -76,12 +100,17 @@ then today's snapshot. A deleted account is not brought back.
 | Sign-in signal from traffic | Independent of the login screens | Waiting for a given URL or element |
 | Saxo's EUR values, `PROVIDER_VALUED` | No ISIN; Saxo values what it holds | Yahoo quotes alone |
 | Fail on a reportable line without value | A silently lower balance is worse than a failed sync | Skip the line |
+| Reconcile with `NonMarginPositionsValue` | Saxo's total of exactly the line types Picsou keeps | `TotalValue`, which also counts margin P&L |
 
 ## Gotchas / Pitfalls
 
-- Debugging a login: `SAXO_DEBUG_ARTIFACTS=true` on the sidecar saves a screenshot and the
-  visible text of the login screen it stopped on in `/tmp/saxo-debug` (login screens only); read
-  them with `docker cp`, never attach them to an issue.
+- Debugging a login: when the sidecar stops on an unexpected screen it logs one line with the
+  step and which known controls are visible (`username`, `password`, `code`, `app_prompt`,
+  `error`). No screenshot, page text or identifier is ever written, the masked phone of the code
+  screen included.
+- `NonMarginPositionsValue` and the subtype names come from Saxo's OpenAPI reference; if a real
+  account answers otherwise, the sync fails closed (`PORTFOLIO_INCOMPLETE`) rather than importing
+  a partial portfolio.
 - The OTP field is found by its attributes (`autocomplete="one-time-code"`, `inputmode="numeric"`,
   `otp`/`code` names), excluding the identifier and password fields.
 - A stored session works only as long as Saxo keeps it; then the status turns inactive with
@@ -91,12 +120,18 @@ then today's snapshot. A deleted account is not brought back.
 
 ## Tests
 
-- `services/saxo-auth/test_parser.py` — values, cost, fallbacks, left-out lines, tickers, PEA
-- `services/saxo-auth/test_main.py` — sign-in signal, page links, stored state, portfolio reads
-  with a fake page, route validation; `test_sidecar_auth.py` — the shared-key contract
-- `backend-rs/tests/integration/connectors/saxo.rs` — import, failed reconciliation, login with
-  and without a second factor, app approval, refusals, expired session, rate limits, isolation
-- `connectors::saxo::sync` unit tests — snapshot validation and lot merging
+- `services/saxo-auth/test_parser.py` — values, cost, fallbacks, left-out lines, missing and
+  unknown position types, unreadable currencies, the EUR balance and its lines total, tickers, PEA
+- `services/saxo-auth/test_main.py` — sign-in signal, page links, strict pagination (`__next`,
+  `__count`, same collection), the 404-only base fallback, stored state, the browser slot freed
+  after the browser, portfolio reads with a fake page, a wrong code retried on the same attempt,
+  route validation; `test_sidecar_auth.py` — the shared-key contract
+- `backend-rs/tests/integration/connectors/saxo.rs` — import, lines short of Saxo's total, login
+  with and without a second factor, app approval, refusals, expired session, rate limits, isolation
+- `connectors::saxo::sync` unit tests — snapshot validation, reconciliation with Saxo's total, lot
+  merging and the cost of a lot known only by its P&L
+- `frontend/src/components/sync/SaxoPanel.test.tsx` — the code form kept after a wrong code;
+  `SyncAllModal.test.tsx` — a session whose first sync failed stays listed
 
 ## Links
 

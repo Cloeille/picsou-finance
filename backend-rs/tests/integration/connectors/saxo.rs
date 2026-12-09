@@ -31,10 +31,13 @@ fn line(
     })
 }
 
+/// One account as the sidecar sends it; Saxo's own total of the lines is the balance less the cash.
 fn account(id: &str, kind: &str, balance: &str, cash: &str, positions: Vec<Value>) -> Value {
+    let provider_positions = (d(balance) - d(cash)).to_string();
     json!({
         "externalId": id, "name": format!("Saxo {id}"), "type": kind, "balanceEur": n(balance),
-        "cashBalance": n(cash), "positions": positions, "snapshotComplete": true
+        "cashBalance": n(cash), "providerPositionsValueEur": n(&provider_positions),
+        "positions": positions, "snapshotComplete": true
     })
 }
 
@@ -112,7 +115,7 @@ async fn each_account_is_written_with_its_cash_and_saxo_valued_lines() {
 }
 
 #[tokio::test]
-async fn a_balance_that_does_not_add_up_fails_and_writes_nothing() {
+async fn lines_short_of_saxos_own_total_fail_and_write_nothing() {
     let (app, status) = synced(json!([account(
         "ak-1",
         "COMPTE_TITRES",

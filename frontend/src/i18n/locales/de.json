@@ -2128,7 +2128,7 @@
         "appValidationTimeout": "Die Bestätigung in der App kam nicht rechtzeitig. Bitte beginnen Sie von vorn.",
         "authAttemptExpired": "Der Anmeldeversuch ist abgelaufen. Bitte beginnen Sie von vorn.",
         "formatChanged": "Das Format der Saxo-Website hat sich geändert. Ihre vorhandenen Daten wurden beibehalten.",
-        "invalidCode": "Ungültiger oder abgelaufener Sicherheitscode. Bitte beginnen Sie von vorn.",
+        "invalidCode": "Falscher oder abgelaufener Sicherheitscode. Bitte prüfen Sie ihn und geben Sie ihn erneut ein.",
         "invalidCredentials": "Ungültige Saxo-Zugangsdaten.",
         "invalidData": "Saxo hat widersprüchliche Daten geliefert. Ihre vorhandenen Daten wurden beibehalten.",
         "portfolioIncomplete": "Saxo hat ein unvollständiges Portfolio geliefert. Ihre vorhandenen Daten wurden beibehalten.",

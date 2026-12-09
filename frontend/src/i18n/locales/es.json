@@ -2128,7 +2128,7 @@
         "appValidationTimeout": "La aprobación en la aplicación no se confirmó a tiempo. Vuelve a empezar.",
         "authAttemptExpired": "El intento de inicio de sesión caducó. Vuelve a empezar.",
         "formatChanged": "El formato del sitio de Saxo cambió. Tus datos existentes se han conservado.",
-        "invalidCode": "Código de seguridad no válido o caducado. Vuelve a empezar.",
+        "invalidCode": "Código de seguridad incorrecto o caducado. Compruébalo y vuelve a escribirlo.",
         "invalidCredentials": "Credenciales de Saxo no válidas.",
         "invalidData": "Saxo devolvió datos incoherentes. Tus datos existentes se han conservado.",
         "portfolioIncomplete": "Saxo devolvió una cartera incompleta. Tus datos existentes se han conservado.",

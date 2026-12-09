@@ -37,9 +37,11 @@ carry no Authorization header.
 4. **Saxo's own EUR values.** Each line is valued by Saxo (`MarketValueInBaseCurrency`, else the
    EUR instrument's `MarketValue`, else a share's `ExposureInBaseCurrency`); its cost from
    `MarketValueOpenInBaseCurrency`; its P&L from `ProfitLossOnTradeInBaseCurrency`. The balance is
-   cash plus those values, checked again by the backend. `Saxo` joins `PROVIDER_VALUED`. Only EUR
-   accounts are imported, shares, ETFs, funds and bonds only; a reportable line without a value
-   fails the snapshot (`PORTFOLIO_INCOMPLETE`) rather than lowering the balance.
+   cash plus those values; the backend reconciles the lines with Saxo's own total of them
+   (`NonMarginPositionsValue` from `/balances`). `Saxo` joins `PROVIDER_VALUED`. Only EUR
+   accounts are imported, shares, ETFs, funds and bonds only; a reportable line without a value,
+   a position without a type or of an unknown type, and a truncated list all fail the snapshot
+   rather than lowering the balance.
 5. **Tickers from Saxo symbols**: the OpenAPI gives no ISIN, so `MC:xpar` becomes `MC.PA` through
    a MIC-to-Yahoo-suffix table; an unknown exchange keeps the Saxo symbol and is valued from Saxo's
    figure alone.
@@ -82,8 +84,8 @@ the shape Saxo documents.
 - An unattended sync works only while Saxo keeps the stored session valid; then the member signs in
   again, second factor included. Whether Saxo keeps the session for hours or days is not known.
 - Login screens Saxo adds (a method choice, a device trust question) need a sidecar update; they
-  surface as `UPSTREAM_FORMAT_CHANGED`, and `SAXO_DEBUG_ARTIFACTS=true` keeps a screenshot of the
-  login screen it stopped on, inside the container.
+  surface as `UPSTREAM_FORMAT_CHANGED`, with one log line naming the step and the known controls
+  visible on it (no screenshot or page text is ever kept).
 - Accounts not in EUR, derivatives, transactions and dividends are not imported.
 
 ## Consequences

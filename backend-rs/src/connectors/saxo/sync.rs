@@ -2,7 +2,9 @@
 //! snapshot (all or nothing) and its write over the member's accounts.
 //!
 //! The sidecar reads the figures SaxoInvestor itself shows, through the Saxo OpenAPI: every line
-//! comes valued by Saxo in EUR and the balance is cash plus those values, checked here again. The
+//! comes valued by Saxo in EUR and the balance is cash plus those values. The lines are reconciled
+//! here with Saxo's own total of them (`NonMarginPositionsValue` from `/balances`, sent as
+//! `providerPositionsValueEur`), so a line the sidecar dropped or misread fails the snapshot. The
 //! OpenAPI gives no ISIN, so lines are keyed by the Saxo symbol in Yahoo form.
 
 use std::collections::HashSet;
@@ -58,6 +60,7 @@ struct AccountData {
     account_type: Option<AccountType>,
     balance_eur: Option<Decimal>,
     cash_balance: Option<Decimal>,
+    provider_positions_value_eur: Option<Decimal>,
     positions: Option<Vec<Option<Position>>>,
     #[serde(default)]
     snapshot_complete: bool,
@@ -82,6 +85,8 @@ struct PreparedPosition {
     current_price_eur: Option<Decimal>,
     current_value_eur: Decimal,
     pnl_eur: Option<Decimal>,
+    /// What the line cost, summed over its lots; None as soon as one lot's cost is unknown.
+    cost_basis_eur: Option<Decimal>,
 }
 
 pub(super) fn client(state: &AppState) -> SidecarClient {
@@ -192,15 +197,22 @@ fn prepare_accounts(fetched: Vec<Option<AccountData>>) -> Result<Vec<PreparedAcc
             Some(t @ (AccountType::Pea | AccountType::CompteTitres)) => t,
             _ => return Err(invalid("Saxo returned an unsupported account type")),
         };
-        let (Some(balance_eur), Some(cash_balance), Some(raw_positions)) =
-            (account.balance_eur, account.cash_balance, account.positions)
-        else {
+        let (Some(balance_eur), Some(cash_balance), Some(provider_positions), Some(raw_positions)) = (
+            account.balance_eur,
+            account.cash_balance,
+            account.provider_positions_value_eur,
+            account.positions,
+        ) else {
             return Err(invalid("Saxo returned incomplete account values"));
         };
         let positions = prepare_positions(raw_positions)?;
         let position_value: Decimal = positions.iter().map(|p| p.current_value_eur).sum();
-        if !money_close(position_value, balance_eur - cash_balance) {
+        // Saxo's own total of the lines: one dropped or misread on the way shows here.
+        if !money_close(position_value, provider_positions) {
             return Err(incomplete("Saxo returned an incomplete portfolio"));
+        }
+        if !money_close(cash_balance + position_value, balance_eur) {
+            return Err(invalid("Saxo returned a balance that does not add up"));
         }
         prepared.push(PreparedAccount {
             external_id,
@@ -238,6 +250,12 @@ fn prepare_positions(raw: Vec<Option<Position>>) -> Result<Vec<PreparedPosition>
             current_price_eur: position.current_price,
             current_value_eur,
             pnl_eur: position.pnl_eur,
+            cost_basis_eur: lot_cost(
+                position.buying_price_eur,
+                quantity,
+                current_value_eur,
+                position.pnl_eur,
+            ),
         };
         match positions.iter_mut().find(|p| p.ticker == ticker) {
             Some(existing) => *existing = merge(existing, resolved),
@@ -271,6 +289,22 @@ fn merge(left: &PreparedPosition, right: PreparedPosition) -> PreparedPosition {
         ),
         current_value_eur: left.current_value_eur + right.current_value_eur,
         pnl_eur: sum_complete(left.pnl_eur, right.pnl_eur),
+        // Each lot's own cost, so a lot known only through its P&L still counts once merged.
+        cost_basis_eur: sum_complete(left.cost_basis_eur, right.cost_basis_eur),
+    }
+}
+
+/// One lot's cost: its average price times its quantity, else its value less its P&L.
+fn lot_cost(
+    average_buy_in_eur: Option<Decimal>,
+    quantity: Decimal,
+    current_value_eur: Decimal,
+    pnl_eur: Option<Decimal>,
+) -> Option<Decimal> {
+    match (average_buy_in_eur, pnl_eur) {
+        (Some(average), _) => Some(average * quantity),
+        (None, Some(pnl)) => Some(current_value_eur - pnl),
+        (None, None) => None,
     }
 }
 
@@ -282,10 +316,8 @@ fn invested_amount(
 ) -> Decimal {
     let mut invested = cash_balance;
     for position in positions {
-        let cost_basis = match (position.average_buy_in_eur, position.pnl_eur) {
-            (Some(average), _) => average * position.quantity,
-            (None, Some(pnl)) => position.current_value_eur - pnl,
-            (None, None) => return balance_eur,
+        let Some(cost_basis) = position.cost_basis_eur else {
+            return balance_eur;
         };
         invested += cost_basis;
     }
@@ -356,7 +388,8 @@ mod tests {
     fn account(positions: Value) -> AccountData {
         serde_json::from_value(json!({
             "externalId": "ak-1", "name": "Saxo 9000001", "type": "COMPTE_TITRES",
-            "balanceEur": "2090.75", "cashBalance": "250.50", "positions": positions,
+            "balanceEur": "2090.75", "cashBalance": "250.50",
+            "providerPositionsValueEur": "1840.25", "positions": positions,
             "snapshotComplete": true
         }))
         .expect("account")
@@ -384,13 +417,39 @@ mod tests {
     }
 
     #[test]
-    fn a_balance_that_does_not_add_up_is_an_incomplete_portfolio() {
-        let Err(failure) = prepare_accounts(vec![Some(account(json!([line(
-            "AAPL", "10", "1000", "138"
-        )])))]) else {
+    fn lines_short_of_saxos_own_total_are_an_incomplete_portfolio() {
+        // The sidecar's balance adds up (cash + the line it sent), Saxo's total does not.
+        let mut short = account(json!([line("AAPL", "10", "1000", "138")]));
+        short.balance_eur = Some(d("1250.50"));
+        let Err(failure) = prepare_accounts(vec![Some(short)]) else {
             panic!("refused");
         };
         assert_eq!(failure.code.as_deref(), Some("PORTFOLIO_INCOMPLETE"));
+    }
+
+    #[test]
+    fn a_snapshot_without_saxos_total_or_with_a_balance_that_does_not_add_up_is_invalid() {
+        let mut no_total = account(json!([line("AAPL", "10", "1840.25", "138")]));
+        no_total.provider_positions_value_eur = None;
+        let mut wrong_balance = account(json!([line("AAPL", "10", "1840.25", "138")]));
+        wrong_balance.balance_eur = Some(d("3000"));
+        for snapshot in [no_total, wrong_balance] {
+            let failure = prepare_accounts(vec![Some(snapshot)])
+                .err()
+                .expect("refused");
+            assert_eq!(failure.code.as_deref(), Some("INVALID_DATA"));
+        }
+    }
+
+    #[test]
+    fn a_lot_known_only_by_its_pnl_keeps_its_cost_once_merged() {
+        let priced = line("AAPL", "6", "1104.15", "138");
+        let by_pnl = json!({"symbol": "AAPL", "label": "Synthetic", "quantity": "4",
+            "currentValueEur": "736.10", "pnlEur": "100.10"});
+        let prepared =
+            prepare_accounts(vec![Some(account(json!([priced, by_pnl])))]).expect("prepared");
+        // 250.50 cash + 6 × 138 + (736.10 − 100.10)
+        assert_eq!(prepared[0].invested_amount_eur, d("1714.50"));
     }
 
     #[test]

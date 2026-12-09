@@ -9,8 +9,6 @@ parsed. Credentials, codes, tokens, browser state and raw financial answers are 
 
 import asyncio
 import json
-import os
-import tempfile
 import time
 import uuid
 from decimal import Decimal
@@ -89,6 +87,9 @@ INITIATE_BUDGET_SECONDS = 80
 OTP_VALIDATION_TIMEOUT_SECONDS = 45
 APP_VALIDATION_TIMEOUT_SECONDS = 120
 COMPLETE_BUDGET_SECONDS = 140
+# A wrong code keeps the attempt (same processId, same browser) for another try, up to this many
+# codes in all: past it the attempt is disposed, before Saxo locks the login on repeated errors.
+MAX_CODE_ATTEMPTS = 3
 DATA_REQUEST_TIMEOUT_MS = 30_000
 
 # Every /initiate starts a Chromium process and a pending second factor keeps it for up to
@@ -103,8 +104,6 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-DEBUG_ARTIFACT_DIR = os.path.join(tempfile.gettempdir(), "saxo-debug")
-DEBUG_ARTIFACTS_ENABLED = os.getenv("SAXO_DEBUG_ARTIFACTS", "false").lower() == "true"
 # Set by the init script once it restored the stored sessionStorage; never stored itself.
 RESTORED_MARKER = "__picsou_restored"
 
@@ -152,6 +151,7 @@ class AccountPayload(BaseModel):
     type: Literal["PEA", "COMPTE_TITRES"]
     balanceEur: Decimal
     cashBalance: Decimal
+    providerPositionsValueEur: Decimal
     positions: list[PositionPayload]
     snapshotComplete: Literal[True]
 
@@ -286,12 +286,16 @@ async def _close_resources(
     playwright: Playwright | None,
 ) -> None:
     """Also frees the browser slot, keyed on `browser`: `_new_browser` either returns with a slot
-    held and a live browser, or raises having released both."""
-    if browser is not None:
-        await _release_browser_slot()
-    await _close(context, "close")
-    await _close(browser, "close")
-    await _close(playwright, "stop")
+    held and a live browser, or raises having released both. The slot is freed only once the
+    browser has been closed (or its close given up on), so a new Chromium never starts while the
+    old one is still shutting down."""
+    try:
+        await _close(context, "close")
+        await _close(browser, "close")
+        await _close(playwright, "stop")
+    finally:
+        if browser is not None:
+            await _release_browser_slot()
 
 
 async def _dispose_pending_state(state: dict[str, Any]) -> None:
@@ -379,9 +383,11 @@ async def _new_browser(
             else route.continue_(),
         )
     except BaseException:
-        # The caller holds no browser yet: release what was opened here before re-raising.
-        await _release_browser_slot()
-        await _close(browser, "close")
+        # The caller holds no browser yet: close what was opened here, then free its slot.
+        try:
+            await _close(browser, "close")
+        finally:
+            await _release_browser_slot()
         raise
     collector = SessionCollector()
     collector.attach(context)
@@ -458,25 +464,25 @@ def _on_login_screens(page: Page) -> bool:
 
 
 async def _capture_diagnostics(page: Page, label: str) -> None:
-    """With SAXO_DEBUG_ARTIFACTS=true, a screenshot and the visible text of the login screen the
-    sidecar stopped on, for the operator to inspect with `docker cp`. Login screens only, never
-    the platform, and the identifier field is blanked first. Never raises."""
-    if not DEBUG_ARTIFACTS_ENABLED or not _on_login_screens(page):
-        return
+    """One log line on the screen the sidecar stopped on: the step, whether it is still a login
+    screen, and which of the controls it knows are visible. Booleans only: never a screenshot,
+    the page's text, its query string, a phone number or an identifier. Never raises."""
     try:
-        for selector in USERNAME_SELECTORS:
-            fields = page.locator(selector)
-            for index in range(await fields.count()):
-                await fields.nth(index).evaluate("(field) => { field.value = ''; }")
-        os.makedirs(DEBUG_ARTIFACT_DIR, exist_ok=True)
-        stamp = int(time.time())
-        await page.screenshot(path=f"{DEBUG_ARTIFACT_DIR}/{label}_{stamp}.png", full_page=True)
-        text = await page.locator("body").inner_text()
-        with open(f"{DEBUG_ARTIFACT_DIR}/{label}_{stamp}.txt", "w", encoding="utf-8") as file:
-            file.write(f"url: {urlsplit(page.url).path}\n\n{text}")
-        log.info("Saxo diagnostic capture saved: %s_%s.{png,txt}", label, stamp)
+        controls = {
+            "username": await _first_visible(page, USERNAME_SELECTORS) is not None,
+            "password": await _first_visible(page, PASSWORD_SELECTORS) is not None,
+            "code": await _otp_input(page) is not None,
+            "app_prompt": await _app_prompt_visible(page),
+            "error": await _login_error_visible(page),
+        }
+        log.info(
+            "Saxo stopped at step=%s login_screen=%s %s",
+            label,
+            _on_login_screens(page),
+            " ".join(f"{name}={visible}" for name, visible in controls.items()),
+        )
     except Exception:
-        log.warning("Saxo diagnostic capture failed")
+        log.warning("Saxo diagnostic failed (step=%s)", label)
 
 
 def _encode_session(storage_state: dict[str, Any], session_storage: dict[str, str]) -> str:
@@ -561,8 +567,11 @@ async def initiate(req: InitiateRequest) -> dict:
 
         # The second factor, or the platform itself, whichever shows first. While the login form
         # is still shown nothing else is classified: a rejected password shows its error there.
+        # Both paths share one absolute deadline, under the backend's timeout for /initiate: an
+        # answer the backend no longer waits for must not leave a parked browser behind.
+        budget_end = started + INITIATE_BUDGET_SECONDS
         mfa_type: str | None = None
-        deadline = time.monotonic() + MFA_PROMPT_TIMEOUT_SECONDS
+        deadline = min(time.monotonic() + MFA_PROMPT_TIMEOUT_SECONDS, budget_end)
         while time.monotonic() < deadline and not collector.signed_in:
             if await _first_visible(page, PASSWORD_SELECTORS) is not None:
                 if await _login_error_visible(page):
@@ -576,14 +585,18 @@ async def initiate(req: InitiateRequest) -> dict:
             await asyncio.sleep(0.25)
 
         if mfa_type is not None:
+            if time.monotonic() >= budget_end:
+                log.warning("Saxo second factor shown after the initiation budget")
+                raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
             # From here the pending store owns the browser: `finally` leaves it open.
             await _pending.put_or_raise(process_id, {
                 "playwright": pw, "browser": browser, "context": context, "page": page,
                 "collector": collector, "mfaType": mfa_type, "created_at": time.time(),
+                "codeAttempts": 0,
             })
             return {"processId": process_id, "mfaRequired": True, "mfaType": mfa_type, "sessionState": None}
 
-        if not await _await_sign_in(page, collector, started + INITIATE_BUDGET_SECONDS):
+        if not await _await_sign_in(page, collector, budget_end):
             await _capture_diagnostics(page, "login_outcome")
             if _on_login_screens(page) and await _login_error_visible(page):
                 raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
@@ -614,6 +627,8 @@ async def _submit_code(page: Page, code: str) -> None:
     if field is None:
         raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
     await field.click(timeout=SHORT_ACTION_TIMEOUT_MS)
+    # A retry after a wrong code finds the field still holding the previous digits.
+    await field.fill("")
     await field.press_sequentially(code, delay=60)
     submit = await _first_visible(page, OTP_SUBMIT_SELECTORS)
     try:
@@ -635,10 +650,16 @@ async def complete(req: CompleteRequest) -> dict:
     page: Page = state["page"]
     collector: SessionCollector = state["collector"]
     is_code = state["mfaType"] == "OTP"
+    # Set only where the code alone was wrong and the browser still shows the code screen: the
+    # attempt is then parked again for another try instead of being disposed.
+    keep_pending = False
     try:
         if is_code:
             if req.code is None:
+                # Nothing was typed: the code screen is untouched, the member can still send one.
+                keep_pending = True
                 raise HTTPException(status_code=400, detail="INVALID_OTP")
+            state["codeAttempts"] = state.get("codeAttempts", 0) + 1
             await _submit_code(page, req.code)
             wait = OTP_VALIDATION_TIMEOUT_SECONDS
         else:
@@ -648,6 +669,13 @@ async def complete(req: CompleteRequest) -> dict:
         if not await _await_sign_in(page, collector, deadline):
             await _capture_diagnostics(page, "second_factor")
             if is_code and (await _otp_input(page) is not None or await _login_error_visible(page)):
+                keep_pending = (
+                    state["codeAttempts"] < MAX_CODE_ATTEMPTS and await _otp_input(page) is not None
+                )
+                if not keep_pending:
+                    # The attempt is disposed below: say so, rather than invite another code
+                    # the next call could only answer with AUTH_ATTEMPT_EXPIRED.
+                    raise HTTPException(status_code=410, detail="AUTH_ATTEMPT_EXPIRED")
                 raise HTTPException(status_code=401, detail="INVALID_OTP")
             if not is_code and await _app_prompt_visible(page):
                 raise HTTPException(status_code=408, detail="APP_VALIDATION_TIMEOUT")
@@ -663,7 +691,34 @@ async def complete(req: CompleteRequest) -> dict:
         log.error("Unexpected Saxo authentication completion failure (error_type=%s)", type(exc).__name__)
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR") from exc
     finally:
-        await _dispose_pending_state(state)
+        if keep_pending:
+            # Same processId and created_at: the retry stays within the attempt's original TTL.
+            await _pending.repark(req.processId, state)
+        else:
+            await _dispose_pending_state(state)
+
+
+class _NotServed(HTTPException):
+    """A 404 from an OpenAPI base: that base does not serve the portfolio, the next one may."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+
+
+def _page_items(page: dict[str, Any]) -> tuple[list[Any], str | None, int | None]:
+    """One page of an OpenAPI list: its items, its `__next` link (None at the end of the feed)
+    and its `__count`. Only an absent or null `__next` ends the feed; any other value that is not
+    a link, like a malformed `__count`, is a format change rather than a complete feed."""
+    data = page.get("Data")
+    if not isinstance(data, list):
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    link = page.get("__next")
+    if link is not None and (not isinstance(link, str) or not link.strip()):
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    count = page.get("__count")
+    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 0):
+        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+    return data, link.strip() if link is not None else None, count
 
 
 class _Reader:
@@ -685,6 +740,9 @@ class _Reader:
         if status in (0, 403, 429) or status >= 500:
             # 403 is Saxo's edge refusing the call (or a missing permission), not an ended session.
             raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+        if status == 404:
+            log.warning("Saxo portfolio read refused (status=404)")
+            raise _NotServed()
         if status != 200:
             # By status only: an error body may echo account details.
             log.warning("Saxo portfolio read refused (status=%d)", status)
@@ -698,20 +756,22 @@ class _Reader:
         return body
 
     async def list(self, path: str, max_pages: int) -> list[Any]:
+        """Every item of an OpenAPI list, all pages or nothing. When Saxo gives `__count`, the
+        items read must match it, so a truncated page is never taken for the end of the feed."""
         items: list[Any] = []
         url = f"{self.base}{path}"
+        collection = urlsplit(url).path
         for _ in range(max_pages):
-            page = await self.get(url)
-            data = page.get("Data")
-            if not isinstance(data, list):
-                raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+            data, link, count = _page_items(await self.get(url))
             items.extend(data)
-            link = page.get("__next")
-            if not isinstance(link, str) or not link.strip():
+            if link is None:
+                if count is not None and count != len(items):
+                    log.warning("Saxo list shorter than its count (read=%d, count=%d)", len(items), count)
+                    raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")
                 return items
-            # Never send the session to another host.
-            next_url = on_base(self.base, link.strip())
-            if next_url is None:
+            # Never send the session to another host, nor to another collection than this one.
+            next_url = on_base(self.base, link)
+            if next_url is None or urlsplit(next_url).path != collection:
                 raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
             url = next_url
         raise HTTPException(status_code=502, detail="PORTFOLIO_INCOMPLETE")
@@ -719,14 +779,12 @@ class _Reader:
 
 async def open_reader(page: Page, collector: SessionCollector) -> tuple[_Reader, dict[str, Any]]:
     """The reader on the first base that serves the client, with that answer. A base that does not
-    know the portfolio (404) gives way to the next; any other refusal stands."""
+    know the portfolio (404) gives way to the next; any other refusal or answer stands."""
     for base in collector.candidate_bases():
         reader = _Reader(page, base, collector.authorization)
         try:
             client = await reader.get("/port/v1/clients/me")
-        except HTTPException as exc:
-            if exc.detail != "UPSTREAM_FORMAT_CHANGED":
-                raise
+        except _NotServed:
             log.info("Saxo base does not serve the portfolio (host=%s)", urlsplit(base).netloc)
             continue
         log.info("Saxo portfolio read through host=%s", urlsplit(base).netloc)
@@ -746,7 +804,11 @@ async def read_accounts(reader: _Reader, client: dict[str, Any] | None = None) -
     payload = []
     skipped = 0
     for account in accounts:
-        if not isinstance(account, dict) or not is_active_account(account):
+        # An unreadable row, or one without a readable currency (SaxoFormatError), fails the read:
+        # only an account Saxo marks inactive, or one in a known other currency, is left out.
+        if not isinstance(account, dict):
+            raise HTTPException(status_code=502, detail="INVALID_DATA")
+        if not is_active_account(account):
             continue
         if not is_eur_account(account):
             skipped += 1

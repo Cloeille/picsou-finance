@@ -309,6 +309,8 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       active: saxoStatus?.isActive ?? false, lastSyncedAt: saxoStatus?.lastSyncCompletedAt ?? null,
       failed: saxoStatus?.syncStatus === 'FAILED',
       running: isJobRunning(saxoStatus?.syncStatus),
+      // A session whose first sync failed has no account yet: keep it listed to re-authenticate.
+      hasSession: saxoStatus != null && (saxoStatus.isActive || saxoStatus.syncStatus !== 'IDLE'),
     },
     {
       type: 'fortuneo' as const, name: 'Fortuneo', provider: 'Fortuneo',

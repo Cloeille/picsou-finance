@@ -2403,7 +2403,7 @@
         "appValidationTimeout": "The app approval was not confirmed in time. Please start over.",
         "authAttemptExpired": "The authentication attempt expired. Please start over.",
         "formatChanged": "The Saxo website format changed. Your existing data was kept.",
-        "invalidCode": "Invalid or expired security code. Please start over.",
+        "invalidCode": "Wrong or expired security code. Check it and type it again.",
         "invalidCredentials": "Invalid Saxo credentials.",
         "invalidData": "Saxo returned inconsistent data. Your existing data was kept.",
         "portfolioIncomplete": "Saxo returned an incomplete portfolio. Your existing data was kept.",

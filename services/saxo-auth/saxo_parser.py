@@ -4,7 +4,9 @@ The SaxoInvestor web platform reads its own figures from the OpenAPI, so this pa
 the same JSON: each line comes valued by Saxo in the account's currency
 (`MarketValueInBaseCurrency`). Only EUR accounts are reported, since the backend reads those
 values as EUR. A share, ETF, fund or bond position without a value fails the whole snapshot
-rather than silently lowering the balance; derivatives are left out by design.
+rather than silently lowering the balance; derivatives are left out by design, and a position
+whose type is missing or unknown fails the snapshot too. Each account also carries Saxo's own
+total of those lines (`NonMarginPositionsValue`), which the backend reconciles the lines against.
 
 The OpenAPI gives no ISIN, so the ticker is the Saxo symbol in Yahoo form (`MC:xpar` to `MC.PA`).
 """
@@ -25,6 +27,15 @@ class SaxoFormatError(Exception):
 # The asset types valued and cost-based correctly. CFDs, options, futures and FX carry a margin
 # exposure rather than a market value Picsou could add to a net worth.
 REPORTABLE_ASSET_TYPES = frozenset({"Stock", "Etf", "Etc", "Etn", "Fund", "MutualFund", "Bond"})
+# The margin products left out on purpose. Any other type (a warrant, a certificate, a type Saxo
+# adds later) fails the snapshot: Picsou cannot tell whether it belongs in the net worth.
+EXCLUDED_ASSET_TYPES = frozenset({
+    "CfdOnStock", "CfdOnEtf", "CfdOnEtc", "CfdOnEtn", "CfdOnFund", "CfdOnIndex", "CfdOnFutures",
+    "CfdOnBond", "CfdOnRights", "CfdOnCompanyWarrant", "CfdIndexOption",
+    "FxSpot", "FxForwards", "FxSwap", "FxVanillaOption", "FxBinaryOption", "FxOneTouchOption",
+    "FxNoTouchOption", "FxKnockInOption", "FxKnockOutOption",
+    "ContractFutures", "FuturesOption", "FuturesStrategy", "StockOption", "StockIndexOption",
+})
 # Saxo's exchange codes (ISO 10383 MICs) to the Yahoo suffix of the same listing.
 YAHOO_SUFFIX = {
     "xnas": "", "xnys": "", "arcx": "", "bats": "", "xase": "",
@@ -37,7 +48,11 @@ YAHOO_SUFFIX = {
 MAX_SYMBOL_LENGTH = 30
 MAX_LABEL_LENGTH = 200
 MAX_ACCOUNT_NAME_LENGTH = 100
-_PEA = re.compile(r"\bPEA\b", re.IGNORECASE)
+_CURRENCY = re.compile(r"[A-Za-z]{3}")
+# Saxo's AccountSubType, letters only and upper-cased ("Pea", "PEA_PME", "PeaPme"), to the Picsou
+# type. A PEA-PME is a PEA for Picsou, which has no type of its own for it. Any other subtype, or
+# none, is a securities account: the member's own nickname (DisplayName) is never consulted.
+PEA_SUBTYPES = {"PEA": "PEA", "PEAPME": "PEA"}
 
 
 def decimal_value(raw: Any) -> Decimal | None:
@@ -88,8 +103,17 @@ def yahoo_ticker(symbol: str) -> str | None:
     return ticker if len(ticker) <= MAX_SYMBOL_LENGTH else None
 
 
+def currency(node: dict[str, Any], what: str) -> str:
+    """The upper-cased ISO code of `node["Currency"]`; a missing or unreadable one is invalid data,
+    so a row Picsou cannot classify is never taken for a foreign one and silently left out."""
+    value = node.get("Currency") if isinstance(node, dict) else None
+    if not isinstance(value, str) or not _CURRENCY.fullmatch(value.strip()):
+        raise SaxoFormatError("INVALID_DATA", f"Saxo returned {what} without a readable currency")
+    return value.strip().upper()
+
+
 def is_eur_account(account: dict[str, Any]) -> bool:
-    return (_text(account, "Currency") or "").upper() == "EUR"
+    return currency(account, "an account") == "EUR"
 
 
 def is_active_account(account: dict[str, Any]) -> bool:
@@ -97,25 +121,27 @@ def is_active_account(account: dict[str, Any]) -> bool:
 
 
 def account_type(account: dict[str, Any]) -> str:
-    """PEA when Saxo names the account so, else a securities account."""
-    for field in ("AccountSubType", "AccountType", "DisplayName", "AccountId"):
-        value = _text(account, field)
-        if value and _PEA.search(value):
-            return "PEA"
-    return "COMPTE_TITRES"
+    """PEA when Saxo's AccountSubType says so, else a securities account."""
+    subtype = re.sub(r"[^A-Z]", "", (_text(account, "AccountSubType") or "").upper())
+    return PEA_SUBTYPES.get(subtype, "COMPTE_TITRES")
 
 
 def _position(raw: Any) -> dict[str, Any] | None:
-    """One open position as the payload line, None for one Picsou leaves out (closed, derivative).
-    A reportable position Saxo gives no EUR value for raises PORTFOLIO_INCOMPLETE."""
+    """One open position as the payload line, None for one Picsou leaves out (closed, or a known
+    margin product). A position without a readable type is INVALID_DATA, one of a type Picsou
+    does not know or without an EUR value is PORTFOLIO_INCOMPLETE: never silently dropped."""
     if not isinstance(raw, dict):
         raise SaxoFormatError("INVALID_DATA", "Saxo returned an unreadable position")
     base, view, display = _group(raw, "PositionBase"), _group(raw, "PositionView"), _group(raw, "DisplayAndFormat")
     if (_text(base, "Status") or "").lower() == "closed":
         return None
     asset_type = _text(base, "AssetType")
-    if asset_type not in REPORTABLE_ASSET_TYPES:
+    if asset_type is None:
+        raise SaxoFormatError("INVALID_DATA", "Saxo returned a position without its asset type")
+    if asset_type in EXCLUDED_ASSET_TYPES:
         return None
+    if asset_type not in REPORTABLE_ASSET_TYPES:
+        raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned a position of an unknown type")
     quantity = decimal_value(base.get("Amount"))
     if quantity is None:
         raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned a position without its quantity")
@@ -154,13 +180,19 @@ def _position(raw: Any) -> dict[str, Any] | None:
 
 
 def build_account(account: dict[str, Any], balance: dict[str, Any], positions: list[Any]) -> dict[str, Any]:
-    """One EUR account with its cash and positions; the balance is cash plus Saxo's line values."""
+    """One EUR account with its cash and positions; the balance is cash plus Saxo's line values,
+    and `providerPositionsValueEur` is Saxo's own total of the same lines for the backend's check."""
     account_key = _text(account, "AccountKey")
     if account_key is None:
         raise SaxoFormatError("INVALID_DATA", "Saxo returned an account without its key")
-    cash = decimal_value(balance.get("CashBalance")) if isinstance(balance, dict) else None
+    if not isinstance(balance, dict) or currency(balance, "a balance") != "EUR":
+        raise SaxoFormatError("INVALID_DATA", "Saxo returned a balance that is not in EUR")
+    cash = decimal_value(balance.get("CashBalance"))
     if cash is None:
         raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned an account without its cash balance")
+    positions_total = decimal_value(balance.get("NonMarginPositionsValue"))
+    if positions_total is None:
+        raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned an account without its positions total")
     lines = [line for line in (_position(raw) for raw in positions) if line is not None]
     label = _text(account, "DisplayName") or _text(account, "AccountId") or "account"
     return {
@@ -169,6 +201,7 @@ def build_account(account: dict[str, Any], balance: dict[str, Any], positions: l
         "type": account_type(account),
         "balanceEur": cash + sum((line["currentValueEur"] for line in lines), Decimal(0)),
         "cashBalance": cash,
+        "providerPositionsValueEur": positions_total,
         "positions": lines,
         "snapshotComplete": True,
     }
