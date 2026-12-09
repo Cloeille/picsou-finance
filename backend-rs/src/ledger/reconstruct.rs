@@ -82,9 +82,18 @@ pub async fn reconstruct_with_cash(
         return Ok(0);
     }
     let created = if securities_replay {
-        securities(conn, account, prices, &ledger, as_of, zone, cash_by_day, false)
-            .await?
-            .days
+        securities(
+            conn,
+            account,
+            prices,
+            &ledger,
+            as_of,
+            zone,
+            cash_by_day,
+            false,
+        )
+        .await?
+        .days
     } else {
         cash(conn, account, prices, &ledger, balance_as_of_eur, as_of).await?
     };
@@ -154,11 +163,9 @@ pub async fn rebuild_securities_history(
             };
             // An IBKR account's cash counts in its past days too (#1090), or the rebuild would
             // drop it from every day it redraws; empty for any other account.
-            let cash_by_day = crate::sync::ibkr::connection::cash_history(
-                &mut savepoint.as_handle(),
-                account.id,
-            )
-            .await?;
+            let cash_by_day =
+                crate::sync::ibkr::connection::cash_history(&mut savepoint.as_handle(), account.id)
+                    .await?;
             let replay = securities(
                 &mut savepoint.as_handle(),
                 account,
