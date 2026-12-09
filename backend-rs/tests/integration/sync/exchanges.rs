@@ -1245,6 +1245,7 @@ async fn kraken_signs_the_balance_read_and_splits_spot_from_staking() {
                 "DOT": "2",
                 "DOT.S": "1",
                 "DOT.P": "0.5",
+                "AAPLX.T": "3",
                 "ZEUR": "0.0000",
                 "KFEE": "1000.00",
                 "SUI": "0"

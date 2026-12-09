@@ -47,7 +47,8 @@ check; any other error, a missing `result` or an amount that is not a number fai
 `Balance` lists spot and earn balances under one map. Legacy codes are renamed (`XXBT` and `XBT`
 to `BTC`, `XETH` and `ETH2` to `ETH`, `XXDG` to `DOGE`, `ZEUR` to `EUR`...). A suffixed key (`DOT.S`,
 `KSM.P`, `XBT.M`, `SOL.B`, `USDC.F`) is a `STAKING` position of its base asset, summed per asset;
-`.HOLD` stays `SPOT`. Tests point `KRAKEN_BASE_URL` at a stub, like `BINANCE_BASE_URL`.
+`.HOLD` stays `SPOT`. Any other suffix (`.T`, Kraken's tokenized assets) is skipped with a warning
+in the log: it is not a crypto position, and failing the sync for it would hide the rest. Tests point `KRAKEN_BASE_URL` at a stub, like `BINANCE_BASE_URL`.
 [Kraken REST authentication](https://docs.kraken.com/api/docs/guides/spot-rest-auth),
 [Get Account Balance](https://docs.kraken.com/api/docs/rest-api/get-account-balance)
 

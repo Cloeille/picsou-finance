@@ -1,7 +1,8 @@
 //! KrakenAdapter: POST /0/private/Balance signed with Kraken's API-Sign (HMAC-SHA512 over the
 //! URI path and the SHA-256 of nonce + body, keyed by the base64-decoded secret). The key needs
 //! the "Query Funds" permission only. Balance lists spot and earn balances alike; an earn balance
-//! carries a suffix (DOT.S, XBT.M, ETH2.S...) and is reported as STAKING of its base asset.
+//! carries a suffix (DOT.S, XBT.M, ETH2.S...) and is reported as STAKING of its base asset. Any
+//! other suffix (.T, tokenized assets) is not a crypto position: it is skipped, not synced.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -191,12 +192,20 @@ fn error_of(code: &str) -> FetchError {
     }
 }
 
+/// Kraken Earn suffixes: staked (.S), opt-in rewards (.M), parachain (.P), yield-bearing (.B),
+/// auto earn (.F).
+const EARN_SUFFIXES: [&str; 5] = ["S", "M", "P", "B", "F"];
+
 /// The product and the asset a Balance key stands for: "DOT.S" is STAKING DOT, "XXBT" SPOT BTC.
-fn position_of(key: &str) -> (Product, String) {
+/// None for a suffix that is neither earn nor .HOLD, such as .T (tokenized assets).
+fn position_of(key: &str) -> Option<(Product, String)> {
     let upper = key.trim().to_ascii_uppercase();
     let (base, product) = match upper.split_once('.') {
         Some((base, "HOLD")) => (base.to_owned(), Product::Spot),
-        Some((base, _)) => (base.to_owned(), Product::Staking),
+        Some((base, suffix)) if EARN_SUFFIXES.contains(&suffix) => {
+            (base.to_owned(), Product::Staking)
+        }
+        Some(_) => return None,
         None => (upper, Product::Spot),
     };
     // ETH2 is Kraken's staked ETH, with or without the .S suffix.
@@ -209,7 +218,7 @@ fn position_of(key: &str) -> (Product, String) {
         .iter()
         .find(|(legacy, _)| *legacy == base)
         .map_or(base.clone(), |(_, name)| (*name).to_owned());
-    (product, symbol)
+    Some((product, symbol))
 }
 
 #[async_trait]
@@ -228,7 +237,11 @@ impl ExchangePort for Kraken<'_> {
             if amount <= Decimal::ZERO || key.trim().eq_ignore_ascii_case(FEE_CREDITS) {
                 continue;
             }
-            let total = totals.entry(position_of(key)).or_insert(Decimal::ZERO);
+            let Some(position) = position_of(key) else {
+                tracing::warn!("Kraken: skipped balance {key}, not a spot or earn balance");
+                continue;
+            };
+            let total = totals.entry(position).or_insert(Decimal::ZERO);
             *total = checked_quantity_sum(ExchangeType::Kraken, *total, amount)?;
         }
         let positions: Vec<ExchangePosition> = totals
@@ -278,7 +291,18 @@ mod tests {
             ("SUI", Product::Spot, "SUI"),
             ("XTZ", Product::Spot, "XTZ"),
         ] {
-            assert_eq!(position_of(key), (product, symbol.to_owned()), "{key}");
+            assert_eq!(
+                position_of(key),
+                Some((product, symbol.to_owned())),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn tokenized_and_unknown_suffixes_are_not_positions() {
+        for key in ["AAPLX.T", "XBT.T", "DOT.X"] {
+            assert_eq!(position_of(key), None, "{key}");
         }
     }
 
