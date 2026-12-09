@@ -1,10 +1,10 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-11-30 (PostgreSQL isolated on internal `db-net` network with `pg_isready` healthcheck and `service_healthy` wait; `revolut-auth` uses `init: true`; `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, and `mem_limit` applied to `app` and sidecars across both Compose stacks; `HEALTHCHECK` added to `services/base/Dockerfile` and `docker/Dockerfile.demo`; all Camoufox sidecar downloads pinned by release/version and verified by SHA-256; base images in `docker/Dockerfile`, `docker/Dockerfile.demo`, and third-party images in `docker/docker-compose.yml` pinned by version and digest)
+> Last updated: 2026-12-09 (`saxo-auth` joins the Chromium sidecars; PostgreSQL isolated on internal `db-net` network with `pg_isready` healthcheck and `service_healthy` wait; `revolut-auth` uses `init: true`; `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, and `mem_limit` applied to `app` and sidecars across both Compose stacks; `HEALTHCHECK` added to `services/base/Dockerfile` and `docker/Dockerfile.demo`; all Camoufox sidecar downloads pinned by release/version and verified by SHA-256; base images in `docker/Dockerfile`, `docker/Dockerfile.demo`, and third-party images in `docker/docker-compose.yml` pinned by version and digest)
 
 ## Context
 
-Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 17 opt-in authentication sidecars) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default with `APP_NATIVE_SIDECARS=true`, plus the 11 opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
+Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (PostgreSQL 16, optional Caddy TLS, and up to 18 opt-in authentication sidecars) or `docker/compose.sqlite.yml` (embedded SQLite, single container by default with `APP_NATIVE_SIDECARS=true`, plus the 12 opt-in browser-based sidecars). Both stacks share the same sidecar images and profiles:
 - **`picsou:latest`** — main app: frontend + backend in one process (the Rust backend serves the SPA), no Python, no nginx. Published to GHCR as `ghcr.io/cloeille/picsou-finance`.
 - **`docker-tr-auth`** — Trade Republic auth sidecar: headless Chromium + Python/uvicorn. Published to GHCR as `ghcr.io/cloeille/picsou-finance/tr-auth`.
 - **`bourse-direct-auth`** — isolated Bourse Direct login/2FA sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/bourse-direct-auth` and reachable only on the Compose network.
@@ -17,6 +17,7 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 - **`bricks-auth`** — Bricks.co login (e-mail, password, e-mailed code) and portfolio sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bricks-auth`. Opt-in through the Compose profile `bricks` (or `all-connectors`); `BRICKS_AUTH_URL` (`sidecars.tsv` defaults to `http://bricks-auth:8001`) is reserved for the backend connector, which follows in a later pull request: until then nothing in Picsou calls this sidecar; see [`bricks.md`](bricks.md).
 - **`premiere-brique-auth`** — La Première Brique login (e-mail and password) and export sidecar (loans, instalments, wallet balance and operations), on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/premiere-brique-auth`. Opt-in through the Compose profile `premiere-brique` (or `all-connectors`); `PREMIERE_BRIQUE_AUTH_URL` (`sidecars.tsv` defaults to `http://premiere-brique-auth:8001`) is reserved for the backend connector, which follows in a later pull request: until then nothing in Picsou calls this sidecar; see [`la-premiere-brique.md`](la-premiere-brique.md).
 - **`fortuneo-auth`** — Fortuneo login/2FA, positions and transaction-history sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/fortuneo-auth`.
+- **`saxo-auth`** — Saxo (SaxoInvestor) login/2FA and portfolio sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/saxo-auth`.
 - **`revolut-auth`**, **`corum-auth`**, **`sofidy-auth`** — provider sidecars published under the same GHCR repository prefix.
 - **`cmes-auth`** — browserless Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. The backend reaches it at `CMES_AUTH_URL` (`sidecars.tsv` defaults to `http://cmes-auth:8001`); see [`cmes-epargne-salariale.md`](cmes-epargne-salariale.md).
 - **`natixis-auth`** — browserless Natixis Interépargne login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/natixis-auth`. The backend reaches it at `NATIXIS_AUTH_URL` (`sidecars.tsv` defaults to `http://natixis-auth:8001`); see [`natixis-interepargne.md`](natixis-interepargne.md).
@@ -241,7 +242,7 @@ connector.
 
 `APP_NATIVE_SIDECARS=true` does **not** cover browser-based connectors — including Trade Republic (`tr-auth`, Chromium). To sync any browser-based connector on SQLite, enable its Compose profile in `COMPOSE_PROFILES` (or `all-connectors`) and set `APP_SIDECAR_API_KEY` in `docker/.env`:
 
-- **Chromium profiles (8):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `tr` (Trade Republic)
+- **Chromium profiles (9):** `amundi`, `banque-populaire`, `bourse-direct`, `caisse-epargne`, `corum`, `fortuneo`, `lbp`, `saxo`, `tr` (Trade Republic)
 - **Camoufox profiles (3):** `amex`, `bnp`, `revolut`
 
 With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts only the `app` container. Sidecar URLs still come from `backend-rs/src/sidecars.tsv` (for example `TR_AUTH_URL` defaults to `http://tr-auth:8001` on the Compose `default` network). Compose passes `APP_SIDECAR_API_KEY` to `app` and to each sidecar, and `app` sends it in the `X-Picsou-Sidecar-Key` header. Unlike `docker/docker-compose.yml`, `docker/compose.sqlite.yml` declares no `networks:` key on `app` and no `fortuneo-auth-net` / `fortuneo-egress` split: `fortuneo-auth` stays on the Compose `default` network like the other browser sidecars, and `revolut-auth` keeps the `revolut_profiles` volume. If a Compose override places `app` on an external reverse-proxy network (such as `proxy`) and enables a browser connector profile, keep `default` in the override (`networks: [default, proxy]`) so `app` can still reach the sidecars.
@@ -249,7 +250,7 @@ With no profile set, `docker compose -f docker/compose.sqlite.yml up -d` starts 
 ### Sidecar shared secret — `APP_SIDECAR_API_KEY`
 
 The backend and every `*-auth` sidecar (Trade Republic, Revolut, BoursoBank, Caisse d'Epargne, Banque Populaire,
-Bourse Direct, Amundi, Fortuneo, DEGIRO, AMEX, CORUM, Sofidy, Crédit Mutuel / CIC
+Bourse Direct, Amundi, Fortuneo, Saxo, DEGIRO, AMEX, CORUM, Sofidy, Crédit Mutuel / CIC
 Épargne Salariale, CIC online banking) share one secret.
 Generate it with `openssl rand -base64 32`. `docker/docker-compose.yml` and `docker/compose.sqlite.yml` forward it
 explicitly to the app and to every sidecar service. It is required only when a
@@ -497,6 +498,7 @@ and HTTPS API response through the deployment script.
 - `services/tr-auth/Dockerfile` — tr-auth sidecar image
 - `services/bourse-direct-auth/Dockerfile` — Bourse Direct sidecar image
 - `services/fortuneo-auth/Dockerfile` — Fortuneo sidecar image
+- `services/saxo-auth/Dockerfile` — Saxo sidecar image
 - `docker/Dockerfile` — non-root runtime stage, the Rust backend as PID 1 (secrets: `backend-rs/src/crypto`, trusted proxy: `backend-rs/src/config.rs`)
 
 ### Flow
@@ -516,6 +518,7 @@ docker compose -f docker/docker-compose.yml up        # COMPOSE_PROFILES selects
   → banque-populaire-auth (uvicorn:8001, internal only)
   → bnp-auth (uvicorn:8001, internal only)
   → fortuneo-auth (uvicorn:8001, internal only)
+  → saxo-auth (uvicorn:8001, internal only)
   → corum-auth (uvicorn:8001, internal only)
   → sofidy-auth (uvicorn:8001, internal only)
   → cmes-auth (uvicorn:8001, internal only)

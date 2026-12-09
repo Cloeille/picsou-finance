@@ -290,6 +290,7 @@ impl SidecarSession {
             | SidecarBank::BourseDirect
             | SidecarBank::Bourso
             | SidecarBank::Fortuneo
+            | SidecarBank::Saxo
             | SidecarBank::Sofidy => error == SessionExpired,
         }
     }

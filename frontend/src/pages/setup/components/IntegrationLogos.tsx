@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react'
+import { useId, type ComponentType } from 'react'
 import type { IntegrationKey } from '@/stores/setup-flow-store'
 
 interface LogoProps {
@@ -211,6 +211,30 @@ export function IbkrLogo({ className }: LogoProps) {
     <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
       <path d="M5 20.5 14.2 3.5v17H5Z" />
       <circle cx="17.8" cy="14.2" r="2.7" />
+    </svg>
+  )
+}
+
+/**
+ * Saxo — the SAXO wordmark knocked out of its square tile, after the "be invested" brand image.
+ * The mask id comes from `useId` so two instances on one page never share a mask.
+ */
+export function SaxoLogo({ className }: LogoProps) {
+  const maskId = useId()
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+        <rect width="24" height="24" fill="#fff" />
+        <g fill="none" stroke="#000" strokeWidth="1.2">
+          <path d="M5.3 10.5C5 10 4.5 9.7 3.9 9.7c-.9 0-1.4.5-1.4 1.1 0 1.4 2.9.8 2.9 2.4 0 .7-.6 1.1-1.5 1.1-.7 0-1.3-.3-1.6-.8" />
+          <ellipse cx="19.8" cy="12" rx="2" ry="2.3" />
+        </g>
+        <path
+          fill="#000"
+          d="m6.5 14.9 2.4-5.8 2.4 5.8H9.8l-.9-2.2-.9 2.2H6.5Zm5.5-5.8h1.6l1.2 1.8 1.2-1.8h1.6l-2 2.9 2 2.9H16l-1.2-1.8-1.2 1.8H12l2-2.9-2-2.9Z"
+        />
+      </mask>
+      <rect x="0.5" y="0.5" width="23" height="23" rx="3" mask={`url(#${maskId})`} />
     </svg>
   )
 }

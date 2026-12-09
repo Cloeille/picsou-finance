@@ -23,6 +23,7 @@ import {
   LaBanquePostaleLogo,
   NatixisLogo,
   RevolutLogo,
+  SaxoLogo,
   SimplefinLogo,
   SofidyLogo,
   TradeRepublicLogo,
@@ -38,13 +39,13 @@ export const ADD_ACCOUNT_CATEGORIES: AddAccountCategory[] = ['all', 'banks', 'in
 
 export type SyncConnectorId =
   | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisse-epargne' | 'banque-populaire' | 'cic'
-  | 'revolut' | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourse-direct' | 'degiro' | 'ibkr' | 'amundi'
+  | 'revolut' | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourse-direct' | 'degiro' | 'ibkr' | 'saxo' | 'amundi'
   | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'louve' | 'finary' | 'actual'
   | 'homebank' | 'visibility' | 'yomoni'
 
 export type AddAccountSourceKey =
   | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisseEpargne' | 'banquePopulaire' | 'revolut'
-  | 'amex' | 'wise' | 'simplefin' | 'yomoni' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'amundi' | 'natixis'
+  | 'amex' | 'wise' | 'simplefin' | 'yomoni' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'saxo' | 'amundi' | 'natixis'
   | 'corum' | 'sofidy' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
 
 export interface ConnectorSearchable {
@@ -102,6 +103,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'bourse-direct', syncCategory: 'investing', labelKey: 'sync.bourseDirect.title', descKey: 'addAccount.desc.bourseDirect', icon: BourseDirectLogo, keywords: 'bourse direct pea cto', addAccount: { key: 'bourseDirect', category: 'investing' } },
   { id: 'degiro', syncCategory: 'investing', labelKey: 'sync.degiro.title', descKey: 'addAccount.desc.degiro', icon: DegiroLogo, keywords: 'degiro courtier', addAccount: { key: 'degiro', category: 'investing' } },
   { id: 'ibkr', syncCategory: 'investing', labelKey: 'sync.ibkr.title', descKey: 'addAccount.desc.ibkr', icon: IbkrLogo, keywords: 'ibkr interactive brokers flex', addAccount: { key: 'ibkr', category: 'investing' } },
+  { id: 'saxo', syncCategory: 'investing', labelKey: 'sync.saxo.title', descKey: 'addAccount.desc.saxo', icon: SaxoLogo, keywords: 'saxo saxoinvestor saxo banque saxo bank', addAccount: { key: 'saxo', category: 'investing' } },
   { id: 'amundi', syncCategory: 'investing', labelKey: 'sync.amundi.title', descKey: 'addAccount.desc.amundi', icon: AmundiLogo, keywords: 'amundi epargne salariale pee per', addAccount: { key: 'amundi', category: 'investing' } },
   { id: 'cmes', syncCategory: 'investing', labelKey: 'sync.cmes.title', icon: CmesLogo, keywords: 'cmes credit mutuel cic epargne salariale' },
   { id: 'natixis', syncCategory: 'investing', labelKey: 'sync.natixis.title', descKey: 'addAccount.desc.natixis', icon: NatixisLogo, keywords: 'natixis interepargne pee per', addAccount: { key: 'natixis', category: 'investing' } },

@@ -13,6 +13,7 @@ import {
   fortuneoApi,
   lbpApi,
   bnpApi,
+  saxoApi,
   sofidyApi,
 } from './api'
 import type { SidecarApi } from './api'
@@ -182,6 +183,12 @@ export const sidecarProviders = {
     queryKey: syncKeys.amundi(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
     ...loginFlow(amundiApi),
+  },
+
+  saxo: {
+    queryKey: syncKeys.saxo(),
+    refreshOnSuccess: PORTFOLIO_VIEWS,
+    ...loginFlow(saxoApi),
   },
 
   cmes: {

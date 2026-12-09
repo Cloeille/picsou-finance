@@ -87,6 +87,8 @@ function mockStatusEndpoints(exchanges: unknown[] = []) {
         return Promise.resolve({ data: corumStatus })
       case '/cmes/status':
         return Promise.resolve({ data: cmesStatus })
+      case '/saxo/status':
+        return Promise.resolve({ data: saxoStatus })
       case '/natixis/status':
         return Promise.resolve({ data: natixisStatus })
       case '/cic/status':
@@ -142,6 +144,7 @@ let corumStatus: Record<string, unknown>
 let sofidyStatus: Record<string, unknown>
 let cmesStatus: Record<string, unknown>
 let natixisStatus: Record<string, unknown>
+let saxoStatus: Record<string, unknown>
 let cicStatus: Record<string, unknown>
 let lbpStatus: Record<string, unknown>
 const TR_NO_SESSION = { isActive: false, syncStatus: 'IDLE', lastSyncError: null, lastSyncStartedAt: '2026-07-07T08:00:00Z', lastSyncCompletedAt: null, maskedPhone: null }
@@ -237,6 +240,7 @@ function resetFixtures() {
   corumStatus = AMUNDI_INACTIVE
   sofidyStatus = AMUNDI_INACTIVE
   cmesStatus = AMUNDI_INACTIVE
+  saxoStatus = AMUNDI_INACTIVE
   natixisStatus = AMUNDI_INACTIVE
   cicStatus = AMUNDI_INACTIVE
   lbpStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0, savedIdentifier: null }
@@ -831,6 +835,24 @@ describe('SyncAllModal session providers', () => {
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=cmes'))
     expect(apiPost).not.toHaveBeenCalledWith('/cmes/sync')
+  })
+
+  /** Saxo stamps no account before its first sync succeeds: a failed one must stay re-authenticatable. */
+  it('keeps a Saxo session whose first sync failed before creating any account', async () => {
+    saxoStatus = { ...AMUNDI_INACTIVE, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED' }
+    renderModal()
+
+    const row = (await screen.findByText('Saxo')).closest('[data-slot="card"]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sync?tab=saxo'))
+    expect(apiPost).not.toHaveBeenCalledWith('/saxo/sync')
+  })
+
+  it('hides Saxo with no session and no account', async () => {
+    renderModal()
+
+    expect(await screen.findByText('Trade Republic')).toBeInTheDocument()
+    expect(screen.queryByText('Saxo')).not.toBeInTheDocument()
   })
 
   it('hides Crédit Mutuel / CIC Épargne Salariale with no session and no account', async () => {

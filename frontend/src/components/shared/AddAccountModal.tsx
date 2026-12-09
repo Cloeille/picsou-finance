@@ -24,6 +24,7 @@ import { LbpPanel } from '@/components/sync/LbpPanel'
 import { BnpPanel } from '@/components/sync/BnpPanel'
 import { DegiroPanel } from '@/components/sync/DegiroPanel'
 import { AmundiPanel } from '@/components/sync/AmundiPanel'
+import { SaxoPanel } from '@/components/sync/SaxoPanel'
 import { NatixisPanel } from '@/components/sync/NatixisPanel'
 import { FortuneoPanel } from '@/components/sync/FortuneoPanel'
 import { AmexPanel } from '@/components/sync/AmexPanel'
@@ -79,6 +80,7 @@ const PANEL_STEPS: Partial<Record<WizardStep, ComponentType<{ onConnected?: () =
   simplefin: SimplefinPanel,
   wise: WisePanel,
   yomoni: YomoniPanel,
+  saxo: SaxoPanel,
   amundi: AmundiPanel,
   natixis: NatixisPanel,
   fortuneo: FortuneoPanel,
