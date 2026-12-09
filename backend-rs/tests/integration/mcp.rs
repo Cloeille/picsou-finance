@@ -1708,7 +1708,7 @@ async fn goal_and_insight_tools_lifecycle() {
         .await;
     assert!(nw.is_array());
     let pnl = mcp
-        .call_tool_json(12, "get_profit_and_loss", json!({}))
+        .call_tool_json(12, "get_profit_and_loss", json!({ "accountIds": [acc_id] }))
         .await;
     assert_eq!(
         pnl["total"]
@@ -1729,6 +1729,61 @@ async fn goal_and_insight_tools_lifecycle() {
         .call_tool_ok(15, "get_price", json!({ "ticker": "AAPL" }))
         .await;
     assert_eq!(aapl, "185.5");
+}
+
+#[tokio::test]
+async fn profit_and_loss_defaults_to_the_accounts_that_hold_positions() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("pnl-alice", "pass12345678").await;
+    let livret: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Livret A', 'LIVRET_A', 'EUR', 5000, true, '#111111') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let pea: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'PEA', 'PEA', 'EUR', 0, true, '#222222') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in) VALUES ($1, 'REG', 2, 40)",
+    )
+    .bind(pea)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES ('REG', $1, 60)",
+    )
+    .bind(NaiveDate::from_ymd_opt(2026, 1, 15).unwrap())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app.create_access_key(uid, &["dashboard:read"]).await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let dec = |v: &Value| v.to_string().parse::<rust_decimal::Decimal>().unwrap();
+
+    let default = mcp
+        .call_tool_json(2, "get_profit_and_loss", json!({}))
+        .await;
+    assert_eq!(dec(&default["total"]), rust_decimal::Decimal::from(120));
+    assert_eq!(dec(&default["invested"]), rust_decimal::Decimal::from(80));
+    assert_eq!(dec(&default["pnl"]), rust_decimal::Decimal::from(40));
+
+    let explicit = mcp
+        .call_tool_json(3, "get_profit_and_loss", json!({ "accountIds": [livret] }))
+        .await;
+    assert_eq!(dec(&explicit["total"]), rust_decimal::Decimal::from(5000));
 }
 
 #[tokio::test]

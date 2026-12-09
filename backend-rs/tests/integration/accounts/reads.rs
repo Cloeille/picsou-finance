@@ -325,6 +325,57 @@ async fn pnl_range_keeps_crypto_isolated_from_equity_and_matches_lowercase_ticke
 }
 
 #[tokio::test]
+async fn pnl_leaves_out_only_the_insurer_contract_without_a_cost_basis() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let pea = account(&app, me, "PEA", "PEA", "0").await;
+    let per = account(&app, me, "PER", "PER", "1050").await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET provider = 'Caisse d''Epargne', is_manual = false WHERE id = {per}; \
+             INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in) \
+             VALUES ({pea}, 'REG', 2, 40); \
+             INSERT INTO account_holding (account_id, ticker, quantity, provider_value_eur) \
+             VALUES ({per}, 'UC-1', 10, 1050); \
+             INSERT INTO price_snapshot (ticker, date, price_eur) VALUES \
+             ('REG', '2025-12-16', 50), ('REG', '2026-01-14', 60);"
+        ),
+    )
+    .await;
+    let admin = app.login_admin().await;
+
+    let both = admin
+        .get(&format!(
+            "/api/history/pnl?accountIds={pea},{per}&from=2025-12-16"
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(d(&num(&both["invested"])), d("80"));
+    assert_eq!(d(&num(&both["pnl"])), d("40"));
+    assert_eq!(num(&both["pnlPercent"]), "50.0");
+    assert_eq!(d(&num(&both["rangePnl"])), d("20"));
+    assert_eq!(both["excludedAccountIds"], json!([per]));
+
+    let per_only = admin
+        .get(&format!("/api/history/pnl?accountIds={per}"))
+        .send()
+        .await
+        .json();
+    assert!(per_only.get("pnl").is_none(), "{per_only}");
+    assert!(per_only.get("invested").is_none(), "{per_only}");
+    assert_eq!(per_only["excludedAccountIds"], json!([per]));
+
+    let pea_only = admin
+        .get(&format!("/api/history/pnl?accountIds={pea}"))
+        .send()
+        .await
+        .json();
+    assert!(pea_only.get("excludedAccountIds").is_none(), "{pea_only}");
+}
+
+#[tokio::test]
 async fn intraday_batches_insurer_snapshots_today_cash_snapshots_and_live_fallback() {
     let app = TestApp::with_admin().await;
     let me = admin_member(&app).await;
