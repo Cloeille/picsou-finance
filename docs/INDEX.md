@@ -152,6 +152,7 @@
 | Trade Republic — Holdings deduplication | 2026-05-18 | [trade-republic-holding-deduplication.md](./features/trade-republic-holding-deduplication.md) |
 | ISIN → Ticker conversion | 2026-08-10 | [ISIN_TO_TICKER_CONVERSION.md](./features/ISIN_TO_TICKER_CONVERSION.md) |
 | Pricing by ISIN | 2026-11-25 | [isin-pricing.md](./features/isin-pricing.md) |
+| Price alias (a line follows another instrument's price) | 2026-12-02 | [price-alias.md](./features/price-alias.md) |
 | Encryption at rest | 2026-04-08 | [encryption-at-rest.md](./features/encryption-at-rest.md) |
 | Crypto tracking and exchange adapters | 2026-11-20 | [crypto-tracking.md](./features/crypto-tracking.md) |
 | Wealth pyramid (Analysis) | 2026-12-01 | [wealth-pyramid.md](./features/wealth-pyramid.md) |

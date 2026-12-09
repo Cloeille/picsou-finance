@@ -108,10 +108,20 @@ pub async fn price_backfill(state: &AppState) -> AppResult<usize> {
             .difference(&crypto)
             .cloned()
             .collect();
-    let isins: BTreeSet<String> = holdings::distinct_isins(&state.db)
+    let mut isins: BTreeSet<String> = holdings::distinct_isins(&state.db)
         .await?
         .into_iter()
         .collect();
+    // The instruments price aliases follow (#1034): their history draws the lines that follow
+    // them, so it is fetched like a held line's.
+    let mut other = other;
+    for target in crate::accounts::price_alias::all_targets(&state.db).await? {
+        if crate::ledger::instrument::is_isin(&target) {
+            isins.insert(target);
+        } else if !crypto.contains(&target) {
+            other.insert(target);
+        }
+    }
     if crypto.is_empty() && other.is_empty() && isins.is_empty() {
         tracing::debug!("No holding tickers found — skipping price backfill");
         return Ok(0);
