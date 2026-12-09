@@ -330,6 +330,26 @@ pub async fn find<'e>(
     )
 }
 
+/// Every row of the member at this bank, oldest first. Only Caisse d'Epargne and Banque Populaire
+/// can hold more than one (V167).
+pub async fn find_all<'e>(
+    db: impl DbExec<'e>,
+    bank: SidecarBank,
+    member_id: i64,
+) -> sqlx::Result<Vec<SidecarSession>> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM sidecar_session WHERE bank = $1 AND member_id = $2 ORDER BY created_at, id"
+    );
+    db::query_as::<Row>(&sql)
+        .bind(bank.as_str())
+        .bind(member_id)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(SidecarSession::try_from)
+        .collect()
+}
+
 /// findByBankAndMemberIdForUpdate.
 pub async fn find_for_update<'e>(
     db: impl DbExec<'e>,

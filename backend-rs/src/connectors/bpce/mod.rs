@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::db::DbHandle;
+use crate::db::{AsDbHandle, DbHandle};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -420,17 +420,40 @@ pub async fn complete(
     if members::find_by_id(&mut tx, member_id).await?.is_none() {
         return Err(AppError::NotFound("Family member not found".to_owned()));
     }
-    if let Some(previous) = session::find_for_update(&mut tx, bank.codes, member_id).await? {
-        session::delete(&mut tx, previous.id).await?;
+    let SessionSeed {
+        encrypted_credentials,
+        region,
+    } = pending.seed;
+    // The connection holding this identifier at this region is replaced, any other login adds
+    // one. Matched here, under the write lock, so two logins racing with one identifier still
+    // leave a single row.
+    let identifier = encrypted_credentials
+        .as_deref()
+        .and_then(|c| read_customer_id(state, bank, c));
+    if let Some(identifier) = identifier {
+        for row in session::find_all(&mut tx, bank.codes, member_id).await? {
+            let holds = row.region == region
+                && row
+                    .encrypted_credentials
+                    .as_deref()
+                    .and_then(|c| read_customer_id(state, bank, c))
+                    .is_some_and(|stored| stored == identifier);
+            if holds
+                && let Some(previous) =
+                    locked_row(&mut tx.as_handle(), bank, member_id, row.id).await?
+            {
+                session::delete(&mut tx, previous.id).await?;
+            }
+        }
     }
     let now = state.clock.now();
     let draft = NewSession {
         bank: bank.codes,
         member_id,
         session_state: state.crypto.encrypt(&plain_state)?,
-        encrypted_credentials: pending.seed.encrypted_credentials,
+        encrypted_credentials,
         unsupported_contracts: None,
-        region: pending.seed.region,
+        region,
         validated_at: now,
     };
     session::insert(&mut tx, &draft, now).await?;
@@ -438,32 +461,126 @@ pub async fn complete(
     Ok(())
 }
 
-/// Queues an import of the stored session; one already in flight is left alone.
+/// The member's row `id` at this bank, locked; None when it is gone or belongs to another bank.
+async fn locked_row(
+    conn: &mut DbHandle<'_>,
+    bank: &Bank,
+    member_id: i64,
+    id: i64,
+) -> sqlx::Result<Option<SidecarSession>> {
+    Ok(session::find_by_id_for_update(&mut *conn, id, member_id)
+        .await?
+        .filter(|s| s.bank == bank.codes))
+}
+
+/// Queues an import of every active connection that is not already in flight; the single
+/// worker runs them one after the other. Answers the aggregate status as it stands once queued.
 pub async fn queue_sync(
     state: &AppState,
     bank: &'static Bank,
     member_id: i64,
 ) -> AppResult<StatusResponse> {
-    let session = bank.template().queue(state, member_id, false).await?;
-    Ok(status_of(state, bank, &session))
+    let label = bank.provider();
+    let mut tx = state.db.begin().await?;
+    let mut rows = Vec::new();
+    for row in session::find_all(&mut tx, bank.codes, member_id).await? {
+        if let Some(locked) = locked_row(&mut tx.as_handle(), bank, member_id, row.id).await? {
+            rows.push(locked);
+        }
+    }
+    if rows.is_empty() {
+        return Err(error(
+            SidecarErrorCode::SessionExpired,
+            format!("No active {label} session. Please reconnect."),
+        )
+        .into());
+    }
+    if !rows.iter().any(|r| r.active) {
+        return Err(error(
+            SidecarErrorCode::SessionExpired,
+            format!("The {label} session expired. Please reconnect."),
+        )
+        .into());
+    }
+    let now = state.clock.now();
+    let mut jobs = Vec::new();
+    let mut unreadable = false;
+    for row in rows
+        .iter_mut()
+        .filter(|r| r.active && !r.is_sync_in_flight())
+    {
+        row.mark_queued()?;
+        match state.crypto.decrypt(&row.session_state) {
+            Ok(plain_state) => jobs.push(SyncJob {
+                session_id: row.id,
+                member_id,
+                plain_state,
+                history: false,
+            }),
+            Err(_) => {
+                // Unreadable (wrong key, corrupted): this connection is dead, not a server fault.
+                row.mark_failed(SidecarErrorCode::InvalidSessionState, now)?;
+                tracing::warn!(
+                    "Stored {label} session is unreadable (member={member_id}; type=CryptoError)"
+                );
+                unreadable = true;
+            }
+        }
+        session::save(&mut tx, row, now).await?;
+    }
+    tx.commit().await?;
+    // A bad row is only an error when nothing else was queued or is still running.
+    if unreadable && !rows.iter().any(SidecarSession::is_sync_in_flight) {
+        return Err(error(
+            SidecarErrorCode::InvalidSessionState,
+            format!("The stored {label} session is unusable. Please reconnect."),
+        )
+        .into());
+    }
+    // Read before the jobs start, so the answer never races with their first transition.
+    let status = aggregate(rows.iter().map(|r| status_of(state, bank, r)).collect());
+    // Every job is handed over even when one is refused: a refused one is recorded as failed,
+    // and the others must not stay QUEUED behind it.
+    let template = bank.template();
+    let mut refused = None;
+    for job in jobs {
+        if let Err(e) = template.submit(state, job) {
+            refused.get_or_insert(e);
+        }
+    }
+    refused.map_or(Ok(status), Err)
 }
 
+/// One status for all the member's connections, see [`aggregate`].
 pub async fn get_status(
     state: &AppState,
     bank: &Bank,
     member_id: i64,
 ) -> AppResult<StatusResponse> {
-    Ok(session::find(&state.db, bank.codes, member_id)
-        .await?
-        .map_or_else(StatusResponse::inactive, |s| status_of(state, bank, &s)))
+    Ok(aggregate(list_statuses(state, bank, member_id).await?))
 }
 
-/// Deletes the stored session (the bank session itself is not revoked) and cancels any login in
-/// flight, so an approval on the phone after this stores nothing. Whether a session was deleted.
+/// One status per connection, oldest first.
+pub async fn list_statuses(
+    state: &AppState,
+    bank: &Bank,
+    member_id: i64,
+) -> AppResult<Vec<StatusResponse>> {
+    Ok(session::find_all(&state.db, bank.codes, member_id)
+        .await?
+        .iter()
+        .map(|s| status_of(state, bank, s))
+        .collect())
+}
+
+/// Deletes the connection `session_id`, or every connection of the member when None (the bank
+/// session itself is not revoked), and cancels every login of the member in flight, so an
+/// approval on the phone after this stores nothing. Whether a session was deleted.
 pub async fn clear_session(
     state: &AppState,
-    bank: &'static Bank,
+    bank: &Bank,
     member_id: i64,
+    session_id: Option<i64>,
 ) -> AppResult<bool> {
     let logins = logins(state, bank);
     let _write = logins.write.lock().await;
@@ -472,7 +589,24 @@ pub async fn clear_session(
         *guard.generations.entry(member_id).or_insert(0) += 1;
         guard.pending.retain(|_, p| p.member_id != member_id);
     }
-    bank.template().clear(state, member_id).await
+    let mut tx = state.db.begin().await?;
+    let ids = match session_id {
+        Some(id) => vec![id],
+        None => session::find_all(&mut tx, bank.codes, member_id)
+            .await?
+            .iter()
+            .map(|s| s.id)
+            .collect(),
+    };
+    let mut removed = false;
+    for id in ids {
+        if let Some(row) = locked_row(&mut tx.as_handle(), bank, member_id, id).await? {
+            session::delete(&mut tx, row.id).await?;
+            removed = true;
+        }
+    }
+    tx.commit().await?;
+    Ok(removed)
 }
 
 /// Persisted QUEUED or RUNNING syncs cannot survive a restart: they become a retryable failure.
@@ -569,11 +703,13 @@ fn parse_unsupported(bank: &Bank, json: Option<&str>) -> Vec<UnsupportedContract
     }
 }
 
-/// SessionStatusResponse of the BPCE banks.
+/// SessionStatusResponse of the BPCE banks: one connection's, or the aggregate of all of them.
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusResponse {
+    /// The connection's row id; None for the aggregate of several and for no connection.
+    pub id: Option<i64>,
     pub is_active: bool,
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
@@ -583,11 +719,14 @@ pub struct StatusResponse {
     /// An identifier is remembered: a reconnect can send a blank one. Never the value itself.
     pub remembered: bool,
     pub unsupported_count: usize,
+    /// The last 3 characters of the stored identifier, to tell connections apart; never more.
+    pub identifier_hint: Option<String>,
 }
 
 impl StatusResponse {
     fn inactive() -> Self {
         Self {
+            id: None,
             is_active: false,
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
@@ -596,13 +735,72 @@ impl StatusResponse {
             unsupported: Vec::new(),
             remembered: false,
             unsupported_count: 0,
+            identifier_hint: None,
         }
     }
 }
 
+/// None is inactive and one is itself. Several are active when any is, and their sync state is
+/// RUNNING, then QUEUED, then FAILED (with the first failed row's error), then SUCCESS; they carry
+/// no id, hint or remembered flag, since no single identifier speaks for them.
+fn aggregate(mut rows: Vec<StatusResponse>) -> StatusResponse {
+    if rows.len() <= 1 {
+        return rows.pop().unwrap_or_else(StatusResponse::inactive);
+    }
+    let sync_status = [
+        SidecarSyncStatus::Running,
+        SidecarSyncStatus::Queued,
+        SidecarSyncStatus::Failed,
+        SidecarSyncStatus::Success,
+    ]
+    .into_iter()
+    .find(|wanted| rows.iter().any(|r| r.sync_status == *wanted))
+    .unwrap_or(SidecarSyncStatus::Idle);
+    let last_sync_error = if sync_status == SidecarSyncStatus::Failed {
+        rows.iter()
+            .find(|r| r.sync_status == SidecarSyncStatus::Failed)
+            .and_then(|r| r.last_sync_error)
+    } else {
+        None
+    };
+    // A contract seen through two connections is one contract.
+    let mut unsupported: Vec<UnsupportedContract> = Vec::new();
+    for contract in rows.iter().flat_map(|r| r.unsupported.iter()) {
+        if !unsupported.contains(contract) {
+            unsupported.push(contract.clone());
+        }
+    }
+    StatusResponse {
+        id: None,
+        is_active: rows.iter().any(|r| r.is_active),
+        sync_status,
+        last_sync_started_at: rows.iter().filter_map(|r| r.last_sync_started_at).max(),
+        last_sync_completed_at: rows.iter().filter_map(|r| r.last_sync_completed_at).max(),
+        last_sync_error,
+        unsupported_count: unsupported.len(),
+        unsupported,
+        remembered: false,
+        identifier_hint: None,
+    }
+}
+
+/// Identifiers shorter than this get no hint: three characters would give most of them away.
+const HINT_MIN_LENGTH: usize = 6;
+
+/// The last three characters of an identifier: enough to tell connections apart.
+fn hint(customer_id: &str) -> Option<String> {
+    let chars: Vec<char> = customer_id.chars().collect();
+    (chars.len() >= HINT_MIN_LENGTH).then(|| chars[chars.len() - 3..].iter().collect())
+}
+
 fn status_of(state: &AppState, bank: &Bank, session: &SidecarSession) -> StatusResponse {
     let unsupported = parse_unsupported(bank, session.unsupported_contracts.as_deref());
+    let customer_id = session
+        .encrypted_credentials
+        .as_deref()
+        .and_then(|c| read_customer_id(state, bank, c));
     StatusResponse {
+        id: Some(session.id),
         is_active: session.active,
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
@@ -610,18 +808,17 @@ fn status_of(state: &AppState, bank: &Bank, session: &SidecarSession) -> StatusR
         last_sync_error: session.last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,
-        remembered: session
-            .encrypted_credentials
-            .as_deref()
-            .is_some_and(|c| read_customer_id(state, bank, c).is_some()),
+        remembered: customer_id.is_some(),
+        identifier_hint: customer_id.as_deref().and_then(hint),
     }
 }
 
-/// The identifier of the last successful login, the region it was used at, and the ciphertext
-/// it was read from.
+/// The identifier of the last successful login, the region it was used at, the connection that
+/// holds them and the ciphertext it was read from.
 pub struct StoredLogin {
     pub customer_id: String,
     pub region: Option<String>,
+    pub session_id: i64,
     pub ciphertext: String,
 }
 
@@ -631,20 +828,23 @@ impl fmt::Debug for StoredLogin {
     }
 }
 
-/// The remembered login, or INVALID_CREDENTIALS when there is none or it cannot be read (an
-/// unreadable one is forgotten).
+/// The login remembered by the member's only connection, or INVALID_CREDENTIALS when there is
+/// none, it cannot be read (an unreadable one is forgotten), or there are several connections.
 pub async fn stored_login(state: &AppState, bank: &Bank, member_id: i64) -> AppResult<StoredLogin> {
-    if let Some(session) = session::find(&state.db, bank.codes, member_id).await?
+    let mut rows = session::find_all(&state.db, bank.codes, member_id).await?;
+    if rows.len() == 1
+        && let Some(session) = rows.pop()
         && let Some(encrypted) = session.encrypted_credentials
     {
         if let Some(customer_id) = read_customer_id(state, bank, &encrypted) {
             return Ok(StoredLogin {
                 customer_id,
                 region: session.region,
+                session_id: session.id,
                 ciphertext: encrypted,
             });
         }
-        forget_customer_id(state, bank, member_id, &encrypted).await?;
+        forget_customer_id(state, bank, member_id, session.id, &encrypted).await?;
     }
     Err(error(
         SidecarErrorCode::InvalidCredentials,
@@ -686,16 +886,17 @@ fn read_customer_id(state: &AppState, bank: &Bank, encrypted: &str) -> Option<St
     }
 }
 
-/// Forgets the remembered identifier, but only if it is still the one that was read: a login
-/// that succeeded meanwhile stored a new ciphertext, which must survive.
+/// Forgets the identifier remembered by connection `session_id`, but only if it is still the one
+/// that was read: a login that succeeded meanwhile stored a new ciphertext, which must survive.
 pub async fn forget_customer_id(
     state: &AppState,
     bank: &Bank,
     member_id: i64,
+    session_id: i64,
     read_ciphertext: &str,
 ) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
-    if let Some(mut current) = session::find_for_update(&mut tx, bank.codes, member_id).await?
+    if let Some(mut current) = locked_row(&mut tx.as_handle(), bank, member_id, session_id).await?
         && current.encrypted_credentials.as_deref() == Some(read_ciphertext)
     {
         current.encrypted_credentials = None;
@@ -739,9 +940,10 @@ impl SyncStrategy for Strategy {
         let fetched = adapter::fetch_accounts(state, self.bank, &job.plain_state).await?;
         let snapshot = prepare::snapshot(state, self.bank, fetched).await?;
         // Read once per sync, after the snapshot was accepted: a refused snapshot costs no lookup.
-        let region = session::find(&state.db, self.bank.codes, job.member_id)
+        let region = session::find_all(&state.db, self.bank.codes, job.member_id)
             .await?
-            .filter(|s| s.id == job.session_id)
+            .into_iter()
+            .find(|s| s.id == job.session_id)
             .and_then(|s| s.region);
         let branding = (self.bank.branding)(region.as_deref());
         let logo_url = match branding.logo {

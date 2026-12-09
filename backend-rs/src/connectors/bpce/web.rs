@@ -2,6 +2,8 @@
 //! password typically, is refused, never ignored), the per-IP budgets with their Retry-After, and
 //! the keypad, complete, sync, status and session endpoints.
 
+use std::collections::HashMap;
+
 use axum::Json as AxumJson;
 use axum::extract::Request;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -196,9 +198,27 @@ pub async fn status(state: &AppState, bank: &Bank, member_id: i64) -> AppResult<
     Ok(AxumJson(super::get_status(state, bank, member_id).await?).into_response())
 }
 
-/// Forgets the stored session in Picsou only; the answer never claims the bank session ended.
-pub async fn clear(state: &AppState, bank: &'static Bank, member_id: i64) -> AppResult<Response> {
-    let removed = super::clear_session(state, bank, member_id).await?;
+/// One status per connection, oldest first, each with its id and identifier hint.
+pub async fn sessions(state: &AppState, bank: &Bank, member_id: i64) -> AppResult<Response> {
+    Ok(AxumJson(super::list_statuses(state, bank, member_id).await?).into_response())
+}
+
+/// Forgets one stored connection (`sessionId`), or all of them without it, in Picsou only; the
+/// answer never claims the bank session ended.
+pub async fn clear(
+    state: &AppState,
+    bank: &Bank,
+    member_id: i64,
+    query: &HashMap<String, String>,
+) -> AppResult<Response> {
+    // Only an absent key removes everything: a blank or malformed id is refused, never widened.
+    let session_id = match query.get("sessionId") {
+        None => None,
+        Some(raw) => Some(raw.trim().parse::<i64>().map_err(|_| {
+            AppError::BadRequest(format!("Failed to convert 'sessionId' with value: '{raw}'"))
+        })?),
+    };
+    let removed = super::clear_session(state, bank, member_id, session_id).await?;
     Ok(AxumJson(DeleteResponse {
         removed,
         bank_session_revoked: false,
