@@ -222,7 +222,7 @@ async fn set(
     .await?;
     tx.commit().await?;
     // Outside the transaction: the target's history must be there before the rebuild reads it.
-    backfill_target(&state, &target).await;
+    backfill_target(&state, auth.member_id, &upper, &target).await;
     rebuild(&state, auth.member_id, &upper).await;
     Ok(axum::Json(PriceAliasResponse {
         ticker: upper,
@@ -231,19 +231,31 @@ async fn set(
     }))
 }
 
-/// The days already drawn change with the price the line follows: rebuild them now. Never fatal:
-/// the alias is saved, and the next sync's reconstruction still uses it for new days.
 /// account_holding.ticker is VARCHAR(100) (V119); price_alias.ticker matches it.
 const MAX_TICKER_LENGTH: usize = 100;
 
-/// A year of the target's daily prices, by ISIN for an ISIN (Yahoo refuses them) and by ticker
-/// otherwise, as the startup backfill fetches a held line's. Never fatal: a failure only leaves
-/// the rebuild fewer days to draw, which a later sync's backfill fills.
-async fn backfill_target(state: &AppState, target: &str) {
+/// The target's daily prices from the line's first ledger row (a year at least), by ISIN for an
+/// ISIN (Yahoo refuses them) and by ticker otherwise, as the startup backfill fetches a held
+/// line's. A shorter history would drop every replayed day before it. Never fatal: a failure only
+/// leaves the rebuild fewer days to draw, which a later sync's backfill fills.
+async fn backfill_target(state: &AppState, member_id: i64, line: &str, target: &str) {
     let today = state.clock.today();
-    let from = today
+    let year_ago = today
         .checked_sub_months(chrono::Months::new(12))
         .unwrap_or(today);
+    let first_row: Option<chrono::NaiveDate> = db::query_scalar(
+        "SELECT MIN(t.date) FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+         WHERE a.member_id = $1 AND upper(t.ticker) = $2",
+    )
+    .bind(member_id)
+    .bind(line)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::warn!("Price alias: first ledger row of the line not read: {e}");
+        None
+    });
+    let from = first_row.map_or(year_ago, |first| first.min(year_ago));
     let key = std::collections::BTreeSet::from([target.to_owned()]);
     let prices = state.market.prices();
     if crate::ledger::instrument::is_isin(target) {
@@ -253,6 +265,8 @@ async fn backfill_target(state: &AppState, target: &str) {
     }
 }
 
+/// The days already drawn change with the price the line follows: rebuild them now. Never fatal:
+/// the alias is saved, and the next sync's reconstruction still uses it for new days.
 async fn rebuild(state: &AppState, member_id: i64, ticker: &str) {
     if let Err(e) =
         crate::ledger::reconstruct::rebuild_securities_history(state, member_id, ticker).await
