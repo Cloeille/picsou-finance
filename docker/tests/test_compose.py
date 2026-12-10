@@ -132,6 +132,12 @@ class ComposeAmexNetworkIsolationTest(unittest.TestCase):
                     self.assertRegex(match.group(1), r"(?m)^    driver: bridge$")
                     self.assertEqual(bool(re.search(r"(?m)^    internal: true$", match.group(1))), internal)
 
+    def test_amex_auth_gets_more_shared_memory_than_the_docker_default(self):
+        # Firefox crashes on the 64 MB /dev/shm default.
+        for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
+            with self.subTest(compose_file=compose_file.name):
+                self.assertRegex(service_block("amex-auth", compose_file), r"(?m)^    shm_size: 512m$")
+
     def test_no_other_sidecar_joins_the_amex_networks(self):
         for compose_file in (COMPOSE_FILE, SQLITE_COMPOSE_FILE):
             for name in service_names(compose_file):

@@ -85,20 +85,32 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- with $sc.persistence }}
-          {{- if .enabled }}
+          {{- $persist := and $sc.persistence $sc.persistence.enabled }}
+          {{- $shm := and $sc.shm $sc.shm.sizeLimit }}
+          {{- if or $persist $shm }}
           volumeMounts:
+            {{- if $persist }}
             - name: data
-              mountPath: {{ .mountPath }}
+              mountPath: {{ $sc.persistence.mountPath }}
+            {{- end }}
+            {{- if $shm }}
+            - name: dev-shm
+              mountPath: /dev/shm
+            {{- end }}
           {{- end }}
-          {{- end }}
-      {{- with $sc.persistence }}
-      {{- if .enabled }}
+      {{- if or $persist $shm }}
       volumes:
+        {{- if $persist }}
         - name: data
           persistentVolumeClaim:
-            claimName: {{ .existingClaim | default (printf "%s-data" $fullName) }}
-      {{- end }}
+            claimName: {{ $sc.persistence.existingClaim | default (printf "%s-data" $fullName) }}
+        {{- end }}
+        {{- if $shm }}
+        - name: dev-shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ $sc.shm.sizeLimit | quote }}
+        {{- end }}
       {{- end }}
       {{- with ($sc.nodeSelector | default $d.nodeSelector) }}
       nodeSelector:

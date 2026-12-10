@@ -466,7 +466,8 @@ missing from the chart with volumes, networks, `init` or more variables needs a
 chart change by hand.
 Every sidecar the chart already lists is checked against its own entry, and
 reported as `drift` when the entry misses what Compose has: volumes without
-`persistence.enabled`, `init: true` without `shareProcessNamespace: true`, or a
+`persistence.enabled`, `init: true` without `shareProcessNamespace: true`,
+`shm_size` without `shm.sizeLimit`, or a
 variable in neither `env` nor `extraEnv`. Compose networks are not compared:
 NetworkPolicies isolate every sidecar the same way. Other unsupported keys still
 warn. These checks detect missing chart capabilities, not equivalence of individual

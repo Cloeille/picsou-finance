@@ -315,6 +315,8 @@ services:
     # Reaps the Firefox processes the login leaves behind.
     init: true
     mem_limit: 1g
+    # Firefox needs more shared memory than Docker's 64 MB default. It counts against mem_limit.
+    shm_size: 512m
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -327,7 +329,8 @@ services:
       - amex-egress
 
 # amex-auth: its API is reachable by the app only; the egress network carries its outbound
-# traffic to AMEX.
+# traffic to AMEX. Compose cannot filter it: Helm applies the egress policy (see the ADR
+# docs/decisions/2026-11-26-amex-remote-browser-login.md).
 networks:
   amex-auth-net:
     driver: bridge
