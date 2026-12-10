@@ -17,6 +17,8 @@
     "DisableFeedbackCommands": true,
     "DisablePasswordReveal": true,
     "OfferToSaveLogins": false,
+    "PasswordManagerEnabled": false,
+    "DisableProfileImport": true,
     "DontCheckDefaultBrowser": true,
     "NoDefaultBookmarks": true
   }

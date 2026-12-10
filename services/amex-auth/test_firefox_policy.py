@@ -56,6 +56,10 @@ class FirefoxPolicyTest(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertFalse(any(_matches(pattern, url) for pattern in exceptions), url)
 
+    def test_the_password_manager_and_the_profile_import_are_disabled(self):
+        self.assertIs(self.policies["PasswordManagerEnabled"], False)
+        self.assertIs(self.policies["DisableProfileImport"], True)
+
     def test_the_file_selection_dialog_is_disabled(self):
         self.assertIs(self.policies["AllowFileSelectionDialogs"], False)
 
