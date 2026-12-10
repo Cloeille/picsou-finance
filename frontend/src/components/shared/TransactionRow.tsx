@@ -18,13 +18,16 @@ interface TransactionRowProps {
 
 /**
  * One ledger row. A CORUM Life operation shows its own label even when a merchant label exists;
- * a budget-neutral row carries an "in contract" badge to say it stays out of the budget.
+ * a budget-neutral row carries a badge to say it stays out of the budget: "in contract" for a
+ * CORUM Life operation, "not in budget" for any other.
  */
 export const TransactionRow = memo(function TransactionRow({ transaction: tx, logoUrlFor, onClick, index = 0, accountProvider }: TransactionRowProps) {
   const { t } = useTranslation()
-  const label = isCorumLifeOperation(tx, accountProvider)
+  const corum = isCorumLifeOperation(tx, accountProvider)
+  const label = corum
     ? transactionDescription(tx, t, accountProvider)
     : tx.merchantLabel || transactionDescription(tx, t, accountProvider)
+  const badge = corum ? 'inContract' : 'notInBudget'
   return (
     <div
       role={onClick ? 'button' : undefined}
@@ -55,10 +58,10 @@ export const TransactionRow = memo(function TransactionRow({ transaction: tx, lo
             </p>
             {tx.budgetNeutral && (
               <span
-                title={t('accounts.inContractHint')}
+                title={t(`accounts.${badge}Hint`)}
                 className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground shrink-0"
               >
-                {t('accounts.inContract')}
+                {t(`accounts.${badge}`)}
               </span>
             )}
             {tx.isManual && (
