@@ -1787,6 +1787,36 @@ async fn profit_and_loss_defaults_to_the_accounts_that_hold_positions() {
 }
 
 #[tokio::test]
+async fn profit_and_loss_is_zero_by_default_when_no_account_holds_positions() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("pnl-bob", "pass12345678").await;
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Livret A', 'LIVRET_A', 'EUR', 5000, true, '#111111')",
+    )
+    .bind(mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app.create_access_key(uid, &["dashboard:read"]).await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let dec = |v: &Value| v.to_string().parse::<rust_decimal::Decimal>().unwrap();
+
+    let default = mcp
+        .call_tool_json(2, "get_profit_and_loss", json!({}))
+        .await;
+    assert_eq!(dec(&default["total"]), rust_decimal::Decimal::ZERO);
+    assert_eq!(dec(&default["invested"]), rust_decimal::Decimal::ZERO);
+    assert_eq!(dec(&default["pnl"]), rust_decimal::Decimal::ZERO);
+    assert!(default.get("pnlPercent").is_none(), "{default}");
+    assert!(default.get("excludedAccountIds").is_none(), "{default}");
+}
+
+#[tokio::test]
 async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
     let app = TestApp::builder()
         .with_admin()

@@ -130,8 +130,9 @@ pub async fn call(
             let mut ids = resolve_account_ids(state, auth, account_ids).await?;
             if defaulted {
                 let mut conn = state.db.pool_handle();
-                let holdings = crate::ledger::holdings::find_by_accounts(&mut conn, &ids).await?;
-                ids.retain(|id| holdings.contains_key(id));
+                let held =
+                    crate::ledger::holdings::account_ids_with_holdings(&mut conn, &ids).await?;
+                ids.retain(|id| held.contains(id));
             }
             if ids.is_empty() {
                 let empty = crate::accounts::history::PnlResponse {
