@@ -120,6 +120,10 @@ pub struct SecurityInsightResponse {
     pub ticker: Option<String>,
     pub asset_type: String,
     pub composition: Option<EtfComposition>,
+    /// The sector key the ISIN's listing carried when it gave `asset_type`. The profile refresh
+    /// reads it here instead of asking the quote source again. Not part of the API.
+    #[serde(skip)]
+    pub listing_sector: Option<String>,
 }
 
 const CACHE_TTL_DAYS: i64 = 3;
@@ -145,6 +149,7 @@ pub async fn get_insight<'e>(
             ticker: Some(ticker.to_owned()),
             asset_type: "UNKNOWN".to_owned(),
             composition: None,
+            listing_sector: None,
         });
     }
     let upper = ticker.to_uppercase();
@@ -184,19 +189,19 @@ pub async fn get_insight<'e>(
     // to ask the type of. Still unknown here means no fund published a composition for it
     // either: what the quote source indexes under the ISIN says what it is, a share most of the
     // time. Only a valid ISIN is searched, so a 12-character symbol is never taken for one.
+    let mut listing_sector = None;
     if asset_type == "UNKNOWN"
         && let Some(listing_isin) = listing_isin.as_deref()
-        && let Some(kind) = seams
-            .instrument_types
-            .isin_instrument_type(listing_isin)
-            .await
+        && let Some(listing) = seams.instrument_types.isin_listing(listing_isin).await
     {
-        asset_type = asset_type_of(&kind);
+        asset_type = asset_type_of(&listing.instrument_type);
+        listing_sector = listing.sector;
     }
     let response = SecurityInsightResponse {
         ticker: Some(upper),
         asset_type: asset_type.to_owned(),
         composition,
+        listing_sector,
     };
     // Never cache an UNKNOWN result with no composition while the type provider is rate-limited;
     // otherwise a transient Yahoo 429 would pin the ticker to UNKNOWN for CACHE_TTL_DAYS.
@@ -556,7 +561,7 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
-    use crate::accounts::analysis::seams::InstrumentTypeSource;
+    use crate::accounts::analysis::seams::{InstrumentTypeSource, IsinListing};
     use crate::db::Db;
     use crate::db::sqlite::{SqliteDb, migrate};
 
@@ -1068,9 +1073,12 @@ mod tests {
             None
         }
 
-        async fn isin_instrument_type(&self, isin: &str) -> Option<String> {
+        async fn isin_listing(&self, isin: &str) -> Option<IsinListing> {
             self.asked.lock().unwrap().push(isin.to_owned());
-            Some(self.kind.to_owned())
+            Some(IsinListing {
+                instrument_type: self.kind.to_owned(),
+                sector: Some("consumer_cyclical".to_owned()),
+            })
         }
     }
 
@@ -1091,6 +1099,7 @@ mod tests {
             .unwrap();
         assert_eq!(resp.asset_type, "STOCK");
         assert!(resp.composition.is_none());
+        assert_eq!(resp.listing_sector.as_deref(), Some("consumer_cyclical"));
         assert_eq!(*types.asked.lock().unwrap(), ["FR0000121014"]);
     }
 

@@ -49,6 +49,11 @@ static SYMBOL: LazyLock<Regex> = LazyLock::new(|| {
 static ISIN_SHAPE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Z]{2}[A-Z0-9]{9}[A-Z0-9]$").expect("regex"));
 
+/// Yahoo's sector as the key the breakdowns use: lower-cased and underscored.
+fn sector_key(sector: &str) -> String {
+    sector.to_lowercase().replace(' ', "_")
+}
+
 /// The first sector the search quotes carry, as Yahoo spells it.
 fn listing_sector(quotes: &[Value]) -> Option<&str> {
     quotes
@@ -580,16 +585,17 @@ impl YahooFinance {
             });
             quotes
         };
-        listing_sector(&quotes).map(|s| s.to_lowercase().replace(' ', "_"))
+        listing_sector(&quotes).map(sector_key)
     }
 
-    /// The instrument type ("EQUITY", "ETF", "MUTUALFUND"...) of the security Yahoo indexes under
-    /// an ISIN, for a line held under its ISIN: the chart endpoint `instrument_type` reads takes
-    /// no ISIN. Yahoo files an exchange-traded commodity or note as a share on some exchanges, so
-    /// a fund on any listing is a fund, and "EQUITY" is believed only when a listing carries the
-    /// sector a share's has. None when `isin` is not one, on failure, without a match or when
-    /// nothing says what the security is.
-    pub async fn isin_instrument_type(&self, isin: &str) -> Option<String> {
+    /// What Yahoo indexes under an ISIN, for a line held under its ISIN (the chart endpoint
+    /// `instrument_type` reads takes no ISIN): the security's instrument type ("EQUITY", "ETF",
+    /// "MUTUALFUND"...) and the sector key its listings carry, read from one answer. Yahoo files
+    /// an exchange-traded commodity or note as a share on some exchanges, so a fund on any listing
+    /// is a fund, and "EQUITY" is believed only when a listing carries the sector a share's has.
+    /// None when `isin` is not one, on failure, without a match or when nothing says what the
+    /// security is.
+    pub async fn isin_listing(&self, isin: &str) -> Option<(String, Option<String>)> {
         let listings = self.isin_listings(isin).await?;
         let kinds: Vec<&str> = listings
             .iter()
@@ -605,10 +611,11 @@ impl YahooFinance {
                     .any(|f| kind.eq_ignore_ascii_case(f))
             })
             .or(kinds.first())?;
-        if kind.eq_ignore_ascii_case("EQUITY") && listing_sector(&listings).is_none() {
+        let sector = listing_sector(&listings).map(sector_key);
+        if kind.eq_ignore_ascii_case("EQUITY") && sector.is_none() {
             return None;
         }
-        Some((*kind).to_owned())
+        Some(((*kind).to_owned(), sector))
     }
 
     /// The quotes Yahoo indexes itself under an ISIN, in its relevance order: an ISIN names one

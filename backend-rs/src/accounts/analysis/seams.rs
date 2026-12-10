@@ -11,14 +11,23 @@ use async_trait::async_trait;
 use crate::accounts::analysis::profiles::RefreshRunner;
 use crate::accounts::security::{EtfComposition, InsightCache, SecurityRef};
 
+/// What a quote source indexes under an ISIN: the security's instrument type and, for a share,
+/// the sector key its listing carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IsinListing {
+    pub instrument_type: String,
+    pub sector: Option<String>,
+}
+
 /// YahooFinancePriceProvider.getInstrumentType.
 #[async_trait]
 pub trait InstrumentTypeSource: Send + Sync {
     async fn instrument_type(&self, upper_ticker: &str) -> Option<String>;
 
-    /// The instrument type of the security the provider indexes under an ISIN, for a line held
-    /// under its ISIN: such a line has no symbol to ask `instrument_type` about.
-    async fn isin_instrument_type(&self, _isin: &str) -> Option<String> {
+    /// What the provider indexes under an ISIN, for a line held under its ISIN: such a line has
+    /// no symbol to ask `instrument_type` about. One answer carries the type and the sector, so
+    /// the sector is never asked for a second time.
+    async fn isin_listing(&self, _isin: &str) -> Option<IsinListing> {
         None
     }
 

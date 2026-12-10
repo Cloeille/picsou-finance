@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::accounts::analysis::profiles::RefreshRunner;
 use crate::accounts::analysis::seams::{
-    EtfCompositionProvider, InstrumentTypeSource, SecurityProfileRefresher,
+    EtfCompositionProvider, InstrumentTypeSource, IsinListing, SecurityProfileRefresher,
 };
 use crate::accounts::positions::CryptoLogoRead;
 use crate::accounts::seams::{
@@ -734,8 +734,12 @@ impl InstrumentTypeSource for YahooInstrumentTypes {
         self.0.instrument_type(upper_ticker).await
     }
 
-    async fn isin_instrument_type(&self, isin: &str) -> Option<String> {
-        self.0.isin_instrument_type(isin).await
+    async fn isin_listing(&self, isin: &str) -> Option<IsinListing> {
+        let (instrument_type, sector) = self.0.isin_listing(isin).await?;
+        Some(IsinListing {
+            instrument_type,
+            sector,
+        })
     }
 
     fn rate_limited(&self) -> bool {
@@ -1109,7 +1113,11 @@ impl MarketSecurityProfiles {
             !slices.is_empty() || has_facts
         } else if insight.asset_type == "STOCK" {
             let mut sources: Vec<&'static str> = Vec::new();
-            let mut sector = self.yahoo.equity_sector(upper).await;
+            // The answer that said an ISIN is a share's carried its sector: it is not asked again.
+            let mut sector = insight.listing_sector.clone();
+            if sector.is_none() {
+                sector = self.yahoo.equity_sector(upper).await;
+            }
             if sector.is_none()
                 && let Some(known_isin) = isin.as_deref().filter(|i| *i != upper)
             {

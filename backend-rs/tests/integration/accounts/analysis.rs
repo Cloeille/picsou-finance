@@ -2736,6 +2736,9 @@ async fn profile_refresh_classifies_a_share_held_under_its_isin() {
                 "sector": "Consumer Cyclical"
             }]
         })))
+        // One answer says what the line is and gives its sector: asking again could fail and
+        // leave a share without the sector that was just read.
+        .expect(1)
         .mount(&yahoo)
         .await;
 
@@ -2809,6 +2812,9 @@ async fn profile_refresh_classifies_a_share_whose_ticker_yahoo_does_not_chart_by
                 "sector": "Consumer Cyclical"
             }]
         })))
+        // One answer says what the line is and gives its sector: asking again could fail and
+        // leave a share without the sector that was just read.
+        .expect(1)
         .mount(&yahoo)
         .await;
 

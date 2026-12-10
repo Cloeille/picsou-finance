@@ -27,7 +27,8 @@ Boursorama + justETF, then caches the result in memory for a few days.
   Only an ISIN whose check digit holds (`normalize_isin`) is searched, so a 12-character symbol
   is never taken for one. Yahoo files an exchange-traded commodity as `EQUITY` on some exchanges,
   so a fund type on any listing wins (an `ETF` without a composition), and `EQUITY` alone is
-  believed only when a listing carries a sector, as a share's does; otherwise the type stays
+  believed only when a listing carries a sector, as a share's does; that sector travels with the
+  insight (`listing_sector`, not serialised) for the profile refresh. Otherwise the type stays
   `UNKNOWN`.
 - **Composition** — the service iterates the registered `EtfCompositionProvider`s; the
   first whose `supports(ticker, name)` matches and whose `fetch(...)` returns a
@@ -91,7 +92,7 @@ Backend:
 - `backend-rs/src/accounts/analysis/seams.rs` — port: `supports(ticker, name)` + `fetch(ticker, name) → Optional<EtfComposition>`.
 - `backend-rs/src/market/boursorama.rs` — **the** composition adapter (symbol resolution → composition page → parse). WebClient with `followRedirect(false)` and a 16 MB in-memory limit.
 - `backend-rs/src/market/boursorama.rs` — FR→key maps for ~11 sectors and the common countries; accent-insensitive normalisation; verbatim passthrough on miss.
-- `backend-rs/src/market/yahoo.rs` — `getInstrumentType(ticker)` + `instrumentType` on the `Meta` record; `isin_instrument_type(isin)` reads the search quotes' `quoteType` for a line held under its ISIN.
+- `backend-rs/src/market/yahoo.rs` — `getInstrumentType(ticker)` + `instrumentType` on the `Meta` record; `isin_listing(isin)` reads the search quotes' `quoteType` and sector for a line held under its ISIN.
 - `backend-rs/src/accounts/security.rs`, `EtfComposition.java` (adds `source` + `asOf`), `WeightedSlice.java`.
 
 Frontend:
