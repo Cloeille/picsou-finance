@@ -303,6 +303,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
             encrypted_credentials: None,
             unsupported_contracts: None,
             region: None,
+            identifier_fingerprint: None,
             validated_at: now,
         };
         prepare(&mut draft)?;

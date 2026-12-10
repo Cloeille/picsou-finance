@@ -65,6 +65,7 @@ struct Row {
     unsupported_contracts: Option<String>,
     skipped_accounts: Option<String>,
     region: Option<String>,
+    identifier_fingerprint: Option<String>,
     last_validated_at: Option<DateTime<Utc>>,
     is_active: bool,
     sync_status: String,
@@ -91,6 +92,9 @@ pub struct SidecarSession {
     pub skipped_accounts: Option<String>,
     /// Banque Populaire only: the regional bank's enum name.
     pub region: Option<String>,
+    /// Caisse d'Epargne and Banque Populaire: a keyed one-way tag of the identifier, kept when
+    /// the identifier itself is forgotten so a new login with it still replaces this row.
+    pub identifier_fingerprint: Option<String>,
     pub last_validated_at: Option<DateTime<Utc>>,
     pub active: bool,
     pub sync_status: SidecarSyncStatus,
@@ -132,6 +136,7 @@ impl TryFrom<Row> for SidecarSession {
             unsupported_contracts: row.unsupported_contracts,
             skipped_accounts: row.skipped_accounts,
             region: row.region,
+            identifier_fingerprint: row.identifier_fingerprint,
             last_validated_at: row.last_validated_at,
             active: row.is_active,
             sync_status: row.sync_status.parse().map_err(decode)?,
@@ -304,10 +309,11 @@ pub struct NewSession {
     pub encrypted_credentials: Option<String>,
     pub unsupported_contracts: Option<String>,
     pub region: Option<String>,
+    pub identifier_fingerprint: Option<String>,
     pub validated_at: DateTime<Utc>,
 }
 
-const COLUMNS: &str = "id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, skipped_accounts, region, \
+const COLUMNS: &str = "id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, skipped_accounts, region, identifier_fingerprint, \
     last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, \
     last_sync_life_ambiguous, created_at, updated_at";
 
@@ -393,8 +399,9 @@ pub async fn insert<'e>(
 ) -> sqlx::Result<SidecarSession> {
     let sql = format!(
         "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials, unsupported_contracts, \
-         region, last_validated_at, is_active, sync_status, last_sync_life_ambiguous, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'IDLE', 0, $8, $8) RETURNING {COLUMNS}"
+         region, identifier_fingerprint, last_validated_at, is_active, sync_status, last_sync_life_ambiguous, \
+         created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, 'IDLE', 0, $9, $9) RETURNING {COLUMNS}"
     );
     let row: Row = db::query_as(&sql)
         .bind(session.bank.as_str())
@@ -403,6 +410,7 @@ pub async fn insert<'e>(
         .bind(&session.encrypted_credentials)
         .bind(&session.unsupported_contracts)
         .bind(&session.region)
+        .bind(&session.identifier_fingerprint)
         .bind(session.validated_at)
         .bind(now)
         .fetch_one(db)
@@ -420,7 +428,7 @@ pub async fn save<'e>(
         "UPDATE sidecar_session SET session_state = $2, encrypted_credentials = $3, unsupported_contracts = $4, \
          last_validated_at = $5, is_active = $6, sync_status = $7, last_sync_started_at = $8, \
          last_sync_completed_at = $9, last_sync_error = $10, last_sync_life_ambiguous = $11, updated_at = $12, \
-         skipped_accounts = $13 WHERE id = $1",
+         skipped_accounts = $13, identifier_fingerprint = $14 WHERE id = $1",
     )
     .bind(session.id)
     .bind(&session.session_state)
@@ -435,6 +443,7 @@ pub async fn save<'e>(
     .bind(session.last_sync_life_ambiguous)
     .bind(now)
     .bind(&session.skipped_accounts)
+    .bind(&session.identifier_fingerprint)
     .execute(db)
     .await?;
     Ok(())

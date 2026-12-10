@@ -426,19 +426,15 @@ pub async fn complete(
     } = pending.seed;
     // The connection holding this identifier at this region is replaced, any other login adds
     // one. Matched here, under the write lock, so two logins racing with one identifier still
-    // leave a single row.
-    let identifier = encrypted_credentials
+    // leave a single row. The match uses the fingerprint, which outlives a forgotten identifier.
+    let fingerprint = encrypted_credentials
         .as_deref()
-        .and_then(|c| read_customer_id(state, bank, c));
-    if let Some(identifier) = identifier {
+        .and_then(|c| read_customer_id(state, bank, c))
+        .map(|identifier| fingerprint_of(state, bank, member_id, region.as_deref(), &identifier));
+    if let Some(fingerprint) = &fingerprint {
         for row in session::find_all(&mut tx, bank.codes, member_id).await? {
-            let holds = row.region == region
-                && row
-                    .encrypted_credentials
-                    .as_deref()
-                    .and_then(|c| read_customer_id(state, bank, c))
-                    .is_some_and(|stored| stored == identifier);
-            if holds
+            if row.region == region
+                && row_fingerprint(state, bank, &row).as_ref() == Some(fingerprint)
                 && let Some(previous) =
                     locked_row(&mut tx.as_handle(), bank, member_id, row.id).await?
             {
@@ -454,11 +450,48 @@ pub async fn complete(
         encrypted_credentials,
         unsupported_contracts: None,
         region,
+        identifier_fingerprint: fingerprint,
         validated_at: now,
     };
     session::insert(&mut tx, &draft, now).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// A keyed one-way tag of an identifier, scoped to the member, the bank and the region (blank
+/// outside Banque Populaire). Two logins with one identifier share it, nothing else does, and it
+/// cannot be turned back into the identifier.
+fn fingerprint_of(
+    state: &AppState,
+    bank: &Bank,
+    member_id: i64,
+    region: Option<&str>,
+    customer_id: &str,
+) -> String {
+    state.crypto.fingerprint(
+        &[
+            bank.codes.as_str(),
+            &member_id.to_string(),
+            region.unwrap_or_default(),
+        ],
+        customer_id,
+    )
+}
+
+/// The fingerprint a connection answers to: the stored one, which survives a forgotten
+/// identifier, or one computed from a readable remembered identifier (a row stored before the
+/// fingerprint existed). None for a row that cannot be identified.
+fn row_fingerprint(state: &AppState, bank: &Bank, row: &SidecarSession) -> Option<String> {
+    row.identifier_fingerprint.clone().or_else(|| {
+        let identifier = read_customer_id(state, bank, row.encrypted_credentials.as_deref()?)?;
+        Some(fingerprint_of(
+            state,
+            bank,
+            row.member_id,
+            row.region.as_deref(),
+            &identifier,
+        ))
+    })
 }
 
 /// The member's row `id` at this bank, locked; None when it is gone or belongs to another bank.
@@ -899,6 +932,8 @@ pub async fn forget_customer_id(
     if let Some(mut current) = locked_row(&mut tx.as_handle(), bank, member_id, session_id).await?
         && current.encrypted_credentials.as_deref() == Some(read_ciphertext)
     {
+        // The identifier goes, its fingerprint stays: signing in again with it replaces this row.
+        current.identifier_fingerprint = row_fingerprint(state, bank, &current);
         current.encrypted_credentials = None;
         session::save(&mut tx, &current, state.clock.now()).await?;
     }

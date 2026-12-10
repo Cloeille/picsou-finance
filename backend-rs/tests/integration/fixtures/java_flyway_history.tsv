@@ -160,4 +160,4 @@
 160	164	widen downstream ticker columns	SQL	V164__widen_downstream_ticker_columns.sql	-2055642213	t
 161	165	ibkr trade history	SQL	V165__ibkr_trade_history.sql	-198952618	t
 162	166	yomoni connection	SQL	V166__yomoni_connection.sql	1440888989	t
-163	167	bpce multiple sessions	SQL	V167__bpce_multiple_sessions.sql	669868738	t
+163	167	bpce multiple sessions	SQL	V167__bpce_multiple_sessions.sql	-762211518	t
