@@ -1871,6 +1871,9 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
     ] {
         app.clock.advance(Duration::from_secs(15 * 60));
         let out = mcp.call_tool_ok(step, tool, json!({})).await;
+        if tool == "trigger_broker_sync" {
+            assert!(out.contains("yomoni: SKIPPED_NOT_CONNECTED"), "{out}");
+        }
         assert!(
             !out.contains("cooldown"),
             "{tool} unexpected cooldown: {out}"

@@ -1,4 +1,4 @@
--- Accepts the BRICKS sidecar bank (PostgreSQL V166__bricks_sidecar_session). SQLite cannot alter a
+-- Accepts the BRICKS sidecar bank (PostgreSQL V167__bricks_sidecar_session). SQLite cannot alter a
 -- CHECK constraint in place, so sidecar_session is rebuilt with the same columns (V6 added
 -- skipped_accounts), constraints and index, and only BRICKS added to the bank list and to the
 -- error-code branches.

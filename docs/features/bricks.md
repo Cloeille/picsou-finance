@@ -43,7 +43,7 @@ The routes follow the other sidecar connectors: `POST /api/bricks/auth/initiate`
 `password`), `POST /api/bricks/auth/complete` (`processId`, `code`, 4 to 10 digits),
 `POST /api/bricks/sync`, `GET /api/bricks/status` and `DELETE /api/bricks/session`. Sign-ins are
 limited to 5 per 15 minutes per IP and codes to 10, so a mistyped code can be typed again. The session
-lives in `sidecar_session` (bank `BRICKS`, PostgreSQL V166, SQLite V13), encrypted, with no stored
+lives in `sidecar_session` (bank `BRICKS`, PostgreSQL V167, SQLite V14), encrypted, with no stored
 password: Bricks e-mails a code at every sign-in, so an expired or unreadable session
 (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) deactivates the row and waits for the member to
 reconnect. The scheduled sync and the MCP sync tools report it as `NEEDS_REAUTH`.
@@ -66,8 +66,8 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
 - `services/bricks-auth/main.py` — endpoints, browser plumbing, request guard
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
 - `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
-- `backend-rs/migrations/V166__bricks_sidecar_session.sql`,
-  `backend-rs/src/db/sqlite/migrations/V13__bricks_sidecar_session.sql` — `BRICKS` in
+- `backend-rs/migrations/V167__bricks_sidecar_session.sql`,
+  `backend-rs/src/db/sqlite/migrations/V14__bricks_sidecar_session.sql` — `BRICKS` in
   `sidecar_session`
 - `backend-rs/src/sidecars.tsv`, `docker/*.yml`, `charts/picsou/values.yaml` — wiring (`BRICKS_AUTH_URL`,
   Compose profile `bricks`)

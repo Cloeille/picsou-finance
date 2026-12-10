@@ -51,6 +51,7 @@ pub async fn describe(state: &AppState, member_id: i64) -> String {
     push_reader(&mut lines, "ibkr", ibkr(state, member_id).await);
     push_reader(&mut lines, "simplefin", simplefin(state, member_id).await);
     push_reader(&mut lines, "wise", wise(state, member_id).await);
+    push_reader(&mut lines, "yomoni", yomoni(state, member_id).await);
     push_reader(
         &mut lines,
         "crypto-exchanges",
@@ -257,6 +258,29 @@ async fn wise(state: &AppState, member_id: i64) -> Result<Vec<String>, sqlx::Err
                 "CONNECTED"
             };
             line("wise", status, last_synced_at, reauth, None)
+        })
+        .collect())
+}
+
+async fn yomoni(state: &AppState, member_id: i64) -> Result<Vec<String>, sqlx::Error> {
+    let row: Option<(String, Option<DateTime<Utc>>)> = crate::db::query_as(
+        "SELECT status, last_synced_at FROM yomoni_connection WHERE member_id = $1",
+    )
+    .bind(member_id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(row
+        .into_iter()
+        .map(|(status_raw, last_synced_at)| {
+            let reauth = status_raw == "REAUTH_REQUIRED";
+            let status = if reauth {
+                "NEEDS_REAUTH"
+            } else if status_raw == "ERROR" {
+                "FAILED"
+            } else {
+                "CONNECTED"
+            };
+            line("yomoni", status, last_synced_at, reauth, None)
         })
         .collect())
 }

@@ -50,6 +50,10 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/accounts/{}/restore"),
     ("PUT", "/api/admin/settings/sync-schedule"),
     ("PUT", "/api/accounts/{}/pinned"),
+    ("POST", "/api/yomoni/connect"),
+    ("POST", "/api/yomoni/sync"),
+    ("GET", "/api/yomoni/status"),
+    ("DELETE", "/api/yomoni/connection"),
     // The Bricks.co connector (#902), written after the Java backend.
     ("POST", "/api/bricks/auth/initiate"),
     ("POST", "/api/bricks/auth/complete"),
