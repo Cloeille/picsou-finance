@@ -1113,7 +1113,8 @@ fn execute_stmt(conn: &Connection, sql: &str, params: &[SqliteValue]) -> Result<
 }
 
 /// Registers the `now()` SQLite scalar UDF returning an RFC 3339 UTC microsecond timestamp string.
-// SQL `now()` is the database's clock on PostgreSQL too; moving it to state.clock is separate work.
+// Application SQL binds the app clock (see db/clock_guard.rs). This UDF only serves migration
+// `DEFAULT now()`, Flyway and writes outside the application, so it keeps the system clock.
 #[allow(clippy::disallowed_methods)]
 pub fn register_now_function(conn: &Connection) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS;
