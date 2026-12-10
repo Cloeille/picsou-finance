@@ -2,10 +2,9 @@
 //! password typically, is refused, never ignored), the per-IP budgets with their Retry-After, and
 //! the keypad, complete, sync, status and session endpoints.
 
-use std::collections::HashMap;
-
 use axum::Json as AxumJson;
-use axum::extract::Request;
+use axum::extract::{FromRequestParts, Request};
+use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -203,21 +202,50 @@ pub async fn sessions(state: &AppState, bank: &Bank, member_id: i64) -> AppResul
     Ok(AxumJson(super::list_statuses(state, bank, member_id).await?).into_response())
 }
 
+/// The disconnect's `sessionId` query parameter. Only an absent parameter means every connection:
+/// a blank or malformed id is refused, and so is a repeated one, since which value is meant is
+/// not knowable and a lenient parse (the last one wins) could remove the wrong connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionIdQuery(pub Option<i64>);
+
+impl SessionIdQuery {
+    fn parse(query: Option<&str>) -> Result<Self, AppError> {
+        let mut values = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+            .filter(|(key, _)| key == "sessionId")
+            .map(|(_, value)| value);
+        let Some(raw) = values.next() else {
+            return Ok(Self(None));
+        };
+        if values.next().is_some() {
+            return Err(AppError::BadRequest(
+                "Only one 'sessionId' parameter is accepted".to_owned(),
+            ));
+        }
+        raw.trim()
+            .parse::<i64>()
+            .map(|id| Self(Some(id)))
+            .map_err(|_| {
+                AppError::BadRequest(format!("Failed to convert 'sessionId' with value: '{raw}'"))
+            })
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for SessionIdQuery {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Self::parse(parts.uri.query())
+    }
+}
+
 /// Forgets one stored connection (`sessionId`), or all of them without it, in Picsou only; the
 /// answer never claims the bank session ended.
 pub async fn clear(
     state: &AppState,
     bank: &Bank,
     member_id: i64,
-    query: &HashMap<String, String>,
+    SessionIdQuery(session_id): SessionIdQuery,
 ) -> AppResult<Response> {
-    // Only an absent key removes everything: a blank or malformed id is refused, never widened.
-    let session_id = match query.get("sessionId") {
-        None => None,
-        Some(raw) => Some(raw.trim().parse::<i64>().map_err(|_| {
-            AppError::BadRequest(format!("Failed to convert 'sessionId' with value: '{raw}'"))
-        })?),
-    };
     let removed = super::clear_session(state, bank, member_id, session_id).await?;
     Ok(AxumJson(DeleteResponse {
         removed,
@@ -229,4 +257,47 @@ pub async fn clear(
         ),
     })
     .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SessionIdQuery;
+
+    fn parse(query: Option<&str>) -> Result<Option<i64>, String> {
+        SessionIdQuery::parse(query)
+            .map(|q| q.0)
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn an_absent_parameter_means_every_connection() {
+        assert_eq!(parse(None), Ok(None));
+        assert_eq!(parse(Some("")), Ok(None));
+        assert_eq!(parse(Some("other=1")), Ok(None));
+    }
+
+    #[test]
+    fn one_valid_id_is_read_wherever_it_sits() {
+        assert_eq!(parse(Some("sessionId=7")), Ok(Some(7)));
+        assert_eq!(parse(Some("a=1&sessionId=%207&b=2")), Ok(Some(7)));
+    }
+
+    #[test]
+    fn a_blank_or_malformed_id_is_refused() {
+        for query in ["sessionId=", "sessionId=abc", "sessionId=1.5", "sessionId"] {
+            assert!(parse(Some(query)).is_err(), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_parameter_is_refused_whatever_its_values() {
+        for query in [
+            "sessionId=&sessionId=7",
+            "sessionId=7&sessionId=",
+            "sessionId=7&sessionId=7",
+            "sessionId=7&sessionId=8",
+        ] {
+            assert!(parse(Some(query)).is_err(), "{query}");
+        }
+    }
 }

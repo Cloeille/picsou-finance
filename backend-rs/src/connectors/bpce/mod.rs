@@ -622,8 +622,9 @@ pub async fn list_statuses(
 }
 
 /// Deletes the connection `session_id`, or every connection of the member when None (the bank
-/// session itself is not revoked), and cancels every login of the member in flight, so an
-/// approval on the phone after this stores nothing. Whether a session was deleted.
+/// session itself is not revoked). Once that is committed, every login of the member in flight
+/// is cancelled, so an approval on the phone after this stores nothing; a scoped delete that
+/// finds no row cancels nothing. Whether a session was deleted.
 pub async fn clear_session(
     state: &AppState,
     bank: &Bank,
@@ -632,11 +633,6 @@ pub async fn clear_session(
 ) -> AppResult<bool> {
     let logins = logins(state, bank);
     let _write = logins.write.lock().await;
-    {
-        let mut guard = logins.lock();
-        *guard.generations.entry(member_id).or_insert(0) += 1;
-        guard.pending.retain(|_, p| p.member_id != member_id);
-    }
     let mut tx = state.db.begin().await?;
     let ids = match session_id {
         Some(id) => vec![id],
@@ -654,6 +650,11 @@ pub async fn clear_session(
         }
     }
     tx.commit().await?;
+    if removed || session_id.is_none() {
+        let mut guard = logins.lock();
+        *guard.generations.entry(member_id).or_insert(0) += 1;
+        guard.pending.retain(|_, p| p.member_id != member_id);
+    }
     Ok(removed)
 }
 

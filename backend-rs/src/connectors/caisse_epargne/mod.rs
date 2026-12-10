@@ -1,10 +1,9 @@
 //! CaisseEpargneController and CaisseEpargneSyncService (track T6): the BPCE keypad login with
 //! the customer's identifier, and the on-demand import of the shared BPCE engine.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use axum::extract::{Query, Request, State};
+use axum::extract::{Request, State};
 use axum::response::Response;
 use regex::Regex;
 use serde_json::json;
@@ -137,9 +136,9 @@ async fn sessions(State(state): State<AppState>, auth: Auth) -> AppResult<Respon
 async fn clear(
     State(state): State<AppState>,
     auth: Auth,
-    Query(query): Query<HashMap<String, String>>,
+    query: web::SessionIdQuery,
 ) -> AppResult<Response> {
-    web::clear(&state, &BANK, auth.member_id, &query).await
+    web::clear(&state, &BANK, auth.member_id, query).await
 }
 
 /// Turns this bank's persisted in-flight syncs into retryable failures at startup.
