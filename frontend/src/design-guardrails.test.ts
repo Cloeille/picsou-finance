@@ -79,7 +79,7 @@ function jsxClassNames(content: string, tags: readonly string[]): Array<{ index:
       if (ch === '>') break
       if (ch !== '"' && ch !== "'" && ch !== '{') continue
       const end = ch === '{' ? skipBraces(i) : skipQuoted(i)
-      if (/[cC]lassName=$/.test(content.slice(0, i))) found.push({ index: start.index, value: content.slice(i, end + 1) })
+      if (/[cC]lassName\s*=\s*$/.test(content.slice(0, i))) found.push({ index: start.index, value: content.slice(i, end + 1) })
       i = end
     }
   }
@@ -948,6 +948,8 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(pilled('<Button onClick={() => go()}>x</Button><div className="rounded-full" />')).toBe(false)
     expect(pilled('<Button icon={<Dot className="rounded-full" />} className="p-2">x</Button>')).toBe(false)
     expect(pilled('<Button title="a > b" className="rounded-3xl">x</Button>')).toBe(true)
+    expect(pilled('<Button className = "rounded-full">x</Button>')).toBe(true)
+    expect(pilled('<Button className =\n  {cn("p-2", "rounded-xl")}>x</Button>')).toBe(true)
 
     for (const bad of [
       'toast.error(err.message)',

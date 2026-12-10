@@ -87,6 +87,29 @@ class FragmentTest(unittest.TestCase):
         removed_test = ("removed", "frontend/src/pages/a.test.tsx", "")
         self.assertFalse(pr_rules.missing_fragment("fix: x", [removed_test]))
 
+    def test_a_rename_out_of_application_code_needs_a_fragment(self):
+        moved = ("renamed", "docs/old-tab.md", "frontend/src/pages/budget/OldTab.tsx")
+        self.assertTrue(pr_rules.missing_fragment("fix: move the tab", [moved]))
+        self.assertFalse(pr_rules.missing_fragment("fix: move the tab", [moved, self.FRAGMENT]))
+        moved_test = ("renamed", "docs/a.md", "frontend/src/pages/a.test.tsx")
+        self.assertFalse(pr_rules.missing_fragment("fix: x", [moved_test]))
+        moved_in = ("renamed", "backend-rs/src/ledger/b.rs", "scripts/b.rs")
+        self.assertTrue(pr_rules.missing_fragment("fix: x", [moved_in]))
+
+    def test_only_an_added_fragment_counts(self):
+        edited = ("modified", "changelog.d/1025.fixed.md", "")
+        self.assertTrue(pr_rules.missing_fragment("fix: x", [self.CODE, edited]))
+        renamed = ("renamed", "changelog.d/1026.fixed.md", "changelog.d/1025.fixed.md")
+        self.assertTrue(pr_rules.missing_fragment("fix: x", [self.CODE, renamed]))
+        self.assertFalse(pr_rules.missing_fragment("fix: x", [self.CODE, self.FRAGMENT]))
+
+    def test_spec_files_do_not_count(self):
+        spec = [("modified", "frontend/src/pages/a.spec.tsx", ""),
+                ("modified", "frontend/src/lib/b.spec.ts", "")]
+        self.assertFalse(pr_rules.missing_fragment("fix: x", spec))
+        lookalike = ("modified", "frontend/src/lib/inspect.ts", "")
+        self.assertTrue(pr_rules.missing_fragment("fix: x", [lookalike]))
+
     def test_the_cli_reports_both_rules(self):
         tsv = f"modified\t{PG}\t\nmodified\tbackend-rs/src/ledger/merchants.rs\t\n"
         result = run("fix(ledger): mask cards", tsv)
