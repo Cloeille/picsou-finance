@@ -169,6 +169,61 @@ describe('RemoteBrowserView', () => {
     expect(instances).toHaveLength(2)
   })
 
+  it('backs off when the page keeps flipping between hidden and visible', () => {
+    renderView()
+    last().emit('connect')
+    setVisibility('hidden')
+    setVisibility('visible')
+    expect(instances).toHaveLength(2)
+
+    // The next returns are spaced 5000 ms, 10000 ms, then 20000 ms after the previous attempt.
+    for (const [spacing, count] of [[5_000, 3], [10_000, 4], [20_000, 5]] as const) {
+      setVisibility('hidden')
+      setVisibility('visible')
+      expect(instances).toHaveLength(count - 1)
+      act(() => {
+        vi.advanceTimersByTime(spacing - 1)
+      })
+      expect(instances).toHaveLength(count - 1)
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(instances).toHaveLength(count)
+    }
+  })
+
+  it('reconnects at once again after a quiet period', () => {
+    renderView()
+    for (let i = 0; i < 3; i += 1) {
+      setVisibility('hidden')
+      setVisibility('visible')
+      act(() => {
+        vi.advanceTimersByTime(40_000)
+      })
+    }
+    const before = instances.length
+    setVisibility('hidden')
+    act(() => {
+      vi.advanceTimersByTime(40_000)
+    })
+    setVisibility('visible')
+    expect(instances).toHaveLength(before + 1)
+  })
+
+  it('does not open a delayed reconnect while the page is hidden again', () => {
+    renderView()
+    setVisibility('hidden')
+    setVisibility('visible')
+    setVisibility('hidden')
+    setVisibility('visible')
+    expect(instances).toHaveLength(2)
+    setVisibility('hidden')
+    act(() => {
+      vi.advanceTimersByTime(120_000)
+    })
+    expect(instances).toHaveLength(2)
+  })
+
   it('retries a lost connection after 5000 ms, then 10000 ms', () => {
     renderView()
     act(() => last().emit('disconnect', { clean: false }))

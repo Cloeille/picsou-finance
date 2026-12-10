@@ -16,7 +16,10 @@ const WHEEL_DOWN = 1 << 4
 const WHEEL_TICKS_PER_BUTTON = 1
 const SWIPE_STEP_PX = 60
 
-/** Xvnc blacklists a client that reconnects too fast: wait 5 s, doubling up to 40 s. */
+/**
+ * Xvnc blacklists a client that reconnects too fast: wait 5 s, doubling up to 40 s. The backend also
+ * rate-limits the view socket per IP (30 per 15 min), so a tab switched back and forth shares the same backoff.
+ */
 const RECONNECT_BASE_MS = 5_000
 const RECONNECT_MAX_MS = 40_000
 
@@ -62,7 +65,9 @@ function typeText(rfb: RFB | null, text: string) {
  * - the canvas height is computed once, so the keyboard opening never resizes
  *   or reconnects anything;
  * - the socket is closed while the page is hidden (the phone suspends it when
- *   the user leaves for a mail or SMS app) and reopened once when it is back;
+ *   the user leaves for a mail or SMS app) and reopened when it is back: at once
+ *   the first time, then through the same backoff as retries when the page keeps
+ *   flipping, so repeated tab switches do not spend the backend's WebSocket rate limit;
  * - retries back off and never run while the page is hidden.
  */
 export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps) {
@@ -98,6 +103,9 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
     const url = `${scheme}://${window.location.host}${wsPath}/${encodeURIComponent(processId)}${query}`
     let retryTimer: ReturnType<typeof setTimeout> | null = null
     let failures = 0
+    // Visibility reconnects since the last quiet period: the first is immediate, the next ones back off.
+    let flaps = 0
+    let lastAttemptAt = Number.NEGATIVE_INFINITY
     let disposed = false
 
     const clearRetry = () => {
@@ -106,6 +114,7 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
     }
 
     const connect = () => {
+      lastAttemptAt = Date.now()
       const rfb = new RFB(screen, url, { shared: true, wsProtocols: ['binary'] })
       rfb.scaleViewport = true
       rfb.resizeSession = false
@@ -121,15 +130,19 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
         if (rfbRef.current !== rfb || disposed) return
         rfbRef.current = null
         if (document.visibilityState !== 'visible' || retryTimer !== null) return
-        setPhase('retrying')
         const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** failures)
         failures += 1
-        retryTimer = setTimeout(() => {
-          retryTimer = null
-          setPhase('connecting')
-          connect()
-        }, delay)
+        scheduleConnect(delay)
       })
+    }
+
+    const scheduleConnect = (delay: number) => {
+      setPhase('retrying')
+      retryTimer = setTimeout(() => {
+        retryTimer = null
+        setPhase('connecting')
+        connect()
+      }, delay)
     }
 
     const onVisibility = () => {
@@ -139,8 +152,17 @@ export function RemoteBrowserView({ processId, wsPath }: RemoteBrowserViewProps)
         rfbRef.current = null
         rfb?.disconnect()
       } else if (rfbRef.current === null && retryTimer === null) {
-        setPhase('connecting')
-        connect()
+        const now = Date.now()
+        if (now - lastAttemptAt >= RECONNECT_MAX_MS) flaps = 0
+        const spacing = flaps === 0 ? 0 : Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** (flaps - 1))
+        flaps += 1
+        const wait = Math.max(0, lastAttemptAt + spacing - now)
+        if (wait === 0) {
+          setPhase('connecting')
+          connect()
+        } else {
+          scheduleConnect(wait)
+        }
       }
     }
 
