@@ -536,6 +536,7 @@ pub async fn queue_sync(
         .into());
     }
     let now = state.clock.now();
+    let in_flight_before = rows.iter().any(SidecarSession::is_sync_in_flight);
     let mut jobs = Vec::new();
     let mut unreadable = false;
     for row in rows
@@ -575,13 +576,27 @@ pub async fn queue_sync(
     // Every job is handed over even when one is refused: a refused one is recorded as failed,
     // and the others must not stay QUEUED behind it.
     let template = bank.template();
-    let mut refused = None;
+    let mut scheduled = 0;
+    let mut refused = Vec::new();
     for job in jobs {
-        if let Err(e) = template.submit(state, job) {
-            refused.get_or_insert(e);
+        match template.submit(state, job) {
+            Ok(()) => scheduled += 1,
+            Err(e) => refused.push(e),
         }
     }
-    refused.map_or(Ok(status), Err)
+    // Refusing is an error only when nothing runs because of this request: a job that started
+    // (or one already running) keeps the answer accepted, with the counts to tell the rest.
+    if refused.is_empty() {
+        return Ok(status);
+    }
+    if scheduled == 0 && !in_flight_before {
+        return Err(refused.swap_remove(0));
+    }
+    Ok(StatusResponse {
+        scheduled_count: Some(scheduled),
+        refused_count: Some(refused.len()),
+        ..status
+    })
 }
 
 /// One status for all the member's connections, see [`aggregate`].
@@ -754,6 +769,10 @@ pub struct StatusResponse {
     pub unsupported_count: usize,
     /// The last 3 characters of the stored identifier, to tell connections apart; never more.
     pub identifier_hint: Option<String>,
+    /// Only on a sync answer where the executor refused some connections: how many were queued
+    /// and how many were not. Absent when every connection was queued.
+    pub scheduled_count: Option<usize>,
+    pub refused_count: Option<usize>,
 }
 
 impl StatusResponse {
@@ -769,6 +788,8 @@ impl StatusResponse {
             remembered: false,
             unsupported_count: 0,
             identifier_hint: None,
+            scheduled_count: None,
+            refused_count: None,
         }
     }
 }
@@ -814,6 +835,8 @@ fn aggregate(mut rows: Vec<StatusResponse>) -> StatusResponse {
         unsupported,
         remembered: false,
         identifier_hint: None,
+        scheduled_count: None,
+        refused_count: None,
     }
 }
 
@@ -843,6 +866,8 @@ fn status_of(state: &AppState, bank: &Bank, session: &SidecarSession) -> StatusR
         unsupported,
         remembered: customer_id.is_some(),
         identifier_hint: customer_id.as_deref().and_then(hint),
+        scheduled_count: None,
+        refused_count: None,
     }
 }
 

@@ -1323,6 +1323,10 @@ export interface CaisseEpargneSessionStatus {
   remembered?: boolean
   /** Last 3 characters of the stored identifier, to tell connections apart; absent when none is stored. */
   identifierHint?: string | null
+  /** Sync answer only, when the executor refused some connections: how many were queued. */
+  scheduledCount?: number | null
+  /** Sync answer only, when the executor refused some connections: how many were not queued. */
+  refusedCount?: number | null
 }
 
 /**
