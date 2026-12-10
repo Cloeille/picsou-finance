@@ -22,8 +22,7 @@ from typing import Annotated, Any, Awaitable, Callable
 import anyio
 import httpx
 from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
-from picsou_sidecar import KEY_HEADER
-from picsou_sidecar.app import _key_matches
+from picsou_sidecar import KEY_HEADER, key_matches
 from pydantic import BaseModel, ConfigDict, Field
 
 import display
@@ -482,7 +481,7 @@ async def _pump_from_vnc(websocket: WebSocket, reader: asyncio.StreamReader) -> 
 @router.websocket("/view/{process_id}")
 async def view(websocket: WebSocket, process_id: str) -> None:
     # The `http` middleware that checks the key never runs for a websocket scope.
-    if not _key_matches(websocket.headers.get(KEY_HEADER, "")):
+    if not key_matches(websocket.headers.get(KEY_HEADER, "")):
         await websocket.close(code=WS_POLICY_VIOLATION)
         return
     attempt = attempts.items.get(process_id)
