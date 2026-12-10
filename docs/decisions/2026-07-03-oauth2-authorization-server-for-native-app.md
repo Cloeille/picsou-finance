@@ -122,7 +122,7 @@ manage, and the `tv` token-version revocation still works across both web and ap
 - **Infra**: `location /oauth2/` added to `docker/nginx.conf` and `frontend/nginx.conf`.
 - **Frontend**: the SPA login/MFA pages full-navigate to a `/oauth2/` `redirect` target (rather than
   a client-side route change), open-redirect guarded, so the authorize flow can resume after login.
-- Full design in [`docs/features/ios-app.md`](../features/ios-app.md).
+- Full design in `docs/features/ios-app.md` (not in this repository).
 
 ## Supersedes
 
