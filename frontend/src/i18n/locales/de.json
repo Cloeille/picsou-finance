@@ -1269,7 +1269,7 @@
       "statusReauth": "Erneute Anmeldung erforderlich",
       "lastSync": "Letzte Synchronisierung",
       "neverSynced": "Nie synchronisiert",
-      "syncedToast": "Yomoni synchronisiert: {{count}} Vertrag",
+      "syncedToast_one": "Yomoni synchronisiert: {{count}} Vertrag",
       "syncedToast_other": "Yomoni synchronisiert: {{count}} Verträge",
       "scopeNote": "Diese erste Version synchronisiert nur Suravenir-Lebensversicherungsverträge mit einem aktiven Vermögensverwaltungs-Kompartiment. Transaktionen und historische Stände werden noch nicht importiert.",
       "errors": {

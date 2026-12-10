@@ -1630,7 +1630,7 @@
       "statusReauth": "Reconnexion requise",
       "lastSync": "Dernière synchronisation",
       "neverSynced": "Jamais synchronisé",
-      "syncedToast": "Yomoni synchronisé : {{count}} contrat",
+      "syncedToast_one": "Yomoni synchronisé : {{count}} contrat",
       "syncedToast_other": "Yomoni synchronisé : {{count}} contrats",
       "scopeNote": "Seuls les contrats d'assurance-vie Suravenir dotés d'un compartiment actif en gestion pilotée sont synchronisés dans cette première version. Les opérations et l'historique ne sont pas encore importés.",
       "errors": {

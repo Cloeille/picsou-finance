@@ -1630,7 +1630,7 @@
       "statusReauth": "Sign-in required",
       "lastSync": "Last sync",
       "neverSynced": "Never synced",
-      "syncedToast": "Yomoni synced: {{count}} contract",
+      "syncedToast_one": "Yomoni synced: {{count}} contract",
       "syncedToast_other": "Yomoni synced: {{count}} contracts",
       "scopeNote": "Only Suravenir life-insurance contracts with a single active discretionary compartment are synced in this first version. Operations and historical balances are not imported yet.",
       "errors": {
