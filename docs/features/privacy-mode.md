@@ -108,7 +108,7 @@ Placeholders in the goal calendar *are* masked: they are display-only, unlike a 
   renders whatever formatter the chart handed it. Proves both that the scale is masked and that a
   toggle reaches it
 - `money-guard.test.ts` — seven lexical rules over the source tree (raw formatter allowlist, no
-  hand-built currency or compact format, no `€` in JSX, every `<YAxis>` passes `tickFormatter={money.tick}`,
+  hand-built currency or compact format, no `€` in JSX, every `<YAxis>` passes `tickFormatter={money.tick}` or a `fittedTickFormatter(ticks, money)`,
   every `<ChartTooltipContent>` passes a `formatter`, no amount-shaped identifier printed bare).
   Percent charts are exempt from the `<YAxis>` and `<ChartTooltipContent>` rules:
   `AllocationTrajectory.tsx`.
