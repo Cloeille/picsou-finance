@@ -18,7 +18,7 @@ So the login is what Akamai guards. Reading the data is not.
 
 The sidecar stops logging in. The card member does, in a real Firefox that runs in the sidecar and is shown in the Picsou page through VNC (noVNC). The sidecar starts `Xvnc` and `firefox --kiosk` with a persistent profile, relays the VNC bytes over an authenticated WebSocket, and detects the end of the login by reading the profile's files, never by talking to the browser. Then the existing httpx read path (`/accounts`) runs unchanged on the cookies it found.
 
-- Routes: `POST /remote/start`, `GET /remote/status/{id}`, `POST /remote/cancel/{id}`, `POST /remote/forget`, WebSocket `/remote/view/{id}`. Same JSON shapes as the Desktop WebView bridge, so the backend and UI reuse the Desktop flow.
+- Routes: `POST /remote/start`, `GET /remote/status/{id}`, `POST /remote/cancel/{id}`, `POST /remote/forget`, `POST /remote/reconcile`, WebSocket `/remote/view/{id}`. Same JSON shapes as the Desktop WebView bridge, so the backend and UI reuse the Desktop flow.
 - Detection: `sessionstore-backups/recovery.jsonlz4` gives the selected tab's URL; the dashboard or overview on `global.americanexpress.com` means logged in. The cookies come from a copy of `cookies.sqlite` plus the session store; `GET /member` returning 200 proves them.
 - `sessionState` keeps its format. `/initiate`, `/complete` and all Camoufox and Playwright code are deleted.
 - The image moves from the `camoufox` base to the `python` base, plus Mozilla's current `firefox` release, `tigervnc-standalone-server` and fonts. Profiles live on a volume mounted on `/data`.
@@ -90,6 +90,20 @@ does not add.
   of the sidecar is then root-owned, so a Firefox of the same UID cannot read the key. It needs no
   capability, so it holds with `cap_drop: ALL` and `no-new-privileges`. `execve` resets the flag,
   which is why Firefox and Xvnc stay dumpable but carry no secret.
+- Outbound traffic is only limited by the WebsiteFilter above, which covers top-level navigations
+  in Firefox. Under Docker Compose the `amex-egress` network is an ordinary bridge: a Firefox
+  that escaped the policy, or a subresource request, could reach the LAN, the host and a cloud
+  metadata address. Compose has no egress filter of its own (`internal: true` cuts all outbound
+  traffic, AMEX included), so the Compose files do not enforce one. The other sidecars
+  (`fortuneo-auth`) have the same open egress network. The Helm chart does enforce it: the
+  `amex-auth` NetworkPolicy (`networkPolicy.amexEgress`) allows DNS and public HTTPS only and
+  blocks private, link-local, CGNAT and loopback ranges. A Compose operator who wants the same
+  limit adds host firewall rules for the `amex-egress` subnet (`DOCKER-USER` chain), which
+  Picsou cannot ship because the subnet and the firewall tool are the host's. This is the
+  accepted gap on Compose, next to the browser hardening it backs up.
+- A shared-memory limit applies: Firefox needs more than Docker's 64 MB `/dev/shm`, so Compose
+  sets `shm_size: 512m` on `amex-auth` and the chart mounts an in-memory `emptyDir` on `/dev/shm`
+  (`sidecars.amex-auth.shm.sizeLimit`, 512Mi). Both count against the 1g container memory limit.
 - The VNC server has no VNC-level password (`SecurityTypes None`), so it must not be reachable
   except through the key-protected WebSocket. Xvnc runs with `-rfbport -1` (no TCP listener at all;
   `0` is not "off") and `-nolisten tcp`, and listens on a unix socket `0600` inside a per-attempt
