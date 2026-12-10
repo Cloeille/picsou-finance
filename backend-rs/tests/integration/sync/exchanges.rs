@@ -1308,6 +1308,28 @@ async fn kraken_signs_the_balance_read_and_splits_spot_from_staking() {
 }
 
 #[tokio::test]
+async fn a_kraken_warning_next_to_a_valid_result_still_syncs() {
+    let server = MockServer::start().await;
+    kraken(
+        &server,
+        json!({"error": ["WGeneral:Notice"], "result": {"XXBT": "0.5"}}),
+    )
+    .await;
+    let app = app_with(&server).await;
+    price(&app, "BTC", "40000").await;
+    let client = app.login_admin().await;
+
+    let response = add(
+        &client,
+        json!({"type": "KRAKEN", "apiKey": KEY, "apiSecret": KRAKEN_SECRET}),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.json()["currentBalance"].to_string(), "20000.00");
+}
+
+#[tokio::test]
 async fn kraken_errors_save_nothing_and_a_rejected_key_says_which_permission() {
     let server = MockServer::start().await;
     kraken(&server, json!({"error": ["EAPI:Invalid key"]})).await;
@@ -1348,6 +1370,10 @@ async fn kraken_errors_save_nothing_and_a_rejected_key_says_which_permission() {
         (
             json!({"error": [], "result": {"XXBT": "lots"}}),
             "Kraken returned a balance that is not a number.",
+        ),
+        (
+            json!({"error": ["WGeneral:Notice", "EAPI:Invalid nonce"], "result": {}}),
+            "Kraken refused the request nonce. Use an API key dedicated to Picsou, then try again.",
         ),
     ] {
         server.reset().await;

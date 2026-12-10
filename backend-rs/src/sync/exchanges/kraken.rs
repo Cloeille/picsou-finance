@@ -155,8 +155,15 @@ impl<'a> Kraken<'a> {
                 .collect::<Result<_, _>>()?,
             Some(_) => return Err(unreadable()),
         };
-        if let Some(first) = errors.first() {
+        // Kraken prefixes each entry with its severity: "E" fails the call, "W" rides along with a
+        // valid result.
+        let (warnings, failures): (Vec<_>, Vec<_>) =
+            errors.iter().partition(|e| e.starts_with('W'));
+        if let Some(first) = failures.first() {
             return Err(error_of(first));
+        }
+        for warning in warnings {
+            tracing::warn!("Kraken: {warning} on {BALANCE_PATH}");
         }
         match envelope.remove("result") {
             Some(Value::Object(result)) => Ok(result),
