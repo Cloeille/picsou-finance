@@ -718,6 +718,35 @@ async fn a_corrupt_staging_folder_is_set_aside_and_the_server_still_starts() {
 }
 
 #[tokio::test]
+async fn a_staging_marked_as_applied_is_ignored_by_the_next_start() {
+    let (source, archive) = sealed_archive("apply_marked_src", APP_KEY.as_bytes()).await;
+    drop(source);
+    let target = Instance::new("apply_marked");
+    let env = sqlite_env(&target);
+    archive::stage_import(
+        &target.root,
+        archive,
+        PASSPHRASE.to_owned(),
+        archive::MAX_ENTRY_BYTES,
+        &env,
+    )
+    .await
+    .expect("stage");
+    let staging = target.root.join(STAGING_DIR);
+    std::fs::write(staging.join(archive::APPLIED_MARKER), b"applied\n").expect("marker");
+
+    let state = start(&env).await;
+    assert!(
+        usernames(&state).await.is_empty(),
+        "an applied import is not applied twice"
+    );
+    assert!(state.archive_import_outcome().is_none());
+    assert!(!staging.exists(), "the folder is deleted when it can be");
+    assert!(backups(&target.root).is_empty(), "and it is not a failure");
+    state.db.close().await;
+}
+
+#[tokio::test]
 async fn a_restart_request_ends_run_with_exit_restart() {
     let target = Instance::new("restart");
     let state = start(&sqlite_env(&target)).await;
