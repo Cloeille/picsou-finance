@@ -288,9 +288,12 @@ contract's list is treated as `null`, so its stored rows are kept and its valuat
   with an account filter); `DividendReceiptService.classifyRecent` skips them. The coupons still
   list under dividends received, flagged out of the budget like every locked-wrapper dividend.
   The account export (`TransactionsExporter`) keeps them: it is the account's data.
-- `TransactionResponse.budgetNeutral` carries the flag to the UI. A neutral or synced
-  `CORUM-LIFE-` ticker row is labelled by its type everywhere (a manual BUY/SELL on such a line
-  keeps its trade label); a payment (`scheduledPayment`, `subscription`)
+- `TransactionResponse.budgetNeutral` carries the flag to the UI. A neutral row whose type is a
+  known CORUM operation, or a synced `CORUM-LIFE-` ticker row, is labelled by its type everywhere
+  (a manual BUY/SELL on such a line keeps its trade label); a neutral row of an unknown type is
+  labelled only on a `CORUM` account, since other rows are neutral too (an immediate-debit card's
+  purchases, #667). A CORUM operation's badge reads "Inside the contract"; any other neutral row's
+  reads "Not in budget". A payment (`scheduledPayment`, `subscription`) is labelled
   only on its own account page, where `TransactionsList` gets `accountProvider` and the row is
   synced on a `CORUM` account: those type names are no proof of origin on their own. Lists that
   span accounts show the synced description ("Scheduled payment").

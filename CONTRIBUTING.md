@@ -65,11 +65,11 @@ accept the browser warning once.
   (see [Releases](#releases)).
 - **Commits**: [Conventional Commits](https://www.conventionalcommits.org/) —
   `feat(scope):`, `fix(scope):`, `refactor(scope):`, `docs:`, `test:`, `chore:`.
-- **Code style**: read [`docs/conventions/`](docs/conventions/) and the
-  module guides ([`backend-rs/README.md`](backend-rs/README.md),
-  [`frontend/CLAUDE.md`](frontend/CLAUDE.md)) before coding. The
-  non-negotiables live in [`docs/CODING_RULES.md`](docs/CODING_RULES.md).
-- **Database**: schema changes go through Flyway migrations
+- **Code style**: read [`docs/conventions/`](docs/conventions/) and
+  [`backend-rs/README.md`](backend-rs/README.md) before coding. The mechanical
+  rules are tests (`frontend/src/conventions.test.ts`,
+  `.github/tests/test_repo_conventions.py`, `backend-rs/tests/integration/foundation/`).
+- **Database**: schema changes go through migrations
   (`backend-rs/migrations/`) — never edit a migration that is on
   `main`; add a new versioned file (numbering: see
   [Before you open a pull request](#before-you-open-a-pull-request)).
@@ -340,8 +340,8 @@ responsible for every line you push.
   CodeRabbit the same way: answer or fix every thread before requesting the maintainer. Put what
   the loop found in the pull request description.
 - **Do not weaken a rule to pass.** If a lint, test or convention gets in the way, say so in the
-  description instead of editing the rule in the same diff
-  ([`docs/CODING_RULES.md`](docs/CODING_RULES.md), rule 0).
+  description instead of editing the rule in the same diff: a rule change is a pull request of
+  its own.
 
 Optional, open-source tools that fit this loop. They are recommendations, not requirements:
 
