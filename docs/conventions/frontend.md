@@ -42,9 +42,9 @@ export const useAuthStore = create<AuthState>((set) => ({
 ```
 
 Auth cookies are HttpOnly — the Zustand store is the JS-readable signal, persisted in `sessionStorage`.
-Log out through `useLogout()` (`features/auth/hooks.ts`), never the store's `logout()`: only the hook
-revokes the server session and clears the query cache, so `RequireAuth`'s cached session probe
-cannot bring back a session the UI shows as logged out.
+From a UI action, log out through `useLogout()` (`features/auth/hooks.ts`), never the store's
+`logout()`: only the hook revokes the server session and clears the query cache, so `RequireAuth`'s
+cached session probe cannot bring back a session the UI shows as logged out.
 
 ## Hooks and React Compiler rules
 
@@ -96,8 +96,11 @@ in `eslint.config.js` rather than hand-edited. Do not add disables inside those 
 Browser-sidecar providers share one set of session hooks and one panel. Adding a provider does not mean
 copying hooks. For a standard provider:
 
-1. Add `export const <id>Api = sidecarApi<...>('/<id>')` in `frontend/src/features/sync/api.ts`.
-   A provider that deviates from the standard contract writes its own API object there instead.
+1. Add `export const <id>Api = sidecarApi<<Id>SessionStatus, <Id>AuthInitResponse>('/<id>')` in
+   `frontend/src/features/sync/api.ts`. `sidecarApi` has no default type parameters. Declare both types
+   in `frontend/src/types/api.ts` from `SidecarSessionStatusOf` and `SidecarAuthInitResponse`, as the
+   neighbouring providers do. A provider that deviates from the standard contract writes its own API
+   object instead.
 2. Add a query key to `syncKeys` in `frontend/src/features/sync/keys.ts`.
 3. Add an entry to `sidecarProviders` in `frontend/src/features/sync/providers.ts` (copy a
    neighbouring entry such as `cic`, which spreads `loginFlow(cicApi)`).
@@ -110,15 +113,15 @@ copying hooks. For a standard provider:
    the sync dispatch (copy every `cic` entry of that file). Without it the provider never appears in Sync all.
 
 `SidecarProviderId` is derived from the `sidecarProviders` keys: do not declare a separate ID type.
-Status and login types are needed only when a provider deviates from the shared contract.
 
 ## API client
 
 The app's Axios instance and its 401 auto-refresh interceptor live in `frontend/src/lib/api-client.ts`
 (the public setup wizard has its own interceptor-free client in `features/setup/api.ts`); the skip
-rules are pinned by `frontend/src/lib/api-client.test.ts`. Unauthenticated `/auth/*` endpoints and
-`POST /auth/change-password` must never trigger a silent refresh: a 401 there means refused credentials
-(or a failed refresh itself), and replaying it would loop or resend bad credentials.
+rules are the `UNAUTHENTICATED_AUTH_PATH` and `CREDENTIAL_CHECK_AUTH_PATH` constants in that file.
+Unauthenticated `/auth/*` endpoints and `POST /auth/change-password` must never trigger a silent
+refresh: a 401 there means refused credentials (or a failed refresh itself), and replaying it would
+loop or resend bad credentials.
 
 Demo mode (`VITE_DEMO_MODE=true`): see `frontend/src/demo/index.ts`.
 
@@ -245,7 +248,7 @@ e2e specs (which need a browser) and fail. Keep unit tests under `src/`, e2e und
 - **Never create API functions in components** — all API calls go in `features/*/api.ts`.
 - **Never create hooks outside `features/`** — domain hooks live in `features/*/hooks.ts`. Only generic UI hooks (like `use-mobile`) go in `hooks/`.
 - **Never use Redux, Context, or global state for server data** — TanStack Query only.
-- **Do not add one-off product styling in `components/ui/`** — these are shadcn/ui generated. App-wide primitive standards are allowed; document them in this file. Customize via theme tokens or the shadcn CLI. In particular, never inflate a primitive's radius away from the shadcn scale (e.g. `rounded-lg`→`rounded-full` on `Button`, `rounded-lg`→`rounded-2xl` on `DropdownMenu`).
+- **Never edit files in `components/ui/`** — these are shadcn/ui generated. Customize via theme tokens or the shadcn CLI. In particular, never inflate a primitive's radius away from the shadcn scale (e.g. `rounded-lg`→`rounded-full` on `Button`, `rounded-lg`→`rounded-2xl` on `DropdownMenu`).
 - **Never hardcode `rounded-full` / `rounded-xl` / `rounded-2xl` on interactive text controls** (buttons, filter chips, tabs, segmented items, menu items) or use a `rounded-full` className to override a shadcn primitive. Shape follows the `--radius` theme and lives in the `components/ui` primitives. `rounded-full` is only for avatars, switches, badges, and status dots.
 - **Never use icon libraries other than `@phosphor-icons/react`.**
 - **Never hardcode user-visible strings** — always use `useTranslation()`.
