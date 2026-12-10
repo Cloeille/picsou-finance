@@ -1,6 +1,6 @@
 # Feature: Encrypted archive to move between Docker and desktop
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-10
 
 ## Context
 
@@ -9,7 +9,8 @@ their encryption key in places the other does not read. `picsou export-archive` 
 into a single passphrase-protected file, and `picsou import-archive` restores it on a SQLite
 install or into a Docker PostgreSQL database. Slices 1 to 4 of #865: the format, the commands
 for a SQLite and for a PostgreSQL target, and the HTTP API the setup screen (import) and Settings
-(export) call. The buttons themselves come in a frontend slice.
+(export) call. The buttons themselves come in a frontend slice: until that PR (#870) is merged,
+import and export are API-only (`curl` or any HTTP client).
 
 ## How it works
 
@@ -141,14 +142,30 @@ part `passphrase`). Allowed on the first screen only: setup not complete and no 
 (otherwise `409 SETUP_ALREADY_STARTED`, or `410` once setup is complete). In Desktop Mode it
 needs the gate of the app's own window like every `POST /api/setup/**`. Rate-limited like the
 other setup routes (10 per minute per IP). The body is not capped by the 1 MiB anonymous cap but
-by `PICSOU_ARCHIVE_MAX_UPLOAD_BYTES` (default 192 MiB); one upload at a time. The file is held in
-memory while it is opened: it is decrypted in place, then the database inside is read beside it
-and refused above the same limit once decompressed (`413 ARCHIVE_TOO_LARGE`). The peak is about
-twice the limit when the request announces its length (the buffer is sized once). A chunked
-request grows its buffer by doubling and can need more for a moment. For the announced case the
-default stays under the 512 MiB `mem_limit` of the `app` service in `docker/docker-compose.yml`.
-An instance with a bigger database and more memory raises the limit.
+by `PICSOU_ARCHIVE_MAX_UPLOAD_BYTES` (default 192 MiB); one upload at a time. The whole body must
+arrive within 10 minutes (`408 UPLOAD_TIMEOUT`), so a client that stalls cannot hold the upload
+slot. The file is held in memory while it is opened: it is decrypted in place, then the database
+inside is read beside it and refused above the same limit once decompressed
+(`413 ARCHIVE_TOO_LARGE`). The peak is about twice the limit, 384 MiB at the default, plus the
+rest of the process. The upload buffer is sized once when the request announces its length, and
+grows by 8 MiB steps, never past the limit, when it does not: a chunked request needs no more
+than an announced one. The default stays under the 512 MiB `mem_limit` of the `app` service in
+`docker/docker-compose.yml`. An instance with a bigger database and more memory raises the limit.
+The plain zip stays in memory until it is written to the staging folder: it is the copy that gets
+staged, so it is not dropped before the database is read.
 The commands (`import-archive`) read the file from disk and keep the 1 GiB entry cap.
+
+Requirements of the route (the commands have the same ones):
+
+- On PostgreSQL, `PICSOU_SECRETS_DIR` must be set. It gives the data folder to stage in (its
+  parent) and the place of `crypto_key`. Without it the route answers `409 IMPORT_UNAVAILABLE`
+  (`StagingUnavailable`).
+- `CRYPTO_ENCRYPTION_KEY` must not be set in the environment, unless it is the archived key. The
+  server uses that variable over any key file, so an archive with another key would not decrypt;
+  the route answers `409 KEY_OVERRIDDEN`. Unset it (and move the key into
+  `PICSOU_SECRETS_DIR/crypto_key`) before importing.
+- Until the frontend PR (#870) is merged there is no button for the import or the export: call
+  the two routes directly.
 
 The route runs every check that needs no access to the target, then **stages** the archive and
 asks the server to restart. It never changes the live database or key:
@@ -159,7 +176,8 @@ asks the server to restart. It never changes the live database or key:
 | 400 | `PASSPHRASE_REQUIRED`, `PASSPHRASE_TOO_SHORT`, `WRONG_PASSPHRASE`, `NOT_AN_ARCHIVE` | nothing staged |
 | 400 | `UPLOAD_MALFORMED`, `ARCHIVE_PART_MISSING`, `PASSPHRASE_INVALID` | not multipart, no `archive` part, passphrase not UTF-8 |
 | 409 | `KEY_OVERRIDDEN` | `CRYPTO_ENCRYPTION_KEY` is set and differs from the archived key |
-| 409 | `IMPORT_UNAVAILABLE`, `IMPORT_ALREADY_STAGED`, `IMPORT_IN_PROGRESS`, `SETUP_ALREADY_STARTED` | no data folder, already staged, busy, not a fresh instance |
+| 409 | `IMPORT_UNAVAILABLE`, `IMPORT_ALREADY_STAGED`, `IMPORT_IN_PROGRESS`, `SETUP_ALREADY_STARTED` | no data folder (PostgreSQL without `PICSOU_SECRETS_DIR`) or no key destination, already staged, busy, not a fresh instance (checked before the upload is read and again before the restart: an account created meanwhile discards the staging) |
+| 408 | `UPLOAD_TIMEOUT` | the body took more than 10 minutes to arrive |
 | 413 | `ARCHIVE_TOO_LARGE` | over the limit, announced or not, or a database inside that is over it once decompressed; every part counts, and the passphrase is capped at 1024 bytes |
 | 422 | `CORRUPT_ARCHIVE`, `ARCHIVE_TOO_NEW`, `VERIFICATION_FAILED` | damaged file, or a newer Picsou is needed |
 
@@ -172,7 +190,9 @@ anywhere, and the next start has nobody to ask for it. The staged file holds wha
 and `crypto_key` already hold in the same folder, with the same permissions; it is removed once
 applied, or moved to `backups/`.
 
-**Restart.** `AppState.restart` (a `RestartSignal`) is set after staging. `run` stops serving
+**Restart.** `AppState.restart` (a `RestartSignal`) is set after staging, once the instance has been
+found fresh a second time (an account created while the archive was uploaded and checked deletes
+the staging and answers `409 SETUP_ALREADY_STARTED`). `run` stops serving
 gracefully (requests in flight finish, the database closes) and returns `Exit::Restart` instead
 of `Exit::Stopped`.
 
@@ -188,7 +208,12 @@ instead of overwriting it, then places the archive as `import-archive` does. One
 staged import, held by the process that applied it:
 
 - done: the staging folder is renamed out of `import-pending` (to `.picsou-applied-<unix-seconds>`)
-  and then deleted, so a folder that cannot be deleted is never applied a second time. The
+  and then deleted, so a folder that cannot be deleted is never applied a second time. If the
+  rename and the delete both fail (a data folder that cannot be written), a `.applied` file is
+  written inside `import-pending`: the next start applies nothing, reports nothing, and tries to
+  delete the folder again. Only when that file cannot be written either does the next start find
+  an import to apply, fail with `TARGET_NOT_EMPTY` and set it aside; the log then names the
+  folder to remove by hand. The
   archived key is loaded (a `CRYPTO_ENCRYPTION_KEY` in the environment always wins and was already
   checked). Outcome `done` with the table and row counts.
 - failed, for an import whose rollback completed: the data and keys stay as they were, the staging
@@ -403,6 +428,9 @@ row counts and `created_at`.
 
 ## Tests
 
+- Unit (`setup_auth/archive.rs`): the upload buffer grows in steps within the cap, and a stalled
+  upload times out. Unit (`db/archive.rs`): an applied staging that can be neither moved nor
+  deleted gets the `.applied` marker (Unix).
 - Unit (`config.rs`, `db/archive.rs`, `db/sqlite/mod.rs`, `db/release_cli.rs`): the format tests of
   slice 1, plus
   `empty_enablebanking_private_key_path_disables_default_file_lookup`,
@@ -455,7 +483,8 @@ row counts and `created_at`.
   (nothing staged, no restart); refusal once an account exists or setup is complete; the upload
   limit versus the 1 MiB anonymous cap; rate limit; Desktop Mode gate; the next start applying a
   staged import into SQLite and PostgreSQL; a failed apply keeping the data, moving the staging
-  aside and reporting `failed` once; a corrupt staging; `run` returning `Exit::Restart`; the
+  aside and reporting `failed` once; a corrupt staging; a staging marked `.applied` ignored by the next start; an account created
+  while the archive uploads discarding the staging; `run` returning `Exit::Restart`; the
   export (admin only, re-authentication, file read back by `import_archive`, no scratch left, the
   desktop quick-start account).
 
