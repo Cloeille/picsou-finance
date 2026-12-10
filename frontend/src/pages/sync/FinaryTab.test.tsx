@@ -168,6 +168,42 @@ describe('FinaryTab', () => {
     expect(offered(courantPicker)).toEqual(['20'])
   })
 
+  const REFUSED = {
+    response: { status: 422, data: { detail: 'Invalid Finary credentials. Please check your email and password.' } },
+  }
+
+  it('shows why Finary refused the login and keeps the form', async () => {
+    apiGet.mockResolvedValue({ data: { connected: false } })
+    apiPost.mockRejectedValue(REFUSED)
+    renderTab()
+
+    fireEvent.change(await screen.findByLabelText('sync.finary.email'), { target: { value: 'user@example.com' } })
+    fireEvent.change(screen.getByLabelText('sync.finary.password'), { target: { value: 'wrong' } })
+    fireEvent.click(screen.getByRole('button', { name: 'sync.finary.login' }))
+
+    expect(await screen.findByText(REFUSED.response.data.detail)).toBeInTheDocument()
+    expect(screen.getByLabelText('sync.finary.password')).toBeInTheDocument()
+    expect(apiPost).not.toHaveBeenCalledWith('/finary/api-sync/preview', expect.anything())
+  })
+
+  it('brings the login form back once a sync forgets refused credentials', async () => {
+    apiGet.mockResolvedValue({ data: { ...TOTP_REQUIRED_STATUS, status: 'CONNECTED' } })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/finary/api-sync/auto') {
+        // The backend deleted the session along with the refusal.
+        apiGet.mockResolvedValue({ data: { connected: false } })
+        return Promise.reject(REFUSED)
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+    renderTab()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'sync.finary.sync' }))
+
+    expect(await screen.findByText(REFUSED.response.data.detail)).toBeInTheDocument()
+    expect(await screen.findByLabelText('sync.finary.password')).toBeInTheDocument()
+  })
+
   it('names the password visibility toggle with aria-label', async () => {
     apiGet.mockResolvedValue({ data: { connected: false } })
     renderTab()
