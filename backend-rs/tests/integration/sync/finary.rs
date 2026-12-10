@@ -538,6 +538,51 @@ async fn stored_credentials_finary_now_refuses_are_forgotten() {
 }
 
 #[tokio::test]
+async fn a_refusal_of_replaced_credentials_keeps_the_new_ones() {
+    let f = Finary::start().await;
+    f.connect().await;
+    f.server.reset().await;
+    ok(&f.server, "GET", "/v1/environment", json!({})).await;
+    ok(&f.server, "GET", "/v1/client", json!({})).await;
+    // The sync signs in with the stored password; Finary refuses it, slowly enough for the
+    // member to log in again with a password it accepts in the meantime.
+    Mock::given(method("POST"))
+        .and(path("/v1/client/sign_ins"))
+        .and(body_string_contains("password=synthetic"))
+        .respond_with(
+            ResponseTemplate::new(422)
+                .set_body_json(clerk_error("form_password_incorrect"))
+                .set_delay(std::time::Duration::from_millis(1500)),
+        )
+        .mount(&f.server)
+        .await;
+    ok(
+        &f.server,
+        "POST",
+        "/v1/client/sign_ins",
+        json!({"response": {"id": "sia_2", "status": "complete", "createdSessionId": "sess_2"}}),
+    )
+    .await;
+    let sync = async { f.admin.post("/api/finary/api-sync/auto").send().await };
+    let relogin = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        f.admin
+            .post("/api/finary/login")
+            .json(&json!({"email": "user@example.com", "password": "renewed"}))
+            .send()
+            .await
+    };
+    let (synced, relogged) = tokio::join!(sync, relogin);
+    assert_eq!(relogged.status, 200, "{}", relogged.text());
+    assert_eq!(synced.status, 422, "{}", synced.text());
+    let stored: String = picsou::db::query_scalar("SELECT password FROM finary_session")
+        .fetch_one(&f.app.state.db)
+        .await
+        .expect("the renewed credentials survive the stale refusal");
+    assert_eq!(f.app.state.crypto.decrypt(&stored).unwrap(), "renewed");
+}
+
+#[tokio::test]
 async fn a_failed_sync_for_another_reason_keeps_the_session() {
     let f = Finary::start().await;
     f.connect().await;
