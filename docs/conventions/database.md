@@ -50,10 +50,11 @@ The migrations are the files of `backend-rs/migrations/` (PostgreSQL) and
    `MigrationMode::Transactional`).
    - Another open pull request may still pick the same number before merge; the one that merges
      second renumbers its own, still unmerged, files after syncing with `main`, along
-     with every test or doc that names them. Keep their relative order and number them after the
-     latest version on `main`: a later migration may depend on an earlier one. A local
-     database that already applied the old numbers has to be recreated, which deletes its data and
-     encryption key ([how to do it safely](../../CONTRIBUTING.md#before-you-open-a-pull-request)).
+     with every test or doc that names them. Keep their relative order and number them above every
+     version on `main`, every `release/*` branch and the working tree, as `make new-migration`
+     does: a later migration may depend on an earlier one. A local database that already applied
+     the old numbers has to be recreated, which deletes its data and encryption key
+     ([how to do it safely](../../CONTRIBUTING.md#before-you-open-a-pull-request)).
      The `every_migration_has_a_unique_version` test fails on a duplicate version.
 2. **Write the SQL in both files:**
    - PostgreSQL (`backend-rs/migrations/V{next}__<name>.sql`): plain SQL, explicit constraints,

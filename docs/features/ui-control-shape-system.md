@@ -21,7 +21,7 @@ scale; they never hardcode a pixel radius or a pill shape:
 | Button, input, select trigger, tab list | `rounded-lg` | 10 |
 | Tab trigger, menu item | `rounded-md` | 8 |
 | Dropdown / select popover | `rounded-xl` | 14 |
-| Cards / large surfaces | `rounded-xl` … `rounded-4xl` | 14+ |
+| Cards / large surfaces | `rounded-xl` | 14 |
 | Circular by nature (avatar, switch thumb, badge, status dot, scrollbar) | `rounded-full` | — |
 
 Shape lives in the shadcn primitives (`frontend/src/components/ui/button.tsx`, `tabs.tsx`,
