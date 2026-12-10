@@ -6,8 +6,8 @@ side of getting a change merged.
 ## Prerequisites
 
 GNU Make, Docker, Rust stable with `rustfmt` and `clippy`, [Bun](https://bun.sh), and Python 3
-(for `make new-migration`, `make changelog`, `make desktop`, `make integration-backend SHARD=i/n`
-and the maintainers' release flow).
+(for `make new-migration`, `make changelog`, `make desktop`, `make integration-backend SHARD=i/n`,
+`make test-repo` (with PyYAML) and the maintainers' release flow).
 
 ## Commands
 

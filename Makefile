@@ -13,7 +13,7 @@ PYTHON   ?= $(if $(shell command -v python3 2>/dev/null),python3,python)
 help:
 	@echo "make dev                       PostgreSQL in Docker, backend on :8080, Vite on :5173"
 	@echo "make format                    Prettier on the frontend sources"
-	@echo "make new-migration NAME=x      scaffold the next PostgreSQL + SQLite migration (REMOTE=origin, DRY_RUN=1, NO_FETCH=1)"
+	@echo "make new-migration NAME=x      scaffold the next PostgreSQL + SQLite migration (REMOTE=origin, or REMOTE=upstream from a fork; DRY_RUN=1, NO_FETCH=1)"
 	@echo "make test                      backend, frontend (unit and e2e), every sidecar"
 	@echo "make test-backend [TEST=name]  backend: fmt, clippy, tests (PostgreSQL 16 on 127.0.0.1:55432, trust), then on SQLite"
 	@echo "make lint-backend              cargo fmt --check and clippy"
@@ -91,7 +91,7 @@ deps frontend/node_modules:
 # SQLite migration in backend-rs/src/db/sqlite/migrate.rs. Pass DRY_RUN=1 to preview or NO_FETCH=1
 # to skip git fetch.
 new-migration:
-	@test -n "$(NAME)" || { echo "usage: make new-migration NAME=<snake_case> [REMOTE=origin] [DRY_RUN=1] [NO_FETCH=1]"; exit 1; }
+	@test -n "$(NAME)" || { echo "usage: make new-migration NAME=<snake_case> [REMOTE=origin|upstream] [DRY_RUN=1] [NO_FETCH=1]"; exit 1; }
 	$(PYTHON) backend-rs/scripts/migrations.py new --remote "$(REMOTE)" $(if $(filter 1 true yes,$(DRY_RUN)),--dry-run) $(if $(filter 1 true yes,$(NO_FETCH)),--no-fetch) -- "$(NAME)"
 
 # --- test --------------------------------------------------------------------
