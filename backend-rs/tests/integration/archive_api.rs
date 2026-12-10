@@ -229,6 +229,45 @@ async fn a_refused_archive_stages_nothing_and_asks_for_no_restart() {
 }
 
 #[tokio::test]
+async fn an_account_created_while_the_archive_uploads_discards_the_staging() {
+    let (app, _home) = app_with(&[]).await;
+    let (_source, archive) = sealed_archive("import_race", APP_KEY.as_bytes()).await;
+    let (content_type, whole) = multipart(Some(&archive), Some(PASSPHRASE));
+    let (head, tail) = whole.split_at(whole.len() / 2);
+    let (head, tail) = (head.to_vec(), tail.to_vec());
+
+    // The upload is cut in two: the first check passed, the rest has not arrived.
+    let (send, receive) = futures::channel::mpsc::unbounded::<Result<Vec<u8>, std::io::Error>>();
+    send.unbounded_send(Ok(head)).expect("first half");
+    let importing = {
+        let client = app.client();
+        tokio::spawn(async move {
+            client
+                .post("/api/setup/import-archive")
+                .body(&content_type, reqwest::Body::wrap_stream(receive))
+                .send()
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let admin = app
+        .client()
+        .post("/api/setup/admin")
+        .json(&json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}))
+        .send()
+        .await;
+    assert_eq!(admin.status, StatusCode::OK);
+    send.unbounded_send(Ok(tail)).expect("second half");
+    drop(send);
+
+    let res = importing.await.expect("the import task");
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.text());
+    assert_eq!(res.json()["code"], "SETUP_ALREADY_STARTED");
+    assert!(!data_dir(&app).join(STAGING_DIR).exists());
+    assert!(!app.state.restart.is_requested());
+}
+
+#[tokio::test]
 async fn an_import_is_refused_once_an_account_exists_or_setup_is_complete() {
     let (app, _home) = app_with(&[]).await;
     let (_source, archive) = sealed_archive("import_late", APP_KEY.as_bytes()).await;

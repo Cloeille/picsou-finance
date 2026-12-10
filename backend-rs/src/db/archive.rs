@@ -1676,6 +1676,21 @@ pub async fn stage_import(
     Ok(summary)
 }
 
+/// Deletes the staging folder, for an import that must not be applied after all (the instance
+/// stopped being fresh while the upload was checked). Best effort: a folder that stays is set
+/// aside by the next start, which refuses it for the same reason.
+pub fn discard_staging(data_dir: &Path) {
+    let target = data_dir.join(STAGING_DIR);
+    if let Err(error) = std::fs::remove_dir_all(&target)
+        && target.exists()
+    {
+        tracing::error!(
+            "the staged import was discarded but its folder cannot be removed ({error}): remove {} by hand",
+            target.display()
+        );
+    }
+}
+
 async fn place_in_staging(
     data_dir: &Path,
     prepared: &Prepared,

@@ -114,7 +114,9 @@ fn malformed() -> AppError {
 }
 
 /// The first screen only: setup not complete and no account yet. Once an account exists the
-/// instance holds data an import would have to overwrite.
+/// instance holds data an import would have to overwrite. Checked before the upload is read and
+/// again right before the restart is requested: an account can be created while the archive is
+/// uploaded and checked.
 async fn require_fresh_instance(state: &AppState) -> AppResult<()> {
     setup::require_not_complete(state).await?;
     let fresh = setup::current_state(state).await? == SetupState::PendingAdmin
@@ -258,6 +260,12 @@ async fn import(
         Some(&format!("tables={} rows={}", summary.tables, summary.rows)),
     )
     .await;
+    // An account can have been created while the archive was uploaded and checked: staging it
+    // now would have the next start refuse it (`TARGET_NOT_EMPTY`) after a pointless restart.
+    if let Err(error) = require_fresh_instance(&state).await {
+        archive::discard_staging(&data_dir);
+        return Err(error);
+    }
     state.restart.request();
     Ok((
         StatusCode::ACCEPTED,
