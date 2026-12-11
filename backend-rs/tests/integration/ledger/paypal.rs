@@ -468,3 +468,46 @@ async fn recategorizing_categorizes_a_bank_debit_the_pass_gives_back() {
     assert!(!debit.budget_neutral);
     assert_eq!(debit.category_id, Some(shopping));
 }
+
+#[tokio::test]
+async fn a_rule_that_makes_a_paypal_row_a_transfer_gives_its_bank_row_back_before_pairing() {
+    let f = Fixture::new().await;
+    let savings = Fixture::account(f.db(), f.member, Some("Synthetic Bank")).await;
+    f.tx(f.paypal, "2026-11-02", "Example Wallet Move", "-40")
+        .await;
+    let debit = f.tx(f.bank, "2026-11-04", DEBIT, "-40").await;
+    assert_eq!(f.run().await, 1);
+    // A credit the PayPal row and its bank row both pair with: a rival once the debit counts.
+    let credit = f.tx(savings, "2026-11-05", "Example Transfer", "40").await;
+    f.app
+        .clock
+        .set(Utc.with_ymd_and_hms(2026, 11, 14, 10, 0, 0).unwrap());
+    let client = f.app.login(ADMIN_USERNAME, ADMIN_PASSWORD).await;
+    // Seeds the default categories, the internal transfer one pairing assigns among them.
+    assert_eq!(client.get("/api/categories").send().await.status, 200);
+    let r = client
+        .post("/api/categories")
+        .json(&json!({"name": "Move", "kind": "TRANSFER", "parentId": null}))
+        .send()
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let r = client
+        .post("/api/categorization-rules")
+        .json(&json!({"matchType": "KEYWORD", "pattern": "wallet move", "categoryId": r.json()["id"]}))
+        .send()
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+
+    let r = client
+        .post("/api/categorization-rules/recategorize")
+        .send()
+        .await;
+    assert_eq!(r.status, 200);
+
+    assert!(!f.neutral(debit).await);
+    let credit = transactions::find_by_id_and_member(f.db(), credit, f.member)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(credit.category_id.is_none(), "two candidates: not paired");
+}
