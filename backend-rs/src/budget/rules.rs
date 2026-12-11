@@ -223,6 +223,19 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The PayPal pass over the whole history, as `pair_all` pairs it. Best effort, as after a sync.
+async fn leave_paypal_copies_out(state: &AppState, member_id: i64) {
+    let today = state.clock.today();
+    if let Err(e) =
+        crate::ledger::paypal::leave_all_paypal_copies_out_of_budget(&state.db, member_id, today)
+            .await
+    {
+        tracing::error!(
+            "PayPal copy detection failed during recategorize for member {member_id}: {e}"
+        );
+    }
+}
+
 /// recategorizeUncategorized: enrich, rules, then the brand fallback over every uncategorized
 /// row (no early-out without rules: the knowledge base alone categorizes). Enrichment is saved
 /// even on rows that stay uncategorized, as Hibernate flushes every dirty row.
@@ -241,6 +254,7 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
         }
     }
     tx.commit().await?;
+    leave_paypal_copies_out(state, member_id).await;
     match crate::ledger::transfers::pair_all(
         &state.db,
         member_id,
@@ -254,6 +268,8 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
             "Internal transfer pairing failed during recategorize for member {member_id}: {e}"
         ),
     }
+    // As after a sync: no copy is paired, and a purchase pairing took gives its copy back.
+    leave_paypal_copies_out(state, member_id).await;
     Ok(assigned)
 }
 

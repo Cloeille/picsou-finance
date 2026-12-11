@@ -2,13 +2,13 @@
 
 use std::str::FromStr;
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeZone, Utc};
 use picsou::db::Db;
 use picsou::ledger::model::{AccountType, NewTransaction};
 use picsou::ledger::paypal::leave_paypal_copies_out_of_budget;
 use picsou::ledger::transfers::{NoDividendClassifier, after_import};
 use picsou::ledger::{accounts, transactions};
-use picsou::testing::{ADMIN_USERNAME, TestApp, epoch};
+use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, TestApp, epoch};
 use rust_decimal::Decimal;
 
 const DEBIT: &str = "PRLV SEPA PayPal Europe S.a.r.l. et Cie 1000000000001/PAYPAL";
@@ -138,6 +138,34 @@ async fn a_refund_whose_purchase_is_older_than_the_window_still_leaves_the_budge
 }
 
 #[tokio::test]
+async fn a_purchase_refunded_the_same_day_leaves_the_budget_on_both_sides() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-11-02", "Example Merchant Ltd", "-30")
+        .await;
+    f.tx(f.paypal, "2026-11-02", "Example Merchant Ltd", "30")
+        .await;
+    let debit = f.tx(f.bank, "2026-11-04", DEBIT, "-30").await;
+    let credit = f.tx(f.bank, "2026-11-05", REFUND, "30").await;
+
+    assert_eq!(f.run().await, 2);
+    assert!(f.neutral(debit).await);
+    assert!(f.neutral(credit).await);
+}
+
+#[tokio::test]
+async fn a_refund_four_months_after_its_purchase_leaves_the_budget() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-07-01", "Example Merchant Ltd", "-80")
+        .await;
+    f.tx(f.paypal, "2026-11-02", "Example Merchant Ltd", "80")
+        .await;
+    let credit = f.tx(f.bank, "2026-11-03", REFUND, "80").await;
+
+    assert_eq!(f.run().await, 1);
+    assert!(f.neutral(credit).await);
+}
+
+#[tokio::test]
 async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
     let f = Fixture::new().await;
     // No PayPal row: a PayPal account not linked here.
@@ -174,8 +202,23 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
     f.tx(f.paypal, "2026-10-05", "Example Friend", "55").await;
     f.tx(f.paypal, "2026-10-05", "Withdrawal", "-55").await;
     let repaid = f.tx(f.bank, "2026-10-06", REFUND, "55").await;
-    // A credit 92 days after a purchase of the same amount is no refund.
-    f.tx(f.paypal, "2026-08-12", "Shop I", "-60").await;
+    // Money received and withdrawn the same day, with no purchase before.
+    f.tx(f.paypal, "2026-10-15", "Example Buyer", "65").await;
+    f.tx(f.paypal, "2026-10-15", "Withdrawal", "-65").await;
+    let same_day = f.tx(f.bank, "2026-10-16", REFUND, "65").await;
+    // The same, with a bank debit of that amount that is no copy: typed by hand, or a later
+    // purchase's.
+    f.tx(f.paypal, "2026-10-25", "Example Buyer", "75").await;
+    f.tx(f.paypal, "2026-10-25", "Withdrawal", "-75").await;
+    let typed_debit = f.tx(f.bank, "2026-10-26", REFUND, "75").await;
+    f.row(f.bank, "2026-10-27", DEBIT, "-75", true).await;
+    f.tx(f.paypal, "2026-10-01", "Example Buyer", "85").await;
+    f.tx(f.paypal, "2026-10-01", "Withdrawal", "-85").await;
+    let shared_debit = f.tx(f.bank, "2026-10-02", REFUND, "85").await;
+    f.tx(f.paypal, "2026-10-05", "Shop K", "-85").await;
+    f.tx(f.bank, "2026-10-06", DEBIT, "-85").await;
+    // A credit 186 days after a purchase of the same amount is no refund.
+    f.tx(f.paypal, "2026-05-10", "Shop I", "-60").await;
     f.tx(f.paypal, "2026-11-12", "Example Friend", "60").await;
     let late_credit = f.tx(f.bank, "2026-11-13", REFUND, "60").await;
 
@@ -192,6 +235,9 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
         ("rival of a typed row", typed_rival),
         ("credit past the refund delay", late_credit),
         ("repayment withdrawn", repaid),
+        ("received and withdrawn the same day", same_day),
+        ("same day, beside a typed debit", typed_debit),
+        ("same day, beside a later purchase's debit", shared_debit),
     ] {
         assert!(!f.neutral(id).await, "{case}");
     }
@@ -293,4 +339,87 @@ async fn a_purchase_on_another_paypal_account_makes_no_refund() {
         .unwrap()
         .unwrap();
     assert!(withdrawal.category_id.is_some(), "paired as a transfer");
+}
+
+#[tokio::test]
+async fn a_bank_row_paired_as_a_transfer_is_no_copy() {
+    let f = Fixture::new().await;
+    // Money put on PayPal from the bank, paired as a transfer before the purchase synced.
+    f.tx(f.paypal, "2026-11-02", "Top-up", "50").await;
+    let top_up = f.tx(f.bank, "2026-11-02", DEBIT, "-50").await;
+    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    f.tx(f.paypal, "2026-11-01", "Example Merchant Ltd", "-50")
+        .await;
+
+    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+
+    assert!(!f.neutral(top_up).await);
+}
+
+#[tokio::test]
+async fn recategorizing_gives_back_the_bank_debit_of_a_purchase_pairing_took() {
+    let f = Fixture::new().await;
+    // A June purchase whose bank debit left the budget at a June sync.
+    let purchase = f
+        .tx(f.paypal, "2026-06-01", "Example Merchant Ltd", "-40")
+        .await;
+    let debit = f.tx(f.bank, "2026-06-03", DEBIT, "-40").await;
+    let june = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
+    assert_eq!(
+        leave_paypal_copies_out_of_budget(f.db(), f.member, june)
+            .await
+            .unwrap(),
+        1
+    );
+    // In November, a credit that pairing over the whole history takes with the purchase.
+    f.tx(f.bank, "2026-06-02", "Example Transfer", "40").await;
+    f.app
+        .clock
+        .set(Utc.with_ymd_and_hms(2026, 11, 14, 10, 0, 0).unwrap());
+
+    let r = f
+        .app
+        .login(ADMIN_USERNAME, ADMIN_PASSWORD)
+        .await
+        .post("/api/categorization-rules/recategorize")
+        .send()
+        .await;
+    assert_eq!(r.status, 200);
+
+    let purchase = transactions::find_by_id_and_member(f.db(), purchase, f.member)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(purchase.category_id.is_some(), "paired as a transfer");
+    assert!(!f.neutral(debit).await);
+}
+
+#[tokio::test]
+async fn recategorizing_pairs_no_old_bank_copy() {
+    let f = Fixture::new().await;
+    let savings = Fixture::account(f.db(), f.member, Some("Synthetic Bank")).await;
+    // Older than any sync window: never processed.
+    f.tx(f.paypal, "2025-03-01", "Example Merchant Ltd", "-40")
+        .await;
+    let debit = f.tx(f.bank, "2025-03-05", DEBIT, "-40").await;
+    let credit = f.tx(savings, "2025-03-07", "Example Transfer", "40").await;
+    f.app
+        .clock
+        .set(Utc.with_ymd_and_hms(2026, 11, 14, 10, 0, 0).unwrap());
+
+    let r = f
+        .app
+        .login(ADMIN_USERNAME, ADMIN_PASSWORD)
+        .await
+        .post("/api/categorization-rules/recategorize")
+        .send()
+        .await;
+    assert_eq!(r.status, 200);
+
+    assert!(f.neutral(debit).await);
+    let credit = transactions::find_by_id_and_member(f.db(), credit, f.member)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(credit.category_id.is_none(), "not paired with the copy");
 }

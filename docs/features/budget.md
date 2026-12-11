@@ -44,25 +44,30 @@ contribution.
 **PayPal copies** (`ledger::paypal`, #1160): a PayPal purchase funded from a bank account is a row
 on the PayPal account, naming the merchant, and a `PRLV SEPA PayPal Europe …` debit on the current
 account 0 to 5 days later; a refund, a PayPal credit following a debit of the same amount on the
-same PayPal account by up to 90 days, is a `VIR SEPA PayPal Europe …` credit. Nothing but the amount,
-the currency and the date ties them. Whenever `transfers::after_import` runs (after a sync, before
-transfer pairing), a synced row of a visible `CHECKING` account whose label reads
+same PayPal account by up to 180 days (PayPal's buyer protection), is a `VIR SEPA PayPal Europe …`
+credit. Nothing but the amount,
+the currency and the date ties them. Whenever `transfers::after_import` runs (after a sync, before and
+after transfer pairing), a synced row of a visible `CHECKING` account whose label reads
 `PAYPAL EUROPE`, spaces and punctuation aside, leaves the budget when it and a row of a visible
 account whose provider is `PayPal` (an Enable Banking connection) have the same currency and
 signed amount, 0 to 5 days apart, and are each other's single candidate. The pass owns the flag on
-those bank rows and recomputes it both ways over the last 90 days, so a bank row whose PayPal row
+those bank rows and recomputes it both ways over the last 90 days, or the whole history before and
+after the pairing of `POST /api/categorization-rules/recategorize`, so a bank row whose PayPal row
 is gone, or whose PayPal account is hidden, counts again from the next sync. Never left out:
 - a bank PayPal debit with no PayPal row (a PayPal account not linked here);
 - the bank credit for money received on PayPal and withdrawn: a PayPal credit followed within 3
-  days by a debit of the same amount on its account is no refund, so the withdrawal stays to
-  transfer pairing;
+  days by another debit of the same amount on its account is no refund (a debit the same day is
+  its purchase only when there is no earlier one and it has its bank copy), so the withdrawal
+  stays to transfer pairing;
+- a bank row in a transfer category, as a top-up of the PayPal balance already paired;
 - a bank row typed or categorised by hand (it still makes a match ambiguous): a hand
   categorisation is how a wrong match is put back, at the next sync.
 
 A PayPal row in a transfer category takes no part: a withdrawal, or a row transfer pairing took
 first, as when a bank's refund credit syncs before the PayPal refund and pairs with the purchase.
-The pass runs again after transfer pairing, so such a purchase's bank debit counts from that same
-sync. The pass owns the flag on the bank rows it reads, whatever set it; nothing else sets it on
+The pass runs again after transfer pairing, in `after_import` and in recategorize, so such a purchase's bank debit
+counts from that same run. Enable Banking's PayPal feed holds no row for the bank funding of a
+purchase, only the purchase and its refund. The pass owns the flag on the bank rows it reads, whatever set it; nothing else sets it on
 synced `CHECKING` rows.
 
 Known gaps:
@@ -71,10 +76,16 @@ Known gaps:
 - Amounts that match by coincidence: a PayPal row paid from the PayPal balance can take out a
   genuine debit of the same amount from an unlinked PayPal account, which then counts nowhere;
   money received that repays a purchase of the same amount, withdrawn more than 3 days later,
-  reads as a refund, so the withdrawal counts as spending.
+  reads as a refund, so the withdrawal counts as spending; a top-up of the PayPal balance booked 0 to 5
+  days after a purchase of the same amount, both synced at once, takes out the top-up's debit, so
+  the top-up counts as income; a refund followed within 3 days by a new purchase of the same
+  amount reads as a withdrawal, so its bank credit counts as income. A refund more than 180 days
+  after its purchase counts as income.
 - A bank that names PayPal only as the creditor, not in the label, is not recognised.
-- Only the last 90 days are processed: older rows stay counted twice, and hiding or deleting the
-  PayPal account brings back only the last 90 days of its debits.
+- A sync processes only the last 90 days: older rows stay counted twice until a recategorize, and
+  hiding or deleting the PayPal account brings back only the last 90 days of its debits.
+- A PayPal purchase categorised by hand as a transfer gives its bank debit back at the next sync,
+  or the next recategorize when it is older than 90 days; until then it counts nowhere.
 - A connection linked for the first time is processed at its next sync.
 - A bank account retyped from `CHECKING` keeps the flags the pass last set; a PayPal account
   retyped from `CHECKING` still pairs, but its purchases leave the expense analysis, which reads
