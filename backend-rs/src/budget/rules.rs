@@ -240,6 +240,8 @@ async fn leave_paypal_copies_out(state: &AppState, member_id: i64) {
 /// row (no early-out without rules: the knowledge base alone categorizes). Enrichment is saved
 /// even on rows that stay uncategorized, as Hibernate flushes every dirty row.
 pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> AppResult<i32> {
+    // First, so a bank row the pass gives back joins the queue, and pairing takes no copy.
+    leave_paypal_copies_out(state, member_id).await;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let ctx = categorize::load_context(&state.db, kb, member_id, state.clock.now()).await?;
     let mut assigned = 0;
@@ -254,7 +256,6 @@ pub async fn recategorize_uncategorized(state: &AppState, member_id: i64) -> App
         }
     }
     tx.commit().await?;
-    leave_paypal_copies_out(state, member_id).await;
     match crate::ledger::transfers::pair_all(
         &state.db,
         member_id,

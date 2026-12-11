@@ -10,6 +10,7 @@ use picsou::ledger::transfers::{NoDividendClassifier, after_import};
 use picsou::ledger::{accounts, transactions};
 use picsou::testing::{ADMIN_PASSWORD, ADMIN_USERNAME, TestApp, epoch};
 use rust_decimal::Decimal;
+use serde_json::json;
 
 const DEBIT: &str = "PRLV SEPA PayPal Europe S.a.r.l. et Cie 1000000000001/PAYPAL";
 const REFUND: &str = "VIR SEPA PAYPAL (EUROPE) S.A R.L. ET CIE";
@@ -422,4 +423,48 @@ async fn recategorizing_pairs_no_old_bank_copy() {
         .unwrap()
         .unwrap();
     assert!(credit.category_id.is_none(), "not paired with the copy");
+}
+
+#[tokio::test]
+async fn recategorizing_categorizes_a_bank_debit_the_pass_gives_back() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-11-02", "Example Merchant Ltd", "-12.50")
+        .await;
+    let debit = f.tx(f.bank, "2026-11-04", DEBIT, "-12.50").await;
+    assert_eq!(f.run().await, 1);
+    picsou::db::query("UPDATE account SET hidden = true WHERE id = $1")
+        .bind(f.paypal)
+        .execute(f.db())
+        .await
+        .unwrap();
+    f.app
+        .clock
+        .set(Utc.with_ymd_and_hms(2026, 11, 14, 10, 0, 0).unwrap());
+    let client = f.app.login(ADMIN_USERNAME, ADMIN_PASSWORD).await;
+    let r = client
+        .post("/api/categories")
+        .json(&json!({"name": "Shopping", "kind": "EXPENSE", "parentId": null}))
+        .send()
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let shopping = r.json()["id"].as_i64().unwrap();
+    let r = client
+        .post("/api/categorization-rules")
+        .json(&json!({"matchType": "KEYWORD", "pattern": "paypal europe", "categoryId": shopping}))
+        .send()
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+
+    let r = client
+        .post("/api/categorization-rules/recategorize")
+        .send()
+        .await;
+    assert_eq!(r.status, 200);
+
+    let debit = transactions::find_by_id_and_member(f.db(), debit, f.member)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!debit.budget_neutral);
+    assert_eq!(debit.category_id, Some(shopping));
 }
