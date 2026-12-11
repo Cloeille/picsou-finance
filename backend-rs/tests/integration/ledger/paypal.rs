@@ -169,6 +169,11 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
     f.tx(f.paypal, "2026-09-20", "Shop H", "-9").await;
     f.row(f.bank, "2026-09-21", DEBIT, "-9", true).await;
     let typed_rival = f.tx(f.bank, "2026-09-22", DEBIT, "-9").await;
+    // Money that repays a purchase, withdrawn at once: a withdrawal, not a refund.
+    f.tx(f.paypal, "2026-09-25", "Shop J", "-55").await;
+    f.tx(f.paypal, "2026-10-05", "Example Friend", "55").await;
+    f.tx(f.paypal, "2026-10-05", "Withdrawal", "-55").await;
+    let repaid = f.tx(f.bank, "2026-10-06", REFUND, "55").await;
     // A credit 92 days after a purchase of the same amount is no refund.
     f.tx(f.paypal, "2026-08-12", "Shop I", "-60").await;
     f.tx(f.paypal, "2026-11-12", "Example Friend", "60").await;
@@ -186,6 +191,7 @@ async fn a_bank_row_without_a_single_paypal_match_keeps_counting() {
         ("rival of a hand-categorised row", rival),
         ("rival of a typed row", typed_rival),
         ("credit past the refund delay", late_credit),
+        ("repayment withdrawn", repaid),
     ] {
         assert!(!f.neutral(id).await, "{case}");
     }
@@ -251,6 +257,7 @@ async fn a_paypal_row_paired_as_a_transfer_takes_no_part() {
     let debit = f.tx(f.bank, "2026-11-03", DEBIT, "-50").await;
     let credit = f.tx(f.bank, "2026-11-04", REFUND, "50").await;
     after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+    assert!(!f.neutral(debit).await, "after the first sync");
     f.tx(f.paypal, "2026-11-03", "Example Merchant Ltd", "50")
         .await;
 
@@ -266,4 +273,24 @@ async fn a_paypal_row_paired_as_a_transfer_takes_no_part() {
     );
     assert!(!f.neutral(debit).await);
     assert!(!f.neutral(credit).await);
+}
+
+#[tokio::test]
+async fn a_purchase_on_another_paypal_account_makes_no_refund() {
+    let f = Fixture::new().await;
+    f.tx(f.paypal, "2026-10-01", "Example Merchant Ltd", "-50")
+        .await;
+    let other = Fixture::account(f.db(), f.member, Some("PayPal")).await;
+    f.tx(other, "2026-11-01", "Example Friend", "50").await;
+    let withdrawal = f.tx(other, "2026-11-05", "Withdrawal", "-50").await;
+    let credit = f.tx(f.bank, "2026-11-06", REFUND, "50").await;
+
+    after_import(f.db(), &NoDividendClassifier, f.member, today(), epoch()).await;
+
+    assert!(!f.neutral(credit).await);
+    let withdrawal = transactions::find_by_id_and_member(f.db(), withdrawal, f.member)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(withdrawal.category_id.is_some(), "paired as a transfer");
 }
