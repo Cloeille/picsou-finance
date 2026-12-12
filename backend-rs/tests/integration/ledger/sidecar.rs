@@ -162,7 +162,7 @@ fn coded(source: &str, code: SidecarErrorCode) -> SyncStatus {
 
 #[test]
 fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() {
-    use SidecarErrorCode::{InvalidCredentials, SessionExpired};
+    use SidecarErrorCode::{InvalidCredentials, InvalidSessionState, SessionExpired};
     assert_eq!(
         status("trade-republic", Some("SESSION_EXPIRED"), "expired session"),
         SyncStatus::NeedsReauth
@@ -188,6 +188,8 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
         ("amundi", SessionExpired),
         ("fortuneo", SessionExpired),
         ("amex", SessionExpired),
+        ("bricks", SessionExpired),
+        ("bricks", InvalidSessionState),
     ] {
         assert_eq!(
             coded(source, code),
@@ -226,6 +228,7 @@ fn sync_exception_status_keeps_transient_unknown_and_non_auth_errors_failed() {
         "fortuneo",
         "amex",
         "lbp",
+        "bricks",
     ] {
         assert_eq!(
             status(source, None, "temporary provider outage"),

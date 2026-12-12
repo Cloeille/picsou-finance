@@ -1,13 +1,13 @@
-# Feature: Bricks.co sidecar (`bricks-auth`)
+# Feature: Bricks.co connector (`bricks-auth`)
 
 > Last updated: 2026-12-04
 
 ## Context
 
 Bricks.co sells fractional real-estate project bonds ("bricks"). It has no API for members, so a
-browser sidecar signs in as the member and reads the portfolio the web app shows. This note covers
-the sidecar only; the backend connector that writes `CROWDFUNDING` accounts from it comes in a later
-pull request (issue #902).
+browser sidecar signs in as the member and reads the portfolio the web app shows; the backend
+connector (`backend-rs/src/connectors/bricks`) turns it into accounts (issue #902). The settings
+screen that starts the login is not there yet: until then the routes are API-only.
 
 ## How it works
 
@@ -37,10 +37,38 @@ endpoints the app calls, as same-origin-with-credentials `fetch`es:
 
 A session lived 30 days on the account this was verified against (better-auth `expiresAt`).
 
+### Backend connector
+
+The routes follow the other sidecar connectors: `POST /api/bricks/auth/initiate` (`email`,
+`password`), `POST /api/bricks/auth/complete` (`processId`, `code`, 4 to 10 digits),
+`POST /api/bricks/sync`, `GET /api/bricks/status` and `DELETE /api/bricks/session`. Sign-ins are
+limited to 5 per 15 minutes per IP and codes to 10, so a mistyped code can be typed again. The session
+lives in `sidecar_session` (bank `BRICKS`, PostgreSQL V167, SQLite V14), encrypted, with no stored
+password: Bricks e-mails a code at every sign-in, so an expired or unreadable session
+(`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) deactivates the row and waits for the member to
+reconnect. The scheduled sync and the MCP sync tools report it as `NEEDS_REAUTH`.
+
+Each sync writes, under the provider `Bricks`:
+
+- one `CROWDFUNDING` account per contract, external id `bricks_property_<propertyId>`, valued at
+  `investedCurrentValue` (the capital still invested, so the snapshot's invested amount is the same
+  figure). A refunded contract drops to 0; one refunded before Picsou first saw it is skipped
+  rather than created empty;
+- one `CHECKING` account, `bricks_wallet`, at the wallet's `totalBalance`. Interest and refunds land
+  there.
+
+The backend repeats the sidecar's checks (EUR only, `snapshotComplete`, amounts in whole cents, the
+contracts adding up to `contractsTotalEur`) and writes nothing when one fails. The refreshed
+`sessionState` the sidecar returns replaces the stored one in the same transaction as the accounts.
+
 ### Key files
 
 - `services/bricks-auth/main.py` — endpoints, browser plumbing, request guard
 - `services/bricks-auth/portfolio_parser.py` — pure checks and cents-to-euros conversion
+- `backend-rs/src/connectors/bricks/mod.rs` — routes, sync strategy, account writes
+- `backend-rs/migrations/V167__bricks_sidecar_session.sql`,
+  `backend-rs/src/db/sqlite/migrations/V14__bricks_sidecar_session.sql` — `BRICKS` in
+  `sidecar_session`
 - `backend-rs/src/sidecars.tsv`, `docker/*.yml`, `charts/picsou/values.yaml` — wiring (`BRICKS_AUTH_URL`,
   Compose profile `bricks`)
 
@@ -72,12 +100,15 @@ A session lived 30 days on the account this was verified against (better-auth `e
   memory and let a second one start.
 - Each `propertyId` goes into a URL path. The parser refuses `.`, `..` and ids over 100 characters
   (`UPSTREAM_FORMAT_CHANGED`) before any detail read: percent-encoding keeps `.` and `..` as they are,
-  and the browser would resolve them as dot segments with the member's cookies.
+  and the browser would resolve them as dot segments with the member's cookies. The backend trims the
+  id and applies the same rule, nothing stricter, so one unusual id cannot stop every contract's sync.
 - A stored session is restored from its cookies only. Restoring its `origins` (localStorage) makes
   Playwright intercept a throwaway page with `bypassServiceWorker`, which Camoufox's Firefox refuses
   while the context blocks service workers: every sync then failed with `UPSTREAM_UNAVAILABLE`.
 - Amounts are integer cents; a refunded contract is worth 0 and the wallet is outside the portfolio
   total.
+- A contract missing from a complete answer drops to 0: Bricks lists refunded contracts, so one it
+  no longer lists (a resale, for example) is no longer held.
 - Picsou Desktop does not ship Camoufox sidecars, so `bricks-auth` is Docker/Kubernetes only.
 
 ## Tests
@@ -86,3 +117,6 @@ A session lived 30 days on the account this was verified against (better-auth `e
 - `services/bricks-auth/test_main.py` — URL allow-list, request guard, challenge detection, endpoint
   status mapping
 - `services/bricks-auth/test_sidecar_auth.py` — shared sidecar-key contract
+- `backend-rs/src/connectors/bricks/mod.rs` (unit) — the backend's portfolio checks
+- `backend-rs/tests/integration/connectors/bricks.rs` — sync writes, refunded contracts, session
+  refresh and expiry, login mapping, against a stubbed sidecar

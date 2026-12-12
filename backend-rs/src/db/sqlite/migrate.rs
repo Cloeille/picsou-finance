@@ -40,6 +40,7 @@ const V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS: &str =
 const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_history.sql");
 
 const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
+const V14_BRICKS_SIDECAR_SESSION: &str = include_str!("migrations/V14__bricks_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -196,6 +197,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V13_YOMONI_CONNECTION,
             checksum: sha256_checksum(V13_YOMONI_CONNECTION),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "14",
+            description: "bricks sidecar session",
+            sql: V14_BRICKS_SIDECAR_SESSION,
+            checksum: sha256_checksum(V14_BRICKS_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }

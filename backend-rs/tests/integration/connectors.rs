@@ -9,6 +9,7 @@ mod banque_populaire;
 mod bnp;
 mod bourse_direct;
 mod bourso;
+mod bricks;
 mod caisse_epargne;
 mod cic;
 mod cmes;

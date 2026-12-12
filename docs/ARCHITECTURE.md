@@ -305,7 +305,7 @@ and the [ADR](./decisions/2026-11-04-sso-login-alongside-passwords.md).
 | Fortuneo | Current accounts, PEA/PEA-PME/CTO and transaction history via internal Python sidecar | `FORTUNEO_AUTH_URL` |
 | BoursoBank | Current accounts, livrets and PEA/CTO sync via internal Python sidecar | `BOURSO_AUTH_URL` |
 | CORUM | SCPI shares and CORUM Life (assurance-vie) contracts via internal Python sidecar (`corum-auth`) | `CORUM_AUTH_URL` |
-| Bricks.co | Real-estate crowdfunding contracts and wallet via internal Camoufox sidecar (`bricks-auth`); e-mail, password and e-mailed code; backend connector not wired yet | `BRICKS_AUTH_URL` |
+| Bricks.co | Real-estate crowdfunding contracts and wallet via internal Camoufox sidecar (`bricks-auth`); e-mail, password and e-mailed code; one `CROWDFUNDING` account per contract and a `CHECKING` wallet | `BRICKS_AUTH_URL` |
 | La Première Brique | Real-estate crowdlending loans, instalments, wallet balance and operations via internal Camoufox sidecar (`premiere-brique-auth`); e-mail and password, the app's own exports; backend connector not wired yet | `PREMIERE_BRIQUE_AUTH_URL` |
 | Caisse d'Epargne | Current account, Livret A, Livret Jeune, LDDS, card, loans and PER via internal Python sidecar; browser-assisted login (keypad + Sécur'Pass), on demand | `CAISSE_EPARGNE_AUTH_URL` |
 | Banque Populaire | Current account, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposits, cooperative shares (no cards) and PER via internal Python sidecar sharing the BPCE code with Caisse d'Epargne; region + keypad + Sécur'Pass login, on demand | `BANQUE_POPULAIRE_AUTH_URL` |
