@@ -451,7 +451,9 @@ card key on the account would close both. The API reply of the sync that first l
 still carries the statement's generated name. Statements that left the list before this fold existed (already
 `ASPSP_ACCOUNT_NOT_ACCESSIBLE`) cannot be tied to their card and stay as they were; the user deletes
 them. The unpublished running outstanding of the current month is not counted: the card owes only
-the published statements still to be debited.
+the published statements still to be debited. A card whose statements are in a currency no current
+account of the connection holds cannot match its funding debit either: its operations and that debit
+both count until such a current account is linked.
 
 ### Deferred-debit cards published as one resource
 

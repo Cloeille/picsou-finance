@@ -407,6 +407,9 @@ async fn a_card_in_another_currency_does_not_settle_a_same_amount_debit_in_euros
 
     // Card A's December statement is -120.00 PLN; the current account's -120.00 is EUR.
     assert_eq!(settlement_category(&b).await, None);
+    // The card's rows are imported in their own currency; only the debit match is refused.
+    let (card_id, ..) = card(&b, A_JAN).await;
+    assert_eq!(operations(&b, card_id).await, ["A1", "A2", "A3"]);
 }
 
 #[tokio::test]

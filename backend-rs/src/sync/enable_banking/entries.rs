@@ -65,8 +65,8 @@ pub struct Fetched {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Statement {
     pub debit_date: NaiveDate,
-    /// Negative is money out, in `currency`. Zero when the entries disagree on the currency:
-    /// adding amounts across currencies would be meaningless.
+    /// Negative is money out, in `currency`. Zero when the statement has no single currency to
+    /// sum in: an entry is not imported, or the entries disagree.
     pub amount: Decimal,
     /// The currency every entry of the statement is imported in, or `None` when an entry is not
     /// imported or the entries disagree. Only a statement with a currency can settle a debit.

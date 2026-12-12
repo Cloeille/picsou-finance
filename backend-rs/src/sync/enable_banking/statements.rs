@@ -632,7 +632,11 @@ mod tests {
         let december = |d| NaiveDate::from_ymd_opt(2025, 12, d).unwrap();
         Statement {
             debit_date: day(d),
-            amount: amount(debited),
+            amount: if currency.is_some() {
+                amount(debited)
+            } else {
+                Decimal::ZERO
+            },
             currency: currency.map(str::to_owned),
             purchased: Some((december(20), december(27))),
         }
