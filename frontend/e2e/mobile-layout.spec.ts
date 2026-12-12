@@ -133,7 +133,7 @@ test.describe('Phone layout (360px)', () => {
 
   test('selecting a half-hidden sync tab brings it fully into view', async ({ page }) => {
     await open(page, '/sync')
-    await expect(page.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: 'Banques', exact: true })).toHaveAttribute('aria-selected', 'true')
     const tabs = page.getByRole('tab')
     const strip = page.getByRole('tablist').locator('xpath=..')
     // Swipe so the first tab whose middle is past the right edge shows only its first half there.
@@ -146,9 +146,11 @@ test.describe('Phone layout (360px)', () => {
     }), stripRight)
     const hidden = (await tabs.nth(i).boundingBox())!
     const shift = Math.round(hidden.x + hidden.width / 2 - stripRight)
+    // The default Banks tab is no longer first, so the strip may already be scrolled.
+    const startScroll = await strip.evaluate((s) => s.scrollLeft)
     await strip.hover()
     await page.mouse.wheel(shift, 0)
-    await expect.poll(() => strip.evaluate((s) => s.scrollLeft)).toBe(shift)
+    await expect.poll(() => strip.evaluate((s) => s.scrollLeft)).toBe(startScroll + shift)
     const box = (await tabs.nth(i).boundingBox())!
     // A real pointer press on the visible half: Playwright's click() would scroll the tab into view itself.
     await page.mouse.click(box.x + 8, box.y + box.height / 2)
