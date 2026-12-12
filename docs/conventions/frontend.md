@@ -348,7 +348,7 @@ e2e specs (which need a browser) and fail. Keep unit tests under `src/`, e2e und
 - **Never hardcode `rounded-full` / `rounded-xl` / `rounded-2xl` on interactive text controls** (buttons, filter chips, tabs, segmented items, menu items) or use a `rounded-full` className to override a shadcn primitive. Shape follows the `--radius` theme and lives in the `components/ui` primitives. `rounded-full` is only for avatars, switches, badges, and status dots.
 - **Never use icon libraries other than `@phosphor-icons/react`.**
 - **Never hardcode user-visible strings** — always use `useTranslation()`.
-- **Never use CSS modules, styled-components, or inline style objects** — Tailwind only.
+- Tailwind only: `style-guardrails.test.ts` refuses CSS modules, CSS-in-JS and constant style objects; `style` is for values computed at render.
 - **Never call `Math.random()`/`Date.now()` in render** — lazy `useState(() => …)` initializer (React Compiler `purity`).
 - **Never seed/reset form state in a `useEffect(…, [open])`** — use the key-remount + lazy-init pattern (`set-state-in-effect`).
 - **Never use RHF `watch('x')`** — use `useWatch({ control, name: 'x' })` (`incompatible-library`).

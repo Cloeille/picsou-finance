@@ -99,8 +99,7 @@ function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
       {total != null && (
         <div className="flex items-center gap-2 py-0.5">
           <div
-            className="h-0.5 w-4 shrink-0 rounded-full"
-            style={{ backgroundColor: 'var(--color-total)' }}
+            className="h-0.5 w-4 shrink-0 rounded-full bg-[var(--color-total)]"
           />
           <span className="text-muted-foreground">{labels.total}</span>
           <span className="ml-auto font-mono font-medium tabular-nums">
@@ -111,8 +110,7 @@ function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
       {hasInvested && (
         <div className="flex items-center gap-2 py-0.5">
           <div
-            className="h-0.5 w-4 shrink-0 border-t-2 border-dashed"
-            style={{ borderColor: 'var(--color-invested)' }}
+            className="h-0.5 w-4 shrink-0 border-t-2 border-dashed border-[var(--color-invested)]"
           />
           <span className="text-muted-foreground">{labels.invested}</span>
           <span className="ml-auto font-mono font-medium tabular-nums">
@@ -123,8 +121,7 @@ function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
       {target != null && (
         <div className="flex items-center gap-2 py-0.5">
           <div
-            className="h-0.5 w-4 shrink-0 border-t-2 border-dashed"
-            style={{ borderColor: 'var(--color-target)' }}
+            className="h-0.5 w-4 shrink-0 border-t-2 border-dashed border-[var(--color-target)]"
           />
           <span className="text-muted-foreground">{labels.target}</span>
           <span className="ml-auto font-mono font-medium tabular-nums">
@@ -135,8 +132,7 @@ function NetWorthTooltip({ active, payload, labels, is24H, showGainLoss }: {
       {projection != null && (
         <div className="flex items-center gap-2 py-0.5">
           <div
-            className="h-0.5 w-4 shrink-0 border-t-2 border-dotted"
-            style={{ borderColor: 'var(--color-projection)' }}
+            className="h-0.5 w-4 shrink-0 border-t-2 border-dotted border-[var(--color-projection)]"
           />
           <span className="text-muted-foreground">{labels.projection}</span>
           <span className="ml-auto font-mono font-medium tabular-nums">
@@ -431,7 +427,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
         <AreaChart data={filteredData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id="fillTotal" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="var(--color-total)" style={{ stopOpacity: 'var(--chart-area-opacity)' }} />
+            <stop offset="5%" stopColor="var(--color-total)" className="[stop-opacity:var(--chart-area-opacity)]" />
             <stop offset="95%" stopColor="var(--color-total)" stopOpacity={0.04} />
           </linearGradient>
           {/* Subtle horizontal fade applied to the projection band so its right
@@ -522,16 +518,14 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
           <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 pt-2">
             <div className="flex items-center gap-1.5 text-xs">
               <div
-                className="h-0.5 w-4 rounded-full"
-                style={{ backgroundColor: 'var(--color-total)' }}
+                className="h-0.5 w-4 rounded-full bg-[var(--color-total)]"
               />
               <span className="text-muted-foreground">{labels.total}</span>
             </div>
             {hasInvestedSeries && (
               <div className="flex items-center gap-1.5 text-xs">
                 <div
-                  className="h-0.5 w-4 border-t-2 border-dashed"
-                  style={{ borderColor: 'var(--color-invested)' }}
+                  className="h-0.5 w-4 border-t-2 border-dashed border-[var(--color-invested)]"
                 />
                 <span className="text-muted-foreground">{labels.invested}</span>
               </div>
@@ -539,8 +533,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
             {hasTargetSeries && (
               <div className="flex items-center gap-1.5 text-xs">
                 <div
-                  className="h-0.5 w-4 border-t-2 border-dashed"
-                  style={{ borderColor: 'var(--color-target)' }}
+                  className="h-0.5 w-4 border-t-2 border-dashed border-[var(--color-target)]"
                 />
                 <span className="text-muted-foreground">{labels.target}</span>
               </div>
@@ -548,8 +541,7 @@ export function NetWorthChart({ data, intraday = [], range, onRangeChange, showI
             {hasProjectionSeries && (
               <div className="flex items-center gap-1.5 text-xs">
                 <div
-                  className="h-0.5 w-4 border-t-2 border-dotted"
-                  style={{ borderColor: 'var(--color-projection)' }}
+                  className="h-0.5 w-4 border-t-2 border-dotted border-[var(--color-projection)]"
                 />
                 <span className="text-muted-foreground">{labels.projection}</span>
               </div>
