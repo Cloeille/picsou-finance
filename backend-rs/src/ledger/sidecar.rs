@@ -213,6 +213,10 @@ pub enum SidecarBank {
     Cmes,
     Corum,
     Fortuneo,
+    /// Linxea (assurance vie and PER) asks for an e-mail code on a device it does not know; the
+    /// session remembers the device for 30 days, so stored credentials can log in again unattended
+    /// while it lasts. Served in-process only (no Python sidecar).
+    Linxea,
     /// Natixis always asks for a second factor (SMS, voice call or e-mail code), so no stored
     /// password can log in again unattended: an expired session waits for the saver to reconnect.
     Natixis,
@@ -239,6 +243,7 @@ impl SidecarBank {
         SidecarBank::Cmes,
         SidecarBank::Corum,
         SidecarBank::Fortuneo,
+        SidecarBank::Linxea,
         SidecarBank::Natixis,
         SidecarBank::Sofidy,
         SidecarBank::TradeRepublic,
@@ -259,6 +264,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "CMES",
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "FORTUNEO",
+            SidecarBank::Linxea => "LINXEA",
             SidecarBank::Natixis => "NATIXIS",
             SidecarBank::Sofidy => "SOFIDY",
             SidecarBank::TradeRepublic => "TRADE_REPUBLIC",
@@ -280,6 +286,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "Crédit Mutuel Épargne Salariale",
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "Fortuneo",
+            SidecarBank::Linxea => "Linxea",
             SidecarBank::Natixis => "Natixis Interépargne",
             SidecarBank::Sofidy => "Sofidy",
             SidecarBank::TradeRepublic => "Trade Republic",
@@ -301,6 +308,7 @@ impl SidecarBank {
             SidecarBank::Cmes => "cmes-auth",
             SidecarBank::Corum => "corum-auth",
             SidecarBank::Fortuneo => "fortuneo-auth",
+            SidecarBank::Linxea => "linxea-auth",
             SidecarBank::Natixis => "natixis-auth",
             SidecarBank::Sofidy => "sofidy-auth",
             SidecarBank::TradeRepublic => "tr-auth",
@@ -762,6 +770,34 @@ impl SidecarBank {
                 (UpstreamUnavailable, "Fortuneo is temporarily unavailable"),
                 (InternalError, "Fortuneo is temporarily unavailable"),
             ],
+            SidecarBank::Linxea => &[
+                (
+                    InvalidCredentials,
+                    "Linxea rejected the identifier or password",
+                ),
+                (
+                    MfaTypeUnsupported,
+                    "Linxea asked for a second factor other than the e-mail code",
+                ),
+                (InvalidOtp, "Linxea rejected the e-mail code"),
+                (
+                    RateLimited,
+                    "Linxea blocked further attempts, try again later",
+                ),
+                (
+                    AuthAttemptExpired,
+                    "The Linxea authentication attempt expired",
+                ),
+                (
+                    SessionExpired,
+                    "The Linxea session expired, reconnect to resume syncing",
+                ),
+                (PortfolioIncomplete, "Linxea returned incomplete contracts"),
+                (UpstreamFormatChanged, "The Linxea website format changed"),
+                (InvalidData, "Linxea returned invalid contract data"),
+                (UpstreamUnavailable, "Linxea is temporarily unavailable"),
+                (InternalError, "Linxea is temporarily unavailable"),
+            ],
             SidecarBank::Natixis => &[
                 (
                     InvalidCredentials,
@@ -958,7 +994,7 @@ impl SourceSyncResult {
                     && (ends_with_provider_code(message, "1012")
                         || ends_with_provider_code(message, "1015"))
             }
-            "bourso" | "cmes" | "cic" | "corum" | "natixis" | "lbp" | "bnp" => {
+            "bourso" | "cmes" | "cic" | "corum" | "natixis" | "linxea" | "lbp" | "bnp" => {
                 matches!(code, Some("SESSION_EXPIRED" | "INVALID_CREDENTIALS"))
             }
             "louve" => matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE")),
