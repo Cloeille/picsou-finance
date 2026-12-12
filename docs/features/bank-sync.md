@@ -429,8 +429,9 @@ the upsert:
   the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
   Prélevé le …") rather than an amount due.
 - **Operations** of every statement are imported into the card account, each in the currency the
-  bank reports (its own statement's when it omits one), so an older statement's rows are not
-  re-denominated in the latest statement's currency.
+  bank reports, or its own statement's when it omits one, so an older statement's rows are not
+  re-denominated in the latest statement's currency. An operation of the latest statement follows
+  the folded account, whose currency is that statement's whenever the fold gives it a balance.
 - **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
   over by hand), and once the statement's purchases are imported (its transactions answered this
   sync with at least one operation; tagging the debit while they are missing would drop both from

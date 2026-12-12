@@ -413,6 +413,64 @@ async fn a_card_in_another_currency_does_not_settle_a_same_amount_debit_in_euros
 }
 
 #[tokio::test]
+async fn a_folded_statement_account_keeps_the_currency_the_fold_saves() {
+    let b = bank().await;
+    linked(&b).await;
+    // Card B, stored in PLN by the first sync.
+    sync_with(&b, |accounts| {
+        for (uid, details, balances, transactions) in accounts.iter_mut() {
+            if *uid != B_DEC {
+                continue;
+            }
+            in_currency(details, "PLN");
+            in_currency(balances, "PLN");
+            for transaction in transactions.iter_mut() {
+                in_currency(transaction, "PLN");
+            }
+        }
+    })
+    .await;
+    // The bank now sends no currency for card B and only credit left: the fold still debits
+    // nothing, so it saves a zero balance in the EUR default. The operation the statement lists
+    // without a currency must follow that, not stay PLN.
+    sync_with(&b, |accounts| {
+        for (uid, details, balances, transactions) in accounts.iter_mut() {
+            if *uid != B_DEC {
+                continue;
+            }
+            details.as_object_mut().unwrap().remove("currency");
+            *balances = json!([{"name": "Credit disponible", "balance_type": "ITAV",
+                                "balance_amount": {"currency": "EUR", "amount": "2000.00"}}]);
+            transactions.clear();
+            transactions.push(json!({
+                "entry_reference": "B2",
+                "transaction_amount": {"amount": "-20.00"},
+                "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2025-12-31",
+                "remittance_information": ["ACHAT CB SYNTHETIC"]
+            }));
+        }
+    })
+    .await;
+
+    let (card_id, ..) = card(&b, B_DEC).await;
+    let currency: String = picsou::db::query_scalar("SELECT currency FROM account WHERE id = $1")
+        .bind(card_id)
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(currency, "EUR");
+    let row_currency: Option<String> = picsou::db::query_scalar(
+        "SELECT native_currency FROM transaction \
+         WHERE account_id = $1 AND external_transaction_id = 'B2'",
+    )
+    .bind(card_id)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(row_currency.as_deref(), Some("EUR"));
+}
+
+#[tokio::test]
 async fn statement_accounts_an_earlier_release_stored_are_merged_into_the_oldest() {
     let b = bank().await;
     let req = linked(&b).await;
