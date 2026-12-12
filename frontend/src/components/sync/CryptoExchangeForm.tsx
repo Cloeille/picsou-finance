@@ -9,7 +9,7 @@ import { Eye, EyeSlash, CircleNotch } from '@phosphor-icons/react'
 import type { ExchangeType } from '@/types/api'
 import { SUPPORTED_EXCHANGES, exchangeRequiresApiPassphrase, exchangeRequiresApiSecret } from '@/types/api'
 import { useAddCryptoExchange } from '@/features/sync/hooks'
-import { extractErrorMessage, getErrorCode, getErrorDetail, okxErrorKey } from '@/lib/errors'
+import { extractErrorMessage, formatApiError, getErrorCode, okxErrorKey } from '@/lib/errors'
 import { EXCHANGE_API_KEY_MAX_LENGTH, EXCHANGE_API_PASSPHRASE_MAX_LENGTH, EXCHANGE_API_SECRET_MAX_LENGTH } from '@/lib/constants'
 
 interface CryptoExchangeFormProps {
@@ -73,14 +73,10 @@ export function CryptoExchangeForm({ onSuccess, onCancel, variant }: CryptoExcha
             setError(t(key))
             return
           }
-          const fallback = t(requiresPassphrase
+          const fallbackKey = requiresPassphrase
             ? 'common.error'
-            : requiresSecret ? 'sync.exchanges.connectError' : 'sync.exchanges.connectErrorKeyOnly')
-          setError(
-            modal
-              ? getErrorDetail(err) || (err as { message?: string })?.message || fallback
-              : extractErrorMessage(err) || fallback,
-          )
+            : requiresSecret ? 'sync.exchanges.connectError' : 'sync.exchanges.connectErrorKeyOnly'
+          setError(modal ? formatApiError(err, t, fallbackKey) : extractErrorMessage(err) || t(fallbackKey))
         },
       },
     )
