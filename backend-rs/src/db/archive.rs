@@ -17,7 +17,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::aead::{Aead, AeadInOut, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngExt;
 use rusqlite::{Connection, OpenFlags};
@@ -158,6 +158,10 @@ pub enum ArchiveError {
     CommitUnknown { keys: String },
     #[error("PostgreSQL migration failed: {0}")]
     Migrate(#[from] flyway::MigrationError),
+    #[error(
+        "no data folder to stage an import in: use a file-backed SQLite database or set PICSOU_SECRETS_DIR"
+    )]
+    StagingUnavailable,
 }
 
 fn format_size_limit(limit: u64) -> String {
@@ -170,7 +174,28 @@ fn format_size_limit(limit: u64) -> String {
     }
 }
 
-fn io_err(context: &'static str) -> impl FnOnce(std::io::Error) -> ArchiveError {
+impl ArchiveError {
+    /// A stable machine-readable code for the HTTP API and the status of a staged import. It
+    /// never carries a path, a table name or any other detail of the instance.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::PassphraseMissing => "PASSPHRASE_REQUIRED",
+            Self::PassphraseTooShort => "PASSPHRASE_TOO_SHORT",
+            Self::NotAnArchive => "NOT_AN_ARCHIVE",
+            Self::Decrypt => "WRONG_PASSPHRASE",
+            Self::Corrupt(_) => "CORRUPT_ARCHIVE",
+            Self::NewerFormat(_) | Self::NewerSchema(_) => "ARCHIVE_TOO_NEW",
+            Self::KeyOverridden => "KEY_OVERRIDDEN",
+            Self::NoKeyDestination | Self::StagingUnavailable => "IMPORT_UNAVAILABLE",
+            Self::TargetNotEmpty(_) | Self::DatabaseNotEmpty => "TARGET_NOT_EMPTY",
+            Self::Verification(_) => "VERIFICATION_FAILED",
+            Self::TooLarge { .. } => "ARCHIVE_TOO_LARGE",
+            _ => "ARCHIVE_FAILED",
+        }
+    }
+}
+
+pub(super) fn io_err(context: &'static str) -> impl FnOnce(std::io::Error) -> ArchiveError {
     move |source| ArchiveError::Io { context, source }
 }
 
@@ -248,15 +273,23 @@ impl fmt::Debug for Contents {
     }
 }
 
-/// Reads the passphrase from `PICSOU_ARCHIVE_PASSPHRASE`: required, at least 12 characters.
-pub fn passphrase(env: &Env) -> Result<Zeroizing<String>, ArchiveError> {
-    let value = env
-        .raw(PASSPHRASE_VARIABLE)
-        .filter(|v| !v.is_empty())
-        .ok_or(ArchiveError::PassphraseMissing)?;
+/// A passphrase is required and has at least 12 characters.
+pub fn check_passphrase(value: &str) -> Result<(), ArchiveError> {
+    if value.is_empty() {
+        return Err(ArchiveError::PassphraseMissing);
+    }
     if value.chars().count() < MIN_PASSPHRASE_CHARS {
         return Err(ArchiveError::PassphraseTooShort);
     }
+    Ok(())
+}
+
+/// Reads the passphrase of the command line from `PICSOU_ARCHIVE_PASSPHRASE`.
+pub fn passphrase(env: &Env) -> Result<Zeroizing<String>, ArchiveError> {
+    let value = env
+        .raw(PASSPHRASE_VARIABLE)
+        .ok_or(ArchiveError::PassphraseMissing)?;
+    check_passphrase(value)?;
     Ok(Zeroizing::new(value.to_owned()))
 }
 
@@ -318,6 +351,28 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Zeroizing<Vec<u8>>, Archive
         )
         .map(Zeroizing::new)
         .map_err(|_| ArchiveError::Decrypt)
+}
+
+/// As [`open`], on a sealed archive it owns: the ciphertext is decrypted where it lies, so the
+/// plain zip reuses the upload's buffer instead of adding a second one of the same size.
+pub fn open_owned(file: Vec<u8>, passphrase: &str) -> Result<Zeroizing<Vec<u8>>, ArchiveError> {
+    let mut file = Zeroizing::new(file);
+    let header_len = MAGIC.len() + SALT_BYTES + NONCE_BYTES;
+    if file.len() < header_len || &file[..MAGIC.len()] != MAGIC {
+        return Err(ArchiveError::NotAnArchive);
+    }
+    if file.len() < header_len + TAG_BYTES {
+        return Err(ArchiveError::Decrypt);
+    }
+    let header = file[..header_len].to_vec();
+    let cipher = derive_cipher(passphrase, &header[MAGIC.len()..MAGIC.len() + SALT_BYTES])?;
+    let nonce =
+        Nonce::try_from(&header[MAGIC.len() + SALT_BYTES..]).map_err(|_| ArchiveError::Decrypt)?;
+    file.drain(..header_len);
+    cipher
+        .decrypt_in_place(&nonce, &header, &mut *file)
+        .map_err(|_| ArchiveError::Decrypt)?;
+    Ok(file)
 }
 
 /// Builds the zip of an archive.
@@ -456,6 +511,14 @@ pub fn check_crypto_key(bytes: &[u8]) -> Result<(), ArchiveError> {
 /// Parses the zip of an archive and checks the entries and the manifest (format and migration)
 /// before anything else is looked at.
 pub fn unpack(zip_bytes: &[u8]) -> Result<Contents, ArchiveError> {
+    unpack_bounded(zip_bytes, MAX_ENTRY_BYTES)
+}
+
+/// As [`unpack`], with the database refused above `database_limit` bytes once decompressed (at
+/// most [`MAX_ENTRY_BYTES`]): a small upload can hold a far larger database, and that database
+/// is held in memory.
+pub fn unpack_bounded(zip_bytes: &[u8], database_limit: u64) -> Result<Contents, ArchiveError> {
+    let database_limit = database_limit.min(MAX_ENTRY_BYTES);
     let mut zip = zip::ZipArchive::new(Cursor::new(zip_bytes))
         .map_err(|_| corrupt("the content is not a zip"))?;
     if zip.has_duplicate_names() {
@@ -470,7 +533,10 @@ pub fn unpack(zip_bytes: &[u8]) -> Result<Contents, ArchiveError> {
     let manifest_bytes = read_entry(&mut zip, MANIFEST_ENTRY, MAX_MANIFEST_BYTES)?
         .ok_or_else(|| corrupt("manifest.json is missing"))?;
     let manifest = parse_manifest(&manifest_bytes)?;
-    let mut database = read_entry(&mut zip, DB_ENTRY, MAX_ENTRY_BYTES)?
+    if let Ok(entry) = zip.by_name(DB_ENTRY) {
+        check_size("the archived database", entry.size(), database_limit)?;
+    }
+    let mut database = read_entry(&mut zip, DB_ENTRY, database_limit)?
         .ok_or_else(|| corrupt(format!("{DB_ENTRY} is missing")))?;
     let crypto_key = read_entry(&mut zip, CRYPTO_KEY_ENTRY, MAX_KEY_BYTES)?
         .ok_or_else(|| corrupt(format!("{CRYPTO_KEY_ENTRY} is missing")))?;
@@ -594,7 +660,7 @@ fn create_private_dir(dir: &Path, context: &'static str) -> Result<(), ArchiveEr
 
 /// Creates a new file readable by its owner only; never overwrites. A file this call created and
 /// could not finish writing is removed, so no empty key file is left behind.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
+pub(super) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -615,7 +681,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), ArchiveError> {
     Ok(())
 }
 
-fn ensure_dir(dir: &Path) -> Result<(), ArchiveError> {
+pub(super) fn ensure_dir(dir: &Path) -> Result<(), ArchiveError> {
     if dir.as_os_str().is_empty() || dir.exists() {
         return Ok(());
     }
@@ -624,10 +690,14 @@ fn ensure_dir(dir: &Path) -> Result<(), ArchiveError> {
 }
 
 /// A private scratch directory beside the output or the target, removed on every path.
-struct Scratch(PathBuf);
+pub struct Scratch(PathBuf);
 
 impl Scratch {
-    fn create(parent: &Path, prefix: &str) -> Result<Self, ArchiveError> {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn create(parent: &Path, prefix: &str) -> Result<Self, ArchiveError> {
         let name = format!(
             "{prefix}-{}-{:016x}",
             std::process::id(),
@@ -808,9 +878,10 @@ async fn unlock_import_shared(mut conn: PgConnection) {
 pub async fn export_archive(
     source: ExportSource<'_>,
     output: &Path,
+    passphrase: &str,
     env: &Env,
 ) -> Result<ExportReport, ArchiveError> {
-    let passphrase = passphrase(env)?;
+    check_passphrase(passphrase)?;
     if output.exists() {
         return Err(ArchiveError::OutputExists(output.to_path_buf()));
     }
@@ -906,7 +977,7 @@ pub async fn export_archive(
     };
     let zip = pack(&contents)?;
     drop(contents);
-    let sealed = seal(&zip, &passphrase)?;
+    let sealed = seal(&zip, passphrase)?;
     drop(zip);
     let staged = scratch.0.join("archive");
     write_private(&staged, &sealed)?;
@@ -1381,14 +1452,30 @@ struct Prepared {
 impl Prepared {
     /// Reads, decrypts and parses the archive, then refuses a key the server would ignore and a
     /// key destination that is a symbolic link.
-    fn open(archive: &Path, env: &Env) -> Result<Self, ArchiveError> {
-        let passphrase = passphrase(env)?;
-        let file = read_sealed(archive)?;
-        let zip = open(&file, &passphrase)?;
-        drop(file);
-        let contents = unpack(&zip)?;
-        drop(zip);
+    fn open(archive: &Path, passphrase: &str, env: &Env) -> Result<Self, ArchiveError> {
+        check_passphrase(passphrase)?;
+        let zip = open_owned(read_sealed(archive)?, passphrase)?;
+        Self::from_zip(&zip, env)
+    }
 
+    /// As [`Prepared::open`] on the bytes of a sealed archive, also returning the plain zip.
+    fn open_keeping_zip(
+        file: Vec<u8>,
+        passphrase: &str,
+        database_limit: u64,
+        env: &Env,
+    ) -> Result<(Zeroizing<Vec<u8>>, Self), ArchiveError> {
+        check_passphrase(passphrase)?;
+        let zip = open_owned(file, passphrase)?;
+        let prepared = Self::from_contents(unpack_bounded(&zip, database_limit)?, env)?;
+        Ok((zip, prepared))
+    }
+
+    fn from_zip(zip: &[u8], env: &Env) -> Result<Self, ArchiveError> {
+        Self::from_contents(unpack(zip)?, env)
+    }
+
+    fn from_contents(contents: Contents, env: &Env) -> Result<Self, ArchiveError> {
         let key_dest = crypto_key_file(env).ok_or(ArchiveError::NoKeyDestination)?;
         let enablebanking_dest = match &contents.enablebanking_key {
             Some(_) => Some(
@@ -1479,10 +1566,18 @@ fn roll_back(placement: &mut Placement, err: ArchiveError) -> ArchiveError {
 pub async fn import_archive(
     archive: &Path,
     db_path: &Path,
+    passphrase: &str,
     replace: bool,
     env: &Env,
 ) -> Result<ImportReport, ArchiveError> {
-    import_archive_into(archive, ImportTarget::Sqlite(db_path), replace, env).await
+    import_archive_into(
+        archive,
+        ImportTarget::Sqlite(db_path),
+        passphrase,
+        replace,
+        env,
+    )
+    .await
 }
 
 /// Restores an archive into a SQLite file or a PostgreSQL database.
@@ -1512,14 +1607,287 @@ pub async fn import_archive(
 pub async fn import_archive_into(
     archive: &Path,
     target: ImportTarget<'_>,
+    passphrase: &str,
     replace: bool,
     env: &Env,
 ) -> Result<ImportReport, ArchiveError> {
-    let prepared = Prepared::open(archive, env)?;
+    let prepared = Prepared::open(archive, passphrase, env)?;
+    place(&prepared, target, replace).await
+}
+
+async fn place(
+    prepared: &Prepared,
+    target: ImportTarget<'_>,
+    replace: bool,
+) -> Result<ImportReport, ArchiveError> {
     match target {
-        ImportTarget::Sqlite(db_path) => import_sqlite(&prepared, db_path, replace).await,
-        ImportTarget::Postgres(datasource) => import_postgres(&prepared, datasource, replace).await,
+        ImportTarget::Sqlite(db_path) => import_sqlite(prepared, db_path, replace).await,
+        ImportTarget::Postgres(datasource) => import_postgres(prepared, datasource, replace).await,
     }
+}
+
+/// What a staged import will bring, known before anything is placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StagedSummary {
+    pub tables: usize,
+    pub rows: u64,
+}
+
+/// What became of the import staged by the previous run, as `/api/setup/status` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportOutcome {
+    Done { tables: usize, rows: u64 },
+    Failed { code: &'static str },
+}
+
+/// The folder (inside the data folder) holding an import waiting for the next start.
+pub const STAGING_DIR: &str = "import-pending";
+const STAGED_ARCHIVE: &str = "archive.zip";
+/// An applied staging folder is renamed to this prefix plus a timestamp before it is deleted.
+const RETIRED_PREFIX: &str = ".picsou-applied-";
+/// Written inside a staging folder that was applied but can be neither moved nor deleted: the
+/// next start sees it, applies nothing and tries to delete the folder again.
+pub const APPLIED_MARKER: &str = ".applied";
+
+/// Checks everything about an uploaded archive that needs no access to the target's database
+/// (passphrase, format, migration, key, the archived database itself) and stages it for the next
+/// start: the decrypted zip goes to `<data dir>/import-pending/archive.zip`, in a private folder
+/// built beside it and renamed into place, so a crash never leaves a half-staged import. It
+/// replaces an import staged earlier and never touches the live data. The passphrase is not kept.
+///
+/// Memory: the upload is decrypted in place, so what is held while it is checked is the plain zip
+/// plus the database it contains, which is refused above `database_limit` bytes
+/// ([`ArchiveError::TooLarge`]).
+pub async fn stage_import(
+    data_dir: &Path,
+    file: Vec<u8>,
+    passphrase: String,
+    database_limit: u64,
+    env: &Env,
+) -> Result<StagedSummary, ArchiveError> {
+    let blocking_env = env.clone();
+    let (zip, prepared) = tokio::task::spawn_blocking(move || {
+        Prepared::open_keeping_zip(file, &passphrase, database_limit, &blocking_env)
+    })
+    .await
+    .map_err(|_| corrupt("the archive check was interrupted"))??;
+    let summary = StagedSummary {
+        tables: prepared.contents.manifest.table_counts.len(),
+        rows: prepared.contents.manifest.table_counts.values().sum(),
+    };
+    place_in_staging(data_dir, &prepared, &zip).await?;
+    Ok(summary)
+}
+
+/// Deletes the staging folder, for an import that must not be applied after all (the instance
+/// stopped being fresh while the upload was checked). Best effort: a folder that stays is set
+/// aside by the next start, which refuses it for the same reason.
+pub fn discard_staging(data_dir: &Path) {
+    let target = data_dir.join(STAGING_DIR);
+    if let Err(error) = std::fs::remove_dir_all(&target)
+        && target.exists()
+    {
+        tracing::error!(
+            "the staged import was discarded but its folder cannot be removed ({error}): remove {} by hand",
+            target.display()
+        );
+    }
+}
+
+async fn place_in_staging(
+    data_dir: &Path,
+    prepared: &Prepared,
+    zip: &[u8],
+) -> Result<(), ArchiveError> {
+    ensure_dir(data_dir)?;
+    {
+        let check = Scratch::create(data_dir, ".picsou-check")?;
+        let database = check.path().join(DB_ENTRY);
+        write_private(&database, &prepared.contents.database)?;
+        verify_staged(&database, &prepared.contents.manifest)
+            .await
+            .map_err(|err| match err {
+                ArchiveError::Verification(message) => ArchiveError::Verification(message),
+                _ => ArchiveError::Verification("the archived database cannot be opened".into()),
+            })?;
+    }
+    let staging = Scratch::create(data_dir, ".picsou-staging")?;
+    write_private(&staging.path().join(STAGED_ARCHIVE), zip)?;
+    let target = data_dir.join(STAGING_DIR);
+    if target.exists() {
+        std::fs::remove_dir_all(&target).map_err(io_err("cannot replace the staged import"))?;
+    }
+    std::fs::rename(staging.path(), &target).map_err(io_err("cannot stage the import"))
+}
+
+/// Applies the import staged by the previous run, if any, to the target `config` names, before
+/// the server opens its database. The setup was empty when it was staged; the target is checked
+/// again, so an account created since then makes the import fail (`TARGET_NOT_EMPTY`) instead
+/// of overwriting data. On SQLite the old, empty files go to `backups/`; on PostgreSQL the key
+/// files do.
+///
+/// Done: the staging folder is retired (renamed out of `import-pending`, then removed) and the
+/// key just placed is the one to use.
+/// Failed: the rollback completed, so the previous data stays; the staging folder moves to
+/// `backups/<unix-secs>-failed-import/` and the outcome carries a stable code.
+/// An unreachable PostgreSQL, an unknown `COMMIT` result ([`ArchiveError::CommitUnknown`]) and a
+/// rollback that could not finish ([`ArchiveError::RollbackIncomplete`]) are neither: the staging
+/// and any key already placed are kept and the start fails with the error, which names the key
+/// files. The next start tries again; after an unknown commit that already stored the rows it
+/// reports `TARGET_NOT_EMPTY` and sets the staging aside, with the imported key in place.
+pub async fn apply_pending(
+    config: &crate::config::Config,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Option<ImportOutcome>, ArchiveError> {
+    let Some(data_dir) = config.data_dir() else {
+        return Ok(None);
+    };
+    let staging = data_dir.join(STAGING_DIR);
+    if !staging.is_dir() {
+        return Ok(None);
+    }
+    if staging.join(APPLIED_MARKER).exists() {
+        tracing::warn!(
+            "a staged import that was already applied is still in {}",
+            staging.display()
+        );
+        retire_staging(&data_dir, &staging, now);
+        return Ok(None);
+    }
+    let target = match &config.database {
+        crate::config::DatabaseConfig::Sqlite(crate::config::SqliteTarget::File(path)) => {
+            ImportTarget::Sqlite(path)
+        }
+        crate::config::DatabaseConfig::Postgres(datasource) => ImportTarget::Postgres(datasource),
+        crate::config::DatabaseConfig::Sqlite(crate::config::SqliteTarget::InMemory) => {
+            return Ok(None);
+        }
+    };
+    let zip = match std::fs::read(staging.join(STAGED_ARCHIVE)) {
+        Ok(zip) => Zeroizing::new(zip),
+        Err(_) => {
+            return Ok(Some(set_aside(
+                &data_dir,
+                &staging,
+                now,
+                corrupt("the staged import is unreadable").code(),
+            )));
+        }
+    };
+    let outcome = import_staged(&zip, target, config.archive_env.env()).await;
+    drop(zip);
+    settle_applied(&data_dir, &staging, now, outcome)
+}
+
+/// What the start does with the result of applying the staged import.
+///
+/// Done: the staging leaves the pending namespace first (a rename), then is deleted as far as it
+/// can be, so a folder that cannot be deleted never makes the next start apply the import again
+/// and report a false failure.
+/// An unreachable PostgreSQL, an unknown `COMMIT` result and an incomplete rollback are errors:
+/// the start stops, the staging and any key already placed stay where they are, and the error
+/// names what to reconcile. Any other error is a confirmed rollback: the previous data is kept
+/// and the staging is set aside.
+fn settle_applied(
+    data_dir: &Path,
+    staging: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+    outcome: Result<ImportReport, ArchiveError>,
+) -> Result<Option<ImportOutcome>, ArchiveError> {
+    match outcome {
+        Ok(report) => {
+            retire_staging(data_dir, staging, now);
+            tracing::info!(
+                "Applied the staged archive import: {} tables, {} rows",
+                report.tables,
+                report.rows
+            );
+            Ok(Some(ImportOutcome::Done {
+                tables: report.tables,
+                rows: report.rows,
+            }))
+        }
+        Err(ArchiveError::Import { table, source }) if table == "<connection>" => {
+            Err(ArchiveError::Import { table, source })
+        }
+        Err(
+            error @ (ArchiveError::CommitUnknown { .. } | ArchiveError::RollbackIncomplete { .. }),
+        ) => {
+            tracing::error!(
+                "The staged archive import left the database or the keys in an unknown state, the start is stopped: {error}"
+            );
+            Err(error)
+        }
+        Err(error) => {
+            tracing::error!("The staged archive import failed, the previous data is kept: {error}");
+            Ok(Some(set_aside(data_dir, staging, now, error.code())))
+        }
+    }
+}
+
+/// Takes an applied staging folder out of `import-pending` and deletes it. When the rename fails
+/// the folder is deleted in place. When the folder stays in `import-pending` anyway, an
+/// [`APPLIED_MARKER`] inside it makes the next start ignore it (the marker is written last, so
+/// a partial delete cannot remove it); if even that fails the error says what to remove by hand.
+fn retire_staging(data_dir: &Path, staging: &Path, now: chrono::DateTime<chrono::Utc>) {
+    let mut retired = data_dir.join(format!("{RETIRED_PREFIX}{}", now.timestamp()));
+    let mut attempt = 1;
+    while retired.exists() {
+        attempt += 1;
+        retired = data_dir.join(format!("{RETIRED_PREFIX}{}-{attempt}", now.timestamp()));
+    }
+    let folder = match std::fs::rename(staging, &retired) {
+        Ok(()) => retired,
+        Err(_) => staging.to_path_buf(),
+    };
+    if let Err(error) = std::fs::remove_dir_all(&folder) {
+        let marked =
+            folder == staging && std::fs::write(staging.join(APPLIED_MARKER), b"applied\n").is_ok();
+        let note = if marked {
+            ", the next start ignores it until then"
+        } else {
+            ""
+        };
+        tracing::error!(
+            "the staged import was applied but its folder cannot be removed ({error}): remove {} by hand{note}",
+            folder.display()
+        );
+    }
+}
+
+/// Moves a staging folder that cannot be applied to `backups/`, or deletes it when that fails:
+/// it must never be applied twice.
+fn set_aside(
+    data_dir: &Path,
+    staging: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+    code: &'static str,
+) -> ImportOutcome {
+    let backups = data_dir.join("backups");
+    let moved = ensure_dir(&backups).is_ok() && {
+        let secs = now.timestamp();
+        let mut dest = backups.join(format!("{secs}-failed-import"));
+        let mut attempt = 1;
+        while dest.exists() {
+            attempt += 1;
+            dest = backups.join(format!("{secs}-failed-import-{attempt}"));
+        }
+        std::fs::rename(staging, &dest).is_ok()
+    };
+    if !moved {
+        let _ = std::fs::remove_dir_all(staging);
+    }
+    ImportOutcome::Failed { code }
+}
+
+/// Opens a plain zip staged by [`stage_import`] and places it into a target without users.
+async fn import_staged(
+    zip: &[u8],
+    target: ImportTarget<'_>,
+    env: &Env,
+) -> Result<ImportReport, ArchiveError> {
+    let prepared = Prepared::from_zip(zip, env)?;
+    place(&prepared, target, false).await
 }
 
 async fn import_sqlite(
@@ -1716,6 +2084,157 @@ mod tests {
         let sealed = seal(b"zip bytes", PASSPHRASE).expect("seal");
         assert_eq!(&sealed[..8], MAGIC);
         assert_eq!(*open(&sealed, PASSPHRASE).expect("open"), b"zip bytes");
+    }
+
+    #[test]
+    fn open_owned_returns_what_open_returns_and_refuses_the_same_files() {
+        let sealed = seal(b"zip bytes", PASSPHRASE).expect("seal");
+        assert_eq!(
+            *open_owned(sealed.clone(), PASSPHRASE).expect("open"),
+            *open(&sealed, PASSPHRASE).expect("open")
+        );
+        assert!(matches!(
+            open_owned(sealed.clone(), "another passphrase"),
+            Err(ArchiveError::Decrypt)
+        ));
+        let mut tampered = sealed.clone();
+        *tampered.last_mut().expect("a byte") ^= 1;
+        assert!(matches!(
+            open_owned(tampered, PASSPHRASE),
+            Err(ArchiveError::Decrypt)
+        ));
+        assert!(matches!(
+            open_owned(b"not an archive".to_vec(), PASSPHRASE),
+            Err(ArchiveError::NotAnArchive)
+        ));
+    }
+
+    #[test]
+    fn a_database_over_the_given_limit_is_refused_before_it_is_read() {
+        let manifest = manifest_json();
+        let database = vec![0u8; 100_000];
+        let entries = vec![
+            (MANIFEST_ENTRY, manifest.as_slice()),
+            (DB_ENTRY, database.as_slice()),
+            (CRYPTO_KEY_ENTRY, KEY),
+        ];
+        let zip = zip_of(&entries);
+        assert!(zip.len() < 10_000, "zeros compress");
+        let err = unpack_bounded(&zip, 50_000).expect_err("over the limit");
+        assert!(matches!(err, ArchiveError::TooLarge { .. }), "{err}");
+        assert_eq!(err.code(), "ARCHIVE_TOO_LARGE");
+        assert!(unpack_bounded(&zip, 100_000).is_ok());
+    }
+
+    fn staged(dir: &Path) -> PathBuf {
+        let staging = dir.join(STAGING_DIR);
+        std::fs::create_dir_all(&staging).expect("staging");
+        std::fs::write(staging.join(STAGED_ARCHIVE), b"zip").expect("zip");
+        staging
+    }
+
+    fn the_time() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::from_timestamp(1_790_000_000, 0).expect("a time")
+    }
+
+    #[test]
+    fn an_unknown_commit_or_an_incomplete_rollback_stops_the_start_and_keeps_the_staging() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-settle").expect("dir");
+        let staging = staged(&dir.0);
+        let unknown = ArchiveError::CommitUnknown {
+            keys: " (keys)".into(),
+        };
+        let incomplete = ArchiveError::RollbackIncomplete {
+            primary: Box::new(corrupt("x")),
+            failures: vec!["a key".into()],
+        };
+        for (what, error) in [
+            ("unknown commit", unknown),
+            ("incomplete rollback", incomplete),
+        ] {
+            let outcome = settle_applied(&dir.0, &staging, the_time(), Err(error));
+            assert!(outcome.is_err(), "{what}: the start must stop");
+            assert!(
+                staging.join(STAGED_ARCHIVE).is_file(),
+                "{what}: staging kept"
+            );
+            assert!(!dir.0.join("backups").exists(), "{what}: nothing set aside");
+        }
+    }
+
+    #[test]
+    fn a_confirmed_rollback_sets_the_staging_aside_and_the_start_goes_on() {
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-aside").expect("dir");
+        let staging = staged(&dir.0);
+        let outcome = settle_applied(&dir.0, &staging, the_time(), Err(corrupt("x")));
+        assert!(matches!(
+            outcome,
+            Ok(Some(ImportOutcome::Failed {
+                code: "CORRUPT_ARCHIVE"
+            }))
+        ));
+        assert!(!staging.exists());
+        assert!(dir.0.join("backups/1790000000-failed-import").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_applied_staging_that_cannot_be_deleted_is_not_applied_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-retire").expect("dir");
+        let staging = staged(&dir.0);
+        let stuck = staging.join("stuck");
+        std::fs::create_dir(&stuck).expect("stuck");
+        std::fs::write(stuck.join("file"), b"x").expect("file");
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+
+        let report = ImportReport {
+            tables: 1,
+            rows: 2,
+            backup_dir: None,
+            enablebanking_key: false,
+        };
+        let outcome = settle_applied(&dir.0, &staging, the_time(), Ok(report));
+        let left = dir
+            .0
+            .join(format!("{RETIRED_PREFIX}1790000000"))
+            .join("stuck");
+        // Undo the lock first so the scratch folder can be removed whatever the assertions say.
+        let _ = std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o700));
+        assert!(matches!(
+            outcome,
+            Ok(Some(ImportOutcome::Done { tables: 1, rows: 2 }))
+        ));
+        assert!(
+            !staging.exists(),
+            "the next start must not find a pending import"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_applied_staging_that_can_be_neither_moved_nor_deleted_is_marked_as_applied() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-marker").expect("dir");
+        let staging = staged(&dir.0);
+        // A data folder that cannot be written: the folder cannot be renamed, and its entries
+        // can be deleted but the folder itself cannot.
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+
+        let report = ImportReport {
+            tables: 1,
+            rows: 2,
+            backup_dir: None,
+            enablebanking_key: false,
+        };
+        let outcome = settle_applied(&dir.0, &staging, the_time(), Ok(report));
+        let marked = staging.join(APPLIED_MARKER).is_file();
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o700)).expect("undo");
+        assert!(matches!(
+            outcome,
+            Ok(Some(ImportOutcome::Done { tables: 1, rows: 2 }))
+        ));
+        assert!(marked, "the next start must be told to ignore the folder");
     }
 
     #[test]
@@ -2119,7 +2638,7 @@ mod tests {
         // taking the shared lock, it would fail with NoCryptoKey instead of Sqlite(Locked).
         let env = Env::from_map([(PASSPHRASE_VARIABLE, PASSPHRASE)]);
         let out = dir.0.join("out.picsou-archive");
-        let err = export_archive(ExportSource::Sqlite(&db_path), &out, &env)
+        let err = export_archive(ExportSource::Sqlite(&db_path), &out, PASSPHRASE, &env)
             .await
             .expect_err("exclusive import lock must block export before key reads");
         assert!(
@@ -2142,9 +2661,14 @@ mod tests {
             ("PICSOU_SECRETS_DIR", secrets_dir.display().to_string()),
             ("ENABLEBANKING_PRIVATE_KEY_PATH", String::new()),
         ]);
-        let report = export_archive(ExportSource::Sqlite(&db_path), &out, &env_with_key)
-            .await
-            .expect("export proceeds when lock file cannot be opened");
+        let report = export_archive(
+            ExportSource::Sqlite(&db_path),
+            &out,
+            PASSPHRASE,
+            &env_with_key,
+        )
+        .await
+        .expect("export proceeds when lock file cannot be opened");
         assert_eq!(report.source_engine, SourceEngine::Sqlite);
         assert!(out.exists());
     }
