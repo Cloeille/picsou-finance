@@ -50,12 +50,11 @@ pub(super) struct Card {
     pub name: Option<String>,
     /// Names an earlier sync gave the statements: a stored name equal to one was never typed.
     pub generated_names: Vec<String>,
-    /// The currency the bank reports the card in, what its statements are debited in.
-    pub currency: String,
     /// The latest statement: its amount (positive) and debit date.
     pub due: Option<(Decimal, NaiveDate)>,
-    /// Statements debited on or before today: debit date and the (negative) amount debited.
-    pub settled: Vec<(NaiveDate, Decimal)>,
+    /// Statements debited on or before today: debit date, the (negative) amount debited and the
+    /// currency the statement is in.
+    pub settled: Vec<(NaiveDate, Decimal, String)>,
 }
 
 impl Card {
@@ -66,6 +65,16 @@ impl Card {
 
 /// One statement of a card, with the operations asked for it.
 type Member = (AccountData, CardStatement, Option<AskedTransactions>);
+
+/// The currency a statement's balance is in: the card account's, or EUR when the bank omits it.
+fn card_currency(data: &AccountData) -> String {
+    data.currency
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .unwrap_or("EUR")
+        .to_uppercase()
+}
 
 /// Folds the statements of each card into one entry, keeping every other entry as it is. The
 /// folded entry is the latest statement's, with the operations of all of them and, as its
@@ -122,7 +131,7 @@ pub(super) fn fold(
                 // Tagged only once the statement's purchases are imported (its transactions
                 // answered with at least one): tagging the debit while they are missing, or on an
                 // empty answer, would drop both from the budget.
-                settled.push((statement.debit_date, amount));
+                settled.push((statement.debit_date, amount, card_currency(d)));
             }
             if let Some(name) = &d.legacy_name {
                 generated_names.push(name.clone());
@@ -155,13 +164,6 @@ pub(super) fn fold(
             }
         }
         let (latest, latest_statement, _) = &members[0];
-        let currency = latest
-            .currency
-            .as_deref()
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-            .unwrap_or("EUR")
-            .to_uppercase();
         let card = Card {
             uids: members
                 .iter()
@@ -169,7 +171,6 @@ pub(super) fn fold(
                 .collect(),
             name: latest.name.clone(),
             generated_names,
-            currency,
             due: latest
                 .balance
                 .map(|b| (b.abs(), latest_statement.debit_date)),

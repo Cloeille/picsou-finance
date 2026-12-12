@@ -978,11 +978,7 @@ async fn upsert_all(
         .cards
         .iter()
         .filter(|card| written.contains(&card.latest_uid()))
-        .flat_map(|card| {
-            card.settled
-                .iter()
-                .map(|(date, amount)| (*date, *amount, card.currency.clone()))
-        })
+        .flat_map(|card| card.settled.iter().cloned())
         .collect();
     let offset = settled.len();
     settled.extend(one_resource);
