@@ -1,0 +1,1 @@
+- **Natixis Interépargne sign-in for Caisse d’Épargne accounts.** Picsou now switches to the partner portal when Natixis requests it and continues with the usual password and verification code.

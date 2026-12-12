@@ -208,6 +208,11 @@ spending. The rows stay visible on the account page and in exports.
   sidecars answer `401 INVALID_CREDENTIALS` instead of `MFA_TYPE_UNSUPPORTED`. When `companyNumber`
   is absent, the backend omits it from the sidecar payload so older external sidecar containers keep
   working unchanged.
+- **Caisse d’Épargne partner portal:** the generic portal returns `REDIRECT` during
+  login-mode discovery for some accounts. Both sidecars restart OAuth/SAML once when
+  Natixis names the exact Caisse d’Épargne portal. The retry starts with fresh cookies,
+  CSRF state and PKCE parameters. The partner redirect URI is kept through code exchange.
+  Other destinations and redirect loops fail before password submission.
 - **Accounts without a password login** (passkey only), or without an SMS, e-mail or
   voice channel, get `MFA_TYPE_UNSUPPORTED`.
 - **Natixis can ask a new device to register a passkey** after the password and the code:

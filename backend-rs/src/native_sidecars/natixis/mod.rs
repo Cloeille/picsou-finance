@@ -54,6 +54,8 @@ use crate::native_sidecars::{
 
 pub const CLIENT_ID: &str = "ad7e6480-cb40-4b44-9149-1738a24460fc";
 pub const DEFAULT_REDIRECT_URI: &str = "https://epargnants.interepargne.natixis.fr/";
+const CAISSE_EPARGNE_REDIRECT_URI: &str =
+    "https://epargnants.caisse-epargne.interepargne.natixis.fr/";
 pub const SCOPE: &str = "readActiris readUsers readDistribution readInvestment manageAccount readSaving readCms readAccount readProfitSharing readTransfer readFunds readSaverGuide readConfidential offline_access";
 pub const DEFAULT_OAUTH_BASE: &str = "https://nie-auth.api.natixis.com/api/oauth";
 pub const DEFAULT_IDP_BASE: &str = "https://auth-nie.natixis.com";
@@ -537,18 +539,34 @@ impl NativeNatixis {
         };
 
         let result = Self::run_with_deadline("login", self.inner.config.route_deadline, async {
-            let mut state = self.open_login(&client).await?;
-            let company = req.company_number;
-            self.password_login(&client, &state, &req.email, &req.password, company)
+            let mut client = client;
+            let mut state = self
+                .open_login(&client, &self.inner.config.redirect_uri)
                 .await?;
+            let company = req.company_number;
+            let login = self
+                .password_login(&client, &state, &req.email, &req.password, company)
+                .await;
+            match login {
+                Err(err) if err.retry_partner_portal => {
+                    // Start a fresh OAuth attempt with its own cookies and CSRF token.
+                    client = self.new_http_client()?;
+                    state = self
+                        .open_login(&client, CAISSE_EPARGNE_REDIRECT_URI)
+                        .await?;
+                    self.password_login(&client, &state, &req.email, &req.password, company)
+                        .await?;
+                }
+                result => result?,
+            }
             let mode = self.send_code(&client, &mut state).await?;
-            Ok((state, mode))
+            Ok((client, state, mode))
         })
         .await;
 
         match result {
-            Ok((state, mode)) => {
-                self.inner.pending.mark_ready(&process_id, state);
+            Ok((client, state, mode)) => {
+                self.inner.pending.mark_ready(&process_id, client, state);
                 slot_guard.process_id = None;
                 let payload = InitiateResponse {
                     process_id,
@@ -689,7 +707,11 @@ impl NativeNatixis {
 
     // ─── Login ───────────────────────────────────────────────────────────────
 
-    async fn open_login(&self, client: &reqwest::Client) -> Result<LoginState, NatixisError> {
+    async fn open_login(
+        &self,
+        client: &reqwest::Client,
+        redirect_uri: &str,
+    ) -> Result<LoginState, NatixisError> {
         let (verifier, challenge) = pkce();
         let oauth_state = random_urlsafe(24);
         let url = format!("{}/authorize", self.inner.config.oauth_base);
@@ -699,7 +721,7 @@ impl NativeNatixis {
                 ("response_type", "code"),
                 ("client_id", CLIENT_ID),
                 ("state", oauth_state.as_str()),
-                ("redirect_uri", self.inner.config.redirect_uri.as_str()),
+                ("redirect_uri", redirect_uri),
                 ("scope", SCOPE),
                 ("code_challenge", challenge.as_str()),
                 ("code_challenge_method", "S256"),
@@ -775,6 +797,7 @@ impl NativeNatixis {
         Ok(LoginState {
             verifier,
             oauth_state,
+            redirect_uri: redirect_uri.to_owned(),
             csrf,
             device_id: Uuid::new_v4().to_string(),
             verification_url: String::new(),
@@ -802,10 +825,21 @@ impl NativeNatixis {
         let status = response.status();
         check_upstream(status, "login modes")?;
         if status.is_client_error() {
+            let errors = error_items(response).await;
+            if matches!(status, StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN)
+                && let Some(error) = errors.iter().find(|item| item["code"] == "REDIRECT")
+            {
+                if error["additionalInformation"]["redirectUri"] == CAISSE_EPARGNE_REDIRECT_URI {
+                    return Err(NatixisError::partner_portal_redirect());
+                }
+                return Err(NatixisError::format_changed(
+                    "Login redirected to an unsupported Natixis portal",
+                ));
+            }
             return Err(NatixisError::new(
                 StatusCode::UNAUTHORIZED,
                 "INVALID_CREDENTIALS",
-                status_message("login modes", status, response).await,
+                format_status_message("login modes", status, &error_item_codes(&errors)),
             ));
         }
         let body = read_json(response, "login modes").await?;
@@ -1221,7 +1255,7 @@ impl NativeNatixis {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         if !matches!(status, StatusCode::FOUND | StatusCode::SEE_OTHER)
-            || !location.starts_with(&self.inner.config.redirect_uri)
+            || !location.starts_with(&state.redirect_uri)
         {
             return Err(NatixisError::format_changed(
                 "SAML response gave no authorization code",
@@ -1253,7 +1287,7 @@ impl NativeNatixis {
                 &[
                     ("grant_type", "authorization_code"),
                     ("code", auth_code.as_str()),
-                    ("redirect_uri", self.inner.config.redirect_uri.as_str()),
+                    ("redirect_uri", state.redirect_uri.as_str()),
                     ("code_verifier", state.verifier.as_str()),
                 ],
                 "AUTH_ATTEMPT_EXPIRED",
@@ -1709,19 +1743,26 @@ async fn status_message(what: &str, status: StatusCode, response: reqwest::Respo
 }
 
 async fn error_codes(response: reqwest::Response) -> Vec<String> {
+    error_item_codes(&error_items(response).await)
+}
+
+async fn error_items(response: reqwest::Response) -> Vec<Value> {
     let Ok(bytes) = read_capped_bytes(response, MAX_RESPONSE_BYTES).await else {
         return Vec::new();
     };
-    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+    let Ok(Value::Object(mut value)) = serde_json::from_slice::<Value>(&bytes) else {
         return Vec::new();
     };
-    value
-        .as_object()
-        .and_then(|o| o.get("errors"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.as_object()?.get("code")?.as_str().map(str::to_owned))
+    match value.remove("errors") {
+        Some(Value::Array(errors)) => errors,
+        _ => Vec::new(),
+    }
+}
+
+fn error_item_codes(errors: &[Value]) -> Vec<String> {
+    errors
+        .iter()
+        .filter_map(|item| item["code"].as_str().map(str::to_owned))
         .collect()
 }
 
