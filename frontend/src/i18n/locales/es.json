@@ -3745,6 +3745,7 @@
       "category": "Category",
       "noCategory": "No category",
       "formHint": "Manually add a recurring payment.",
+      "amountHint": "Introduce los gastos como importes negativos y los ingresos como positivos.",
       "variable": "Variable amount",
       "autoConfirmedConfident": "Confirmado automáticamente · {{percent}} de confianza",
       "priceFromTo": "{{from}} → {{to}}",
