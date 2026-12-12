@@ -74,6 +74,19 @@ updates:
         update-types:
           - minor
           - patch
+  # amex-auth pins the websocket package uvicorn needs for its VNC view; no other sidecar does.
+  - package-ecosystem: pip
+    directory: /services/amex-auth
+    schedule:
+      interval: weekly
+    groups:
+      pip-minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
   # Camoufox stays two levels below /services/base so Dependabot's pip file
   # fetcher on /services/base (which also scans immediate child directories)
   # does not pick it up alongside requirements-chromium.txt.

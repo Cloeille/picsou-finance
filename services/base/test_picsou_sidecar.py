@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from picsou_sidecar import KEY_HEADER, PendingStore, SafeFormatter, create_app, otp_field_detail, proxy_from_env, safe
+from picsou_sidecar import KEY_ENV, KEY_HEADER, PendingStore, SafeFormatter, create_app, key_matches, otp_field_detail, proxy_from_env, safe
 from picsou_sidecar import contract
 
 
@@ -37,6 +37,26 @@ def _app(**kwargs):
 
 class BareAppContractTest(contract.SidecarAuthContract):
     app = _app()
+
+
+class KeyMatchesTest(unittest.TestCase):
+    """`key_matches` is public: sidecars that authenticate a WebSocket use it too."""
+
+    def test_accepts_only_the_configured_key(self):
+        with patch.dict(os.environ, {KEY_ENV: " synthetic-key "}):
+            self.assertTrue(key_matches("synthetic-key"))
+            self.assertFalse(key_matches("other-key"))
+            self.assertFalse(key_matches(""))
+
+    def test_rejects_everything_when_no_key_is_configured(self):
+        with patch.dict(os.environ, {KEY_ENV: ""}):
+            self.assertFalse(key_matches(""))
+            self.assertFalse(key_matches("anything"))
+
+    def test_compares_a_non_ascii_key_as_wire_bytes(self):
+        with patch.dict(os.environ, {KEY_ENV: "clé-synthétique"}):
+            self.assertTrue(key_matches("clé-synthétique".encode("utf-8").decode("latin-1")))
+            self.assertFalse(key_matches("clé-synthétique"))
 
 
 class LogSafetyTest(unittest.TestCase):

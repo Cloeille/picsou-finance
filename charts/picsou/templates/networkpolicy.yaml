@@ -14,8 +14,12 @@ spec:
   podSelector:
     matchLabels:
       {{- include "picsou.selectorLabels" (dict "ctx" $ "component" $name) | nindent 6 }}
+  {{- $amexEgress := and (eq $name "amex-auth") $.Values.networkPolicy.amexEgress.enabled }}
   policyTypes:
     - Ingress
+    {{- if $amexEgress }}
+    - Egress
+    {{- end }}
   ingress:
     - from:
         - podSelector:
@@ -24,6 +28,36 @@ spec:
       ports:
         - port: http
           protocol: TCP
+  {{- if $amexEgress }}
+  {{- /* A member drives a real browser in this pod: it may reach the public internet on 443
+         and DNS, never the node, the cloud metadata service, other pods or services. */}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.networkPolicy.amexEgress.dnsNamespace }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- range (concat (list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16" "100.64.0.0/10" "127.0.0.0/8") $.Values.networkPolicy.amexEgress.extraBlockedCidrs) }}
+              - {{ . }}
+              {{- end }}
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fc00::/7
+              - fe80::/10
+              - ::1/128
+      ports:
+        - port: 443
+          protocol: TCP
+  {{- end }}
 {{- end }}
 {{- end }}
 {{- if .Values.postgresql.enabled }}
