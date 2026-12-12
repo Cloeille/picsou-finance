@@ -399,7 +399,6 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
                   <NumericInput
                     id="borrowedAmount"
                     {...register('borrowedAmount', { setValueAs: toOptionalNumber })}
-                    placeholder="100000"
                   />
                 </div>
                 <div className="space-y-2">
@@ -407,7 +406,6 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
                   <NumericInput
                     id="interestRatePct"
                     {...register('interestRatePct', { setValueAs: toOptionalNumber })}
-                    placeholder="1.5"
                   />
                 </div>
               </div>
@@ -417,7 +415,6 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
                   <NumericInput
                     id="monthlyPayment"
                     {...register('monthlyPayment', { setValueAs: toOptionalNumber })}
-                    placeholder="394.40"
                   />
                 </div>
                 <div className="space-y-2">

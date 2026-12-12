@@ -378,7 +378,6 @@ export function ProjectionSection() {
                         id="projection-custom-rate"
                         value={customRateRaw}
                         onChange={(e) => setCustomRateRaw(e.target.value)}
-                        placeholder="12"
                         aria-label={t('analysis.projection.customRateLabel')}
                         className="h-8 bg-background pr-7 text-sm tabular-nums"
                       />
