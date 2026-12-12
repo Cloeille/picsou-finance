@@ -37,9 +37,13 @@ server is back, `done` (with counts) or `failed` (with a `code`). A failed impor
 existing data and the setup state as they were. Usually that is the first screen. If another
 request created an account after the archive was staged, the start rejects the import
 (`TARGET_NOT_EMPTY`), keeps that account, and setup stays where it had advanced to. Details:
-[docker-desktop-archive.md](./docker-desktop-archive.md). Until the frontend PR (#870) is merged
-the first screen has no import button: the route is API-only. On PostgreSQL it needs
-`PICSOU_SECRETS_DIR`, and a `CRYPTO_ENCRYPTION_KEY` in the environment blocks it.
+[docker-desktop-archive.md](./docker-desktop-archive.md). On PostgreSQL it needs `PICSOU_SECRETS_DIR`, and a `CRYPTO_ENCRYPTION_KEY` in the environment blocks it.
+
+In the UI, the entry point is a secondary button, "I already use Picsou", under the primary action
+of the first screen: `DesktopWelcomeStep` on desktop and `SetupStepIntro` on Docker. Both render
+`ImportArchiveEntry`, which opens the shared `ImportArchiveDialog` (file, passphrase, upload
+progress, restart wait, then a message for `done` or `failed`). It is shown only while
+`state === PENDING_ADMIN` and hidden in demo mode; `done` sends the user to `/login`.
 
 ### SSO admin step
 
@@ -109,6 +113,8 @@ Frontend:
   components under `enablebanking/` — the guided EB flow.
 - `frontend/src/pages/setup/integrations/SetupStep{BoursoBank,BourseDirect,TradeRepublic,Finary,Crypto}.tsx`
   — the other integration substeps.
+- `frontend/src/pages/setup/components/Import{ArchiveEntry,ArchiveDialog}.tsx` — the archive import
+  from the first screen.
 - `frontend/src/features/setup/{api,hooks,schemas,guards}.tsx` — dedicated axios
   client (no 401 interceptor), react-query hooks, zod schemas, route guards.
 - `frontend/src/stores/setup-flow-store.ts` — Zustand (persisted to sessionStorage) for
