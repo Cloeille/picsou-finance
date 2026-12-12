@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use regex::Regex;
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -238,14 +238,12 @@ pub fn build_contract(
     }
 
     // One point per day: the latest valuation of the day wins, whatever order Linxea lists them.
-    let mut by_day: BTreeMap<String, (String, Decimal)> = BTreeMap::new();
+    let mut by_day: BTreeMap<String, (BalanceStamp, Decimal)> = BTreeMap::new();
     for entry in balance_entries {
-        let raw = str_field(entry, "balanceDate")?;
-        let day = date_field(entry, "balanceDate")?
-            .ok_or_else(|| PortfolioError::format("balance entry has no date"))?;
+        let (day, stamp) = balance_date(entry, "balanceDate")?;
         let amount = money(entry, "balanceAmount")?;
-        if by_day.get(&day).is_none_or(|(kept, _)| raw >= *kept) {
-            by_day.insert(day, (raw, amount));
+        if by_day.get(&day).is_none_or(|(kept, _)| stamp >= *kept) {
+            by_day.insert(day, (stamp, amount));
         }
     }
     let balance_history = by_day
@@ -369,12 +367,14 @@ fn merge(merged: &mut HoldingPayload, other: HoldingPayload) -> Result<()> {
         .ok_or_else(overflow)?;
     merged.average_purchase_price =
         match (merged.average_purchase_price, other.average_purchase_price) {
-            (Some(a), Some(b)) if !quantity.is_zero() => a
-                .checked_mul(merged.quantity)
-                .zip(b.checked_mul(other.quantity))
-                .and_then(|(x, y)| x.checked_add(y))
-                .and_then(|cost| cost.checked_div(quantity))
-                .map(|p| p.round_dp_with_strategy(8, HALF_UP)),
+            (Some(a), Some(b)) if !quantity.is_zero() => Some(
+                a.checked_mul(merged.quantity)
+                    .zip(b.checked_mul(other.quantity))
+                    .and_then(|(x, y)| x.checked_add(y))
+                    .and_then(|cost| cost.checked_div(quantity))
+                    .ok_or_else(overflow)?
+                    .round_dp_with_strategy(8, HALF_UP),
+            ),
             _ => None,
         };
     if merged.euro_fund {
@@ -438,6 +438,41 @@ fn str_field(value: &(impl FieldSource + ?Sized), key: &str) -> Result<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| PortfolioError::format(format!("{key} is missing")))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum BalanceStamp {
+    DateOnly,
+    Timestamp(DateTime<Utc>),
+}
+
+/// Parses a `balanceDate` into its calendar day (`YYYY-MM-DD`) and a chronological timestamp so
+/// mixed `T` / space separators, offsets, and date-only values compare by time rather than text.
+fn balance_date(value: &(impl FieldSource + ?Sized), key: &str) -> Result<(String, BalanceStamp)> {
+    let bad = || PortfolioError::format(format!("{key} is not a date"));
+    let raw = str_field(value, key)?;
+    let (day_str, rest) = raw.split_at_checked(10).ok_or_else(bad)?;
+    let day = NaiveDate::parse_from_str(day_str, "%Y-%m-%d").map_err(|_| bad())?;
+    if rest.is_empty() {
+        return Ok((day_str.to_owned(), BalanceStamp::DateOnly));
+    }
+    let time_part = rest
+        .strip_prefix('T')
+        .or_else(|| rest.strip_prefix(' '))
+        .ok_or_else(bad)?;
+    let normalized = format!("{day}T{time_part}");
+    if let Ok(dt) = DateTime::parse_from_rfc3339(&normalized) {
+        return Ok((
+            day_str.to_owned(),
+            BalanceStamp::Timestamp(dt.with_timezone(&Utc)),
+        ));
+    }
+    for fmt in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M"] {
+        if let Ok(naive) = NaiveDateTime::parse_from_str(&normalized, fmt) {
+            return Ok((day_str.to_owned(), BalanceStamp::Timestamp(naive.and_utc())));
+        }
+    }
+    Err(bad())
 }
 
 /// The calendar day of a `YYYY-MM-DD` value, with or without a time after it.
@@ -745,6 +780,54 @@ mod tests {
         let op = json!({ "operationId": "x", "date": "2026-01-01", "amount": 1, "operationCategoryCode": "PAYMENTS" });
         let built = build_contract(&ok, &[], &[], &[], Some(&[op.clone(), op])).unwrap();
         assert!(built.operations.is_none());
+    }
+
+    #[test]
+    fn balance_history_picks_the_chronologically_latest_timestamp_even_across_separators() {
+        let contract = listed("LinxeaVie", json!(0));
+        let history = [
+            json!({ "balanceDate": "2026-11-30", "balanceAmount": 100 }),
+            json!({ "balanceDate": "2026-11-30T08:00:00", "balanceAmount": 200 }),
+            json!({ "balanceDate": "2026-11-30 18:00:00", "balanceAmount": 300 }),
+            json!({ "balanceDate": "2026-12-01T18:00:00+02:00", "balanceAmount": 400 }),
+            json!({ "balanceDate": "2026-12-01T17:00:00Z", "balanceAmount": 500 }),
+        ];
+        let built = build_contract(&contract, &[], &[], &history, None).unwrap();
+        assert_eq!(
+            built.balance_history,
+            vec![
+                BalancePoint {
+                    date: "2026-11-30".to_owned(),
+                    balance_eur: dec("300"),
+                },
+                BalancePoint {
+                    date: "2026-12-01".to_owned(),
+                    balance_eur: dec("500"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn merging_overflowing_purchase_prices_refuses_the_contract() {
+        let contract = listed("LinxeaVie", json!(2));
+        let mut first = line("FR0000000001", json!(1), json!(1), json!(1));
+        first["averagePurchasePrice"] = json!(79_228_162_514_264_337_593_543_950_335_u128);
+        let mut second = line("FR0000000001", json!(1), json!(1), json!(1));
+        second["averagePurchasePrice"] = json!(79_228_162_514_264_337_593_543_950_335_u128);
+        assert_eq!(
+            build_contract(&contract, &[first, second], &[], &[], None)
+                .unwrap_err()
+                .code,
+            FORMAT_CHANGED
+        );
+
+        // Missing price on one pocket or zero total quantity still yields None cleanly.
+        let mut priced = line("FR0000000001", json!(1), json!(1), json!(1));
+        priced["averagePurchasePrice"] = json!(1);
+        let unpriced = line("FR0000000001", json!(1), json!(1), json!(1));
+        let built = build_contract(&contract, &[priced, unpriced], &[], &[], None).unwrap();
+        assert_eq!(built.holdings[0].average_purchase_price, None);
     }
 
     #[test]
