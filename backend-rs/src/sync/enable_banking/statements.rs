@@ -52,6 +52,9 @@ pub(super) struct Card {
     pub generated_names: Vec<String>,
     /// The latest statement: its amount (positive) and debit date.
     pub due: Option<(Decimal, NaiveDate)>,
+    /// The latest statement's currency: the folded account takes it when the fold gives the card a
+    /// balance.
+    pub currency: String,
     /// Statements debited on or before today: debit date, the (negative) amount debited and the
     /// currency the statement is in.
     pub settled: Vec<(NaiveDate, Decimal, String)>,
@@ -121,7 +124,7 @@ pub(super) fn fold(
         let mut since: Option<NaiveDate> = None;
         let mut rows = Vec::new();
         let mut any_asked = false;
-        for (d, statement, a) in &members {
+        for (index, (d, statement, a)) in members.iter().enumerate() {
             if statement.debit_date > today {
                 // A pending statement without a readable balance leaves the stored one as is.
                 owed = owed.zip(d.balance).map(|(sum, b)| sum + b);
@@ -139,13 +142,21 @@ pub(super) fn fold(
             if let Some(a) = a {
                 any_asked = true;
                 since = Some(since.map_or(a.since, |s| s.min(a.since)));
-                // Two statements asked from the same day may both list an operation near their
-                // boundary: it is one operation of the card, kept once. Only a copy from another
-                // statement is dropped, one for one: two identical purchases within one statement
-                // are two purchases, as the importer keeps them.
+                // The latest statement's operations import into the folded account, whose currency
+                // they take when the bank sends none; an older statement's keep their own, so they
+                // are not re-denominated in the latest one's. Two statements asked from the same
+                // day may both list an operation near their boundary: it is one operation of the
+                // card, kept once. Only a copy from another statement is dropped, one for one: two
+                // identical purchases within one statement are two purchases, as the importer
+                // keeps them.
+                let currency = card_currency(d);
                 let earlier = rows.len();
                 let mut claimed = vec![false; earlier];
                 for row in &a.rows {
+                    let mut row = row.clone();
+                    if index > 0 && row.currency.as_deref().is_none_or(|c| c.trim().is_empty()) {
+                        row.currency = Some(currency.clone());
+                    }
                     let copy = (0..earlier).find(|&i| {
                         let r: &TransactionData = &rows[i];
                         !claimed[i]
@@ -154,11 +165,14 @@ pub(super) fn fold(
                             && r.date == row.date
                             && r.amount == row.amount
                             && r.description == row.description
-                            && r.currency == row.currency
+                            // A row with no currency of its own takes its account's.
+                            && (r.currency.is_none()
+                                || row.currency.is_none()
+                                || r.currency == row.currency)
                     });
                     match copy {
                         Some(i) => claimed[i] = true,
-                        None => rows.push(row.clone()),
+                        None => rows.push(row),
                     }
                 }
             }
@@ -174,6 +188,7 @@ pub(super) fn fold(
             due: latest
                 .balance
                 .map(|b| (b.abs(), latest_statement.debit_date)),
+            currency: card_currency(latest),
             settled,
         };
         let mut entry = latest.clone();
@@ -415,7 +430,11 @@ pub(super) async fn finish(
     if account.card_nature.is_none() {
         account.card_nature = Some(CardNature::DeferredDebit);
     }
-    if let Some((amount, date)) = card.due {
+    // The due is shown in the account's currency, and the bank sends no rate from a statement's:
+    // one in another currency is no due for this card.
+    if let Some((amount, date)) = card.due
+        && card.currency.eq_ignore_ascii_case(&account.currency)
+    {
         account.payment_due_amount = Some(amount);
         account.payment_due_date = Some(date);
     }

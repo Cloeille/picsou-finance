@@ -471,6 +471,74 @@ async fn a_folded_statement_account_keeps_the_currency_the_fold_saves() {
 }
 
 #[tokio::test]
+async fn a_pending_statement_without_a_currency_follows_the_folded_account() {
+    let b = bank().await;
+    linked(&b).await;
+    // Card B is stored in EUR with its settled December statement.
+    sync(&b).await;
+    // Two pending statements: the latest in PLN with a readable balance, an older one with none.
+    // The fold cannot sum what is still owed, so it leaves the stored card and its currency as
+    // they are: the currency-less operations must not be re-denominated in the latest one's PLN.
+    sync_with(&b, |accounts| {
+        let mut january = statement(PRODUCT_B, "hash-card-b", "2026-01-31");
+        in_currency(&mut january, "PLN");
+        let mut owed_pln = owed("-80.00");
+        in_currency(&mut owed_pln, "PLN");
+        accounts.push((
+            "uid-b-jan",
+            january,
+            owed_pln,
+            vec![json!({
+                "entry_reference": "B3",
+                "transaction_amount": {"amount": "-80.00"},
+                "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-20",
+                "remittance_information": ["ACHAT CB SYNTHETIC"]
+            })],
+        ));
+        let mut earlier = statement(PRODUCT_B, "hash-card-b", "2026-01-20");
+        earlier.as_object_mut().unwrap().remove("currency");
+        accounts.push((
+            "uid-b-earlier",
+            earlier,
+            json!([{"name": "Credit disponible", "balance_type": "ITAV",
+                    "balance_amount": {"currency": "EUR", "amount": "2000.00"}}]),
+            vec![json!({
+                "entry_reference": "B4",
+                "transaction_amount": {"amount": "-10.00"},
+                "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-18",
+                "remittance_information": ["ACHAT CB SYNTHETIC"]
+            })],
+        ));
+    })
+    .await;
+
+    let (card_id, ..) = card(&b, "uid-b-jan").await;
+    let currency: String = picsou::db::query_scalar("SELECT currency FROM account WHERE id = $1")
+        .bind(card_id)
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(currency, "EUR");
+    let rows: Vec<String> = picsou::db::query_scalar(
+        "SELECT native_currency FROM transaction WHERE account_id = $1 \
+         AND external_transaction_id IN ('B3', 'B4') ORDER BY external_transaction_id",
+    )
+    .bind(card_id)
+    .fetch_all(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, ["EUR", "EUR"]);
+    // The PLN statement is not shown as the EUR card's due.
+    let due_amount: Option<Decimal> =
+        picsou::db::query_scalar("SELECT payment_due_amount FROM account WHERE id = $1")
+            .bind(card_id)
+            .fetch_one(&b.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(due_amount, Some(d("50.00")));
+}
+
+#[tokio::test]
 async fn statement_accounts_an_earlier_release_stored_are_merged_into_the_oldest() {
     let b = bank().await;
     let req = linked(&b).await;

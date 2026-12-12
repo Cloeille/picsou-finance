@@ -25,9 +25,9 @@ Since 1.1.0 the sync also ingests **transactions**, not just balances. After ups
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
 keeps each row in the currency the bank reported: a non-euro account imports its own rows, and the
 Budget converts them to euros when it totals (`budget::repo::amounts_in_eur`, see
-[budget.md](./budget.md)). A row the bank sends without a currency takes its account's, as the
-account will be stored after the sync, or its statement's for a card published statement by
-statement, then `EUR`. It clips description and category to their column widths, skips an
+[budget.md](./budget.md)). A row the bank sends without a currency takes its account's as stored
+after the sync, or its own statement's when an older statement of a card published statement by
+statement lists it, then `EUR`. It clips description and category to their column widths, skips an
 amount that does not fit `numeric(20,8)`, and hashes an external id longer than 128 characters
 into an `id:` key. The
 fingerprint rounds the amount to 8 decimals before hashing, so it matches the stored value.
@@ -425,13 +425,14 @@ the upsert:
 - **Balance = what is still to be debited**: the sum of the statements whose debit date is after
   today; a settled statement owes nothing. A pending statement without a readable balance leaves the
   stored balance as is.
-- **Payment due = the latest statement**: its amount and debit date. When that date is already past,
-  the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
-  Prélevé le …") rather than an amount due.
+- **Payment due = the latest statement**: its amount and debit date, when that statement is in the
+  account's currency (the due is shown in the account's, and the bank sends no rate from a
+  statement's). When that date is already past, the dashboard liabilities card and the account page
+  call it the last statement ("Dernier relevé · Prélevé le …") rather than an amount due.
 - **Operations** of every statement are imported into the card account, each in the currency the
-  bank reports, or its own statement's when it omits one, so an older statement's rows are not
-  re-denominated in the latest statement's currency. An operation of the latest statement follows
-  the folded account, whose currency is that statement's whenever the fold gives it a balance.
+  bank reports. A currency-less operation of an older statement takes that statement's currency, so
+  it is not re-denominated in the latest one's; one of the latest statement (the folded account)
+  takes the account's.
 - **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
   over by hand), and once the statement's purchases are imported (its transactions answered this
   sync with at least one operation; tagging the debit while they are missing would drop both from

@@ -805,23 +805,14 @@ pub(super) struct AskedTransactions {
     pub(super) statements: Vec<entries::Statement>,
 }
 
-/// The currency a currency-less entry or row is stored in: the bank's when its balance resets the
-/// account's currency, the stored one otherwise ([`upsert_account`] keeps it), then EUR.
-fn kept_currency(stored: Option<&Account>, data: &AccountData, today: NaiveDate) -> String {
-    let resets = match &data.statement {
-        // A card published statement by statement folds into its latest statement's entry, which
-        // takes that statement's currency whenever the fold gives it a balance: always once the
-        // statement is debited (nothing is still owed, so the fold writes a zero), or when its own
-        // balance is readable.
-        Some(statement) => statement.debit_date <= today || data.balance.is_some(),
-        None => {
-            let stored_card =
-                stored.is_some_and(|account| account.account_type == AccountType::CreditCard);
-            // upsert_account drops a positive balance on a stored card: that leaves the currency.
-            data.balance
-                .is_some_and(|balance| !(stored_card && balance > Decimal::ZERO))
-        }
-    };
+/// The currency a statement the bank sends without one is summed in: the bank's when its balance
+/// resets the account's currency, the stored one otherwise ([`upsert_account`] keeps it), then EUR.
+fn kept_currency(stored: Option<&Account>, data: &AccountData) -> String {
+    let stored_card = stored.is_some_and(|account| account.account_type == AccountType::CreditCard);
+    // upsert_account drops a positive balance on a stored card: that leaves the currency too.
+    let resets = data
+        .balance
+        .is_some_and(|balance| !(stored_card && balance > Decimal::ZERO));
     match stored {
         Some(account) if !resets => account.currency.clone(),
         _ => data.currency.clone().unwrap_or_else(|| "EUR".to_owned()),
@@ -869,11 +860,11 @@ async fn ask_first(
                     }
                     _ => since,
                 };
-                (since, kept_currency(Some(&account), d, today))
+                (since, kept_currency(Some(&account), d))
             }
             Stored::None => (
                 bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS),
-                kept_currency(None, d, today),
+                kept_currency(None, d),
             ),
         };
         needs.currency(d.currency.as_deref().unwrap_or("EUR"));
