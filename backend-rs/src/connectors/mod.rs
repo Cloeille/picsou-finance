@@ -15,6 +15,7 @@ pub mod corum;
 pub mod degiro;
 pub mod fortuneo;
 pub mod lbp;
+pub mod linxea;
 pub mod natixis;
 pub mod revolut;
 pub mod seams;
