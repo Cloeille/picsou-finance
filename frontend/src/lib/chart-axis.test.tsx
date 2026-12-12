@@ -115,6 +115,20 @@ describe('fittedTickFormatter', () => {
     labels.slice(1).forEach((label, i) => expect(label).not.toBe(labels[i]))
   })
 
+  // The ticks the charts really hand the formatter, not hand-written ones. The last two are
+  // sums of floats that differ by noise far below a cent, as a flat history can.
+  it.each([
+    ['fr-FR', [56_500, 56_501]],
+    ['en-US', [56_500, 56_501]],
+    ['en-US', [100, 100 + 1e-9]],
+    ['fr-FR', [0, 1e-9]],
+  ])('keeps the labels of fittedYTicks(%s, %j) apart', (locale, values) => {
+    const ticks = fittedYTicks(values)
+    const labels = adjacentLabels(ticks, locale)
+    expect(new Set(ticks).size).toBe(ticks.length)
+    labels.slice(1).forEach((label, i) => expect(label, `${labels[i]} -> ${label}`).not.toBe(labels[i]))
+  })
+
   it('keeps the compact labels while they are distinct', () => {
     const money = makeMoneyFormatter({ hidden: false, locale: 'fr-FR' })
     const ticks = [56_400, 56_700, 57_000, 57_300, 57_600]

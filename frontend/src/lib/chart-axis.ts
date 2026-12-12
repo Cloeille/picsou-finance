@@ -13,6 +13,12 @@ const TICK_CHAR_PX = 7.5
 /** Share of the plotted span left empty above and below the curve on a fitted axis. */
 const FIT_PADDING = 0.1
 
+/**
+ * Below this a spread, or a flat value, is float noise rather than money: half a cent. Fitting
+ * to it would draw ticks closer than any label can tell apart.
+ */
+const MIN_SPAN = 0.005
+
 /** Smallest and largest finite value, or `[0, 0]` when there is none. */
 function extent(values: Iterable<number>): [number, number] {
   let min = Infinity
@@ -29,8 +35,8 @@ function extent(values: Iterable<number>): [number, number] {
  * Ticks of a Y axis fitted to the plotted values rather than anchored at zero, so a portfolio
  * moving between 56 500 and 57 500 fills the chart instead of drawing a flat line at the top.
  *
- * The span is padded by {@link FIT_PADDING} on each side (a flat series by 1% of its value),
- * then widened to Recharts' nice ticks (5 ticks, adaptive steps), so the first and last ticks
+ * The span is padded by {@link FIT_PADDING} on each side (a flat series by 1% of its value, and
+ * a spread under {@link MIN_SPAN} counts as flat; a value under a cent as zero), then widened to Recharts' nice ticks (5 ticks, adaptive steps), so the first and last ticks
  * are the axis bounds. The padding never crosses zero: a series that is never negative keeps a
  * zero floor once it comes close to it, and one that is never positive a zero ceiling.
  *
@@ -38,7 +44,9 @@ function extent(values: Iterable<number>): [number, number] {
  */
 export function fittedYTicks(values: Iterable<number>): number[] {
   const [min, max] = extent(values)
-  const pad = max > min ? (max - min) * FIT_PADDING : Math.abs(max) * 0.01 || 1
+  const pad = max - min >= MIN_SPAN
+    ? (max - min) * FIT_PADDING
+    : Math.abs(max) >= MIN_SPAN * 2 ? Math.abs(max) * 0.01 : 1
   const low = min >= 0 ? Math.max(0, min - pad) : min - pad
   const high = max <= 0 ? Math.min(0, max + pad) : max + pad
   return getNiceTickValues([low, high], 5, true, 'adaptive')
