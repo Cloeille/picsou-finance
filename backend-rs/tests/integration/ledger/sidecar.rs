@@ -188,6 +188,8 @@ fn sync_exception_status_recognizes_only_exact_connector_authentication_codes() 
         ("amundi", SessionExpired),
         ("fortuneo", SessionExpired),
         ("amex", SessionExpired),
+        ("linxea", SessionExpired),
+        ("linxea", InvalidCredentials),
     ] {
         assert_eq!(
             coded(source, code),

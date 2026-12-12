@@ -543,6 +543,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             ConnectionKind::Cmes
                 | ConnectionKind::Cic
                 | ConnectionKind::Natixis
+                | ConnectionKind::Linxea
                 | ConnectionKind::TradeRepublic
         )
     }
@@ -560,6 +561,10 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             K::Natixis => RemovalLock::new(
                 kind,
                 state.connectors.natixis_logins.write_lock_owned().await,
+            ),
+            K::Linxea => RemovalLock::new(
+                kind,
+                state.connectors.linxea_logins.write_lock_owned().await,
             ),
             K::TradeRepublic => RemovalLock::new(
                 kind,
@@ -636,6 +641,11 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 debug_assert!(lock.covers(K::Natixis));
                 state.connectors.natixis_logins.forget_member(member_id);
                 delete_sidecar(&mut *conn, SidecarBank::Natixis, member_id).await?
+            }
+            K::Linxea => {
+                debug_assert!(lock.covers(K::Linxea));
+                state.connectors.linxea_logins.forget_member(member_id);
+                delete_sidecar(&mut *conn, SidecarBank::Linxea, member_id).await?
             }
             K::TradeRepublic => {
                 debug_assert!(lock.covers(K::TradeRepublic));
@@ -1410,6 +1420,7 @@ impl SidecarSources for ConnectorSidecars {
             "cic" => connectors::cic::resync_reporting(state, member_id).await,
             "corum" => connectors::corum::resync_reporting(state, member_id).await,
             "natixis" => connectors::natixis::resync_reporting(state, member_id).await,
+            "linxea" => connectors::linxea::resync_reporting(state, member_id).await,
             "lbp" => connectors::lbp::resync_reporting(state, member_id).await,
             "bnp" => connectors::bnp::resync_reporting(state, member_id).await,
             _ => {

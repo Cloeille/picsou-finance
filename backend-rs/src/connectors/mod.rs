@@ -15,6 +15,7 @@ pub mod corum;
 pub mod degiro;
 pub mod fortuneo;
 pub mod lbp;
+pub mod linxea;
 pub mod natixis;
 pub mod revolut;
 pub mod seams;
@@ -49,6 +50,7 @@ pub fn register(routes: &mut Routes) {
     degiro::register(routes);
     fortuneo::register(routes);
     lbp::register(routes);
+    linxea::register(routes);
     natixis::register(routes);
     revolut::register(routes);
     sofidy::register(routes);
@@ -66,6 +68,9 @@ pub struct Connectors {
     pub cic_logins: PendingLogins,
     /// Natixis logins waiting for their code (no credentials are kept).
     pub natixis_logins: PendingLogins,
+    /// Linxea logins waiting for their e-mail code (credentials only when the member asked to
+    /// remember them).
+    pub linxea_logins: PendingLogins,
     /// Trade Republic's WebSocket endpoint and the login generations a disconnect bumps.
     pub trade_republic: trade_republic::Runtime,
     /// Native in-process sidecar implementations (dispatched when a bank URL is `native://...`).
@@ -93,6 +98,7 @@ impl Connectors {
             cmes_logins: PendingLogins::default(),
             cic_logins: PendingLogins::default(),
             natixis_logins: PendingLogins::default(),
+            linxea_logins: PendingLogins::default(),
             trade_republic: trade_republic::Runtime::default(),
             native: NativeSidecars::from_config(config),
         })
@@ -163,6 +169,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     natixis::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("natixis", e))?;
+    linxea::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("linxea", e))?;
     sofidy::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("sofidy", e))?;

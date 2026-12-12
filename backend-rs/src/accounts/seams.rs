@@ -157,6 +157,7 @@ pub enum ConnectionKind {
     Corum,
     Louve,
     Natixis,
+    Linxea,
     Lbp,
     Bnp,
     EnableBanking,
