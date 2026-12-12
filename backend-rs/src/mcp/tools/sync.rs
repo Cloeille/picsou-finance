@@ -25,14 +25,9 @@ const BANK_SOURCES: &[&str] = &[
 // A scoped trigger remains an explicit subset of full sync. Adding a scheduled
 // source must not silently expand which services this tool contacts.
 const BROKER_SOURCES: &[&str] = &[
-    SidecarBank::TradeRepublic.source(),
-    SidecarBank::Bourso.source(),
-    SidecarBank::BourseDirect.source(),
-    SidecarBank::Amundi.source(),
-    SidecarBank::Cmes.source(),
-    SidecarBank::Corum.source(),
     SidecarBank::Sofidy.source(),
     SidecarBank::Natixis.source(),
+    SidecarBank::Linxea.source(),
     SidecarBank::Lbp.source(),
     SidecarBank::Bnp.source(),
     SidecarBank::Bricks.source(),
@@ -50,7 +45,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "trigger_full_sync",
             description: concat!(
-                "Refresh every existing connector for the authenticated member, in the same order as the daily scheduler. Caisse d'Epargne, Banque Populaire and DEGIRO require an active session. Does not connect a new source. BoursoBank, Crédit Mutuel / CIC Épargne Salariale and CORUM (when the member chose to remember the credentials) log in again with their stored credentials when the session has expired; no source completes a new second factor. Returns one status line per source; a failure or a source that needs reauthentication is named, not hidden. ",
+                "Refresh every existing connector for the authenticated member, in the same order as the daily scheduler. Caisse d'Epargne, Banque Populaire and DEGIRO require an active session. Does not connect a new source. BoursoBank, Crédit Mutuel / CIC Épargne Salariale, CORUM and Linxea (when the member chose to remember the credentials) log in again with their stored credentials when the session has expired; no source completes a new second factor. Returns one status line per source; a failure or a source that needs reauthentication is named, not hidden. ",
                 " Cooldown is shared by all MCP trigger tools for this member: one sync every 15 minutes, and four per day."
             ),
             scope: "sync:trigger",
@@ -68,7 +63,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "trigger_broker_sync",
             description: concat!(
-                "Refresh the authenticated member's existing broker connections: Trade Republic, BoursoBank, Bourse Direct, Amundi, Crédit Mutuel / CIC Épargne Salariale, CORUM, Sofidy, Natixis Interépargne, La Banque Postale, BNP Paribas / Hello bank!, Bricks, Fortuneo, American Express, IBKR, Yomoni, and DEGIRO when the session is still active. Does not connect a new source. BoursoBank, Crédit Mutuel / CIC Épargne Salariale and CORUM (when its credentials are remembered) log in again with their stored credentials when the session has expired; no source completes a new second factor. Returns one status line per source.",
+                "Refresh the authenticated member's existing broker connections: Trade Republic, BoursoBank, Bourse Direct, Amundi, Crédit Mutuel / CIC Épargne Salariale, CORUM, Sofidy, Natixis Interépargne, Linxea, La Banque Postale, BNP Paribas / Hello bank!, Bricks, Fortuneo, American Express, IBKR, Yomoni, and DEGIRO when the session is still active. Does not connect a new source. BoursoBank, Crédit Mutuel / CIC Épargne Salariale, CORUM and Linxea (when their credentials are remembered) log in again with their stored credentials when the session has expired; no source completes a new second factor. Returns one status line per source.",
                 " Cooldown is shared by all MCP trigger tools for this member: one sync every 15 minutes, and four per day."
             ),
             scope: "sync:trigger",

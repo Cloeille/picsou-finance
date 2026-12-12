@@ -18,6 +18,7 @@ mod corum;
 mod degiro;
 mod fortuneo;
 mod lbp;
+mod linxea;
 mod natixis;
 mod premiere_brique;
 mod revolut;
