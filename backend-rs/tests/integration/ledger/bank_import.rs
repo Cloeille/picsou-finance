@@ -472,13 +472,14 @@ async fn import_for_keeps_a_re_described_copy_sent_with_the_exact_one_in_one_bat
 }
 
 #[tokio::test]
-async fn import_for_skips_transactions_whose_effective_currency_is_not_eur() {
+async fn import_for_keeps_each_row_in_the_currency_the_bank_reported() {
     let f = Fixture::new().await;
-    for (account_currency, transaction_currency, expected) in [
-        ("EUR", Some("GBP"), 0),
-        ("GBP", None, 0),
-        ("GBP", Some("EUR"), 1),
-        ("EUR", Some("  "), 1),
+    for (account_currency, transaction_currency, expected_currency) in [
+        ("EUR", Some("GBP"), "GBP"),
+        ("GBP", None, "GBP"),
+        ("GBP", Some("EUR"), "EUR"),
+        ("EUR", Some("  "), "EUR"),
+        ("PLN", Some("PLN"), "PLN"),
     ] {
         let account = f
             .account(
@@ -497,13 +498,16 @@ async fn import_for_skips_transactions_whose_effective_currency_is_not_eur() {
 
         assert_eq!(
             f.import_for(&account, &fetched).await,
-            expected,
+            1,
             "{account_currency}/{transaction_currency:?}"
         );
 
         let rows = f.rows(&account).await;
-        assert_eq!(rows.len(), expected);
-        assert!(rows.iter().all(|r| r.native_currency == "EUR"));
+        assert_eq!(rows.len(), 1, "{account_currency}/{transaction_currency:?}");
+        assert_eq!(
+            rows[0].native_currency, expected_currency,
+            "{account_currency}/{transaction_currency:?}"
+        );
     }
 }
 

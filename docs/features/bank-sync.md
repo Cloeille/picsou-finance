@@ -23,8 +23,11 @@ Since 1.1.0 the sync also ingests **transactions**, not just balances. After ups
 
 `BankTransactionImportService` also stores SimpleFIN's transactions, which arrive with the
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
-clips description and category to their column widths, skips an amount that does not fit
-`numeric(20,8)`, and hashes an external id longer than 128 characters into an `id:` key. The
+keeps each row in the currency the bank reported: a non-euro account imports its own rows, and the
+Budget converts them to euros when it totals (`budget::repo::amounts_in_eur`, see
+[budget.md](./budget.md)). It clips description and category to their column widths, skips an
+amount that does not fit `numeric(20,8)`, and hashes an external id longer than 128 characters
+into an `id:` key. The
 fingerprint rounds the amount to 8 decimals before hashing, so it matches the stored value.
 Rows on an investment-typed account (PEA, compte-titres, brokerage...) are stored budget-neutral for
 both providers, so they stay out of budgets and cashflow; rows stored before an account was retyped

@@ -1,7 +1,7 @@
 //! BankTransactionImportService without the connector fetch: the deduplicating insert of bank
-//! transactions shared by Enable Banking (importFor, EUR rows only) and SimpleFIN
-//! (importProvided, native currency kept). It never edits an existing row, so a manual
-//! category survives every re-sync.
+//! transactions shared by Enable Banking (importFor) and SimpleFIN (importProvided). Each row
+//! keeps the currency the bank reported. It never edits an existing row, so a manual category
+//! survives every re-sync.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -70,8 +70,9 @@ fn minus_days(date: NaiveDate, days: u64) -> NaiveDate {
         .unwrap_or(NaiveDate::MIN)
 }
 
-/// importFor after the fetch: keeps the EUR rows only (the budget ledger is EUR-only) and
-/// inserts the ones not stored yet. window_start is the date the rows were fetched from.
+/// importFor after the fetch: inserts the rows not stored yet, in the currency the bank reported.
+/// The Budget converts a non-EUR row to euros when it totals, as it does for a SimpleFIN or a
+/// manual row. window_start is the date the rows were fetched from.
 pub async fn import_fetched(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -82,12 +83,7 @@ pub async fn import_fetched(
     if account.external_account_id.is_none() || fetched.is_empty() {
         return Ok(0);
     }
-    let eur_only: Vec<TransactionData> = fetched
-        .iter()
-        .filter(|d| java_trim(currency_of(d, account)).eq_ignore_ascii_case(DEFAULT_CURRENCY))
-        .cloned()
-        .collect();
-    let to_insert = select_new(&mut *conn, account, window_start, &eur_only).await?;
+    let to_insert = select_new(&mut *conn, account, window_start, fetched).await?;
     save_all(
         &mut conn.as_handle(),
         account,
