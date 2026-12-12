@@ -47,7 +47,8 @@ describe('error mapping', () => {
     'PASSPHRASE_REQUIRED', 'PASSPHRASE_TOO_SHORT', 'WRONG_PASSPHRASE', 'NOT_AN_ARCHIVE',
     'CORRUPT_ARCHIVE', 'VERIFICATION_FAILED', 'ARCHIVE_TOO_NEW', 'KEY_OVERRIDDEN',
     'IMPORT_UNAVAILABLE', 'IMPORT_ALREADY_STAGED', 'IMPORT_IN_PROGRESS', 'SETUP_ALREADY_STARTED',
-    'TARGET_NOT_EMPTY', 'ARCHIVE_TOO_LARGE', 'ARCHIVE_FAILED',
+    'TARGET_NOT_EMPTY', 'ARCHIVE_TOO_LARGE', 'UPLOAD_TIMEOUT', 'UPLOAD_MALFORMED',
+    'ARCHIVE_PART_MISSING', 'PASSPHRASE_INVALID', 'ARCHIVE_FAILED',
   ]
 
   it.each(backendCodes)('maps %s to a message in every language', (code) => {
@@ -66,6 +67,7 @@ describe('error mapping', () => {
     expect(archiveUploadErrorKey(apiError(400, 'WRONG_PASSPHRASE'))).toBe('setup.archive.errors.WRONG_PASSPHRASE')
     expect(archiveUploadErrorKey(apiError(409, 'KEY_OVERRIDDEN'))).toBe('setup.archive.errors.KEY_OVERRIDDEN')
     expect(archiveUploadErrorKey(apiError(413, 'ARCHIVE_TOO_LARGE'))).toBe('setup.archive.errors.ARCHIVE_TOO_LARGE')
+    expect(archiveUploadErrorKey(apiError(408, 'UPLOAD_TIMEOUT'))).toBe('setup.archive.errors.UPLOAD_TIMEOUT')
   })
 
   it('maps the statuses that carry no code', () => {
