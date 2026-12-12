@@ -33,14 +33,14 @@ pub const PROVIDER_VALUED: &[&str] = &[
     FORTUNEO,
     BNP,
     HELLO_BANK,
-    LINXEA,
 ];
 
 /// Provider-valued accounts never priced from market quotes: Natixis and CMES employer funds are
 /// quoted nowhere, so a quote found for one of their tickers belongs to another instrument, and
-/// asking for their `NATIXIS-` / `CMES-` fund codes only gets 404s. Linxea values every support
-/// of a contract itself, at the insurer's NAV, and its lines must add up to the contract.
-pub const NEVER_MARKET_PRICED: &[&str] = &[NATIXIS, CMES, LINXEA];
+/// asking for their `NATIXIS-` / `CMES-` fund codes only gets 404s. Synced Linxea contracts are
+/// checked separately via [`Account::is_synced_linxea`] so manual accounts labelled `"Linxea"`
+/// keep live market pricing.
+pub const NEVER_MARKET_PRICED: &[&str] = &[NATIXIS, CMES];
 
 /// The fund codes the Natixis and CMES syncs store as tickers (their `fund_code_prefix`).
 pub const NATIXIS_FUND_CODE_PREFIX: &str = "NATIXIS-";
@@ -61,10 +61,12 @@ pub fn is_fund_code(ticker: &str) -> bool {
     .any(|prefix| upper.starts_with(prefix))
 }
 
-/// AccountService.isProviderValued: a synced CORUM Life contract, or a provider-valued provider.
+/// AccountService.isProviderValued: a synced CORUM Life, Yomoni or Linxea contract, or a
+/// provider-valued provider.
 pub fn is_provider_valued(account: &Account) -> bool {
     account.is_synced_corum_life()
         || account.is_synced_yomoni_life()
+        || account.is_synced_linxea()
         || account
             .provider
             .as_deref()
@@ -72,10 +74,11 @@ pub fn is_provider_valued(account: &Account) -> bool {
 }
 
 pub fn is_never_market_priced(account: &Account) -> bool {
-    account
-        .provider
-        .as_deref()
-        .is_some_and(|p| NEVER_MARKET_PRICED.contains(&p))
+    account.is_synced_linxea()
+        || account
+            .provider
+            .as_deref()
+            .is_some_and(|p| NEVER_MARKET_PRICED.contains(&p))
 }
 
 /// CaisseEpargneSyncService.isInsurerContract: a synced PER or assurance vie of Caisse d'Epargne
@@ -258,6 +261,27 @@ mod tests {
                 expected,
                 "case=({kind:?}, manual={is_manual}, ext={ext_id:?}, provider={provider:?})"
             );
+        }
+    }
+
+    #[test]
+    fn manual_linxea_accounts_keep_market_pricing_while_synced_contracts_follow_external_id() {
+        for kind in [AccountType::AssuranceVie, AccountType::Per] {
+            let manual = account(kind, true, None, Some(LINXEA));
+            assert!(!is_provider_valued(&manual));
+            assert!(!is_never_market_priced(&manual));
+            assert!(!manual.is_synced_insurer_contract_with_cost_basis());
+
+            let synced = account(kind, false, Some("linxea_1"), Some(LINXEA));
+            assert!(is_provider_valued(&synced));
+            assert!(is_never_market_priced(&synced));
+            assert!(synced.is_synced_insurer_contract_with_cost_basis());
+
+            // Editing the provider label on a synced Linxea contract preserves its classification.
+            let renamed = account(kind, false, Some("linxea_1"), Some("My insurer"));
+            assert!(is_provider_valued(&renamed));
+            assert!(is_never_market_priced(&renamed));
+            assert!(renamed.is_synced_insurer_contract_with_cost_basis());
         }
     }
 

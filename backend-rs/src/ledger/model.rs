@@ -340,17 +340,19 @@ impl Account {
                 .is_some_and(|id| id.starts_with(CORUM_LIFE_EXTERNAL_ID_PREFIX))
     }
 
+    /// A non-manual account the Linxea sync writes, recognised by its external id.
+    pub fn is_synced_linxea(&self) -> bool {
+        !self.is_manual
+            && self
+                .external_account_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with(LINXEA_EXTERNAL_ID_PREFIX))
+    }
+
     /// A synced insurance contract whose provider states its own cost basis
     /// (`provider_invested_eur`), lines or not: CORUM Life, Yomoni and Linxea.
     pub fn is_synced_insurer_contract_with_cost_basis(&self) -> bool {
-        self.is_synced_corum_life()
-            || self.is_synced_yomoni_life()
-            || (!self.is_manual
-                && self.provider.as_deref() == Some(crate::ledger::providers::LINXEA)
-                && self
-                    .external_account_id
-                    .as_deref()
-                    .is_some_and(|id| id.starts_with(LINXEA_EXTERNAL_ID_PREFIX)))
+        self.is_synced_corum_life() || self.is_synced_yomoni_life() || self.is_synced_linxea()
     }
 
     /// Whether a synced account can be switched to a hand-kept manual ledger (#560).
