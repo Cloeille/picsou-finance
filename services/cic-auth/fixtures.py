@@ -33,6 +33,16 @@ def account_row(index: int, title: str, number: str, amount: str) -> str:
 </tr>"""
 
 
+def loan_row(index: int, title: str, number: str, amount: str) -> str:
+    """A loan row as the site renders it: no holder, the outstanding capital in the debit column."""
+    return f"""
+<tr>
+<td colspan="1" class="_c1 decal1 _c1"><a href="https://www.cic.fr/fr/banque/ConsultationCreditAmo.aspx?webid=0b{index}" target="_self">
+<span><span class="_c1 ei_sdsf_title _c1">{title}</span> <span class="_c1 nowrap doux _c1">{number}</span> </span></a> </td>
+<td class="d nowrap ei_sdsf_solde"><span class="ei_sdsf_montant neg">{amount}</span></td><td class="d nowrap "></td>
+</tr>"""
+
+
 def accounts_table(category: str, rows: str) -> str:
     return f"""
 <table id="I0:ac.T" class="_c1 ei_comptescontrats _c1 liste ei_cellspacing" style="width:100%;">
