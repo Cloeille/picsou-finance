@@ -431,7 +431,8 @@ the upsert:
   over by hand), and once the statement's purchases are imported (its transactions answered this
   sync with at least one operation; tagging the debit while they are missing would drop both from
   the budget). For each settled statement, the candidates are the debits of exactly the
-  statement's amount on a current account (`CHECKING`) of the same requisition, synced, not
+  statement's amount in the statement's currency on a current account (`CHECKING`) of the same
+  requisition, synced, not
   already taken by another statement of the same pass, on the debit day or the nearest day
   within three days of it (a weekend or holiday debit date is booked a day or two off). They must
   be one debit: a single operation, or copies of one (same account, label and bank reference);
@@ -457,17 +458,19 @@ the published statements still to be debited.
 Other ASPSPs publish a deferred-debit card as one `CARD` resource (observed at Boursorama) and
 book every operation, pending (`OTHR`) ones too, on its statement's debit date, so the operations
 of one booking date are one statement (`entries::fetched`; `avis-` authorisations, without a
-booking date, are in none). For a euro card stored as `DEFERRED_DEBIT` and not published statement
-by statement, a statement is settled (`statements::settled_of`) when the answer also holds an
-operation booked on a future date, its debit date is before today (on the day the forecast still
-shows the payment to come), its operations are all `BOOK` in euros, so all imported, and they were
-bought (`transaction_date`) on at least two days, the last at least five before the debit
-(Boursorama: six). A bank booking each purchase on its day, or a weekend on Monday, has none.
+booking date, are in none). For a deferred-debit card stored as `DEFERRED_DEBIT` and not
+published statement by statement, a statement is settled (`statements::settled_of`) when the
+answer also holds an operation booked on a future date, its debit date is before today (on the
+day the forecast still shows the payment to come), its operations are all `BOOK` in one currency,
+so all imported, and they were bought (`transaction_date`) on at least two days, the last at least
+five before the debit (Boursorama: six). A bank booking each purchase on its day, or a weekend on
+Monday, has none.
 
 - **Settlement tagging** as above, for each settled statement in the answer.
 - **Payment due = the latest settled statement whose debit was found**, uncategorised or tagged
   `virement-interne` (untagged without that category), shown as the last statement. A statement
-  cut short (an operation in another currency or without an amount) is not settled, and an answer
+  whose operations mix currencies, or one without an amount, cannot be summed into a debit and is
+  not settled, and an answer
   whose paging stopped early (page cap, empty page) has none;
   a debit the member put in another category is no settlement; the stored due is never replaced
   by an older statement.

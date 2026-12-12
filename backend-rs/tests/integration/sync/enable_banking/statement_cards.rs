@@ -44,6 +44,26 @@ fn debit(reference: &str, amount: &str, date: &str, label: &str) -> Value {
            "remittance_information": [label]})
 }
 
+/// Replaces every `currency` string in a resource tree.
+fn in_currency(value: &mut Value, currency: &str) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(found)) = map.get_mut("currency") {
+                *found = currency.to_owned();
+            }
+            for value in map.values_mut() {
+                in_currency(value, currency);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                in_currency(item, currency);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Mounts the session and syncs it once.
 async fn sync(b: &Bank) {
     sync_with(b, |_| {}).await;
@@ -344,6 +364,28 @@ async fn the_statements_of_one_card_become_one_card_owing_only_what_is_still_to_
         settlement_category(&b).await.as_deref(),
         Some("virement-interne")
     );
+}
+
+#[tokio::test]
+async fn a_card_in_another_currency_does_not_settle_a_same_amount_debit_in_euros() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        for (uid, details, balances, transactions) in accounts.iter_mut() {
+            if *uid == CURRENT {
+                continue;
+            }
+            in_currency(details, "PLN");
+            in_currency(balances, "PLN");
+            for transaction in transactions.iter_mut() {
+                in_currency(transaction, "PLN");
+            }
+        }
+    })
+    .await;
+
+    // Card A's December statement is -120.00 PLN; the current account's -120.00 is EUR.
+    assert_eq!(settlement_category(&b).await, None);
 }
 
 #[tokio::test]

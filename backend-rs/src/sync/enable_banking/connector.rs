@@ -520,6 +520,7 @@ pub async fn fetch_transactions(
     state: &AppState,
     external_account_id: &str,
     date_from: Option<NaiveDate>,
+    account_currency: Option<&str>,
 ) -> Result<entries::Fetched, EbError> {
     let mut collected = Vec::new();
     let mut continuation_key: Option<String> = None;
@@ -549,7 +550,7 @@ pub async fn fetch_transactions(
             .as_deref()
             .is_none_or(crate::ledger::sync_values::java_is_blank)
         {
-            let fetched = entries::fetched(collected);
+            let fetched = entries::fetched(collected, account_currency);
             // Never log amounts, descriptions or counterparties (financial PII).
             tracing::info!(
                 "Fetched {} transactions for account {} since {}",
@@ -560,7 +561,7 @@ pub async fn fetch_transactions(
             return Ok(fetched);
         }
     }
-    let mut fetched = entries::fetched(collected);
+    let mut fetched = entries::fetched(collected, account_currency);
     // A statement may go on in the pages left: none is read from a cut answer.
     fetched.statements.clear();
     tracing::warn!(

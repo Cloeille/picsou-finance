@@ -866,7 +866,14 @@ async fn ask_transactions(
     if session_id.is_empty() {
         return None;
     }
-    match connector::fetch_transactions(state, &data.external_id, Some(since)).await {
+    match connector::fetch_transactions(
+        state,
+        &data.external_id,
+        Some(since),
+        data.currency.as_deref(),
+    )
+    .await
+    {
         Ok(fetched) => Some(AskedTransactions {
             since,
             rows: fetched.rows,
@@ -948,11 +955,10 @@ async fn upsert_all(
             }
             written.push(d.external_id.as_str());
         } else if is_deferred_card(&account)
-            // Rows without a currency take the account's: a card stored in another one imports
-            // none of them, so its statements are not what was imported.
-            && account.currency.eq_ignore_ascii_case("EUR")
             && let Some(asked) = transactions
         {
+            // The statement carries its operations' currency, and `tag_settlements` only matches
+            // a debit in that same currency, so a card debited in another one settles too.
             let card = statements::settled_of(&asked.statements, state.clock.today());
             one_resource_cards.push((
                 saved.len(),
@@ -972,7 +978,11 @@ async fn upsert_all(
         .cards
         .iter()
         .filter(|card| written.contains(&card.latest_uid()))
-        .flat_map(|card| card.settled.iter().copied())
+        .flat_map(|card| {
+            card.settled
+                .iter()
+                .map(|(date, amount)| (*date, *amount, card.currency.clone()))
+        })
         .collect();
     let offset = settled.len();
     settled.extend(one_resource);
@@ -981,7 +991,7 @@ async fn upsert_all(
         let debited: Vec<_> = range
             .map(|i| i + offset)
             .filter(|i| found[*i])
-            .map(|i| settled[i])
+            .map(|i| (settled[i].0, settled[i].1))
             .collect();
         let account = &mut saved[index];
         if let Some((amount, date)) = statements::latest_due(account.payment_due_date, &debited)
