@@ -18,7 +18,7 @@ green `make test-…` locally is the CI job. `make help` lists them.
 | Command | What it does |
 |---|---|
 | `make dev` | PostgreSQL in Docker on `127.0.0.1:5432` (container `picsou-db` with user, password and database `picsou`, kept between runs), the backend on http://localhost:8080 (`cargo run` in `backend-rs` with the `dev` profile, with the `JWT_SECRET` and `CRYPTO_ENCRYPTION_KEY` generated when `picsou-db` is created and stored in it, so every checkout decrypts the same data; exported values win; a `picsou-db` created by hand before `make dev` holds none, so export the `JWT_SECRET` and `CRYPTO_ENCRYPTION_KEY` you ran it with) and Vite on https://localhost:5173 (proxies `/api/*` to the backend). Ctrl-C stops both processes. |
-| `make new-migration NAME=x` | Scaffolds the next free PostgreSQL (`backend-rs/migrations/V<n>__x.sql`) and SQLite (`backend-rs/src/db/sqlite/migrations/V<m>__x.sql`) migration on up-to-date `main` and the working tree, and registers the SQLite file in `backend-rs/src/db/sqlite/migrate.rs`. Pass `REMOTE=upstream` from a fork, `DRY_RUN=1` to preview, or `NO_FETCH=1` to skip `git fetch`. |
+| `make new-migration NAME=x` | Scaffolds the next free PostgreSQL (`backend-rs/migrations/V<n>__x.sql`) and SQLite (`backend-rs/src/db/sqlite/migrations/V<m>__x.sql`) migration above the remote-tracking `main`, `release/*` branches and the working tree, and registers the SQLite file in `backend-rs/src/db/sqlite/migrate.rs`. Pass `REMOTE=upstream` from a fork, `DRY_RUN=1` to preview, or `NO_FETCH=1` to skip `git fetch`. |
 | `make test` | Every suite below, in order. |
 | `make test-backend` | The backend: `cargo fmt --check`, `clippy -D warnings`, then every test (`TEST=routes` filters by name), then the integration tests again on embedded SQLite. The PostgreSQL tests create and drop their own databases on PostgreSQL 16 at `127.0.0.1:55432`, user `picsou`, trust authentication; for example `docker run -d --name picsou-test-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=picsou -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine`. |
 | `make lint-backend` | `cargo fmt --check` and `clippy -D warnings` only. |
@@ -65,13 +65,12 @@ accept the browser warning once.
   (see [Releases](#releases)).
 - **Commits**: [Conventional Commits](https://www.conventionalcommits.org/) —
   `feat(scope):`, `fix(scope):`, `refactor(scope):`, `docs:`, `test:`, `chore:`.
-- **Code style**: read [`docs/conventions/`](docs/conventions/) and the
-  module guides ([`backend-rs/README.md`](backend-rs/README.md),
-  [`frontend/CLAUDE.md`](frontend/CLAUDE.md)) before coding. The
-  non-negotiables live in [`docs/CODING_RULES.md`](docs/CODING_RULES.md).
-- **Database**: schema changes go through Flyway migrations
-  (`backend-rs/migrations/`) — never edit a migration that is on
-  `main`; add a new versioned file (numbering: see
+- **Code style**: read [`docs/conventions/`](docs/conventions/) and
+  [`backend-rs/README.md`](backend-rs/README.md) before coding. The mechanical
+  rules are tests (`frontend/src/conventions.test.ts`,
+  `.github/tests/test_repo_conventions.py`, `backend-rs/tests/integration/foundation/`).
+- **Database**: schema changes go through migrations
+  (`backend-rs/migrations/`); add a new versioned file (numbering: see
   [Before you open a pull request](#before-you-open-a-pull-request)).
 - **i18n**: user-visible strings go through `useTranslation()`; add every new
   key to all four locale files (`fr`, `en`, `de`, `es`).
@@ -98,8 +97,8 @@ is rejected with the matching rule and expected pattern.
   descriptions, hints, scopes, banners, and form help text. Reserve `text-xs` strictly for compact
   metadata (dates, counters, badges, table column headers).
 - **Placeholders**: keep placeholders muted (`placeholder:text-muted-foreground/45`, configured
-  globally in `Input`). Never use misleading example numbers (such as `placeholder="100"`) that
-  look like prefilled values; use explicit unit labels (e.g., `Montant (€)`).
+  globally in `Input`); the unit goes in the label (`Montant (€)`), not an example number in the
+  field (`layout-guardrails.test.ts`).
 
 ### 2. Palette & restraint
 - **No yellow, amber, or blue UI chrome**: never use `bg-amber-*`, `text-amber-*`, `border-amber-*`,
@@ -122,8 +121,7 @@ is rejected with the matching rule and expected pattern.
   the navigation items, the compact `SidebarWhatsNewCard` ("Nouveautés" + GitHub star), and one
   unified account dropdown menu at the bottom (Settings, Sync, Privacy toggle, Admin, Logout). Do
   not add floating corner buttons or extra sidebars.
-- **Custom CSS grids**: whenever writing arbitrary `grid-cols-[...]` tracks (for example
-  `lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]`), always wrap `fr` tracks in `minmax(0, ...)` and put
+- **Custom CSS grids**: `fr` tracks are wrapped in `minmax(0, ...)` (`layout-guardrails.test.ts`); put
   `min-w-0` on flexing text containers so long strings (IBANs, URLs, rule patterns) truncate cleanly
   instead of blowing out column widths.
 - **Tables**: every data `<table>` must sit inside an `overflow-x-auto` (or `overflow-auto`) wrapper
@@ -239,10 +237,8 @@ Documentation lives in `docs/` and is written in **English**:
   happens only for a very large update, decided by the maintainer.
 - **Migrations** take the next free `V<n>` on up-to-date `main` (`make new-migration NAME=x`
   computes both PostgreSQL and SQLite versions). If another pull request merges first, renumber
-  your unmerged file; never renumber or edit a migration already on `main`.
-- **Changelog**: a user-visible change adds one fragment file in [`changelog.d/`](changelog.d/README.md)
-  (`<number or slug>.<section>.md`), not a line in `CHANGELOG.md`, so pull requests never conflict
-  on it. CI checks the fragments.
+  your unmerged file.
+- **Changelog**: [`changelog.d/`](changelog.d/README.md) fragments, not lines in `CHANGELOG.md`.
 - **Release flow (maintainers).** A release is a tag on `main`:
   1. Merge what is ready on `main`.
   2. Run `make changelog VERSION=x.y.z`: it moves the `changelog.d/` fragments and any entry
@@ -295,17 +291,17 @@ the checklist below.
    computes it for PostgreSQL and SQLite). Another open pull request may take the same number:
    whichever merges second renumbers its own **unmerged** files (and anything that names them)
    after syncing with `main`, keeping their order and numbering them after the latest version on
-   `main`; the `every_migration_has_a_unique_version` test fails the build on a duplicate. Never
-   renumber or edit a migration that is already on `main`
+   `main`. CI refuses an edit, rename or deletion of a migration already on `main`
    ([why](docs/conventions/database.md#writing-a-new-migration)). Name the version in the pull
    request description. A local `picsou-db` that already applied the old number refuses the
    renumbered file (checksum mismatch): `docker rm -f picsou-db` then `make db` starts it over,
    and **deletes its data and its generated `CRYPTO_ENCRYPTION_KEY`**. Dump what you need first
    (`pg_dump`) and keep the key (`docker exec picsou-db printenv PICSOU_DEV_CRYPTO_ENCRYPTION_KEY`),
    because encrypted credentials in a dump cannot be read without it.
-7. **Changelog**: one fragment file in [`changelog.d/`](changelog.d/README.md) for a user-visible
-   change, never an edit to `CHANGELOG.md` (the release assembles it). A new file cannot conflict.
-   When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
+7. **Changelog**: a user-visible change needs a [`changelog.d/`](changelog.d/README.md)
+   fragment, whatever its type (a `perf` or `refactor` that users notice included). CI checks
+   only a `feat` or `fix` that changes `frontend/src` or `backend-rs/src` outside tests, so for
+   the other types the reviewer checks it. When the table in [`docs/INDEX.md`](docs/INDEX.md) conflicts, keep both rows.
 8. **No stacked pull requests** (one branch built on another open pull request) unless the
    maintainer agreed. A squash merge rewrites the lower pull request, and the upper one then
    conflicts in every file they share. If you do stack: base the upper pull request on `main` and
@@ -341,8 +337,8 @@ responsible for every line you push.
   CodeRabbit the same way: answer or fix every thread before requesting the maintainer. Put what
   the loop found in the pull request description.
 - **Do not weaken a rule to pass.** If a lint, test or convention gets in the way, say so in the
-  description instead of editing the rule in the same diff
-  ([`docs/CODING_RULES.md`](docs/CODING_RULES.md), rule 0).
+  description instead of editing the rule in the same diff: a rule change is a pull request of
+  its own.
 
 Optional, open-source tools that fit this loop. They are recommendations, not requirements:
 

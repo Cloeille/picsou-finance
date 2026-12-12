@@ -27,6 +27,20 @@ The bootstrap runs on two levels.
 setup is complete, and with `410 Gone` after — so a stale browser tab can never re-POST
 admin creation.
 
+### Restoring an archive from the first screen
+
+On a fresh instance (setup not complete, no account), the welcome screen can restore an encrypted
+archive made by `picsou export-archive` or by Settings instead of creating an account:
+`POST /api/setup/import-archive` stages it and the server restarts to apply it. While that is
+pending, `GET /api/setup/status` returns `archiveImport: {"state": "pending"}`, then, once the
+server is back, `done` (with counts) or `failed` (with a `code`). A failed import keeps the
+existing data and the setup state as they were. Usually that is the first screen. If another
+request created an account after the archive was staged, the start rejects the import
+(`TARGET_NOT_EMPTY`), keeps that account, and setup stays where it had advanced to. Details:
+[docker-desktop-archive.md](./docker-desktop-archive.md). Until the frontend PR (#870) is merged
+the first screen has no import button: the route is API-only. On PostgreSQL it needs
+`PICSOU_SECRETS_DIR`, and a `CRYPTO_ENCRYPTION_KEY` in the environment blocks it.
+
 ### SSO admin step
 
 `GET /api/setup/status` also carries `referenceCurrency`, the ISO 4217 code every converted total

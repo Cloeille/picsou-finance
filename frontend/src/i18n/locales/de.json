@@ -112,7 +112,7 @@
     "grossWorth": "Bruttovermögen",
     "financialWorth": "Finanzvermögen",
     "syncAccounts": "Konten synchronisieren",
-    "bankSyncFailed": "{{institution}} konnte nicht synchronisiert werden.",
+    "bankSyncFailed_one": "{{institution}} konnte nicht synchronisiert werden.",
     "bankSyncFailed_other": "{{count}} Bankverbindungen konnten nicht synchronisiert werden.",
     "fixConnections": "Verbindungen reparieren",
     "invested": "Investiertes Kapital",
@@ -135,7 +135,7 @@
     "noGoals": "Keine Ziele definiert",
     "newGoal": "Neues Ziel",
     "achieved": "erreicht",
-    "otherGoals": "{{count}} weiteres Ziel",
+    "otherGoals_one": "{{count}} weiteres Ziel",
     "otherGoals_other": "{{count}} weitere Ziele",
     "holdings": "Bestände",
     "holdingsDescription": "Dein Portfolio auf einen Blick",
@@ -320,7 +320,7 @@
     "collapseAccount": "Konto einklappen",
     "pinToDashboard": "An das Dashboard anheften",
     "expandAccount": "Konto ausklappen",
-    "collapsedRecap": "{{count}} eingeklapptes Konto",
+    "collapsedRecap_one": "{{count}} eingeklapptes Konto",
     "collapsedRecap_other": "{{count}} eingeklappte Konten",
     "collapsedHint": "Weiterhin in allen Summen und Diagrammen enthalten.",
     "manageCollapsed": "Verwalten",
@@ -331,7 +331,7 @@
       "description": "Wählen Sie die zu exportierenden Konten. Die Excel-Datei enthält ein Blatt pro Konto mit dessen Positionen und Details.",
       "selectAll": "Alle auswählen",
       "selectNone": "Auswahl aufheben",
-      "selected": "{{count}} Konto ausgewählt",
+      "selected_one": "{{count}} Konto ausgewählt",
       "selected_other": "{{count}} Konten ausgewählt",
       "submit": "Exportieren",
       "success": "Export abgeschlossen: {{filename}}",
@@ -340,9 +340,9 @@
     "tabOverview": "Overview",
     "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
-    "importSuccess": "{{count}} transaction imported",
+    "importSuccess_one": "{{count}} transaction imported",
     "importSuccess_other": "{{count}} transactions imported",
-    "importSuccessWithSkipped": "{{count}} transaction imported ({{skipped}} already present)",
+    "importSuccessWithSkipped_one": "{{count}} transaction imported ({{skipped}} already present)",
     "importSuccessWithSkipped_other": "{{count}} transactions imported ({{skipped}} already present)",
     "importAlreadyDone": "No new transactions — CSV already imported.",
     "importError": "Import error: {{message}}",
@@ -508,9 +508,9 @@
       "andMore": "und {{count}} weitere."
     },
     "drilldown": {
-      "holdingCount": "aus {{count}} Position",
+      "holdingCount_one": "aus {{count}} Position",
       "holdingCount_other": "aus {{count}} Positionen",
-      "others": "und {{count}} weitere",
+      "others_one": "und {{count}} weitere",
       "others_other": "und {{count}} weitere"
     },
     "alerts": {
@@ -681,9 +681,9 @@
       "scheduled": "Geplant bis heute",
       "actual": "Tatsächlich",
       "plannedInterest": "Geplante Zinsen",
-      "behind": "{{count}} Rate im Rückstand",
+      "behind_one": "{{count}} Rate im Rückstand",
       "behind_other": "{{count}} Raten im Rückstand",
-      "ahead": "{{count}} Rate im Voraus",
+      "ahead_one": "{{count}} Rate im Voraus",
       "ahead_other": "{{count}} Raten im Voraus",
       "onTrack": "Im Plan",
       "disclaimer": "Unverbindliche Prognose.",
@@ -1066,7 +1066,7 @@
     "trConnected": "Trade Republic verbunden!",
     "desc": {
       "banks": "Verbinde deine Banken per OAuth",
-      "exchanges": "Binance, Meria, OKX",
+      "exchanges": "Binance, Kraken, Meria, OKX",
       "wallets": "Bitcoin, Ethereum, BNB, Solana...",
       "tr": "Trade Republic",
       "bourso": "Girokonten, Sparkonten, PEA und Wertpapierdepots bei BoursoBank",
@@ -1269,7 +1269,7 @@
       "statusReauth": "Erneute Anmeldung erforderlich",
       "lastSync": "Letzte Synchronisierung",
       "neverSynced": "Nie synchronisiert",
-      "syncedToast": "Yomoni synchronisiert: {{count}} Vertrag",
+      "syncedToast_one": "Yomoni synchronisiert: {{count}} Vertrag",
       "syncedToast_other": "Yomoni synchronisiert: {{count}} Verträge",
       "scopeNote": "Diese erste Version synchronisiert nur Suravenir-Lebensversicherungsverträge mit einem aktiven Vermögensverwaltungs-Kompartiment. Transaktionen und historische Stände werden noch nicht importiert.",
       "errors": {
@@ -1302,7 +1302,7 @@
       "statusError": "Letzte Synchronisierung fehlgeschlagen",
       "lastSync": "Letzte Sync",
       "neverSynced": "Nie synchronisiert",
-      "syncedToast": "Wise synchronisiert: {{count}} Jar",
+      "syncedToast_one": "Wise synchronisiert: {{count}} Jar",
       "syncedToast_other": "Wise synchronisiert: {{count}} Jars",
       "statusTokenRefused": "Token von Wise abgelehnt",
       "replaceTokenHint": "Wise hat das gespeicherte Token abgelehnt. Erstellen Sie auf wise.com ein neues und fügen Sie es hier ein, um die Synchronisierung fortzusetzen.",
@@ -1940,13 +1940,23 @@
         "invalidCode": "Falscher SMS-Code. Bitte prüfen Sie ihn und geben Sie ihn erneut ein."
       }
     },
+    "remoteView": {
+      "screen": "Remote-Browser",
+      "input": "Tastatureingabe",
+      "placeholder": "Hier tippen, um zu schreiben",
+      "scrollUp": "Nach oben scrollen",
+      "scrollDown": "Nach unten scrollen",
+      "backspace": "Rücktaste",
+      "tab": "Tabulator",
+      "enter": "Eingabe",
+      "hint": "Du holst deinen Code in einer anderen App? Komm hierher zurück, die Anmeldung wartet.",
+      "connecting": "Verbindung zum Remote-Bildschirm wird hergestellt…",
+      "reconnecting": "Verbindung unterbrochen. Neuer Versuch gleich…"
+    },
     "amex": {
       "title": "American Express",
       "login": "Benutzer-ID",
       "password": "Passwort",
-      "otpMethod": "Code erhalten per",
-      "otpMethodSms": "SMS",
-      "otpMethodEmail": "E-Mail",
       "otpCode": "Einmalcode",
       "otpPrompt": "Geben Sie den von American Express gesendeten Code ein.",
       "connect": "Verbinden",
@@ -1975,6 +1985,7 @@
       "recoverHistory": "Verfügbaren Verlauf abrufen",
       "recoveringHistory": "Verlauf wird abgerufen…",
       "webview": {
+        "remoteWaiting": "Melde dich im Browser unten an.",
         "hint": "Melde dich direkt im offiziellen American Express Portal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
         "connect": "Bei American Express anmelden",
         "reconnect": "American Express erneut verbinden",
@@ -3007,7 +3018,7 @@
         },
         "crypto": {
           "title": "Krypto-Exchanges",
-          "description": "Verfolge Binance, Meria und OKX mit schreibgeschützten API-Keys, die verschlüsselt gespeichert werden."
+          "description": "Verfolge Binance, Kraken, Meria und OKX mit schreibgeschützten API-Keys, die verschlüsselt gespeichert werden."
         },
         "revolut": {
           "title": "Revolut",
@@ -3020,7 +3031,7 @@
       },
       "hint": {
         "none": "Gerade nichts zu aktivieren? Kein Problem, du kannst überspringen und alles später konfigurieren.",
-        "some": "{{count}} Integration ausgewählt. Wir führen dich durch jede einzelne.",
+        "some_one": "{{count}} Integration ausgewählt. Wir führen dich durch jede einzelne.",
         "some_other": "{{count}} Integrationen ausgewählt. Wir führen dich durch jede einzelne."
       },
       "searchPlaceholder": "Bank, Broker oder Plattform suchen...",
@@ -3160,7 +3171,7 @@
     },
     "crypto": {
       "title": "Verschlüssele deine Exchange-API-Keys",
-      "body": "Deine Exchange-API-Keys (Binance, Meria, OKX) werden verschlüsselt gespeichert. Picsou kann den Verschlüsselungsschlüssel für dich generieren: Er bleibt auf deiner Festplatte und wird nie übertragen.",
+      "body": "Deine Exchange-API-Keys (Binance, Kraken, Meria, OKX) werden verschlüsselt gespeichert. Picsou kann den Verschlüsselungsschlüssel für dich generieren: Er bleibt auf deiner Festplatte und wird nie übertragen.",
       "generateCta": "Schlüssel für mich generieren",
       "generating": "Wird generiert...",
       "existed": "Dein Verschlüsselungsschlüssel existiert bereits auf der Festplatte, nichts zu tun.",
@@ -3629,14 +3640,14 @@
       "incomeVsExpense": "{{income}} ein · {{expense}} aus",
       "envelopes": "Envelopes",
       "onTrack": "Everything on track",
-      "overBudget": "{{count}} envelope over budget",
+      "overBudget_one": "{{count}} envelope over budget",
       "overBudget_other": "{{count}} envelopes over budget",
       "upcoming30": "Upcoming (30 d)",
-      "upcomingCount": "{{count}} payment due",
+      "upcomingCount_one": "{{count}} payment due",
       "upcomingCount_other": "{{count}} payments due",
       "investable": "Savings & invest.",
       "contributedThisCycle": "{{amount}} in diesem Zyklus eingezahlt",
-      "toCategorize": "{{count}} transaction to categorize",
+      "toCategorize_one": "{{count}} transaction to categorize",
       "toCategorize_other": "{{count}} transactions to categorize",
       "topEnvelopes": "Most-used envelopes",
       "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
@@ -3665,7 +3676,7 @@
       "colDirection": "Direction",
       "colName": "Item",
       "colAmount": "Amount",
-      "transactionsCount": "{{count}} transaction",
+      "transactionsCount_one": "{{count}} transaction",
       "transactionsCount_other": "{{count}} transactions",
       "node": {
         "hub": "Budget",
@@ -3764,10 +3775,8 @@
         "perMonth": "pro Monat",
         "activeCount_one": "{{count}} aktiv",
         "activeCount_other": "{{count}} aktiv",
-        "activeCount": "{{count}} aktiv",
         "dueCount_one": "{{count}} fällig",
-        "dueCount_other": "{{count}} fällig",
-        "dueCount": "{{count}} fällig"
+        "dueCount_other": "{{count}} fällig"
       },
       "labels": {
         "transferFrom": "Überweisung von {{name}}",
@@ -3850,7 +3859,7 @@
       "matchAll": "All words (AND)",
       "matchAny": "Any word (OR)",
       "previewLoading": "Loading preview…",
-      "previewCount": "{{count}} transaction will change",
+      "previewCount_one": "{{count}} transaction will change",
       "previewCount_other": "{{count}} transactions will change",
       "previewCapped": "Showing first 200 of {{count}} matches",
       "createRule": "Create rule",
@@ -3912,7 +3921,7 @@
     "revokeDescription": "This app immediately loses access to your data. You can reconnect it later from the app."
   },
   "pockets": {
-    "subAccountsCount": "{{count}} Unterkonto",
+    "subAccountsCount_one": "{{count}} Unterkonto",
     "subAccountsCount_other": "{{count}} Unterkonten"
   },
   "savings": {
@@ -3941,7 +3950,7 @@
     "projectionFullYear": "Full year estimate",
     "projectionNextCapitalization": "Next capitalization",
     "projectionDisclaimer": "This is an estimate. The bank's annual credit is authoritative.",
-    "suggestionsBanner": "{{count}} savings account to configure",
+    "suggestionsBanner_one": "{{count}} savings account to configure",
     "suggestionsBanner_other": "{{count}} savings accounts to configure",
     "configureSavings": "Configure"
   },

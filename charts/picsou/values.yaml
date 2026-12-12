@@ -404,6 +404,23 @@ sidecars:
     # reaped. Sharing the process namespace makes the pause container PID 1,
     # which does the same.
     shareProcessNamespace: true
+    # Compose sets `shm_size: 512m`: Firefox crashes on the 64 MB /dev/shm default.
+    # An in-memory emptyDir mounted on /dev/shm gives it the same room. It counts
+    # against the container memory limit.
+    shm:
+      sizeLimit: 512Mi
+    podSecurityContext:
+      # The PVC hides the image's chown; Kubernetes grants this supplemental group write access.
+      fsGroup: 1000
+    # Firefox profiles: they keep AMEX's trusted-device cookie between logins.
+    persistence:
+      enabled: true
+      mountPath: /data
+      existingClaim: ""
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+      size: 1Gi
   degiro-auth:
     enabled: true
     urlEnv: DEGIRO_AUTH_URL
@@ -424,7 +441,7 @@ sidecars:
 # Any sidecar entry also accepts: image.repository (default
 # <global.imageRepository>/<sidecar>), image.tag, image.pullPolicy,
 # resources, env (map), extraEnv, podAnnotations, nodeSelector, tolerations,
-# affinity, podSecurityContext, securityContext, persistence, shareProcessNamespace,
+# affinity, podSecurityContext, securityContext, persistence, shm.sizeLimit, shareProcessNamespace,
 # readinessProbe and livenessProbe, overriding sidecarDefaults.
 
 # ── PostgreSQL ─────────────────────────────────────────────────────────────
@@ -480,9 +497,19 @@ externalDatabase:
 # ── Network policies ───────────────────────────────────────────────────────
 #
 # Mirrors the Compose isolation: only the app may reach the sidecars and the
-# database. Sidecars keep unrestricted egress, they talk to the providers.
+# database. Sidecars keep unrestricted egress, they talk to the providers,
+# except amex-auth (see amexEgress).
 networkPolicy:
   enabled: true
+  # amex-auth runs a Firefox a card member drives: it gets DNS and public HTTPS
+  # only. Private, link-local (cloud metadata included), CGNAT and loopback
+  # ranges are blocked, which covers the usual pod and service CIDRs. Add yours
+  # to extraBlockedCidrs when they are public or outside those ranges.
+  amexEgress:
+    enabled: true
+    # Namespace of the cluster DNS (kube-system, openshift-dns, ...).
+    dnsNamespace: kube-system
+    extraBlockedCidrs: []
   # Peers allowed to reach the app on its HTTP port (typically the ingress
   # controller's namespace). Empty leaves the app unrestricted.
   appIngressFrom: []

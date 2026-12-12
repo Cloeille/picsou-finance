@@ -4,7 +4,7 @@ import type { ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const apis = vi.hoisted(() => ({
-  amexApi: { getStatus: vi.fn(), initiateAuth: vi.fn(), completeAuth: vi.fn(), sync: vi.fn(), clearSession: vi.fn() },
+  amexApi: { getStatus: vi.fn(), sync: vi.fn(), clearSession: vi.fn() },
   caisseEpargneApi: { getStatus: vi.fn(), completeAuth: vi.fn(), sync: vi.fn(), clearSession: vi.fn() },
   banquePopulaireApi: { getStatus: vi.fn(), completeAuth: vi.fn(), sync: vi.fn(), clearSession: vi.fn() },
   corumApi: { getStatus: vi.fn(), authenticate: vi.fn(), sync: vi.fn(), clearSession: vi.fn() },
@@ -67,18 +67,15 @@ describe("sidecar provider quirks", () => {
     expect(client.getQueryData(syncKeys.amex())).toBeUndefined()
   })
 
-  it("Amex sends the OTP method and an empty code when none is typed", async () => {
-    apis.amexApi.initiateAuth.mockResolvedValue({ processId: "p", mfaRequired: true, mfaType: "OTP" })
-    apis.amexApi.completeAuth.mockResolvedValue(status)
+  it("Amex has no password login: the remote browser is its only path", async () => {
     const { wrapper } = createHarness()
     const initiate = renderHook(() => useProviderInitiate("amex"), { wrapper })
-    const complete = renderHook(() => useProviderComplete("amex"), { wrapper })
 
-    await act(() => initiate.result.current.mutateAsync({ login: "l", password: "p", method: "email" }))
-    await act(() => complete.result.current.mutateAsync({ processId: "p" }))
-
-    expect(apis.amexApi.initiateAuth).toHaveBeenCalledWith("l", "p", "email")
-    expect(apis.amexApi.completeAuth).toHaveBeenCalledWith("p", "")
+    await expect(act(() => initiate.result.current.mutateAsync({ login: "l", password: "p" }))).rejects.toThrow(
+      "remote browser only",
+    )
+    expect("initiateAuth" in apis.amexApi).toBe(false)
+    expect("completeAuth" in apis.amexApi).toBe(false)
   })
 
   it("Amex history recovery also refreshes accounts, dashboard and history, even on failure", async () => {

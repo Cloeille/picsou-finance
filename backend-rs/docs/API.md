@@ -51,7 +51,7 @@ by the role they play in a portfolio.
 
 ### ExchangeType
 
-`BINANCE` · `KRAKEN` · `MERIA`
+`BINANCE` · `KRAKEN` · `MERIA` · `OKX`
 
 ### FinaryMappingAction
 
@@ -1778,7 +1778,7 @@ rate limiting returns `429`.
 |-------|------|-------------|
 | `type` | `ExchangeType` | `BINANCE` · `KRAKEN` · `MERIA` · `OKX` |
 | `apiKey` | `string` | Exchange API key (required, max 200 chars) |
-| `apiSecret` | `string?` | Exchange API secret (max 300 chars). **Required** for `BINANCE` and `OKX`. Omit for `MERIA`, which authenticates with a single read-only API key. |
+| `apiSecret` | `string?` | Exchange API secret (max 300 chars). **Required** for `BINANCE`, `KRAKEN` and `OKX`. Omit for `MERIA`, which authenticates with a single read-only API key. |
 | `apiPassphrase` | `string?` | Exchange API passphrase (max 200 characters and 347 UTF-8 bytes). **Required** for `OKX`. Omit for other exchanges. |
 | `region` | `string?` | Region code (max 20 characters), trimmed and upper-cased. **Required** for `OKX`: `GLOBAL`, `EEA` or `US`, the entity where the API key was created. Omit for other exchanges. |
 
@@ -1789,7 +1789,7 @@ rate limiting returns `429`.
 | Status | When |
 |--------|------|
 | `400` | Blank API key, missing required secret or passphrase, unexpected secret or passphrase, a passphrase beyond the UTF-8 byte limit, or a missing, unknown or unexpected region. When the adapter declares regions, region errors list the allowed codes. |
-| `422` | Request validation failure (`errors` map), an unsupported exchange (`KRAKEN`), a failed connection test, or a failed immediate sync. For OKX, the response `code` is `OKX_REGION_MISMATCH` for error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn. |
+| `422` | Request validation failure (`errors` map), a failed connection test, or a failed immediate sync. For OKX, the response `code` is `OKX_REGION_MISMATCH` for error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn. |
 
 ---
 

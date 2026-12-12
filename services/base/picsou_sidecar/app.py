@@ -42,7 +42,8 @@ def sidecar_key() -> str:
     return os.environ.get(KEY_ENV, "").strip()
 
 
-def _key_matches(supplied: str) -> bool:
+def key_matches(supplied: str) -> bool:
+    """Whether `supplied` is the sidecar API key, compared in constant time. False when no key is set."""
     expected = sidecar_key()
     # Starlette exposes wire header bytes through Latin-1; recover those bytes so
     # a UTF-8 key with non-ASCII characters compares exactly as configured.
@@ -100,7 +101,7 @@ def create_app(
     # unknown paths are refused too. The header value is never logged.
     @app.middleware("http")
     async def authenticate_sidecar_request(request: Request, call_next):
-        request.state.sidecar_authenticated = _key_matches(request.headers.get(KEY_HEADER, ""))
+        request.state.sidecar_authenticated = key_matches(request.headers.get(KEY_HEADER, ""))
         if request.url.path != HEALTH_PATH and not request.state.sidecar_authenticated:
             return JSONResponse(
                 status_code=401,

@@ -8,6 +8,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 
 use super::binance::Binance;
+use super::kraken::Kraken;
 use super::meria::Meria;
 use super::model::{ExchangeCredentials, ExchangePosition, ExchangeType};
 use super::okx::Okx;
@@ -114,13 +115,14 @@ pub trait ExchangePort: Send + Sync {
     async fn test_connection(&self, credentials: &ExchangeCredentials) -> Result<bool, FetchError>;
 }
 
-/// The adapter of an exchange type, None for an exchange Java has no adapter for (KRAKEN).
+/// The adapter of an exchange type. Every type has one; the Option keeps the service's
+/// "This exchange isn't supported yet." path for a type added before its adapter.
 pub fn adapter(state: &AppState, exchange: ExchangeType) -> Option<Box<dyn ExchangePort + '_>> {
     match exchange {
         ExchangeType::Binance => Some(Box::new(Binance::new(state))),
         ExchangeType::Meria => Some(Box::new(Meria::new(state))),
         ExchangeType::Okx => Some(Box::new(Okx::new(state))),
-        ExchangeType::Kraken => None,
+        ExchangeType::Kraken => Some(Box::new(Kraken::new(state))),
     }
 }
 

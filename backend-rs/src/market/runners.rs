@@ -68,6 +68,7 @@ impl AppSettings for SqlAppSettings {
 
 const FX_CLEANUP_FLAG: &str = "price.fx_fix_cleanup_done";
 const PROFILE_RECHECK_FLAG: &str = "security_profile.composition_fix_v1_done";
+const ISIN_SHARE_RECHECK_FLAG: &str = "security_profile.isin_share_fix_v1_done";
 const PROFILE_RECHECK_BATCH_SIZE: usize = 10;
 const PROFILE_RECHECK_STAGGER_DAYS: i64 = 7;
 const PROFILE_RECHECK_INITIAL_AGE_DAYS: i64 = 31;
@@ -272,6 +273,54 @@ pub async fn schedule_security_profile_recheck(state: &AppState) -> AppResult<u6
     if marked > 0 {
         tracing::info!(
             "Scheduled staggered one-time refresh for {marked} security profile(s) with incomplete composition or missing equity country"
+        );
+    }
+    Ok(marked)
+}
+
+/// One-shot startup pass behind `app_setting`, for the profiles that know their ISIN (held under
+/// it, or under a ticker the chart endpoint does not know) and were left `NO_DATA` with type
+/// `UNKNOWN` before a share's type was read from its own listing. It makes them due at once, as batch 0 of `schedule_security_profile_recheck` does;
+/// left alone they would wait out the 30-day refresh. No stagger: one instance holds few such
+/// lines, and a pass refreshes a bounded number of profiles.
+///
+/// The flag is claimed in the same transaction as the update, so concurrent startups run the pass
+/// once and a failure rolls back both.
+pub async fn schedule_isin_share_profile_recheck(state: &AppState) -> AppResult<u64> {
+    let mut tx = state.db.begin().await?;
+    let claimed = crate::db::query(
+        "INSERT INTO app_setting (setting_key, value) VALUES ($1, 'true') \
+         ON CONFLICT (setting_key) DO NOTHING",
+    )
+    .bind(ISIN_SHARE_RECHECK_FLAG)
+    .execute(&mut tx)
+    .await?
+    .rows_affected();
+    if claimed == 0 {
+        tx.rollback().await?;
+        return Ok(0);
+    }
+
+    let due = state.clock.now() - chrono::Duration::days(PROFILE_RECHECK_INITIAL_AGE_DAYS);
+    let marked = crate::db::query(
+        "UPDATE security_profile \
+            SET refreshed_at = $1, \
+                last_attempt_at = CASE \
+                    WHEN last_attempt_at IS NOT NULL AND last_attempt_at > $1 THEN $1 \
+                    ELSE last_attempt_at \
+                END \
+          WHERE status = 'NO_DATA' AND asset_type = 'UNKNOWN' AND isin IS NOT NULL \
+            AND refreshed_at > $1",
+    )
+    .bind(due)
+    .execute(&mut tx)
+    .await?
+    .rows_affected();
+
+    tx.commit().await?;
+    if marked > 0 {
+        tracing::info!(
+            "Scheduled one-time refresh for {marked} security profile(s) held under their ISIN"
         );
     }
     Ok(marked)

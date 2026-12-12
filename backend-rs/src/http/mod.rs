@@ -256,7 +256,9 @@ fn payload_too_large(version: http::Version) -> Response {
 /// AnonymousBodyLimitFilter: refuses large or chunked bodies on the endpoints anyone can reach.
 async fn anonymous_body_limit(request: Request, next: Next) -> Response {
     let path = decoded_path(request.uri().path());
-    if ANONYMOUS_BODY_PREFIXES.iter().any(|p| path.starts_with(p)) {
+    if path != crate::setup_auth::archive::IMPORT_PATH
+        && ANONYMOUS_BODY_PREFIXES.iter().any(|p| path.starts_with(p))
+    {
         let version = request.version();
         let length = header_str(request.headers(), header::CONTENT_LENGTH)
             .and_then(|v| v.parse::<u64>().ok());
@@ -307,7 +309,7 @@ fn origin_allowed(allowed: &[String], origin: &str) -> bool {
 }
 
 /// Same scheme, host and port as the request (CorsUtils / CrossSiteCookieRequestMatcher).
-fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
+pub(crate) fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };
@@ -322,7 +324,11 @@ fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
         }
     };
     parsed.scheme().eq_ignore_ascii_case(origin.scheme)
-        && host.eq_ignore_ascii_case(origin.host.trim_start_matches('[').trim_end_matches(']'))
+        // `Url::host_str` keeps the brackets of an IPv6 host, as `RequestOrigin::host` does: compare without.
+        && host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .eq_ignore_ascii_case(origin.host.trim_start_matches('[').trim_end_matches(']'))
         && parsed.port().unwrap_or_else(|| default(parsed.scheme())) == origin.port
 }
 
