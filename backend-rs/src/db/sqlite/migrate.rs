@@ -41,6 +41,9 @@ const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_hi
 
 const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
 
+const V14_AMEX_STORED_CREDENTIALS: &str =
+    include_str!("migrations/V14__amex_stored_credentials.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -196,6 +199,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V13_YOMONI_CONNECTION,
             checksum: sha256_checksum(V13_YOMONI_CONNECTION),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "14",
+            description: "amex stored credentials",
+            sql: V14_AMEX_STORED_CREDENTIALS,
+            checksum: sha256_checksum(V14_AMEX_STORED_CREDENTIALS),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
@@ -1116,5 +1126,58 @@ mod tests {
         })
         .expect("v13");
         db.verify_schema().expect("schema parity after V13");
+    }
+
+    #[test]
+    fn v14_lets_an_amex_session_keep_credentials_and_keeps_the_rows_and_index() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let before_v14: Vec<SqliteMigration> =
+            all.iter().filter(|m| m.version != "14").cloned().collect();
+        db.with_conn(|conn| {
+            assert_eq!(migrate_with(conn, &before_v14)?, all.len() - 1);
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
+                 INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('CORUM', 1, 's', 'c');
+                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts) VALUES ('BOURSO', 1, 's', 'x');",
+            )?;
+            let refused = conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('AMEX', 1, 's', 'c')",
+                [],
+            );
+            assert!(refused.is_err(), "the old CHECK refuses AMEX credentials");
+
+            assert_eq!(migrate_with(conn, &all)?, 1);
+
+            let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
+            assert_eq!(fk_on, 1);
+            let kept: (String, Option<String>) = conn.query_row(
+                "SELECT (SELECT encrypted_credentials FROM sidecar_session WHERE bank = 'CORUM'), skipped_accounts \
+                 FROM sidecar_session WHERE bank = 'BOURSO'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(kept, ("c".to_owned(), Some("x".to_owned())));
+            assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
+
+            conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('AMEX', 1, 's', 'c')",
+                [],
+            )?;
+            let other = conn.execute(
+                "INSERT INTO sidecar_session (bank, member_id, session_state, encrypted_credentials) VALUES ('TRADE_REPUBLIC', 1, 's', 'c')",
+                [],
+            );
+            assert!(other.is_err(), "banks without a stored login are still refused");
+            let index: i64 = conn.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'ix_sidecar_session_member'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(index, 1);
+            Ok(())
+        })
+        .expect("v14");
+        db.verify_schema().expect("schema parity after V14");
     }
 }
