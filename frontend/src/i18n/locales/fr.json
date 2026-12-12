@@ -1384,7 +1384,7 @@
     "trConnected": "Trade Republic connecté !",
     "desc": {
       "banks": "Connectez vos banques européennes en toute sécurité via Open Banking.",
-      "exchanges": "Synchronisez vos plateformes d'échange crypto (Binance, Meria et OKX).",
+      "exchanges": "Synchronisez vos plateformes d'échange crypto (Binance, Kraken, Meria et OKX).",
       "wallets": "Suivez vos portefeuilles crypto sur Bitcoin, Ethereum, BNB et Solana.",
       "tr": "Synchronisez votre portefeuille et vos placements Trade Republic.",
       "revolut": "Synchronisez vos comptes Revolut par téléphone avec validation sur votre mobile.",
@@ -3356,7 +3356,7 @@
         },
         "crypto": {
           "title": "Plateformes crypto",
-          "description": "Suivez vos actifs crypto sur Binance, Meria et OKX avec des clés API en lecture seule, chiffrées au repos."
+          "description": "Suivez vos actifs crypto sur Binance, Kraken, Meria et OKX avec des clés API en lecture seule, chiffrées au repos."
         },
         "fortuneo": {
           "title": "Fortuneo",

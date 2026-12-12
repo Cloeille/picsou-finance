@@ -83,10 +83,10 @@
     },
     {
       "body": {
-        "detail": "This exchange isn't supported yet.",
+        "detail": "An unexpected error occurred",
         "instance": "/api/crypto/exchange/<id:2>/sync",
-        "status": 422,
-        "title": "Unprocessable Entity",
+        "status": 500,
+        "title": "Internal Server Error",
         "type": "about:blank"
       },
       "bodyKind": "json",
@@ -102,7 +102,7 @@
         "x-content-type-options": "nosniff",
         "x-frame-options": "DENY"
       },
-      "status": 422,
+      "status": 500,
       "step": "12 POST /api/crypto/exchange/{kraken}/sync as admin"
     },
     {
