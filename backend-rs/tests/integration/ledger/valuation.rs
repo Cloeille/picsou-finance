@@ -2098,20 +2098,51 @@ async fn the_price_jobs_leave_out_the_fund_codes_of_never_market_priced_accounts
     let cmes = f
         .account(AccountType::EmployeeSavings, "0", provider(providers::CMES))
         .await;
+    let linxea_manual = f
+        .account(AccountType::AssuranceVie, "0", |a| {
+            a.provider = Some(providers::LINXEA.to_owned());
+            a.is_manual = true;
+        })
+        .await;
+    let linxea_synced = f
+        .account(AccountType::AssuranceVie, "0", |a| {
+            a.provider = Some(providers::LINXEA.to_owned());
+            a.is_manual = false;
+            a.external_account_id = Some("linxea_contract_1".to_owned());
+        })
+        .await;
+    let linxea_renamed = f
+        .account(AccountType::Per, "0", |a| {
+            a.provider = Some("My insurer".to_owned());
+            a.is_manual = false;
+            a.external_account_id = Some("linxea_contract_2".to_owned());
+        })
+        .await;
     f.hold(&pea, by_isin("CW8", EURO_STOXX_BANKS, "1")).await;
     f.hold(&cmes, by_isin("FR0010405035", "FR0010405035", "1"))
         .await;
     f.hold(&cmes, line("CMES-1613", "1")).await;
+    f.hold(&linxea_manual, by_isin("EWLD", "LU1681043599", "1"))
+        .await;
+    f.hold(&linxea_synced, by_isin("FR0000000001", "FR0000000001", "1"))
+        .await;
+    f.hold(&linxea_synced, line("LINXEA-EURO", "1")).await;
+    f.hold(&linxea_renamed, line("LINXEA-EURO2", "1")).await;
 
     let db = &f.app.state.db;
     assert_eq!(
         holdings::distinct_market_priced_tickers(db).await.unwrap(),
-        vec!["CW8"]
+        vec!["CW8", "EWLD"]
     );
     // Their ISIN history is still recorded: the holding chart shows it.
     assert_eq!(
         holdings::distinct_isins(db).await.unwrap(),
-        vec!["FR0010405035", EURO_STOXX_BANKS]
+        vec![
+            "FR0000000001",
+            "FR0010405035",
+            "LU1681043599",
+            EURO_STOXX_BANKS,
+        ]
     );
 }
 
