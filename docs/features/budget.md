@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-12
 
 ## Context
 
@@ -225,6 +225,11 @@ left untouched.
   - With `in = income + withdrawn + transferredIn` and `out = expense + saved + transferredOut`:
     `unspent − shortfall == income − expense + Σ legs on non-tracked accounts`, i.e. the net change of
     the current accounts' balance. Surplus left on the checking account is `UNSPENT`, never "savings".
+    When net transfer inflows exceed transfer outflows (`withdrawn + transferredIn > saved +
+    transferredOut`, compared in integer cents via `isUnspentFromTransfers`), the frontend labels the
+    `UNSPENT` sink "Added to balance" ("Ajouté au solde") instead of "Unspent" ("Non dépensé") across
+    the Sankey, its `sr-only` data table, and `FlowBars`, and adds an explanatory hint in the tooltip
+    so a deficit month funded by a savings withdrawal never reads as unspent income.
   - `CashflowFlowResponse` carries `saved`, `withdrawn`, `transferredOut`, `transferredIn` (all ≥ 0;
     at most one of the last two is non-zero); `net` stays `income − expense`.
   - Conservation invariant (test-locked): `intoHub == outOfHub == max(in, out)`.
@@ -251,7 +256,12 @@ left untouched.
   diagram grows 30px per node in its busiest column past a 360px minimum: a long sink list can't
   squeeze the nodes, and the labels, to nothing. The `FlowBars` sink list is titled "Income allocation"
   ("Répartition du revenu"), not "Out": it also holds savings, transfers and money left unspent, so it
-  must not share a label with the expense KPI.
+  must not share a label with the expense KPI. When `hasTransferMovements(flow)` is true,
+  `SpendingPage` shows a "Savings and transfers" switch in the diagram card header (default on);
+  turning it off projects the graph client-side onto income and expenses only (`flowWithoutTransfers`,
+  re-balanced with the backend's exact `net` via `SHORTFALL` or `UNSPENT` while preserving
+  `__expense_more__` order) without refetching, and keeps the switch visible on transfers-only periods
+  so the user can turn it back on.
 - **`MerchantAvatar`** (`components/shared/MerchantAvatar.tsx`) — initial-monogram with a
   **deterministic colour derived from the name**, fully offline; switches to a proxied `<img>` only
   when `logo_fetch_enabled` (M5). Used across every transaction list.

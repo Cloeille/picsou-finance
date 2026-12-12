@@ -480,6 +480,70 @@ async fn flow_balances_the_hub_with_savings_and_unspent() {
 }
 
 #[tokio::test]
+async fn flow_balances_multi_livret_withdrawal_and_deposit_with_negative_net() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let ldds = c.account("LDDS", AccountType::Ldds).await;
+    let lep = c.account("LEP", AccountType::Lep).await;
+    let transfer = c.category("Move", "TRANSFER", None).await;
+    let salary = c.category("Pay", "INCOME", None).await;
+    let housing = c.category("Housing", "EXPENSE", None).await;
+
+    c.tx(&checking, "2026-01-02", "2400", "Salary", Some(salary))
+        .await;
+    c.tx(&checking, "2026-01-05", "-2550.25", "Rent", Some(housing))
+        .await;
+    c.tx(&ldds, "2026-01-10", "-1500", "To checking", Some(transfer))
+        .await;
+    c.tx(&checking, "2026-01-10", "1500", "LDDS", Some(transfer))
+        .await;
+    c.tx(&checking, "2026-01-12", "-800", "To LEP", Some(transfer))
+        .await;
+    c.tx(&lep, "2026-01-12", "800", "Checking", Some(transfer))
+        .await;
+
+    let f = c.get("/api/cashflow/flow").await;
+    let types: Vec<_> = f["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["type"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        types,
+        vec!["INCOME", "WITHDRAWAL", "HUB", "EXPENSE", "SAVINGS", "UNSPENT"]
+    );
+    assert_eq!(f["nodes"][1]["key"], format!("acct:{}", ldds.id));
+    assert_eq!(f["nodes"][1]["assetClass"], "SAVINGS");
+    assert_eq!(f["nodes"][4]["key"], format!("acct:{}", lep.id));
+    assert_eq!(f["nodes"][4]["assetClass"], "SAVINGS");
+
+    assert_eq!(d(&num(&f["income"])), d("2400"));
+    assert_eq!(d(&num(&f["expense"])), d("2550.25"));
+    assert_eq!(d(&num(&f["net"])), d("-150.25"));
+    assert_eq!(d(&num(&f["withdrawn"])), d("1500"));
+    assert_eq!(d(&num(&f["saved"])), d("800"));
+    assert_eq!(d(&num(&f["transferredIn"])), d("0"));
+    assert_eq!(d(&num(&f["transferredOut"])), d("0"));
+
+    let links = f["links"].as_array().unwrap();
+    let into_hub: Decimal = links
+        .iter()
+        .filter(|l| l["target"].as_u64() == Some(2))
+        .map(|l| d(&num(&l["value"])))
+        .sum();
+    let out_of_hub: Decimal = links
+        .iter()
+        .filter(|l| l["source"].as_u64() == Some(2))
+        .map(|l| d(&num(&l["value"])))
+        .sum();
+    assert_eq!(into_hub, d("3900"));
+    assert_eq!(out_of_hub, d("3900"));
+    let unspent = links.last().unwrap();
+    assert_eq!(d(&num(&unspent["value"])), d("549.75"));
+}
+
+#[tokio::test]
 async fn flow_caps_expense_nodes_and_rolls_the_tail_into_more() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;

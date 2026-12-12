@@ -3,7 +3,14 @@ import { useTranslation } from 'react-i18next'
 import type { CashflowFlowResponse } from '@/types/api'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { formatPercent } from '@/lib/utils'
-import { type FlowBar, flowNodeColor, flowNodeLabel, flowSides } from './flow-utils'
+import {
+  type FlowBar,
+  type FlowLabelContext,
+  flowNodeColor,
+  flowNodeLabel,
+  flowSides,
+  isUnspentFromTransfers,
+} from './flow-utils'
 
 /**
  * Narrow-container fallback that `CashflowSankey` renders: the same flow data as two stacked,
@@ -12,11 +19,21 @@ import { type FlowBar, flowNodeColor, flowNodeLabel, flowSides } from './flow-ut
  * source/sink by share of its side. No width measurement needed — pure CSS widths.
  */
 
-function FlowBarRow({ bar, sideTotal, t }: { bar: FlowBar; sideTotal: number; t: TFunction }) {
+function FlowBarRow({
+  bar,
+  sideTotal,
+  t,
+  labelContext,
+}: {
+  bar: FlowBar
+  sideTotal: number
+  t: TFunction
+  labelContext: FlowLabelContext
+}) {
   const color = flowNodeColor(bar.node)
   const share = sideTotal > 0 ? bar.value / sideTotal : 0
   const percent = Math.round(share * 100)
-  const label = flowNodeLabel(bar.node, t)
+  const label = flowNodeLabel(bar.node, t, labelContext)
   return (
     <div>
       <div className="flex items-center justify-between gap-3 text-sm">
@@ -52,10 +69,12 @@ function FlowBarSection({
   titleKey,
   bars,
   t,
+  labelContext,
 }: {
   titleKey: string
   bars: FlowBar[]
   t: TFunction
+  labelContext: FlowLabelContext
 }) {
   if (bars.length === 0) return null
   const sideTotal = bars.reduce((acc, b) => acc + b.value, 0)
@@ -66,7 +85,13 @@ function FlowBarSection({
       </p>
       <div className="space-y-3">
         {bars.map((bar, i) => (
-          <FlowBarRow key={`${bar.node.key}-${i}`} bar={bar} sideTotal={sideTotal} t={t} />
+          <FlowBarRow
+            key={`${bar.node.key}-${i}`}
+            bar={bar}
+            sideTotal={sideTotal}
+            t={t}
+            labelContext={labelContext}
+          />
         ))}
       </div>
     </div>
@@ -76,11 +101,12 @@ function FlowBarSection({
 export function FlowBars({ flow }: { flow: CashflowFlowResponse }) {
   const { t } = useTranslation()
   const { sources, sinks } = flowSides(flow)
+  const labelContext: FlowLabelContext = { unspentFromTransfers: isUnspentFromTransfers(flow) }
 
   return (
     <div className="space-y-6">
-      <FlowBarSection titleKey="budget.flow.inflows" bars={sources} t={t} />
-      <FlowBarSection titleKey="budget.flow.outflows" bars={sinks} t={t} />
+      <FlowBarSection titleKey="budget.flow.inflows" bars={sources} t={t} labelContext={labelContext} />
+      <FlowBarSection titleKey="budget.flow.outflows" bars={sinks} t={t} labelContext={labelContext} />
     </div>
   )
 }
