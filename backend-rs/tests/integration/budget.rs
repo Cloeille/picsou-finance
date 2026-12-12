@@ -511,7 +511,14 @@ async fn flow_balances_multi_livret_withdrawal_and_deposit_with_negative_net() {
         .collect();
     assert_eq!(
         types,
-        vec!["INCOME", "WITHDRAWAL", "HUB", "EXPENSE", "SAVINGS", "UNSPENT"]
+        vec![
+            "INCOME",
+            "WITHDRAWAL",
+            "HUB",
+            "EXPENSE",
+            "SAVINGS",
+            "UNSPENT"
+        ]
     );
     assert_eq!(f["nodes"][1]["key"], format!("acct:{}", ldds.id));
     assert_eq!(f["nodes"][1]["assetClass"], "SAVINGS");
