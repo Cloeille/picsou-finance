@@ -113,6 +113,20 @@ describe('TransactionRow CORUM Life operations', () => {
     expect(screen.getByText('accounts.notInBudget')).toBeInTheDocument()
   })
 
+  it.each([
+    ['another provider', { type: 'PAYMENTS' }, 'Linxea'],
+    ['an unknown account', { type: 'PAYMENTS' }, undefined],
+  ])('keeps the description of another contract\'s neutral row on %s', (_case, overrides, provider) => {
+    render(
+      <TransactionRow
+        transaction={corum({ ...overrides, description: 'Versement libre programmé' })}
+        accountProvider={provider}
+      />,
+    )
+    expect(screen.getByText('Versement libre programmé')).toBeInTheDocument()
+    expect(screen.queryByText('accounts.corumLifeOperation.unknown')).not.toBeInTheDocument()
+  })
+
   it('shows no badge and keeps the bank label for an ordinary row', () => {
     render(<TransactionRow transaction={tx(10)} />)
     expect(screen.getByText('Acme')).toBeInTheDocument()
