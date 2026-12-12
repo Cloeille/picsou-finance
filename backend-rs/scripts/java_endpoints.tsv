@@ -65,8 +65,6 @@ PATCH	/api/admin/settings/integrations/{key}	AdminController	toggleIntegration
 PUT	/api/admin/settings/security	AdminController	updateSecurity
 PUT	/api/admin/settings/telemetry	AdminController	updateTelemetry
 GET	/api/allocation	AllocationController	allocation
-POST	/api/amex/auth/complete	AmexController	complete
-POST	/api/amex/auth/initiate	AmexController	initiate
 POST	/api/amex/history-recovery	AmexController	recoverHistory
 DELETE	/api/amex/session	AmexController	clear
 GET	/api/amex/status	AmexController	status

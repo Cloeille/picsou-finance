@@ -307,7 +307,7 @@ fn origin_allowed(allowed: &[String], origin: &str) -> bool {
 }
 
 /// Same scheme, host and port as the request (CorsUtils / CrossSiteCookieRequestMatcher).
-fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
+pub(crate) fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };
@@ -322,7 +322,11 @@ fn is_same_origin(origin: &RequestOrigin, url: &str) -> bool {
         }
     };
     parsed.scheme().eq_ignore_ascii_case(origin.scheme)
-        && host.eq_ignore_ascii_case(origin.host.trim_start_matches('[').trim_end_matches(']'))
+        // `Url::host_str` keeps the brackets of an IPv6 host, as `RequestOrigin::host` does: compare without.
+        && host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .eq_ignore_ascii_case(origin.host.trim_start_matches('[').trim_end_matches(']'))
         && parsed.port().unwrap_or_else(|| default(parsed.scheme())) == origin.port
 }
 
