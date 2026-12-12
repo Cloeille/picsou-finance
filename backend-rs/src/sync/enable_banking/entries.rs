@@ -65,37 +65,62 @@ pub struct Fetched {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Statement {
     pub debit_date: NaiveDate,
-    /// Negative is money out.
+    /// Negative is money out, in `currency`. Zero when the statement has no single currency to
+    /// sum in: an entry is not imported, or the entries disagree.
     pub amount: Decimal,
-    /// Every entry of it is booked in euros, so imported.
-    pub booked: bool,
+    /// The currency every entry of the statement is imported in, or `None` when an entry is not
+    /// imported or the entries disagree. Only a statement with a currency can settle a debit.
+    pub currency: Option<String>,
     /// Its first and last purchase days (`transaction_date`); none once an entry has none.
     pub purchased: Option<(NaiveDate, NaiveDate)>,
 }
 
-pub fn fetched(items: Vec<Option<TransactionItem>>) -> Fetched {
+pub fn fetched(items: Vec<Option<TransactionItem>>, account_currency: Option<&str>) -> Fetched {
+    let fallback = fallback_currency(account_currency);
     Fetched {
-        statements: statements(&items),
+        statements: statements(&items, &fallback),
         rows: to_transactions(Some(items)),
     }
 }
 
+/// The currency an entry the bank sends without one is summed in: its account's, or EUR.
+fn fallback_currency(account_currency: Option<&str>) -> String {
+    account_currency
+        .map(java_trim)
+        .filter(|c| !java_is_blank(c))
+        .unwrap_or("EUR")
+        .to_owned()
+}
+
 /// Entries without a booking date (Boursorama's `avis-` authorisations) are in no statement.
-fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
+fn statements(items: &[Option<TransactionItem>], fallback: &str) -> Vec<Statement> {
     let mut result: Vec<Statement> = Vec::new();
     for item in items.iter().flatten() {
         let Some(day) = parse_date(&item.booking_date) else {
             continue;
         };
-        // An entry without a usable amount is not imported: its statement is not all imported.
+        // An entry without a usable amount or a booking is not imported, and an entry in another
+        // currency keeps its amount out of a sum it cannot belong to.
         let amount = signed_amount(item);
-        let imported = amount.is_some() && is_imported(item);
+        let currency = match amount {
+            Some(_) if is_booked(item) => Some(entry_currency(item, fallback)),
+            _ => None,
+        };
         let amount = amount.unwrap_or_default();
         let bought = parse_date(&item.transaction_date);
         match result.iter_mut().find(|s| s.debit_date == day) {
             Some(statement) => {
-                statement.amount += amount;
-                statement.booked &= imported;
+                let same_currency = statement
+                    .currency
+                    .as_deref()
+                    .zip(currency.as_deref())
+                    .is_some_and(|(stored, incoming)| stored.eq_ignore_ascii_case(incoming));
+                if same_currency {
+                    statement.amount += amount;
+                } else {
+                    statement.currency = None;
+                    statement.amount = Decimal::ZERO;
+                }
                 statement.purchased = statement
                     .purchased
                     .zip(bought)
@@ -103,8 +128,14 @@ fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
             }
             None => result.push(Statement {
                 debit_date: day,
-                amount,
-                booked: imported,
+                // A statement is only summed in one currency; an unbooked or currency-less
+                // entry has no total to offer.
+                amount: if currency.is_some() {
+                    amount
+                } else {
+                    Decimal::ZERO
+                },
+                currency,
                 purchased: bought.map(|day| (day, day)),
             }),
         }
@@ -112,15 +143,15 @@ fn statements(items: &[Option<TransactionItem>]) -> Vec<Statement> {
     result
 }
 
-/// Booked, and in euros (or no currency): what the import keeps.
-fn is_imported(item: &TransactionItem) -> bool {
-    is_booked(item)
-        && item
-            .transaction_amount
-            .as_ref()
-            .and_then(|a| a.currency.as_deref())
-            .filter(|c| !java_is_blank(c))
-            .is_none_or(|c| java_trim(c).eq_ignore_ascii_case("EUR"))
+/// The currency the ledger stores for the entry: the bank's, or the account's when it has none.
+fn entry_currency(item: &TransactionItem, fallback: &str) -> String {
+    item.transaction_amount
+        .as_ref()
+        .and_then(|a| a.currency.as_deref())
+        .map(java_trim)
+        .filter(|c| !java_is_blank(c))
+        .unwrap_or(fallback)
+        .to_uppercase()
 }
 
 fn is_booked(item: &TransactionItem) -> bool {
@@ -130,7 +161,8 @@ fn is_booked(item: &TransactionItem) -> bool {
 }
 
 /// Booked entries with a usable date and amount; pending ones are skipped (they carry no stable
-/// reference and come back booked once settled).
+/// reference and come back booked once settled). A row keeps the currency the bank reported, or
+/// none, which the import then stores in its account's currency.
 pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<TransactionData> {
     let mut result = Vec::new();
     for item in items.unwrap_or_default().into_iter().flatten() {
@@ -262,10 +294,13 @@ mod tests {
                 {"status": "OTHR", "booking_date": "2027-01-04", "transaction_amount": {"amount": "11.56"}, "credit_debit_indicator": "DBIT"},
                 {"status": "BOOK", "booking_date": "2027-01-04", "transaction_amount": {"amount": "8.00"}, "credit_debit_indicator": "DBIT"},
                 {"status": "BOOK", "booking_date": "2026-12-15", "transaction_amount": {"amount": "3.00", "currency": "USD"}, "credit_debit_indicator": "DBIT"},
+                {"status": "BOOK", "booking_date": "2026-12-10", "transaction_amount": {"amount": "1.00", "currency": "EUR"}, "credit_debit_indicator": "DBIT"},
+                {"status": "BOOK", "booking_date": "2026-12-10", "transaction_amount": {"amount": "2.00", "currency": "USD"}, "credit_debit_indicator": "DBIT"},
                 {"status": "BOOK", "booking_date": "2026-12-20", "transaction_amount": {}},
                 {"status": "OTHR", "entry_reference": "avis-1", "transaction_date": "2026-12-08", "transaction_amount": {"amount": "12.00"}, "credit_debit_indicator": "DBIT"}
             ]))
             .unwrap(),
+            Some("EUR"),
         );
         let read: Vec<_> = fetched
             .statements
@@ -275,29 +310,35 @@ mod tests {
                 (
                     s.debit_date.to_string(),
                     s.amount.to_string(),
-                    s.booked,
+                    s.currency.as_deref(),
                     days,
                 )
             })
             .collect();
-        let statement = |day: &str, amount: &str, booked, days: Option<&str>| {
+        let statement = |day: &str, amount: &str, currency, days: Option<&str>| {
             (
                 day.to_owned(),
                 amount.to_owned(),
-                booked,
+                currency,
                 days.map(str::to_owned),
             )
         };
         assert_eq!(
             read,
             [
-                statement("2026-12-01", "-24.80", true, Some("2026-11-20..2026-11-24")),
-                statement("2027-01-04", "-19.56", false, None),
-                statement("2026-12-15", "-3.00", false, None),
-                statement("2026-12-20", "0", false, None),
+                statement(
+                    "2026-12-01",
+                    "-24.80",
+                    Some("EUR"),
+                    Some("2026-11-20..2026-11-24")
+                ),
+                statement("2027-01-04", "0", None, None),
+                statement("2026-12-15", "-3.00", Some("USD"), None),
+                statement("2026-12-10", "0", None, None),
+                statement("2026-12-20", "0", None, None),
             ]
         );
-        assert_eq!(fetched.rows.len(), 4);
+        assert_eq!(fetched.rows.len(), 6);
     }
 
     #[test]

@@ -20,7 +20,17 @@ const CARD: &str = "uid-card";
 const DEFERRED: (&str, &str) = ("delayed_debit", "EUR");
 
 fn entry(reference: &str, amount: &str, status: &str, booking_date: Option<&str>) -> Value {
-    json!({"entry_reference": reference, "transaction_amount": {"amount": amount, "currency": "EUR"},
+    entry_in("EUR", reference, amount, status, booking_date)
+}
+
+fn entry_in(
+    currency: &str,
+    reference: &str,
+    amount: &str,
+    status: &str,
+    booking_date: Option<&str>,
+) -> Value {
+    json!({"entry_reference": reference, "transaction_amount": {"amount": amount, "currency": currency},
            "credit_debit_indicator": "DBIT", "status": status, "booking_date": booking_date,
            "transaction_date": "2025-12-20", "remittance_information": [format!("CARTE {reference}")]})
 }
@@ -33,30 +43,63 @@ fn bought(mut entry: Value, day: &str) -> Value {
 
 /// The statement debited on 2026-01-02 (775.20), the next one still open, and an authorisation.
 fn card_entries() -> Vec<Value> {
+    card_entries_in("EUR")
+}
+
+fn card_entries_in(currency: &str) -> Vec<Value> {
     vec![
-        entry("K1", "-700.00", "BOOK", Some("2026-01-02")),
+        entry_in(currency, "K1", "-700.00", "BOOK", Some("2026-01-02")),
         bought(
-            entry("K2", "-75.20", "BOOK", Some("2026-01-02")),
+            entry_in(currency, "K2", "-75.20", "BOOK", Some("2026-01-02")),
             "2025-12-27",
         ),
-        entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
-        entry("avis-1", "-12.00", "OTHR", None),
+        entry_in(currency, "K3", "-30.00", "OTHR", Some("2026-02-02")),
+        entry_in(currency, "avis-1", "-12.00", "OTHR", None),
     ]
+}
+
+/// The same operations without a currency: the bank leaves it to the card's own.
+fn dollar_entries() -> Vec<Value> {
+    let mut operations = card_entries();
+    for operation in &mut operations {
+        operation["transaction_amount"]["currency"] = Value::Null;
+    }
+    operations
 }
 
 /// Syncs a session holding a current account, debited 775.20 on 2026-01-02, and a card of
 /// `nature` in `currency` listing `card`.
 async fn sync(b: &Bank, card: (&str, &str), operations: Vec<Value>) {
-    mount(b, card, operations).await;
+    sync_in(b, card, operations, "EUR").await;
+}
+
+/// `sync`, the current account stored in `current_currency` too.
+async fn sync_in(b: &Bank, card: (&str, &str), operations: Vec<Value>, current_currency: &str) {
+    mount_in(b, card, operations, current_currency).await;
     run(b).await;
 }
 
 /// `sync`'s bank, not yet synced.
-async fn mount(b: &Bank, (nature, currency): (&str, &str), card: Vec<Value>) {
+async fn mount(b: &Bank, card: (&str, &str), operations: Vec<Value>) {
+    mount_in(b, card, operations, "EUR").await;
+}
+
+async fn mount_in(
+    b: &Bank,
+    (nature, currency): (&str, &str),
+    card: Vec<Value>,
+    current_currency: &str,
+) {
     let current = (
         CURRENT,
-        json!({"name": "Synthetic current account", "cash_account_type": "CACC", "currency": "EUR"}),
-        vec![entry("C1", "-775.20", "BOOK", Some("2026-01-02"))],
+        json!({"name": "Synthetic current account", "cash_account_type": "CACC", "currency": current_currency}),
+        vec![entry_in(
+            current_currency,
+            "C1",
+            "-775.20",
+            "BOOK",
+            Some("2026-01-02"),
+        )],
     );
     let card = (
         CARD,
@@ -131,6 +174,30 @@ async fn settlement_category(b: &Bank) -> Option<String> {
     .unwrap()
 }
 
+/// How many synced rows the card holds.
+async fn card_rows(b: &Bank) -> i64 {
+    picsou::db::query_scalar(
+        "SELECT count(*) FROM transaction t JOIN account a ON a.id = t.account_id \
+         WHERE a.external_account_id = $1 AND t.is_manual = false",
+    )
+    .bind(CARD)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// How many of the card's synced rows are kept out of the budget.
+async fn card_rows_out_of_budget(b: &Bank) -> i64 {
+    picsou::db::query_scalar(
+        "SELECT count(*) FROM transaction t JOIN account a ON a.id = t.account_id \
+         WHERE a.external_account_id = $1 AND t.is_manual = false AND t.budget_neutral = true",
+    )
+    .bind(CARD)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
 /// The query of each request for the card's transactions in the last sync.
 async fn card_asked_from(b: &Bank) -> Vec<String> {
     b.server
@@ -164,6 +231,88 @@ async fn the_last_settled_statement_is_the_payment_due_and_its_debit_a_transfer(
 }
 
 #[tokio::test]
+async fn a_statement_in_another_currency_tags_its_debit_in_that_currency() {
+    let b = linked().await;
+    sync_in(&b, ("delayed_debit", "PLN"), card_entries_in("PLN"), "PLN").await;
+
+    assert_eq!(due(&b).await, settled());
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+#[tokio::test]
+async fn a_debit_in_another_currency_is_not_the_statement_settlement() {
+    let b = linked().await;
+    sync_in(&b, ("delayed_debit", "PLN"), card_entries_in("PLN"), "EUR").await;
+
+    assert_eq!(card_rows(&b).await, 2);
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn a_deferred_card_funded_in_another_currency_counts_its_rows_and_its_debit() {
+    let b = linked().await;
+    sync(&b, ("delayed_debit", "USD"), dollar_entries()).await;
+
+    // Known gap, docs/features/bank-sync.md "Deferred-debit cards published as one resource": the
+    // USD statement cannot match the EUR funding debit, so the purchases and the debit both stay
+    // counted. This pins the imported rows and the missing tag, not a budget total.
+    assert_eq!(card_rows(&b).await, 2);
+    assert_eq!(card_rows_out_of_budget(&b).await, 0);
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn a_statement_in_another_currency_than_the_card_is_not_its_payment_due() {
+    let b = linked().await;
+    // A EUR card whose operations are USD, paid by a USD debit: the debit settles, but the card
+    // cannot show a USD amount as its EUR payment due.
+    sync_in(&b, DEFERRED, card_entries_in("USD"), "USD").await;
+
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+    assert_eq!(due(&b).await, (None, None));
+}
+
+#[tokio::test]
+async fn a_card_keeps_the_currency_it_is_stored_in_when_the_bank_sends_none() {
+    let b = linked().await;
+    sync_in(&b, ("delayed_debit", "PLN"), card_entries_in("PLN"), "PLN").await;
+    // The bank now sends only credit left and no currency for the card ("XXX" counts as absent):
+    // the stored PLN is kept, and its currency-less operations follow it rather than an EUR
+    // default, so the statement still matches the PLN debit.
+    mount_in(&b, ("delayed_debit", "XXX"), dollar_entries(), "PLN").await;
+    Mock::given(method("GET"))
+        .and(path(format!("/accounts/{CARD}/balances")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"balances": [
+                {"name": "Credit disponible", "balance_type": "ITAV",
+                 "balance_amount": {"currency": "EUR", "amount": "2000.00"}}
+            ]})),
+        )
+        .with_priority(1)
+        .mount(&b.server)
+        .await;
+    // The first sync tagged the debit: clear it to see this sync tag it again.
+    picsou::db::query(
+        "UPDATE transaction SET category_id = NULL WHERE external_transaction_id = 'C1'",
+    )
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+    run(&b).await;
+
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+#[tokio::test]
 async fn a_statement_not_all_imported_or_not_a_statement_is_neither_due_nor_tagged() {
     // An operation the bank booked on this statement, then moved to the next one.
     let mut moved = card_entries();
@@ -182,17 +331,14 @@ async fn a_statement_not_all_imported_or_not_a_statement_is_neither_due_nor_tagg
         ),
         entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
     ];
-    // Operations without a currency take the card's, so none is imported.
-    let mut dollars = card_entries();
-    for operation in &mut dollars {
-        operation["transaction_amount"]["currency"] = Value::Null;
-    }
+    // Operations without a currency take the card's; the USD card's rows are imported, and the
+    // EUR debit cannot settle them (known gap covered in its own test below).
     for (case, card, operations) in [
         ("moved", DEFERRED, moved),
         ("pending", DEFERRED, pending),
         ("next business day", DEFERRED, next_business_day),
         ("immediate debit", ("immediat_debit", "EUR"), card_entries()),
-        ("dollar card", ("delayed_debit", "USD"), dollars),
+        ("dollar card", ("delayed_debit", "USD"), dollar_entries()),
     ] {
         let b = linked().await;
         sync(&b, card, operations).await;
