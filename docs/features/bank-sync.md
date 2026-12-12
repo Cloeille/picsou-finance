@@ -25,7 +25,9 @@ Since 1.1.0 the sync also ingests **transactions**, not just balances. After ups
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
 keeps each row in the currency the bank reported: a non-euro account imports its own rows, and the
 Budget converts them to euros when it totals (`budget::repo::amounts_in_eur`, see
-[budget.md](./budget.md)). It clips description and category to their column widths, skips an
+[budget.md](./budget.md)). A row the bank sends without a currency takes its account's, as the
+account will be stored after the sync, or its statement's for a card published statement by
+statement, then `EUR`. It clips description and category to their column widths, skips an
 amount that does not fit `numeric(20,8)`, and hashes an external id longer than 128 characters
 into an `id:` key. The
 fingerprint rounds the amount to 8 decimals before hashing, so it matches the stored value.
@@ -426,7 +428,9 @@ the upsert:
 - **Payment due = the latest statement**: its amount and debit date. When that date is already past,
   the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
   Prélevé le …") rather than an amount due.
-- **Operations** of every statement are imported into the card account.
+- **Operations** of every statement are imported into the card account, each in the currency the
+  bank reports (its own statement's when it omits one), so an older statement's rows are not
+  re-denominated in the latest statement's currency.
 - **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
   over by hand), and once the statement's purchases are imported (its transactions answered this
   sync with at least one operation; tagging the debit while they are missing would drop both from
@@ -474,7 +478,9 @@ Monday, has none.
   whose operations mix currencies, or one without an amount, cannot be summed into a debit and is
   not settled, and an answer whose paging stopped early (page cap, empty page) has none; a debit
   the member put in another category is no settlement; the stored due is never replaced by an
-  older statement.
+  older statement. A statement in another currency than the card account's settles its debit but
+  is not its due: the due is shown in the account's currency, and the bank sends no rate from the
+  statement's.
 - **Transactions are asked 40 days further back** than the usual window, never before a first
   sync's 90 days: the latest row is a debit date, and Boursorama reads `date_from` as the purchase
   date, so the usual window would cut the statement debited on that date short.

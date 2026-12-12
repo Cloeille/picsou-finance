@@ -265,6 +265,54 @@ async fn a_deferred_card_funded_in_another_currency_counts_its_rows_and_its_debi
 }
 
 #[tokio::test]
+async fn a_statement_in_another_currency_than_the_card_is_not_its_payment_due() {
+    let b = linked().await;
+    // A EUR card whose operations are USD, paid by a USD debit: the debit settles, but the card
+    // cannot show a USD amount as its EUR payment due.
+    sync_in(&b, DEFERRED, card_entries_in("USD"), "USD").await;
+
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+    assert_eq!(due(&b).await, (None, None));
+}
+
+#[tokio::test]
+async fn a_card_keeps_the_currency_it_is_stored_in_when_the_bank_sends_none() {
+    let b = linked().await;
+    sync_in(&b, ("delayed_debit", "PLN"), card_entries_in("PLN"), "PLN").await;
+    // The bank now sends only credit left and no currency for the card ("XXX" counts as absent):
+    // the stored PLN is kept, and its currency-less operations follow it rather than an EUR
+    // default, so the statement still matches the PLN debit.
+    mount_in(&b, ("delayed_debit", "XXX"), dollar_entries(), "PLN").await;
+    Mock::given(method("GET"))
+        .and(path(format!("/accounts/{CARD}/balances")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"balances": [
+                {"name": "Credit disponible", "balance_type": "ITAV",
+                 "balance_amount": {"currency": "EUR", "amount": "2000.00"}}
+            ]})),
+        )
+        .with_priority(1)
+        .mount(&b.server)
+        .await;
+    // The first sync tagged the debit: clear it to see this sync tag it again.
+    picsou::db::query(
+        "UPDATE transaction SET category_id = NULL WHERE external_transaction_id = 'C1'",
+    )
+    .execute(&b.app.state.db)
+    .await
+    .unwrap();
+    run(&b).await;
+
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+#[tokio::test]
 async fn a_statement_not_all_imported_or_not_a_statement_is_neither_due_nor_tagged() {
     // An operation the bank booked on this statement, then moved to the next one.
     let mut moved = card_entries();

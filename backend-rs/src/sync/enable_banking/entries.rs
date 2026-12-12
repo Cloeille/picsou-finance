@@ -76,18 +76,24 @@ pub struct Statement {
 }
 
 pub fn fetched(items: Vec<Option<TransactionItem>>, account_currency: Option<&str>) -> Fetched {
+    let fallback = fallback_currency(account_currency);
     Fetched {
-        statements: statements(&items, account_currency),
-        rows: to_transactions(Some(items)),
+        statements: statements(&items, &fallback),
+        rows: to_transactions(Some(items), &fallback),
     }
 }
 
-/// Entries without a booking date (Boursorama's `avis-` authorisations) are in no statement.
-fn statements(items: &[Option<TransactionItem>], account_currency: Option<&str>) -> Vec<Statement> {
-    let fallback = account_currency
+/// The currency an entry or row the bank sends without one is stored in: its account's, or EUR.
+fn fallback_currency(account_currency: Option<&str>) -> String {
+    account_currency
         .map(java_trim)
         .filter(|c| !java_is_blank(c))
-        .unwrap_or("EUR");
+        .unwrap_or("EUR")
+        .to_owned()
+}
+
+/// Entries without a booking date (Boursorama's `avis-` authorisations) are in no statement.
+fn statements(items: &[Option<TransactionItem>], fallback: &str) -> Vec<Statement> {
     let mut result: Vec<Statement> = Vec::new();
     for item in items.iter().flatten() {
         let Some(day) = parse_date(&item.booking_date) else {
@@ -154,9 +160,25 @@ fn is_booked(item: &TransactionItem) -> bool {
         .is_none_or(|s| s.eq_ignore_ascii_case(STATUS_BOOKED))
 }
 
+/// The currency the ledger stores for the row: the bank's as sent, or `fallback` when it omits one.
+fn row_currency(item: &TransactionItem, fallback: &str) -> String {
+    item.transaction_amount
+        .as_ref()
+        .and_then(|a| a.currency.as_deref())
+        .map(java_trim)
+        .filter(|c| !java_is_blank(c))
+        .unwrap_or(fallback)
+        .to_owned()
+}
+
 /// Booked entries with a usable date and amount; pending ones are skipped (they carry no stable
-/// reference and come back booked once settled).
-pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<TransactionData> {
+/// reference and come back booked once settled). A row keeps the currency the bank reported, or
+/// takes `fallback` when it omits it, so a statement's rows keep its currency even once folded into
+/// a card's account.
+pub fn to_transactions(
+    items: Option<Vec<Option<TransactionItem>>>,
+    fallback: &str,
+) -> Vec<TransactionData> {
     let mut result = Vec::new();
     for item in items.unwrap_or_default().into_iter().flatten() {
         if !is_booked(&item) {
@@ -171,10 +193,7 @@ pub fn to_transactions(items: Option<Vec<Option<TransactionItem>>>) -> Vec<Trans
             date: Some(date),
             description: Some(truncate_utf16(&describe(&item), MAX_DESCRIPTION_LENGTH)),
             amount: Some(amount),
-            currency: item
-                .transaction_amount
-                .as_ref()
-                .and_then(|a| a.currency.clone()),
+            currency: Some(row_currency(&item, fallback)),
             category: category(&item).map(|c| truncate_utf16(&c, MAX_CATEGORY_LENGTH)),
         });
     }
@@ -264,7 +283,21 @@ mod tests {
     use super::*;
 
     fn map(items: serde_json::Value) -> Vec<TransactionData> {
-        to_transactions(serde_json::from_value(items).unwrap())
+        to_transactions(serde_json::from_value(items).unwrap(), "EUR")
+    }
+
+    #[test]
+    fn a_row_keeps_the_banks_currency_or_takes_the_accounts() {
+        let rows = to_transactions(
+            serde_json::from_value(json!([
+                {"transaction_amount": {"amount": "-5.00"}, "credit_debit_indicator": "DBIT", "booking_date": "2026-01-02"},
+                {"transaction_amount": {"amount": "-6.00", "currency": " USD "}, "credit_debit_indicator": "DBIT", "booking_date": "2026-01-03"}
+            ]))
+            .unwrap(),
+            "PLN",
+        );
+        assert_eq!(rows[0].currency.as_deref(), Some("PLN"));
+        assert_eq!(rows[1].currency.as_deref(), Some("USD"));
     }
 
     #[test]
