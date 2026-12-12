@@ -19,6 +19,7 @@ mod degiro;
 mod euro_info;
 mod fortuneo;
 mod lbp;
+mod linxea;
 mod natixis;
 mod premiere_brique;
 mod removal;
