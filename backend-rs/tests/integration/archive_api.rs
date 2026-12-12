@@ -229,6 +229,45 @@ async fn a_refused_archive_stages_nothing_and_asks_for_no_restart() {
 }
 
 #[tokio::test]
+async fn an_account_created_while_the_archive_uploads_discards_the_staging() {
+    let (app, _home) = app_with(&[]).await;
+    let (_source, archive) = sealed_archive("import_race", APP_KEY.as_bytes()).await;
+    let (content_type, whole) = multipart(Some(&archive), Some(PASSPHRASE));
+    let (head, tail) = whole.split_at(whole.len() / 2);
+    let (head, tail) = (head.to_vec(), tail.to_vec());
+
+    // The upload is cut in two: the first check passed, the rest has not arrived.
+    let (send, receive) = futures::channel::mpsc::unbounded::<Result<Vec<u8>, std::io::Error>>();
+    send.unbounded_send(Ok(head)).expect("first half");
+    let importing = {
+        let client = app.client();
+        tokio::spawn(async move {
+            client
+                .post("/api/setup/import-archive")
+                .body(&content_type, reqwest::Body::wrap_stream(receive))
+                .send()
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let admin = app
+        .client()
+        .post("/api/setup/admin")
+        .json(&json!({"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}))
+        .send()
+        .await;
+    assert_eq!(admin.status, StatusCode::OK);
+    send.unbounded_send(Ok(tail)).expect("second half");
+    drop(send);
+
+    let res = importing.await.expect("the import task");
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.text());
+    assert_eq!(res.json()["code"], "SETUP_ALREADY_STARTED");
+    assert!(!data_dir(&app).join(STAGING_DIR).exists());
+    assert!(!app.state.restart.is_requested());
+}
+
+#[tokio::test]
 async fn an_import_is_refused_once_an_account_exists_or_setup_is_complete() {
     let (app, _home) = app_with(&[]).await;
     let (_source, archive) = sealed_archive("import_late", APP_KEY.as_bytes()).await;
@@ -675,6 +714,35 @@ async fn a_corrupt_staging_folder_is_set_aside_and_the_server_still_starts() {
     ));
     assert!(!staging.exists());
     assert_eq!(backups(&target.root).len(), 1);
+    state.db.close().await;
+}
+
+#[tokio::test]
+async fn a_staging_marked_as_applied_is_ignored_by_the_next_start() {
+    let (source, archive) = sealed_archive("apply_marked_src", APP_KEY.as_bytes()).await;
+    drop(source);
+    let target = Instance::new("apply_marked");
+    let env = sqlite_env(&target);
+    archive::stage_import(
+        &target.root,
+        archive,
+        PASSPHRASE.to_owned(),
+        archive::MAX_ENTRY_BYTES,
+        &env,
+    )
+    .await
+    .expect("stage");
+    let staging = target.root.join(STAGING_DIR);
+    std::fs::write(staging.join(archive::APPLIED_MARKER), b"applied\n").expect("marker");
+
+    let state = start(&env).await;
+    assert!(
+        usernames(&state).await.is_empty(),
+        "an applied import is not applied twice"
+    );
+    assert!(state.archive_import_outcome().is_none());
+    assert!(!staging.exists(), "the folder is deleted when it can be");
+    assert!(backups(&target.root).is_empty(), "and it is not a failure");
     state.db.close().await;
 }
 

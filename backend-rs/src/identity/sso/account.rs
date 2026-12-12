@@ -375,8 +375,9 @@ async fn sync_role(
     let group = sso.admin_group();
     let in_group = groups.is_some_and(|g| g.contains(&group));
     if in_group && user.role == Role::Member {
-        crate::db::query("UPDATE app_user SET role = 'ADMIN', updated_at = now() WHERE id = $1")
+        crate::db::query("UPDATE app_user SET role = 'ADMIN', updated_at = $2 WHERE id = $1")
             .bind(user.id)
+            .bind(state.clock.now())
             .execute(&state.db)
             .await?;
         user.role = Role::Admin;
@@ -416,8 +417,9 @@ async fn sync_role(
             .await;
             return Ok(());
         }
-        crate::db::query("UPDATE app_user SET role = 'MEMBER', updated_at = now() WHERE id = $1")
+        crate::db::query("UPDATE app_user SET role = 'MEMBER', updated_at = $2 WHERE id = $1")
             .bind(user.id)
+            .bind(state.clock.now())
             .execute(&mut tx)
             .await?;
         tx.commit().await?;
@@ -508,12 +510,13 @@ async fn link(
         Some(owner) if owner != user_id => Err(Refused("IDENTITY_IN_USE")),
         Some(_) => {
             crate::db::query(
-                "UPDATE user_identity SET email = $3, display_name = $4, updated_at = now() WHERE issuer = $1 AND subject = $2",
+                "UPDATE user_identity SET email = $3, display_name = $4, updated_at = $5 WHERE issuer = $1 AND subject = $2",
             )
             .bind(&identity.issuer)
             .bind(&identity.subject)
             .bind(truncate(identity.email.as_deref(), MAX_EMAIL))
             .bind(truncate(identity.display_name.as_deref(), MAX_IDENTITY_NAME))
+            .bind(state.clock.now())
             .execute(&state.db)
             .await
             .map_err(internal)?;

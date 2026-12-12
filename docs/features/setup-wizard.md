@@ -37,7 +37,7 @@ server is back, `done` (with counts) or `failed` (with a `code`). A failed impor
 existing data and the setup state as they were. Usually that is the first screen. If another
 request created an account after the archive was staged, the start rejects the import
 (`TARGET_NOT_EMPTY`), keeps that account, and setup stays where it had advanced to. Details:
-[docker-desktop-archive.md](./docker-desktop-archive.md).
+[docker-desktop-archive.md](./docker-desktop-archive.md). On PostgreSQL it needs `PICSOU_SECRETS_DIR`, and a `CRYPTO_ENCRYPTION_KEY` in the environment blocks it.
 
 In the UI, the entry point is a secondary button, "I already use Picsou", under the primary action
 of the first screen: `DesktopWelcomeStep` on desktop and `SetupStepIntro` on Docker. Both render

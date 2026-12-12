@@ -41,6 +41,51 @@ function sourceOf(relPath: string): string {
   return found
 }
 
+const NEUTRAL_PALETTE_RX =
+  /\b(?:text|bg|border|ring|divide|fill|stroke|from|via|to|outline|placeholder|decoration|accent|caret)(?:-(?:[trblxyse]|offset|inset))?-(?:gray|slate|zinc|neutral|stone)-\d/
+
+const RAW_ERROR_RX =
+  /\b(?:err|error|e)\??\.message\b(?![\w(])|\(\s*(?:err|error|e)\s+as\s+[^()]*(?:\([^()]*\)[^()]*)*\)!?\??\.message\b(?![\w(])|\bresponse\??\.data\??\.detail\b/
+
+const RE_PILLED_RX = /\brounded-(?:full|xl|2xl|3xl)\b/
+
+/**
+ * The className values of every `<Tag ...>` opening element, scanned instead of matched with a
+ * regex: a `>` inside an attribute expression (`onClick={() => go()}`) does not end the element,
+ * and an element nested in an attribute (`icon={<X className="..." />}`) is not the tag's own.
+ */
+function jsxClassNames(content: string, tags: readonly string[]): Array<{ index: number; value: string }> {
+  const found: Array<{ index: number; value: string }> = []
+  const opening = new RegExp(`<(?:${tags.join('|')})\\b`, 'g')
+  const skipQuoted = (from: number): number => {
+    const quote = content[from]
+    let i = from + 1
+    while (i < content.length && content[i] !== quote) i += content[i] === '\\' ? 2 : 1
+    return i
+  }
+  const skipBraces = (from: number): number => {
+    let depth = 0
+    for (let i = from; i < content.length; i++) {
+      const ch = content[i]
+      if (ch === '"' || ch === "'" || ch === '`') i = skipQuoted(i)
+      else if (ch === '{') depth++
+      else if (ch === '}' && --depth === 0) return i
+    }
+    return content.length
+  }
+  for (const start of content.matchAll(opening)) {
+    for (let i = start.index + start[0].length; i < content.length; i++) {
+      const ch = content[i]
+      if (ch === '>') break
+      if (ch !== '"' && ch !== "'" && ch !== '{') continue
+      const end = ch === '{' ? skipBraces(i) : skipQuoted(i)
+      if (/[cC]lassName\s*=\s*$/.test(content.slice(0, i))) found.push({ index: start.index, value: content.slice(i, end + 1) })
+      i = end
+    }
+  }
+  return found
+}
+
 /**
  * Blocking UI & copy guardrails enforced in CI (`make test-frontend`).
  * Every rule below mirrors CONTRIBUTING.md ("UI, Design & Copy Standards") and DESIGN.md
@@ -843,5 +888,81 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
       violations,
       'Avoid mix-blend-* utilities on repeating UI elements such as Avatar: they force GPU backdrop readbacks during scroll.',
     ).toEqual([])
+  })
+
+  it('forbids raw neutral palette classes (gray, slate, zinc, neutral, stone): they bypass the theme tokens and dark mode', () => {
+    const violations: string[] = []
+    for (const [file, content] of sourceEntries) {
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (NEUTRAL_PALETTE_RX.test(line)) violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+      }
+    }
+    expect(violations, 'Use semantic tokens (text-foreground, text-muted-foreground, bg-muted, border-border).').toEqual([])
+  })
+
+  it('never re-pills a text control: no rounded-full/xl/2xl/3xl className on the shadcn control primitives', () => {
+    // Tiles that are Buttons by role but cards by shape.
+    const allowlist = new Set(['components/shared/AddAccountModal.tsx'])
+    const tags = ['Button', 'TabsTrigger', 'TabsList', 'DropdownMenuItem', 'DropdownMenuContent', 'SelectTrigger', 'SelectContent', 'Input', 'Toggle', 'ToggleGroupItem']
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (file.startsWith('components/ui/') || allowlist.has(file)) continue
+      for (const { index, value } of jsxClassNames(content, tags)) {
+        if (RE_PILLED_RX.test(value)) violations.push(`${file}:${content.slice(0, index).split('\n').length}`)
+      }
+    }
+    expect(
+      violations,
+      'tailwind-merge keeps the last radius class, so a className overrides the primitive. Shape comes from --radius (docs/features/ui-control-shape-system.md).',
+    ).toEqual([])
+  })
+
+  it('never shows err.message or response.data.detail in pages and components: use formatApiError(err, t)', () => {
+    const violations: string[] = []
+    for (const [file, content] of tsxEntries) {
+      if (!/^(pages|components)\//.test(file) || file.startsWith('components/ui/')) continue
+      for (const [idx, line] of content.split('\n').entries()) {
+        if (RAW_ERROR_RX.test(line) && !/\be\.rowNumber\b/.test(line)) violations.push(`${file}:${idx + 1}: ${line.trim().slice(0, 100)}`)
+      }
+    }
+    expect(
+      violations,
+      'Axios err.message is "Request failed with status code N" and detail can leak backend internals (docs/conventions/error-handling.md).',
+    ).toEqual([])
+  })
+
+  it('matches what the guardrails are meant to catch, and accepts what they allow', () => {
+    for (const bad of ['border-t-gray-200', 'ring-offset-gray-200', 'border-x-slate-300', 'hover:ring-offset-zinc-100', 'text-gray-500', 'divide-neutral-200']) {
+      expect(NEUTRAL_PALETTE_RX.test(`className="${bad}"`), bad).toBe(true)
+    }
+    for (const ok of ['border-t-border', 'ring-offset-background', 'border-border', 'text-muted-foreground', 'bg-muted']) {
+      expect(NEUTRAL_PALETTE_RX.test(`className="${ok}"`), ok).toBe(false)
+    }
+
+    const pilled = (source: string) => jsxClassNames(source, ['Button', 'Input']).some(({ value }) => RE_PILLED_RX.test(value))
+    expect(pilled('<Button className="rounded-full">x</Button>')).toBe(true)
+    expect(pilled('<Button onClick={() => go()} className="rounded-full">x</Button>')).toBe(true)
+    expect(pilled('<Button onClick={() => { if (a > b) go() }} className={cn("p-2", on && "rounded-2xl")}>x</Button>')).toBe(true)
+    expect(pilled('<Input\n  onChange={(e) => set(e.target.value)}\n  className="rounded-xl"\n/>')).toBe(true)
+    expect(pilled('<Button onClick={() => go()} className="rounded-md">x</Button>')).toBe(false)
+    expect(pilled('<Button onClick={() => go()}>x</Button><div className="rounded-full" />')).toBe(false)
+    expect(pilled('<Button icon={<Dot className="rounded-full" />} className="p-2">x</Button>')).toBe(false)
+    expect(pilled('<Button title="a > b" className="rounded-3xl">x</Button>')).toBe(true)
+    expect(pilled('<Button className = "rounded-full">x</Button>')).toBe(true)
+    expect(pilled('<Button className =\n  {cn("p-2", "rounded-xl")}>x</Button>')).toBe(true)
+
+    for (const bad of [
+      'toast.error(err.message)',
+      'toast.error((err as Error).message)',
+      'toast.error((error as { message: string }).message)',
+      'toast.error((e as unknown as Error)?.message)',
+      'toast.error((err as Error)!.message)',
+      'setError(error.response?.data?.detail)',
+    ]) {
+      expect(RAW_ERROR_RX.test(bad), bad).toBe(true)
+    }
+    for (const ok of ['toast.error(formatApiError(err, t))', 'log((err as Error).messageId)', 'toast.error(t(\'x\', { message }))']) {
+      expect(RAW_ERROR_RX.test(ok), ok).toBe(false)
+    }
   })
 })

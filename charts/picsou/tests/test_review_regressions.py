@@ -277,6 +277,30 @@ class ReviewRegressionsTest(unittest.TestCase):
         )
         self.assertNotIn("shareProcessNamespace", revolut["spec"]["template"]["spec"])
 
+    def test_amex_auth_mounts_an_in_memory_dev_shm_sized_like_compose(self):
+        def amex(resources):
+            deployment = next(
+                r for r in resources
+                if r["kind"] == "Deployment" and r["metadata"]["name"] == "picsou-amex-auth"
+            )
+            return deployment["spec"]["template"]["spec"]
+
+        spec = amex(self.resources())
+        volume = next(v for v in spec["volumes"] if v["name"] == "dev-shm")
+        self.assertEqual(volume["emptyDir"], {"medium": "Memory", "sizeLimit": "512Mi"})
+        mounts = {m["name"]: m["mountPath"] for m in spec["containers"][0]["volumeMounts"]}
+        self.assertEqual(mounts["dev-shm"], "/dev/shm")
+        self.assertEqual(mounts["data"], "/data")
+        self.assertEqual({v["name"] for v in spec["volumes"]}, {"data", "dev-shm"})
+
+        for sidecar in ("bourso-auth", "revolut-auth"):
+            with self.subTest(sidecar=sidecar):
+                other = next(
+                    r for r in self.resources()
+                    if r["kind"] == "Deployment" and r["metadata"]["name"] == f"picsou-{sidecar}"
+                )["spec"]["template"]["spec"]
+                self.assertNotIn("dev-shm", {v["name"] for v in other.get("volumes", [])})
+
     def test_lbp_auth_exposes_extra_cdn_hosts_env_and_accepts_override(self):
         for resources, expected in (
             (self.resources(), ""),

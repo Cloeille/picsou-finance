@@ -16,7 +16,6 @@ use super::entries::{self, TransactionsResponse};
 use super::error::EbError;
 use super::wire::{fingerprint, java_split, safe};
 use crate::AppState;
-use crate::ledger::bank_import::TransactionData;
 use crate::native_sidecars::common::{ReadBodyError, read_capped_text};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -521,7 +520,7 @@ pub async fn fetch_transactions(
     state: &AppState,
     external_account_id: &str,
     date_from: Option<NaiveDate>,
-) -> Result<Vec<TransactionData>, EbError> {
+) -> Result<entries::Fetched, EbError> {
     let mut collected = Vec::new();
     let mut continuation_key: Option<String> = None;
     let path = format!("/accounts/{}/transactions", segment(external_account_id));
@@ -544,28 +543,32 @@ pub async fn fetch_transactions(
         )
         .await?;
         let Some(response) = response else { break };
-        collected.extend(entries::to_transactions(response.transactions));
+        collected.extend(response.transactions.unwrap_or_default());
         continuation_key = response.continuation_key;
         if continuation_key
             .as_deref()
             .is_none_or(crate::ledger::sync_values::java_is_blank)
         {
+            let fetched = entries::fetched(collected);
             // Never log amounts, descriptions or counterparties (financial PII).
             tracing::info!(
                 "Fetched {} transactions for account {} since {}",
-                collected.len(),
+                fetched.rows.len(),
                 fingerprint(Some(external_account_id)),
                 date_from.map_or("null".to_owned(), |d| d.to_string())
             );
-            return Ok(collected);
+            return Ok(fetched);
         }
     }
+    let mut fetched = entries::fetched(collected);
+    // A statement may go on in the pages left: none is read from a cut answer.
+    fetched.statements.clear();
     tracing::warn!(
         "Stopped paging transactions for account {} after {MAX_TRANSACTION_PAGES} pages — importing the {} collected so far",
         fingerprint(Some(external_account_id)),
-        collected.len()
+        fetched.rows.len()
     );
-    Ok(collected)
+    Ok(fetched)
 }
 
 #[derive(Deserialize)]

@@ -355,6 +355,25 @@ class SyncSidecarsTest(unittest.TestCase):
                               {(f["sidecar"], f["kind"]) for f in json.loads(result.stdout)})
                 self.assert_apply_preserves_drift()
 
+    def test_compose_shm_size_requires_the_chart_shm_size_limit(self):
+        self.compose.write_text(CUSTOM_COMPOSE.replace(
+            "  amex-auth:\n    image: synthetic\n", "  amex-auth:\n    image: synthetic\n    shm_size: 512m\n",
+        ))
+        self.sidecar_urls.write_text(CUSTOM_SIDECAR_URLS)
+        self.values.write_text(CUSTOM_VALUES)
+        result = self.run_script("--check", "--json")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        findings = json.loads(result.stdout)
+        self.assertEqual({(f["sidecar"], f["kind"]) for f in findings}, {("amex-auth", "drift")}, findings)
+        self.assertIn("shm.sizeLimit", findings[0]["detail"])
+
+        self.values.write_text(CUSTOM_VALUES.replace(
+            "    shareProcessNamespace: true\n", "    shareProcessNamespace: true\n    shm:\n      sizeLimit: 512Mi\n",
+        ))
+        result = self.run_script("--check", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout), [])
+
     def test_unused_supported_settings_do_not_require_chart_equivalents(self):
         self.sidecar_urls.write_text(CUSTOM_SIDECAR_URLS)
         self.compose.write_text(CUSTOM_COMPOSE.replace(

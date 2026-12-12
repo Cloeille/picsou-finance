@@ -1645,6 +1645,9 @@ pub const STAGING_DIR: &str = "import-pending";
 const STAGED_ARCHIVE: &str = "archive.zip";
 /// An applied staging folder is renamed to this prefix plus a timestamp before it is deleted.
 const RETIRED_PREFIX: &str = ".picsou-applied-";
+/// Written inside a staging folder that was applied but can be neither moved nor deleted: the
+/// next start sees it, applies nothing and tries to delete the folder again.
+pub const APPLIED_MARKER: &str = ".applied";
 
 /// Checks everything about an uploaded archive that needs no access to the target's database
 /// (passphrase, format, migration, key, the archived database itself) and stages it for the next
@@ -1674,6 +1677,21 @@ pub async fn stage_import(
     };
     place_in_staging(data_dir, &prepared, &zip).await?;
     Ok(summary)
+}
+
+/// Deletes the staging folder, for an import that must not be applied after all (the instance
+/// stopped being fresh while the upload was checked). Best effort: a folder that stays is set
+/// aside by the next start, which refuses it for the same reason.
+pub fn discard_staging(data_dir: &Path) {
+    let target = data_dir.join(STAGING_DIR);
+    if let Err(error) = std::fs::remove_dir_all(&target)
+        && target.exists()
+    {
+        tracing::error!(
+            "the staged import was discarded but its folder cannot be removed ({error}): remove {} by hand",
+            target.display()
+        );
+    }
 }
 
 async fn place_in_staging(
@@ -1726,6 +1744,14 @@ pub async fn apply_pending(
     };
     let staging = data_dir.join(STAGING_DIR);
     if !staging.is_dir() {
+        return Ok(None);
+    }
+    if staging.join(APPLIED_MARKER).exists() {
+        tracing::warn!(
+            "a staged import that was already applied is still in {}",
+            staging.display()
+        );
+        retire_staging(&data_dir, &staging, now);
         return Ok(None);
     }
     let target = match &config.database {
@@ -1800,7 +1826,9 @@ fn settle_applied(
 }
 
 /// Takes an applied staging folder out of `import-pending` and deletes it. When the rename fails
-/// the folder is deleted in place; when that fails too the error says what to remove by hand.
+/// the folder is deleted in place. When the folder stays in `import-pending` anyway, an
+/// [`APPLIED_MARKER`] inside it makes the next start ignore it (the marker is written last, so
+/// a partial delete cannot remove it); if even that fails the error says what to remove by hand.
 fn retire_staging(data_dir: &Path, staging: &Path, now: chrono::DateTime<chrono::Utc>) {
     let mut retired = data_dir.join(format!("{RETIRED_PREFIX}{}", now.timestamp()));
     let mut attempt = 1;
@@ -1813,8 +1841,15 @@ fn retire_staging(data_dir: &Path, staging: &Path, now: chrono::DateTime<chrono:
         Err(_) => staging.to_path_buf(),
     };
     if let Err(error) = std::fs::remove_dir_all(&folder) {
+        let marked =
+            folder == staging && std::fs::write(staging.join(APPLIED_MARKER), b"applied\n").is_ok();
+        let note = if marked {
+            ", the next start ignores it until then"
+        } else {
+            ""
+        };
         tracing::error!(
-            "the staged import was applied but its folder cannot be removed ({error}): remove {} by hand",
+            "the staged import was applied but its folder cannot be removed ({error}): remove {} by hand{note}",
             folder.display()
         );
     }
@@ -2174,6 +2209,32 @@ mod tests {
             !staging.exists(),
             "the next start must not find a pending import"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_applied_staging_that_can_be_neither_moved_nor_deleted_is_marked_as_applied() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::create(&std::env::temp_dir(), "picsou-archive-marker").expect("dir");
+        let staging = staged(&dir.0);
+        // A data folder that cannot be written: the folder cannot be renamed, and its entries
+        // can be deleted but the folder itself cannot.
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+
+        let report = ImportReport {
+            tables: 1,
+            rows: 2,
+            backup_dir: None,
+            enablebanking_key: false,
+        };
+        let outcome = settle_applied(&dir.0, &staging, the_time(), Ok(report));
+        let marked = staging.join(APPLIED_MARKER).is_file();
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o700)).expect("undo");
+        assert!(matches!(
+            outcome,
+            Ok(Some(ImportOutcome::Done { tables: 1, rows: 2 }))
+        ));
+        assert!(marked, "the next start must be told to ignore the folder");
     }
 
     #[test]

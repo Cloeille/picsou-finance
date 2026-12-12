@@ -52,8 +52,8 @@ const credentials: Scenario = {
     post(EXCHANGE, { type: "MERIA", apiKey: "k", apiPassphrase: "secret-words" }, { expect: 400 }),
     post(EXCHANGE, { type: "BINANCE", apiKey: "k", apiSecret: "s", region: "eea" }, { expect: 400 }),
     post(EXCHANGE, { type: "MERIA", apiKey: "k", region: " us " }, { expect: 400 }),
-    post(EXCHANGE, { type: "KRAKEN", apiKey: "k", apiSecret: "s" }, { expect: 422 }),
-    post(EXCHANGE, { type: "KRAKEN" }, { expect: 422 }),
+    post(EXCHANGE, { type: "KRAKEN", apiKey: "k" }, { expect: 400 }),
+    post(EXCHANGE, { type: "KRAKEN", apiKey: "k", apiSecret: "c2VjcmV0", region: "eu" }, { expect: 400 }),
     post(EXCHANGE, { type: "MERIA", apiKey: "k", apiSecret: "s".repeat(301) }, { expect: 422 }),
     get(`${EXCHANGE}/status`, { expect: 200 }),
   ],
@@ -68,6 +68,7 @@ const upstream: Scenario = {
     post(EXCHANGE, { type: "MERIA", apiKey: "  read-only-key  ", apiSecret: "", apiPassphrase: "   ", region: "" }, { expect: 422 }),
     post(EXCHANGE, { type: "MERIA", apiKey: 12345 }, { expect: 422 }),
     post(EXCHANGE, { type: "BINANCE", apiKey: "key", apiSecret: "secret", region: "  " }, { expect: 422 }),
+    post(EXCHANGE, { type: "KRAKEN", apiKey: "key", apiSecret: "c2VjcmV0" }, { expect: 422 }),
     post(EXCHANGE, { type: "MERIA", apiKey: "k", unknownField: true }, { expect: 422 }),
     get(`${EXCHANGE}/status`, { expect: 200 }),
   ],
@@ -87,7 +88,7 @@ const isolation: Scenario = {
     sql("another member's Binance session", `INSERT INTO crypto_exchange_session (member_id, exchange_type, api_key, api_secret, status, created_at, updated_at) \
       SELECT id, 'BINANCE', 'bm90LWEtY2lwaGVydGV4dA==', 'bm90LWEtY2lwaGVydGV4dA==', 'CONNECTED', now(), now() FROM family_member WHERE display_name = 'Autre'`),
     sql("a Meria session no endpoint can create without the upstream", SESSION_ROW("MERIA", "ERROR")),
-    sql("a Kraken session from before its adapter was dropped", SESSION_ROW("KRAKEN", "CONNECTED")),
+    sql("a Kraken session with a key no instance can decrypt", SESSION_ROW("KRAKEN", "CONNECTED")),
     sql("the account the Meria session synced", `INSERT INTO account (member_id, name, type, provider, currency, current_balance, external_account_id, is_manual, color, hidden, created_at, updated_at) \
       SELECT member_id, 'MERIA Crypto', 'CRYPTO', 'MERIA', 'EUR', 448.00, 'crypto_exchange_meria', false, '#f59e0b', false, now(), now() FROM app_user WHERE username = 'admin'`),
     get(`${EXCHANGE}/status`, {
@@ -101,7 +102,7 @@ const isolation: Scenario = {
     }),
     post(`${EXCHANGE}/{other}/sync`, undefined, { expect: 404 }),
     del(`${EXCHANGE}/{other}`, { expect: 404 }),
-    post(`${EXCHANGE}/{kraken}/sync`, undefined, { expect: 422 }),
+    post(`${EXCHANGE}/{kraken}/sync`, undefined, { expect: 500 }),
     post(`${EXCHANGE}/{meria}/sync`, undefined, { expect: 500 }),
     del(`${EXCHANGE}/{meria}`, { expect: 204 }),
     get(`${EXCHANGE}/status`, { expect: 200 }),

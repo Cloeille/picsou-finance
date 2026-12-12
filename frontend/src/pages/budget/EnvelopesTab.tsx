@@ -110,7 +110,6 @@ function EnvelopeForm({
               id="env-limit"
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
-              placeholder="400"
             />
           </div>
           {mutationError && (
@@ -217,7 +216,7 @@ function EnvelopeRow({
           aria-valuetext={percent}
         >
           <div
-            className={`h-full rounded-full transition-all ${barTone}`}
+            className={`h-full rounded-full transition-[width] ${barTone}`}
             style={{ width: `${pct}%` }}
           />
         </div>
