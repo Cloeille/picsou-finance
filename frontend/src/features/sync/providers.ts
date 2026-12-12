@@ -10,6 +10,7 @@ import {
   cmesApi,
   natixisApi,
   premiereBriqueApi,
+  linxeaApi,
   corumApi,
   fortuneoApi,
   lbpApi,
@@ -211,6 +212,15 @@ export const sidecarProviders = {
         parsed !== undefined && Number.isSafeInteger(parsed) ? parsed : undefined,
       )
     },
+  },
+
+  /** An e-mail code only on a device Linxea no longer remembers; otherwise `initiate` connects at once. */
+  linxea: {
+    queryKey: syncKeys.linxea(),
+    refreshOnSuccess: PORTFOLIO_VIEWS,
+    ...loginFlow(linxeaApi),
+    initiate: ({ login, password, remember }: LoginCredentials & { remember?: boolean }) =>
+      linxeaApi.initiateAuth(login, password, remember === true),
   },
 
   cic: {

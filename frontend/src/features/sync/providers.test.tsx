@@ -10,6 +10,7 @@ const apis = vi.hoisted(() => ({
   corumApi: { getStatus: vi.fn(), authenticate: vi.fn(), sync: vi.fn(), clearSession: vi.fn() },
   cicApi: { getStatus: vi.fn(), reconnect: vi.fn() },
   amundiApi: { getStatus: vi.fn(), clearSession: vi.fn() },
+  linxeaApi: { getStatus: vi.fn(), initiateAuth: vi.fn() },
 }))
 
 vi.mock("./api", () => ({
@@ -146,6 +147,18 @@ describe("sidecar provider quirks", () => {
     expect(answer).toMatchObject({ ...status, processId: null, mfaRequired: false, mfaType: null })
     expect(client.getQueryData(syncKeys.corum())).toMatchObject({ mfaRequired: false })
     expect(invalidatedKeys(invalidations)).toEqual([syncKeys.corum()])
+  })
+
+  it("Linxea's login sends the remember box, unticked when absent", async () => {
+    apis.linxeaApi.initiateAuth.mockResolvedValue({ processId: "p", mfaRequired: true, mfaType: "EMAIL" })
+    const { wrapper } = createHarness()
+    const { result } = renderHook(() => useProviderInitiate("linxea"), { wrapper })
+
+    await act(() => result.current.mutateAsync({ login: "l", password: "p", remember: true }))
+    await act(() => result.current.mutateAsync({ login: "l", password: "p" }))
+
+    expect(apis.linxeaApi.initiateAuth).toHaveBeenNthCalledWith(1, "l", "p", true)
+    expect(apis.linxeaApi.initiateAuth).toHaveBeenNthCalledWith(2, "l", "p", false)
   })
 
   it("CORUM's second step is never reachable", async () => {
