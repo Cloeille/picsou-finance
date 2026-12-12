@@ -21,6 +21,7 @@ import {
   HomeBankLogo,
   IbkrLogo,
   LaBanquePostaleLogo,
+  LinxeaLogo,
   NatixisLogo,
   RevolutLogo,
   SimplefinLogo,
@@ -39,13 +40,13 @@ export const ADD_ACCOUNT_CATEGORIES: AddAccountCategory[] = ['all', 'banks', 'in
 export type SyncConnectorId =
   | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisse-epargne' | 'banque-populaire' | 'cic'
   | 'revolut' | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourse-direct' | 'degiro' | 'ibkr' | 'amundi'
-  | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'louve' | 'finary' | 'actual'
+  | 'cmes' | 'natixis' | 'linxea' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'louve' | 'finary' | 'actual'
   | 'homebank' | 'visibility' | 'yomoni'
 
 export type AddAccountSourceKey =
   | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisseEpargne' | 'banquePopulaire' | 'revolut'
   | 'amex' | 'wise' | 'simplefin' | 'yomoni' | 'tr' | 'bourseDirect' | 'degiro' | 'ibkr' | 'amundi' | 'natixis'
-  | 'corum' | 'sofidy' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
+  | 'linxea' | 'corum' | 'sofidy' | 'louve' | 'exchanges' | 'wallets' | 'finary' | 'property' | 'manual'
 
 export interface ConnectorSearchable {
   labelKey: string
@@ -105,6 +106,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
   { id: 'amundi', syncCategory: 'investing', labelKey: 'sync.amundi.title', descKey: 'addAccount.desc.amundi', icon: AmundiLogo, keywords: 'amundi epargne salariale pee per', addAccount: { key: 'amundi', category: 'investing' } },
   { id: 'cmes', syncCategory: 'investing', labelKey: 'sync.cmes.title', icon: CmesLogo, keywords: 'cmes credit mutuel cic epargne salariale' },
   { id: 'natixis', syncCategory: 'investing', labelKey: 'sync.natixis.title', descKey: 'addAccount.desc.natixis', icon: NatixisLogo, keywords: 'natixis interepargne pee per', addAccount: { key: 'natixis', category: 'investing' } },
+  { id: 'linxea', syncCategory: 'investing', labelKey: 'sync.linxea.title', descKey: 'addAccount.desc.linxea', icon: LinxeaLogo, keywords: 'linxea assurance vie per generali spirica suravenir', addAccount: { key: 'linxea', category: 'investing' } },
 
   { id: 'exchanges', syncCategory: 'cryptoAndWealth', labelKey: 'sync.exchanges.title', descKey: 'addAccount.desc.exchanges', icon: BitcoinLogo, keywords: 'binance meria okx crypto exchange', addAccount: { key: 'exchanges', category: 'crypto' } },
   { id: 'wallets', syncCategory: 'cryptoAndWealth', labelKey: 'sync.wallets.title', descKey: 'addAccount.desc.wallets', icon: EthereumLogo, keywords: 'bitcoin ethereum solana evm wallet', addAccount: { key: 'wallets', category: 'crypto' } },

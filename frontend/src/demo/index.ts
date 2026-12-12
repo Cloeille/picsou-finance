@@ -1575,6 +1575,36 @@ handlers.set(key('DELETE', '/natixis/session'), () => {
   return null
 })
 
+// Linxea — the e-mail code a new device gets, then an active session.
+const LINXEA_DISCONNECTED = { ...NATIXIS_DISCONNECTED, credentialsRemembered: false }
+let demoLinxeaStatus: Record<string, unknown> = LINXEA_DISCONNECTED
+let demoLinxeaRemember = false
+const activateDemoLinxea = () => {
+  const now = new Date().toISOString()
+  demoLinxeaStatus = {
+    isActive: true,
+    syncStatus: 'SUCCESS',
+    lastSyncStartedAt: now,
+    lastSyncCompletedAt: now,
+    lastSyncError: null,
+    credentialsRemembered: demoLinxeaRemember,
+  }
+  return demoLinxeaStatus
+}
+handlers.set(key('GET', '/linxea/status'), () => demoLinxeaStatus)
+handlers.set(key('POST', '/linxea/auth/initiate'), (config) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  demoLinxeaRemember = body.remember === true
+  return { processId: 'demo-linxea', mfaRequired: true, mfaType: 'EMAIL' }
+})
+handlers.set(key('POST', '/linxea/auth/complete'), activateDemoLinxea)
+handlers.set(key('POST', '/linxea/sync'), () => (demoLinxeaStatus.isActive ? activateDemoLinxea() : demoLinxeaStatus))
+handlers.set(key('DELETE', '/linxea/session'), () => {
+  demoLinxeaRemember = false
+  demoLinxeaStatus = LINXEA_DISCONNECTED
+  return null
+})
+
 // BoursoBank — same convention. Its demo accounts already carry
 // `provider: 'BoursoBank'`, so without these the Sync-all modal would list a
 // connection whose status request falls through to `{}`.

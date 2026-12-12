@@ -112,7 +112,7 @@ type SyncConnection = {
   id: string
   providerType: 'bank' | 'exchange' | 'wallet' | 'tr' | 'finary' | 'bourso' | 'revolut'
     | 'amundi' | 'fortuneo' | 'bourse-direct' | 'degiro' | 'ibkr' | 'simplefin' | 'wise' | 'yomoni'
-    | 'amex' | 'corum' | 'sofidy' | 'louve' | 'caisse-epargne' | 'banque-populaire' | 'lbp' | 'bnp' | 'cmes' | 'natixis' | 'cic'
+    | 'amex' | 'corum' | 'sofidy' | 'louve' | 'caisse-epargne' | 'banque-populaire' | 'lbp' | 'bnp' | 'cmes' | 'natixis' | 'linxea' | 'cic'
   name: string
   status: string
   lastSyncedAt: string | null
@@ -150,6 +150,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   bnp: Bank,
   cmes: PiggyBank,
   natixis: PiggyBank,
+  linxea: PiggyBank,
   cic: PiggyBank,
 }
 
@@ -174,6 +175,7 @@ const REAUTH_TAB: Partial<Record<SyncConnection['providerType'], string>> = {
   bnp: 'bnp',
   cmes: 'cmes',
   natixis: 'natixis',
+  linxea: 'linxea',
   cic: 'cic',
   finary: 'finary',
 }
@@ -266,6 +268,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const { data: louveStatus } = useLouveStatus()
   const { data: cmesStatus } = useProviderStatus("cmes")
   const { data: natixisStatus } = useProviderStatus("natixis")
+  const { data: linxeaStatus } = useProviderStatus("linxea")
   const { data: cicStatus } = useProviderStatus("cic")
   const { data: accounts } = useAccounts()
 
@@ -428,6 +431,13 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       running: isJobRunning(natixisStatus?.syncStatus),
     },
     {
+      type: 'linxea' as const, name: 'Linxea', provider: 'Linxea',
+      active: linxeaStatus?.isActive ?? false, lastSyncedAt: linxeaStatus?.lastSyncCompletedAt ?? null,
+      hasSession: linxeaStatus != null && linxeaStatus.syncStatus !== 'IDLE',
+      failed: linxeaStatus?.syncStatus === 'FAILED',
+      running: isJobRunning(linxeaStatus?.syncStatus),
+    },
+    {
       // Crédit Mutuel accounts are not matched by provider: Enable Banking names its own the
       // same, so only a stored session lists the row for that bank.
       type: 'cic' as const, name: 'CIC / Crédit Mutuel (livrets)', provider: 'CIC',
@@ -437,7 +447,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       running: isJobRunning(cicStatus?.syncStatus),
       canReconnect: cicStatus?.canReconnect === true,
     },
-  ], [cicStatus, cmesStatus, natixisStatus, amexStatus, corumStatus, sofidyStatus, louveStatus, amundiStatus, fortuneoStatus, boursoStatus, caisseEpargneStatus, banquePopulaireStatus, lbpStatus, bnpStatus, bourseDirectStatus, degiroStatus, ibkrStatus, simplefinStatus, wiseStatus, yomoniStatus])
+  ], [cicStatus, cmesStatus, natixisStatus, linxeaStatus, amexStatus, corumStatus, sofidyStatus, louveStatus, amundiStatus, fortuneoStatus, boursoStatus, caisseEpargneStatus, banquePopulaireStatus, lbpStatus, bnpStatus, bourseDirectStatus, degiroStatus, ibkrStatus, simplefinStatus, wiseStatus, yomoniStatus])
 
   const retryBankMutation     = useRetryBankSync()
   const reconnectBankMutation = useReconnectBankSync()
@@ -468,6 +478,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const syncLouveMutation        = useSyncLouve()
   const syncCmesMutation = useProviderSync("cmes")
   const syncNatixisMutation = useProviderSync("natixis")
+  const syncLinxeaMutation = useProviderSync("linxea")
   const syncCicMutation = useProviderSync("cic")
 
   // Track syncing state per connection
@@ -749,6 +760,9 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       case 'natixis':
         syncNatixisMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
+      case 'linxea':
+        syncLinxeaMutation.mutate(undefined, rowCallbacks(formatGeneric))
+        break
       case 'cic':
         syncCicMutation.mutate(undefined, rowCallbacks(formatGeneric))
         break
@@ -803,6 +817,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     syncLouveMutation,
     syncCmesMutation,
     syncNatixisMutation,
+    syncLinxeaMutation,
     syncCicMutation,
     clearRowErrorById,
     queryClient,

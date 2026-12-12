@@ -1610,6 +1610,24 @@ export type NatixisErrorCode =
   | 'INVALID_DATA'
   | 'INTERNAL_ERROR'
 
+/** Linxea asks for an e-mail code only on a device it does not remember (30 days). */
+export type LinxeaSessionStatus = SidecarSessionStatusOf<LinxeaErrorCode, { credentialsRemembered: boolean }>
+
+export type LinxeaErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'MFA_TYPE_UNSUPPORTED'
+  | 'INVALID_OTP'
+  | 'RATE_LIMITED'
+  | 'AUTH_ATTEMPT_EXPIRED'
+  | 'SESSION_EXPIRED'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
+export type LinxeaAuthInitResponse = SidecarAuthInitResponse<'EMAIL'>
+
 /** Natixis always asks for a code, typed from an SMS, a voice call or an e-mail. */
 export type NatixisAuthInitResponse = SidecarAuthInitResponse<'SMS' | 'VOICE' | 'EMAIL'>
 

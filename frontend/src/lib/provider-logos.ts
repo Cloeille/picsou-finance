@@ -110,6 +110,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   'TRADE REPUBLIC': '/providers/trade-republic.svg',
   'NATIXIS INTERÉPARGNE': '/providers/natixis-interepargne.svg',
   CORUM: '/providers/corum.svg',
+  LINXEA: '/providers/linxea.svg',
   'LOUVE INVEST': '/providers/louve-invest.png',
 }
 
@@ -125,6 +126,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
 export const HOLDING_PREFIX_LOGOS: Record<string, string> = {
   'CORUM-LIFE-': '/providers/corum.svg',
   'NATIXIS-': '/providers/natixis-interepargne.svg',
+  'LINXEA-': '/providers/linxea.svg',
 }
 
 /**
