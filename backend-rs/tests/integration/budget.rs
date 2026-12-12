@@ -1584,3 +1584,143 @@ async fn forward_fill_reads_only_the_asked_accounts() {
         .unwrap();
     assert_eq!(all.len(), 2);
 }
+
+#[tokio::test]
+async fn trade_republic_trades_flow_as_investments_and_stay_out_of_spending() {
+    let c = ctx().await;
+    let upload_csv = |path: String, csv: String| {
+        let client = c.client.clone();
+        async move {
+            let body = format!(
+                "--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"export.csv\"\r\nContent-Type: text/csv\r\n\r\n{csv}\r\n--XyZ--\r\n"
+            );
+            let r = client
+                .post(&path)
+                .body("multipart/form-data; boundary=XyZ", body)
+                .send()
+                .await;
+            assert_eq!(r.status, 200, "{path}: {}", r.text());
+            r.json()
+        }
+    };
+
+    let accounts = upload_csv(
+        "/api/tr/import".to_owned(),
+        "TR Cash,CHECKING,1000\nTR PEA,PEA,500\nTR Titres,COMPTE_TITRES,500".to_owned(),
+    )
+    .await;
+    let tr_cash = accounts[0]["id"].as_i64().unwrap();
+    let tr_pea = accounts[1]["id"].as_i64().unwrap();
+    let tr_cto = accounts[2]["id"].as_i64().unwrap();
+
+    let header = "datetime,date,account_type,category,type,asset_class,name,symbol,shares,price,amount,fee,tax,currency,original_amount,original_currency,fx_rate,description,transaction_id";
+    let csv = [
+        header,
+        "2026-01-02T10:00:00Z,2026-01-02,DEFAULT,CASH,DEPOSIT,,,,,,2000.00,0,0,EUR,,,,Salary,tr-sal",
+        "2026-01-03T10:00:00Z,2026-01-03,DEFAULT,CASH,CARD_PAYMENT,,,,,,-200.00,0,0,EUR,,,,Groceries,tr-card",
+        "2026-01-05T10:00:00Z,2026-01-05,PEA,TRADING,BUY,ETF,World ETF,CW8,3,100,-300.00,0,0,EUR,,,,,tr-buy",
+        "2026-01-06T10:00:00Z,2026-01-06,DEFAULT,TRADING,SELL,STOCK,Acme Corp,ACM,1,100,100.00,0,0,EUR,,,,,tr-sell",
+    ]
+    .join("\n");
+    let imported = upload_csv(
+        format!("/api/tr/accounts/{tr_cash}/transactions/import-csv"),
+        csv,
+    )
+    .await;
+    assert_eq!(
+        imported,
+        json!({ "inserted": 6, "skipped": 0, "nonEur": 0 })
+    );
+
+    // Cashflow excludes both the BUY cash leg and the SELL cash leg.
+    let cf = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf["income"])), d("2000"));
+    assert_eq!(d(&num(&cf["expense"])), d("200"));
+    assert_eq!(d(&num(&cf["net"])), d("1800"));
+
+    // Spending breakdown counts only real expenses, never securities purchases.
+    let spending = c.get("/api/spending/by-category").await;
+    assert_eq!(d(&num(&spending["totalExpense"])), d("200"));
+    assert_eq!(spending["categories"].as_array().unwrap().len(), 1);
+
+    // Sankey flow maps BUY -> SAVINGS on TR PEA, SELL -> WITHDRAWAL on TR Titres, and cancels transfers.
+    let flow = c.get("/api/cashflow/flow").await;
+    assert_eq!(d(&num(&flow["income"])), d("2000"));
+    assert_eq!(d(&num(&flow["expense"])), d("200"));
+    assert_eq!(d(&num(&flow["net"])), d("1800"));
+    assert_eq!(d(&num(&flow["saved"])), d("300"));
+    assert_eq!(d(&num(&flow["withdrawn"])), d("100"));
+    assert_eq!(d(&num(&flow["transferredOut"])), d("0"));
+    assert_eq!(d(&num(&flow["transferredIn"])), d("0"));
+
+    let nodes = flow["nodes"].as_array().unwrap();
+    let pea_node = nodes
+        .iter()
+        .find(|n| n["key"] == format!("acct:{tr_pea}"))
+        .expect("TR PEA savings node");
+    assert_eq!(pea_node["type"], "SAVINGS");
+    assert_eq!(pea_node["assetClass"], "INVESTMENT");
+    let cto_node = nodes
+        .iter()
+        .find(|n| n["key"] == format!("acct:{tr_cto}"))
+        .expect("TR Titres withdrawal node");
+    assert_eq!(cto_node["type"], "WITHDRAWAL");
+    assert_eq!(cto_node["assetClass"], "INVESTMENT");
+    assert!(
+        !nodes
+            .iter()
+            .any(|n| n["type"] == "TRANSFER_OUT" || n["type"] == "TRANSFER_IN"),
+        "paired TR trade legs must cancel out in external transfers: {nodes:?}"
+    );
+    let unspent_link = flow["links"].as_array().unwrap().last().unwrap();
+    assert_eq!(d(&num(&unspent_link["value"])), d("1600"));
+
+    // Allocation still records the positive investment contribution on TR PEA.
+    let alloc = c.get("/api/allocation").await;
+    assert_eq!(d(&num(&alloc["totalContributions"])), d("300"));
+    let contribs = alloc["contributions"].as_array().unwrap();
+    assert_eq!(contribs.len(), 1);
+    assert_eq!(contribs[0]["accountId"], tr_pea);
+    assert_eq!(contribs[0]["assetClass"], "INVESTMENT");
+    assert_eq!(d(&num(&contribs[0]["amount"])), d("300"));
+
+    // Safety net: if a member manually reclassifies a `_cash` leg as EXPENSE, its mirrored `_inv`
+    // leg is consumed so the Sankey neither double-counts it as SAVINGS nor invents TRANSFER_OUT.
+    let manual_csv = [
+        header,
+        "2026-01-10T10:00:00Z,2026-01-10,PEA,TRADING,BUY,ETF,World ETF,CW8,1,150,-150.00,0,0,EUR,,,,,tr-manual",
+    ]
+    .join("\n");
+    let imported_manual = upload_csv(
+        format!("/api/tr/accounts/{tr_cash}/transactions/import-csv"),
+        manual_csv,
+    )
+    .await;
+    assert_eq!(
+        imported_manual,
+        json!({ "inserted": 2, "skipped": 0, "nonEur": 0 })
+    );
+    let custom_expense = c.category("Custom Expense", "EXPENSE", None).await;
+    let manual_cash_id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM \"transaction\" WHERE external_id = 'tr-manual_cash'",
+    )
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    let reclass = c
+        .client
+        .put(&format!("/api/transactions/{manual_cash_id}/category"))
+        .json(&json!({ "categoryId": custom_expense }))
+        .send()
+        .await;
+    assert_eq!(reclass.status, 204, "{}", reclass.text());
+
+    let flow_after = c.get("/api/cashflow/flow").await;
+    assert_eq!(d(&num(&flow_after["expense"])), d("350"));
+    assert_eq!(d(&num(&flow_after["saved"])), d("300"));
+    assert_eq!(d(&num(&flow_after["withdrawn"])), d("100"));
+    assert_eq!(d(&num(&flow_after["transferredOut"])), d("0"));
+    assert_eq!(d(&num(&flow_after["transferredIn"])), d("0"));
+    let unspent_after = flow_after["links"].as_array().unwrap().last().unwrap();
+    assert_eq!(d(&num(&unspent_after["value"])), d("1450"));
+}

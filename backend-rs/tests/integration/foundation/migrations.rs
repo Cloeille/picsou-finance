@@ -349,3 +349,95 @@ async fn v156_refuses_a_malformed_isin() {
         assert!(error.contains("isin"), "{bad}: {error}");
     }
 }
+
+const V167: &str = "V167__trade_republic_trades_as_transfer.sql";
+
+#[tokio::test]
+async fn v167_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    let v167 = flyway::migrations()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.script == V167)
+        .expect("V167 is embedded");
+
+    sqlx::raw_sql(
+        "INSERT INTO family_member (id, display_name) VALUES
+             (901, 'Alice'),
+             (902, 'Bob'),
+             (903, 'Carol'),
+             (904, 'Dave'),
+             (905, 'Eve');
+         INSERT INTO account (id, member_id, name, type, provider, currency, current_balance, is_manual) VALUES
+             (910, 901, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', 100, FALSE),
+             (920, 902, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', 100, FALSE),
+             (921, 902, 'Other Bank', 'CHECKING', 'OtherBank', 'EUR', 100, FALSE),
+             (930, 903, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', 100, FALSE),
+             (940, 904, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', 100, FALSE),
+             (950, 905, 'TR Cash', 'CHECKING', 'Trade Republic', 'EUR', 100, FALSE);
+         INSERT INTO category (id, member_id, slug, name, kind, archived) VALUES
+             (9101, 901, 'investissement', 'Investissement', 'TRANSFER'::category_kind, FALSE),
+             (9102, 901, 'investissement-titres', 'Investissement', 'EXPENSE'::category_kind, FALSE),
+             (9201, 902, 'investissement', 'Investissement', 'TRANSFER'::category_kind, FALSE),
+             (9202, 902, 'investissement-titres', 'Investissement', 'EXPENSE'::category_kind, FALSE),
+             (9301, 903, 'investissement', 'Investissement', 'TRANSFER'::category_kind, FALSE),
+             (9302, 903, 'investissement-titres', 'Investissement', 'EXPENSE'::category_kind, FALSE),
+             (9401, 904, 'investissement', 'Investissement', 'TRANSFER'::category_kind, TRUE),
+             (9402, 904, 'investissement-titres', 'Investissement', 'EXPENSE'::category_kind, FALSE),
+             (9501, 905, 'investissement', 'Investissement', 'EXPENSE'::category_kind, FALSE),
+             (9502, 905, 'investissement-titres', 'Investissement', 'EXPENSE'::category_kind, FALSE);
+         INSERT INTO \"transaction\"
+             (id, account_id, date, description, amount, category, is_manual, category_manual, external_id, category_id)
+         VALUES
+             (9001, 910, '2026-01-05', 'BUY World ETF', -100, 'TRADING', FALSE, FALSE, 'tr-1_cash', 9102),
+             (9002, 910, '2026-01-06', 'SELL World ETF', 50, 'trading', FALSE, FALSE, 'tr-2_cash', 9102),
+             (9003, 920, '2026-01-05', 'Auto TR buy', -100, 'TRADING', FALSE, FALSE, 'tr-b1_cash', 9202),
+             (9004, 920, '2026-01-06', 'Manual category', -200, 'TRADING', FALSE, TRUE, 'tr-b2_cash', 9202),
+             (9005, 920, '2026-01-07', 'Manual row', -300, 'TRADING', TRUE, FALSE, 'tr-b3_cash', 9202),
+             (9006, 921, '2026-01-08', 'Other bank', -50, 'TRADING', FALSE, FALSE, 'other-1_cash', 9202),
+             (9007, 930, '2026-01-05', 'Auto TR buy', -100, 'TRADING', FALSE, FALSE, 'tr-c1_cash', 9302),
+             (9008, 940, '2026-01-05', 'Archived target', -100, 'TRADING', FALSE, FALSE, 'tr-d1_cash', 9402),
+             (9009, 950, '2026-01-05', 'Non-transfer target', -100, 'TRADING', FALSE, FALSE, 'tr-e1_cash', 9502);
+         INSERT INTO budget (id, member_id, category_id, monthly_limit)
+             VALUES (901, 903, 9302, 500.00);
+         INSERT INTO categorization_rule (id, member_id, match_type, pattern, category_id)
+             VALUES (901, 903, 'KEYWORD', 'etf', 9302);",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v167.sql.as_str()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    let tx_categories: Vec<(i64, Option<i64>)> =
+        sqlx::query_as("SELECT id, category_id FROM \"transaction\" ORDER BY id")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(
+        tx_categories,
+        vec![
+            (9001, Some(9101)),
+            (9002, Some(9101)),
+            (9003, Some(9201)),
+            (9004, Some(9202)),
+            (9005, Some(9202)),
+            (9006, Some(9202)),
+            (9007, Some(9301)),
+            (9008, Some(9402)),
+            (9009, Some(9502)),
+        ]
+    );
+
+    let remaining_old: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM category WHERE slug = 'investissement-titres' ORDER BY id",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(remaining_old, vec![9202, 9302, 9402, 9502]);
+}
