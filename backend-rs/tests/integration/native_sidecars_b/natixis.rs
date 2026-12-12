@@ -2406,6 +2406,7 @@ async fn log_hygiene_never_logs_sensitive_values() {
         .with_ansi(false)
         .with_writer(writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let h = Harness::start().await;
@@ -2488,6 +2489,7 @@ async fn login_step_rejections_log_sanitized_error_codes() {
         .with_ansi(false)
         .with_writer(writer.clone())
         .finish();
+    let _serial = crate::LOG_CAPTURE.lock().await;
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let h = Harness::start().await;
