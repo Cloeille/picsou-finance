@@ -80,6 +80,9 @@ pub mod policies {
         CMES_COMPLETE = "cmesCompleteBuckets": [10 / 15];
         NATIXIS_AUTH = "natixisAuthBuckets": [5 / 15];
         NATIXIS_COMPLETE = "natixisCompleteBuckets": [10 / 15];
+        LINXEA_AUTH = "linxeaAuthBuckets": [5 / 15];
+        LINXEA_COMPLETE = "linxeaCompleteBuckets": [10 / 15];
+        LINXEA_RELOGIN = "linxeaReloginBuckets": [5 / 15];
         CORUM_AUTH = "corumAuthBuckets": [5 / 15];
         CORUM_RELOGIN = "corumReloginBuckets": [5 / 15];
         LOUVE_AUTH = "louveAuthBuckets": [10 / 15];

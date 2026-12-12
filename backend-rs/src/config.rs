@@ -689,6 +689,10 @@ pub const NATIVE_SIDECAR_SERVICES: &[&str] = &[
     "sofidy-auth",
 ];
 
+/// Sidecars that exist only in-process (no container, no row in sidecars.tsv), with the URL
+/// variable that may still point them elsewhere (tests point it at a wiremock sidecar).
+pub const NATIVE_ONLY_SIDECAR_SERVICES: &[(&str, &str)] = &[("linxea-auth", "LINXEA_AUTH_URL")];
+
 /// Sidecar compose service name, its URL variable, the production default and the dev default:
 /// the rows of sidecars.tsv, which the Helm chart check and the workflow tests read too.
 pub fn sidecars() -> impl Iterator<Item = [&'static str; 4]> {
@@ -911,6 +915,12 @@ impl Config {
                 };
                 (name, value)
             })
+            .chain(NATIVE_ONLY_SIDECAR_SERVICES.iter().map(|(name, var)| {
+                let value = env
+                    .get(var)
+                    .map_or_else(|| format!("native://{name}"), str::to_owned);
+                (*name, value)
+            }))
             .collect();
 
         let log_file = Self::log_file_of(env);
