@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey, UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 import { trackFeature } from '@/lib/telemetry'
@@ -322,6 +322,39 @@ export function useProviderReconnect(id: SidecarProviderId): UseMutationResult<S
   return useInvalidatingMutation({
     mutationFn: reconnect ?? (() => Promise.reject(new Error('This provider cannot reconnect from stored credentials'))),
     invalidates: [queryKey],
+  })
+}
+
+/** The BPCE banks, which can hold several connections per member. */
+export type BpceProviderId = 'caisseEpargne' | 'banquePopulaire'
+
+/**
+ * One status per BPCE connection, read again each time the provider's status is (`statusReadAt`
+ * is its `dataUpdatedAt`), so a row's badge follows the status poll even when the aggregate
+ * does not move. Nested under the status key, so invalidating the status refreshes it too.
+ */
+export function useBpceSessions<T>(
+  id: BpceProviderId,
+  listSessions: () => Promise<T[]>,
+  statusReadAt: number,
+  enabled: boolean,
+): UseQueryResult<T[]> {
+  return useQuery({
+    queryKey: [...syncKeys[`${id}Sessions`](), statusReadAt],
+    queryFn: () => listSessions(),
+    enabled,
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Disconnects one BPCE connection by its id; the others stay. */
+export function useBpceClearSession(
+  id: BpceProviderId,
+  clearSession: (sessionId: number) => Promise<unknown>,
+): UseMutationResult<unknown, Error, number> {
+  return useInvalidatingMutation({
+    mutationFn: (sessionId: number) => clearSession(sessionId),
+    invalidates: [syncKeys[id](), ...ACCOUNT_VIEWS],
   })
 }
 

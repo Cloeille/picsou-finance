@@ -635,6 +635,7 @@ column	sidecar_session	bank	varchar
 column	sidecar_session	created_at	timestamptz
 column	sidecar_session	encrypted_credentials	text
 column	sidecar_session	id	int8
+column	sidecar_session	identifier_fingerprint	varchar
 column	sidecar_session	is_active	bool
 column	sidecar_session	last_sync_completed_at	timestamptz
 column	sidecar_session	last_sync_error	varchar

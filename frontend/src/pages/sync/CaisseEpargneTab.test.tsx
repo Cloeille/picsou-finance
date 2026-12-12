@@ -1171,5 +1171,65 @@ describe('CaisseEpargneTab', () => {
       expect(apiDelete).not.toHaveBeenCalled()
       expect(screen.queryByText('sync.caisseEpargne.disconnectConfirm')).not.toBeInTheDocument()
     })
+
+    describe('several connections', () => {
+      const rows = [
+        { ...CONNECTED, id: 1, identifierHint: '123' },
+        { ...CONNECTED, id: 2, identifierHint: '456' },
+      ]
+      beforeEach(() => {
+        apiGet.mockImplementation((url: string) =>
+          Promise.resolve({ data: url.endsWith('/sessions') ? rows : { ...CONNECTED, remembered: false } }),
+        )
+      })
+
+      it('lists one line per connection with its hint', async () => {
+        renderTab()
+
+        expect(await screen.findByText(/sync\.caisseEpargne\.connectionLabel.*123/)).toBeInTheDocument()
+        expect(screen.getByText(/sync\.caisseEpargne\.connectionLabel.*456/)).toBeInTheDocument()
+      })
+
+      it('shows the identifier field to add another connection while connected', async () => {
+        renderTab()
+
+        expect(screen.queryByLabelText('sync.caisseEpargne.customerId')).not.toBeInTheDocument()
+        fireEvent.click(await screen.findByText('sync.caisseEpargne.addConnection'))
+
+        expect(screen.getByLabelText('sync.caisseEpargne.customerId')).toBeInTheDocument()
+      })
+
+      it('disconnects one connection by id', async () => {
+        apiDelete.mockResolvedValue({ data: { removed: true, bankSessionRevoked: false, message: 'm' } })
+        renderTab()
+
+        await screen.findByText(/connectionLabel.*456/)
+        fireEvent.click(screen.getAllByLabelText('sync.caisseEpargne.clearSession')[1])
+        expect(apiDelete).not.toHaveBeenCalled()
+        fireEvent.click(await screen.findByText('sync.caisseEpargne.disconnectConfirmAction'))
+
+        await waitFor(() =>
+          expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session', { params: { sessionId: 2 } }),
+        )
+      })
+
+      it('still lists expired connections so they can be removed', async () => {
+        const expired = rows.map((row) => ({ ...row, isActive: false }))
+        apiGet.mockImplementation((url: string) =>
+          Promise.resolve({
+            data: url.endsWith('/sessions')
+              ? expired
+              : { ...CONNECTED, isActive: false, remembered: false, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED' },
+          }),
+        )
+        renderTab()
+
+        expect(await screen.findByText(/connectionLabel.*123/)).toBeInTheDocument()
+        const items = screen.getAllByRole('listitem').filter((li) => /connectionLabel/.test(li.textContent ?? ''))
+        expect(items).toHaveLength(2)
+        for (const item of items) expect(item).toHaveTextContent('sync.caisseEpargne.errors.sessionExpired')
+        expect(screen.getAllByLabelText('sync.caisseEpargne.clearSession')).toHaveLength(2)
+      })
+    })
   })
 })

@@ -1310,6 +1310,8 @@ export type CaisseEpargneErrorCode =
 
 /** Mirrors `CaisseEpargneSyncService.SessionStatusResponse`. */
 export interface CaisseEpargneSessionStatus {
+  /** The connection's row id; absent in the aggregate status and when there is no connection. */
+  id?: number | null
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
@@ -1319,6 +1321,12 @@ export interface CaisseEpargneSessionStatus {
   unsupportedCount: number
   /** An identifier is stored (encrypted): an empty one at initiate reuses it. Never the value. */
   remembered?: boolean
+  /** Last 3 characters of the stored identifier, to tell connections apart; absent when none is stored. */
+  identifierHint?: string | null
+  /** Sync answer only, when the executor refused some connections: how many were queued. */
+  scheduledCount?: number | null
+  /** Sync answer only, when the executor refused some connections: how many were not queued. */
+  refusedCount?: number | null
 }
 
 /**

@@ -37,6 +37,7 @@ pub fn register(routes: &mut Routes) {
         .post("/api/caisse-epargne/auth/complete", complete)
         .post("/api/caisse-epargne/sync", sync_now)
         .get("/api/caisse-epargne/status", status)
+        .get("/api/caisse-epargne/sessions", sessions)
         .delete("/api/caisse-epargne/session", clear);
 }
 
@@ -63,7 +64,8 @@ async fn initiate(
 }
 
 /// One call to the sidecar, no retry. A remembered identifier the bank rejects is forgotten, so
-/// it is never submitted again.
+/// it is never submitted again. An identifier one of the member's connections already holds
+/// replaces that connection once approved; any other adds a connection.
 async fn initiate_auth(
     state: &AppState,
     customer_id: Option<&str>,
@@ -87,9 +89,15 @@ async fn initiate_auth(
         if let (Err(e), Some(stored)) = (&result, &stored)
             && bpce::rejects_identifier(&BANK, e)
         {
-            bpce::forget_customer_id(state, &BANK, member_id, &stored.ciphertext)
-                .await
-                .map_err(|_| e.clone())?;
+            bpce::forget_customer_id(
+                state,
+                &BANK,
+                member_id,
+                stored.session_id,
+                &stored.ciphertext,
+            )
+            .await
+            .map_err(|_| e.clone())?;
         }
         result
     };
@@ -121,8 +129,16 @@ async fn status(State(state): State<AppState>, auth: Auth) -> AppResult<Response
     web::status(&state, &BANK, auth.member_id).await
 }
 
-async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<Response> {
-    web::clear(&state, &BANK, auth.member_id).await
+async fn sessions(State(state): State<AppState>, auth: Auth) -> AppResult<Response> {
+    web::sessions(&state, &BANK, auth.member_id).await
+}
+
+async fn clear(
+    State(state): State<AppState>,
+    auth: Auth,
+    query: web::SessionIdQuery,
+) -> AppResult<Response> {
+    web::clear(&state, &BANK, auth.member_id, query).await
 }
 
 /// Turns this bank's persisted in-flight syncs into retryable failures at startup.
