@@ -178,6 +178,7 @@ async fn upsert_config(
             tax_rate_pct: req.tax_rate_pct,
             ceiling: req.ceiling,
         },
+        state.clock.now(),
     )
     .await?;
     account.account_type = if product == SavingsProduct::Lep {
@@ -215,7 +216,7 @@ pub async fn projection(
     let account = accounts::get_or_throw(&mut conn, id, auth.member_id).await?;
     let config = model::find_by_account(&mut conn, id)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("No savings config for account {id}")))?;
+        .ok_or_else(|| AppError::NotFound("No savings config for this account".into()))?;
     Ok(axum::Json(
         interest::compute_projection(&mut conn, &account, &config, state.clock.today()).await?,
     ))

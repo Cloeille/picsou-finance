@@ -387,7 +387,7 @@ pub(crate) async fn soft_delete(
 ) -> AppResult<()> {
     // The fund-code unique indexes do not exclude soft-deleted rows, and a sync would recreate
     // the account of a fund it has not seen: detach and tombstone the funds.
-    detach_scpi_funds(&mut *conn, account.id, member_id).await?;
+    detach_scpi_funds(&mut *conn, account.id, member_id, now).await?;
     // ON DELETE SET NULL never fires on a soft delete.
     db::query("UPDATE debt SET linked_account_id = NULL WHERE linked_account_id = $1")
         .bind(account.id)

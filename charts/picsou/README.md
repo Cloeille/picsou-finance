@@ -466,7 +466,8 @@ missing from the chart with volumes, networks, `init` or more variables needs a
 chart change by hand.
 Every sidecar the chart already lists is checked against its own entry, and
 reported as `drift` when the entry misses what Compose has: volumes without
-`persistence.enabled`, `init: true` without `shareProcessNamespace: true`, or a
+`persistence.enabled`, `init: true` without `shareProcessNamespace: true`,
+`shm_size` without `shm.sizeLimit`, or a
 variable in neither `env` nor `extraEnv`. Compose networks are not compared:
 NetworkPolicies isolate every sidecar the same way. Other unsupported keys still
 warn. These checks detect missing chart capabilities, not equivalence of individual
@@ -499,7 +500,11 @@ are left out of the published chart until it supports them.
 
 Enabled by default, they mirror the Compose isolation: only the app pod may reach
 the sidecars, and only the app and the migration Job may reach the bundled
-PostgreSQL. Sidecars keep unrestricted egress to their providers. To also
+PostgreSQL. Sidecars keep unrestricted egress to their providers, except `amex-auth`: a
+member drives a browser in that pod, so it only gets DNS and public HTTPS (TCP 443), with
+private (`10/8`, `172.16/12`, `192.168/16`), link-local (`169.254/16`, cloud metadata), CGNAT and
+loopback ranges blocked, which covers the usual pod and service CIDRs. Tune it with
+`networkPolicy.amexEgress` (`dnsNamespace`, `extraBlockedCidrs`, `enabled`). To also
 restrict who reaches the app, list the ingress controller in
 `networkPolicy.appIngressFrom`. For database backups, use `kubectl exec` into
 the PostgreSQL pod as shown under Upgrades; separate backup pods are blocked.
@@ -580,3 +585,6 @@ See [`values.yaml`](values.yaml), every key is commented. The main ones:
 | `externalDatabase.*` | | Connection to your own PostgreSQL |
 | `migrationJob.enabled` | `true` | Pre-upgrade migrate and verify Job |
 | `networkPolicy.enabled` | `true` | Restrict access to sidecars and database |
+| `networkPolicy.amexEgress.enabled` | `true` | Limit `amex-auth` egress to DNS and public HTTPS |
+| `networkPolicy.amexEgress.dnsNamespace` | `kube-system` | Namespace of the cluster DNS |
+| `networkPolicy.amexEgress.extraBlockedCidrs` | `[]` | Extra CIDRs `amex-auth` may not reach |

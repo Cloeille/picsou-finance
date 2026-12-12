@@ -1,5 +1,6 @@
 //! SavingsProduct, RateBasis, RegulatedRates and SavingsInterestConfigRepository.
 
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -88,13 +89,17 @@ pub async fn configured_accounts(db: impl DbExec<'_>, ids: &[i64]) -> sqlx::Resu
     .await
 }
 
-pub async fn upsert(db: impl DbExec<'_>, config: &SavingsConfig) -> sqlx::Result<()> {
+pub async fn upsert(
+    db: impl DbExec<'_>,
+    config: &SavingsConfig,
+    at: DateTime<Utc>,
+) -> sqlx::Result<()> {
     crate::db::query(
-        "INSERT INTO savings_interest_config (account_id, product, annual_rate, rate_basis, tax_rate_pct, ceiling) \
-         VALUES ($1, $2, $3, $4, $5, $6) \
+        "INSERT INTO savings_interest_config (account_id, product, annual_rate, rate_basis, tax_rate_pct, ceiling, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7) \
          ON CONFLICT (account_id) DO UPDATE SET product = EXCLUDED.product, annual_rate = EXCLUDED.annual_rate, \
          rate_basis = EXCLUDED.rate_basis, tax_rate_pct = EXCLUDED.tax_rate_pct, ceiling = EXCLUDED.ceiling, \
-         updated_at = NOW()",
+         updated_at = EXCLUDED.updated_at",
     )
     .bind(config.account_id)
     .bind(config.product)
@@ -102,6 +107,7 @@ pub async fn upsert(db: impl DbExec<'_>, config: &SavingsConfig) -> sqlx::Result
     .bind(config.rate_basis)
     .bind(config.tax_rate_pct)
     .bind(config.ceiling)
+    .bind(at)
     .execute(db)
     .await
     .map(drop)

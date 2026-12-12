@@ -1007,6 +1007,7 @@ async fn mfa_enrollment_requires_desktop_lock_and_autologin_refuses_mfa_users() 
         &app.state.db,
         picsou::setup_auth::settings::DESKTOP_LOCK_ENABLED,
         "false",
+        app.state.clock.now(),
     )
     .await
     .unwrap();
@@ -1021,6 +1022,7 @@ async fn mfa_enrollment_requires_desktop_lock_and_autologin_refuses_mfa_users() 
         &app.state.db,
         picsou::setup_auth::settings::DESKTOP_LOCK_ENABLED,
         "true",
+        app.state.clock.now(),
     )
     .await
     .unwrap();

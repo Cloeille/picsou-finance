@@ -3,6 +3,7 @@ import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { useConnectivityStore } from '@/stores/connectivity-store'
 import { useProfileStore } from '@/stores/profile-store'
+import { managedMemberId } from '@/lib/managed-member'
 import { getErrorCode } from '@/lib/errors'
 import { markSsoRevalidate } from '@/lib/sso-revalidate'
 
@@ -53,10 +54,9 @@ const ADMIN_INSTANCE_PATH = /^\/?(?:family\/members|admin)(?:$|[/?#])/
 // rejects it for activated members), so gating on role here keeps a stale persisted
 // activeMemberId from ever affecting a regular member's requests.
 api.interceptors.request.use((config) => {
-  const { activeMemberId } = useProfileStore.getState()
-  const isAdmin = useAuthStore.getState().user?.role === 'ADMIN'
-  if (isAdmin && activeMemberId && !ADMIN_INSTANCE_PATH.test(config.url ?? '')) {
-    config.params = { ...config.params, memberId: activeMemberId }
+  const memberId = managedMemberId()
+  if (memberId !== null && !ADMIN_INSTANCE_PATH.test(config.url ?? '')) {
+    config.params = { ...config.params, memberId }
   }
   return config
 })

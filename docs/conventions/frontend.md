@@ -255,17 +255,12 @@ and `px-4`, and the associated action button should be full-width on mobile
 then at least `min-w-36` on desktop. Avoid local `p-2`, `px-2 py-1.5`, and
 `text-xs` on these rows.
 
-Transitions must name the animated properties explicitly. Do not use
-`transition-all`; prefer bounded values such as
-`transition-[border-color,background-color,color]`, `transition-[width]`, or
-`transition-transform`.
+Transitions name the animated properties (`layer-guardrails.test.ts` refuses `transition-all`).
 
 #### Focus styling
 
-Picsou uses a centralized `:focus-visible` ring in `index.css` for keyboard focus
-on interactive elements. Avoid one-off `focus:*`, `focus-visible:*`,
-`group-focus:*`, or `focus-within:*` Tailwind classes on normal controls unless a
-component needs to become visible only when focused, such as a skip link.
+Keyboard focus is the central `:focus-visible` ring of `index.css`; `layout-guardrails.test.ts`
+refuses one-off focus classes outside skip links.
 
 #### Page layout
 
@@ -298,7 +293,7 @@ Use icons from `@phosphor-icons/react` as direct JSX components (e.g., `<PencilS
 - Keys are nested by feature (`common.errors.network`).
 - All user-visible text must use `useTranslation()` — no hardcoded strings in any language.
 - A label followed by a value renders through `t('common.labelColon', { label: t('…') })`, never `{t('…')}:`. French needs a space before the colon.
-- Counts use i18next plurals (`_one` / `_other` suffixes, or the base key as singular), and the caller passes `count`.
+- Counts use i18next plurals with explicit suffixes (`_one`, `_other`, plus `_many` where the locale has it), and the caller passes `count`. Never use the base key as the singular: when a form is missing, i18next falls back to the base key, so French `count: 1000000` (category `many`) would show the singular. With `_one` and `_other` only, the missing `_many` falls back to `_other`.
 - French copy uses "vous", including imperatives ("Saisissez", "Réessayez").
 - Date/number formatting via `Intl.*` through the `frontend/src/lib/utils.ts` helpers (`formatDate`…), which resolve the active locale via `getLocale()`.
 - **Amounts go through `<CurrencyDisplay>` or `useMoney()` (`frontend/src/hooks/use-money.ts`), never through `Intl` directly.** Privacy mode blanks every amount on screen, so a figure formatted outside that path stays legible during a demo. The raw formatter is private for that reason, and `frontend/src/lib/money-guard.test.ts` fails the build on a hand-built currency format, a `€` in JSX, or an amount-shaped value printed bare. See [`docs/features/privacy-mode.md`](../features/privacy-mode.md).
@@ -348,7 +343,7 @@ e2e specs (which need a browser) and fail. Keep unit tests under `src/`, e2e und
 - **Never hardcode `rounded-full` / `rounded-xl` / `rounded-2xl` on interactive text controls** (buttons, filter chips, tabs, segmented items, menu items) or use a `rounded-full` className to override a shadcn primitive. Shape follows the `--radius` theme and lives in the `components/ui` primitives. `rounded-full` is only for avatars, switches, badges, and status dots.
 - **Never use icon libraries other than `@phosphor-icons/react`.**
 - **Never hardcode user-visible strings** — always use `useTranslation()`.
-- **Never use CSS modules, styled-components, or inline style objects** — Tailwind only.
+- Tailwind only: `style-guardrails.test.ts` refuses CSS modules, CSS-in-JS and constant style objects; `style` is for values computed at render.
 - **Never call `Math.random()`/`Date.now()` in render** — lazy `useState(() => …)` initializer (React Compiler `purity`).
 - **Never seed/reset form state in a `useEffect(…, [open])`** — use the key-remount + lazy-init pattern (`set-state-in-effect`).
 - **Never use RHF `watch('x')`** — use `useWatch({ control, name: 'x' })` (`incompatible-library`).

@@ -418,7 +418,6 @@ export function GoalsPage() {
                     required
                     value={form.targetAmount}
                     onChange={(e) => setForm((f) => ({ ...f, targetAmount: e.target.value }))}
-                    placeholder="50000"
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -441,7 +440,6 @@ export function GoalsPage() {
                       required
                       value={form.monthlyAmount}
                       onChange={(e) => setForm((f) => ({ ...f, monthlyAmount: e.target.value }))}
-                      placeholder="300"
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
@@ -450,7 +448,6 @@ export function GoalsPage() {
                       id="goal-return"
                       value={form.expectedReturn}
                       onChange={(e) => setForm((f) => ({ ...f, expectedReturn: e.target.value }))}
-                      placeholder="7.5"
                     />
                   </div>
                 </div>
