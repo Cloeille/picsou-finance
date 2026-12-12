@@ -1,6 +1,6 @@
 # Feature: Portfolio diversification (sector + geography)
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-05
 
 ## Context
 
@@ -105,6 +105,31 @@ For an ETF whose profile carries positive slices on an axis (`SECTOR` or `COUNTR
   from the share's ISIN prefix (validated with `openfigi::is_isin`, skipping Boursorama lookup when
   an ISIN is already known even if supranational such as `XS…`, and otherwise reading Boursorama's
   quote page `fv_code_isin` after verifying `fv_symb_societe`).
+- **A share held under its ISIN** (the ticker is the ISIN: OpenFIGI found nothing that quotes it,
+  or a plan connector keyed the position on its ISIN) has no symbol the chart endpoint knows, so
+  `instrument_type` cannot say what it is, and no fund publishes a composition for it. Once the
+  composition providers have answered nothing, `get_insight` reads its type from what Yahoo's
+  search indexes under that ISIN (`isin_listing`, the quotes' `quoteType`), and its sector from
+  the same answer: an ISIN names one security, so no symbol has to match and the first listing
+  that carries a sector gives it. The insight carries that sector to `refresh_one`
+  (`listing_sector`, not serialised), so it is not asked for a second time: a second search
+  could fail and leave the share `OK` without the sector that had just been read. The country is
+  the ISIN prefix. Three guards keep a fund from getting a share's profile, since Yahoo files an
+  exchange-traded commodity or note as `EQUITY` on some exchanges. The composition is asked
+  first, so a fund held under its ISIN keeps its look-through whatever its listings are called. A
+  fund on **any** listing is a fund (`EQUITY` on one exchange, `MUTUALFUND` or `ETF` on another):
+  without a composition such a line is recorded as an `ETF` with no data. And `EQUITY` alone is
+  believed only when a listing carries a sector, as a share's does and a commodity's does not:
+  otherwise the type stays `UNKNOWN`. Either way the line stays in the list to classify, where a
+  share's profile would have filed all of it under the country of its ISIN. An unlisted fund
+  (an OPCVM Yahoo files as `MUTUALFUND`) therefore shows the `ETF` badge with no data. The same
+  lookup serves a line that knows its ISIN but whose ticker Yahoo does not chart: its type is read
+  from the ISIN, with its sector. A share typed by its ticker's chart that knows its ISIN is
+  another case: `refresh_one` asks `equity_sector` with the ISIN once the ticker gave no sector.
+  Only an ISIN whose check digit holds is searched. Profiles that know their ISIN and
+  were left `NO_DATA` with type `UNKNOWN` before this are made due once at startup by
+  `schedule_isin_share_profile_recheck` (`app_setting` key
+  `security_profile.isin_share_fix_v1_done`); without it they would wait out the 30-day refresh.
 - **Existing profiles** written before these fixes are queued once at startup by
   `schedule_security_profile_recheck` (atomically claiming `app_setting` key
   `security_profile.composition_fix_v1_done` inside a transaction): it staggers `refreshed_at` in
@@ -308,7 +333,11 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
   shares applied once, `N_eff` on concentrated vs even portfolios, `EXPOSURE` vs `MIXED`, a line
   the provider files as real estate left out, the member's tier beating the provider's
 - `tests/integration/accounts/analysis.rs` — a tracked account as one line spread by its profile,
-  merged with a held line, unclassified while unlinked, left out when overridden out of equity
+  merged with a held line, unclassified while unlinked, left out when overridden out of equity; a
+  share held under its ISIN classified from its Yahoo listing, without a chart call; a share
+  whose ticker Yahoo does not chart classified by its known ISIN
+- `tests/integration/market/runners.rs` — the one-shot recheck of the `NO_DATA` profiles that
+  know their ISIN, due at once and applied once
 - `DiversificationSection.test.tsx`, `e2e/analysis.spec.ts`
 
 ## Links

@@ -1,6 +1,6 @@
 # Feature: Security Insight (asset type + ETF composition)
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-05
 
 ## Context
 
@@ -20,7 +20,16 @@ Boursorama + justETF, then caches the result in memory for a few days.
   (`ETF`/`MUTUALFUND` → `ETF`, `EQUITY` → `STOCK`, `CRYPTOCURRENCY` → `CRYPTO`, else
   `UNKNOWN`). When `assetType` is `UNKNOWN` and an ISIN is known (or the ticker itself has ISIN
   shape, which Yahoo's chart endpoint rejects), `get_insight` still queries the ETF composition
-  providers and upgrades `assetType` to `ETF` if a composition or fund facts come back.
+  providers and upgrades `assetType` to `ETF` if a composition or fund facts come back. When
+  that still leaves `UNKNOWN` and an ISIN is known (the line's own, or the ticker itself), the
+  type is the `quoteType` Yahoo's search gives the listings it indexes under that ISIN, mapped the
+  same way: a share held under its ISIN, or under a ticker Yahoo does not chart, is a `STOCK`.
+  Only an ISIN whose check digit holds (`normalize_isin`) is searched, so a 12-character symbol
+  is never taken for one. Yahoo files an exchange-traded commodity as `EQUITY` on some exchanges,
+  so a fund type on any listing wins (an `ETF` without a composition), and `EQUITY` alone is
+  believed only when a listing carries a sector, as a share's does; that sector travels with the
+  insight (`listing_sector`, not serialised) for the profile refresh. Otherwise the type stays
+  `UNKNOWN`.
 - **Composition** — the service iterates the registered `EtfCompositionProvider`s; the
   first whose `supports(ticker, name)` matches and whose `fetch(...)` returns a
   composition with **any** data supplies the breakdown, while fund facts come from whichever
@@ -83,7 +92,7 @@ Backend:
 - `backend-rs/src/accounts/analysis/seams.rs` — port: `supports(ticker, name)` + `fetch(ticker, name) → Optional<EtfComposition>`.
 - `backend-rs/src/market/boursorama.rs` — **the** composition adapter (symbol resolution → composition page → parse). WebClient with `followRedirect(false)` and a 16 MB in-memory limit.
 - `backend-rs/src/market/boursorama.rs` — FR→key maps for ~11 sectors and the common countries; accent-insensitive normalisation; verbatim passthrough on miss.
-- `backend-rs/src/market/yahoo.rs` — `getInstrumentType(ticker)` + `instrumentType` on the `Meta` record.
+- `backend-rs/src/market/yahoo.rs` — `getInstrumentType(ticker)` + `instrumentType` on the `Meta` record; `isin_listing(isin)` reads the search quotes' `quoteType` and sector for a line held under its ISIN.
 - `backend-rs/src/accounts/security.rs`, `EtfComposition.java` (adds `source` + `asOf`), `WeightedSlice.java`.
 
 Frontend:
@@ -107,8 +116,9 @@ HoldingDetailSheet (open)
        → SecurityInsightService.getInsight()
           ├─ cache hit (by uppercased ticker)? → return
           ├─ classify(): CoinGecko? → CRYPTO | Yahoo instrumentType → ETF/STOCK/CRYPTO/UNKNOWN
-          └─ if ETF: first supporting EtfCompositionProvider.fetch() → pre-aggregated EtfComposition
-                      └─ Boursorama: /recherche → 302 /cours/{SYMBOL}/ → composition page → parse
+          ├─ if ETF: first supporting EtfCompositionProvider.fetch() → pre-aggregated EtfComposition
+          │           └─ Boursorama: /recherche → 302 /cours/{SYMBOL}/ → composition page → parse
+          └─ still UNKNOWN and an ISIN is known: Yahoo search quoteType of that ISIN's listing
        → cache + return SecurityInsightResponse
   → HoldingInsightSection: type badge (+ 3 breakdowns for ETF, line or block view, Others remainder, source/asOf)
 ```
@@ -169,6 +179,9 @@ HoldingDetailSheet (open)
 - `SecurityInsightServiceTest` — crypto/equity/unknown classification, ETF composition via
   the provider, null composition when no provider resolves data, non-ETF skips the
   provider, caching.
+- `tests/integration/accounts/security.rs` — a share asked by its ISIN is a `STOCK` (a quote
+  Yahoo does not index itself is ignored); an ISIN with a fund listing, or filed as `EQUITY`
+  without a sector, is not.
 - `HoldingInsightSection.test.tsx` — three breakdowns from a mock ETF composition, the `Others`
   remainder, country/sector key translation (with verbatim fallback), the **block/line view
   toggle** (three `PartitionBar`s in line view vs three card grids in block view, CSS palette
