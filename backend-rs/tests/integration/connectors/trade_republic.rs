@@ -1177,16 +1177,16 @@ async fn csv_import_books_sells_titres_and_crypto_as_transfer_and_respects_categ
         json!({ "inserted": 4, "skipped": 0, "nonEur": 0 })
     );
 
-    let legs: Vec<(String, i64, Decimal, String, String, Option<String>, i64)> =
-        picsou::db::query_as(
-            "SELECT t.external_id, t.account_id, t.amount, t.tx_type::text, c.kind::text, c.slug, c.member_id \
-             FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
-             WHERE t.external_id IN ('sell-cto-1_cash', 'sell-cto-1_inv', 'buy-crypto-1_cash', 'buy-crypto-1_inv') \
-             ORDER BY t.external_id",
-        )
-        .fetch_all(&app.state.db)
-        .await
-        .unwrap();
+    type TradeLegRow = (String, i64, Decimal, String, String, Option<String>, i64);
+    let legs: Vec<TradeLegRow> = picsou::db::query_as(
+        "SELECT t.external_id, t.account_id, t.amount, t.tx_type::text, c.kind::text, c.slug, c.member_id \
+         FROM \"transaction\" t JOIN category c ON c.id = t.category_id \
+         WHERE t.external_id IN ('sell-cto-1_cash', 'sell-cto-1_inv', 'buy-crypto-1_cash', 'buy-crypto-1_inv') \
+         ORDER BY t.external_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
     assert_eq!(
         legs,
         vec![
