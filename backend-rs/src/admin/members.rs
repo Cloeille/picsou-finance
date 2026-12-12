@@ -62,9 +62,10 @@ pub async fn unlink_identities(
         .execute(&mut tx)
         .await?;
     crate::db::query(
-        "UPDATE app_user SET token_version = token_version + 1, updated_at = now() WHERE id = $1",
+        "UPDATE app_user SET token_version = token_version + 1, updated_at = $2 WHERE id = $1",
     )
     .bind(target.id)
+    .bind(state.clock.now())
     .execute(&mut tx)
     .await?;
     crate::db::query(

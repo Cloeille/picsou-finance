@@ -90,7 +90,7 @@ pub async fn enable_integration(state: &AppState, key: &str) -> AppResult<()> {
     if !INTEGRATIONS.contains(&key) {
         return Err(AppError::BadRequest(format!("Unknown integration: {key}")));
     }
-    settings::upsert(&state.db, &integration_key(key), "true").await?;
+    settings::upsert(&state.db, &integration_key(key), "true", state.clock.now()).await?;
     tracing::info!("setup.integration.enabled key={key}");
     Ok(())
 }
@@ -395,7 +395,13 @@ pub(crate) fn mark_complete_cached(state: &AppState) {
 }
 
 pub async fn mark_complete(state: &AppState) -> AppResult<()> {
-    settings::upsert(&state.db, settings::SETUP_STATE, "COMPLETE").await?;
+    settings::upsert(
+        &state.db,
+        settings::SETUP_STATE,
+        "COMPLETE",
+        state.clock.now(),
+    )
+    .await?;
     mark_complete_cached(state);
     Ok(())
 }
@@ -585,12 +591,25 @@ pub async fn enable_banking_config(
     }
     require_not_complete(&state).await?;
     let app_id = req.application_id.unwrap_or_default();
-    settings::upsert(&state.db, settings::ENABLEBANKING_APP_ID, &app_id).await?;
-    settings::upsert(&state.db, settings::ENABLEBANKING_KEY_ID, &app_id).await?;
+    settings::upsert(
+        &state.db,
+        settings::ENABLEBANKING_APP_ID,
+        &app_id,
+        state.clock.now(),
+    )
+    .await?;
+    settings::upsert(
+        &state.db,
+        settings::ENABLEBANKING_KEY_ID,
+        &app_id,
+        state.clock.now(),
+    )
+    .await?;
     settings::upsert(
         &state.db,
         settings::ENABLEBANKING_REDIRECT_URI,
         &req.redirect_uri.unwrap_or_default(),
+        state.clock.now(),
     )
     .await?;
     tracing::info!("setup.integration.enablebanking.configured");

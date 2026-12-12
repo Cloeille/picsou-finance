@@ -549,7 +549,13 @@ pub async fn update_sync_schedule(
 ) -> AppResult<StatusCode> {
     let times = req.parsed().unwrap_or_default();
     let value = catch_up::format_sync_times(&times);
-    settings::upsert(&state.db, catch_up::DAILY_SYNC_TIMES_KEY, &value).await?;
+    settings::upsert(
+        &state.db,
+        catch_up::DAILY_SYNC_TIMES_KEY,
+        &value,
+        state.clock.now(),
+    )
+    .await?;
     tracing::info!("admin.sync_schedule.updated times={value}");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -640,12 +646,25 @@ pub async fn update_enable_banking(
     Json(req): Json<EnableBankingRequest>,
 ) -> AppResult<StatusCode> {
     let app_id = req.application_id.unwrap_or_default();
-    settings::upsert(&state.db, settings::ENABLEBANKING_APP_ID, &app_id).await?;
-    settings::upsert(&state.db, settings::ENABLEBANKING_KEY_ID, &app_id).await?;
+    settings::upsert(
+        &state.db,
+        settings::ENABLEBANKING_APP_ID,
+        &app_id,
+        state.clock.now(),
+    )
+    .await?;
+    settings::upsert(
+        &state.db,
+        settings::ENABLEBANKING_KEY_ID,
+        &app_id,
+        state.clock.now(),
+    )
+    .await?;
     settings::upsert(
         &state.db,
         settings::ENABLEBANKING_REDIRECT_URI,
         &req.redirect_uri.unwrap_or_default(),
+        state.clock.now(),
     )
     .await?;
     tracing::info!("setup.integration.enablebanking.configured");
@@ -729,6 +748,7 @@ pub async fn toggle_integration(
         &state.db,
         &integration_key(&key),
         if enabled { "true" } else { "false" },
+        state.clock.now(),
     )
     .await?;
     tracing::info!(
@@ -832,21 +852,34 @@ pub async fn update_ai(
         }
     };
     if host_changed {
-        settings::upsert(&mut tx, AI_API_KEY, "").await?;
+        settings::upsert(&mut tx, AI_API_KEY, "", state.clock.now()).await?;
     }
-    settings::upsert(&mut tx, AI_PROVIDER, &provider).await?;
-    settings::upsert(&mut tx, AI_MODEL, req.model.as_deref().unwrap_or_default()).await?;
+    settings::upsert(&mut tx, AI_PROVIDER, &provider, state.clock.now()).await?;
+    settings::upsert(
+        &mut tx,
+        AI_MODEL,
+        req.model.as_deref().unwrap_or_default(),
+        state.clock.now(),
+    )
+    .await?;
     settings::upsert(
         &mut tx,
         AI_BASE_URL,
         req.base_url.as_deref().unwrap_or_default(),
+        state.clock.now(),
     )
     .await?;
     if let Some(key) = key {
-        settings::upsert(&mut tx, AI_API_KEY, &key).await?;
+        settings::upsert(&mut tx, AI_API_KEY, &key, state.clock.now()).await?;
     }
     if let Some(n) = req.max_concurrency {
-        settings::upsert(&mut tx, AI_MAX_CONCURRENCY, &n.to_string()).await?;
+        settings::upsert(
+            &mut tx,
+            AI_MAX_CONCURRENCY,
+            &n.to_string(),
+            state.clock.now(),
+        )
+        .await?;
     }
     tx.commit().await?;
     tracing::info!(
