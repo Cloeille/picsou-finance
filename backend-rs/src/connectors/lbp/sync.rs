@@ -653,9 +653,22 @@ async fn execute(state: &AppState, job: SyncJob) {
     })
     .await;
     match outcome {
-        Ok(Some(accounts)) => tracing::info!(
-            "La Banque Postale sync completed (member={member_id}; accounts={accounts})"
-        ),
+        Ok(Some(accounts)) => {
+            tracing::info!(
+                "La Banque Postale sync completed (member={member_id}; accounts={accounts})"
+            );
+            // Back-propagate the ledger into the balance curves of this bank's accounts. A
+            // failure is logged and never fails the sync.
+            if let Err(e) = crate::ledger::reconstruct::reconstruct_provider_accounts(
+                state, member_id, "lbp_", PROVIDER,
+            )
+            .await
+            {
+                tracing::warn!(
+                    "La Banque Postale post-commit history reconstruction failed (member={member_id}): {e}"
+                );
+            }
+        }
         Ok(None) => {
             tracing::info!("Discarded stale La Banque Postale sync result (member={member_id})");
         }
