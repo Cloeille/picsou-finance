@@ -17,6 +17,8 @@ use crate::ledger::model::RecurringCadence;
 use crate::ledger::sync_values::lines_close;
 use crate::native_sidecars::common::read_capped_bytes;
 
+use super::history::{self, HistoryPoint};
+
 const CLIENT_ID: &str = "3j13mdv6j1hilb53thbf2bbk58";
 const COGNITO_CONTENT_TYPE: &str = "application/x-amz-json-1.1";
 const COGNITO_INITIATE_TARGET: &str = "AWSCognitoIdentityProviderService.InitiateAuth";
@@ -247,6 +249,8 @@ pub(super) struct Snapshot {
     pub scheduled_payment_eur: Option<Decimal>,
     pub scheduled_payment_cadence: Option<RecurringCadence>,
     pub supports: Vec<Support>,
+    /// The provider's balance series, `None` when it could not be read.
+    pub history: Option<Vec<HistoryPoint>>,
 }
 
 fn parse_scheduled_payment(
@@ -274,7 +278,11 @@ fn parse_scheduled_payment(
     }
 }
 
-async fn get_json<T: DeserializeOwned>(client: &Client, url: &str, token: &str) -> AppResult<T> {
+pub(super) async fn get_json<T: DeserializeOwned>(
+    client: &Client,
+    url: &str,
+    token: &str,
+) -> AppResult<T> {
     let res = client
         .get(url)
         .bearer_auth(token)
@@ -355,6 +363,7 @@ fn assemble(
         scheduled_payment_eur,
         scheduled_payment_cadence,
         supports,
+        history: None,
     })
 }
 
@@ -364,6 +373,7 @@ pub(super) async fn fetch(
     token: &str,
 ) -> AppResult<Vec<Snapshot>> {
     let base = api_base.trim_end_matches('/');
+    let user_id = history::user_id(token);
     let contracts: Vec<Contract> = get_json(client, &format!("{base}/v2/contracts"), token).await?;
     let mut seen = HashSet::new();
     let mut result = Vec::with_capacity(contracts.len());
@@ -394,7 +404,11 @@ pub(super) async fn fetch(
             token,
         )
         .await?;
-        result.push(assemble(contract, compartment, supports)?);
+        let compartment_id = compartment.id;
+        let mut snapshot = assemble(contract, compartment, supports)?;
+        snapshot.history =
+            history::read(client, base, user_id.as_deref(), id, compartment_id, token).await;
+        result.push(snapshot);
     }
     if result.is_empty() {
         return Err(incomplete());
