@@ -217,21 +217,21 @@ export function SyncPage() {
               const active = tab === id
               return (
                 <Fragment key={id}>
-                <button
-                  role="tab"
-                  type="button"
-                  {...mobileTablist.getTabProps(id, index)}
-                  className={cn(
-                    'inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-colors',
-                    active
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border/60 bg-card text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <Icon className="size-4 shrink-0" />
-                  <span>{t(labelKey)}</span>
-                  {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
-                </button>
+                  <button
+                    role="tab"
+                    type="button"
+                    {...mobileTablist.getTabProps(id, index)}
+                    className={cn(
+                      'inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-colors',
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border/60 bg-card text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    <span>{t(labelKey)}</span>
+                    {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
+                  </button>
                   {id === spacerAfterId && <div aria-hidden="true" className="mx-0.5 w-px self-stretch bg-border/60" />}
                 </Fragment>
               )
@@ -253,22 +253,22 @@ export function SyncPage() {
               const active = tab === id
               return (
                 <Fragment key={id}>
-                <button
-                  role="tab"
-                  type="button"
-                  {...desktopTablist.getTabProps(id, index)}
-                  className={cn(
-                    'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
-                    active
-                      ? 'bg-muted font-semibold text-foreground'
-                      : 'font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                  )}
-                >
-                  <Icon className={cn('size-4 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')} />
-                  <span className="truncate">{t(labelKey)}</span>
-                  {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
-                </button>
-                {id === spacerAfterId && <div aria-hidden="true" className="my-1 border-t border-border/60" />}
+                  <button
+                    role="tab"
+                    type="button"
+                    {...desktopTablist.getTabProps(id, index)}
+                    className={cn(
+                      'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
+                      active
+                        ? 'bg-muted font-semibold text-foreground'
+                        : 'font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                    )}
+                  >
+                    <Icon className={cn('size-4 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')} />
+                    <span className="truncate">{t(labelKey)}</span>
+                    {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
+                  </button>
+                  {id === spacerAfterId && <div aria-hidden="true" className="my-1 border-t border-border/60" />}
                 </Fragment>
               )
             })
