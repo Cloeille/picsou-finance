@@ -303,6 +303,14 @@ static SECTION_PATTERNS: LazyLock<[(&'static str, Regex); 6]> = LazyLock::new(||
     ]
 });
 
+static DASHBOARD_LIST_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)</ul\s*>|<ul(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?>"#).unwrap()
+});
+
+static OTHER_ACCOUNTS_ATTR_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)"[^"]*"|'[^']*'|(?P<marker>\sdata-summary-others)[\s=>]"#).unwrap()
+});
+
 static ACCOUNT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?s)/compte/(.*?)?/?(?P<id>[a-f0-9]{32})/?"(.*?)Solde\s:\s(?P<balance>[\d\s\u{00a0}\u{2212}-]+,?\d{0,2})\s€.+?c-info-box__account-label.+?>(?P<name>.+?)</span>.+?c-info-box__account-sub-label.+?>(?P<bank>.+?)</span>"#,
@@ -375,12 +383,47 @@ pub fn is_own_account(bank_label: &str) -> bool {
     OWN_BANK_LABELS.contains(&normalized.trim())
 }
 
+fn other_account_lists(html: &str) -> Vec<&str> {
+    // The checking card may carry a nested list of attached bank cards.
+    let mut blocks = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for tag in DASHBOARD_LIST_TAG_RE.find_iter(html) {
+        if tag.as_str().starts_with("</") {
+            if depth == 0 {
+                continue;
+            }
+            depth -= 1;
+            if depth == 0 {
+                blocks.push(&html[start..tag.start()]);
+            }
+        } else if depth > 0 {
+            depth += 1;
+        } else if OTHER_ACCOUNTS_ATTR_RE
+            .captures_iter(tag.as_str())
+            .any(|attr| attr.name("marker").is_some())
+        {
+            depth = 1;
+            start = tag.end();
+        }
+    }
+    blocks
+}
+
 /// Parse `/dashboard/liste-comptes` HTML. Returns `(in_scope_accounts, skipped_third_party_count)`.
 pub fn parse_dashboard(html: &str) -> Result<(Vec<DashboardAccount>, usize), AccountsFormatError> {
-    if !SECTION_PATTERNS
+    let mut sections: Vec<(&str, Vec<&str>)> = SECTION_PATTERNS
         .iter()
-        .any(|(_, pattern)| pattern.is_match(html))
-    {
+        .map(|(section, pattern)| {
+            let blocks = pattern
+                .captures_iter(html)
+                .map(|cap| cap.get(1).expect("section block").as_str())
+                .collect();
+            (*section, blocks)
+        })
+        .collect();
+    sections.push(("others", other_account_lists(html)));
+    if !sections.iter().any(|(_, blocks)| !blocks.is_empty()) {
         return Err(AccountsFormatError::new(
             FORMAT_CHANGED,
             "Dashboard carried no account section",
@@ -398,9 +441,8 @@ pub fn parse_dashboard(html: &str) -> Result<(Vec<DashboardAccount>, usize), Acc
     let mut accounted_ids: HashSet<String> = HashSet::new();
     let mut third_party: usize = 0;
 
-    for &(section, ref pattern) in SECTION_PATTERNS.iter() {
-        for block_cap in pattern.captures_iter(html) {
-            let block = block_cap.get(1).expect("section block").as_str();
+    for (section, blocks) in sections {
+        for block in blocks {
             for cap in ACCOUNT_RE.captures_iter(block) {
                 let account_id = cap.name("id").expect("id").as_str().to_owned();
                 let name = clean_text(cap.name("name").expect("name").as_str(), 200);
@@ -435,6 +477,18 @@ pub fn parse_dashboard(html: &str) -> Result<(Vec<DashboardAccount>, usize), Acc
                             "Account card {}… has no matching href",
                             &account_id[..account_id.len().min(8)]
                         ),
+                    ));
+                };
+                let section = if section != "others" {
+                    section
+                } else if href.starts_with("/compte/cav/") {
+                    "banking"
+                } else if href.starts_with("/compte/epargne/") {
+                    "savings"
+                } else {
+                    return Err(AccountsFormatError::new(
+                        FORMAT_CHANGED,
+                        "Unsupported BoursoBank account path in the other-accounts section",
                     ));
                 };
                 let kind = account_type(section, &name, &href);

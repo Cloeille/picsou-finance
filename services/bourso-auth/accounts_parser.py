@@ -4,7 +4,7 @@ Three upstream shapes are parsed here:
 
 * the account summary at `/dashboard/liste-comptes`, which is HTML grouped into
   `data-summary-bank` / `-savings` / `-trading` / `-loan` / `-insurance` /
-  `-assurance` / `-child` sections;
+  `-assurance` / `-child` / `-others` sections;
 * the trading board's `accounts/summary/{id}` JSON, which carries the cash, the
   portfolio valuation, the account total and every open position;
 * the identity selector at `/connexion/lister-identites`, which BoursoBank puts
@@ -59,6 +59,12 @@ SECTION_PATTERNS = {
     # belong to the child, not to the holder's net worth.
     "children": re.compile(r"data-summary-child>(.*?)</div>", re.DOTALL),
 }
+_DASHBOARD_LIST_TAG_RE = re.compile(
+    r'''</ul\s*>|<ul(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?>''', re.IGNORECASE
+)
+_OTHER_ACCOUNTS_ATTR_RE = re.compile(
+    r'''"[^"]*"|'[^']*'|(?P<marker>\sdata-summary-others)[\s=>]''', re.IGNORECASE
+)
 
 # Most cards link to `/compte/<kind>/<id>/`; assurance-vie cards drop the
 # trailing slash (`/compte/assurance-vie/<id>`), hence the optional one.
@@ -280,6 +286,26 @@ def is_own_account(bank_label: str) -> bool:
     return _deaccent(bank_label).strip() in OWN_BANK_LABELS
 
 
+def _other_account_lists(html: str) -> list[str]:
+    # A checking card can contain a list of attached bank cards. Read to the
+    # closing tag of the marked list so the next account stays in scope.
+    blocks = []
+    depth = start = 0
+    for tag in _DASHBOARD_LIST_TAG_RE.finditer(html):
+        if tag[0].startswith("</"):
+            if depth == 0:
+                continue
+            depth -= 1
+            if depth == 0:
+                blocks.append(html[start:tag.start()])
+        elif depth:
+            depth += 1
+        elif any(attr["marker"] for attr in _OTHER_ACCOUNTS_ATTR_RE.finditer(tag[0])):
+            start = tag.end()
+            depth = 1
+    return blocks
+
+
 def parse_dashboard(html: str) -> tuple[list[dict[str, Any]], int]:
     """Parse the account summary page.
 
@@ -287,9 +313,10 @@ def parse_dashboard(html: str) -> tuple[list[dict[str, Any]], int]:
     were skipped -- the caller logs that count, because a connector that quietly
     drops accounts is indistinguishable from one that is broken.
     """
-    if not any(pattern.search(html) for pattern in SECTION_PATTERNS.values()):
-        # Every real dashboard carries at least the banking section. None at all
-        # means the page moved or we were served something else entirely.
+    sections = [(section, pattern.findall(html)) for section, pattern in SECTION_PATTERNS.items()]
+    sections.append(("others", _other_account_lists(html)))
+    if not any(blocks for _, blocks in sections):
+        # With no account section, the page moved or we were served something else.
         raise AccountsFormatError(FORMAT_CHANGED, "Dashboard carried no account section")
 
     linked = {match.group("id"): match.group("href") for match in _ACCOUNT_LINK_RE.finditer(html)}
@@ -297,8 +324,8 @@ def parse_dashboard(html: str) -> tuple[list[dict[str, Any]], int]:
     accounted_ids: set[str] = set()
     third_party = 0
 
-    for section, pattern in SECTION_PATTERNS.items():
-        for block in pattern.findall(html):
+    for section, blocks in sections:
+        for block in blocks:
             for match in _ACCOUNT_RE.finditer(block):
                 account_id = match.group("id")
 
@@ -328,14 +355,27 @@ def parse_dashboard(html: str) -> tuple[list[dict[str, Any]], int]:
                     third_party += 1
                     continue
 
+                href = linked[account_id]
+                account_section = section
+                if section == "others":
+                    if href.startswith("/compte/cav/"):
+                        account_section = "banking"
+                    elif href.startswith("/compte/epargne/"):
+                        account_section = "savings"
+                    else:
+                        raise AccountsFormatError(
+                            FORMAT_CHANGED,
+                            "Unsupported BoursoBank account path in the other-accounts section",
+                        )
+
                 accounts.append(
                     {
                         "id": account_id,
                         "name": name,
-                        "type": account_type(section, name, linked[account_id]),
+                        "type": account_type(account_section, name, href),
                         "balanceEur": balance,
-                        "section": section,
-                        "href": linked[account_id],
+                        "section": account_section,
+                        "href": href,
                     }
                 )
 
