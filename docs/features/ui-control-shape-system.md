@@ -35,7 +35,6 @@ code must not re-shape a control with a local `rounded-*` className.
 - `frontend/src/components/ui/tabs.tsx` — list `rounded-lg`, trigger `rounded-md`
 - `frontend/src/components/ui/dropdown-menu.tsx` — container `rounded-xl`, items `rounded-md`
 - `docs/conventions/frontend.md` — the enforced rule + Don'ts (§ Controls, § Don'ts)
-- `frontend/src/conventions.test.ts` — refuses a pill radius on text controls
 
 ## Technical choices
 
@@ -80,5 +79,4 @@ code must not re-shape a control with a local `rounded-*` className.
 
 - ADR: `docs/decisions/2026-07-12-ui-controls-follow-shadcn-theme-radius.md`
 - Convention: `docs/conventions/frontend.md` (§ Controls, § Don'ts)
-- Guard: `frontend/src/conventions.test.ts`
 - Related feature: `docs/features/theme-persistence.md` (theme tokens, dark/light)
