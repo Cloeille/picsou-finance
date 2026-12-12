@@ -515,7 +515,8 @@ pub async fn fetch_balances(
 }
 
 /// GET /accounts/{id}/transactions since date_from, following continuation_key for at most
-/// MAX_TRANSACTION_PAGES pages; hitting the cap keeps what was collected.
+/// MAX_TRANSACTION_PAGES pages; hitting the cap keeps what was collected. `account_currency` is
+/// the fallback for an entry the bank sends without a currency.
 pub async fn fetch_transactions(
     state: &AppState,
     external_account_id: &str,

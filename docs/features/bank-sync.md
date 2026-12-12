@@ -432,9 +432,9 @@ the upsert:
   sync with at least one operation; tagging the debit while they are missing would drop both from
   the budget). For each settled statement, the candidates are the debits of exactly the
   statement's amount in the statement's currency on a current account (`CHECKING`) of the same
-  requisition, synced, not
-  already taken by another statement of the same pass, on the debit day or the nearest day
-  within three days of it (a weekend or holiday debit date is booked a day or two off). They must
+  requisition, synced, not already taken by another statement of the same pass, on the debit day
+  or the nearest day within three days of it (a weekend or holiday debit date is booked a day or
+  two off). They must
   be one debit: a single operation, or copies of one (same account, label and bank reference);
   two debits that only share an amount, a day and a label are left alone. The candidates still
   uncategorised are then tagged with the `virement-interne` transfer category, as the BPCE
@@ -470,10 +470,9 @@ Monday, has none.
 - **Payment due = the latest settled statement whose debit was found**, uncategorised or tagged
   `virement-interne` (untagged without that category), shown as the last statement. A statement
   whose operations mix currencies, or one without an amount, cannot be summed into a debit and is
-  not settled, and an answer
-  whose paging stopped early (page cap, empty page) has none;
-  a debit the member put in another category is no settlement; the stored due is never replaced
-  by an older statement.
+  not settled, and an answer whose paging stopped early (page cap, empty page) has none; a debit
+  the member put in another category is no settlement; the stored due is never replaced by an
+  older statement.
 - **Transactions are asked 40 days further back** than the usual window, never before a first
   sync's 90 days: the latest row is a debit date, and Boursorama reads `date_from` as the purchase
   date, so the usual window would cut the statement debited on that date short.
@@ -482,7 +481,9 @@ Known gaps: only booked operations are imported, dated by their booking date, so
 nothing between two statements and a statement's purchases are dated on its debit date. An
 operation the bank moves to the next statement after it was imported leaves the first untagged
 (due unchanged) and counts twice once booked again. Without a current account in the same
-connection, or for a statement bought on a single day, there is no payment due.
+connection, or for a statement bought on a single day, there is no payment due. A statement in a
+currency no current account of the connection holds cannot match its funding debit either: its
+purchases and that debit both count until a current account in the statement's currency is linked.
 
 An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
 each one both on the card and on the current account (observed: 177 of 178 rows). The current

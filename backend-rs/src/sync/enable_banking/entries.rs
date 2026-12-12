@@ -122,7 +122,13 @@ fn statements(items: &[Option<TransactionItem>], account_currency: Option<&str>)
             }
             None => result.push(Statement {
                 debit_date: day,
-                amount,
+                // A statement is only summed in one currency; an unbooked or currency-less
+                // entry has no total to offer.
+                amount: if currency.is_some() {
+                    amount
+                } else {
+                    Decimal::ZERO
+                },
                 currency,
                 purchased: bought.map(|day| (day, day)),
             }),

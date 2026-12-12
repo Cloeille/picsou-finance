@@ -367,6 +367,27 @@ async fn the_statements_of_one_card_become_one_card_owing_only_what_is_still_to_
 }
 
 #[tokio::test]
+async fn a_statement_card_in_another_currency_tags_its_debit_in_that_currency() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        for (_, details, balances, transactions) in accounts.iter_mut() {
+            in_currency(details, "PLN");
+            in_currency(balances, "PLN");
+            for transaction in transactions.iter_mut() {
+                in_currency(transaction, "PLN");
+            }
+        }
+    })
+    .await;
+
+    assert_eq!(
+        settlement_category(&b).await.as_deref(),
+        Some("virement-interne")
+    );
+}
+
+#[tokio::test]
 async fn a_card_in_another_currency_does_not_settle_a_same_amount_debit_in_euros() {
     let b = bank().await;
     linked(&b).await;

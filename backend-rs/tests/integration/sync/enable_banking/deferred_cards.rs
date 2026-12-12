@@ -58,6 +58,15 @@ fn card_entries_in(currency: &str) -> Vec<Value> {
     ]
 }
 
+/// The same operations without a currency: the bank leaves it to the card's own.
+fn dollar_entries() -> Vec<Value> {
+    let mut operations = card_entries();
+    for operation in &mut operations {
+        operation["transaction_amount"]["currency"] = Value::Null;
+    }
+    operations
+}
+
 /// Syncs a session holding a current account, debited 775.20 on 2026-01-02, and a card of
 /// `nature` in `currency` listing `card`.
 async fn sync(b: &Bank, card: (&str, &str), operations: Vec<Value>) {
@@ -165,6 +174,30 @@ async fn settlement_category(b: &Bank) -> Option<String> {
     .unwrap()
 }
 
+/// How many synced rows the card holds.
+async fn card_rows(b: &Bank) -> i64 {
+    picsou::db::query_scalar(
+        "SELECT count(*) FROM transaction t JOIN account a ON a.id = t.account_id \
+         WHERE a.external_account_id = $1 AND t.is_manual = false",
+    )
+    .bind(CARD)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// How many of the card's synced rows are kept out of the budget.
+async fn card_rows_out_of_budget(b: &Bank) -> i64 {
+    picsou::db::query_scalar(
+        "SELECT count(*) FROM transaction t JOIN account a ON a.id = t.account_id \
+         WHERE a.external_account_id = $1 AND t.is_manual = false AND t.budget_neutral = true",
+    )
+    .bind(CARD)
+    .fetch_one(&b.app.state.db)
+    .await
+    .unwrap()
+}
+
 /// The query of each request for the card's transactions in the last sync.
 async fn card_asked_from(b: &Bank) -> Vec<String> {
     b.server
@@ -214,6 +247,20 @@ async fn a_debit_in_another_currency_is_not_the_statement_settlement() {
     let b = linked().await;
     sync_in(&b, ("delayed_debit", "PLN"), card_entries_in("PLN"), "EUR").await;
 
+    assert_eq!(card_rows(&b).await, 2);
+    assert_eq!(settlement_category(&b).await, None);
+}
+
+#[tokio::test]
+async fn a_deferred_card_funded_in_another_currency_counts_its_rows_and_its_debit() {
+    let b = linked().await;
+    sync(&b, ("delayed_debit", "USD"), dollar_entries()).await;
+
+    // Known gap, docs/features/bank-sync.md "Deferred-debit cards published as one resource": the
+    // USD statement cannot match the EUR funding debit, so the purchases and the debit both stay
+    // counted. This pins the imported rows and the missing tag, not a budget total.
+    assert_eq!(card_rows(&b).await, 2);
+    assert_eq!(card_rows_out_of_budget(&b).await, 0);
     assert_eq!(settlement_category(&b).await, None);
 }
 
@@ -236,17 +283,14 @@ async fn a_statement_not_all_imported_or_not_a_statement_is_neither_due_nor_tagg
         ),
         entry("K3", "-30.00", "OTHR", Some("2026-02-02")),
     ];
-    // Operations without a currency take the card's, so none is imported.
-    let mut dollars = card_entries();
-    for operation in &mut dollars {
-        operation["transaction_amount"]["currency"] = Value::Null;
-    }
+    // Operations without a currency take the card's; the USD card's rows are imported, and the
+    // EUR debit cannot settle them (known gap covered in its own test below).
     for (case, card, operations) in [
         ("moved", DEFERRED, moved),
         ("pending", DEFERRED, pending),
         ("next business day", DEFERRED, next_business_day),
         ("immediate debit", ("immediat_debit", "EUR"), card_entries()),
-        ("dollar card", ("delayed_debit", "USD"), dollars),
+        ("dollar card", ("delayed_debit", "USD"), dollar_entries()),
     ] {
         let b = linked().await;
         sync(&b, card, operations).await;
