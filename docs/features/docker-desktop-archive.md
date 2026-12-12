@@ -163,7 +163,7 @@ Requirements of the route (the commands have the same ones):
   server uses that variable over any key file, so an archive with another key would not decrypt;
   the route answers `409 KEY_OVERRIDDEN`. Unset it (and move the key into
   `PICSOU_SECRETS_DIR/crypto_key`) before importing.
-- Until the frontend PR (#870) is merged there is no button for the import or the export: call
+
 The route runs every check that needs no access to the target, then **stages** the archive and
 asks the server to restart. It never changes the live database or key:
 
