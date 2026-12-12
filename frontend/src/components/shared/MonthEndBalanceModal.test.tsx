@@ -1,7 +1,17 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MonthEndBalanceModal } from './MonthEndBalanceModal'
+
+// A fixed day: these tests must not change result with the calendar.
+const NOW = new Date('2026-06-15T10:00:00')
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const mutateAsync = vi.fn()
 
@@ -67,7 +77,7 @@ describe('MonthEndBalanceModal', () => {
 
   it('shows and takes a card debt as the positive amount owed', async () => {
     mutateAsync.mockResolvedValue({})
-    const now = new Date()
+    const now = new Date(NOW)
     const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
     render(
       <MonthEndBalanceModal

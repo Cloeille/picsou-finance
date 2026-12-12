@@ -809,7 +809,16 @@ pub async fn set_collapsed(
     let account = super::scale::fixed(
         access::require_readable(&mut tx.as_handle(), id, auth.member_id).await?,
     );
-    display_prefs::upsert(&mut tx, id, auth.member_id, None, Some(req.collapsed), None).await?;
+    display_prefs::upsert(
+        &mut tx,
+        id,
+        auth.member_id,
+        None,
+        Some(req.collapsed),
+        None,
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     let response = viewer_response(
         &state,
@@ -831,7 +840,16 @@ pub async fn set_pinned(
     let account = super::scale::fixed(
         access::require_readable(&mut tx.as_handle(), id, auth.member_id).await?,
     );
-    display_prefs::upsert(&mut tx, id, auth.member_id, None, None, Some(req.pinned)).await?;
+    display_prefs::upsert(
+        &mut tx,
+        id,
+        auth.member_id,
+        None,
+        None,
+        Some(req.pinned),
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     let response = viewer_response(
         &state,
@@ -858,7 +876,7 @@ pub async fn set_display_order(
     }
     let mut tx = state.db.begin().await?;
     if ids.is_empty() {
-        display_prefs::clear_positions(&mut tx, auth.member_id).await?;
+        display_prefs::clear_positions(&mut tx, auth.member_id, state.clock.now()).await?;
         tx.commit().await?;
         return Ok(axum::Json(Vec::new()));
     }
@@ -880,6 +898,7 @@ pub async fn set_display_order(
             Some(position),
             None,
             None,
+            state.clock.now(),
         )
         .await?;
     }

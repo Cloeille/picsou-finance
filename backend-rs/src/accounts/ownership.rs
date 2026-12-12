@@ -157,6 +157,7 @@ pub async fn replace_ownership(
     Path(id): Path<i64>,
     ValidJson(req): ValidJson<OwnershipRequest>,
 ) -> AppResult<axum::Json<OwnershipResponse>> {
+    let now = state.clock.now();
     let mut tx = state.db.begin().await?;
     let account =
         super::scale::fixed(access::require_owner(&mut tx.as_handle(), id, auth.member_id).await?);
@@ -221,11 +222,12 @@ pub async fn replace_ownership(
         let m = member(&mut tx.as_handle(), member_id).await?;
         db::query(
             "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
-             VALUES ($1, $2, $3, NOW(), NOW())",
+             VALUES ($1, $2, $3, $4, $4)",
         )
         .bind(id)
         .bind(member_id)
         .bind(share)
+        .bind(now)
         .execute(&mut tx)
         .await?;
         rows.push((m, share));

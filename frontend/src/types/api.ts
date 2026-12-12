@@ -1011,9 +1011,6 @@ export interface SecurityInsight {
  * there is no codegen between them, so adding an exchange means editing both sides in the same
  * change. The credential flags and region codes mirror the adapter's requirements.
  * `CryptoExchangeSyncService` returns 400 for missing or unexpected credentials.
- *
- * KRAKEN is listed but has no backend adapter yet: picking it returns 422 "This exchange isn't
- * supported yet."
  */
 export const SUPPORTED_EXCHANGES = [
   { type: 'BINANCE', requiresApiSecret: true, requiresApiPassphrase: false, regions: [] as readonly string[] },

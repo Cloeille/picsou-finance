@@ -1,0 +1,1 @@
+- Amount and rate fields no longer show example numbers that looked like prefilled values; the unit stays in the label.

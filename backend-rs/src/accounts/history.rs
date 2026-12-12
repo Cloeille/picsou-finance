@@ -77,6 +77,9 @@ pub struct PnlResponse {
     pub range_pnl: Option<Decimal>,
     #[serde(with = "jdecimal::option")]
     pub range_pnl_percent: Option<Decimal>,
+    /// Insurer contracts left out of `invested` and `pnl` because their cost basis is unknown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excluded_account_ids: Vec<i64>,
 }
 
 const HUNDRED: Decimal = Decimal::from_parts(100, 0, 0, false, 0);
@@ -726,6 +729,7 @@ pub async fn get_pnl(
         value_at_from: None,
         range_pnl: None,
         range_pnl_percent: None,
+        excluded_account_ids: Vec::new(),
     };
     if list.is_empty() {
         return Ok(axum::Json(empty(Decimal::ZERO)));
@@ -739,7 +743,10 @@ pub async fn get_pnl(
     let mut live_invested = Decimal::ZERO;
     let mut live_value = Decimal::ZERO;
     let mut range_holdings: Vec<(&Account, &AccountHolding)> = Vec::new();
-    let mut unknown_basis = false;
+    // An insurer contract without a cost basis leaves value and cost alike, so the rest of the
+    // selection keeps its P&L; there is none only when no holding is left to measure.
+    let mut excluded_account_ids = Vec::new();
+    let mut measured_holdings = false;
     for account in &list {
         let lines = batch
             .holdings
@@ -761,8 +768,10 @@ pub async fn get_pnl(
                 && share_of(&shares, account.id) > Decimal::ZERO
                 && !has_complete_cost_basis(account, lines)
             {
-                unknown_basis = true;
+                excluded_account_ids.push(account.id);
             } else {
+                measured_holdings |=
+                    !lines.is_empty() && share_of(&shares, account.id) > Decimal::ZERO;
                 live_value = add(live_value, live);
                 live_invested = add(live_invested, weigh(v.invested_eur, &shares, account.id));
             }
@@ -791,8 +800,10 @@ pub async fn get_pnl(
         value_at_from: None,
         range_pnl: None,
         range_pnl_percent: None,
+        excluded_account_ids,
     };
-    if unknown_basis {
+    let unmeasured = !response.excluded_account_ids.is_empty() && !measured_holdings;
+    if unmeasured {
         response.invested = None;
         response.pnl = None;
         response.pnl_percent = None;
@@ -800,7 +811,7 @@ pub async fn get_pnl(
     let Some(from_date) = from_date else {
         return Ok(axum::Json(response));
     };
-    if range_holdings.is_empty() || unknown_basis {
+    if range_holdings.is_empty() {
         return Ok(axum::Json(response));
     }
 

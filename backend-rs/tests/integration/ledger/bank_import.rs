@@ -407,6 +407,71 @@ async fn import_for_keeps_reused_reference_rows_and_deduplicates_exact_repeats_a
 }
 
 #[tokio::test]
+async fn import_for_matches_a_stored_row_the_bank_re_describes_under_the_same_id() {
+    let f = Fixture::new().await;
+    let long = "PRLV SEPA MERCHANT 1111111111111/MERCHANT 1111111111111 RUM XXXXXXXX";
+    let short = "PRLV SEPA MERCHANT";
+    for (first, second) in [(long, short), (short, long)] {
+        let account = f.eb_account().await;
+        assert_eq!(
+            f.import_for(&account, &[data(Some("eb-redescribed"), first)])
+                .await,
+            1
+        );
+        let stored = f.rows(&account).await;
+
+        assert_eq!(
+            f.import_for(&account, &[data(Some("eb-redescribed"), second)])
+                .await,
+            0
+        );
+        assert_eq!(f.rows(&account).await, stored);
+        assert_eq!(stored[0].description, first);
+    }
+}
+
+/// A bank may reuse a reference for another movement: only a description that extends the other
+/// by whole words is a re-description, never a blank one, and a positional reference identifies
+/// nothing.
+#[tokio::test]
+async fn import_for_keeps_a_same_day_same_amount_movement_that_is_not_a_re_description() {
+    let f = Fixture::new().await;
+    for (id, second) in [
+        ("eb-reused", "CB OTHER SHOP"),
+        ("eb-blank", " "),
+        ("eb-longer-word", "PRLV SEPA MERCHANTS 2222222222222"),
+        (
+            "2026-11-30.1",
+            "PRLV SEPA MERCHANT 2222222222222 RUM XXXXXXXX",
+        ),
+    ] {
+        let account = f.eb_account().await;
+        f.import_for(&account, &[data(Some(id), "PRLV SEPA MERCHANT")])
+            .await;
+
+        assert_eq!(f.import_for(&account, &[data(Some(id), second)]).await, 1);
+        assert_eq!(f.rows(&account).await.len(), 2);
+    }
+}
+
+/// The exact pass reserves the stored row first, whatever the order of the batch.
+#[tokio::test]
+async fn import_for_keeps_a_re_described_copy_sent_with_the_exact_one_in_one_batch() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let short = "PRLV SEPA MERCHANT";
+    let long = "PRLV SEPA MERCHANT 1111111111111 RUM XXXXXXXX";
+    f.import_for(&account, &[data(Some("eb-batch"), short)])
+        .await;
+
+    let batch = [data(Some("eb-batch"), long), data(Some("eb-batch"), short)];
+    assert_eq!(f.import_for(&account, &batch).await, 1);
+    let rows = f.rows(&account).await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].description, long);
+}
+
+#[tokio::test]
 async fn import_for_skips_transactions_whose_effective_currency_is_not_eur() {
     let f = Fixture::new().await;
     for (account_currency, transaction_currency, expected) in [

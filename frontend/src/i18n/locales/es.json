@@ -1066,7 +1066,7 @@
     "trConnected": "¡Trade Republic conectado!",
     "desc": {
       "banks": "Conecta tus bancos vía OAuth",
-      "exchanges": "Binance, Meria, OKX",
+      "exchanges": "Binance, Kraken, Meria, OKX",
       "wallets": "Bitcoin, Ethereum, BNB, Solana...",
       "tr": "Trade Republic",
       "bourso": "Cuentas corrientes, ahorro, PEA y cuentas de valores en BoursoBank",
@@ -3019,7 +3019,7 @@
         },
         "crypto": {
           "title": "Exchanges de cripto",
-          "description": "Sigue Binance, Meria y OKX mediante claves API de solo lectura, cifradas en reposo."
+          "description": "Sigue Binance, Kraken, Meria y OKX mediante claves API de solo lectura, cifradas en reposo."
         },
         "revolut": {
           "title": "Revolut",
@@ -3180,7 +3180,7 @@
     },
     "crypto": {
       "title": "Cifra tus claves API de exchange",
-      "body": "Tus claves API de exchange (Binance, Meria, OKX) se cifran en reposo. Picsou puede generar la clave de cifrado por ti: se queda en tu disco y nunca se transmite.",
+      "body": "Tus claves API de exchange (Binance, Kraken, Meria, OKX) se cifran en reposo. Picsou puede generar la clave de cifrado por ti: se queda en tu disco y nunca se transmite.",
       "generateCta": "Generar una clave por mí",
       "generating": "Generando...",
       "existed": "Tu clave de cifrado ya existe en el disco, nada que hacer.",

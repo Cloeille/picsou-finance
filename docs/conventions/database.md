@@ -28,7 +28,7 @@ V{n}__description.sql
 ```
 
 - `V` prefix for versioned migrations.
-- `{n}` is the next free integer on up-to-date `main` (`make new-migration` computes it); gaps exist.
+- `{n}` is the next free integer above every version on `main`, every `release/*` branch and the working tree, which is what `make new-migration` computes; gaps exist. The command reads the remote-tracking refs `<remote>/main` and `<remote>/release/*` (never local branches) after a plain `git fetch --prune <remote>`, which follows the remote's configured fetch refspecs: a single-branch clone never updates `<remote>/release/*`. With such a clone, or with `NO_FETCH=1`, those refs can be stale or missing, so the number can be too low. The same scope applies when renumbering an unmerged migration by hand.
 - Double underscore before the description.
 - Description in snake_case.
 
@@ -42,17 +42,19 @@ The migrations are the files of `backend-rs/migrations/` (PostgreSQL) and
 1. **Scaffold both migrations:** run `make new-migration NAME=<snake_case>` (pass `REMOTE=upstream`
    from a fork, `DRY_RUN=1` to preview without writing, or `NO_FETCH=1` to skip `git fetch`). The
    command fetches the remote with `--prune`, computes the next free PostgreSQL `V{next}` and SQLite
-   `V{sqlite_next}` on up-to-date `main` and the local working tree, creates
+   `V{sqlite_next}` above the remote-tracking `main`, the `release/*` branches and the local working
+   tree, creates
    `backend-rs/migrations/V{next}__<name>.sql` and
    `backend-rs/src/db/sqlite/migrations/V{sqlite_next}__<name>.sql` with placeholder comments, and
    registers the SQLite file in `backend-rs/src/db/sqlite/migrate.rs` (defaulting to
    `MigrationMode::Transactional`).
    - Another open pull request may still pick the same number before merge; the one that merges
      second renumbers its own, still unmerged, files after syncing with `main`, along
-     with every test or doc that names them. Keep their relative order and number them after the
-     latest version on `main`: a later migration may depend on an earlier one. A local
-     database that already applied the old numbers has to be recreated, which deletes its data and
-     encryption key ([how to do it safely](../../CONTRIBUTING.md#before-you-open-a-pull-request)).
+     with every test or doc that names them. Keep their relative order and number them above every
+     version on `main`, every `release/*` branch and the working tree, as `make new-migration`
+     does: a later migration may depend on an earlier one. A local database that already applied
+     the old numbers has to be recreated, which deletes its data and encryption key
+     ([how to do it safely](../../CONTRIBUTING.md#before-you-open-a-pull-request)).
      The `every_migration_has_a_unique_version` test fails on a duplicate version.
 2. **Write the SQL in both files:**
    - PostgreSQL (`backend-rs/migrations/V{next}__<name>.sql`): plain SQL, explicit constraints,
@@ -124,7 +126,7 @@ once.
 | Pattern | Convention |
 |---------|-----------|
 | Monetary values | `NUMERIC(20, 8)` in SQL, `rust_decimal::Decimal` in Rust. `f32` and `f64` fail a test (`no_floats.rs`) |
-| Timestamps | `TIMESTAMPTZ` in SQL, `chrono::DateTime<Utc>` in Rust, taken from `state.clock`, never from the system clock |
+| Timestamps | `TIMESTAMPTZ` in SQL, `chrono::DateTime<Utc>` in Rust, taken from `state.clock` (`clippy.toml` refuses `Utc::now`) |
 | Dates | `DATE` in SQL, `chrono::NaiveDate` in Rust |
 | Enums | A `string_enum!` type in Rust. In SQL, older types are native enums cast in the query (`$4::account_type`); recent migrations use `VARCHAR` + `CHECK (... IN (...))` |
 | Nullable columns | `Option<T>` |
@@ -192,8 +194,7 @@ Response types carry `#[serde_with::skip_serializing_none]` (a `null` field is o
 
 ## Don'ts
 
-- **Never change the schema outside a migration**, and never edit a migration that shipped.
+- **Never change the schema outside a migration.**
 - **Never use `f32` or `f64` for monetary values** — always `Decimal` / `NUMERIC(20, 8)`.
-- **Never read the system clock** in a query or a handler — use `state.clock`.
 - **Never skip `ON DELETE CASCADE`** on child table FKs unless orphan rows are intentional.
 - **Never use unnamed constraints** — always `CONSTRAINT uk_{table}_{columns}` / `idx_{table}_{columns}`.

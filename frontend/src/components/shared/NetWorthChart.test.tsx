@@ -82,7 +82,9 @@ vi.mock('recharts', async (importOriginal) => {
         data-ticks={ticks ? ticks.map(v => (tickFormatter ? tickFormatter(v) : String(v))).join(',') : ''}
       />
     ),
-    YAxis: ({ width }: { width?: number }) => <span data-testid="y-axis" data-width={width} />,
+    YAxis: ({ width, domain, ticks }: { width?: number; domain?: number[]; ticks?: number[] }) => (
+      <span data-testid="y-axis" data-width={width} data-domain={domain?.join(',')} data-ticks={ticks?.join(',')} />
+    ),
     Tooltip: Empty,
   }
 })
@@ -223,6 +225,50 @@ describe('NetWorthChart Y axis width', () => {
 
     expect(axisWidth({ invested: 100_000, showInvested: false })).toBe(withoutInvestedData)
     expect(axisWidth({ invested: 100_000, showInvested: true })).toBeGreaterThan(withoutInvestedData)
+  })
+})
+
+describe('NetWorthChart Y axis fit', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-29T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const yDomain = () => (screen.getByTestId('y-axis').dataset.domain ?? '').split(',').map(Number)
+
+  it('fits the axis to the selected range instead of starting at zero, and refits on a range change', () => {
+    const data = [
+      { date: '2024-01-01', total: 20_000 },
+      { date: '2026-11-24', total: 56_500 },
+      { date: '2026-11-26', total: 57_500 },
+      { date: '2026-11-28', total: 57_100 },
+    ]
+    const { rerender } = render(<NetWorthChart data={data} range="7D" onRangeChange={() => {}} showInvested={false} />)
+
+    const [low, high] = yDomain()
+    expect(low).toBeGreaterThanOrEqual(56_000)
+    expect(low).toBeLessThan(56_500)
+    expect(high).toBeGreaterThan(57_500)
+    expect(high).toBeLessThanOrEqual(58_000)
+    expect(screen.getByTestId('y-axis').dataset.ticks?.split(',')[0]).toBe(String(low))
+
+    rerender(<NetWorthChart data={data} range="ALL" onRangeChange={() => {}} showInvested={false} />)
+
+    expect(yDomain()[0]).toBeLessThan(20_000)
+  })
+
+  it('stretches the axis to a goal target drawn above the balances', () => {
+    const data = [
+      { date: '2026-11-24', total: 56_500 },
+      { date: '2026-11-28', total: 57_500 },
+    ]
+    const target = { startDate: '2026-11-24', startValue: 56_500, endDate: '2026-11-28', endValue: 80_000, label: 'goal' }
+    render(<NetWorthChart data={data} range="7D" onRangeChange={() => {}} showInvested={false} target={target} />)
+
+    expect(yDomain()[1]).toBeGreaterThanOrEqual(80_000)
   })
 })
 

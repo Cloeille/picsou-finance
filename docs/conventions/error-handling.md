@@ -27,8 +27,7 @@ Every handler returns `AppResult<T>`. The error is one enum, `AppError`
   the response carries a message written for the user, the log carries the upstream detail.
 - **`Internal` never exposes its message.** The client gets the generic 500, the log gets
   `Unhandled exception: …` at ERROR.
-- **404 messages are ID-free** (`"Account not found"`). The caller already knows the id, and a
-  raw id in a message the user sees is noise at best and a leak at worst.
+- **404 messages are ID-free** (`"Account not found"`, checked by `not_found_messages_name_no_id`).
 
 ### Validation error shape (422)
 
@@ -147,8 +146,8 @@ now a thin `safeBackendMessage(err) ?? fallback`.
 
 **Rule of thumb:** in a component with `t` available, use `formatApiError(err, t)`
 (optionally a feature `fallbackKey`). Reserve bare `extractErrorMessage` for
-non-React contexts where no translator is in scope. Never display `err.message`,
-`err.response.data.detail`, or a `` `${status} — …` `` string directly.
+non-React contexts where no translator is in scope. Never display a `` `${status} — …` `` string
+directly (`design-guardrails.test.ts` already refuses `err.message` and `response.data.detail`).
 
 The shared Axios client redirects ordinary GET 5xx errors to `/error/500`. Use
 `skipGlobalErrorRedirect: true` only for queries whose failure is expected to be

@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use chrono::{DateTime, Utc};
+
 use crate::AppState;
 use crate::db::DbExec;
 
@@ -43,13 +45,19 @@ pub async fn read_many<'e>(
     Ok(rows.into_iter().collect())
 }
 
-pub async fn upsert<'e>(db: impl DbExec<'e>, key: &str, value: &str) -> Result<(), sqlx::Error> {
+pub async fn upsert<'e>(
+    db: impl DbExec<'e>,
+    key: &str,
+    value: &str,
+    at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
     crate::db::query(
-        "INSERT INTO app_setting (setting_key, value) VALUES ($1, $2) \
-         ON CONFLICT (setting_key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+        "INSERT INTO app_setting (setting_key, value, created_at, updated_at) VALUES ($1, $2, $3, $3) \
+         ON CONFLICT (setting_key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at",
     )
     .bind(key)
     .bind(value)
+    .bind(at)
     .execute(db)
     .await?;
     Ok(())
@@ -130,7 +138,7 @@ pub async fn security_values(state: &AppState) -> Option<SecurityValues> {
 /// (it may have committed before the error).
 pub async fn upsert_security(state: &AppState, key: &str, value: &str) -> Result<(), sqlx::Error> {
     debug_assert!(key == CORS_ALLOWED_ORIGINS || key == SECURE_COOKIES);
-    let written = upsert(&state.db, key, value).await;
+    let written = upsert(&state.db, key, value, state.clock.now()).await;
     state.security_settings.invalidate();
     written
 }

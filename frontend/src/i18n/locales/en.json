@@ -1384,7 +1384,7 @@
     "trConnected": "Trade Republic connected!",
     "desc": {
       "banks": "Connect your banks via OAuth",
-      "exchanges": "Binance, Meria, OKX",
+      "exchanges": "Binance, Kraken, Meria, OKX",
       "wallets": "Bitcoin, Ethereum, BNB, Solana...",
       "tr": "Trade Republic",
       "revolut": "Phone + passcode, on-demand sync",
@@ -3373,7 +3373,7 @@
         },
         "crypto": {
           "title": "Crypto exchanges",
-          "description": "Track Binance, Meria and OKX with read-only API keys encrypted at rest."
+          "description": "Track Binance, Kraken, Meria and OKX with read-only API keys encrypted at rest."
         },
         "bnp": {
           "title": "BNP Paribas / Hello bank!",
@@ -3530,7 +3530,7 @@
     },
     "crypto": {
       "title": "Encrypt your exchange API keys",
-      "body": "Your exchange API keys (Binance, Meria, OKX) are encrypted at rest. Picsou can generate the encryption key for you: it stays on your disk and is never transmitted.",
+      "body": "Your exchange API keys (Binance, Kraken, Meria, OKX) are encrypted at rest. Picsou can generate the encryption key for you: it stays on your disk and is never transmitted.",
       "generateCta": "Generate a key for me",
       "generating": "Generating...",
       "existed": "Your encryption key is already configured, nothing to do.",
