@@ -137,6 +137,18 @@ impl Yomoni {
             .await;
     }
 
+    /// The compartment's balance series, for the user id `jwt_with_user` puts in the token.
+    async fn stub_history(&self, id_token: &str, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/users/4242/patrimoine/enveloppes/{CONTRACT_ID}/compartiments/{COMPARTMENT_ID}/positions"
+            )))
+            .and(header("authorization", format!("Bearer {id_token}").as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&self.api)
+            .await;
+    }
+
     async fn connection_row(&self, member_id: i64) -> Option<(String, String, String)> {
         picsou::db::query_as(
             "SELECT refresh_token, revision, status FROM yomoni_connection WHERE member_id = $1",
@@ -609,6 +621,118 @@ async fn disconnect_member_isolation_rate_limit_and_mcp_sync_status() {
             .len(),
         1
     );
+}
+
+/// A synthetic Cognito ID token carrying the Yomoni user id the history route needs.
+fn jwt_with_user(user_id: &str) -> String {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let encode = |v: Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(&v).unwrap());
+    format!(
+        "{}.{}.signature",
+        encode(json!({ "alg": "RS256" })),
+        encode(json!({ "sub": "cognito-sub", "custom:yomoni_id": user_id }))
+    )
+}
+
+async fn snapshots_by_date(
+    y: &Yomoni,
+    account_id: i64,
+) -> Vec<(chrono::NaiveDate, Decimal, Decimal)> {
+    picsou::ledger::snapshots::find_by_account(&y.app.state.db, account_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.date, s.balance, s.invested_amount))
+        .collect()
+}
+
+#[tokio::test]
+async fn sync_adds_the_provider_balance_history_without_replacing_known_days() {
+    let y = Yomoni::start().await;
+    let (member_id, client) = y.member("alice").await;
+    let token = jwt_with_user("4242");
+    let today = y.app.state.clock.today();
+    let ago = |n: u64| today.checked_sub_days(chrono::Days::new(n)).unwrap();
+    let history = |two_days_ago: f64| {
+        json!([
+            { "date": ago(1).to_string(), "montantEuros": 140.0, "montantEstimeEuros": 145.0,
+              "sommeApport": 120.0, "sommeRetrait": 0.0, "sommeApportRetrait": 120.0 },
+            { "date": ago(3).to_string(), "montantEuros": 90.0, "montantEstimeEuros": null,
+              "sommeApport": 100.0, "sommeRetrait": 0.0, "sommeApportRetrait": 100.0 },
+            { "date": ago(2).to_string(), "montantEuros": two_days_ago,
+              "sommeApport": 100.0, "sommeRetrait": 0.0, "sommeApportRetrait": 100.0 },
+            // Today belongs to the live sync, whatever the series says.
+            { "date": today.to_string(), "montantEuros": 999.0,
+              "sommeApport": 120.0, "sommeRetrait": 0.0, "sommeApportRetrait": 120.0 }
+        ])
+    };
+
+    y.stub_login(&token, "refresh-1").await;
+    y.stub_portfolio(&token, 150.0, 120.0, two_supports(100.0, 50.0))
+        .await;
+    y.stub_history(&token, history(95.0)).await;
+    let res = connect(&client, "alice@example.com", "pw").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+
+    let account = picsou::ledger::accounts::find_by_external_id_and_member(
+        &y.app.state.db,
+        &format!("yomoni_life_{CONTRACT_ID}"),
+        member_id,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let d = |v: i64| Decimal::new(v, 0);
+    assert_eq!(
+        snapshots_by_date(&y, account.id).await,
+        vec![
+            (ago(3), d(90), d(100)),
+            (ago(2), d(95), d(100)),
+            (ago(1), d(145), d(120)),
+            (today, d(150), d(120)),
+        ]
+    );
+
+    // A day Picsou already has is kept, even when the provider revises it later.
+    y.cognito.reset().await;
+    y.api.reset().await;
+    y.stub_refresh("refresh-1", &token).await;
+    y.stub_portfolio(&token, 160.0, 120.0, two_supports(110.0, 50.0))
+        .await;
+    y.stub_history(&token, history(97.0)).await;
+    let res = client.post("/api/yomoni/sync").send().await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(
+        snapshots_by_date(&y, account.id).await,
+        vec![
+            (ago(3), d(90), d(100)),
+            (ago(2), d(95), d(100)),
+            (ago(1), d(145), d(120)),
+            (today, d(160), d(120)),
+        ]
+    );
+
+    // A malformed series never fails the sync: the valuation is written, the history is not.
+    y.cognito.reset().await;
+    y.api.reset().await;
+    y.stub_refresh("refresh-1", &token).await;
+    y.stub_portfolio(&token, 170.0, 120.0, two_supports(120.0, 50.0))
+        .await;
+    y.stub_history(
+        &token,
+        json!([
+            { "date": ago(5).to_string(), "montantEuros": 80.0, "sommeApportRetrait": 100.0 },
+            { "date": ago(4).to_string(), "montantEuros": null, "sommeApportRetrait": 100.0 }
+        ]),
+    )
+    .await;
+    let res = client.post("/api/yomoni/sync").send().await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let rows = snapshots_by_date(&y, account.id).await;
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[3], (today, d(170), d(120)));
+    assert_eq!(y.connection_row(member_id).await.unwrap().2, "CONNECTED");
 }
 
 #[tokio::test]
