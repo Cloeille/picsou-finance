@@ -46,12 +46,14 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "get_profit_and_loss",
-            description: "Get profit-and-loss across the member's investment accounts (total, invested, PnL and optionally the change since a 'from' date). accountIds defaults to ALL of the member's accounts (a pocket whose wallet is listed counts through the wallet).",
+            description: "Get profit-and-loss across the member's investment accounts (total, invested, PnL and optionally the change since a 'from' date). accountIds defaults to the member's accounts that hold positions, as the dashboard's P&L does (a pocket whose wallet is listed counts through the wallet); with none, every figure is 0. total is the value of the selected accounts, net of any loan among them. excludedAccountIds lists insurer contracts left out of invested and PnL because their cost basis is unknown.",
             scope: "dashboard:read",
             input_schema: schema_obj(vec![
                 (
                     "accountIds",
-                    prop_int_array("Account ids to include; omit for all of the member's accounts"),
+                    prop_int_array(
+                        "Account ids to include; omit for the member's accounts that hold positions",
+                    ),
                     false,
                 ),
                 (
@@ -124,7 +126,14 @@ pub async fn call(
         "get_profit_and_loss" => {
             let account_ids = opt_i64_vec(args, "accountIds")?;
             let from_date = opt_date(args, "fromDate")?;
-            let ids = resolve_account_ids(state, auth, account_ids).await?;
+            let defaulted = account_ids.as_ref().is_none_or(Vec::is_empty);
+            let mut ids = resolve_account_ids(state, auth, account_ids).await?;
+            if defaulted {
+                let mut conn = state.db.pool_handle();
+                let held =
+                    crate::ledger::holdings::account_ids_with_holdings(&mut conn, &ids).await?;
+                ids.retain(|id| held.contains(id));
+            }
             if ids.is_empty() {
                 let empty = crate::accounts::history::PnlResponse {
                     total: rust_decimal::Decimal::ZERO,
@@ -134,6 +143,7 @@ pub async fn call(
                     value_at_from: None,
                     range_pnl: None,
                     range_pnl_percent: None,
+                    excluded_account_ids: Vec::new(),
                 };
                 return to_json_text(&empty);
             }
