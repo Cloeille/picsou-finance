@@ -57,7 +57,7 @@ export function ConnectionGuard({ children }: { children: ReactNode }) {
     // rule can't see past the useCallback wrapper to know the setState calls
     // are gated behind I/O, so it flags the leading setChecking(true). This is
     // the legitimate "synchronize with an external system on mount" case.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the setState calls wait on the health probe's I/O
     checkHealth()
   }, [demoMode, checkHealth])
 

@@ -73,7 +73,7 @@ export function HelloGreeting({
       window.clearTimeout(t1)
       window.clearTimeout(t2)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the cycle advances on index only; skip is a fresh closure every render
   }, [index])
 
   useEffect(() => {
@@ -90,7 +90,7 @@ export function HelloGreeting({
       window.removeEventListener('click', onClick)
       window.clearTimeout(watchdog)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- bound once at mount; skip is a fresh closure, finishedRef makes it run once
   }, [])
 
   if (finished) return null

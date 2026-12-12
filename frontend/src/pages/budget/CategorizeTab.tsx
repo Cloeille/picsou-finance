@@ -424,7 +424,7 @@ export function CategorizeTab() {
       })
     }
     prevRunningRef.current = running
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to the running flag only; qc is stable
   }, [aiStatus.data?.running])
 
   const filteredTxs = useMemo(() => {
