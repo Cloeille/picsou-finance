@@ -87,6 +87,22 @@ pub async fn update_status<'e>(
     Ok(())
 }
 
+/// Deletes the session only while it still holds this password ciphertext: a login that replaced
+/// the credentials during a failing sync keeps the new ones. Each encryption uses a fresh nonce,
+/// so a re-entered identical password does not match either.
+pub async fn delete_if_password<'e>(
+    db: impl DbExec<'e>,
+    id: i64,
+    password: &str,
+) -> sqlx::Result<bool> {
+    let done = db::query("DELETE FROM finary_session WHERE id = $1 AND password = $2")
+        .bind(id)
+        .bind(password)
+        .execute(db)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 pub async fn delete<'e>(db: impl DbExec<'e>, id: i64) -> sqlx::Result<()> {
     db::query("DELETE FROM finary_session WHERE id = $1")
         .bind(id)
