@@ -343,6 +343,7 @@ pub fn run_60s_cleanups(state: &AppState) {
     crate::connectors::revolut::evict_expired_pending_logins(state);
     state.connectors.cmes_logins.evict_expired(now);
     state.connectors.natixis_logins.evict_expired(now);
+    state.connectors.linxea_logins.evict_expired(now);
 }
 
 /// Every 300 s: marks Natixis sync jobs stuck in QUEUED/RUNNING past their stale threshold as failed.
