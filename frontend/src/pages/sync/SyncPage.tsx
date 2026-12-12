@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useId, useMemo, useState } from 'react'
+import { Fragment, Suspense, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useSearchParams } from 'react-router'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
@@ -95,10 +95,13 @@ export function SyncPage() {
 
   const filtered = useMemo(() => {
     return CONNECTOR_CATALOG.filter((c) => {
-      if (category !== 'all' && c.syncCategory !== category) return false
+      if (category !== 'all' && !c.pinned && c.syncCategory !== category) return false
       return matchesConnectorSearch(c, query, t)
     })
   }, [category, query, t])
+  // Pinned entries lead the catalog, so `filtered` already is the visual order `useTablist` must follow.
+  const pinnedCount = filtered.filter((c) => c.pinned).length
+  const spacerAfterId = pinnedCount > 0 && filtered.length > pinnedCount ? filtered[pinnedCount - 1].id : null
   const panelId = useId()
   const filteredIds = useMemo<string[]>(() => filtered.map((c) => c.id), [filtered])
   const mobileTablist = useTablist({ ids: filteredIds, activeId: tab, onChange: setTab, panelId })
@@ -213,8 +216,8 @@ export function SyncPage() {
             {filtered.map(({ id, labelKey, icon: Icon }, index) => {
               const active = tab === id
               return (
+                <Fragment key={id}>
                 <button
-                  key={id}
                   role="tab"
                   type="button"
                   {...mobileTablist.getTabProps(id, index)}
@@ -229,6 +232,8 @@ export function SyncPage() {
                   <span>{t(labelKey)}</span>
                   {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
                 </button>
+                  {id === spacerAfterId && <div aria-hidden="true" className="mx-0.5 w-px self-stretch bg-border/60" />}
+                </Fragment>
               )
             })}
           </div>
@@ -247,8 +252,8 @@ export function SyncPage() {
             filtered.map(({ id, labelKey, icon: Icon }, index) => {
               const active = tab === id
               return (
+                <Fragment key={id}>
                 <button
-                  key={id}
                   role="tab"
                   type="button"
                   {...desktopTablist.getTabProps(id, index)}
@@ -263,6 +268,8 @@ export function SyncPage() {
                   <span className="truncate">{t(labelKey)}</span>
                   {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
                 </button>
+                {id === spacerAfterId && <div aria-hidden="true" className="my-1 border-t border-border/60" />}
+                </Fragment>
               )
             })
           ) : (

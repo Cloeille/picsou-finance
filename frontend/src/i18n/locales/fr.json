@@ -1727,7 +1727,7 @@
       "evmHint": "Une seule adresse couvre toutes les chaînes EVM : Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base et Avalanche."
     },
     "visibility": {
-      "title": "Comptes",
+      "title": "Tous les comptes actuels",
       "description": "Choisissez les comptes visibles dans l'application. Un compte masqué reste synchronisé normalement, sans apparaître à l'écran.",
       "manualGroup": "Manuel"
     },
