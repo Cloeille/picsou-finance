@@ -85,3 +85,12 @@ it('blocks invalid recurring amounts and displays create mutation errors', () =>
   expect(save).toBeEnabled()
   expect(screen.getByRole('alert')).toBeInTheDocument()
 })
+
+it('tells the user that expenses are negative and income positive, without an example amount', () => {
+  render(<RecurringTab />)
+  fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.add' }))
+
+  const amountInput = screen.getByLabelText('budget.recurring.amount')
+  expect(amountInput).toHaveAccessibleDescription('budget.recurring.amountHint')
+  expect(amountInput).not.toHaveAttribute('placeholder')
+})
