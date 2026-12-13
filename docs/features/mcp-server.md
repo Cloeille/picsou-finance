@@ -168,6 +168,13 @@ by `delete_account`.
 | `goals:write` | `create_goal`, `update_goal`, `delete_goal`, `set_goal_month_contribution` |
 | `sync:trigger` | `trigger_full_sync`, `trigger_bank_sync`, `trigger_broker_sync`, `trigger_crypto_exchange_sync`, `trigger_crypto_wallet_sync` |
 
+`get_profit_and_loss` takes an optional `accountIds` list. Omitted or empty, it covers the key
+owner's accounts that hold positions, as the dashboard's P&L does, so cash accounts no longer turn
+`total` into the net worth. When no account holds a position, `total`, `invested` and `pnl` are all
+`0`. An explicit `accountIds` list is used as given. An insurer contract (PER, assurance vie) whose
+cost basis is unknown is left out of `invested` and `pnl` and listed in `excludedAccountIds`, so the
+other accounts keep their P&L. With nothing else to measure, `invested` and `pnl` are absent.
+
 `upsert_holding` creates or updates one line of an account by ticker. Its optional
 `averageBuyIn` is the per-unit cost basis in EUR that the P&L is computed from, the value the
 holdings form sends to `PUT /api/accounts/{id}/holdings/{ticker}`. Omitted, an existing line keeps

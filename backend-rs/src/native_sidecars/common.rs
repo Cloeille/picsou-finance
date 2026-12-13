@@ -476,7 +476,7 @@ impl CookieStore for MemoryCookieJar {
                         expired = true;
                     } else if k.eq_ignore_ascii_case("expires")
                         && let Ok(parsed) = httpdate::parse_http_date(v)
-                        && parsed <= std::time::SystemTime::now()
+                        && parsed <= std::time::SystemTime::from(SystemClock.now())
                     {
                         expired = true;
                     }

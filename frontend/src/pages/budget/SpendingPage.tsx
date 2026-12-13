@@ -4,9 +4,11 @@ import { Link } from 'react-router'
 import { CaretRight } from '@phosphor-icons/react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import { CashflowSankey } from '@/components/shared/CashflowSankey'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { flowWithoutTransfers, hasTransferMovements } from '@/components/shared/flow-utils'
 import { useCashflowFlow, useSpendingByCategory } from '@/features/budget/hooks'
 import type { CashflowPeriod, CategorySpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
@@ -173,11 +175,18 @@ function ParentGroupRows({ group, total }: { group: ParentGroup; total: number }
 export function SpendingPage() {
   const { t } = useTranslation()
   const [period, setPeriod] = useState<CashflowPeriod>('CYCLE')
+  const [includeTransfers, setIncludeTransfers] = useState(true)
   const { anchor, setAnchor } = useBudgetPeriod()
   const flow = useCashflowFlow(period, anchor)
   const breakdown = useSpendingByCategory(period, anchor)
 
-  const hasFlow = (flow.data?.nodes.length ?? 0) > 0
+  const showTransferToggle = flow.data ? hasTransferMovements(flow.data) : false
+  const displayedFlow = flow.data
+    ? includeTransfers
+      ? flow.data
+      : flowWithoutTransfers(flow.data)
+    : undefined
+  const hasFlow = (displayedFlow?.nodes.length ?? 0) > 0
   const isError = flow.isError || breakdown.isError
   const isLoading = flow.isLoading || breakdown.isLoading
 
@@ -213,14 +222,32 @@ export function SpendingPage() {
       {!isLoading && !isError && flow.data && (
         <Card>
           <CardHeader className="gap-1.5">
-            <CardTitle className="text-base">{t('budget.flow.diagram')}</CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <CardTitle className="text-base">{t('budget.flow.diagram')}</CardTitle>
+              {showTransferToggle && (
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="flow-include-transfers"
+                    className="cursor-pointer select-none text-sm text-muted-foreground"
+                  >
+                    {t('budget.flow.includeTransfers')}
+                  </label>
+                  <Switch
+                    id="flow-include-transfers"
+                    size="sm"
+                    checked={includeTransfers}
+                    onCheckedChange={setIncludeTransfers}
+                  />
+                </div>
+              )}
+            </div>
             <FlowSummary income={flow.data.income} expense={flow.data.expense} net={flow.data.net} />
           </CardHeader>
           <CardContent>
-            {!hasFlow ? (
+            {!hasFlow || !displayedFlow ? (
               <p className="py-8 text-center text-sm text-muted-foreground">{t('budget.flow.empty')}</p>
             ) : (
-              <CashflowSankey flow={flow.data} />
+              <CashflowSankey flow={displayedFlow} />
             )}
           </CardContent>
         </Card>

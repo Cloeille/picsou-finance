@@ -41,13 +41,14 @@ import {
   ArrowsClockwise,
   CircleNotch,
 } from '@phosphor-icons/react'
-import { api } from '@/lib/api-client'
+import { authApi } from '@/features/auth/api'
 import { APP_VERSION } from '@/lib/app-version'
 import { PICSOU_GITHUB_URL } from '@/lib/whats-new-latest'
 import { useInstanceStatus } from '@/features/admin/hooks'
 import { useBudgetSettings, useUpdateBudgetSettings } from '@/features/budget/hooks'
 import { SecuritySection } from './security/SecuritySection'
 import { DesktopLockCard } from './security/DesktopLockCard'
+import { ArchiveExportCard } from './security/ArchiveExportCard'
 import { AccessKeysSection } from './sections/AccessKeysSection'
 import { ProfileSection } from './sections/ProfileSection'
 import { SyncSettingsSection } from './sections/SyncSettingsSection'
@@ -289,7 +290,7 @@ export function SettingsPage() {
     setUsernameSaving(true)
     setUsernameError(null)
     try {
-      await api.patch('/auth/username', { newUsername: trimmed })
+      await authApi.changeUsername(trimmed)
       setUsername(trimmed)
       setEditingUsername(false)
     } catch (err: unknown) {
@@ -632,6 +633,7 @@ export function SettingsPage() {
               <SecuritySection exportOnly />
             </SectionCard>
           )}
+          <ArchiveExportCard />
         </div>
       )}
 
