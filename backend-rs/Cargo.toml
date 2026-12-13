@@ -47,7 +47,7 @@ qrcode = "0.15.0"
 quick-xml = { version = "0.42.0", features = ["serialize"] }
 rand = "0.10.4"
 regex = "1.13.2"
-rsa = "0.10"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 rust_decimal = { version = "1.43.0", features = ["serde-arbitrary-precision", "serde-with-arbitrary-precision", "maths"] }
 rust_xlsxwriter = "0.105.0"
 serde = { version = "1.0.229", features = ["derive"] }

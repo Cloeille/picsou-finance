@@ -8,13 +8,18 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
+use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey};
 use rsa::{PrivateKey, PublicKey};
 use serde::Serialize;
 
 use crate::AppState;
 use crate::error::AppError;
 use crate::setup_auth::settings;
+
+mod signing;
+
+use signing::parse_pkcs8_pem;
+pub(crate) use signing::sign_jwt;
 
 const RSA_BITS: usize = 2048;
 const TEST_TIMEOUT: Duration = Duration::from_secs(8);
@@ -111,19 +116,6 @@ impl<'a> EnableBankingSettings<'a> {
                 .trim()
                 .is_empty()
     }
-}
-
-fn parse_pkcs8_pem(pem: &str) -> Result<PrivateKey, String> {
-    let cleaned: String = pem
-        .replace("-----BEGIN PRIVATE KEY-----", "")
-        .replace("-----END PRIVATE KEY-----", "")
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let der = STANDARD
-        .decode(cleaned)
-        .map_err(|_| "Unable to decode key".to_owned())?;
-    PrivateKey::from_pkcs8_der(&der).map_err(|_| "Unable to decode key".to_owned())
 }
 
 /// Java's toPem: base64 in 64-character lines, each ending with a newline.
@@ -310,14 +302,6 @@ impl TestResponse {
     }
 }
 
-#[derive(Serialize)]
-struct TestClaims<'a> {
-    iss: &'a str,
-    aud: &'a str,
-    iat: i64,
-    exp: i64,
-}
-
 /// Spring's HttpStatus toString: "404 NOT_FOUND".
 fn status_name(status: reqwest::StatusCode) -> String {
     match status.canonical_reason() {
@@ -350,21 +334,7 @@ pub async fn test_connection(state: &AppState) -> Result<TestResponse, AppError>
             "No private key on the server yet. Go back one step to generate the key pair.",
         ));
     };
-    let der = key.to_pkcs8_der().map_err(AppError::internal)?;
-    let encoding =
-        jsonwebtoken::EncodingKey::from_rsa_pem(to_pem(der.as_bytes(), "PRIVATE KEY").as_bytes())
-            .map_err(AppError::internal)?;
-    let now = state.clock.now().timestamp();
-    let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
-    header.typ = None;
-    header.kid = Some(key_id);
-    let claims = TestClaims {
-        iss: &app_id,
-        aud: "api.enablebanking.com",
-        iat: now,
-        exp: now + 60,
-    };
-    let jwt = jsonwebtoken::encode(&header, &claims, &encoding).map_err(AppError::internal)?;
+    let jwt = sign_jwt(key, key_id, &app_id, state.clock.now().timestamp(), 60)?;
     let url = format!(
         "{}/aspsps",
         state.config.enablebanking.base_url.trim_end_matches('/')

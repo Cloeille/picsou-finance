@@ -156,7 +156,9 @@ Done → POST /api/setup/complete → auto-login (or session probe after SSO) �
 ### Enable Banking registration and key import
 
 Upgrading the RSA library leaves the stored PKCS#8 key in place. The wizard derives the
-public key from that file when it exists. New server-generated keys use the operating
+public key from that file when it exists. Both the connection test and the sync connector
+sign with the same validated RSA key, including older two-prime keys whose factors
+differ in bit length. New server-generated keys use the operating
 system's random number generator and retain the RSA-2048 format.
 
 The wizard keeps five substeps. Registration guidance appears before the Application ID
