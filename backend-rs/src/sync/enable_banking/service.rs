@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::balances::AccountData;
 use super::connector::{self, FetchedBalances, InstitutionData};
+use super::entries;
 use super::error::{self, EbError};
 use super::requisitions::{self, NewRequisition, Requisition, RequisitionStatus};
 use super::statements;
@@ -15,12 +16,12 @@ use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
 use crate::ledger::members;
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
-use chrono::NaiveDate;
+use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 
 pub const SOURCE: &str = "enable-banking";
@@ -788,11 +789,20 @@ fn find_institution<'a>(
         })
 }
 
+/// Days of purchases a deferred-debit card's statement holds, and more.
+const STATEMENT_PERIOD_DAYS: u64 = 40;
+
+fn is_deferred_card(account: &Account) -> bool {
+    account.account_type == AccountType::CreditCard
+        && account.card_nature == Some(CardNature::DeferredDebit)
+}
+
 /// The transactions of one bank entry, asked of the bank before the write transaction opens.
 pub(super) struct AskedTransactions {
     /// The day they were asked from.
     pub(super) since: NaiveDate,
     pub(super) rows: Vec<TransactionData>,
+    pub(super) statements: Vec<entries::Statement>,
 }
 
 /// Everything the write needs from outside, asked before its transaction opens: each entry's
@@ -819,13 +829,23 @@ async fn ask_first(
                 // The account is valued as stored: a balance the bank left out keeps its
                 // currency, and its ticker and holdings are the member's.
                 needs.merge(valuation::needs_of(&mut conn, &account).await?);
-                bank_import::window_start(
+                let since = bank_import::window_start(
                     &mut conn,
                     account.id,
                     today,
                     DEFAULT_INITIAL_HISTORY_DAYS,
                 )
-                .await?
+                .await?;
+                // A one-resource deferred card's latest row is a debit date, and its bank reads
+                // date_from as the purchase date (Boursorama): ask back to the purchases of the
+                // statement debited then, never before the first sync's reach.
+                let reach = bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS);
+                match since.checked_sub_days(Days::new(STATEMENT_PERIOD_DAYS)) {
+                    Some(back) if d.statement.is_none() && is_deferred_card(&account) => {
+                        back.max(reach).min(since)
+                    }
+                    _ => since,
+                }
             }
             Stored::None => bank_import::shared_history_start(today, DEFAULT_INITIAL_HISTORY_DAYS),
         };
@@ -847,7 +867,11 @@ async fn ask_transactions(
         return None;
     }
     match connector::fetch_transactions(state, &data.external_id, Some(since)).await {
-        Ok(rows) => Some(AskedTransactions { since, rows }),
+        Ok(fetched) => Some(AskedTransactions {
+            since,
+            rows: fetched.rows,
+            statements: fetched.statements,
+        }),
         Err(e) => {
             tracing::warn!(
                 "Could not fetch transactions for account externalId={} since {since}: {}",
@@ -880,6 +904,10 @@ async fn upsert_all(
     // The cards written this run: a card skipped (deleted, or taken over by hand) imports no
     // purchase, so its settlement must not be tagged either.
     let mut written: Vec<&str> = Vec::new();
+    // Statements settled by the cards published as one resource this run wrote, and each such
+    // card: its index in `saved` and the range of its statements in `one_resource`.
+    let mut one_resource = Vec::new();
+    let mut one_resource_cards = Vec::new();
     for (d, transactions) in folded.data.iter().zip(&folded.asked) {
         if let Some(card) = cards.get(d.external_id.as_str()) {
             let adopted =
@@ -919,6 +947,18 @@ async fn upsert_all(
                 account = finished;
             }
             written.push(d.external_id.as_str());
+        } else if is_deferred_card(&account)
+            // Rows without a currency take the account's: a card stored in another one imports
+            // none of them, so its statements are not what was imported.
+            && account.currency.eq_ignore_ascii_case("EUR")
+            && let Some(asked) = transactions
+        {
+            let card = statements::settled_of(&asked.statements, state.clock.today());
+            one_resource_cards.push((
+                saved.len(),
+                one_resource.len()..one_resource.len() + card.len(),
+            ));
+            one_resource.extend(card);
         }
         if d.account_type == AccountType::Checking && account.account_type == AccountType::Checking
         {
@@ -927,13 +967,40 @@ async fn upsert_all(
         responses.push(response);
         saved.push(account);
     }
-    let written_cards: Vec<statements::Card> = folded
+    // Statement-by-statement cards first: they were matched alone before one-resource cards were.
+    let mut settled: Vec<_> = folded
         .cards
         .iter()
         .filter(|card| written.contains(&card.latest_uid()))
-        .cloned()
+        .flat_map(|card| card.settled.iter().copied())
         .collect();
-    statements::tag_settlements(conn, &written_cards, req.id, req.member_id, now).await?;
+    let offset = settled.len();
+    settled.extend(one_resource);
+    let found = statements::tag_settlements(conn, &settled, req.id, req.member_id, now).await?;
+    for (index, range) in one_resource_cards {
+        let debited: Vec<_> = range
+            .map(|i| i + offset)
+            .filter(|i| found[*i])
+            .map(|i| settled[i])
+            .collect();
+        let account = &mut saved[index];
+        if let Some((amount, date)) = statements::latest_due(account.payment_due_date, &debited)
+            && (account.payment_due_amount, account.payment_due_date) != (Some(amount), Some(date))
+        {
+            account.payment_due_amount = Some(amount);
+            account.payment_due_date = Some(date);
+            // The response keeps the balance as the bank sent it, not as the column rescaled it.
+            let balance = account.current_balance;
+            *account = accounts::update(&mut *conn, account, now).await?;
+            account.current_balance = balance;
+            responses[index] = state
+                .sync
+                .enable_banking
+                .accounts
+                .to_response(state, conn, account)
+                .await?;
+        }
+    }
     for account in &saved {
         // Also without new rows: rows stored before, or before the card was recognised, catch up.
         transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;

@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
     # ready_for_review: a draft runs the light selection (sidecars.py DRAFT_SKIPPED),
-    # so marking it ready starts the full run.
+    # so marking it ready starts the full run. Not `edited`: a title or description edit would
+    # cancel the run in progress (the concurrency group below); pr-rules.yml rechecks the title.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, 'release/**']
