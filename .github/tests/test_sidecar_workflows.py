@@ -837,6 +837,9 @@ class CiJobSelectionTest(unittest.TestCase):
         outputs = jobs[SELECTOR]["outputs"]
         self.assertEqual(outputs, {
             "all": "${{ steps.filter.outcome == 'skipped' }}",
+            "wide": "${{ steps.filter.outcome == 'skipped' || "
+                    "(contains(fromJSON(steps.sidecars.outputs.jobs), 'backend-rs') && "
+                    "contains(fromJSON(steps.sidecars.outputs.jobs), 'sidecar')) }}",
             "jobs": "${{ steps.sidecars.outputs.jobs }}",
             "sidecar-matrix": "${{ steps.sidecars.outputs.matrix }}",
             "release-cases": "${{ steps.release.outputs.release-cases }}",
@@ -1611,9 +1614,9 @@ class DesktopManifestTest(unittest.TestCase):
 
 
 def _eval_gha_expr(expr, ctx):
-    """Evaluates the subset of GitHub Actions expressions used in workflow cache fields."""
+    """Evaluates the subset of GitHub Actions expressions used in cache and scheduling fields."""
     tokens = re.findall(
-        r"'[^']*'|&&|\|\||==|!=|[!(),]|[A-Za-z_][A-Za-z0-9_.-]*",
+        r"'[^']*'|&&|\|\||==|!=|[!(),]|[A-Za-z_][A-Za-z0-9_.-]*|\d+",
         expr,
     )
     pos = 0
@@ -1679,6 +1682,8 @@ def _eval_gha_expr(expr, ctx):
         if tok is not None and tok.startswith("'"):
             take()
             return tok[1:-1]
+        if tok is not None and tok.isdigit():
+            return int(take())
         ident = take()
         if peek() == "(":
             take("(")
@@ -1716,6 +1721,76 @@ def _eval_gha_lines(value, ctx):
 
     rendered = re.sub(r"\$\{\{(.*?)\}\}", sub, str(value), flags=re.DOTALL)
     return [line.strip() for line in rendered.splitlines() if line.strip()]
+
+
+class RunnerBudgetTest(unittest.TestCase):
+    def test_only_wide_selections_limit_the_sidecar_batches(self):
+        jobs = _load(CI_WORKFLOW)["jobs"]
+        wide = jobs[SELECTOR]["outputs"]["wide"]
+        limit = jobs["sidecar"]["strategy"]["max-parallel"]
+        for outcome, selected, expected in [
+            ("skipped", [], 2),  # branch, tag or PR too large for the files API
+            ("success", ["backend-rs", "sidecar"], 2),
+            ("success", ["backend-rs"], 6),
+            ("success", ["sidecar", "compose-sidecar-build"], 6),
+        ]:
+            with self.subTest(outcome=outcome, selected=selected):
+                steps = {"filter": {"outcome": outcome}, "sidecars": {"outputs": {"jobs": json.dumps(selected)}}}
+                value = _eval_gha_expr(wide[3:-2], {"steps": steps})
+                changes = {"outputs": {"wide": json.dumps(value)}}
+                self.assertEqual(_eval_gha_expr(limit[3:-2], {"needs": {"changes": changes}}), expected)
+
+    def test_job_pairs_never_replace_a_pending_check_or_cross_runs(self):
+        jobs = _load(CI_WORKFLOW)["jobs"]
+        cases = subprocess.check_output([sys.executable, str(ROOT / ".github/scripts/release_cases.py")], text=True)
+        smoke = json.loads(cases.removeprefix("release-cases="))
+
+        def groups(run, wide):
+            shared = {}
+            for name in sorted(_selectable(jobs) - {"sidecar"}):
+                job = jobs[name]
+                tasks = job.get("strategy", {}).get("matrix", {}).get("include", [{}]).copy()
+                if name == "release-deployment":
+                    tasks.extend({"task": case} for case in smoke)
+                for task in tasks:
+                    leg = name + ("/" + task["task"] if task else "")
+                    ctx = {"github": {"run_id": run}, "matrix": task,
+                           "needs": {"changes": {"outputs": {"wide": json.dumps(wide)}}}}
+                    if "concurrency" in job:
+                        self.assertIsInstance(job["concurrency"], str)
+                        key, = _eval_gha_lines(job["concurrency"], ctx)
+                        key = key.lower()  # GitHub compares group names case-insensitively.
+                    else:
+                        key = f"{run}/{leg}"
+                    shared.setdefault(key, []).append(leg)
+            return shared
+
+        full = groups(101, True)
+        self.assertTrue(full.keys().isdisjoint(groups(102, True)))
+        self.assertNotIn("concurrency", jobs["sidecar"])
+        self.assertEqual(sorted(members for members in full.values() if len(members) > 1), [
+            ["backend-rs/lint", "frontend/lint"],
+            ["compose-sidecar-build", "sidecar-base"],
+            ["docker-compose", "release-deployment/unit"],
+            ["e2e", "workflow-inventory"],
+        ])
+        self.assertTrue(all(len(members) == 1 for members in groups(101, False).values()))
+        # A new shard or smoke case must fit the budget too. The tag skips desktop CI.
+        self.assertLessEqual(len(full) + min(2, len(_batches())), 20)
+        signed = _load(CI_WORKFLOW.with_name("desktop-release.yml"))["jobs"]["build"]
+        self.assertLessEqual(len(full) - len(DESKTOP_JOBS) + 2 + len(signed["strategy"]["matrix"]["include"]), 20)
+
+    def test_codeql_and_docker_bound_their_own_matrices_without_fail_fast(self):
+        analysis = _load(CODEQL_WORKFLOW)["jobs"]["analyze"]["strategy"]
+        publish = _load(DOCKER_WORKFLOW)["jobs"]["build"]["strategy"]
+        self.assertIs(analysis["fail-fast"], False)
+        self.assertIs(publish["fail-fast"], False)
+        self.assertEqual(publish["max-parallel"], 12)
+        languages = ["javascript-typescript", "python", "actions"]
+        for selected, limit in [(languages, 3), (["rust", *languages], 2)]:
+            matrix = json.dumps([{"language": lang, "build-mode": "none"} for lang in selected])
+            ctx = {"needs": {"select": {"outputs": {"matrix": matrix}}}}
+            self.assertEqual(_eval_gha_expr(analysis["max-parallel"][3:-2], ctx), limit)
 
 
 class ActionsCacheBudgetTest(unittest.TestCase):

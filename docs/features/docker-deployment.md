@@ -639,6 +639,19 @@ Each runner loads its base once and calls `make test-sidecar` separately for eac
 Camoufox runs on both x86-64 and ARM64. If a test fails, the runner finishes the remaining
 connectors and fails the job. A retry repeats that batch. Publishing still builds each image
 separately from its pinned base digest. Adding a connector folder updates both matrices.
+
+When CI selects both the backend and sidecars, two sidecar batches can run at once.
+Four pairs of jobs each share one slot within that run. The two lints form one pair,
+the deployment unit tests and Compose checks another. The sidecar base tests share
+with the Compose build, and the workflow inventory shares with Playwright.
+Each job still runs on a fresh machine and has its own result. Either job in a pair
+can start first. Other PRs can run up to six sidecar batches in parallel.
+
+The current full selection can use 20 slots after selection, or 17 on a tag alongside
+the three signed desktop builds. CodeQL uses at most two slots when scanning Rust.
+Docker publication runs up to 12 image builds at once. These limits apply per run.
+Other workflows and simultaneous PRs still compete for the same account capacity.
+
 `ci-ok` fails when a selected job did not succeed or when any job failed or was cancelled,
 so it is the one check branch protection needs.
 

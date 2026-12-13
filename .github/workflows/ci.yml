@@ -28,6 +28,11 @@ jobs:
     outputs:
       # The jobs to run, as a JSON list; `all` is 'true' when the filter did not run.
       all: ${{ steps.filter.outcome == 'skipped' }}
+      # Use the final selection, after draft and deleted-connector filtering.
+      wide: >-
+        ${{ steps.filter.outcome == 'skipped' ||
+        (contains(fromJSON(steps.sidecars.outputs.jobs), 'backend-rs') &&
+        contains(fromJSON(steps.sidecars.outputs.jobs), 'sidecar')) }}
       jobs: ${{ steps.sidecars.outputs.jobs }}
       sidecar-matrix: ${{ steps.sidecars.outputs.matrix }}
       # The release smoke case ids, one release-deployment leg each.
@@ -103,8 +108,14 @@ jobs:
       - name: List the release smoke cases
         id: release
         run: python3 .github/scripts/release_cases.py >> "$GITHUB_OUTPUT"
+
+  # On a full run 28 jobs become eligible together. Two sidecar slots and four
+  # pairs bring that to 20 (17 on tags alongside the three signed builds).
+  # Each shared group must have at most two members: GitHub keeps one running
+  # and one pending. Never share across runs, or between two integration shards.
   release-deployment:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-release-${{ matrix.task }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'release-deployment')
     name: release-deployment (${{ matrix.task }})
     runs-on: ubuntu-latest
@@ -180,6 +191,7 @@ jobs:
 
   docker-compose:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-${{ needs.changes.outputs.wide == 'true' && 'release-unit' || 'compose' }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'docker-compose')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -200,6 +212,7 @@ jobs:
   # every test once (docs/decisions/2026-11-24-rust-ci-cache-and-shards.md).
   backend-rs:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-backend-${{ matrix.task }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'backend-rs')
     name: backend-rs (${{ matrix.task }})
     runs-on: ubuntu-latest
@@ -259,6 +272,8 @@ jobs:
   frontend:
     name: frontend (${{ matrix.task }})
     needs: changes
+    # Only the two lints share a slot, and only alongside the sidecar matrix.
+    concurrency: ci-${{ github.run_id }}-${{ matrix.task == 'lint' && needs.changes.outputs.wide == 'true' && 'backend' || 'frontend' }}-${{ matrix.task }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'frontend')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -304,6 +319,7 @@ jobs:
   # services/base tests. The Camoufox target inherits the python one, so it runs them all.
   sidecar-base:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-base
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'sidecar-base')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -337,6 +353,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # Let service-only PRs use all six batches. With Rust in the mix, keep
+      # capacity for its five integration shards from the start.
+      max-parallel: ${{ needs.changes.outputs.wide == 'true' && 2 || 6 }}
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.sidecar-matrix) }}
     steps:
@@ -650,6 +669,7 @@ jobs:
 
   compose-sidecar-build:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-${{ needs.changes.outputs.wide == 'true' && 'base' || 'compose-build' }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'compose-sidecar-build')
     # The Compose wiring (build-only bases, `additional_contexts: service:`)
     # as users run it, not only as YAML assertions.
@@ -704,6 +724,7 @@ jobs:
 
   workflow-inventory:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-inventory
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'workflow-inventory')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -751,6 +772,7 @@ jobs:
 
   e2e:
     needs: changes
+    concurrency: ci-${{ github.run_id }}-${{ needs.changes.outputs.wide == 'true' && 'inventory' || 'browser' }}
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'e2e')
     runs-on: ubuntu-latest
     timeout-minutes: 30
