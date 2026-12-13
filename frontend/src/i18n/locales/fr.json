@@ -2422,7 +2422,7 @@
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
         "invalidCredentials": "Adresse e-mail ou mot de passe La Première Brique incorrect.",
-        "captchaBlocked": "La vérification anti-robot de La Première Brique a refusé la connexion. Réessayez plus tard.",
+        "captchaBlocked": "La vérification anti-robot de La Première Brique a bloqué l'accès (connexion ou lecture du portefeuille). Réessayez plus tard.",
         "appValidationTimeout": "La connexion n'a pas été confirmée à temps. Recommencez.",
         "sessionExpired": "La session La Première Brique a expiré. Veuillez vous reconnecter.",
         "portfolioIncomplete": "Les prêts et l'échéancier de La Première Brique ne concordent pas. Vos données existantes ont été conservées.",

@@ -2154,7 +2154,7 @@
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Falsche E-Mail-Adresse oder falsches Passwort für La Première Brique.",
-        "captchaBlocked": "Die Anti-Bot-Prüfung von La Première Brique hat die Anmeldung abgelehnt. Bitte später erneut versuchen.",
+        "captchaBlocked": "Die Anti-Bot-Prüfung von La Première Brique hat den Zugriff blockiert (Anmeldung oder Lesen des Portfolios). Bitte später erneut versuchen.",
         "appValidationTimeout": "Die Anmeldung wurde nicht rechtzeitig bestätigt. Bitte erneut beginnen.",
         "sessionExpired": "Die Sitzung bei La Première Brique ist abgelaufen. Bitte erneut verbinden.",
         "portfolioIncomplete": "Darlehen und Zahlungsplan von La Première Brique stimmen nicht überein. Ihre vorhandenen Daten wurden behalten.",

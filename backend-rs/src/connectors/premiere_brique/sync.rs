@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::json;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::AppState;
 use crate::connectors::sidecar::session;
@@ -202,9 +203,10 @@ pub struct PendingSubscription {
 
 /// A project name as a key both exports agree on: lower case, letters and digits only. The
 /// wallet's labels carry emoji the loans' names do not; this drops them (and any variation
-/// selector) without a Unicode table.
+/// selector). Composed first (NFC), so an accent written as a combining mark is not dropped
+/// from one name and kept in the other, as the sidecar's own key does.
 fn project_key(name: &str) -> String {
-    name.chars()
+    name.nfc()
         .filter(|c| c.is_alphanumeric() || c.is_whitespace())
         .flat_map(char::to_lowercase)
         .collect::<String>()
@@ -586,6 +588,9 @@ mod tests {
             "résidence sapin"
         );
         assert_eq!(project_key("LE SAPIN"), project_key("le sapin"));
+        // A combining accent matches the precomposed letter.
+        assert_eq!(project_key("Cafe\u{301} Lyon"), project_key("Café Lyon"));
+        assert_eq!(project_key("Cafe\u{301} Lyon"), "café lyon");
         assert_eq!(
             pending_external_id("Le Sapin 🎄"),
             "premiere_brique_pending_le-sapin"

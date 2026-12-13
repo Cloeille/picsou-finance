@@ -2154,7 +2154,7 @@
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espere un momento.",
         "invalidCredentials": "Correo o contraseña de La Première Brique incorrectos.",
-        "captchaBlocked": "La verificación antirrobot de La Première Brique rechazó la conexión. Vuelva a intentarlo más tarde.",
+        "captchaBlocked": "La verificación antirrobot de La Première Brique bloqueó el acceso (conexión o lectura de la cartera). Vuelva a intentarlo más tarde.",
         "appValidationTimeout": "La conexión no se confirmó a tiempo. Vuelva a empezar.",
         "sessionExpired": "La sesión de La Première Brique ha caducado. Vuelva a conectarse.",
         "portfolioIncomplete": "Los préstamos y el calendario de La Première Brique no coinciden. Se han conservado sus datos existentes.",

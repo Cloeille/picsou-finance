@@ -2422,7 +2422,7 @@
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait.",
         "invalidCredentials": "Wrong La Première Brique e-mail or password.",
-        "captchaBlocked": "La Première Brique's anti-robot check refused the sign-in. Try again later.",
+        "captchaBlocked": "La Première Brique's anti-robot check blocked access (sign-in or portfolio read). Try again later.",
         "appValidationTimeout": "The sign-in was not confirmed in time. Start again.",
         "sessionExpired": "The La Première Brique session expired. Please reconnect.",
         "portfolioIncomplete": "La Première Brique's loans and schedule disagree. Your existing data was kept.",
