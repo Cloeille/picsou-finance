@@ -57,6 +57,7 @@ const {
   useProviderSync,
   useProviderClear,
   useAddCryptoExchange,
+  useBpceSessions,
 } = await import("./hooks")
 
 const idleStatus: BourseDirectSessionStatus = {
@@ -285,5 +286,70 @@ describe("status hooks do not invalidate on mount for an already-completed sync"
     await waitFor(() => {
       for (const key of keys) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true)
     })
+  })
+})
+
+describe("useBpceSessions", () => {
+  const ACCOUNT_KEYS = [["accounts"], ["dashboard"]]
+  const connection = (id: number, syncStatus: string, completedAt: string | null) => ({
+    id,
+    syncStatus,
+    lastSyncCompletedAt: completedAt,
+  })
+
+  /** `first` is what the list answers when it is first read, on mount. */
+  async function setup(first: ReturnType<typeof connection>[]) {
+    const { client, wrapper } = createHarness()
+    ACCOUNT_KEYS.forEach(key => client.setQueryData(key, { cached: true }))
+    let rows = first
+    const listSessions = vi.fn(async () => rows)
+    const { result, rerender } = renderHook(
+      ({ readAt }) => useBpceSessions("caisseEpargne", listSessions, readAt, true),
+      { wrapper, initialProps: { readAt: 1 } },
+    )
+    const read = async (next: ReturnType<typeof connection>[], readAt: number) => {
+      rows = next
+      rerender({ readAt })
+      await waitFor(() => expect(result.current.data).toEqual(next))
+    }
+    const invalidated = () => ACCOUNT_KEYS.map(key => client.getQueryState(key)?.isInvalidated)
+    await waitFor(() => expect(result.current.data).toEqual(first))
+    return { read, invalidated }
+  }
+
+  it("refreshes the account views when one connection completes while another stays FAILED", async () => {
+    const { read, invalidated } = await setup([
+      connection(1, "RUNNING", null),
+      connection(2, "FAILED", "2026-10-01T10:00:00Z"),
+    ])
+    expect(invalidated()).toEqual([false, false])
+
+    // The aggregate stays FAILED, so only the per-connection answer shows the completion.
+    await read([connection(1, "SUCCESS", "2026-10-02T10:00:00Z"), connection(2, "FAILED", "2026-10-01T10:00:00Z")], 2)
+
+    await waitFor(() => expect(invalidated()).toEqual([true, true]))
+  })
+
+  it("does not refresh for a sync that was already complete when the list was first read", async () => {
+    const { read, invalidated } = await setup([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")])
+    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")], 2)
+
+    expect(invalidated()).toEqual([false, false])
+  })
+
+  it("refreshes for a connection added after the first read and for a newer completion of a known one", async () => {
+    const { read, invalidated } = await setup([connection(1, "SUCCESS", "2026-10-01T10:00:00Z")])
+    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z"), connection(2, "RUNNING", null)], 2)
+    expect(invalidated()).toEqual([false, false])
+
+    await read([connection(1, "SUCCESS", "2026-10-01T10:00:00Z"), connection(2, "SUCCESS", "2026-10-02T10:00:00Z")], 3)
+    await waitFor(() => expect(invalidated()).toEqual([true, true]))
+  })
+
+  it("does not refresh for a connection that fails", async () => {
+    const { read, invalidated } = await setup([connection(1, "RUNNING", null)])
+    await read([connection(1, "FAILED", "2026-10-02T10:00:00Z")], 2)
+
+    expect(invalidated()).toEqual([false, false])
   })
 })

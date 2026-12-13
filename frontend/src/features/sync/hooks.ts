@@ -328,23 +328,61 @@ export function useProviderReconnect(id: SidecarProviderId): UseMutationResult<S
 /** The BPCE banks, which can hold several connections per member. */
 export type BpceProviderId = 'caisseEpargne' | 'banquePopulaire'
 
+/** The sync outcome of a BPCE connection as the list last showed it. */
+interface ConnectionSync {
+  syncStatus: string
+  lastSyncCompletedAt: string | null
+}
+
 /**
  * One status per BPCE connection, read again each time the provider's status is (`statusReadAt`
  * is its `dataUpdatedAt`), so a row's badge follows the status poll even when the aggregate
  * does not move. Nested under the status key, so invalidating the status refreshes it too.
+ *
+ * The aggregate status stays FAILED while one connection is failed, so it never reports the
+ * others' completed syncs: the account views are refreshed from each connection's own
+ * completion instead (a transition into `SUCCESS` or a newer `lastSyncCompletedAt` after the
+ * list was first read, never for a sync that was already complete).
  */
-export function useBpceSessions<T>(
+export function useBpceSessions<T extends { id?: number | null } & ConnectionSync>(
   id: BpceProviderId,
-  listSessions: () => Promise<T[]>,
+  listSessions: (timeoutMs?: number) => Promise<T[]>,
   statusReadAt: number,
   enabled: boolean,
 ): UseQueryResult<T[]> {
-  return useQuery({
+  const queryClient = useQueryClient()
+  const query = useQuery({
     queryKey: [...syncKeys[`${id}Sessions`](), statusReadAt],
     queryFn: () => listSessions(),
     enabled,
     placeholderData: keepPreviousData,
   })
+  const seenRef = useRef<{ provider: BpceProviderId; rows: Map<number, ConnectionSync> } | null>(null)
+
+  useEffect(() => {
+    const rows = query.data
+    if (!Array.isArray(rows)) return
+    const previous = seenRef.current?.provider === id ? seenRef.current.rows : null
+    const next = new Map<number, ConnectionSync>()
+    let completed = false
+    for (const row of rows) {
+      if (row.id == null) continue
+      next.set(row.id, { syncStatus: row.syncStatus, lastSyncCompletedAt: row.lastSyncCompletedAt })
+      const before = previous?.get(row.id)
+      if (
+        previous
+        && row.syncStatus === 'SUCCESS'
+        && row.lastSyncCompletedAt
+        && (before?.syncStatus !== 'SUCCESS' || before.lastSyncCompletedAt !== row.lastSyncCompletedAt)
+      ) {
+        completed = true
+      }
+    }
+    seenRef.current = { provider: id, rows: next }
+    if (completed) for (const key of ACCOUNT_VIEWS) queryClient.invalidateQueries({ queryKey: key })
+  }, [id, query.data, queryClient])
+
+  return query
 }
 
 /** Disconnects one BPCE connection by its id; the others stay. */
