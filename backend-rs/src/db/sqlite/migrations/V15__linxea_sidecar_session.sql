@@ -1,5 +1,5 @@
 -- Lets sidecar_session hold LINXEA sessions, their stored credentials and the codes the
--- in-process Linxea sidecar reports (PostgreSQL V167__linxea_sidecar_session). SQLite cannot alter
+-- in-process Linxea sidecar reports (PostgreSQL V168__linxea_sidecar_session). SQLite cannot alter
 -- a CHECK constraint in place, so the table is rebuilt with the same columns (V6's
 -- skipped_accounts included), constraints and index, and only LINXEA added.
 CREATE TABLE sidecar_session_new (

@@ -90,6 +90,7 @@ function RecurringForm({ open, onOpenChange }: {
             <div className="space-y-2">
               <Label htmlFor="rec-amount">{t('budget.recurring.amount')}</Label>
               <NumericInput id="rec-amount" inputMode="text" value={amount}
+                aria-describedby="rec-amount-hint"
                 onChange={(e) => setAmount(e.target.value)} />
             </div>
             <div className="space-y-2">
@@ -103,6 +104,7 @@ function RecurringForm({ open, onOpenChange }: {
               </NativeSelect>
             </div>
           </div>
+          <p id="rec-amount-hint" className="-mt-2 text-sm text-muted-foreground">{t('budget.recurring.amountHint')}</p>
           <div className="grid grid-cols-2 items-end gap-4">
             <div className="space-y-2">
               <Label htmlFor="rec-due">{t('budget.recurring.nextDue')}</Label>

@@ -102,23 +102,26 @@ copying hooks. For a standard provider:
    neighbouring providers do. A provider that deviates from the standard contract writes its own API
    object instead.
 2. Add a query key to `syncKeys` in `frontend/src/features/sync/keys.ts`.
-3. Add an entry to `sidecarProviders` in `frontend/src/features/sync/providers.ts` (copy a
-   neighbouring entry such as `cic`, which spreads `loginFlow(cicApi)`).
+3. Add an entry to `sidecarProviders` in `frontend/src/features/sync/providers.ts` (copy `amundi`,
+   which spreads `loginFlow(amundiApi)`). `cic` adds `reconnect` and a third `initiateAuth`
+   argument: copy it only for a provider with the same API.
 4. Add the slug to `BANK_CONNECTOR_IDS` and a key to `SIDECAR_PROVIDER_TO_CONNECTOR_ID` in
    `frontend/src/lib/connector-report.ts`. Type-checking fails until both exist.
 5. Mount `SidecarSessionPanel` (`frontend/src/components/sync/SidecarSessionPanel.tsx`) with a
    `translationPrefix` of `sync.<id>`. Add the `sync.<id>.*` keys to every file in `frontend/src/i18n/locales/`.
 6. Add the provider to Sync all by hand in `frontend/src/components/sync/SyncAllModal.tsx`: a
    `useProviderStatus('<id>')`, a row in the provider list, a `useProviderSync('<id>')` and its case in
-   the sync dispatch (copy every `cic` entry of that file). Without it the provider never appears in Sync all.
+   the sync dispatch (copy every `amundi` entry of that file; `cic` also reads `canReconnect`, which a
+   standard status does not have). Without it the provider never appears in Sync all.
 
 `SidecarProviderId` is derived from the `sidecarProviders` keys: do not declare a separate ID type.
 
 ## API client
 
 The app's Axios instance and its 401 auto-refresh interceptor live in `frontend/src/lib/api-client.ts`
-(the public setup wizard has its own interceptor-free client in `features/setup/api.ts`); the skip
-rules are the `UNAUTHENTICATED_AUTH_PATH` and `CREDENTIAL_CHECK_AUTH_PATH` constants in that file.
+(the public setup wizard has its own interceptor-free client in `features/setup/api.ts`); the path
+skip rules are the `UNAUTHENTICATED_AUTH_PATH` and `CREDENTIAL_CHECK_AUTH_PATH` constants in that file,
+and the 401 branch of the interceptor also skips any response whose error code is `REAUTH_FAILED`.
 Unauthenticated `/auth/*` endpoints and `POST /auth/change-password` must never trigger a silent
 refresh: a 401 there means refused credentials (or a failed refresh itself), and replaying it would
 loop or resend bad credentials.

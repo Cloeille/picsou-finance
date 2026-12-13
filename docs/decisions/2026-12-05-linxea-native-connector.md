@@ -108,7 +108,7 @@ Life choices so that both kinds of insurance wrapper look the same in Picsou.
 
 - New: `native_sidecars/linxea/{mod,portfolio}.rs`, `MemoryCookieJar::snapshot`, and the
   `native_sidecars_b/linxea.rs` integration test.
-- The backend connector (`connectors/linxea`, `SidecarBank::Linxea`, migrations V167 / SQLite
-  V14) and the frontend panel (feature note in `docs/features/linxea.md`).
+- The backend connector (`connectors/linxea`, `SidecarBank::Linxea`, migrations V168 / SQLite
+  V15) and the frontend panel (feature note in `docs/features/linxea.md`).
 - Linxea lists only recent operations, so the past invested amount is counted back from today's
   (see the feature note), never forward from zero.

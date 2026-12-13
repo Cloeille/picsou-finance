@@ -417,7 +417,7 @@ async fn import_trade_history(
         }
     }
     state.ledger.prices.prefetch(&needs, today).await;
-    backfill_trade_prices(state, &history).await;
+    backfill_trade_prices(state, &history, member_id).await;
 
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
@@ -899,7 +899,7 @@ fn is_reportable_trade(trade: &IbkrTrade) -> bool {
 /// backfill that failed when they were imported is asked again, while a ticker whose prices are
 /// already complete is skipped by the backfill itself. Never fatal: the prices draw the history,
 /// they are not the import.
-async fn backfill_trade_prices(state: &AppState, history: &TradeHistory) {
+async fn backfill_trade_prices(state: &AppState, history: &TradeHistory, member_id: i64) {
     let mut first: BTreeMap<String, NaiveDate> = BTreeMap::new();
     for line in &history.lines {
         note_first_trade(&mut first, &line.ticker, line.trade.trade_date);
@@ -921,6 +921,24 @@ async fn backfill_trade_prices(state: &AppState, history: &TradeHistory) {
             }
             Err(e) => tracing::warn!("IBKR: stored trades not read for the price backfill: {e}"),
         }
+    }
+    // A line that follows another instrument's price (#1034) needs that instrument's history from
+    // the line's first trade, or the replay drops every day before it.
+    match crate::accounts::price_alias::aliases_of(&mut conn, member_id).await {
+        Ok(aliases) => {
+            let followed: Vec<(String, NaiveDate)> = first
+                .iter()
+                .filter_map(|(ticker, day)| {
+                    aliases
+                        .get(&ticker.to_uppercase())
+                        .map(|target| (target.clone(), *day))
+                })
+                .collect();
+            for (target, day) in followed {
+                note_first_trade(&mut first, &target, day);
+            }
+        }
+        Err(e) => tracing::warn!("IBKR: price aliases not read for the price backfill: {e}"),
     }
     // One backfill per first day: from one earlier start, a ticker first traded later would
     // never read as covered and would be fetched again on every sync.
