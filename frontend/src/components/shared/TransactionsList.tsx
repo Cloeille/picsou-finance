@@ -61,12 +61,11 @@ export function TransactionsList({
     const normalizedSearch = deferredSearch ? deferredSearch.toLocaleLowerCase(locale) : ''
     const nextFiltered = normalizedSearch
       ? transactions.filter(tr => {
-          const displayedDescription = transactionDescription(tr, t, accountProvider).toLocaleLowerCase(locale)
-          return (
-            displayedDescription.includes(normalizedSearch) ||
-            tr.description.toLocaleLowerCase(locale).includes(normalizedSearch) ||
-            (tr.merchantLabel ?? '').toLocaleLowerCase(locale).includes(normalizedSearch)
-          )
+          // Most synced rows display their raw description. Avoid folding it twice.
+          const label = transactionDescription(tr, t, accountProvider)
+          return label.toLocaleLowerCase(locale).includes(normalizedSearch) ||
+            (label !== tr.description && tr.description.toLocaleLowerCase(locale).includes(normalizedSearch)) ||
+            tr.merchantLabel?.toLocaleLowerCase(locale).includes(normalizedSearch)
         })
       : transactions
 
@@ -89,6 +88,32 @@ export function TransactionsList({
       sortedDates: Object.keys(nextGrouped).sort((a, b) => b.localeCompare(a)),
     }
   }, [transactions, deferredSearch, locale, t, accountProvider])
+
+  // Keep the mounted rows for the urgent input update and sheet changes. The
+  // deferred search still renders every match for keyboard and browser search.
+  const days = useMemo(() => sortedDates.map((date, dateIdx) => (
+    <div
+      key={date}
+      className="-mx-1.5 px-1.5 pb-1.5 last:-mb-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_180px]"
+    >
+      {dateIdx > 0 && <Separator className="mt-1.5 mb-3" />}
+      <p className="mb-2 text-xs font-medium text-muted-foreground">
+        {formatTransactionDate(date, locale, showYear)}
+      </p>
+      <div className="space-y-0.5">
+        {grouped[date].map((tr, rowIdx) => (
+          <TransactionRow
+            key={tr.id}
+            transaction={tr}
+            logoUrlFor={logoUrlFor}
+            index={rowIdx}
+            onClick={setSelectedTx}
+            accountProvider={accountProvider}
+          />
+        ))}
+      </div>
+    </div>
+  )), [sortedDates, grouped, locale, showYear, logoUrlFor, accountProvider])
 
   if (transactions.length === 0 && !actions) return null
 
@@ -113,29 +138,7 @@ export function TransactionsList({
               title={transactions.length === 0 ? t('accounts.noTransactions') : t('common.noResults')}
             />
           )}
-          {sortedDates.map((date, dateIdx) => (
-            <div
-              key={date}
-              className="-mx-1.5 px-1.5 pb-1.5 last:-mb-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_180px]"
-            >
-              {dateIdx > 0 && <Separator className="mt-1.5 mb-3" />}
-              <p className="mb-2 text-xs font-medium text-muted-foreground">
-                {formatTransactionDate(date, locale, showYear)}
-              </p>
-              <div className="space-y-0.5">
-                {grouped[date].map((tr, rowIdx) => (
-                  <TransactionRow
-                    key={tr.id}
-                    transaction={tr}
-                    logoUrlFor={logoUrlFor}
-                    index={rowIdx}
-                    onClick={setSelectedTx}
-                    accountProvider={accountProvider}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
+          {days}
         </CardContent>
       </Card>
 
