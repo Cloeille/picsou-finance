@@ -171,7 +171,19 @@ pub(super) fn fold(
                                 || r.currency == row.currency)
                     });
                     match copy {
-                        Some(i) => claimed[i] = true,
+                        Some(i) => {
+                            claimed[i] = true;
+                            // The bank named the operation's currency in one statement and not
+                            // the other: the copy kept takes what it reported, rather than the
+                            // account's currency at import.
+                            if rows[i]
+                                .currency
+                                .as_deref()
+                                .is_none_or(|c| c.trim().is_empty())
+                            {
+                                rows[i].currency.clone_from(&row.currency);
+                            }
+                        }
                         None => rows.push(row),
                     }
                 }

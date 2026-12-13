@@ -432,7 +432,8 @@ the upsert:
 - **Operations** of every statement are imported into the card account, each in the currency the
   bank reports. A currency-less operation of an older statement takes that statement's currency, so
   it is not re-denominated in the latest one's; one of the latest statement (the folded account)
-  takes the account's.
+  takes the account's. When two statements list the same operation, the copy that stays keeps the
+  currency the other one reports.
 - **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
   over by hand), and once the statement's purchases are imported (its transactions answered this
   sync with at least one operation; tagging the debit while they are missing would drop both from

@@ -894,6 +894,37 @@ async fn a_settlement_waits_until_the_statements_purchases_are_imported() {
 }
 
 #[tokio::test]
+async fn a_currency_the_older_statement_reports_survives_the_collapse() {
+    let b = bank().await;
+    linked(&b).await;
+    sync_with(&b, |accounts| {
+        // January lists a purchase the bank sends without a currency; December lists the same one
+        // in USD. The operation is one, and keeps the denomination the bank gave it.
+        accounts[2].3.push(json!({
+            "entry_reference": "A9",
+            "transaction_amount": {"amount": "-40.00"},
+            "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-05",
+            "remittance_information": ["ACHAT CB SYNTHETIC TRAVEL"]
+        }));
+        let mut usd = debit("A9", "-40.00", "2026-01-05", "ACHAT CB SYNTHETIC TRAVEL");
+        usd["transaction_amount"]["currency"] = json!("USD");
+        accounts[1].3.push(usd);
+    })
+    .await;
+
+    let (a, ..) = card(&b, A_JAN).await;
+    let rows: Vec<String> = picsou::db::query_scalar(
+        "SELECT native_currency FROM transaction WHERE account_id = $1 \
+         AND external_transaction_id = 'A9'",
+    )
+    .bind(a)
+    .fetch_all(&b.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(rows, ["USD"]);
+}
+
+#[tokio::test]
 async fn two_identical_purchases_within_one_statement_are_both_kept() {
     let b = bank().await;
     linked(&b).await;
