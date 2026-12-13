@@ -85,7 +85,7 @@ ripemd = "0.2.0"
 [dev-dependencies]
 wiremock = "0.6.5"
 picsou = { path = ".", features = ["testing"] }
-calamine = "0.39.0"
+calamine = "0.40.0"
 
 [profile.dev.package."*"]
 opt-level = 2

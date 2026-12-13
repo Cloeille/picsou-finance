@@ -137,11 +137,12 @@ pub async fn verify_totp(state: &AppState, user: &AppUser, code: &str) -> AppRes
     };
     // Two requests carrying the same code both read the old step: only one may take it.
     let taken = crate::db::query(
-        "UPDATE user_mfa SET last_used_step = $1, updated_at = now() \
+        "UPDATE user_mfa SET last_used_step = $1, updated_at = $3 \
          WHERE id = $2 AND (last_used_step IS NULL OR last_used_step < $1)",
     )
     .bind(step)
     .bind(mfa.id)
+    .bind(state.clock.now())
     .execute(&state.db)
     .await?
     .rows_affected();
@@ -318,12 +319,14 @@ pub async fn enroll_init(
     let secret = Secret::from(raw).to_base32();
     let encrypted = state.crypto.encrypt(&secret)?;
     crate::db::query(
-        "INSERT INTO user_mfa (user_id, enabled, totp_secret_enc, last_used_step, enrolled_at) VALUES ($1, false, $2, NULL, NULL) \
+        "INSERT INTO user_mfa (user_id, enabled, totp_secret_enc, last_used_step, enrolled_at, created_at, updated_at) \
+         VALUES ($1, false, $2, NULL, NULL, $3, $3) \
          ON CONFLICT (user_id) DO UPDATE SET enabled = false, totp_secret_enc = EXCLUDED.totp_secret_enc, \
-         last_used_step = NULL, enrolled_at = NULL, updated_at = now()",
+         last_used_step = NULL, enrolled_at = NULL, updated_at = EXCLUDED.updated_at",
     )
     .bind(auth.user.id)
     .bind(encrypted)
+    .bind(state.clock.now())
     .execute(&state.db)
     .await?;
     let qr = qr_data_uri(&otpauth_uri(
@@ -384,7 +387,7 @@ pub async fn enroll_verify(
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
     let updated = crate::db::query(
-        "UPDATE user_mfa SET enabled = true, enrolled_at = $1, last_used_step = $2, updated_at = now() \
+        "UPDATE user_mfa SET enabled = true, enrolled_at = $1, last_used_step = $2, updated_at = $1 \
          WHERE id = $3 AND enabled = false",
     )
     .bind(now)

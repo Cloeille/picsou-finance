@@ -9,7 +9,7 @@ use serde_with::skip_serializing_none;
 
 use crate::db::DbFromRow;
 
-/// ExchangeType, stored and serialized by name. KRAKEN has no adapter in Java either.
+/// ExchangeType, stored and serialized by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub enum ExchangeType {
     #[serde(rename = "BINANCE")]

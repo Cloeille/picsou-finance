@@ -22,11 +22,11 @@ export function PageHeader({ surtitle, title, actions, back }: PageHeaderProps) 
   const titleBlock = (
     <div className="min-w-0">
       {resolvedSurtitle && (
-        <p className="text-[13px] text-muted-foreground mb-1" style={{ fontWeight: 500 }}>
+        <p className="text-[13px] font-medium text-muted-foreground mb-1">
           {resolvedSurtitle}
         </p>
       )}
-      <h1 className="line-clamp-2 break-words text-balance text-[28px] text-foreground" style={{ fontWeight: 700, lineHeight: 1.2 }}>
+      <h1 className="line-clamp-2 break-words text-balance text-[28px] font-bold leading-[1.2] text-foreground">
         {title}
       </h1>
     </div>

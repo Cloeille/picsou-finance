@@ -40,15 +40,16 @@ async fn pending_activation_costs_a_bcrypt_round_too() {
         .await
         .unwrap();
     let client = app.client();
-    let started = std::time::Instant::now();
+    let before = app.state.login_timing.burns();
     let response = client
         .post("/api/auth/login")
         .json(&login_body("pending", "whatever-pw", false))
         .send()
         .await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
-    assert!(
-        started.elapsed() >= Duration::from_millis(50),
+    assert_eq!(
+        app.state.login_timing.burns(),
+        before + 1,
         "a dummy bcrypt comparison ran"
     );
 }

@@ -83,6 +83,7 @@ function environment(
     INSEE_API_URL: `${stub.url}/insee`,
     GEOCODING_API_URL: `${stub.url}/geocoding`,
     MERIA_BASE_URL: `${stub.url}/meria`,
+    KRAKEN_BASE_URL: `${stub.url}/kraken`,
     OKX_GLOBAL_BASE_URL: `${stub.url}/okx-global`,
     OKX_EEA_BASE_URL: `${stub.url}/okx-eea`,
     OKX_US_BASE_URL: `${stub.url}/okx-us`,

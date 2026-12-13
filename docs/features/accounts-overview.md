@@ -182,8 +182,12 @@ what `RealEstateSummaryCard` and `PropertyValuationChart` measure against.
 | | `accountInvestedAt` | `accountPnlAt` |
 |---|---|---|
 | not `REAL_ESTATE` | `point.invested` | `point.pnl` |
-| property, basis > 0 | `costBasis` | `point.total - costBasis` |
+| property, basis > 0 | `costBasis × sharePercent / 100` | `point.total - costBasis × sharePercent / 100` |
 | property, no basis | `point.total` | `0` |
+
+The basis is weighted by the viewer's `sharePercent` (absent means 100), because `point.total` is
+already the viewer's share of the value. Comparing the full basis with the share-weighted value
+reported a co-owned property as a large fake loss (issue #1203).
 
 The third row is the one that matters. A property described but never given a purchase price
 contributes its own balance to the denominator, so it reports no gain. Leaving it out of the
@@ -235,7 +239,7 @@ the intraday series would be a flat line drawn from the live balance.
   range selector and shows `EmptyChartState` with `dashboard.noHistoryForRange`, so `ALL` stays
   one click away.
 - **Styling & privacy**: draws the Growth Green (`--chart-1`) dot-free area curve with a hairline
-  grid, dynamic `yAxisWidth` (`money.tick`), neutral Ledger Ink tooltip amounts, and full privacy-mode
+  grid, a Y axis fitted to the selected range (`fittedYTicks`, sized by `ticksWidth` with `money.tick`), neutral Ledger Ink tooltip amounts, and full privacy-mode
   masking on both the Y axis and tooltip.
 
 ### Asset type filters
