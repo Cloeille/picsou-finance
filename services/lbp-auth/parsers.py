@@ -182,11 +182,12 @@ _EMPTY_SYNTHESIS = re.compile(
 # both page identity markers; a title alone is not enough to trust a cardless
 # response as an empty account list.
 _EMPTY_SAVINGS_TITLE = re.compile(
-    r"<title\b[^>]*>\s*Vos\s+comptes\s+[ée]pargne\b.*?</title\s*>", re.I | re.S
+    r"<title\b[^>]*>\s*Vos\s+comptes\s+(?:[ée]|&eacute;)pargne\b.*?</title\s*>",
+    re.I | re.S,
 )
 _EMPTY_SAVINGS_HEADING = re.compile(
     r"<h([1-3])\b[^>]*>\s*Mes\s+comptes\s+et\s+contrats"
-    r"(?:\s|<[^>]*>)*:\s*[ée]pargne\b.*?</h\1\s*>",
+    r"(?:\s|<[^>]*>)*:\s*(?:[ée]|&eacute;)pargne\b.*?</h\1\s*>",
     re.I | re.S,
 )
 
@@ -198,10 +199,15 @@ def parse_account_cards(source: str) -> list[dict]:
     recognised account-list container, or with both observed savings-page
     identity markers for the no-savings-products case.
     """
+    # Comments are not active page markup. Do not decode escaped markup in the
+    # source as that could turn text into synthetic tags for the empty-page test.
+    source = re.sub(r"<!--.*?-->", "", source, flags=re.S)
     starts = [
         m.start()
         for m in re.finditer(
-            r'<div\b[^>]*?\bclass="(?=[^"]*\baccount-resume2020\b)[^"]*"', source, re.I
+            r"""<div\b[^>]*?\bclass=(["'])(?=[^"']*\baccount-resume2020\b)[^"']*\1""",
+            source,
+            re.I,
         )
     ]
     accounts: list[dict] = []
@@ -289,8 +295,7 @@ def parse_account_cards(source: str) -> list[dict]:
         return []
     if saw_linkless_card:
         raise FormatError()
-    decoded = html_module.unescape(source)
-    if _EMPTY_SAVINGS_TITLE.search(decoded) and _EMPTY_SAVINGS_HEADING.search(decoded):
+    if _EMPTY_SAVINGS_TITLE.search(source) and _EMPTY_SAVINGS_HEADING.search(source):
         return []
     raise FormatError()
 

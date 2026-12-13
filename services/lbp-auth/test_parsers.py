@@ -170,6 +170,33 @@ class AccountCardsTest(unittest.TestCase):
         with self.assertRaises(parsers.FormatError):
             parsers.parse_account_cards(page)
 
+    def test_commented_out_savings_markers_are_not_a_valid_empty_page(self):
+        page = (
+            "<html><body><!-- <title>Vos comptes épargne</title>"
+            "<h2>Mes comptes et contrats : Épargne</h2> --></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_escaped_savings_markup_is_not_a_valid_empty_page(self):
+        page = (
+            "&lt;title&gt;Vos comptes épargne&lt;/title&gt;"
+            "&lt;h2&gt;Mes comptes et contrats : Épargne&lt;/h2&gt;"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_a_single_quoted_card_marker_is_not_mistaken_for_empty_savings(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2>"
+            "<div class='account-resume2020 account-resume--cne'>"
+            '<a href="/releve?compte.numero=11111111-1111-1111-1111-111111111111'
+            '&amp;typeRecherche=15">Compte épargne</a></div></body></html>'
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
     def test_a_cardless_page_with_a_container_but_no_empty_message_is_a_format_error(self):
         # The list marker survived but no card parsed (stripped links): without
         # an explicit empty-state message this is a partial page, not "no accounts".
