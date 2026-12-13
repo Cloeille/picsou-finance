@@ -120,6 +120,30 @@ class AccountCardsTest(unittest.TestCase):
         with self.assertRaises(parsers.FormatError):
             parsers.parse_account_cards(maintenance)
 
+    def test_a_valid_empty_savings_page_is_accepted(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats"
+            '<span class="sr-only"> : Épargne &amp; placements</span></h2></body></html>'
+        )
+        self.assertEqual(parsers.parse_account_cards(page), [])
+
+    def test_a_valid_empty_savings_page_with_html_entities_is_accepted(self):
+        page = (
+            "<html><head><title>Vos comptes &eacute;pargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats"
+            '<span class="sr-only"> : &Eacute;pargne &amp; placements</span></h2></body></html>'
+        )
+        self.assertEqual(parsers.parse_account_cards(page), [])
+
+    def test_an_empty_savings_page_with_only_the_title_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><p>Service momentanement indisponible</p></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
     def test_a_cardless_page_with_a_container_but_no_empty_message_is_a_format_error(self):
         # The list marker survived but no card parsed (stripped links): without
         # an explicit empty-state message this is a partial page, not "no accounts".

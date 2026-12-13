@@ -178,17 +178,25 @@ _EMPTY_SYNTHESIS = re.compile(
     re.I,
 )
 
+# Observed empty savings page for customers with no savings products. Require
+# both page identity markers; a title alone is not enough to trust a cardless
+# response as an empty account list.
+_EMPTY_SAVINGS_TITLE = re.compile(
+    r"<title\b[^>]*>\s*Vos\s+comptes\s+[ée]pargne\b", re.I
+)
+_EMPTY_SAVINGS_HEADING = re.compile(
+    r"<h[1-3]\b[^>]*>\s*Mes\s+comptes\s+et\s+contrats"
+    r"(?:\s|<[^>]*>)*:\s*[ée]pargne\b",
+    re.I,
+)
+
 
 def parse_account_cards(source: str) -> list[dict]:
     """Accounts shown on a synthesis page, with balance and statement coordinates.
 
-    Fails closed on a cardless page -- a 200 maintenance/error/partial page must
-    never read as an empty account list. ``[]`` is returned only when the page
-    both keeps a recognised account-list container and explicitly says there
-    are no accounts (mirroring how :func:`parse_transactions` treats a missing
-    ``#mouvementsTable`` via ``_EMPTY_OPERATIONS``). No such empty-state marker
-    was observed on the real synthesis pages, so in practice a zero-card page
-    always raises ``FormatError`` (``UPSTREAM_FORMAT_CHANGED`` sidecar-side).
+    Cardless pages are accepted only with an explicit empty-state marker and a
+    recognised account-list container, or with both observed savings-page
+    identity markers for the no-savings-products case.
     """
     starts = [
         m.start()
@@ -278,6 +286,9 @@ def parse_account_cards(source: str) -> list[dict]:
     # card whose statement link is missing) fails closed so the backend never
     # closes real accounts at zero.
     if _SYNTHESIS_CONTAINER.search(source) and _EMPTY_SYNTHESIS.search(text(source)):
+        return []
+    decoded = html_module.unescape(source)
+    if _EMPTY_SAVINGS_TITLE.search(decoded) and _EMPTY_SAVINGS_HEADING.search(decoded):
         return []
     raise FormatError()
 
