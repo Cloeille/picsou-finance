@@ -101,13 +101,22 @@ async fn cic_login(answer: ResponseTemplate) -> (StatusCode, String) {
 
 /// A CIC login as `login`, on a login page that shows `notice`.
 async fn cic_login_as(login: &str, notice: &str, answer: ResponseTemplate) -> (StatusCode, String) {
+    cic_login_with(login, "Secret-Pass", notice, answer).await
+}
+
+async fn cic_login_with(
+    login: &str,
+    password: &str,
+    notice: &str,
+    answer: ResponseTemplate,
+) -> (StatusCode, String) {
     let bank = bank(cic::LOGIN_PATH, notice, answer).await;
     let sidecar = NativeCic::with_site(cic::default_site(&bank.uri()));
     let err = sidecar
         .call(
             Method::POST,
             "/initiate",
-            json!({"login": login, "password": "Secret-Pass"}),
+            json!({"login": login, "password": password}),
         )
         .await
         .unwrap_err();
@@ -163,6 +172,13 @@ async fn each_refused_login_reads_as_what_the_bank_said() {
             "wrong password said outside an error banner",
             page(login_page(
                 "<p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>",
+            )),
+            (unauthorized, "INVALID_CREDENTIALS"),
+        ),
+        (
+            "wrong password said after an apostrophe in an unquoted attribute",
+            page(login_page(
+                "<img alt=l'aide><p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>",
             )),
             (unauthorized, "INVALID_CREDENTIALS"),
         ),
@@ -243,6 +259,34 @@ async fn a_standing_notice_on_the_login_page_is_not_the_refusal() {
             "{case}"
         );
     }
+
+    // A lock the login page already shows, a remembered device naming the customer, is still why,
+    // here on a page without the login form.
+    let locked = banner(
+        "err",
+        "Votre accès est bloqué suite à de trop nombreuses tentatives.",
+    );
+    let (status, detail) = cic_login_as(
+        "12345678",
+        &locked,
+        page(format!("<html><body>{locked}</body></html>")),
+    )
+    .await;
+    assert_eq!(
+        (status, detail.as_str()),
+        (unauthorized, "INVALID_CREDENTIALS"),
+        "lock already shown"
+    );
+
+    // A wrong-password message the login page carries hidden, shown once the login is refused.
+    let hidden = r#"<p style="display:none">Votre identifiant ou mot de passe est incorrect.</p>"#;
+    let shown = "<p>Votre identifiant ou mot de passe est incorrect.</p>";
+    let (status, detail) = cic_login_as("12345678", hidden, page(login_page(shown))).await;
+    assert_eq!(
+        (status, detail.as_str()),
+        (unauthorized, "INVALID_CREDENTIALS"),
+        "message hidden on the login page"
+    );
 }
 
 #[tokio::test]
@@ -282,14 +326,22 @@ async fn the_bank_message_reaches_the_log_with_its_personal_details_masked() {
         "<html><body><p>Maintenance</p></body></html>".to_owned(),
     ))
     .await;
-    // The login and password echoed back, in the text and inside a value with a `>`, and a
-    // script that never closes.
+    // The login, typed with stray spaces, and the password echoed in the text; a value holding a
+    // `>`; a script that never closes.
     cic_login_as(
-        "JDupont",
+        " Jean  Dupont",
         "",
         page(login_page(
-            r#"<p>Identifiant jdupont inconnu.</p><input data-r="a>b" value="Secret-Pass"><script>var m = "secret-pass";"#,
+            r#"<p>Identifiant jean dupont inconnu.</p><p>Mot de passe secret-pass refusé.</p><input data-r="a>b" value="HIDDEN-VALUE"><script>var m = "HIDDEN-SCRIPT";"#,
         )),
+    )
+    .await;
+    // A password too short to mask without showing where it is.
+    cic_login_with(
+        "12345678",
+        "co",
+        "",
+        page(login_page("<p>Contactez votre conseiller.</p>")),
     )
     .await;
 
@@ -306,9 +358,15 @@ async fn the_bank_message_reaches_the_log_with_its_personal_details_masked() {
     );
     assert!(!text.to_lowercase().contains("secret-pass"), "{text}");
     assert!(
-        text.contains("new text: Identifiant [login] inconnu."),
+        text.contains("new text: Identifiant [login] inconnu. | Mot de passe [password] refusé."),
         "{text}"
     );
+    assert!(
+        !text.contains("HIDDEN-VALUE") && !text.contains("HIDDEN-SCRIPT"),
+        "{text}"
+    );
+    assert!(text.contains("new text: [withheld]"), "{text}");
+    assert!(!text.contains("ntactez"), "{text}");
     assert!(
         text.contains(
             "login refused (ACTION_REQUIRED) without an error banner (the login form came back); \

@@ -1233,7 +1233,8 @@ fn banners(page: &str) -> Vec<String> {
 }
 
 /// Every banner of the refused page is read, a notice above the refusal included, except those
-/// the login page already showed: a standing notice is not why this login was refused. A wrong
+/// the login page already showed: a standing notice is not why this login was refused, unless
+/// it names a wrong password or a locked access itself. A wrong
 /// login or password, or a locked access, reads as `INVALID_CREDENTIALS`: the stored password is
 /// forgotten, never replayed against an access CIC locks. Any other banner is the bank refusing
 /// for a reason only its site explains: `ACTION_REQUIRED`.
@@ -1241,7 +1242,7 @@ fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
     let standing: HashSet<String> = banners(login_page).into_iter().collect();
     let messages: Vec<String> = banners(page)
         .into_iter()
-        .filter(|message| !standing.contains(message))
+        .filter(|message| !standing.contains(message) || names_a_refusal(message))
         .collect();
     if messages.is_empty() {
         return None;
@@ -1251,6 +1252,16 @@ fn login_refusal(login_page: &str, page: &str) -> Option<LoginRefusal> {
         code: refusal_code(&message, LOCKED_MARKERS),
         message,
     })
+}
+
+/// Whether text says, in so many words, that the login or password is wrong or the access
+/// locked: such text is the refusal even when the login page already showed it.
+fn names_a_refusal(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    BAD_CREDENTIALS_MARKERS
+        .iter()
+        .chain(ACCESS_LOCKED_MARKERS)
+        .any(|m| lower.contains(m))
 }
 
 /// What the words of a refusal read as: a wrong login or password, or a locked access, is
@@ -1275,9 +1286,12 @@ static HIDDEN_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("static regex")
 });
-/// A tag, a `>` inside a quoted attribute value included.
-static TAG_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"<(?:[^>"']|"[^"]*"|'[^']*')*>"#).expect("static regex"));
+/// A tag, a `>` inside a quoted attribute value included. A quote opens a value only right after
+/// `=`: an apostrophe elsewhere (`alt=l'aide`) is a plain character.
+static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<[^>"'=]*(?:(?:=\s*"[^"]*"|=\s*'[^']*'|=|["'])[^>"'=]*)*>"#)
+        .expect("static regex")
+});
 
 /// The visible text segments of a page, in order: script and style bodies and comments left out.
 fn text_segments(page: &str) -> Vec<String> {
@@ -1295,13 +1309,16 @@ fn text_segments(page: &str) -> Vec<String> {
 }
 
 /// The text a refused login page shows that the login page did not: where the bank says why
-/// when it gives no error banner.
+/// when it gives no error banner. Text naming a wrong password or a locked access counts even if
+/// the login page carried it, hidden until the refusal.
 fn new_text(login_page: &str, refused: &str) -> Vec<String> {
     let known: HashSet<String> = text_segments(login_page).into_iter().collect();
     let mut seen = HashSet::new();
     text_segments(refused)
         .into_iter()
-        .filter(|segment| !known.contains(segment) && seen.insert(segment.clone()))
+        .filter(|segment| {
+            (!known.contains(segment) || names_a_refusal(segment)) && seen.insert(segment.clone())
+        })
         .collect()
 }
 
@@ -1316,20 +1333,33 @@ fn loggable(segments: &[String], typed: [&str; 2]) -> String {
 static EMAIL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[^\s@]+@[^\s@]+").expect("static regex"));
 
+/// Below this many characters, masking each place a typed value occurs would show the value
+/// itself (`[password]ntactez`): a message holding one is withheld whole.
+const SHORTEST_MASKABLE: usize = 4;
+
 /// A bank message fit for the log: the login and password the customer typed, e-mail addresses
 /// and every ASCII digit (a customer number) masked.
 fn mask_personal(text: &str, [login, password]: [&str; 2]) -> String {
     let mut masked = text.to_owned();
-    let mut typed = [(password, "[password]"), (login, "[login]")];
+    // Spaced the way page text is, so a typed value echoed in it is found.
+    let normalize = |value: &str| value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut typed = [
+        (normalize(password), "[password]"),
+        (normalize(login), "[login]"),
+    ];
     // The longer first, so one typed value inside the other is masked whole.
-    typed.sort_by_key(|(value, _)| std::cmp::Reverse(value.len()));
+    typed.sort_by_key(|(value, _)| std::cmp::Reverse(value.chars().count()));
     for (value, label) in typed {
-        if value.trim().is_empty() {
+        if value.is_empty() {
             continue;
         }
-        if let Ok(re) = Regex::new(&format!("(?i){}", regex::escape(value))) {
-            masked = re.replace_all(&masked, regex::NoExpand(label)).into_owned();
+        let Ok(re) = Regex::new(&format!("(?i){}", regex::escape(&value))) else {
+            continue;
+        };
+        if value.chars().count() < SHORTEST_MASKABLE && re.is_match(&masked) {
+            return "[withheld]".to_owned();
         }
+        masked = re.replace_all(&masked, regex::NoExpand(label)).into_owned();
     }
     EMAIL_RE
         .replace_all(&masked, "[e-mail]")

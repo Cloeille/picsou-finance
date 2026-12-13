@@ -664,6 +664,16 @@ class FlowTest(unittest.TestCase):
                 (401, "INVALID_CREDENTIALS"),
             ),
             (
+                "wrong password said after an apostrophe in an unquoted attribute",
+                httpx.Response(
+                    200,
+                    text=login_page_with(
+                        "<img alt=l'aide><p>Votre code d'accès est inconnu ou votre mot de passe est faux.</p>"
+                    ),
+                ),
+                (401, "INVALID_CREDENTIALS"),
+            ),
+            (
                 "a card said blocked outside an error banner",
                 httpx.Response(200, text=login_page_with("<p>Une carte bloquée ? Faites opposition.</p>")),
                 (401, "ACTION_REQUIRED"),
@@ -722,22 +732,42 @@ class FlowTest(unittest.TestCase):
 
                 self.assertEqual((response.status_code, response.json()["detail"]), (401, expected))
 
+        # A lock the login page already shows, a remembered device naming the
+        # customer, is still why, here on a page without the login form.
+        locked = banner("err", LOCKED)
+        self.bank.login_notice = locked
+        self.bank.refused_login = httpx.Response(200, text=f"<html><body>{locked}</body></html>")
+        response = self.initiate(password="wrong")
+        self.assertEqual((response.status_code, response.json()["detail"]), (401, "INVALID_CREDENTIALS"))
+
+        # A wrong-password message the login page carries hidden, shown once the
+        # login is refused.
+        self.bank.login_notice = '<p style="display:none">Votre identifiant ou mot de passe est incorrect.</p>'
+        self.bank.refused_login = httpx.Response(
+            200, text=login_page_with("<p>Votre identifiant ou mot de passe est incorrect.</p>")
+        )
+        response = self.initiate(password="wrong")
+        self.assertEqual((response.status_code, response.json()["detail"]), (401, "INVALID_CREDENTIALS"))
+
     def test_the_bank_message_reaches_the_log_with_its_personal_details_masked(self):
         refusals = [
             ("12345678", banner("alerte", "L'accès 87654321 est suspendu. Écrivez à jean.dupont@example.org.")),
             ("12345678", '<p class="ei_msg">Identifiant 87654321 inconnu, écrivez à jean.dupont@example.org.</p>'),
-            # The login and password echoed back, in the text and inside a value
-            # with a ">", and a script that never closes.
+            # The login, typed with stray spaces, and the password echoed in the
+            # text; a value holding a ">"; a script that never closes.
             (
-                "JDupont",
-                '<p>Identifiant jdupont inconnu.</p><input data-r="a>b" value="Secret-Pass">'
-                '<script>var m = "secret-pass";',
+                " Jean  Dupont",
+                '<p>Identifiant jean dupont inconnu.</p><p>Mot de passe secret-pass refusé.</p>'
+                '<input data-r="a>b" value="HIDDEN-VALUE"><script>var m = "HIDDEN-SCRIPT";',
             ),
         ]
         with self.assertLogs(euro_client.log, level="WARNING") as logs:
             for login, content in refusals:
                 self.bank.refused_login = httpx.Response(200, text=login_page_with(content))
                 self.initiate(password="Secret-Pass", login=login)
+            # A password too short to mask without showing where it is.
+            self.bank.refused_login = httpx.Response(200, text=login_page_with("<p>Contactez votre conseiller.</p>"))
+            self.initiate(password="co")
 
         text = "\n".join(logs.output)
         self.assertIn("L'accès ######## est suspendu. Écrivez à [e-mail]", text)
@@ -746,8 +776,9 @@ class FlowTest(unittest.TestCase):
             "Identifiant ######## inconnu, écrivez à [e-mail]",
             text,
         )
-        self.assertIn("new text: Identifiant [login] inconnu.", text)
-        for personal in ("87654321", "12345678", "dupont", "secret-pass"):
+        self.assertIn("new text: Identifiant [login] inconnu. | Mot de passe [password] refusé.", text)
+        self.assertIn("new text: [withheld]", text)
+        for personal in ("87654321", "12345678", "dupont", "secret-pass", "hidden-value", "hidden-script", "ntactez"):
             self.assertNotIn(personal, text.lower())
 
     def test_an_unknown_confirmation_state_is_named_in_the_log(self):

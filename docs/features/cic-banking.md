@@ -189,7 +189,9 @@ credentials for reconnect. Other sync failures leave the session active for retr
 Python `euro_information` client alike). Every error banner of the refused page (`blocmsg err` or
 `blocmsg alerte`) is read, a notice above the refusal included, except a banner the login page
 already showed: a standing notice is not why this login was refused, and a "bloqué" in it must
-not make the backend forget a password. A wrong login or password, or a locked access (`bloqué`,
+not make the backend forget a password. A banner that names a wrong password or a locked access
+itself (`accès est bloqué`…) counts even when the login page showed it: a remembered device can
+make the login page carry the lock. A wrong login or password, or a locked access (`bloqué`,
 `pas autorisé à accéder à ce service`), is `INVALID_CREDENTIALS`, worded "rejected the …
 password, or locked the access": the stored password is forgotten, never replayed against an
 access the site locks. Any other banner is `ACTION_REQUIRED`: the member logs in once on the
@@ -198,6 +200,7 @@ bank's website to see why.
 When the login form comes back without a banner of its own, the visible text the refused page
 shows that the login page did not is read the same way, with a locked access matched only as the
 access itself (`accès est bloqué`, `accès bloqué`…), since a help panel can say "carte bloquée".
+Text naming a wrong password or a locked access counts even if the login page carried it hidden.
 Crédit Mutuel Épargne Salariale answers a wrong code this way, with "Votre code d'accès est
 inconnu ou votre mot de passe est faux." in no banner at all: `INVALID_CREDENTIALS`. No such
 text, or text the connector does not know, is `ACTION_REQUIRED`. These cases used to read as
@@ -208,10 +211,14 @@ wrong password once the form is accepted. Only a page with no banner that is nei
 form nor the customer space is `UPSTREAM_FORMAT_CHANGED`.
 
 The banners reach the log, truncated to 200 characters, and the new text of a refused page
-without one, truncated to 300. The login and password the member typed, e-mail addresses and
-digits (a customer number) are masked; another name is not. Visible text leaves out script and
-style bodies and comments, an unclosed one included, and reads a `>` inside a quoted attribute
-as part of the tag.
+without one, truncated to 300. The login and password the member typed (spaced the way page text
+is), e-mail addresses and digits (a customer number) are masked; another name is not. A message
+holding a typed value shorter than four characters is withheld whole, since masking each place
+it occurs would show it. Visible text leaves out script and style bodies and comments, an
+unclosed one included, reads a `>` inside a quoted attribute value as part of the tag, and an
+apostrophe outside one (`alt=l'aide`) as a plain character. The Rust client decodes fewer named
+HTML entities than the Python one, so a typed value with an unusual accented letter echoed as an
+entity is masked by the sidecars only.
 
 Every `UPSTREAM_FORMAT_CHANGED` of the in-process connector logs its reason ("Euro-Information
 site format changed: …"), as the Python sidecars already did: the messages name a step, a status

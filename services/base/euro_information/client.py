@@ -364,18 +364,27 @@ def _login_refusal(site: Site, login_page: str, page: str, typed: tuple[str, str
 
     Every banner of the refused page is read, a notice above the refusal
     included, except those the login page already showed: a standing notice is
-    not why this login was refused. A wrong login or password, or a locked
+    not why this login was refused, unless it names a wrong password or a
+    locked access itself. A wrong login or password, or a locked
     access, reads as INVALID_CREDENTIALS: the stored password is forgotten,
     never replayed against an access CIC locks. Any other banner is the bank
     refusing for a reason only its site explains: ACTION_REQUIRED."""
     standing = set(_banners(login_page))
-    messages = [message for message in _banners(page) if message not in standing]
+    messages = [message for message in _banners(page) if message not in standing or _names_a_refusal(message)]
     if not messages:
         return None
     message = " | ".join(messages)
     code = _refusal_code(message, _LOCKED_MARKERS)
     log.warning("%s: login refused (%s): %s", site.name, code, safe(_mask_personal(message, typed), 200))
     return code
+
+
+def _names_a_refusal(text: str) -> bool:
+    """Whether text says, in so many words, that the login or password is wrong
+    or the access locked: such text is the refusal even when the login page
+    already showed it."""
+    lowered = text.lower()
+    return any(marker in lowered for marker in _BAD_CREDENTIALS_MARKERS + _ACCESS_LOCKED_MARKERS)
 
 
 def _refusal_code(text: str, locked: tuple[str, ...]) -> str:
@@ -395,26 +404,35 @@ _HIDDEN_RE = re.compile(
     r"<script\b.*?(?:</script\s*>|\Z)|<style\b.*?(?:</style\s*>|\Z)|<!--.*?(?:-->|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
-# A tag, a ">" inside a quoted attribute value included.
-_TAG_RE = re.compile(r"""<(?:[^>"']|"[^"]*"|'[^']*')*>""")
+# A tag, a ">" inside a quoted attribute value included. A quote opens a value
+# only right after "=": an apostrophe elsewhere (alt=l'aide) is a plain
+# character.
+_TAG_RE = re.compile(r"""<[^>"'=]*(?:(?:=\s*"[^"]*"|=\s*'[^']*'|=|["'])[^>"'=]*)*>""")
 
 
 def _text_segments(page: str) -> list[str]:
     """The visible text segments of a page, in order: script and style bodies
     and comments left out."""
     visible = _HIDDEN_RE.sub(" ", page)
-    segments = (" ".join(html.unescape(segment).split()) for segment in _TAG_RE.split(visible))
+    # Past the last ">" no tag can close: that text is split apart from the
+    # rest, so a "<" there is not scanned to the end of the page again and
+    # again.
+    end = visible.rfind(">") + 1
+    pieces = [*_TAG_RE.split(visible[:end]), visible[end:]]
+    segments = (" ".join(html.unescape(segment).split()) for segment in pieces)
     return [segment for segment in segments if segment]
 
 
 def _new_text(login_page: str, refused: str) -> list[str]:
     """The text a refused login page shows that the login page did not: where
-    the bank says why when it gives no error banner."""
+    the bank says why when it gives no error banner. Text naming a wrong
+    password or a locked access counts even if the login page carried it,
+    hidden until the refusal."""
     known = set(_text_segments(login_page))
     seen: set[str] = set()
     new: list[str] = []
     for segment in _text_segments(refused):
-        if segment not in known and segment not in seen:
+        if (segment not in known or _names_a_refusal(segment)) and segment not in seen:
             seen.add(segment)
             new.append(segment)
     return new
@@ -427,14 +445,24 @@ def _loggable(segments: list[str], typed: tuple[str, str]) -> str:
     return safe(_mask_personal(" | ".join(segments), typed), 300)
 
 
+# Below this many characters, masking each place a typed value occurs would show
+# the value itself ("[password]ntactez"): a message holding one is withheld whole.
+_SHORTEST_MASKABLE = 4
+
+
 def _mask_personal(text: str, typed: tuple[str, str]) -> str:
     """A bank message fit for the log: the login and password the customer
     typed, e-mail addresses and every ASCII digit (a customer number) masked."""
-    login, password = typed
+    # Spaced the way page text is, so a typed value echoed in it is found.
+    login, password = (" ".join(value.split()) for value in typed)
     # The longer first, so one typed value inside the other is masked whole.
     for value, label in sorted(((password, "[password]"), (login, "[login]")), key=lambda t: -len(t[0])):
-        if value.strip():
-            text = re.sub(re.escape(value), lambda _: label, text, flags=re.IGNORECASE)
+        if not value:
+            continue
+        pattern = re.compile(re.escape(value), re.IGNORECASE)
+        if len(value) < _SHORTEST_MASKABLE and pattern.search(text):
+            return "[withheld]"
+        text = pattern.sub(lambda _: label, text)
     return re.sub(r"[0-9]", "#", _EMAIL_RE.sub("[e-mail]", text))
 
 
