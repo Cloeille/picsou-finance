@@ -1,6 +1,6 @@
 # Feature: Trade Republic Sync
 
-> Last updated: 2026-12-12 (book Trade Republic trade cash legs as TRANSFER instead of EXPENSE)
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -127,6 +127,14 @@ it rejected using the untagged `current_price` column as a fallback.
 
 ### CSV transaction import
 
+The importer discards ineligible rows before looking up cash and investment ids
+in groups of up to 256 valid rows. It checks only the member's accounts selected
+at the start of the import. If an account is soft-deleted between batches, its
+existing legs still occupy their unique keys and count as duplicates. Each
+scheduled leg also counts immediately, before the batch is written. A crypto leg
+already booked to the securities account still counts after a separate crypto
+account is added.
+
 `TradeRepublicSyncService.importTransactionsCsv()` parses the full Trade Republic transaction history CSV (exported from the TR app). It implements a **double-entry** pattern to reflect real cash flows without creating holdings positions:
 
 | Row type | `account_type` | Action |
@@ -140,9 +148,11 @@ it rejected using the untagged `current_price` column as a fallback.
 
 The two legs are strict mirrors: the investment leg always carries the **opposite sign** of the cash leg (`amount.negate()`), so the same €X moves out of cash and into investments (or vice-versa).
 
-**Cashflow / allocation treatment**: both legs of a `TRADING` row (the `_cash` leg on TR Cash and the `_inv` mirror on TR PEA, TR Titres or TR Crypto) are booked under the member's active `investissement` **TRANSFER** category (`kind = TRANSFER`), so securities purchases and sales are excluded from spending/income in `CashflowService` and `SpendingByCategory`, cancel out in external transfers, and surface cleanly as `SAVINGS` (net buys) or `WITHDRAWAL` (net sales) on the investment account in `CashflowFlowService` while still feeding `AllocationService` via the positive `_inv` `DEPOSIT`. No extra `investissement-titres` expense category is created; if the member archived `investissement` or changed its kind away from `TRANSFER`, both legs are left uncategorized and a warning is logged. Historical auto-categorized `_cash` legs previously booked under `investissement-titres` are reclassified by `V167__trade_republic_trades_as_transfer.sql` (SQLite `V14`), which preserves manually categorized rows and removes `investissement-titres` only when nothing references it. `CASH` rows stay uncategorized and count as ordinary income/expense by sign.
+**Cashflow / allocation treatment**: both legs of a `TRADING` row (the `_cash` leg on TR Cash and the `_inv` mirror on TR PEA, TR Titres or TR Crypto) are booked under the member's active `investissement` **TRANSFER** category (`kind = TRANSFER`), so securities purchases and sales are excluded from spending/income in `CashflowService` and `SpendingByCategory`, cancel out in external transfers, and surface cleanly as `SAVINGS` (net buys) or `WITHDRAWAL` (net sales) on the investment account in `CashflowFlowService` while still feeding `AllocationService` via the positive `_inv` `DEPOSIT`. No extra `investissement-titres` expense category is created; if the member archived `investissement` or changed its kind away from `TRANSFER`, both legs are left uncategorized and a warning is logged. Historical auto-categorized `_cash` legs previously booked under `investissement-titres` are reclassified by `V168__trade_republic_trades_as_transfer.sql` (SQLite `V15`), which preserves manually categorized rows and removes `investissement-titres` only when nothing references it. `CASH` rows stay uncategorized and count as ordinary income/expense by sign.
 
-**Deduplication**: every row produces external IDs suffixed with `_cash` and `_inv`. `TransactionRepository.existsByAccountIdAndExternalId()` guards both, backed by the `(account_id, external_id)` partial unique index (`V33`). Re-importing the same CSV is safe — already-present rows are skipped and counted.
+**Deduplication** uses the account and the external id of each leg. The importer
+checks the cash and investment legs separately so a retry can fill a missing leg.
+The unique index on (account_id, external_id) still guards the writes.
 
 **No positions created**: the import touches only the `transaction` table. Account holdings continue to be managed by the WebSocket sync or by manual BUY/SELL transactions. The imported legs use `tx_type` `DEPOSIT`/`WITHDRAWAL` (never `BUY`/`SELL`), so `HoldingComputeService` — which recomputes positions from `BUY`/`SELL` rows — ignores them.
 
@@ -177,7 +187,7 @@ The daily and MCP syncs never start a login: an expired session stays `SESSION_E
 - `backend-rs/src/connectors/trade_republic/mod.rs` -- REST endpoints under `/api/tr/`
 - `backend-rs/src/connectors/sidecar/session.rs` -- the shared session entity (bank `TRADE_REPUBLIC`)
 - `backend-rs/migrations/V149__trade_republic_sidecar_session.sql` -- CHECK constraints + drop of the old table
-- `backend-rs/migrations/V167__trade_republic_trades_as_transfer.sql` (SQLite `V14`) -- data migration reclassifying legacy auto-categorized `investissement-titres` `_cash` legs to `investissement` (`TRANSFER`) and dropping the unused category
+- `backend-rs/migrations/V168__trade_republic_trades_as_transfer.sql` (SQLite `V15`) -- data migration reclassifying legacy auto-categorized `investissement-titres` `_cash` legs to `investissement` (`TRANSFER`) and dropping the unused category
 
 ### Flow
 

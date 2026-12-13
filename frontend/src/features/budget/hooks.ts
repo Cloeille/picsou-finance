@@ -147,8 +147,8 @@ export function useCategorize() {
   return useInvalidatingMutation({
     mutationFn: ({ id, data }: { id: number; data: CategorizeRequest }) =>
       budgetApi.categorize(id, data),
-    // Categorizing a transaction moves money into envelopes/cashflow, may learn a rule,
-    // and updates the category badges shown in cached account transaction ledgers.
+    // This covers the rule list, budget totals and transaction badges on every page.
+    // A second invalidation in the caller would restart the active requests.
     onSuccess: () => {
       void invalidateAccountTransactions(queryClient)
     },

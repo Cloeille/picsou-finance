@@ -1,6 +1,6 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-11-30 (PostgreSQL isolated on internal `db-net` network with `pg_isready` healthcheck and `service_healthy` wait; `revolut-auth` uses `init: true`; `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, and `mem_limit` applied to `app` and sidecars across both Compose stacks; `HEALTHCHECK` added to `services/base/Dockerfile` and `docker/Dockerfile.demo`; all Camoufox sidecar downloads pinned by release/version and verified by SHA-256; base images in `docker/Dockerfile`, `docker/Dockerfile.demo`, and third-party images in `docker/docker-compose.yml` pinned by version and digest)
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -72,7 +72,11 @@ On Kubernetes, the Helm chart in `charts/picsou` deploys the same images; the `c
 
 The backend serves the SPA, the API and every response header on port 8080, and resolves the client address and the public scheme/host/port itself. See [the SPA ADR](../decisions/2026-11-03-spring-serves-the-spa.md) and [the one-process ADR](../decisions/2026-11-03-one-non-root-process.md).
 
-SPA caching: files under `/assets/` (Vite's content-hashed output) are cached for a year (`immutable`); every other file, `index.html` and the client-route fallbacks included, is `no-cache` and revalidated by ETag, so a redeploy reaches browsers at once. The ETag of every one of those revalidated files is a digest of its content (`frontend/public` is about 47 KB in total, so reading them on every GET or HEAD costs nothing measurable, one read for the tag and one for the body); hashed assets use last-modified seconds and length, so a bundle is never read to build a tag.
+The Rust server caches versioned assets under `/assets/` for one year. When the
+client revalidates one, a matching modification time and length let the server
+return a 304 after confirming it can open the file, without reading its contents.
+Other files, including the SPA entry point and client route fallbacks, use
+`no-cache` and a digest of the actual bytes.
 
 The two build stages run on `--platform=$BUILDPLATFORM`: `dist/` is the same on every
 architecture, and the backend is cross-compiled on the builder for `TARGETARCH` (Debian's

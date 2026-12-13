@@ -131,16 +131,16 @@
 | Account list display order and collapse (Tout tab) | 2026-11-18 | [account-list-display.md](./features/account-list-display.md) |
 | Favourite accounts on the dashboard | 2026-11-30 | [dashboard-favourite-accounts.md](./features/dashboard-favourite-accounts.md) |
 | Theme (dark / light / system) + theme-adaptive rendering | 2026-10-31 | [theme-persistence.md](./features/theme-persistence.md) |
-| Dashboard — Time range isolation | 2026-12-03 | [dashboard-time-range-isolation.md](./features/dashboard-time-range-isolation.md) |
-| Bank sync | 2026-11-25 | [bank-sync.md](./features/bank-sync.md) |
+| Dashboard — Time range isolation | 2026-12-13 | [dashboard-time-range-isolation.md](./features/dashboard-time-range-isolation.md) |
+| Bank sync | 2026-12-13 | [bank-sync.md](./features/bank-sync.md) |
 | SimpleFIN sync | 2026-10-04 | [simplefin-sync.md](./features/simplefin-sync.md) |
 | Wise jars | 2026-11-03 | [wise-jars.md](./features/wise-jars.md) |
-| Budget & Cashflow | 2026-11-29 | [budget.md](./features/budget.md) |
+| Budget & Cashflow | 2026-12-13 | [budget.md](./features/budget.md) |
 | Budget categorization rules (word-picker authoring UX) | 2026-11-30 | [budget-rules.md](./features/budget-rules.md) |
 | Optional AI transaction categorization | 2026-06-26 | [ai-categorization.md](./features/ai-categorization.md) |
 | Dashboard — Liabilities separated from performance | 2026-11-26 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
 | Dashboard — Liabilities card (repayment progress) | 2026-06-28 | [dashboard-liabilities-card.md](./features/dashboard-liabilities-card.md) |
-| Trade Republic | 2026-11-26 | [trade-republic.md](./features/trade-republic.md) |
+| Trade Republic | 2026-12-13 | [trade-republic.md](./features/trade-republic.md) |
 | Bourse Direct | 2026-07-21 | [bourse-direct.md](./features/bourse-direct.md) |
 | Fortuneo — PEA/CTO positions, cash accounts, transactions | 2026-09-03 | [fortuneo.md](./features/fortuneo.md) |
 | Interactive Brokers (IBKR) sync | 2026-07-19 | [ibkr-sync.md](./features/ibkr-sync.md) |
@@ -169,9 +169,9 @@
 | Security Insight (asset type + ETF composition) | 2026-06-02 | [security-insight.md](./features/security-insight.md) |
 | Finary import + auto-sync | 2026-08-17 | [finary-import.md](./features/finary-import.md) |
 | HomeBank iOS and desktop history import (.hbk / encrypted .hbexport / .qif) | 2026-10-05 | [homebank-import.md](./features/homebank-import.md) |
-| Manual transactions + holdings derivation | 2026-09-02 | [manual-transactions.md](./features/manual-transactions.md) |
-| Transactions — global view (all accounts) | 2026-11-05 | [transactions-global-view.md](./features/transactions-global-view.md) |
-| CSV transaction import (trades and bank/card statements) | 2026-11-25 | [csv-transaction-import.md](./features/csv-transaction-import.md) |
+| Manual transactions + holdings derivation | 2026-12-13 | [manual-transactions.md](./features/manual-transactions.md) |
+| Transactions — global view (all accounts) | 2026-12-13 | [transactions-global-view.md](./features/transactions-global-view.md) |
+| CSV transaction import (trades and bank/card statements) | 2026-12-13 | [csv-transaction-import.md](./features/csv-transaction-import.md) |
 | Actual Budget import | 2026-10-04 | [actual-budget-import.md](./features/actual-budget-import.md) |
 | Realized P&L on closed positions | 2026-07-11 | [realized-pnl.md](./features/realized-pnl.md) |
 | BoursoBank sync | 2026-09-28 | [bourso-bank.md](./features/bourso-bank.md) |
@@ -186,13 +186,13 @@
 | Add Account modal (unified sync + manual) | 2026-11-28 | [add-account-modal.md](./features/add-account-modal.md) |
 | Account visibility (hidden accounts, `/sync` “All current accounts” tab) | 2026-07-15 | [account-visibility.md](./features/account-visibility.md) |
 | Restore soft-deleted accounts | 2026-11-29 | [account-restore.md](./features/account-restore.md) |
-| Docker deployment and migration-safe releases | 2026-11-26 | [docker-deployment.md](./features/docker-deployment.md) |
+| Docker deployment and migration-safe releases | 2026-12-13 | [docker-deployment.md](./features/docker-deployment.md) |
 | Production release backup, preflight, migration and rollback | 2026-10-08 | [release-deployment.md](./features/release-deployment.md) |
 | Kubernetes deployment (Helm chart) | 2026-11-30 | [helm-chart.md](./features/helm-chart.md) |
 | Navigation (sidebar + mobile bottom nav) | 2026-07-12 | [sidebar-navigation.md](./features/sidebar-navigation.md) |
 | UI control shape (shadcn theme radius) | 2026-08-10 | [ui-control-shape-system.md](./features/ui-control-shape-system.md) |
 | Privacy mode (hiding amounts for demos) | 2026-10-31 | [privacy-mode.md](./features/privacy-mode.md) |
-| Multi-account family system | 2026-11-04 | [multi-account-family.md](./features/multi-account-family.md) |
+| Multi-account family system | 2026-12-13 | [multi-account-family.md](./features/multi-account-family.md) |
 | CORS & cookie security | 2026-11-04 | [security-cors-cookies.md](./features/security-cors-cookies.md) |
 | 24H Intraday net worth chart | 2026-04-18 | [intraday-chart.md](./features/intraday-chart.md) |
 | First-launch Setup Wizard | 2026-11-04 | [setup-wizard.md](./features/setup-wizard.md) |
@@ -202,7 +202,7 @@
 | Frontend error display (`extractErrorMessage`) | 2026-05-31 | [frontend-error-display.md](./features/frontend-error-display.md) |
 | Loan accounts (LOAN type, amortization view) | 2026-04-26 | [loans.md](./features/loans.md) |
 | Peer loans (receivables between individuals) | 2026-11-05 | [peer-loans.md](./features/peer-loans.md) |
-| Real estate valuation | 2026-08-11 | [real-estate-valuation.md](./features/real-estate-valuation.md) |
+| Real estate valuation | 2026-12-13 | [real-estate-valuation.md](./features/real-estate-valuation.md) |
 | SCPI shares | 2026-11-17 | [scpi.md](./features/scpi.md) |
 | Louve Invest SCPI sync (official MCP server, OAuth, no sidecar) | 2026-11-17 | [louve-invest.md](./features/louve-invest.md) |
 | CORUM Life (assurance-vie) sync | 2026-11-05 | [corum-life.md](./features/corum-life.md) |
@@ -218,7 +218,7 @@
 | Opt-in anonymous telemetry & privacy (GlitchTip) | 2026-10-05 | [telemetry.md](./features/telemetry.md) |
 | Account spreadsheet export (xlsx) | 2026-08-18 | [account-xlsx-export.md](./features/account-xlsx-export.md) |
 | Revolut pockets (reconstruction from PSD2 internal-transfer rows) (removed, 2026-07-14) | 2026-06-28 | [revolut-pockets.md](./features/revolut-pockets.md) |
-| Revolut sidecar (assisted-enrolment login connector) | 2026-10-31 | [revolut-sidecar.md](./features/revolut-sidecar.md) |
+| Revolut sidecar (assisted-enrolment login connector) | 2026-12-13 | [revolut-sidecar.md](./features/revolut-sidecar.md) |
 | Dividend forecast (shares, ETFs, SCPI) as upcoming capital income | 2026-11-05 | [dividend-forecast.md](./features/dividend-forecast.md) |
 
 ## Lessons

@@ -4,10 +4,6 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { BudgetTransactionsPage } from './BudgetTransactionsPage'
 
-vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-}))
-
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { resolvedLanguage: 'en', language: 'en' } }),
 }))
@@ -25,8 +21,7 @@ vi.mock('@/features/accounts/hooks', () => ({
   useAccounts: () => ({ data: [] }),
 }))
 
-// The page offers peer-loan shortcuts from an outgoing or incoming row. They are not
-// under test here, and the react-query mock below only provides useQueryClient.
+// The filter test has no transaction to associate with a peer loan.
 vi.mock('@/features/peer-loans/hooks', () => ({
   useOpenPeerLoans: () => ({ data: [] }),
   useCreatePeerLoanFromTransaction: () => ({ mutateAsync: vi.fn(), isPending: false }),

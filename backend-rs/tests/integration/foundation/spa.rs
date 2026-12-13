@@ -92,6 +92,55 @@ async fn serves_the_app_with_index_fallback() {
         asset.header("cache-control"),
         Some("max-age=31536000, public, immutable")
     );
+    let asset_tag = asset.header("etag").unwrap();
+    let list = format!("\"stale\", {asset_tag}");
+    for validator in [list.as_str(), "*"] {
+        let hit = client
+            .get("/assets/index-abc123.js")
+            .header("if-none-match", validator)
+            .send()
+            .await;
+        assert_eq!(hit.status, StatusCode::NOT_MODIFIED);
+        assert!(hit.body.is_empty());
+        for name in ["cache-control", "etag", "last-modified"] {
+            assert_eq!(hit.header(name), asset.header(name));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("assets/index-abc123.js");
+        let permissions = std::fs::metadata(&path).unwrap().permissions();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Privileged test runners may still be able to read a mode-000 file.
+        if std::fs::File::open(&path).is_err() {
+            let denied = client
+                .get("/assets/index-abc123.js")
+                .header("if-none-match", asset_tag)
+                .send()
+                .await;
+            assert_eq!(denied.status, StatusCode::NOT_FOUND);
+        }
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+    std::fs::write(dir.join("assets/index-abc123.js"), "").unwrap();
+    let miss = client
+        .get("/assets/index-abc123.js")
+        .header("if-none-match", asset_tag)
+        .send()
+        .await;
+    assert_eq!(miss.status, StatusCode::OK);
+    assert_ne!(miss.header("etag"), Some(asset_tag));
+    assert!(miss.body.is_empty());
+    assert_eq!(
+        client
+            .get("/assets/missing.js")
+            .header("if-none-match", "*")
+            .send()
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
     assert!(asset.header("content-type").unwrap().contains("javascript"));
     assert_eq!(
         client.get("/assets/missing.js").send().await.status,

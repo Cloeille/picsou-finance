@@ -1,6 +1,6 @@
 # Feature: Revolut Sidecar Connector
 
-> Last updated: 2026-11-24 (Desktop WebView parser scales by ISO minor units; hCaptcha content-quad clipping; shared architecture-aware Camoufox base; legacy Enable Banking coexistence and IBAN log privacy)
+> Last updated: 2026-12-13
 > Status: ⚠️ Code shipped + unit-tested; live end-to-end coverage still depends on a real Revolut
 > approval session.
 
@@ -83,6 +83,11 @@ of GBP 200 at a synthetic GBP/EUR rate of 1.20 keeps both snapshot amounts at EU
 when Revolut matches an account previously imported by Enable Banking.
 
 ### Transactions for pockets and vaults
+
+Both parsers look for mirrored legs only among possible transfers. A third
+occurrence of the same id, even a card payment, disqualifies the pair. The
+desktop parser borrows the ids until classification finishes. Requests through
+the shared browser session remain sequential.
 
 The harvest fetches the existing bounded 90-day transaction window for every real
 fiat pocket, including money-boxes/vaults. A vault keeps its persisted money-box

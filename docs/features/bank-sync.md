@@ -1,6 +1,6 @@
 # Feature: Bank Sync
 
-> Last updated: 2026-11-26 (explain restricted-mode empty authorized Enable Banking sessions with `ENABLE_BANKING_NO_ACCOUNTS`)
+> Last updated: 2026-12-13
 
 > **Status (1.3.0).** Enable Banking is the only provider. The Powens adapter of
 > the Java backend was experimental and untested, and was not carried over to the
@@ -18,6 +18,12 @@ Picsou syncs bank accounts from Enable Banking's ~29-country EEA coverage — ba
 Both providers implement the `BankConnectorPort` interface: `initiateConnection`, `exchangeCode`, `fetchBalances`, `searchInstitutions`, `listCountries`, and (since 1.1.0) `fetchTransactions`. The service layer (`SyncService`) never imports adapters directly -- it depends only on the port.
 
 ### Transaction ingestion (1.1.0)
+
+The Rust importers read only the fields used for matching and insert rows in
+batches of at most 32. For sidecars, exact provider ids take precedence over a
+legacy content match. A match consumes one stored occurrence. A complete row
+without an id still takes its slot in the synthetic sequence when the currency
+filter skips it, keeping previously stored keys stable.
 
 Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date and amount when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. Rows are persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
 

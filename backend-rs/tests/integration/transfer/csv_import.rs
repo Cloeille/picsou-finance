@@ -440,6 +440,26 @@ async fn a_repeat_inside_one_statement_is_kept_and_a_second_import_of_it_is_not(
 }
 
 #[tokio::test]
+async fn repeated_purchases_cross_batch_and_snapshot_boundaries() {
+    let app = TestApp::with_admin().await;
+    let client = app.login_admin().await;
+    let checking = account(&app, admin_member(&app).await, AccountType::Checking, true).await;
+    let mut csv = "Date;Libellé;Montant\n".to_owned();
+    for day in 1..=105 {
+        let date = chrono::NaiveDate::from_yo_opt(2024, day)
+            .unwrap()
+            .format("%d/%m/%Y");
+        csv.push_str(&format!("{date};Cafe;-2,50\n{date};Cafe;-2,50\n"));
+    }
+    let first = statement_import(&client, checking.id, &csv, false).await;
+    let replay = statement_import(&client, checking.id, &csv, false).await;
+    assert_eq!(first.json()["imported"], 210);
+    assert_eq!(replay.json()["duplicates"], 210);
+    assert_eq!(lines(&app, checking.id).await.len(), 210);
+    assert_eq!(balance(&app, checking.id).await, Decimal::from(-525));
+}
+
+#[tokio::test]
 async fn invert_sign_turns_positive_card_purchases_into_outflows() {
     let app = TestApp::with_admin().await;
     let client = app.login_admin().await;
