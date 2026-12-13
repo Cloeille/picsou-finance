@@ -1,1 +1,0 @@
-- **Readable import errors.** A failed statement import on an account page and a failed Finary import now show a translated message instead of "Request failed with status code N".
