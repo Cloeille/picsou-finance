@@ -54,8 +54,10 @@ const RE_PILLED_RX = /\brounded-(?:full|xl|2xl|3xl)\b/
  * regex: a `>` inside an attribute expression (`onClick={() => go()}`) does not end the element,
  * and an element nested in an attribute (`icon={<X className="..." />}`) is not the tag's own.
  */
-function jsxClassNames(content: string, tags: readonly string[]): Array<{ index: number; value: string }> {
+function jsxClassNames(source: string, tags: readonly string[]): Array<{ index: number; value: string }> {
   const found: Array<{ index: number; value: string }> = []
+  // Comments render nothing: blank them (same length, newlines kept) so a commented-out element is never scanned.
+  const content = source.replace(/\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/[^\n]*/g, (comment) => comment.replace(/[^\n]/g, ' '))
   const opening = new RegExp(`<(?:${tags.join('|')})\\b`, 'g')
   const skipQuoted = (from: number): number => {
     const quote = content[from]
@@ -79,7 +81,7 @@ function jsxClassNames(content: string, tags: readonly string[]): Array<{ index:
       if (ch === '>') break
       if (ch !== '"' && ch !== "'" && ch !== '{') continue
       const end = ch === '{' ? skipBraces(i) : skipQuoted(i)
-      if (/[cC]lassName\s*=\s*$/.test(content.slice(0, i))) found.push({ index: start.index, value: content.slice(i, end + 1) })
+      if (/(?<![-:.])\b\w*[cC]lassName\s*=\s*$/.test(content.slice(start.index, i))) found.push({ index: start.index, value: content.slice(i, end + 1) })
       i = end
     }
   }
@@ -950,6 +952,14 @@ describe('UI & design system guardrails (see CONTRIBUTING.md & DESIGN.md)', () =
     expect(pilled('<Button title="a > b" className="rounded-3xl">x</Button>')).toBe(true)
     expect(pilled('<Button className = "rounded-full">x</Button>')).toBe(true)
     expect(pilled('<Button className =\n  {cn("p-2", "rounded-xl")}>x</Button>')).toBe(true)
+    expect(pilled('<Button data-className = "rounded-full" className="rounded-md" />')).toBe(false)
+    expect(pilled('<Button data-className="rounded-md" className="rounded-full" />')).toBe(true)
+    expect(pilled('<Button aria-className="rounded-full" className="rounded-md" />')).toBe(false)
+    expect(pilled('{/* <Button className = "rounded-full" /> */}')).toBe(false)
+    expect(pilled('{/*\n  <Button className="rounded-full" />\n*/}<Button className="rounded-md" />')).toBe(false)
+    expect(pilled('// <Button className="rounded-full" />\nconst a = 1')).toBe(false)
+    expect(pilled('{/* note */}<Button className="rounded-full" />')).toBe(true)
+    expect(pilled('<a href="https://x.test/p"></a><Button className="rounded-full" />')).toBe(true)
 
     for (const bad of [
       'toast.error(err.message)',

@@ -5,50 +5,37 @@ side of getting a change merged.
 
 ## Prerequisites
 
-- GNU Make, Docker
-- Rust stable with `rustfmt` and `clippy` (the backend, `backend-rs/`, and the desktop shell).
-- [Bun](https://bun.sh) (frontend)
-- Python 3 (only for `make new-migration`)
+GNU Make, Docker, Rust stable with `rustfmt` and `clippy`, [Bun](https://bun.sh), and Python 3
+(for `make new-migration`, `make changelog`, `make desktop`, `make integration-backend SHARD=i/n`,
+`make test-repo` (with PyYAML) and the maintainers' release flow).
 
 ## Commands
 
 Every command runs from the repository root. CI calls the same targets, so a
 green `make test-…` locally is the CI job. `make help` lists them.
 
-| Command | What it does |
-|---|---|
-| `make dev` | PostgreSQL in Docker on `127.0.0.1:5432` (container `picsou-db` with user, password and database `picsou`, kept between runs), the backend on http://localhost:8080 (`cargo run` in `backend-rs` with the `dev` profile, with the `JWT_SECRET` and `CRYPTO_ENCRYPTION_KEY` generated when `picsou-db` is created and stored in it, so every checkout decrypts the same data; exported values win; a `picsou-db` created by hand before `make dev` holds none, so export the `JWT_SECRET` and `CRYPTO_ENCRYPTION_KEY` you ran it with) and Vite on https://localhost:5173 (proxies `/api/*` to the backend). Ctrl-C stops both processes. |
-| `make new-migration NAME=x` | Scaffolds the next free PostgreSQL (`backend-rs/migrations/V<n>__x.sql`) and SQLite (`backend-rs/src/db/sqlite/migrations/V<m>__x.sql`) migration above the remote-tracking `main`, `release/*` branches and the working tree, and registers the SQLite file in `backend-rs/src/db/sqlite/migrate.rs`. Pass `REMOTE=upstream` from a fork, `DRY_RUN=1` to preview, or `NO_FETCH=1` to skip `git fetch`. |
-| `make test` | Every suite below, in order. |
-| `make test-backend` | The backend: `cargo fmt --check`, `clippy -D warnings`, then every test (`TEST=routes` filters by name), then the integration tests again on embedded SQLite. The PostgreSQL tests create and drop their own databases on PostgreSQL 16 at `127.0.0.1:55432`, user `picsou`, trust authentication; for example `docker run -d --name picsou-test-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=picsou -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine`. |
-| `make lint-backend` | `cargo fmt --check` and `clippy -D warnings` only. |
-| `make unit-backend [TEST=name]` | The backend's unit and doc tests only. |
-| `make integration-backend [DB=sqlite] [SHARD=1/3]` | The integration tests only, on PostgreSQL, or on embedded SQLite with `DB=sqlite`; optionally one shard (CI runs three on PostgreSQL and two on SQLite). |
-| `make test-frontend` | ESLint (zero warnings), TypeScript, Vitest. |
-| `make lint-frontend` | ESLint (zero warnings) and TypeScript only. |
-| `make unit-frontend [SHARD=1/2]` | Vitest only, optionally one shard (CI runs two). |
-| `make test-e2e` | Playwright against demo mode; starts its own Vite, so stop `make dev` first (port 5173). |
-| `make test-sidecar SIDECAR=tr-auth` | Builds one connector's shared base and image, then runs its tests inside it. |
-| `make test-sidecars` | The `services/base` tests, then every connector. |
-| `make build` | Every image Compose builds: the app, the connectors and their bases. `SERVICES="app tr-auth"` builds only those. |
-| `make desktop` | The desktop app for this machine (Linux `.deb` and AppImage, macOS `.app`, Windows installer): the shell links the backend and carries the SPA; its data is an embedded SQLite database. See [desktop-app.md](docs/features/desktop-app.md). |
-| `make format` | Prettier on the frontend sources. |
-| `make deps` | Reinstalls the frontend dependencies (after a `bun.lock` change). |
-| `make changelog VERSION=x.y.z` | Maintainers. Moves the `changelog.d/` fragments and the `[Unreleased]` entries into a new `## [x.y.z] — <today>` section of `CHANGELOG.md` and deletes the fragments. |
-| `make release VERSION=x.y.z` | Maintainers. Checks that `CHANGELOG.md` has a `## [x.y.z]` section, that `frontend/package.json`, `desktop/src-tauri/Cargo.toml` (+ `Cargo.lock`), and `backend-rs/Cargo.toml` (+ `Cargo.lock`) all match `x.y.z`, that the tree is clean and `HEAD` is on `origin/main`, then tags and pushes the tag (`REMOTE=upstream` from a fork). CI publishes the images and the chart once green. |
+`make help` prints every target with its options (the `Makefile` is the source of truth). Notes
+the help does not carry:
 
-`bun run build` (`tsc` + Vite) runs inside the app image, so `make build` fails on
-a type error.
+- `make dev` keeps its PostgreSQL container `picsou-db` between runs and generates the `JWT_SECRET` and
+  `CRYPTO_ENCRYPTION_KEY` once, stored in it, so every checkout decrypts the same data. A
+  `picsou-db` created by hand holds none: export the ones you ran it with. Exported values win.
+- `make test-backend` needs PostgreSQL 16 at `127.0.0.1:55432`, user `picsou`, trust
+  authentication; for example `docker run -d --name picsou-test-db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=picsou -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine`.
+- `make test-e2e` starts its own Vite: stop `make dev` first (port 5173).
+- After a `bun.lock` change run `make deps`: it is not in `make help`, and the other frontend targets
+  (`make test-frontend`, `make test-e2e`) only install when `frontend/node_modules` is missing.
+- `make desktop`: see [desktop-app.md](docs/features/desktop-app.md).
+- `make changelog` and `make release` are for maintainers (see [Releases](#releases)).
 
-The `dev` profile points each bank connector at its own `127.0.0.1` port
-(`backend-rs/src/sidecars.tsv`). To use one, start its sidecar
-from `services/<name>/` with `APP_SIDECAR_API_KEY=<same key as the backend> uvicorn main:app --port <port>`
+To run a bank connector's sidecar against `make dev`, see `backend-rs/src/sidecars.tsv` for its port and
+start it from `services/<name>/` with `APP_SIDECAR_API_KEY=<same key as the backend> uvicorn main:app --port <port>`
 (PYTHONPATH must include `services/base`; Revolut and AMEX also need the Xvfb display their
 `entrypoint.sh` starts; the main image has no entrypoint script).
 
 ### HTTPS in development
 
-Some bank integrations require HTTPS, so Vite serves `https://localhost:5173`.
+Some bank integrations require HTTPS, so Vite serves `https://localhost:5173` (`frontend/vite.config.ts`).
 For a certificate the browser trusts, install `mkcert` and run from `frontend/`:
 
 ```bash
@@ -114,9 +101,9 @@ is rejected with the matching rule and expected pattern.
   actions, never unstyled text link-buttons. *(Enforced in CI.)*
 
 ### 3. Layout widths, spacing & grids
-- **Main workspace width**: pages sit inside `AppLayout` (`mx-auto w-full max-w-7xl` with
-  `p-4 md:px-6 md:py-[var(--main-content-pad-y)] lg:px-8`), keeping wide monitors centered and airy. Do not break out of this
-  container with arbitrary full-bleed wrappers or cramped `px-1` padding.
+- **Main workspace width**: pages sit inside the `AppLayout` container
+  (`frontend/src/components/layout/AppLayout.tsx`). Do not break out of it with arbitrary
+  full-bleed wrappers or cramped `px-1` padding.
 - **Sidebar**: Picsou uses one single full-height desktop sidebar (`w-64`, `AppSidebar.tsx`) with
   the navigation items, the compact `SidebarWhatsNewCard` ("Nouveautés" + GitHub star), and one
   unified account dropdown menu at the bottom (Settings, Sync, Privacy toggle, Admin, Logout). Do
@@ -141,9 +128,8 @@ is rejected with the matching rule and expected pattern.
   `AccountsPage` pattern: display "All" plus up to 5 populated categories in the primary bar, and
   tuck empty or overflow categories into a discreet custom `DropdownMenu` ("Plus" / "More") on the
   right (showing the active overflow label on the trigger when selected).
-- **Time-range selectors**: charts use `TimeRangeSelector` with compact standard platform labels
-  (`24H`, `7J`, `1M`, `3M`, `YTD`, `1A`, `Tout` in French) paired with full hover tooltips
-  (`dashboard.rangeTitles.*`).
+- **Time-range selectors**: charts use `TimeRangeSelector` (compact labels, full hover tooltips
+  from `dashboard.rangeTitles.*`).
 
 ### 5. Modals, popovers, z-index & scrolling
 - **Tall modals & horizontal safety**: `DialogContent` (`components/ui/dialog.tsx`) must always
@@ -320,8 +306,7 @@ the checklist below.
 
 Most pull requests here are written with a coding agent. Read [`AI_POLICY.md`](AI_POLICY.md)
 before opening an AI-assisted pull request (disclosure, prior issue agreement for first-time
-feature pull requests, and bank-data rules). The agent reads [`AGENTS.md`](AGENTS.md), which
-points back to this page; the loop below is what makes its output reviewable. You stay
+feature pull requests, and bank-data rules). The loop below is what makes its output reviewable. You stay
 responsible for every line you push.
 
 - **Settle the design before the code.** Have the agent interview you about the plan (inputs,
