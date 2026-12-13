@@ -113,6 +113,30 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
         await self.guard.closing
         self.context.close.assert_awaited_once()
 
+    async def test_the_page_following_the_export_url_lpb_pushed_is_not_an_escape(self):
+        self.guard.expect(EXPORT_URL)
+        self.guard.observe(request(EXPORT_URL, resource_type="document", navigation=True))
+        self.assertIsNone(self.guard.closing)
+
+    async def test_any_other_off_list_navigation_still_closes_the_browser(self):
+        self.guard.expect(EXPORT_URL)
+        for escape in (
+            request(EXPORT_URL.replace("abc.xlsx", "other.xlsx"), resource_type="document", navigation=True),
+            request(EXPORT_URL, resource_type="fetch", method="POST"),
+            request(EXPORT_URL, "https://tracker.example/next", resource_type="document", navigation=True),
+        ):
+            with self.subTest(url=escape.url, method=escape.method):
+                guard = main._Guard(SimpleNamespace(close=AsyncMock()))
+                guard.expect(EXPORT_URL)
+                guard.observe(escape)
+                await guard.closing
+                guard.context.close.assert_awaited_once()
+
+    async def test_without_the_push_the_export_url_is_an_escape(self):
+        self.guard.observe(request(EXPORT_URL, resource_type="document", navigation=True))
+        await self.guard.closing
+        self.context.close.assert_awaited_once()
+
     async def test_closing_an_already_closed_browser_raises_nothing(self):
         self.context.close.side_effect = main.PlaywrightError("Target closed")
         self.guard.observe(request("https://tracker.example/collect", method="POST"))
@@ -217,6 +241,14 @@ class ExportWatchTest(unittest.IsolatedAsyncioTestCase):
         watch.frame(frame(EXPORT_URL))
         self.assertEqual(await watch.url, EXPORT_URL)
 
+    async def test_the_url_is_handed_on_as_soon_as_the_frame_carries_it(self):
+        seen = []
+        watch = main._ExportWatch(seen.append)
+        watch.frame(frame(EXPORT_URL))
+        self.assertEqual(seen, [EXPORT_URL])  # before anyone awaits the URL
+        watch.frame(frame(EXPORT_URL))
+        self.assertEqual(seen, [EXPORT_URL])  # once
+
     async def test_a_closed_page_fails_the_wait_at_once(self):
         watch = main._ExportWatch()
         watch.closed()
@@ -308,6 +340,20 @@ class DownloadExportTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.asked, [("click", "click")])
         page, _, _ = await self.download(submit=True)
         self.assertEqual(page.asked, [("submit", "form => form.requestSubmit()")])
+
+    async def test_the_guard_expects_the_pushed_url_before_the_download(self):
+        page = FakePage()
+        guard = main._Guard(SimpleNamespace(close=AsyncMock()))
+        response = SimpleNamespace(status=200, headers={}, body=AsyncMock(return_value=b"xlsx"))
+
+        async def get(url, **_):
+            self.assertIn(url, guard.expected)
+            return response
+
+        context = SimpleNamespace(request=SimpleNamespace(get=get), lpb_guard=guard)
+        with patch.object(main, "_goto", AsyncMock()), patch.object(main, "SUBSCRIBE_TIMEOUT_SECONDS", 0.01):
+            await main._download_export(page, context, main.WALLET_URL, "form", submit=True)
+        self.assertEqual(guard.expected, {EXPORT_URL})
 
     async def test_the_pushed_file_is_downloaded_without_redirects_and_the_listeners_removed(self):
         page, context, data = await self.download()

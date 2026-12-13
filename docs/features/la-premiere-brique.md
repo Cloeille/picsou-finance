@@ -151,6 +151,11 @@ loan. One browser runs at a time.
 - The browser is launched with the outbound proxy (`proxy_from_env`): the export download runs in
   Playwright's driver, outside the page, and would not follow `HTTPS_PROXY` otherwise.
 - The cookie banner (Cookiebot) is not on the allowed hosts, so it never covers the form.
+- LPB's own script follows the pushed export URL to download the file, as a navigation Firefox does
+  not hand to the route handler. The request guard would close the browser on that off-list hop and
+  fail the export at random (whichever of the page and the sidecar's download came first). A plain
+  GET of the exact URL pushed over the page's socket is therefore logged, not an escape: the browser
+  goes nowhere the sidecar is not going itself. Any other off-list hop still closes it.
 - The app's scripts come from a CloudFront distribution: `*.cloudfront.net` is allowed for passive
   script, stylesheet and image loads only.
 - Picsou Desktop does not ship Camoufox sidecars, so `premiere-brique-auth` is Docker/Kubernetes only.
