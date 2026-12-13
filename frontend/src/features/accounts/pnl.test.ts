@@ -52,6 +52,14 @@ describe('accountPnlAt / accountInvestedAt', () => {
     expect(accountInvestedAt(flat, p)).toBe(250000)
   })
 
+  it('weighs a co-owned property cost basis by the viewer share, like its value', () => {
+    // The snapshot total is already the viewer's share (50% of 300,000); the basis must be too.
+    const coOwned = { ...account('REAL_ESTATE', { costBasis: 250000 }), sharePercent: 50 }
+    const p = point(150000, 150000, 0)
+    expect(accountPnlAt(coOwned, p)).toBe(25000)
+    expect(accountInvestedAt(coOwned, p)).toBe(125000)
+  })
+
   it('reports a loss when the property is worth less than it cost', () => {
     const flat = account('REAL_ESTATE', { costBasis: 250000 })
     expect(accountPnlAt(flat, point(230000, 230000, 0))).toBe(-20000)

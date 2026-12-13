@@ -96,6 +96,10 @@ jobs:
       # Cheap, and a fragment-only change selects no other job.
       - name: Check the changelog fragments
         run: python3 .github/scripts/changelog.py check
+      # Also cheap and needs no PyYAML: a docs-only change selects no job, so the docs
+      # rules (links, INDEX.md, English) run here instead of waiting for workflow-inventory.
+      - name: Check the docs links, index and language
+        run: python3 -m unittest discover -s .github/tests -p test_repo_conventions.py -k DocsTest -v
       - name: List the release smoke cases
         id: release
         run: python3 .github/scripts/release_cases.py >> "$GITHUB_OUTPUT"
