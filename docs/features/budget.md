@@ -211,13 +211,15 @@ left untouched.
       **`TRANSFER_OUT`** sink (`__transfer_out__`, "Transferred out"); `ext < 0` → **`TRANSFER_IN`**
       source (`__transfer_in__`, "Transferred in"). This covers a transfer to/from an account Picsou
       does not see (e.g. an external Livret). It is deliberately *not* called savings — we can't know.
-    - **Trade Republic trades** have a non-transfer cash leg (`<externalId>_cash`) already
-      counted as spending for a buy or income for a sale, and a mirrored investment transfer
-      leg (`<externalId>_inv`). When both matching legs are present in the period, the investment
-      leg is excluded from both the per-account and external transfer sums, so the trade is
-      counted once and does not invent an external transfer. Matching requires Trade Republic
-      accounts, the same external-id stem and date, and exactly opposite amounts. An unmatched
-      investment leg keeps the normal transfer treatment; no counterparty is inferred.
+    - **Trade Republic trades** book both the cash leg (`<externalId>_cash`) and the mirrored
+      investment leg (`<externalId>_inv`) under `investissement` (`TRANSFER`), so buys and sales
+      stay out of spending/income, cancel out in external transfers, and appear as `SAVINGS` or
+      `WITHDRAWAL` on the target investment account. As a safety net, if a member manually
+      reclassifies a `_cash` leg out of `TRANSFER`, `trade_republic_cash_legs` /
+      `consume_mirrored_leg` excludes its matching `_inv` transfer leg (same Trade Republic
+      provider, external-id stem, date, and opposite amount) from both per-account and external
+      transfer sums so the trade is counted once and never invents an external transfer. An
+      unmatched investment leg keeps the normal transfer treatment; no counterparty is inferred.
   - **Sources**: income categories, `WITHDRAWAL` nodes (largest first), `TRANSFER_IN`, then a
     **`SHORTFALL`** source (`__shortfall__`, "taken from balance") when `out > in`.
   - **Sinks**: expense categories (top 8 + rollup), `SAVINGS` nodes (largest first), `TRANSFER_OUT`,
