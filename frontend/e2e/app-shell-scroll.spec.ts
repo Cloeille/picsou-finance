@@ -1,0 +1,127 @@
+import { test, expect, type Page } from '@playwright/test'
+import { setupLocale } from './helpers'
+
+// The app shell scrolls one element, the content column inside <main>, and draws no scrollbar
+// anywhere. The document itself must never scroll: when something sticks out of the shell, the
+// window grows a second scrollbar next to the column's, and with scrollbars hidden the whole
+// layout would slide up once the column reaches its end.
+
+// Playwright starts headless Chromium with --hide-scrollbars, which would hide a scrollbar the app
+// draws and make the "no scrollbar drawn" checks pass whatever the CSS says.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+
+async function open(page: Page, path: string, ready: (page: Page) => Promise<void>) {
+  await setupLocale(page)
+  await page.goto(path)
+  await page.waitForLoadState('networkidle')
+  await ready(page)
+}
+
+const mainText = (text: string) => async (page: Page) => {
+  await expect(page.getByRole('main').getByText(text).first()).toBeVisible()
+}
+
+/** How far the document scrolls past the window, in pixels. */
+const documentOverflow = (page: Page) =>
+  page.evaluate(() => {
+    const root = document.scrollingElement!
+    return { down: root.scrollHeight - root.clientHeight, sideways: root.scrollWidth - root.clientWidth }
+  })
+
+/** Every element that reserves room for a scrollbar, with the room it takes. */
+const elementsDrawingAScrollbar = (page: Page) =>
+  page.evaluate(() => {
+    const found: string[] = []
+    for (const el of [document.documentElement, ...document.querySelectorAll<HTMLElement>('body *')]) {
+      const style = getComputedStyle(el)
+      if (!/auto|scroll/.test(style.overflowX + style.overflowY)) continue
+      const borderX = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth)
+      const borderY = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
+      // The root's scrollbar belongs to the window: its room is the window minus the root's client box.
+      const barX = el === document.documentElement ? window.innerWidth - el.clientWidth : el.offsetWidth - el.clientWidth - borderX
+      const barY = el === document.documentElement ? window.innerHeight - el.clientHeight : el.offsetHeight - el.clientHeight - borderY
+      if (barX > 0.5 || barY > 0.5) found.push(`${el.tagName}.${String(el.className).slice(0, 60)} (${barX}x${barY})`)
+    }
+    return found
+  })
+
+/** The vertical scroll position of the element inside <main> that scrolls the page content. */
+const contentScrollTop = (page: Page) =>
+  page.locator('main').evaluate((main) => {
+    const scroller = [...main.querySelectorAll<HTMLElement>('*')].find((el) =>
+      /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight)
+    if (!scroller) throw new Error('nothing scrolls inside <main>')
+    return scroller.scrollTop
+  })
+
+const DESKTOP_PAGES = [
+  // The cash-flow diagram's screen-reader table used to stretch the document by its full height.
+  ['/budget/spending', async (page: Page) => { await expect(page.getByRole('main').locator('figure table')).toBeAttached() }],
+  ['/budget/transactions', mainText('Transactions')],
+  ['/', mainText('Patrimoine total')],
+  ['/accounts', mainText('Actions et fonds')],
+] as const
+
+test.describe('App shell scrolling (desktop)', () => {
+  test.use({ viewport: { width: 1480, height: 900 } })
+
+  for (const [path, ready] of DESKTOP_PAGES) {
+    test(`only the content column scrolls on ${path}, with no scrollbar drawn`, async ({ page }) => {
+      await open(page, path, ready)
+      expect(await documentOverflow(page)).toEqual({ down: 0, sideways: 0 })
+      expect(await elementsDrawingAScrollbar(page)).toEqual([])
+    })
+  }
+
+  test('the content column still scrolls with the wheel and the keyboard', async ({ page }) => {
+    await open(page, '/budget/spending', DESKTOP_PAGES[0][1])
+    const heading = page.getByRole('heading', { level: 1 })
+    const box = (await heading.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + 200)
+    await page.mouse.wheel(0, 400)
+    await expect.poll(() => contentScrollTop(page)).toBeGreaterThan(0)
+
+    await page.locator('main').evaluate((main) => main.querySelectorAll<HTMLElement>('*').forEach((el) => { el.scrollTop = 0 }))
+    await heading.click()
+    await page.keyboard.press('PageDown')
+    await expect.poll(() => contentScrollTop(page)).toBeGreaterThan(0)
+  })
+
+  test.describe('in a short window', () => {
+    test.use({ viewport: { width: 1280, height: 600 } })
+
+    // The sidebar is taller than the window here: it scrolls on its own instead of the document.
+    test('the document does not scroll and the account menu stays reachable', async ({ page }) => {
+      await open(page, '/budget', mainText('Budget et trésorerie'))
+      expect(await documentOverflow(page)).toEqual({ down: 0, sideways: 0 })
+      expect(await elementsDrawingAScrollbar(page)).toEqual([])
+      const account = page.getByRole('navigation').getByRole('button', { name: 'Mon compte' })
+      await account.scrollIntoViewIfNeeded()
+      await expect(account).toBeInViewport({ ratio: 1 })
+    })
+  })
+})
+
+test.describe('App shell scrolling (phone)', () => {
+  test.use({ viewport: { width: 360, height: 800 } })
+
+  test('a strip wider than the screen still scrolls sideways, with no scrollbar drawn', async ({ page }) => {
+    await open(page, '/sync', async (p) => { await expect(p.getByRole('tab', { name: 'Tous les comptes actuels' })).toBeAttached() })
+    expect(await documentOverflow(page)).toEqual({ down: 0, sideways: 0 })
+    expect(await elementsDrawingAScrollbar(page)).toEqual([])
+    const tabs = page.getByRole('tablist').first()
+    const scrollLeft = () => tabs.evaluate((el) => el.closest<HTMLElement>('[class*="overflow-x"]')!.scrollLeft)
+    // The strip reveals the active tab on load: start from its left end so there is room to go.
+    // Aim at the strip's visible box: the tab list inside is thousands of pixels wide (one tab per
+    // connector), so its own centre lies far off-screen.
+    const box = await tabs.evaluate((el) => {
+      const strip = el.closest<HTMLElement>('[class*="overflow-x"]')!
+      strip.scrollLeft = 0
+      const { x, y, width, height } = strip.getBoundingClientRect()
+      return { x, y, width, height }
+    })
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(300, 0)
+    await expect.poll(scrollLeft).toBeGreaterThan(0)
+  })
+})
