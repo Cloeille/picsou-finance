@@ -62,6 +62,13 @@ async fn admin_ids(app: &TestApp) -> (i64, i64) {
         .expect("admin user")
 }
 
+fn assert_private_event_stream(response: &reqwest::Response) {
+    let headers = response.headers();
+    assert_eq!(headers["x-accel-buffering"], "no");
+    let cache = headers["cache-control"].to_str().unwrap();
+    assert!(cache.split(',').any(|s| s.trim() == "no-store"), "{cache}");
+}
+
 /// Helper for driving Streamable HTTP sessions cleanly.
 struct StreamableClient {
     http: reqwest::Client,
@@ -147,6 +154,9 @@ impl StreamableClient {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_owned();
+        if content_type.starts_with("text/event-stream") {
+            assert_private_event_stream(&resp);
+        }
         let text = resp.text().await.expect("body text");
         (status, content_type, text)
     }
@@ -738,6 +748,7 @@ async fn streamable_http_get_sse_receives_keep_alive_ping_and_closes_on_delete()
         .await
         .unwrap();
     assert_eq!(sse_resp.status(), StatusCode::OK);
+    assert_private_event_stream(&sse_resp);
     let mut stream = sse_resp.bytes_stream();
 
     let mut seen = String::new();
@@ -834,6 +845,7 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
             .await
             .unwrap();
         assert_eq!(sse.status(), StatusCode::OK);
+        assert_private_event_stream(&sse);
         let mut stream = sse.bytes_stream();
         let mut buf = String::new();
 
