@@ -161,4 +161,5 @@
 161	165	ibkr trade history	SQL	V165__ibkr_trade_history.sql	-198952618	t
 162	166	yomoni connection	SQL	V166__yomoni_connection.sql	1440888989	t
 163	167	price alias	SQL	V167__price_alias.sql	1897999820	t
-164	168	linxea sidecar session	SQL	V168__linxea_sidecar_session.sql	-37134573	t
+164	168	trade republic trades as transfer	SQL	V168__trade_republic_trades_as_transfer.sql	-375425909	t
+165	169	linxea sidecar session	SQL	V169__linxea_sidecar_session.sql	-37134573	t
