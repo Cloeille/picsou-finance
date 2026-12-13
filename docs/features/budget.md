@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-12
 
 ## Context
 
@@ -376,15 +376,21 @@ The pre-1.1.0 detector drifted on the raw `counterparty` and never auto-acted. M
 around the canonical `merchant_label` identity and lets it **confirm high-confidence series
 silently**, with a safety net so silent ≠ unexplained.
 
-- **`RecurringDetectionService`** (rewritten, pure/static core) — `analyse(transactions)` groups
-  by normalized merchant identity (not raw counterparty), then scores a `Candidate`:
+- **Recurring detector** (`backend-rs/src/budget/detection.rs`) — `group_by_identity` groups
+  transactions by normalized merchant identity resolved in order: `merchant_label`, then
+  `counterparty`, then `merchants::normalize(None, Some(&tx.description))` (shared with the
+  series display label). Unenriched rows (such as imports or manual entries without a stored
+  `merchant_label` or `counterparty`) therefore still group across varying dates and reference
+  numbers and merge with later enriched rows; blank descriptions are skipped, while opaque dated
+  rows whose stripping removes everything fall back to their trimmed text and stay separate.
+  `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
   only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `upsert`
-  finds by `findByMemberIdAndLabelIgnoreCase` (the `(member_id, lower(label))` unique index),
-  **never resurrects an `IGNORED` series**, auto-confirms only what is still `SUGGESTED`, and on a
-  price step stamps `previousAmount` + `priceChangedAt`. `linkTransactions` finally populates
-  `transaction.recurring_series_id` (previously always null).
+  matches existing series case-insensitively by label (`recurring::by_label` /
+  `(member_id, lower(label))`), **never resurrects an `IGNORED` series**, auto-confirms only what
+  is still `SUGGESTED`, and on a price step stamps `previous_amount` + `price_changed_at`, while
+  linking every grouped row via `transaction.recurring_series_id`.
 - **Price-change detection** — `isPriceChange(prev, curr)` fires only on a step that is **both**
   ≥ 0.01 absolute **and** > 5% relative, so cent-level drift on a "fixed" subscription stays quiet.
 - **Runtime status is computed, never stored** — `recurring_status` is a native PG enum
@@ -532,7 +538,7 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 | `CategoryKind` pivot (INCOME/EXPENSE/TRANSFER) | Transfers between own accounts must not count as spend/income | Single flat list |
 | **Silent auto-confirm** of high-confidence recurring series | Zero-config "grandmother" UX — nothing to triage in the ideal case | Always leave detections as `SUGGESTED` for manual review |
 | Safety net: activity feed + per-item undo + price alerts | Silent ≠ unexplained; every silent action is reversible and surfaced | Trust the math with no recourse |
-| Recurring identity = canonical `merchant_label` | Stable grouping; raw `counterparty` drifts (card digits, cities, dates) | Group on raw bank string |
+| Recurring identity = `merchant_label` → `counterparty` → `merchants::normalize(description)` | Stable grouping for enriched rows, while unenriched imports/manual rows with only a `description` still detect and merge cleanly without grouping opaque dated rows | Group only on `merchant_label`/`counterparty` (drops unenriched rows) or on raw bank strings (drifts on dates/references) |
 | Runtime status (`LATE`/`DUE_SOON`/`STALE`) computed in the DTO | `recurring_status` is an append-only PG enum; transient states aren't persisted; `STALE` auto-reactivates without a DB write | Store every transient state as an enum value |
 | Opt-in logos via a **server-side proxy** (off by default) | Enabling logos never leaks the member's IP or the list of brands they spend at to a third party on every render; lets us cache, gate, and rate-limit centrally | Browser `<img>` straight to a logo CDN |
 | **DuckDuckGo** keyless icon service behind `MerchantLogoPort` | No API key or quota to manage in a self-hosted app; privacy-aligned; swappable in a single adapter | Google s2 favicons (routes every brand through Google), Clearbit / Brandfetch (API key + commercial terms) |
@@ -579,8 +585,9 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   totals.
 - The cycle is **not** the calendar month; `cycleStartDay` 28 clamps to a short month's last day.
 - Recurring detection needs **≥3 regular occurrences** with a stable amount; auto-confirm
-  additionally requires a **FIXED** amount class and **confidence ≥ 0.80**. Identity is the
-  canonical `merchant_label`, deduped via the `(member_id, lower(label))` unique index.
+  additionally requires a **FIXED** amount class and **confidence ≥ 0.80**. Identity resolves
+  `merchant_label` → `counterparty` → `merchants::normalize(None, Some(&tx.description))`,
+  deduped case-insensitively per member via `(member_id, lower(label))`.
 - **`IGNORED` is durable on purpose.** Re-detection (`upsert`) skips `IGNORED` series so a user's
   rejection — including an undone auto-confirm — is never silently re-confirmed on the next sync.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥
