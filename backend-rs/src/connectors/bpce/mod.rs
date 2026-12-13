@@ -1001,11 +1001,8 @@ impl SyncStrategy for Strategy {
         let fetched = adapter::fetch_accounts(state, self.bank, &job.plain_state).await?;
         let snapshot = prepare::snapshot(state, self.bank, fetched).await?;
         // Read once per sync, after the snapshot was accepted: a refused snapshot costs no lookup.
-        let region = session::find_all(&state.db, self.bank.codes, job.member_id)
-            .await?
-            .into_iter()
-            .find(|s| s.id == job.session_id)
-            .and_then(|s| s.region);
+        let region =
+            session::region_of(&state.db, self.bank.codes, job.member_id, job.session_id).await?;
         let branding = (self.bank.branding)(region.as_deref());
         let logo_url = match branding.logo {
             Some((country, name)) => {

@@ -356,6 +356,25 @@ pub async fn find_all<'e>(
         .collect()
 }
 
+/// The Banque Populaire region of one row, selected by id, member and bank so that a sync job
+/// does not decode every row of the member. `None` when the row is gone or has no region.
+pub async fn region_of<'e>(
+    db: impl DbExec<'e>,
+    bank: SidecarBank,
+    member_id: i64,
+    id: i64,
+) -> sqlx::Result<Option<String>> {
+    let region: Option<Option<String>> = db::query_scalar(
+        "SELECT region FROM sidecar_session WHERE id = $1 AND member_id = $2 AND bank = $3",
+    )
+    .bind(id)
+    .bind(member_id)
+    .bind(bank.as_str())
+    .fetch_optional(db)
+    .await?;
+    Ok(region.flatten())
+}
+
 /// findByBankAndMemberIdForUpdate.
 pub async fn find_for_update<'e>(
     db: impl DbExec<'e>,
