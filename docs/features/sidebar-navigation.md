@@ -1,6 +1,6 @@
 # Feature: Navigation (Sidebar + Mobile Bottom Nav)
 
-> Last updated: 2026-11-28
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -69,6 +69,20 @@ area and once with a 34 px bottom inset set through Chromium's `Emulation.setSaf
 
 On desktop (`AppSidebar`), the active nav item uses `border-border bg-muted` (with `Item` `variant="muted"`); on mobile (`MobileBottomNav`), it uses `ring-1 ring-border bg-muted`. In both, the icon switches from `text-muted-foreground` to `text-foreground`, and the Phosphor icon goes from `weight="regular"` to `weight="fill"`. Phosphor ships a drawn fill variant per glyph, so this is not the SVG `fill` that made Lucide icons look like blobs.
 
+### First visit to a page
+
+The dashboard and Budget routes share their JavaScript loaders with the sidebar, mobile bar
+and Budget tabs. Hover, focus or touch can prepare a page without mounting it or querying
+financial data. Save-Data skips these preloads. The dashboard keeps its existing boot preload.
+Other top-level routes keep their normal React.lazy transitions.
+
+`app/preloadable.tsx` shares one import per page. A prepared page renders on its first commit.
+On a direct visit, the page displays the delayed `RouteFallback` while the import resolves.
+This keeps a fast import from waiting for a Suspense retry before the page can request data.
+Budget can preload its layout and the selected tab together. The session, setup and admin
+guards still control mounting. Leaving a route while it loads allows its code to finish loading
+without mounting the abandoned page. A failed preload can be retried on the next visit.
+
 ### Scrolling
 
 The app shell scrolls one element: the content column inside `<main>` (`AppLayout`). The document
@@ -126,6 +140,8 @@ the keyboard's way down a page.
 
 ## Tests
 
+- `frontend/src/app/lazy-pages.test.tsx` covers the first render after prefetch, cold navigation,
+  returning to a page, cancellation, shared imports and recovery after a failed preload.
 - `frontend/src/components/layout/AppSidebar.test.tsx` covers the admin switcher, query disabling for non-admins, managed-profile filtering, Query invalidation on profile switch, and, for both sidebar styles, the Sync entry (navigates to `/sync`, `aria-current` on that route) and the menu's opening side.
 - `frontend/src/components/layout/SidebarStylePromptModal.test.tsx` pins each style miniature to its variant: card height, member row placement, gear, Settings position, logo and privacy toggle, two-line rows.
 - `frontend/e2e/app-shell-scroll.spec.ts` checks, with Chromium drawing scrollbars (`--hide-scrollbars` dropped), that the document never scrolls and no element reserves room for a bar on four long pages at 1480×900, in a 1280×600 window (the sidebar scrolls and the account menu stays reachable) and on a phone; that the column still scrolls with the wheel and with Page Down after a click; and that a tab strip still scrolls sideways. `frontend/src/layout-guardrails.test.ts` checks the `index.css` rule and refuses scrollbar styling elsewhere.
