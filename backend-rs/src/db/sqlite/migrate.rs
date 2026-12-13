@@ -43,6 +43,8 @@ const V14_PRICE_ALIAS: &str = include_str!("migrations/V14__price_alias.sql");
 const V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
     include_str!("migrations/V15__trade_republic_trades_as_transfer.sql");
 const V16_IBKR_CASH_HISTORY: &str = include_str!("migrations/V16__ibkr_cash_history.sql");
+const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
+    include_str!("migrations/V17__premiere_brique_sidecar_session.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -220,6 +222,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V16_IBKR_CASH_HISTORY,
             checksum: sha256_checksum(V16_IBKR_CASH_HISTORY),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "17",
+            description: "premiere brique sidecar session",
+            sql: V17_PREMIERE_BRIQUE_SIDECAR_SESSION,
+            checksum: sha256_checksum(V17_PREMIERE_BRIQUE_SIDECAR_SESSION),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }
