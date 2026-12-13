@@ -435,7 +435,7 @@ async fn relogin_and_fetch(
             "Amex stored credentials are unreadable and were cleared (member={}; type={kind})",
             job.member_id
         );
-        clear_stored_credentials(state, job.session_id, job.member_id).await?;
+        clear_stored_credentials(state, job.session_id, job.member_id, &encrypted).await?;
         return Err(expired.into());
     };
     if !state
@@ -483,7 +483,7 @@ async fn relogin_and_fetch(
                 "Amex refused the stored credentials, which were cleared (member={})",
                 job.member_id
             );
-            clear_stored_credentials(state, job.session_id, job.member_id).await?;
+            clear_stored_credentials(state, job.session_id, job.member_id, &encrypted).await?;
             Err(expired.into())
         }
         Relogin::Failed(code) => {
@@ -585,17 +585,21 @@ async fn replace_session_state(state: &AppState, job: &SyncJob, new_state: &str)
     }
 }
 
-/// Clears a session's stored credentials, under the member lock, if it is still in flight.
+/// Clears a session's stored credentials, under the member lock, if it is still in flight and
+/// still holds the ciphertext the run attempted: credentials a member stored while the relogin
+/// was pending are a newer opt-in and stay.
 async fn clear_stored_credentials(
     state: &AppState,
     session_id: i64,
     member_id: i64,
+    attempted: &str,
 ) -> JobResult<()> {
     let mut tx = state.db.begin().await?;
     members::lock_or_throw(&mut tx, member_id).await?;
     if let Some(mut current) =
         session::find_by_id_for_update(&mut tx, session_id, member_id).await?
         && current.is_sync_in_flight()
+        && current.encrypted_credentials.as_deref() == Some(attempted)
     {
         current.encrypted_credentials = None;
         session::save(&mut tx, &current, state.clock.now()).await?;

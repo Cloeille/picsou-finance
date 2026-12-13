@@ -1147,3 +1147,62 @@ async fn the_stored_login_survives_a_new_manual_login() {
     assert_eq!(status["autoReconnect"], true);
     assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
 }
+
+#[tokio::test]
+async fn credentials_stored_while_a_relogin_is_pending_survive_its_refusal() {
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    answer(
+        &sidecar,
+        "/remote/relogin",
+        json!({ "processId": "relogin-1", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/relogin-1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "status": "FAILED", "errorCode": "INVALID_CREDENTIALS" }))
+                .set_delay(std::time::Duration::from_millis(1500)),
+        )
+        .mount(&sidecar)
+        .await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    assert_eq!(
+        client.post("/api/amex/sync").send().await.status,
+        202,
+        "queued"
+    );
+
+    for _ in 0..50 {
+        if paths(&sidecar, "POST")
+            .await
+            .iter()
+            .any(|p| p == "/remote/relogin")
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let replaced = client
+        .put("/api/amex/auto-reconnect")
+        .json(&json!({ "login": "replacement-user", "password": "replacement-pass" }))
+        .send()
+        .await;
+    assert_eq!(replaced.status, 200, "{}", replaced.text());
+    settle(&app).await;
+
+    let after = client.get("/api/amex/status").send().await.json();
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED", "{after}");
+    assert_eq!(after["autoReconnect"], true, "{after}");
+    let kept = stored(&app, member_id).await.expect("replacement survives");
+    let plain: serde_json::Value =
+        serde_json::from_str(&app.state.crypto.decrypt(&kept).unwrap()).unwrap();
+    assert_eq!(
+        plain,
+        json!({ "login": "replacement-user", "password": "replacement-pass" })
+    );
+}
