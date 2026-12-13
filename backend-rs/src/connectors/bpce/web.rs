@@ -250,11 +250,18 @@ pub async fn clear(
     Ok(AxumJson(DeleteResponse {
         removed,
         bank_session_revoked: false,
-        message: format!(
-            "The stored session was deleted from Picsou. The {} session itself is not revoked and may \
-             remain active until it expires.",
-            bank.provider()
-        ),
+        message: if removed {
+            format!(
+                "The stored session was deleted from Picsou. The {} session itself is not revoked and may \
+                 remain active until it expires.",
+                bank.provider()
+            )
+        } else {
+            format!(
+                "No stored {} session was found, nothing was deleted from Picsou.",
+                bank.provider()
+            )
+        },
     })
     .into_response())
 }

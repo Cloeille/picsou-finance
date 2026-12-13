@@ -748,6 +748,26 @@ async fn a_scoped_disconnect_that_removes_nothing_leaves_the_pending_logins_alon
 }
 
 #[tokio::test]
+async fn a_disconnect_that_removes_nothing_does_not_claim_a_session_was_deleted() {
+    let sidecar = MockServer::start().await;
+    let (app, client, member_id) = ce_app(&sidecar).await;
+    let id = store_connection(&app, member_id, "11111111").await;
+
+    let nothing = delete(&client, &format!("?sessionId={}", id + 1000)).await;
+    assert_eq!(
+        nothing.json(),
+        json!({ "removed": false, "bankSessionRevoked": false, "message":
+            "No stored Caisse d'Epargne session was found, nothing was deleted from Picsou." })
+    );
+    let removed = delete(&client, &format!("?sessionId={id}")).await;
+    assert_eq!(
+        removed.json(),
+        json!({ "removed": true, "bankSessionRevoked": false, "message":
+            "The stored session was deleted from Picsou. The Caisse d'Epargne session itself is not revoked and may remain active until it expires." })
+    );
+}
+
+#[tokio::test]
 async fn a_repeated_session_id_is_refused_and_deletes_nothing() {
     let sidecar = MockServer::start().await;
     let (app, client, member_id) = ce_app(&sidecar).await;
