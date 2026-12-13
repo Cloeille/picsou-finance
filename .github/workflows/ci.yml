@@ -327,13 +327,12 @@ jobs:
       - name: Run the shared package, installer and entrypoint tests in the Camoufox base
         run: make test-sidecar-base SKIP_BASE_BUILD=1
 
-  # One job per services/*-auth folder (.github/scripts/sidecars.py), plus a native
-  # ARM64 one for Camoufox sidecars. Each sidecar keeps its tests as test_*.py stdlib
-  # unittest modules next to main.py; `make test-sidecar` builds the image and runs them.
+  # Load each base once per batch. Camoufox still runs on both native architectures.
+  # Each connector has its own image and disposable test containers.
   sidecar:
     needs: changes
     if: needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.jobs), 'sidecar')
-    name: sidecar (${{ matrix.service }}, ${{ matrix.arch }})
+    name: sidecar (${{ join(matrix.services, ', ') }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -352,10 +351,20 @@ jobs:
           tags: picsou-sidecar-${{ matrix.base }}
           load: true
           cache-from: type=gha,scope=sidecar-${{ matrix.base }}
-      # Builds the image on the prebuilt base; checks it runs main.py non-root on its
-      # base (Camoufox ones also start the browser offline), then runs the tests in it.
-      - name: Build and test the ${{ matrix.service }} image
-        run: make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }} SKIP_BASE_BUILD=1
+      # Match fail-fast: false within the batch too. A later pass must never mask a failure.
+      - name: Build and test each image
+        env:
+          SERVICES: ${{ join(matrix.services, ' ') }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test -n "$SERVICES"
+          failed=0
+          for service in $SERVICES; do
+            echo "::group::$service ($ARCH)"
+            make test-sidecar SIDECAR="$service" ARCH="$ARCH" SKIP_BASE_BUILD=1 || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
 
   # The desktop shell (#235): the supervisor's unit tests and a locked release build.
   # Not in ci-ok: a crates.io or apt outage must not hold back the image publish.
@@ -537,6 +546,7 @@ jobs:
         with:
           name: picsou-windows-installer
           path: desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
@@ -634,6 +644,7 @@ jobs:
         with:
           name: picsou-macos-dmg
           path: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
@@ -749,11 +760,15 @@ jobs:
       - *bun-cache
       - *bun-cache-restore
       - *bun-install
-      - name: Cache Playwright browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: {path: ~/.cache/ms-playwright, key: "playwright-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}"}
+      # Only the headless shell runs here. Unrelated bun.lock updates keep its cache warm.
+      - name: Restore Playwright Chromium
+        id: browsers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/node_modules/playwright-core/browsers.json') || hashFiles('frontend/bun.lock') }}
       - name: Install Playwright Chromium
-        run: cd frontend && bunx playwright install chromium
+        run: cd frontend && bunx playwright install --only-shell chromium
       - name: Probe a headless Chromium launch
         id: chromium-probe
         continue-on-error: true
@@ -767,7 +782,14 @@ jobs:
         run: |
           echo "::notice title=e2e-deps-fallback::Chromium could not start; installing its system libraries"
           cd frontend && bunx playwright install-deps chromium
+      - name: Save Playwright Chromium
+        if: github.event_name == 'push' && github.ref_type == 'branch' && steps.browsers.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browsers.outputs.cache-primary-key }}
       - name: Run E2E (demo mode)
+        env: {PLAYWRIGHT_READY: '1'}
         run: make test-e2e
       - name: Upload Playwright report
         if: failure()

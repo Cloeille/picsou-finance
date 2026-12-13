@@ -629,12 +629,16 @@ and the workflow inventory, then the `ci-ok` gate. `ci.yml` calls that workflow 
 version tag — not on pull requests, so a failing test never produces `nightly` / `latest` /
 semver. `docker.yml` has no `workflow_dispatch`: a manual run would publish without that gate.
 
-On a pull request, the `changes` job selects only the jobs the changed paths can affect
-(`dorny/paths-filter`; any `.github/**` change selects all of them), and a new push cancels
-the stale run. Pushes to `main`, tags and pull requests of 3000 files or more run every job.
-A sidecar change runs only that sidecar's leg of the `sidecar` matrix; a change under
-`services/base` or `.github` runs all of them. Adding a connector folder adds its CI leg
-and its published image without a workflow change.
+On a pull request, the `changes` job selects jobs by path. A new push cancels the stale run.
+Editing one connector selects just that connector for image tests. Changes to `services/base`
+or the CI workflow select all connectors, as do branch pushes, tags and pull requests with
+at least 3000 changed files. Drafts normally skip image tests until marked ready.
+
+The `sidecar` matrix groups up to four selected connectors by base and native architecture.
+Each runner loads its base once and calls `make test-sidecar` separately for each connector.
+Camoufox runs on both x86-64 and ARM64. If a test fails, the runner finishes the remaining
+connectors and fails the job. A retry repeats that batch. Publishing still builds each image
+separately from its pinned base digest. Adding a connector folder updates both matrices.
 `ci-ok` fails when a selected job did not succeed or when any job failed or was cancelled,
 so it is the one check branch protection needs.
 

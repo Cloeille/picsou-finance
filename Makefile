@@ -133,10 +133,13 @@ unit-frontend: | frontend/node_modules
 test-repo:
 	$(PYTHON) -m unittest discover -s .github/tests $(if $(TEST),-k $(TEST))
 
-# PLAYWRIGHT_DEPS=--with-deps also installs Chromium's system libraries through apt. CI no
-# longer sets it: it installs them only when a headless launch probe fails.
+# PLAYWRIGHT_DEPS=--with-deps also installs Chromium's system libraries through apt.
+# CI already installed and probed the headless shell. A second install pulls full Chromium.
 test-e2e: | frontend/node_modules
-	cd frontend && bunx playwright install $(PLAYWRIGHT_DEPS) chromium && VITE_DEMO_MODE=true bun run test:e2e
+ifneq ($(PLAYWRIGHT_READY),1)
+	cd frontend && bunx playwright install $(PLAYWRIGHT_DEPS) chromium
+endif
+	cd frontend && VITE_DEMO_MODE=true bun run test:e2e
 
 test-sidecars: test-sidecar-base
 	for sidecar in $(SIDECARS); do $(MAKE) --no-print-directory test-sidecar SIDECAR=$$sidecar || exit 1; done
