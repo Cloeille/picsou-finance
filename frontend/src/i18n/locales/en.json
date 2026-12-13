@@ -1728,7 +1728,7 @@
       "evmHint": "One address, all EVM chains — Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base and Avalanche."
     },
     "visibility": {
-      "title": "Accounts",
+      "title": "All current accounts",
       "description": "Choose which accounts appear in app. A hidden account keeps syncing normally — it's just removed from display.",
       "manualGroup": "Manual"
     },
