@@ -151,7 +151,7 @@ describe('CashflowSankey', () => {
       expect(rightLabels.some((text) => text.startsWith('Ajouté au solde'))).toBe(true)
       expect(rightLabels.some((text) => text.startsWith('Non dépensé'))).toBe(false)
 
-      const table = container.querySelector('table.sr-only')
+      const table = container.querySelector('.sr-only table')
       expect(table).not.toBeNull()
       expect(table!.textContent).toContain('Ajouté au solde')
       expect(table!.textContent).not.toContain('Non dépensé')

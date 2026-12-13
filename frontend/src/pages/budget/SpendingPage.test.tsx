@@ -182,14 +182,14 @@ describe('SpendingPage savings and transfers toggle', () => {
 
     const toggle = screen.getByRole('switch', { name: 'Épargne et virements' })
     expect(toggle).toHaveAttribute('aria-checked', 'true')
-    expect(container.querySelector('table.sr-only')?.textContent).toContain('Ajouté au solde')
-    expect(container.querySelector('table.sr-only')?.textContent).toContain('Retrait · LDDS')
-    expect(container.querySelector('table.sr-only')?.textContent).toContain('Épargne · LEP')
+    expect(container.querySelector('.sr-only table')?.textContent).toContain('Ajouté au solde')
+    expect(container.querySelector('.sr-only table')?.textContent).toContain('Retrait · LDDS')
+    expect(container.querySelector('.sr-only table')?.textContent).toContain('Épargne · LEP')
 
     fireEvent.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-checked', 'false')
-    const tableText = container.querySelector('table.sr-only')?.textContent ?? ''
+    const tableText = container.querySelector('.sr-only table')?.textContent ?? ''
     expect(tableText).toContain('Pris sur le solde')
     expect(tableText).not.toContain('Ajouté au solde')
     expect(tableText).not.toContain('Retrait · LDDS')

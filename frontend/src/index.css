@@ -284,18 +284,17 @@
   z-index: 60 !important;
 }
 
-/* Scrollbar styling */
+/* No scrollbar is drawn anywhere, and none reserves room, so a page that scrolls lays out at the
+   same width as one that does not. Every area still scrolls with the wheel, the trackpad, the
+   keyboard and touch: `overflow` is untouched. `scrollbar-width` is the standard property
+   (Firefox, Chromium 121+, Safari 18.2+) and is not inherited, hence `*`, which also reaches the
+   root whose bar is the window's. Older WebKit and WebView2 builds only know the pseudo-element.
+   Unlayered on purpose, so no utility class can bring a bar back (layout-guardrails.test.ts). */
+* {
+  scrollbar-width: none;
+}
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--foreground) 15%, transparent);
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in oklab, var(--foreground) 25%, transparent);
+  display: none;
+  width: 0;
+  height: 0;
 }

@@ -124,16 +124,3 @@ describe.each([':root', '.dark'])('%s chart series', (selector) => {
     }
   })
 })
-
-describe('scrollbar tokens', () => {
-  it('derives the scrollbar thumb colour from --foreground so it stays visible in dark mode', () => {
-    const thumb = /::-webkit-scrollbar-thumb\s*\{([^}]*)\}/.exec(css)?.[1]
-    const thumbHover = /::-webkit-scrollbar-thumb:hover\s*\{([^}]*)\}/.exec(css)?.[1]
-    expect(thumb).toBeDefined()
-    expect(thumbHover).toBeDefined()
-    expect(thumb).toContain('var(--foreground)')
-    expect(thumbHover).toContain('var(--foreground)')
-    expect(thumb).not.toMatch(/rgba\(\s*0\s*,\s*0\s*,\s*0/)
-    expect(thumbHover).not.toMatch(/rgba\(\s*0\s*,\s*0\s*,\s*0/)
-  })
-})
