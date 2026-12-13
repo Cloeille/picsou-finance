@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import time
+import unicodedata
 import uuid
 from typing import Annotated, Any, Awaitable, Callable
 
@@ -27,7 +28,7 @@ import anyio
 import httpx
 from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
 from picsou_sidecar import KEY_HEADER, key_matches
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import display
 import firefox_profile
@@ -97,6 +98,14 @@ class ReloginRequest(BaseModel):
     profileKey: str = Field(pattern=PROFILE_KEY_PATTERN)
     login: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=200)
+
+    @field_validator("login", "password")
+    @classmethod
+    def _typeable(cls, value: str) -> str:
+        # A tab, newline or other control character would be typed as a key press, not as text.
+        if any(unicodedata.category(char) == "Cc" for char in value):
+            raise ValueError("control character")
+        return value
 
 
 class ForgetRequest(BaseModel):

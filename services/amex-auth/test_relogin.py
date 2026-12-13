@@ -402,6 +402,7 @@ class ReloginRouteTest(unittest.TestCase):
             {**good, "profileKey": "../x"}, {**good, "login": ""}, {**good, "password": ""},
             {**good, "login": "a" * 101}, {**good, "password": "a" * 201}, {**good, "extra": 1},
             {"profileKey": "member-1", "login": "l"}, {},
+            *({**good, field: f"a{char}b"} for field in ("login", "password") for char in ("\t", "\n", "\r", "\x00", "\x7f", "\x85")),
         ]
         with TestClient(main.app) as client:
             for body in bad:
@@ -411,6 +412,23 @@ class ReloginRouteTest(unittest.TestCase):
                     self.assertNotIn("l" * 3, response.text.replace("INVALID_DATA", ""))
             edge = {**good, "login": "a" * 100, "password": "b" * 200}
             ok = client.post("/remote/relogin", headers=self.headers, json=edge)
+            self.assertEqual(ok.status_code, 200)
+            client.post(f"/remote/cancel/{ok.json()['processId']}", headers=self.headers)
+
+    def test_a_control_character_is_refused_before_firefox_starts(self):
+        secret = "pa\tss-w0rd"
+        with TestClient(main.app) as client:
+            response = client.post("/remote/relogin", headers=self.headers, json={
+                "profileKey": "member-1", "login": "user\nname", "password": secret,
+            })
+            self.assertEqual((response.status_code, response.json()), (400, {"detail": "INVALID_DATA"}))
+            self.assertNotIn("w0rd", response.text)
+            self.assertFalse(self.launcher.calls)
+
+    def test_printable_credentials_stay_valid(self):
+        printable = {"profileKey": "member-1", "login": "jean dupont", "password": "p@ss w0rd é€ 密码 😀"}
+        with TestClient(main.app) as client:
+            ok = client.post("/remote/relogin", headers=self.headers, json=printable)
             self.assertEqual(ok.status_code, 200)
             client.post(f"/remote/cancel/{ok.json()['processId']}", headers=self.headers)
 
