@@ -67,6 +67,28 @@ async fn shared_loans_count_negatively_and_hidden_or_deleted_accounts_stay_out()
 }
 
 #[tokio::test]
+async fn a_manual_hidden_share_is_visible_only_for_the_member_who_owns_it() {
+    let app = TestApp::with_admin().await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let (_, carol) = app.create_member("carol", PASSWORD).await;
+    let first = account(&app, bob, "Selected", "SAVINGS", "70").await;
+    let second = account(&app, carol, "Private", "SAVINGS", "100").await;
+    exec(
+        &app,
+        &format!("UPDATE account SET hidden = true WHERE id IN ({first}, {second})"),
+    )
+    .await;
+    share_level(&app, bob, "ACCOUNT", "MANUAL").await;
+    share_level(&app, carol, "ACCOUNT", "ALL").await;
+    share_resource(&app, bob, "ACCOUNT", first).await;
+    share_resource(&app, bob, "ACCOUNT", second).await;
+    let admin = app.login_admin().await;
+    let body = admin.get("/api/family/dashboard").send().await.json();
+    assert_eq!(ids(&body["sharedAccounts"]), [first]);
+    assert_eq!(num(&body["totalSharedNetWorth"]), "70.00000000");
+}
+
+#[tokio::test]
 async fn a_pocket_counts_once_under_its_shared_wallet_and_alone_without_it() {
     let app = TestApp::with_admin().await;
     let (_, bob) = app.create_member("bob", PASSWORD).await;
@@ -126,6 +148,29 @@ async fn manual_shares_skip_ids_the_member_does_not_own_and_co_owned_accounts_co
         "150000.00000000"
     );
     assert_eq!(num(&body["totalSharedNetWorth"]), "150000.00000000");
+}
+
+#[tokio::test]
+async fn adding_another_owner_keeps_the_manual_goal_selection_and_order() {
+    let app = TestApp::with_admin().await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let first = goal(&app, bob, "First", "10", &[]).await;
+    let _private = goal(&app, bob, "Private", "20", &[]).await;
+    let last = goal(&app, bob, "Last", "30", &[]).await;
+    share_level(&app, bob, "GOAL", "MANUAL").await;
+    share_resource(&app, bob, "GOAL", last).await;
+    share_resource(&app, bob, "GOAL", first).await;
+    let admin = app.login_admin().await;
+    let before = admin.get("/api/family/dashboard").send().await.json();
+    assert_eq!(ids(&before["sharedGoals"]), [first, last]);
+
+    let (_, carol) = app.create_member("carol", PASSWORD).await;
+    let other = goal(&app, carol, "Other", "40", &[]).await;
+    share_level(&app, carol, "GOAL", "ALL").await;
+    share_resource(&app, bob, "GOAL", other).await;
+    let after = admin.get("/api/family/dashboard").send().await.json();
+    assert_eq!(ids(&after["sharedGoals"]), [first, last, other]);
+    assert_eq!(after["sharedGoals"][2]["ownerName"], "carol");
 }
 
 #[tokio::test]
