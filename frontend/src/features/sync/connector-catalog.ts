@@ -60,6 +60,8 @@ type ConnectorBase = {
   labelKey: string
   icon: ComponentType<{ className?: string }>
   keywords: string
+  /** Listed first whatever the category chip, and set apart from the connectors below. Keep these entries first in the catalog. */
+  pinned?: true
 }
 
 export type SyncConnectorEntry =
@@ -85,6 +87,9 @@ export interface AddAccountSourceEntry extends ConnectorSearchable {
  * so aliases (e.g. "ibkr", "boursorama", "transferwise") behave identically in both pickers.
  */
 export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
+  // Pinned: manages existing accounts rather than connecting a new one, so it leads the list in every category.
+  { id: 'visibility', syncCategory: 'imports', pinned: true, labelKey: 'sync.visibility.title', descKey: 'sync.visibility.description', icon: Eye, keywords: 'visibilite masquer afficher comptes' },
+
   { id: 'banks', syncCategory: 'banks', labelKey: 'sync.banks.title', descKey: 'addAccount.desc.banks', icon: EnableBankingLogo, keywords: 'enable banking psd2 open banking', addAccount: { key: 'banks', category: 'banks' } },
   { id: 'bnp', syncCategory: 'banks', labelKey: 'sync.bnp.title', descKey: 'addAccount.desc.bnp', icon: BnpParibasLogo, keywords: 'bnp paribas hello bank', addAccount: { key: 'bnp', category: 'banks' } },
   { id: 'bourso', syncCategory: 'banks', labelKey: 'sync.bourso.title', descKey: 'addAccount.desc.bourso', icon: BoursoBankLogo, keywords: 'boursobank boursorama', addAccount: { key: 'bourso', category: 'banks' } },
@@ -117,7 +122,6 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
 
   { id: 'actual', syncCategory: 'imports', labelKey: 'sync.actual.title', icon: ActualBudgetLogo, keywords: 'actual budget import sqlite' },
   { id: 'homebank', syncCategory: 'imports', labelKey: 'sync.homebank.title', icon: HomeBankLogo, keywords: 'homebank import xhb' },
-  { id: 'visibility', syncCategory: 'imports', labelKey: 'sync.visibility.title', descKey: 'sync.visibility.description', icon: Eye, keywords: 'visibilite masquer afficher comptes' },
 ]
 
 const MODAL_ONLY_SOURCES: AddAccountSourceEntry[] = [

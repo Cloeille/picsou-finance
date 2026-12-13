@@ -41,7 +41,7 @@ test.describe('Sync page tabs', () => {
       'Actual Budget',
       'Finary',
       'Import HomeBank',
-      'Comptes',
+      'Tous les comptes actuels',
     ]
 
     for (const name of providerNames) {

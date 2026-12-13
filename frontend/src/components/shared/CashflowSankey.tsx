@@ -5,7 +5,14 @@ import { Layer, Rectangle, Sankey, Tooltip } from 'recharts'
 import type { CashflowFlowResponse, FlowNode } from '@/types/api'
 import { useMoney } from '@/hooks/use-money'
 import { FlowBars } from './FlowBars'
-import { FLOW_FALLBACK_COLOR, flowNodeColor, flowNodeLabel, flowSides } from './flow-utils'
+import {
+  FLOW_FALLBACK_COLOR,
+  type FlowLabelContext,
+  flowNodeColor,
+  flowNodeLabel,
+  flowSides,
+  isUnspentFromTransfers,
+} from './flow-utils'
 
 /**
  * Income → budget → expense Sankey, or `FlowBars` when the container is narrower than the two
@@ -50,13 +57,14 @@ function FlowSankeyNode(props: {
   height?: number
   payload?: FlowNode & { value?: number }
   t?: TFunction
+  labelContext?: FlowLabelContext
 }) {
   const money = useMoney()
-  const { x = 0, y = 0, width = 0, height = 0, payload, t } = props
+  const { x = 0, y = 0, width = 0, height = 0, payload, t, labelContext } = props
   if (!payload || !t) return null
 
   const color = flowNodeColor(payload)
-  const label = flowNodeLabel(payload, t)
+  const label = flowNodeLabel(payload, t, labelContext)
   const isHub = payload.type === 'HUB'
   const isRight =
     payload.type === 'EXPENSE' ||
@@ -146,11 +154,12 @@ function FlowTooltip(props: {
   payload?: Array<{ payload?: Record<string, unknown> }>
   t?: TFunction
   nodes?: FlowNode[]
+  labelContext?: FlowLabelContext
 }) {
   // Above the early return, as hook order demands. The tooltip subscribes for itself rather than
   // reading a formatter passed down, so one that is open when the toggle flips redraws with it.
   const money = useMoney()
-  const { active, payload, t, nodes = [] } = props
+  const { active, payload, t, nodes = [], labelContext } = props
   if (!active || !payload?.length || !t) return null
   const datum = payload[0]?.payload
   if (!datum) return null
@@ -163,20 +172,30 @@ function FlowTooltip(props: {
     const source = resolveEndpoint(datum.source as number | FlowNode, nodes)
     const target = resolveEndpoint(datum.target as number | FlowNode, nodes)
     if (!source || !target) return null
+    const showBalanceHint =
+      labelContext?.unspentFromTransfers &&
+      (source.type === 'UNSPENT' || target.type === 'UNSPENT')
     return (
       <div className="rounded-lg border bg-background px-3 py-2 text-xs shadow-md">
         <p className="font-medium">
-          {flowNodeLabel(source, t)} → {flowNodeLabel(target, t)}
+          {flowNodeLabel(source, t, labelContext)} → {flowNodeLabel(target, t, labelContext)}
         </p>
         <p className="text-foreground tabular-nums">{money.amount(value)}</p>
+        {showBalanceHint && (
+          <p className="mt-1 text-muted-foreground">{t('budget.flow.node.addedToBalanceHint')}</p>
+        )}
       </div>
     )
   }
 
+  const node = datum as unknown as FlowNode
   return (
     <div className="rounded-lg border bg-background px-3 py-2 text-xs shadow-md">
-      <p className="font-medium">{flowNodeLabel(datum as unknown as FlowNode, t)}</p>
+      <p className="font-medium">{flowNodeLabel(node, t, labelContext)}</p>
       <p className="text-foreground tabular-nums">{money.amount(value)}</p>
+      {node.type === 'UNSPENT' && labelContext?.unspentFromTransfers && (
+        <p className="mt-1 text-muted-foreground">{t('budget.flow.node.addedToBalanceHint')}</p>
+      )}
     </div>
   )
 }
@@ -186,7 +205,15 @@ function FlowTooltip(props: {
  * screen readers, so we mark it `aria-hidden` and expose the exact same `flowSides` split as a
  * real data table — every inflow/outflow with its amount, not just the aggregate summary.
  */
-function FlowDataTable({ flow, t }: { flow: CashflowFlowResponse; t: TFunction }) {
+function FlowDataTable({
+  flow,
+  t,
+  labelContext,
+}: {
+  flow: CashflowFlowResponse
+  t: TFunction
+  labelContext: FlowLabelContext
+}) {
   const money = useMoney()
   const { sources, sinks } = flowSides(flow)
   const caption = t('budget.flow.dataTableCaption', {
@@ -209,14 +236,14 @@ function FlowDataTable({ flow, t }: { flow: CashflowFlowResponse; t: TFunction }
         {sources.map((bar, i) => (
           <tr key={`in-${bar.node.key}-${i}`}>
             <td>{t('budget.flow.inflows')}</td>
-            <td>{flowNodeLabel(bar.node, t)}</td>
+            <td>{flowNodeLabel(bar.node, t, labelContext)}</td>
             <td>{money.amount(bar.value)}</td>
           </tr>
         ))}
         {sinks.map((bar, i) => (
           <tr key={`out-${bar.node.key}-${i}`}>
             <td>{t('budget.flow.outflows')}</td>
-            <td>{flowNodeLabel(bar.node, t)}</td>
+            <td>{flowNodeLabel(bar.node, t, labelContext)}</td>
             <td>{money.amount(bar.value)}</td>
           </tr>
         ))}
@@ -227,6 +254,7 @@ function FlowDataTable({ flow, t }: { flow: CashflowFlowResponse; t: TFunction }
 
 function SankeyFigure({ flow, width }: { flow: CashflowFlowResponse; width: number }) {
   const { t } = useTranslation()
+  const labelContext: FlowLabelContext = { unspentFromTransfers: isUnspentFromTransfers(flow) }
 
   // Recharts mutates its data in place during layout — hand it fresh copies each render.
   const data = {
@@ -235,24 +263,26 @@ function SankeyFigure({ flow, width }: { flow: CashflowFlowResponse; width: numb
   }
   const { sources, sinks } = flowSides(flow)
   const height = Math.max(MIN_HEIGHT, Math.max(sources.length, sinks.length) * ROW_HEIGHT + 2 * MARGIN_Y)
+  const sankeyKey = flow.nodes.map((n) => n.key).join('|')
 
   return (
     <figure className="m-0">
       <div aria-hidden="true">
         <Sankey
+          key={sankeyKey}
           width={width}
           height={height}
           data={data}
           nodeWidth={12}
           nodePadding={NODE_PADDING}
           margin={{ top: MARGIN_Y, right: LABEL_MARGIN, bottom: MARGIN_Y, left: LABEL_MARGIN }}
-          node={<FlowSankeyNode t={t} />}
+          node={<FlowSankeyNode t={t} labelContext={labelContext} />}
           link={<FlowSankeyLink nodes={data.nodes} />}
         >
-          <Tooltip content={<FlowTooltip t={t} nodes={data.nodes} />} />
+          <Tooltip content={<FlowTooltip t={t} nodes={data.nodes} labelContext={labelContext} />} />
         </Sankey>
       </div>
-      <FlowDataTable flow={flow} t={t} />
+      <FlowDataTable flow={flow} t={t} labelContext={labelContext} />
     </figure>
   )
 }

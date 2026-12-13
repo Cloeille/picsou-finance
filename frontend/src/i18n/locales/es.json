@@ -34,7 +34,13 @@
     "skipToContent": "Skip to main content",
     "category": "Category",
     "notFound": "Elemento no encontrado.",
-    "actionsFor": "Acciones para {{name}}"
+    "actionsFor": "Acciones para {{name}}",
+    "fileSize": {
+      "B": "{{value}} B",
+      "KB": "{{value}} KB",
+      "MB": "{{value}} MB",
+      "GB": "{{value}} GB"
+    }
   },
   "nav": {
     "dashboard": "Panel",
@@ -870,6 +876,16 @@
     "value": "Valor"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Sigue la cotización de",
+      "placeholder": "ISIN o ticker, por ejemplo FR0000120073",
+      "help": "Para una línea sin cotización propia (acciones con prima de fidelidad, clase de fondo no cotizada) de un PEA o cuenta de valores sincronizada: toma la cotización de este título, uno a uno, y se recalcula el histórico de la cuenta.",
+      "save": "Guardar",
+      "loadError": "No se pudo cargar la cotización que sigue esta línea.",
+      "retry": "Reintentar",
+      "clear": "Quitar",
+      "error": "No se pudo guardar: revisa el ISIN o el ticker."
+    },
     "totalValue": "Valor total",
     "deleteTitle": "Eliminar posición",
     "deleteConfirm": "¿Eliminar «{{name}}» de esta cuenta? Esta acción no se puede deshacer.",
@@ -1224,7 +1240,7 @@
         "openPositions": "En la sección Open Positions, elige la opción Summary y marca al menos estos campos: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price y Level Of Detail.",
         "accountInformation": "En la sección Account Information, marca Account ID, Currency y Date Opened (inicio del historial de operaciones). La divisa base de la cuenta debe ser el euro.",
         "trades": "Para importar también el historial de operaciones, añade la sección Trades con la opción Execution y marca al menos: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash y Level Of Detail. Sin ella, solo se sincronizan las posiciones actuales.",
-        "cashReport": "Para incluir el efectivo de la cuenta, añade la sección Cash Report con la opción Base Currency Summary y al menos Currency y Ending Cash. Sin ella, la cuenta solo vale sus posiciones.",
+        "cashReport": "Para incluir el efectivo de la cuenta, añade la sección Cash Report con las opciones Base Currency Summary y Breakout by Day, y al menos Currency, From Date, To Date y Ending Cash. Breakout by Day permite que el historial cuente el efectivo de cada día. Sin la sección, la cuenta solo vale sus posiciones.",
         "delivery": "Al final de la página, elige el formato XML y el periodo Last Business Day, sin desglose por día (Breakout by Day en No). Guarda y anota el identificador de la consulta (Query ID) que aparece en la lista.",
         "token": "En la misma página, en Flex Web Service Configuration, activa el servicio y genera un token. Por defecto, IBKR lo hace caducar a las 6 horas: en Expires After, elige una duración larga (hasta un año) para que la sincronización diaria siga funcionando, y genera uno nuevo antes de que caduque. Después pega el token y el ID de la consulta Flex en el formulario de Picsou."
       }
@@ -1367,7 +1383,7 @@
       "evmHint": "Una sola dirección, todas las cadenas EVM — Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base y Avalanche."
     },
     "visibility": {
-      "title": "Cuentas",
+      "title": "Todas las cuentas actuales",
       "description": "Elige qué cuentas aparecen en la aplicación. Una cuenta oculta sigue sincronizándose con normalidad — solo se retira de la pantalla.",
       "manualGroup": "Manual"
     },
@@ -2504,7 +2520,24 @@
       "restoreError": "No se pudo restaurar esta cuenta. Inténtelo de nuevo."
     },
     "sessionsRevokeAllOthersTitle": "Cerrar sesión en otros dispositivos",
-    "sessionsRevokeAllOthersDesc": "Todas las demás sesiones activas se cerrarán y deberán iniciar sesión de nuevo."
+    "sessionsRevokeAllOthersDesc": "Todas las demás sesiones activas se cerrarán y deberán iniciar sesión de nuevo.",
+    "archive": {
+      "cardTitle": "Archivo de la instancia",
+      "cardDescription": "Exporta todo lo de esta instalación en un único fichero cifrado, para recuperarlo en otra instalación de Picsou (Docker o aplicación de escritorio).",
+      "button": "Exportar un archivo",
+      "title": "Exportar un archivo",
+      "description": "Un fichero cifrado con una frase de contraseña: datos, ajustes, conexiones bancarias y clave de cifrado.",
+      "warning": "Este fichero contiene la clave que protege tus credenciales bancarias. Guárdalo en un lugar seguro. Si pierdes la frase de contraseña, nadie podrá volver a abrirlo, ni siquiera nosotros: no se puede recuperar.",
+      "passphraseLabel": "Frase de contraseña del archivo",
+      "passphraseHint": "Al menos 12 caracteres. Se te pedirá al importar.",
+      "passphraseTooShort": "La frase de contraseña tiene al menos 12 caracteres.",
+      "confirmationLabel": "Confirmar la frase de contraseña",
+      "mismatch": "Las dos frases de contraseña no coinciden.",
+      "download": "Descargar el archivo",
+      "needsLock": "Esta sesión se abre sin contraseña. Si nunca definiste una, cierra esta ventana, activa el bloqueo por contraseña en la tarjeta Seguridad de escritorio de arriba y vuelve a intentarlo.",
+      "rateLimited": "Demasiadas exportaciones de archivo. Inténtalo más tarde.",
+      "unavailable": "Esta instalación no puede generar un archivo."
+    }
   },
   "accessKeys": {
     "sectionTitle": "Claves de acceso y MCP",
@@ -3252,6 +3285,77 @@
       "tip": "Picsou solo guarda una sesión cifrada. Tu contraseña nunca se almacena.",
       "cta": "Activar BNP Paribas",
       "skip": "Omitir BNP Paribas"
+    },
+    "archive": {
+      "entry": "Ya uso Picsou",
+      "title": "Recuperar mis datos de Picsou",
+      "description": "Elige un archivo cifrado exportado desde otra instalación de Picsou y escribe su frase de contraseña.",
+      "willRestore": "Se restauran tus datos, tus ajustes y tus conexiones bancarias.",
+      "willSignIn": "Después inicias sesión con la cuenta que usabas antes.",
+      "willRestart": "El servidor se reinicia para aplicar el archivo, lo que tarda unos instantes.",
+      "willRestartDesktop": "La aplicación se reinicia para aplicar el archivo: la ventana se cierra y se vuelve a abrir sola.",
+      "fileLabel": "Archivo",
+      "noFile": "Ningún archivo elegido",
+      "chooseFile": "Elegir un archivo",
+      "changeFile": "Cambiar",
+      "passphraseLabel": "Frase de contraseña",
+      "passphraseHint": "La que escribiste al exportar, de al menos 12 caracteres.",
+      "passphraseTooShort": "La frase de contraseña tiene al menos 12 caracteres.",
+      "submit": "Importar el archivo",
+      "uploading": {
+        "title": "Enviando el archivo",
+        "progress": "{{percent}} % enviado. No cierres esta ventana.",
+        "verifying": "Archivo enviado. Comprobándolo..."
+      },
+      "restarting": {
+        "title": "Importación en curso",
+        "body": "Picsou se reinicia para aplicar el archivo. Esta página se actualiza sola, no la cierres.",
+        "bodyDesktop": "Picsou se reinicia para aplicar el archivo. La ventana puede cerrarse y volver a abrirse sola.",
+        "applying": "Aplicando el archivo...",
+        "waiting": "El servidor se está reiniciando, esperando su respuesta..."
+      },
+      "done": {
+        "title": "Tus datos han vuelto",
+        "summary": "Se restauraron {{rows}} filas repartidas en {{tables}} tablas.",
+        "restored": "Tu archivo se ha restaurado.",
+        "next": "Inicia sesión con la cuenta que usabas antes.",
+        "cta": "Ir al inicio de sesión"
+      },
+      "failed": {
+        "title": "La importación ha fallado",
+        "untouched": "No se ha modificado ninguno de tus datos actuales."
+      },
+      "timeout": {
+        "title": "El servidor aún no responde",
+        "body": "El reinicio tarda más de lo previsto. Comprueba que el contenedor de Picsou está en marcha y vuelve a comprobar.",
+        "bodyDesktop": "El reinicio tarda más de lo previsto. Si la ventana se queda en blanco, cierra y vuelve a abrir Picsou y vuelve a comprobar.",
+        "cta": "Comprobar de nuevo"
+      },
+      "errors": {
+        "PASSPHRASE_REQUIRED": "Escribe la frase de contraseña del archivo.",
+        "PASSPHRASE_TOO_SHORT": "La frase de contraseña tiene al menos 12 caracteres.",
+        "WRONG_PASSPHRASE": "La frase de contraseña es incorrecta o el archivo está dañado. Revisa la frase que escribiste al exportar.",
+        "NOT_AN_ARCHIVE": "Este fichero no es un archivo de Picsou. Elige un fichero .picsou-archive.",
+        "CORRUPT_ARCHIVE": "El archivo está dañado o incompleto. Expórtalo de nuevo desde la instalación de origen.",
+        "VERIFICATION_FAILED": "El archivo no ha superado las comprobaciones de integridad. Expórtalo de nuevo desde la instalación de origen.",
+        "ARCHIVE_TOO_NEW": "Este archivo procede de una versión más reciente de Picsou. Actualiza Picsou y vuelve a intentarlo.",
+        "KEY_OVERRIDDEN": "La clave de cifrado de esta instalación la impone su configuración (CRYPTO_ENCRYPTION_KEY) y difiere de la del archivo. Quítala de la configuración para importar.",
+        "IMPORT_UNAVAILABLE": "Esta instalación no puede recibir un archivo: no hay ninguna carpeta de datos disponible.",
+        "IMPORT_ALREADY_STAGED": "Ya se está aplicando un archivo. Espera al reinicio.",
+        "IMPORT_IN_PROGRESS": "Se está comprobando otro archivo. Vuelve a intentarlo en un momento.",
+        "SETUP_ALREADY_STARTED": "Ya existe una cuenta en esta instalación: solo se puede importar un archivo en una instalación vacía.",
+        "TARGET_NOT_EMPTY": "Esta instalación ya contiene datos que la importación habría sobrescrito. Tus datos están intactos.",
+        "ARCHIVE_TOO_LARGE": "El archivo supera el tamaño que acepta este servidor o su proxy.",
+        "UPLOAD_TIMEOUT": "La subida tardó demasiado y se interrumpió. Comprueba tu conexión e inténtalo de nuevo.",
+        "UPLOAD_MALFORMED": "No se pudo leer la subida. Elige el archivo de nuevo e inténtalo otra vez.",
+        "ARCHIVE_PART_MISSING": "A la subida le falta el archivo. Elige un archivo .picsou-archive.",
+        "PASSPHRASE_INVALID": "La contraseña contiene caracteres que no se pueden enviar. Usa texto sin formato.",
+        "ARCHIVE_FAILED": "La importación no se completó. Tus datos actuales están intactos, puedes volver a intentarlo.",
+        "rateLimited": "Demasiados intentos. Espera un minuto y vuelve a intentarlo.",
+        "setupComplete": "Esta instalación ya está configurada: aquí ya no se puede importar un archivo.",
+        "forbidden": "Esta ventana no puede importar un archivo. Reinicia la aplicación.",
+        "interrupted": "Se interrumpió la conexión durante el envío. Revisa tu red y vuelve a intentarlo."
+      }
     }
   },
   "import": {
@@ -3711,12 +3815,15 @@
       "colAmount": "Amount",
       "transactionsCount_one": "{{count}} transaction",
       "transactionsCount_other": "{{count}} transactions",
+      "includeTransfers": "Ahorro y transferencias",
       "node": {
         "hub": "Budget",
         "incomeOther": "Other income",
         "uncategorized": "Uncategorized",
         "moreExpenses": "Other spending",
         "unspent": "No gastado",
+        "addedToBalance": "Añadido al saldo",
+        "addedToBalanceHint": "Incluye efectivo procedente de retiros o transferencias.",
         "shortfall": "Tomado del saldo",
         "savingsAccount": "Ahorro · {{name}}",
         "investmentAccount": "Inversión · {{name}}",
@@ -3778,6 +3885,7 @@
       "category": "Category",
       "noCategory": "No category",
       "formHint": "Manually add a recurring payment.",
+      "amountHint": "Introduce los gastos como importes negativos y los ingresos como positivos.",
       "variable": "Variable amount",
       "autoConfirmedConfident": "Confirmado automáticamente · {{percent}} de confianza",
       "priceFromTo": "{{from}} → {{to}}",
