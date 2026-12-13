@@ -1225,6 +1225,7 @@
       "category": "Catégorie",
       "noCategory": "Sans catégorie",
       "formHint": "Ajoutez manuellement un prélèvement récurrent.",
+      "amountHint": "Saisissez les dépenses en montant négatif et les revenus en montant positif.",
       "variable": "Montant variable",
       "autoConfirmedConfident": "Confirmé automatiquement ({{percent}} de confiance)",
       "priceFromTo": "De {{from}} à {{to}}",

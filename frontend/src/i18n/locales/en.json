@@ -1225,6 +1225,7 @@
       "category": "Category",
       "noCategory": "No category",
       "formHint": "Manually add a recurring payment.",
+      "amountHint": "Enter expenses as negative amounts and income as positive amounts.",
       "variable": "Variable amount",
       "autoConfirmedConfident": "Auto-confirmed · {{percent}} confidence",
       "priceFromTo": "{{from}} → {{to}}",
