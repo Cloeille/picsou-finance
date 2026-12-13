@@ -194,6 +194,8 @@ export const sidecarProviders = {
     queryKey: syncKeys.cmes(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
     ...loginFlow(cmesApi),
+    initiate: ({ login, password, bank }: Credentials) =>
+      cmesApi.initiateAuth(login, password, bank === 'CIC' ? bank : 'CREDIT_MUTUEL'),
   },
 
   natixis: {

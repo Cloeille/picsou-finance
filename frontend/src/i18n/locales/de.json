@@ -1875,6 +1875,7 @@
       "title": "Crédit Mutuel / CIC Mitarbeitersparen",
       "login": "Benutzername",
       "password": "Passwort",
+      "site": "Sparer-Website",
       "otpCode": "Per SMS erhaltener Code",
       "otpPrompt": "Geben Sie den Bestätigungscode ein, den Sie per SMS erhalten haben.",
       "appValidationPrompt": "Öffnen Sie die App Ihrer Bank und bestätigen Sie die Anmeldung (mobile Bestätigung).",

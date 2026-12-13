@@ -2240,6 +2240,7 @@
       "title": "Crédit Mutuel / CIC Employee Savings",
       "login": "Username",
       "password": "Password",
+      "site": "Savings site",
       "otpCode": "Code received by SMS",
       "otpPrompt": "Enter the confirmation code you received by SMS.",
       "appValidationPrompt": "Open your bank's app and confirm the sign-in (mobile confirmation).",
