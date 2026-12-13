@@ -33,6 +33,11 @@ Picsou is a free, open-source, self-hosted project and does not yet pay for an A
 - **AppImage**: make the file executable (`chmod +x Picsou*.AppImage`) and run it.
 - **Debian / Ubuntu (`.deb`)**: install with `sudo apt install ./Picsou_*.deb`.
 
+The Linux shell uses GTK 3 and WebKitGTK 4.1. Tauri 2.13 updates their Rust bindings so
+the window and tray use a version of the `glib` crate that fixes
+[RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html).
+The desktop release tests check every copy in `desktop/src-tauri/Cargo.lock`.
+
 ## Context
 
 Issue #235: Picsou for people who never open a terminal. The Tauri desktop shell embeds the Rust

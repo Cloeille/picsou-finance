@@ -182,6 +182,17 @@ class DesktopReleaseTest(unittest.TestCase):
         version = desktop_release.check_versions()
         self.assertEqual(version, desktop_release.version(version))
 
+    def test_linux_desktop_uses_fixed_glib(self):
+        # RUSTSEC-2024-0429 affects VariantStrIter. A newer direct dependency can
+        # coexist with an older copy still used by GTK or the tray on Linux.
+        lock = (ROOT / "desktop/src-tauri/Cargo.lock").read_text(encoding="utf-8")
+        versions = desktop_release._cargo_lock_pattern("glib").findall(lock)
+        self.assertTrue(versions, "expected the Linux GTK dependency in the desktop lockfile")
+        for _, version in versions:
+            with self.subTest(glib=version):
+                major, minor, _ = version.split(".", 2)
+                self.assertGreaterEqual((int(major), int(minor)), (0, 20))
+
     def test_check_versions_rejects_drift_in_any_manifest_or_lockfile(self):
         def make_tree(root, *, pkg="1.3.4", shell_toml="1.3.4", shell_lock_desktop="1.3.4",
                       shell_lock_backend="1.3.4", backend_toml="1.3.4", backend_lock="1.3.4"):
