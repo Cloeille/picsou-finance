@@ -82,6 +82,27 @@ it('shares an in-flight import and never mounts a page after navigation away', a
   expect(load).toHaveBeenCalledTimes(1)
 })
 
+it('ignores a chunk failure after navigation away and retries on the next visit', async () => {
+  let reject!: (error: Error) => void
+  const pending = new Promise<never>((_, fail) => { reject = fail })
+  const load = vi.fn()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce({ default: () => <div>recovered</div> })
+  const Page = preloadable.lazy(load)
+  const { unmount } = render(<Page />)
+  unmount()
+
+  await act(async () => {
+    reject(new Error('Failed to fetch dynamically imported module'))
+  })
+
+  // Only the active route may consume the one reload allowed for its URL.
+  expect(reloadOnceOnChunkError(vi.fn())).toBe(true)
+  render(<Page />)
+  expect(await screen.findByText('recovered')).toBeTruthy()
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
 it('retries a failed preload without consuming the reload guard until a page mounts', async () => {
   const reload = vi.fn()
   const load = vi.fn()
