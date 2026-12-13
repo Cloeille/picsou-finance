@@ -78,7 +78,8 @@ multi-tenant in the SaaS sense.
 | Rate limiting                      | Per-IP limits on login (5/15 min), MFA challenge, sync endpoints, GDPR export, and password reset                       |
 | Encryption at rest                 | AES-256-GCM for crypto-exchange API secrets, bank session tokens, and Finary credentials; key required at startup       |
 | SQL injection                      | Every value is a bound parameter; no SQL text is built from request data                                                |
-| XSS                                | React's built-in escaping; CSP and the other security headers set by the backend on every response that reaches it (a 413 from the anonymous body cap, which runs first, has none) |
+| XSS                                | React escapes text. The Rust router sets CSP and other security headers even on early responses from Desktop checks, the anonymous body limit and CORS. |
+| HTTP caches                        | API responses default to `no-store`. MCP event streams also forbid storage. Static assets and logos keep their own cache policies. |
 | CSRF                               | `SameSite=Lax` cookies + cross-site check on cookie-authenticated state-changing requests (`Sec-Fetch-Site`/`Origin`)   |
 | Secrets                            | All credentials via environment variables or the wizard's `app_setting` store (encrypted); never in source code        |
 | Bank credentials                   | Enable Banking tokens session-scoped and never persisted in clear; the wizard writes the PEM private key under `/data/keys` with mode `0600` (best effort); the Helm chart mounts `app.enableBanking.existingSecret` read-only, `0440` root:`fsGroup`; a key file supplied through `ENABLEBANKING_PRIVATE_KEY_PATH` keeps the permissions the operator gives it, so restrict them |

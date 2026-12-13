@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -41,6 +41,10 @@ authentication, scopes, curated tools, and member isolation. See
 [the dual-transport decision](../decisions/2026-12-02-mcp-auto-dual-transport.md).
 
 ### Security properties
+
+Both transports send `Cache-Control: no-cache, no-store` on event streams, including a
+single tool result sent as an SSE response to a POST. This keeps session identifiers and
+financial results out of HTTP caches. `X-Accel-Buffering: no` allows immediate delivery.
 
 Three security properties are guaranteed structurally (not by per-call checks):
 
