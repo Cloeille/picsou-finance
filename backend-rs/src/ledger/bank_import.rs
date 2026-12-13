@@ -161,9 +161,10 @@ struct Fingerprint {
 }
 
 /// The rows of fetched not stored yet. A stable bank id plus content matches one stored row
-/// one-for-one; the rest overlaps by content only with rows that carry no stable id (legacy and
-/// sidecar rows, and positional references, see [`is_positional_reference`]), each stored row
-/// consuming at most one incoming row.
+/// one-for-one; then the same stable id, date and amount when one description extends the other
+/// (see [`re_describes`]); the rest overlaps by content only with rows that carry no stable id
+/// (legacy and sidecar rows, and positional references, see [`is_positional_reference`]), each
+/// stored row consuming at most one incoming row.
 async fn select_new<'e>(
     db: impl DbExec<'e>,
     account: &Account,
@@ -192,6 +193,8 @@ fn select_against(
     let mut consumed_existing = vec![false; existing.len()];
     let mut consumed_fetched = vec![false; fetched.len()];
     let mut by_stable: HashMap<(String, Fingerprint), VecDeque<usize>> = HashMap::new();
+    let mut by_stable_date_amount: HashMap<(String, NaiveDate, String), Vec<(usize, String)>> =
+        HashMap::new();
     let mut by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
     let mut overlap_by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
 
@@ -214,6 +217,10 @@ fn select_against(
                 .entry((id.clone(), fingerprint.clone()))
                 .or_default()
                 .push_back(index);
+            by_stable_date_amount
+                .entry((id.clone(), fingerprint.date, fingerprint.amount.clone()))
+                .or_default()
+                .push((index, fingerprint.description.clone()));
         }
         by_fingerprint
             .entry(fingerprint.clone())
@@ -239,6 +246,34 @@ fn select_against(
             content_fingerprint(date, amount, data.description.as_deref()),
         );
         if let Some(stored) = consume_next(by_stable.get_mut(&key), &consumed_existing) {
+            consumed_existing[stored] = true;
+            consumed_fetched[index] = true;
+        }
+    }
+
+    for (index, data) in fetched.iter().enumerate() {
+        if consumed_fetched[index] {
+            continue;
+        }
+        let Some(external_id) = clean_external_id(data.external_id.as_deref()) else {
+            continue;
+        };
+        let (Some(date), Some(amount)) = (data.date, data.amount) else {
+            continue;
+        };
+        let fingerprint = content_fingerprint(date, amount, data.description.as_deref());
+        let incoming = fingerprint.description;
+        let key = (
+            bounded_external_transaction_id(external_id),
+            fingerprint.date,
+            fingerprint.amount,
+        );
+        let stored = by_stable_date_amount.get(&key).and_then(|candidates| {
+            candidates.iter().find(|(stored, description)| {
+                !consumed_existing[*stored] && re_describes(description, &incoming)
+            })
+        });
+        if let Some(&(stored, _)) = stored {
             consumed_existing[stored] = true;
             consumed_fetched[index] = true;
         }
@@ -294,6 +329,19 @@ fn select_against(
         to_insert.push(row);
     }
     to_insert
+}
+
+/// Banks re-describe a movement between syncs by adding or removing a reference suffix (#1096):
+/// `PRLV SEPA MERCHANT` and `PRLV SEPA MERCHANT 1111/MERCHANT 1111 RUM X`. The shorter text, not
+/// blank, must end where a word of the longer one ends.
+fn re_describes(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    !short.is_empty()
+        && long.starts_with(short)
+        && long[short.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric())
 }
 
 fn consume_next(candidates: Option<&mut VecDeque<usize>>, consumed: &[bool]) -> Option<usize> {

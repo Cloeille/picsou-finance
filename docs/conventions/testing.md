@@ -2,13 +2,9 @@
 
 ## Backend: structure
 
-```
-backend-rs/
-├── src/**/*.rs            unit tests, in a `#[cfg(test)] mod tests` at the end of the file they test
-├── src/testing/           TestApp, the in-process harness the integration tests use
-├── tests/integration/     one test binary; one file or folder per module (accounts.rs, sync/, connectors/, …)
-└── contract/              the HTTP contract harness and its goldens (see its README)
-```
+Unit tests sit in a `#[cfg(test)] mod tests` at the end of the file they test. Integration tests
+are one binary in `backend-rs/tests/integration/` (one file or folder per module) on the `TestApp`
+harness (`backend-rs/src/testing/`). Layout: [`backend-rs/README.md`](../../backend-rs/README.md).
 
 ## Backend: unit tests
 
@@ -32,7 +28,7 @@ mod tests {
   are several tests, or one loop that names the failing case in the assertion message.
 - **A parser of outside content gets a robustness test**: the synthetic page, mangled
   (truncated, a character removed, multi-byte and markup characters inserted), must never panic
-  and never hang (`assert_never_panics` in `tests/integration/native_sidecars_a.rs`).
+  and never hang (`assert_never_panics` in `backend-rs/tests/integration/native_sidecars_a.rs`).
 
 ## Backend: integration tests
 
@@ -59,83 +55,50 @@ async fn a_member_only_sees_their_own_accounts() {
   authentication: the harness migrates one template database per run and clones it per test),
   then again on embedded SQLite with `PICSOU_TEST_DB=sqlite`. `make test-backend` and CI run
   both.
-- **CI runs the suite in shards.** One leg runs `make lint-backend`, another `make unit-backend`; the
-  others each run `make integration-backend SHARD=k/n`, three on PostgreSQL and two on SQLite
-  (`DB=sqlite`). A shard takes every nth test of the binary's sorted list, so a new test needs
-  no entry anywhere, and `ci-ok` checks the shards' outputs together ran every test exactly once
-  on each engine. A test must therefore not depend on another test having run in its process.
+- **A test must not depend on another test having run in its process**: CI shards the binary.
 
 ### Tests that guard a rule
 
-Some tests exist to fail a build that breaks a project rule. Keep them, and add one when a
-rule can be checked:
-
-| Test | Rule |
-|------|------|
-| `every_migration_has_a_unique_version` (`src/db/flyway.rs`) | two branches cannot both add the same migration version |
-| `a_changed_checksum_fails`, `the_expected_schema_is_the_one_the_migrations_build` (`tests/integration/foundation/migrations.rs`) | a shipped migration is never edited; `schema.tsv` matches the migrations |
-| `tests/integration/foundation/no_floats.rs` | no `f32` or `f64` for money |
-| the route tests (`tests/integration/foundation/routes.rs`) | every endpoint of `scripts/java_endpoints.tsv` is served |
+Some tests exist to fail a build that breaks a project rule (`backend-rs/tests/integration/foundation/`,
+`frontend/src/conventions.test.ts`, `frontend/src/design-guardrails.test.ts`,
+`.github/tests/test_repo_conventions.py`). Keep them, and add one when a rule can be checked
+instead of writing the rule down.
 
 ### The HTTP contract harness
 
-`backend-rs/contract/` replays scripted scenarios against the built binary and diffs every
-response with its golden: status, headers, cookies, normalized JSON. Run it after a change to a
-response shape (`bun run backend-rs/contract/run.ts check --all`). A golden only changes when
-the contract is meant to change.
+`backend-rs/contract/` replays scenarios against the built binary and diffs the responses with
+goldens ([README](../../backend-rs/contract/README.md)). Run it after a change to a response
+shape. A golden only changes when the contract is meant to change.
 
 ## Frontend tests
 
-- **Unit tests:** Vitest (`vitest`) with `@testing-library/react` and `jsdom`.
-- **E2E tests:** Playwright (`@playwright/test`) against demo mode. CI runs them
-  in the `e2e` job (`make test-e2e`). The job probes a headless Chromium launch and
-  runs `playwright install-deps chromium` (apt) only if the probe fails.
+- **Tools:** Vitest with Testing Library (`frontend/vitest.config.ts`), and Playwright against demo mode (`frontend/playwright.config.ts`).
 - **Page readiness:** `waitForURL` only confirms navigation. Lazy routes can still
   render nothing during the delayed `RouteFallback`, and data can still be loading.
   Use retrying assertions on the expected page content before reading the DOM.
   The goals demo always contains savings targets, so its E2E test requires the
   named goal cards and their progress bars. A CSS grid or an immediate `count()`
   does not establish that the goals have loaded.
-- Run them with `make test-frontend` and `make test-e2e` (starts Vite with `VITE_DEMO_MODE=true`).
-- CI runs `make lint-frontend` plus `bun run build` (on the `lint` leg) and two Vitest shards
-  (`make unit-frontend SHARD=1/2`, `SHARD=2/2`) as parallel legs; `ci-ok` checks their JSON reports
-  together ran every test file exactly once.
 
 ## Sidecar tests
 
 Every `services/<name>-auth` folder keeps its tests next to `main.py` as `test_*.py`
-modules for the standard library's `unittest`: no pytest, no `tests/` subfolder, no
-`sys.path` edits. CI discovers them, so adding a connector or a test file touches no
-workflow file. The only inputs are the folder and the `ARG SIDECAR_BASE=picsou-sidecar-…`
+`unittest` modules (the layout is checked by `test_repo_conventions.py`). CI discovers them, so
+adding a connector or a test file touches no workflow file. The only inputs are the folder and the `ARG SIDECAR_BASE=picsou-sidecar-…`
 line of its Dockerfile (`.github/scripts/sidecars.py` lists them). The `sidecar` job
 runs `make test-sidecar SIDECAR=<name>-auth`: it builds the base and the image, then
 runs `python -m unittest discover` in the image, from the checkout mounted read-only,
 with the test-only helpers the image does not ship mounted back in.
 
-The checkout is mounted read-only, so a test must not write next to itself. A test
-that needs a live account or a real login is a script, not a `test_*.py` module (e.g.
-`services/sofidy-auth/test_live_portal.py` has no test case, so discovery runs nothing
-from it). `services/base` tests run the same way in the Camoufox base, which includes
-the Python one (`sidecar-base` job). Camoufox sidecars also run on a native ARM64 runner.
-
-The six pure-HTTP connectors (`bourso-auth`, `cic-auth`, `cmes-auth`, `degiro-auth`,
-`natixis-auth`, `sofidy-auth`) now run natively in Rust in-process on desktop
-(`backend-rs/src/native_sidecars/`); their deprecated Python sidecars are still tested
-inside their Docker containers by `sidecar` and `sidecar-base`, and no longer run in a
-separate macOS/Windows Python job.
-
-## Release smoke tests
-
-`docker/tests/test_deploy_integration.py` runs one `release-deployment` leg per parametrize
-id (`.github/scripts/release_cases.py` reads them), each building the image and requiring
-`1 passed`; the `unit` leg runs shellcheck, `test_deploy.py`, and checks the collected ids
-match the legs.
+The checkout is mounted read-only, so a test must not write next to itself. A test that needs a
+live account or a real login is a script with no `TestCase`. Discovery imports it, so module-level code runs there: keep
+credential reads and every live-account call under `if __name__ == "__main__":`
+(`services/sofidy-auth/test_live_portal.py`). Targets:
+`test-sidecar` and `test-sidecar-base` in the `Makefile`.
 
 ## Running tests
 
-`make test-backend`, `make test-frontend`, `make test-e2e` and `make test-sidecar SIDECAR=<name>`,
-from the repository root. Options (a name filter, one sidecar) are in
-[`CONTRIBUTING.md`](../../CONTRIBUTING.md#commands).
+`make help` lists the targets; options are in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#commands).
 
 ## What to test first
 

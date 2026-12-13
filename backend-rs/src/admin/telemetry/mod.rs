@@ -122,6 +122,7 @@ pub async fn set_enabled(state: &AppState, enabled: bool) -> Result<bool, sqlx::
         &state.db,
         KEY_CONSENT,
         if enabled { "ENABLED" } else { "DISABLED" },
+        state.clock.now(),
     )
     .await?;
     if !enabled {

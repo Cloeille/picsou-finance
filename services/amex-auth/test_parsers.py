@@ -14,6 +14,8 @@ from main import (
     _account_token_from_member_payload,
     _collect_accounts,
     _entry_diagnostic_summary,
+    _mask_digits,
+    _masked_error_diagnostics,
     _merge_transactions,
     _normalize_category,
     _parse_balance,
@@ -21,7 +23,6 @@ from main import (
     _parse_loyalty_earned,
     _parse_scheduled_due_date,
     _parse_transactions,
-    _pick_channel_index,
     _restore_cookies,
     _safe_error_type,
     _serialize_cookies,
@@ -430,19 +431,17 @@ class AmexParsersTest(unittest.TestCase):
         assert "charges_amount:num:nz" in entry_summary
         assert "extended_details:dict[amount:num:nz,flag:bool:True]" in entry_summary
 
-    def test_verify_page_channel_picker(self):
-        # Verify-page channel picker (radio group): fake values only.
-        sms_c = "*******12345 channel_*******12345-uuid"
-        mail_c = "b****d@example.com channel_b****d@example.com-uuid"
-        assert _pick_channel_index([sms_c, mail_c], "sms") == 0
-        assert _pick_channel_index([sms_c, mail_c], "email") == 1
-        assert _pick_channel_index([mail_c, sms_c], "sms") == 1
-        assert _pick_channel_index([mail_c, sms_c], "email") == 0
-        assert _pick_channel_index([mail_c], "sms") is None
-        assert _pick_channel_index([sms_c], "email") is None
-        assert _pick_channel_index([], "sms") is None
-        assert _pick_channel_index([], "email") is None
-        assert _pick_channel_index([sms_c, "*******99999 channel_*******99999-uuid"], "sms") == 0
+    def test_masked_error_diagnostics_masks_digits_and_never_echoes_the_body(self):
+        body = {"message": "Card 3712 345678 90123 declined", "secret": "kept-out"}
+        summary = _masked_error_diagnostics(httpx.Response(500, json=body))
+        assert "keys=['message', 'secret']" in summary
+        assert "message=Card #### ###### ##### declined" in summary
+        assert "3712" not in summary and "kept-out" not in summary
+        assert _mask_digits("a1b22") == "a#b##"
+        assert _mask_digits("") == ""
+        assert _masked_error_diagnostics(httpx.Response(500, text="<html>")) == "body=<non-json>"
+        assert _masked_error_diagnostics(httpx.Response(500, json=[1])) == "body_type=list"
+        assert _masked_error_diagnostics(httpx.Response(500, json={"x": 1})) == "keys=['x']"
 
 
 if __name__ == "__main__":

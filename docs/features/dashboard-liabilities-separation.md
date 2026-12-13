@@ -22,6 +22,12 @@ data-model change — but the dashboard now separates four readings: **assets**,
   **debt-neutral**: the sum over non-LOAN accounts of `(value − invested)`.
   Loans contribute exactly 0 — never `−balance`. A loan-only selection has
   `pnl = 0`.
+- An insurer contract without a known cost basis (`providers::is_insurer_contract`) is left out
+  of `invested` and `pnl` and listed in `excludedAccountIds`; its value stays in `total`. The
+  P&L is absent only when no other holding of the selection is measured (#1198).
+- The MCP `get_profit_and_loss` tool without `accountIds` selects the member's accounts that hold
+  positions, as the dashboard's P&L does (`hasHoldings`), not every account: with checking,
+  savings and loans in the selection, `total` was the net worth (#1198).
 - `rangePnl` is **pure portfolio performance**: computed only over holdings
   whose price is known on BOTH sides of the range (live via
   `PriceService.getPriceEur` and at `fromDate` via `price_snapshot`). Cash,

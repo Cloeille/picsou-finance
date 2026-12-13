@@ -263,7 +263,7 @@ GET /api/analysis/pyramid
   `requisition_status` and `sharing_level` (all pre-V21) are native, and every enum since uses
   `VARCHAR(n)` + a named `ck_` CHECK. This feature follows the **code**. Correcting the doc is a
   separate, deliberate commit — moving a convention inside the diff that deviates from it is what
-  `CODING_RULES.md` §0 forbids.
+  the convention-integrity rule in `CLAUDE.md` forbids.
 - **`ALTER TYPE … ADD VALUE` must stand alone in its migration.** PostgreSQL refuses to *use* a
   new enum value in the transaction that added it, so V82 references neither `ASSURANCE_VIE` nor
   `SCPI`. Same reason V69 and V79 are one-liners.
