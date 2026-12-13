@@ -145,9 +145,11 @@ still counts after a separate crypto account is added.
 
 The two legs are strict mirrors: the investment leg always carries the **opposite sign** of the cash leg (`amount.negate()`), so the same €X moves out of cash and into investments (or vice-versa).
 
-**Cashflow / allocation treatment**: a securities purchase is treated as a real outflow (an "investment purchase"). The **cash leg** is booked under an `Investissement` **EXPENSE** category (slug `investissement-titres`), so `CashflowService` counts it as spending (and a sale as an inflow). That category is *not* part of the default seed set — it is created on demand the first time a member imports TR trades (existing members are never re-seeded), so members who never use this feature don't get an extra category. To avoid counting the same movement a second time (as income), the **investment leg** is tagged with the member's seeded `investissement` category (kind `TRANSFER`), which excludes it from cashflow while still feeding `AllocationService` — it reads the positive investment `DEPOSIT` as an investment contribution. This removes the earlier **double-counting** where both legs landed in the cashflow totals. `CASH` rows stay uncategorized and count as ordinary income/expense by sign.
+**Cashflow / allocation treatment**: both legs of a `TRADING` row (the `_cash` leg on TR Cash and the `_inv` mirror on TR PEA, TR Titres or TR Crypto) are booked under the member's active `investissement` **TRANSFER** category (`kind = TRANSFER`), so securities purchases and sales are excluded from spending/income in `CashflowService` and `SpendingByCategory`, cancel out in external transfers, and surface cleanly as `SAVINGS` (net buys) or `WITHDRAWAL` (net sales) on the investment account in `CashflowFlowService` while still feeding `AllocationService` via the positive `_inv` `DEPOSIT`. No extra `investissement-titres` expense category is created; if the member archived `investissement` or changed its kind away from `TRANSFER`, both legs are left uncategorized and a warning is logged. Historical auto-categorized `_cash` legs previously booked under `investissement-titres` are reclassified by `V168__trade_republic_trades_as_transfer.sql` (SQLite `V15`), which preserves manually categorized rows and removes `investissement-titres` only when nothing references it. `CASH` rows stay uncategorized and count as ordinary income/expense by sign.
 
-**Deduplication**: every row produces external IDs suffixed with `_cash` and `_inv`. `TransactionRepository.existsByAccountIdAndExternalId()` guards both, backed by the `(account_id, external_id)` partial unique index (`V33`). Re-importing the same CSV is safe — already-present rows are skipped and counted.
+**Deduplication** uses the account and the external id of each leg. The importer
+checks the cash and investment legs separately so a retry can fill a missing leg.
+The unique index on (account_id, external_id) still guards the writes.
 
 **No positions created**: the import touches only the `transaction` table. Account holdings continue to be managed by the WebSocket sync or by manual BUY/SELL transactions. The imported legs use `tx_type` `DEPOSIT`/`WITHDRAWAL` (never `BUY`/`SELL`), so `HoldingComputeService` — which recomputes positions from `BUY`/`SELL` rows — ignores them.
 
@@ -178,9 +180,11 @@ The daily and MCP syncs never start a login: an expired session stays `SESSION_E
 
 - `backend-rs/src/connectors/trade_republic/adapter.rs` -- WebSocket data fetching + sidecar auth calls; nests the `TrInitiate`, `TrSession`, `TrAccountData`, `TrPosition` records
 - `backend-rs/src/connectors/trade_republic/sync.rs` -- Auth flow, `SidecarSyncStrategy`, CSV import, session management
+- `backend-rs/src/connectors/trade_republic/csv.rs` -- CSV account/transaction imports and double-entry `TRANSFER` booking for `TRADING` rows
 - `backend-rs/src/connectors/trade_republic/mod.rs` -- REST endpoints under `/api/tr/`
 - `backend-rs/src/connectors/sidecar/session.rs` -- the shared session entity (bank `TRADE_REPUBLIC`)
 - `backend-rs/migrations/V149__trade_republic_sidecar_session.sql` -- CHECK constraints + drop of the old table
+- `backend-rs/migrations/V168__trade_republic_trades_as_transfer.sql` (SQLite `V15`) -- data migration reclassifying legacy auto-categorized `investissement-titres` `_cash` legs to `investissement` (`TRANSFER`) and dropping the unused category
 
 ### Flow
 

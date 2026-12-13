@@ -222,8 +222,9 @@ fn trade_republic_stem<'a>(tx: &'a Movement, suffix: &str) -> Option<&'a str> {
 
 type PairKey = (String, NaiveDate, Decimal);
 
-/// The Trade Republic cash legs that are not transfers: a mirrored investment leg of the same
-/// trade is not money moving between accounts, so it is left out of the transfer tally.
+/// Both legs normally count as transfers and cancel in the external total.
+/// If the member reclassifies the cash leg, exclude its investment mirror
+/// from the transfer tally so the trade is counted only once.
 fn trade_republic_cash_legs(rows: &[Movement], refs: &Refs) -> HashMap<PairKey, usize> {
     let mut legs = HashMap::new();
     for tx in rows {

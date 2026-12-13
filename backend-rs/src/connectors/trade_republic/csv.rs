@@ -14,12 +14,10 @@ use super::adapter::{EXTERNAL_ID_PEA, TrAccountData};
 use super::sync::{PROVIDER, upsert_account};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
-use crate::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
+use crate::ledger::model::{Account, AccountType, CategoryKind, NewTransaction, TransactionType};
 use crate::ledger::sync_values::java_trim;
 use crate::ledger::{accounts, categorize, holdings, transactions};
 
-/// Slug of the EXPENSE category imported securities purchases are booked under.
-const INVESTMENT_PURCHASE_SLUG: &str = "investissement-titres";
 const TR_CRYPTO_ISIN_PREFIX: &str = "XF000";
 
 /// `non_eur`: rows the export states in a currency other than EUR, left out.
@@ -215,27 +213,6 @@ fn is_crypto_trading_row(
         && crypto_asset_names.contains(&java_trim(stock_name).to_lowercase())
 }
 
-async fn ensure_investment_purchase_category<'e>(
-    db: impl crate::db::DbExec<'e>,
-    member_id: i64,
-    now: chrono::DateTime<chrono::Utc>,
-) -> sqlx::Result<i64> {
-    let id = crate::db::query_scalar(
-        "INSERT INTO category (member_id, slug, name, kind, color, icon, is_default, archived, sort_order, \
-         created_at, updated_at) VALUES ($1, $2, 'Investissement', 'EXPENSE'::category_kind, '#7c3aed', \
-         'trending-up', true, false, 0, $3, $3) RETURNING id",
-    )
-    .bind(member_id)
-    .bind(INVESTMENT_PURCHASE_SLUG)
-    .bind(now)
-    .fetch_one(db)
-    .await?;
-    tracing::info!(
-        "TR CSV Import: created the 'Investissement' expense category for member {member_id}."
-    );
-    Ok(id)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn leg(
     account_id: i64,
@@ -263,9 +240,10 @@ fn leg(
 }
 
 /// The parsing and insertion shared by the manual upload and the sync, in the caller's
-/// transaction. TRADING rows: a cash leg on TR Cash (the investissement-titres expense) and its
-/// mirror on the PEA, the securities or the crypto account (the investissement transfer). Other
-/// rows: one uncategorized leg on TR Cash. TRANSFER_IN/OUT are covered by the TRADING legs.
+/// transaction. TRADING rows: a cash leg on TR Cash and its mirror on the PEA, the securities or
+/// the crypto account, both booked under the `investissement` transfer category so trades do not
+/// count as spending or income and show as investment contributions/withdrawals. Other rows: one
+/// uncategorized leg on TR Cash. TRANSFER_IN/OUT are covered by the TRADING legs.
 pub async fn import_transactions(
     state: &AppState,
     conn: &mut DbHandle<'_>,
@@ -310,14 +288,15 @@ pub async fn import_transactions(
 
     let now = state.clock.now();
     let by_slug = categorize::categories_by_slug_on(&mut *conn, member_id, now).await?;
-    let transfer_category = by_slug.get("investissement").map(|c| c.id);
+    let transfer_category = by_slug
+        .get("investissement")
+        .filter(|c| c.kind == CategoryKind::Transfer)
+        .map(|c| c.id);
     if transfer_category.is_none() {
         tracing::warn!(
-            "TR CSV Import: 'investissement' (transfer) category not found for member {member_id}; investment legs may skew cashflow."
+            "TR CSV Import: active 'investissement' (TRANSFER) category not found for member {member_id}; trading legs left uncategorized and may skew cashflow."
         );
     }
-    // Created on the first TRADING row only, so a cash-only import creates nothing.
-    let mut purchase_category = by_slug.get(INVESTMENT_PURCHASE_SLUG).map(|c| c.id);
 
     let mut result = ImportResult::default();
     let mut currency_column: Option<usize> = None;
@@ -417,11 +396,6 @@ pub async fn import_transactions(
             let cash_id = format!("{external_id}_cash");
             let cash_skipped = !known.entry(tr_cash).or_default().insert(cash_id.clone());
             if !cash_skipped {
-                if is_trading && purchase_category.is_none() {
-                    purchase_category = Some(
-                        ensure_investment_purchase_category(&mut *conn, member_id, now).await?,
-                    );
-                }
                 let cash_leg = leg(
                     tr_cash,
                     date,
@@ -429,7 +403,7 @@ pub async fn import_transactions(
                     &final_description,
                     row_type,
                     category,
-                    if is_trading { purchase_category } else { None },
+                    if is_trading { transfer_category } else { None },
                     cash_id,
                 );
                 pending.push(cash_leg);
