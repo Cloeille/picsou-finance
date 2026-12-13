@@ -1,6 +1,6 @@
 # Feature: Manual Transactions
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -87,6 +87,11 @@ their ticker is still the raw ISIN (on any account but crypto, never an `XF000` 
 A user-supplied "Nom" always wins over the resolved name. The same logic runs for both add and edit (`addTransaction` and `updateTransaction` share `applyInstrumentFields`).
 
 ### Balance derivation (cash accounts)
+
+The history rebuild reads date, amount and native currency in reverse ledger order.
+It resolves exchange rates before replacing derived snapshots in batches. The delete
+is restricted to the account and to derived rows selected by the reconstruction plan.
+Hand-entered statements remain anchors.
 
 A cash account is a type for which `AccountType.isLedger()` is true. An investment account
 recomputes its holdings instead, and a valued account (`SCPI`, `REAL_ESTATE`,

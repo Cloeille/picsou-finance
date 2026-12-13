@@ -88,6 +88,32 @@ pub async fn find_synced_by_account<'e>(
     .await
 }
 
+/// Both bank importers compare these fields only. Keep the two identifiers distinct:
+/// an older connector may have persisted the original id in either column.
+#[derive(DbFromRow)]
+pub(super) struct StoredMovement {
+    pub date: NaiveDate,
+    pub amount: Decimal,
+    pub description: String,
+    pub external_id: Option<String>,
+    pub external_transaction_id: Option<String>,
+}
+
+pub(super) async fn synced_for_import<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    from: Option<NaiveDate>,
+) -> sqlx::Result<Vec<StoredMovement>> {
+    crate::db::query_as(
+        "SELECT date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
+         WHERE account_id = $1 AND is_manual = false AND ($2::date IS NULL OR date >= $2) ORDER BY id",
+    )
+    .bind(account_id)
+    .bind(from)
+    .fetch_all(db)
+    .await
+}
+
 /// Rows of the accounts dated within [from, to], oldest first.
 pub async fn find_by_accounts_between<'e>(
     db: impl DbExec<'e>,
@@ -303,43 +329,73 @@ pub async fn stored_external_ids<'e>(
     .await
 }
 
+const INSERT: &str = "INSERT INTO \"transaction\" (account_id, date, description, amount, type, category, category_id, \
+     category_manual, counterparty, merchant_label, merchant_brand_id, external_id, native_currency, created_at, \
+     is_manual, budget_neutral, external_transaction_id, tx_type, ticker, name, quantity, price_per_unit, fees) VALUES ";
+
+fn bind_insert<'q>(
+    query: crate::db::DbQuery<'q>,
+    tx: &NewTransaction,
+    now: DateTime<Utc>,
+) -> crate::db::DbQuery<'q> {
+    query
+        .bind(tx.account_id)
+        .bind(tx.date)
+        .bind(&tx.description)
+        .bind(tx.amount)
+        .bind(&tx.kind)
+        .bind(&tx.category)
+        .bind(tx.category_id)
+        .bind(tx.category_manual)
+        .bind(&tx.counterparty)
+        .bind(&tx.merchant_label)
+        .bind(tx.merchant_brand_id)
+        .bind(&tx.external_id)
+        .bind(&tx.native_currency)
+        .bind(now)
+        .bind(tx.is_manual)
+        .bind(tx.budget_neutral)
+        .bind(&tx.external_transaction_id)
+        .bind(tx.tx_type)
+        .bind(&tx.ticker)
+        .bind(&tx.name)
+        .bind(tx.quantity)
+        .bind(tx.price_per_unit)
+        .bind(tx.fees)
+}
+
 pub async fn insert<'e>(
     db: impl DbExec<'e>,
     tx: &NewTransaction,
     now: DateTime<Utc>,
 ) -> sqlx::Result<Transaction> {
-    crate::db::query_as(&format!(
-        "INSERT INTO \"transaction\" (account_id, date, description, amount, type, category, category_id, \
-         category_manual, counterparty, merchant_label, merchant_brand_id, external_id, native_currency, created_at, \
-         is_manual, budget_neutral, external_transaction_id, tx_type, ticker, name, quantity, price_per_unit, fees) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, \
-         $23) RETURNING {TRANSACTION_RETURNING}"
-    ))
-    .bind(tx.account_id)
-    .bind(tx.date)
-    .bind(&tx.description)
-    .bind(tx.amount)
-    .bind(&tx.kind)
-    .bind(&tx.category)
-    .bind(tx.category_id)
-    .bind(tx.category_manual)
-    .bind(&tx.counterparty)
-    .bind(&tx.merchant_label)
-    .bind(tx.merchant_brand_id)
-    .bind(&tx.external_id)
-    .bind(&tx.native_currency)
-    .bind(now)
-    .bind(tx.is_manual)
-    .bind(tx.budget_neutral)
-    .bind(&tx.external_transaction_id)
-    .bind(tx.tx_type)
-    .bind(&tx.ticker)
-    .bind(&tx.name)
-    .bind(tx.quantity)
-    .bind(tx.price_per_unit)
-    .bind(tx.fees)
-    .fetch_one(db)
-    .await
+    let sql = format!(
+        "{INSERT}($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING {TRANSACTION_RETURNING}"
+    );
+    let row = bind_insert(crate::db::query(&sql), tx, now)
+        .fetch_one(db)
+        .await?;
+    Transaction::from_row(&row)
+}
+
+pub(crate) const INSERT_BATCH_SIZE: usize = 32;
+
+/// Importers already own the transaction and need no returned rows. Keep input order for
+/// same-day entries and stay under 999 parameters even on SQLite builds with a low limit.
+pub(crate) async fn insert_batch(
+    conn: &mut DbHandle<'_>,
+    rows: &[NewTransaction],
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    for chunk in rows.chunks(INSERT_BATCH_SIZE) {
+        let sql = format!("{INSERT}{}", crate::db::values_list(chunk.len(), 23));
+        let mut query = crate::db::query(&sql);
+        for row in chunk {
+            query = bind_insert(query, row, now);
+        }
+        query.execute(&mut *conn).await?;
+    }
+    Ok(())
 }
 
 /// Writes every mutable column of a loaded row back (JPA save).

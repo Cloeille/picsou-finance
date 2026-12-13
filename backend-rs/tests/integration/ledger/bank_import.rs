@@ -683,6 +683,39 @@ async fn import_provided_external_id_over255_is_hashed_with_the_stable_id_prefix
 }
 
 #[tokio::test]
+async fn a_late_constraint_failure_rolls_back_every_batch_but_not_the_callers_transaction() {
+    let f = Fixture::new().await;
+    let account = f.usd_account().await;
+    let mut tx = f.app.state.db.begin().await.unwrap();
+    // Force a failure in the last chunk on both engines without changing the shipped schema.
+    picsou::db::query(
+        "CREATE UNIQUE INDEX fixture_unique_label ON \"transaction\" (account_id, description)",
+    )
+    .execute(&mut tx)
+    .await
+    .unwrap();
+    let mut rows: Vec<_> = (0..64)
+        .map(|i| row(&format!("row-{i}"), Some(&format!("Shop {i}"))))
+        .collect();
+    rows.push(row("last", Some("Shop 0")));
+    let result = bank_import::import_provided(
+        &mut tx.as_handle(),
+        &account,
+        &rows,
+        ledger_today(),
+        DEFAULT_INITIAL_HISTORY_DAYS,
+        now(),
+    )
+    .await;
+    assert!(result.is_err());
+    let saved = transactions::find_synced_by_account(&mut tx, account.id, None)
+        .await
+        .unwrap();
+    assert!(saved.is_empty());
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn import_provided_repeated_id_with_different_content_in_one_batch_keeps_both_rows() {
     let f = Fixture::new().await;
     let account = f.usd_account().await;
