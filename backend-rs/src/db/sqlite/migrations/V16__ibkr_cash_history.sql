@@ -1,4 +1,4 @@
--- PostgreSQL V168__ibkr_cash_history: the cash of each IBKR account at the end of each business
+-- PostgreSQL V169__ibkr_cash_history: the cash of each IBKR account at the end of each business
 -- day, in the base currency.
 CREATE TABLE ibkr_cash_history (
     account_id INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,

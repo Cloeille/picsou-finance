@@ -1,4 +1,4 @@
--- IBKR cash history (SQLite counterpart: V15__ibkr_cash_history.sql).
+-- IBKR cash history (SQLite counterpart: V16__ibkr_cash_history.sql).
 --
 -- The cash of each IBKR account at the end of each business day, in the base currency (EUR):
 -- the Flex Cash Report's BASE_SUMMARY row of that day (with "Breakout by Day"), read from the
