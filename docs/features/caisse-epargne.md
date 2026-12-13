@@ -162,7 +162,7 @@ The login codes are in `SidecarBank.CAISSE_EPARGNE` and in the `last_sync_error`
 
 ## Several connections
 
-A member can hold several Caisse d'Epargne connections, one `sidecar_session` row each (`V167`, SQLite `V14`, turns the unique constraint into a partial index that skips CE and BP; other sidecar banks stay single).
+A member can hold several Caisse d'Epargne connections, one `sidecar_session` row each (`V168`, SQLite `V15`, turns the unique constraint into a partial index that skips CE and BP; other sidecar banks stay single).
 
 - A login with an identifier that a connection already holds replaces it; any other login adds one. The match uses a keyed fingerprint of the identifier (`identifier_fingerprint`, HMAC-SHA256 scoped to member and bank), so it still works after the bank rejected the remembered identifier and it was forgotten. The fingerprint cannot log anyone in. A row whose identifier was already unreadable has no fingerprint: remove it with `DELETE /session?sessionId=<id>`. A blank identifier reuses the member's only connection; with several it is refused (`INVALID_CREDENTIALS`, no sidecar call).
 - `POST /sync` queues every active connection. `DELETE /session?sessionId=<id>` removes one connection of this bank (an id of another bank or member removes nothing), without it all. A blank, malformed or repeated `sessionId` is a 400, never a delete-all. Pending logins are cancelled only once a row was deleted (always for the delete-all form).
@@ -177,7 +177,7 @@ A member can hold several Caisse d'Epargne connections, one `sidecar_session` ro
 - Matching with Enable Banking accounts by IBAN (the IBAN is deliberately not stored, so the EB sync cannot adopt these accounts by accident).
 - Card account link to its parent current account (`Account.parentAccountId` is documented for Revolut pockets only, and the dashboard skips any account with a parent, which would drop the card liability).
 - Livret A, LDDS, PEL and LEP ceiling, remaining deposit capacity, filling ratio and the current account overdraft: carried by the port, not persisted. Each account keeps its own ceiling from the bank; nothing is shared between them.
-- PER contributions and historical unit counts, and other insurance contracts. Current PER quantities are never used to reconstruct past ownership; portfolio history uses actual balance observations, not a backfilled series multiplied by today's quantities. Investment P&L is unavailable when acquisition cost is unknown. Scheduled snapshots can update today's PER observation using current prices.
+- PER contributions and historical unit counts, and other insurance contracts. Current PER quantities are never used to reconstruct past ownership; portfolio history uses actual balance observations, not a backfilled series multiplied by today's quantities. Investment P&L is unavailable when acquisition cost is unknown: `/history/pnl` leaves such a contract out of `invested` and `pnl` and lists it in `excludedAccountIds`, so the other accounts of the selection keep their P&L (#1198). With no other holding in the selection, `invested` and `pnl` stay absent. Scheduled snapshots can update today's PER observation using current prices.
 - Best-effort bank logout on delete.
 - Sync status feeds (`SyncStatusService`, `MemberSyncService`, MCP `SyncTools`) do not know this connector.
 

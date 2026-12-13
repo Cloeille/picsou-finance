@@ -1,8 +1,8 @@
--- PostgreSQL V167__bpce_multiple_sessions: a member can hold several Caisse d'Epargne and several
+-- PostgreSQL V168__bpce_multiple_sessions: a member can hold several Caisse d'Epargne and several
 -- Banque Populaire connections, one sidecar_session row each. Every other bank keeps one session
 -- per member. SQLite cannot drop a table constraint, so the table is rebuilt without
 -- uq_sidecar_session_bank_member (V1 baseline plus V6's skipped_accounts) and the rule returns
--- as a partial unique index. It also adds identifier_fingerprint, see V167.
+-- as a partial unique index. It also adds identifier_fingerprint, see V168.
 CREATE TABLE sidecar_session_new (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     bank TEXT NOT NULL,

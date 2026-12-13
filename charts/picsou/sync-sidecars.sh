@@ -14,7 +14,7 @@
 #
 # A sidecar the chart already lists is compared with its own chart entry, not
 # with the generic template: Compose volumes need persistence.enabled, `init:
-# true` needs shareProcessNamespace, and every other variable needs an env or
+# true` needs shareProcessNamespace, `shm_size` needs shm.sizeLimit, and every other variable needs an env or
 # extraEnv entry, otherwise it is reported as drift. Compose networks are not
 # compared: the chart's NetworkPolicies isolate every sidecar the same way.
 #
@@ -145,8 +145,13 @@ for name in $compose_sidecars; do
        [ "$(yq -r ".sidecars[\"$name\"].shareProcessNamespace // false" "$values")" != true ]; then
       add_finding "$name" drift "Compose init requires sidecars.$name.shareProcessNamespace=true"
     fi
+    compose_shm=$(yq -r ".services[\"$name\"].shm_size // \"\"" "$compose")
+    if [ -n "$compose_shm" ] &&
+       [ -z "$(yq -r ".sidecars[\"$name\"].shm.sizeLimit // \"\"" "$values")" ]; then
+      add_finding "$name" drift "Compose shm_size requires sidecars.$name.shm.sizeLimit"
+    fi
     extra_keys=$(printf '%s\n' "$extra_keys" | awk '
-      { for (i = 1; i <= NF; i++) if ($i != "volumes" && $i != "init" && $i != "networks") printf "%s ", $i }')
+      { for (i = 1; i <= NF; i++) if ($i != "volumes" && $i != "init" && $i != "networks" && $i != "shm_size") printf "%s ", $i }')
 
     chart_declared_env=$(
       {

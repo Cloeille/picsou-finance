@@ -187,14 +187,15 @@ describe('SyncPage back control', () => {
     renderAt('/sync')
     const verticalList = screen.getAllByRole('tablist').find((el) => el.getAttribute('aria-orientation') === 'vertical')!
     const tabs = Array.from(verticalList.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-    expect(tabs[0].tabIndex).toBe(0)
-    expect(tabs[1].tabIndex).toBe(-1)
-    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[0].id)
+    // The accounts tab is pinned first; Banks stays the default, so it is the second tab.
+    expect(tabs[0].tabIndex).toBe(-1)
+    expect(tabs[1].tabIndex).toBe(0)
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[1].id)
 
-    fireEvent.keyDown(tabs[0], { key: 'ArrowDown' })
+    fireEvent.keyDown(tabs[1], { key: 'ArrowDown' })
     // The active tab comes from the URL, which the router updates in a transition.
-    await waitFor(() => expect(tabs[1]).toHaveAttribute('aria-selected', 'true'))
-    expect(tabs[1]).toHaveFocus()
+    await waitFor(() => expect(tabs[2]).toHaveAttribute('aria-selected', 'true'))
+    expect(tabs[2]).toHaveFocus()
   })
 })
 
@@ -226,5 +227,75 @@ describe('SyncPage URL synchronization while mounted', () => {
     fireEvent.click(screen.getAllByRole('tab', { name: 'sync.louve.title' })[0])
     expect(screen.getByTestId('location')).toHaveTextContent('/sync/callback?tab=louve')
     expect(screen.getByText('louve-panel')).toBeInTheDocument()
+  })
+})
+
+describe('SyncPage pinned accounts tab', () => {
+  beforeEach(() => {
+    translate.current = lookupEn
+  })
+
+  afterEach(() => {
+    translate.current = (key: string) => key
+  })
+
+  const NAME = 'All current accounts'
+  const lists = () => screen.getAllByRole('tablist', { hidden: true })
+  const desktopList = () => lists().find((el) => el.getAttribute('aria-orientation') === 'vertical')!
+  const mobileList = () => lists().find((el) => el.getAttribute('aria-orientation') !== 'vertical')!
+  const spacers = (list: HTMLElement) => list.querySelectorAll('[aria-hidden="true"]:not(svg)')
+
+  it.each(['all', 'banks', 'investing', 'cryptoAndWealth', 'imports'])(
+    'renders the accounts tab first with the %s chip selected',
+    (cat) => {
+      renderAt('/sync')
+      fireEvent.click(screen.getByRole('button', { name: en.sync.categories[cat as keyof typeof en.sync.categories] }))
+      for (const list of [desktopList(), mobileList()]) {
+        const tabs = list.querySelectorAll('[role="tab"]')
+        expect(tabs[0]).toHaveTextContent(NAME)
+        expect(tabs.length).toBeGreaterThan(1)
+      }
+    },
+  )
+
+  it('draws one decorative spacer between the pinned tab and the next one in both lists', () => {
+    renderAt('/sync')
+    for (const list of [desktopList(), mobileList()]) {
+      const found = spacers(list)
+      expect(found).toHaveLength(1)
+      expect(found[0].previousElementSibling).toBe(list.querySelectorAll('[role="tab"]')[0])
+      expect(found[0].nextElementSibling).toBe(list.querySelectorAll('[role="tab"]')[1])
+      expect(found[0]).not.toHaveAttribute('role')
+    }
+  })
+
+  it('hides the accounts tab and its spacer when the search does not match it', () => {
+    renderAt('/sync')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ibkr' } })
+    expect(screen.queryByRole('tab', { name: NAME })).not.toBeInTheDocument()
+    expect(spacers(desktopList())).toHaveLength(0)
+  })
+
+  it('draws no spacer when only the accounts tab matches', () => {
+    renderAt('/sync')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'masquer' } })
+    expect(screen.getAllByRole('tab', { name: NAME }).length).toBeGreaterThan(0)
+    expect(spacers(desktopList())).toHaveLength(0)
+  })
+
+  it('moves the arrow-key order with the visual order: the accounts tab first, then Banks', async () => {
+    renderAt('/sync?tab=visibility')
+    const tabs = Array.from(desktopList().querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(tabs[0], { key: 'ArrowDown' })
+    await waitFor(() => expect(tabs[1]).toHaveAttribute('aria-selected', 'true'))
+    expect(tabs[1]).toHaveTextContent(en.sync.banks.title)
+    fireEvent.keyDown(tabs[1], { key: 'ArrowUp' })
+    await waitFor(() => expect(tabs[0]).toHaveAttribute('aria-selected', 'true'))
+  })
+
+  it('still opens the accounts tab from ?tab=visibility and defaults to Banks', () => {
+    renderAt('/sync?tab=visibility')
+    expect(screen.getAllByRole('tab', { name: NAME, selected: true }).length).toBeGreaterThan(0)
   })
 })

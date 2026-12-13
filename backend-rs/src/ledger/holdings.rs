@@ -1,7 +1,7 @@
 //! AccountHoldingRepository and AccountService.upsertHolding / pruneHoldings.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::db::DbHandle;
 use chrono::{DateTime, Utc};
@@ -47,6 +47,24 @@ pub async fn find_by_accounts<'e>(
         by_account.entry(row.account_id).or_default().push(row);
     }
     Ok(by_account)
+}
+
+/// The accounts among `account_ids` that hold at least one line, whatever its quantity: the
+/// dashboard's `has_holdings` test, without loading the lines.
+pub async fn account_ids_with_holdings<'e>(
+    db: impl DbExec<'e>,
+    account_ids: &[i64],
+) -> sqlx::Result<HashSet<i64>> {
+    if account_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids: Vec<i64> = crate::db::query_scalar(
+        "SELECT DISTINCT h.account_id FROM account_holding h WHERE h.account_id = ANY($1)",
+    )
+    .bind(account_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Sorts holdings by `current_price DESC NULLS FIRST, id ASC` using exact `Decimal` order

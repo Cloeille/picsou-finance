@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { NativeSelect } from '@/components/shared/NativeSelect'
+import { Dialog as DialogPrimitive } from 'radix-ui'
+import { RemoteBrowserView } from '@/components/sync/RemoteBrowserView'
+import { HEADER_PX } from '@/components/sync/remote-browser-viewport'
 import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
 import type { ReactNode } from "react"
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query"
@@ -42,7 +45,8 @@ type AuthState =
   | "ERROR"
 
 export interface SidecarWebviewActions {
-  start: () => Promise<{ processId: string; status: string }>
+  /** `remoteView: true` means the login runs in a remote browser the panel shows itself. */
+  start: () => Promise<{ processId: string; status: string; remoteView?: boolean }>
   getStatus: (processId: string) => Promise<{ status: string; errorCode?: string }>
   cancel: (processId: string) => Promise<{ cancelled: boolean }>
 }
@@ -122,6 +126,13 @@ const ERROR_MESSAGE_SUFFIXES: Record<string, string> = {
 const LOST_CONFIRMATION_WAIT_MS = 150_000
 const LOST_CONFIRMATION_POLL_MS = 3_000
 const WEBVIEW_POLL_MS = 1_500
+/** Consecutive status polls that may fail on a network error or a 502/503/504 before the login is given up. */
+const WEBVIEW_MAX_TRANSIENT_FAILURES = 5
+
+/** No response at all (network), or a gateway answer: the attempt itself may be fine. */
+function isTransientStatusError(httpStatus: number | undefined): boolean {
+  return httpStatus === undefined || httpStatus === 502 || httpStatus === 503 || httpStatus === 504
+}
 
 /**
  * The completion request got no answer from the backend: iOS drops it while
@@ -182,6 +193,11 @@ export interface SidecarSessionPanelProps {
    * advertises `status.webviewLoginSupported === true`.
    */
   webview?: SidecarWebviewActions
+  /**
+   * WebSocket path (process id appended) of the remote browser. When the start
+   * result says `remoteView`, the waiting card shows it instead of a spinner.
+   */
+  remoteViewPath?: string
 }
 
 /**
@@ -206,6 +222,7 @@ export function SidecarSessionPanel({
   recoveryAction,
   successSummary,
   webview,
+  remoteViewPath,
 }: SidecarSessionPanelProps) {
   const { t } = useTranslation()
   const [authState, setAuthState] = useState<AuthState>("IDLE")
@@ -217,6 +234,7 @@ export function SidecarSessionPanel({
   const [remember, setRemember] = useState(false)
   const [processId, setProcessId] = useState<string | null>(null)
   const [webviewProcessId, setWebviewProcessId] = useState<string | null>(null)
+  const [webviewRemoteView, setWebviewRemoteView] = useState(false)
   const [error, setErrorState] = useState<string | null>(null)
   const [errorCode, setErrorCode] = useState<string | null>(null)
   const setError = useCallback((message: string | null, code?: string | null) => {
@@ -256,6 +274,7 @@ export function SidecarSessionPanel({
     setAuthState("IDLE")
     setProcessId(null)
     setWebviewProcessId(null)
+    setWebviewRemoteView(false)
     setCode("")
     setLostConfirmationAt(null)
   }
@@ -347,6 +366,9 @@ export function SidecarSessionPanel({
   const webviewInProgress =
     authState === "WEBVIEW_WAITING" || authState === "WEBVIEW_FETCHING"
   const webviewPending = authState === "WEBVIEW_STARTING"
+  // Still mounted while FETCHING: a 401 from AMEX's member API sends the attempt back to
+  // WAITING_LOGIN, and unmounting the view would drop and reopen the VNC connection for nothing.
+  const showRemoteView = webviewInProgress && webviewRemoteView && remoteViewPath !== undefined
   const backgroundError =
     syncStatus === "FAILED"
       ? (messageForCode(status.data?.lastSyncError) ??
@@ -369,6 +391,7 @@ export function SidecarSessionPanel({
     if (authState !== "WEBVIEW_WAITING" && authState !== "WEBVIEW_FETCHING") return
     let cancelled = false
     let inFlight = false
+    let transientFailures = 0
     const timer = setInterval(() => {
       if (inFlight) return
       inFlight = true
@@ -376,6 +399,7 @@ export function SidecarSessionPanel({
         .getStatus(webviewProcessId)
         .then((res) => {
           if (cancelled) return
+          transientFailures = 0
           if (res.status === "WAITING_LOGIN") {
             setAuthState("WEBVIEW_WAITING")
           } else if (res.status === "FETCHING") {
@@ -408,10 +432,13 @@ export function SidecarSessionPanel({
         })
         .catch((value) => {
           if (cancelled) return
+          const httpStatus = getErrorStatus(value)
+          // A gateway hiccup or a dropped request: the attempt is still alive on the sidecar.
+          // Keep the process id (and the remote view) and poll again; a terminal error follows below.
+          if (isTransientStatusError(httpStatus) && (transientFailures += 1) <= WEBVIEW_MAX_TRANSIENT_FAILURES) return
           cancelled = true
           clearInterval(timer)
           setWebviewProcessId(null)
-          const httpStatus = getErrorStatus(value)
           if (httpStatus === 429) {
             setError(t(`${translationPrefix}.errors.tooManyAttempts`), "RATE_LIMITED")
           } else {
@@ -450,6 +477,7 @@ export function SidecarSessionPanel({
         return
       }
       setWebviewProcessId(result.processId)
+      setWebviewRemoteView(result.remoteView === true)
       setAuthState("WEBVIEW_WAITING")
     } catch (value) {
       setError(formatError(value), extractTypedErrorCode(value))
@@ -462,6 +490,7 @@ export function SidecarSessionPanel({
   const cancelWebviewLogin = () => {
     const pid = webviewProcessId
     setWebviewProcessId(null)
+    setWebviewRemoteView(false)
     setError(null)
     setAuthState("IDLE")
     if (pid && webview) {
@@ -659,7 +688,34 @@ export function SidecarSessionPanel({
         </Card>
       )}
 
-      {!connected && webviewInProgress && (
+      {!connected && webviewInProgress && showRemoteView && webviewProcessId && remoteViewPath && (
+        // Full window, not a card: the remote page is drawn at 1:1 on a phone and on a desktop.
+        // A nested Radix dialog, so it stacks on the "Add account" dialog's focus trap.
+        <DialogPrimitive.Root open>
+          <DialogPrimitive.Portal>
+            <DialogPrimitive.Content
+              aria-describedby={undefined}
+              onEscapeKeyDown={(event) => event.preventDefault()}
+              className="fixed inset-0 z-50 flex flex-col bg-background"
+            >
+              <div
+                className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"
+                style={{ height: HEADER_PX }}
+              >
+                <DialogPrimitive.Title className="truncate font-heading text-sm font-medium">
+                  {t(key("webview.remoteWaiting"))}
+                </DialogPrimitive.Title>
+                <Button type="button" variant="outline" size="sm" onClick={cancelWebviewLogin}>
+                  {t("common.cancel")}
+                </Button>
+              </div>
+              <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
+      )}
+
+      {!connected && webviewInProgress && !showRemoteView && (
         <Card size="sm">
           <CardContent className="flex items-center gap-3">
             <ArrowsClockwise className="size-5 shrink-0 animate-spin text-muted-foreground" />

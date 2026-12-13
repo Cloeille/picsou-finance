@@ -19,6 +19,8 @@ DELETE	/api/accounts/{id}/holdings/{ticker}	AccountController	deleteHolding
 PUT	/api/accounts/{id}/holdings/{ticker}	AccountController	updateHolding
 GET	/api/accounts/{id}/holdings/{ticker}/classification	AccountController	holdingClassification
 PUT	/api/accounts/{id}/holdings/{ticker}/classification	AccountController	classifyHolding
+GET	/api/accounts/{id}/holdings/{ticker}/price-alias	AccountController	priceAlias
+PUT	/api/accounts/{id}/holdings/{ticker}/price-alias	AccountController	setPriceAlias
 GET	/api/accounts/{id}/institution-logo	InstitutionLogoController	logo
 GET	/api/accounts/{id}/loan-summary	AccountController	getLoanSummary
 GET	/api/accounts/{id}/ownership	AccountController	getOwnership
@@ -65,8 +67,6 @@ PATCH	/api/admin/settings/integrations/{key}	AdminController	toggleIntegration
 PUT	/api/admin/settings/security	AdminController	updateSecurity
 PUT	/api/admin/settings/telemetry	AdminController	updateTelemetry
 GET	/api/allocation	AllocationController	allocation
-POST	/api/amex/auth/complete	AmexController	complete
-POST	/api/amex/auth/initiate	AmexController	initiate
 POST	/api/amex/history-recovery	AmexController	recoverHistory
 DELETE	/api/amex/session	AmexController	clear
 GET	/api/amex/status	AmexController	status

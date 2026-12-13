@@ -245,7 +245,7 @@ pub async fn insert(conn: &mut DbHandle<'_>, goal: &Goal, now: DateTime<Utc>) ->
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
-    replace_links(conn, id, goal).await?;
+    replace_links(conn, id, goal, now).await?;
     Ok(id)
 }
 
@@ -269,10 +269,15 @@ pub async fn update(conn: &mut DbHandle<'_>, goal: &Goal, now: DateTime<Utc>) ->
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    replace_links(conn, goal.id, goal).await
+    replace_links(conn, goal.id, goal, now).await
 }
 
-async fn replace_links(conn: &mut DbHandle<'_>, goal_id: i64, goal: &Goal) -> sqlx::Result<()> {
+async fn replace_links(
+    conn: &mut DbHandle<'_>,
+    goal_id: i64,
+    goal: &Goal,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
     crate::db::query("DELETE FROM goal_account WHERE goal_id = $1")
         .bind(goal_id)
         .execute(&mut *conn)
@@ -291,11 +296,12 @@ async fn replace_links(conn: &mut DbHandle<'_>, goal_id: i64, goal: &Goal) -> sq
     for line in &goal.allocations {
         crate::db::query(
             "INSERT INTO goal_allocation (goal_id, ticker, monthly_amount, created_at, updated_at) \
-             VALUES ($1, $2, $3, NOW(), NOW())",
+             VALUES ($1, $2, $3, $4, $4)",
         )
         .bind(goal_id)
         .bind(&line.ticker)
         .bind(line.monthly_amount)
+        .bind(now)
         .execute(&mut *conn)
         .await?;
     }

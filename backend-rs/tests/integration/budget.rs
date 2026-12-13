@@ -480,6 +480,77 @@ async fn flow_balances_the_hub_with_savings_and_unspent() {
 }
 
 #[tokio::test]
+async fn flow_balances_multi_livret_withdrawal_and_deposit_with_negative_net() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let ldds = c.account("LDDS", AccountType::Ldds).await;
+    let lep = c.account("LEP", AccountType::Lep).await;
+    let transfer = c.category("Move", "TRANSFER", None).await;
+    let salary = c.category("Pay", "INCOME", None).await;
+    let housing = c.category("Housing", "EXPENSE", None).await;
+
+    c.tx(&checking, "2026-01-02", "2400", "Salary", Some(salary))
+        .await;
+    c.tx(&checking, "2026-01-05", "-2550.25", "Rent", Some(housing))
+        .await;
+    c.tx(&ldds, "2026-01-10", "-1500", "To checking", Some(transfer))
+        .await;
+    c.tx(&checking, "2026-01-10", "1500", "LDDS", Some(transfer))
+        .await;
+    c.tx(&checking, "2026-01-12", "-800", "To LEP", Some(transfer))
+        .await;
+    c.tx(&lep, "2026-01-12", "800", "Checking", Some(transfer))
+        .await;
+
+    let f = c.get("/api/cashflow/flow").await;
+    let types: Vec<_> = f["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["type"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        types,
+        vec![
+            "INCOME",
+            "WITHDRAWAL",
+            "HUB",
+            "EXPENSE",
+            "SAVINGS",
+            "UNSPENT"
+        ]
+    );
+    assert_eq!(f["nodes"][1]["key"], format!("acct:{}", ldds.id));
+    assert_eq!(f["nodes"][1]["assetClass"], "SAVINGS");
+    assert_eq!(f["nodes"][4]["key"], format!("acct:{}", lep.id));
+    assert_eq!(f["nodes"][4]["assetClass"], "SAVINGS");
+
+    assert_eq!(d(&num(&f["income"])), d("2400"));
+    assert_eq!(d(&num(&f["expense"])), d("2550.25"));
+    assert_eq!(d(&num(&f["net"])), d("-150.25"));
+    assert_eq!(d(&num(&f["withdrawn"])), d("1500"));
+    assert_eq!(d(&num(&f["saved"])), d("800"));
+    assert_eq!(d(&num(&f["transferredIn"])), d("0"));
+    assert_eq!(d(&num(&f["transferredOut"])), d("0"));
+
+    let links = f["links"].as_array().unwrap();
+    let into_hub: Decimal = links
+        .iter()
+        .filter(|l| l["target"].as_u64() == Some(2))
+        .map(|l| d(&num(&l["value"])))
+        .sum();
+    let out_of_hub: Decimal = links
+        .iter()
+        .filter(|l| l["source"].as_u64() == Some(2))
+        .map(|l| d(&num(&l["value"])))
+        .sum();
+    assert_eq!(into_hub, d("3900"));
+    assert_eq!(out_of_hub, d("3900"));
+    let unspent = links.last().unwrap();
+    assert_eq!(d(&num(&unspent["value"])), d("549.75"));
+}
+
+#[tokio::test]
 async fn flow_caps_expense_nodes_and_rolls_the_tail_into_more() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
@@ -1045,6 +1116,110 @@ async fn detection_auto_confirms_a_fixed_monthly_series_and_never_resurrects_an_
     .await
     .unwrap();
     assert_eq!(linked, 4);
+}
+
+#[tokio::test]
+async fn detection_falls_back_to_description_without_merchant_label_or_counterparty() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+
+    for (date, description) in [
+        ("2025-09-05", "PRLV SEPA NAVIGO 05/09/2025 1001"),
+        ("2025-10-05", "PRLV SEPA NAVIGO 05/10/2025 1002"),
+        ("2025-11-05", "PRLV SEPA NAVIGO 05/11/2025 1003"),
+        ("2025-12-05", "PRLV SEPA NAVIGO 05/12/2025 1004"),
+    ] {
+        let row = NewTransaction::new(checking.id, day(date), description, d("-86.40"));
+        transactions::insert(&c.app.state.db, &row, epoch())
+            .await
+            .unwrap();
+    }
+
+    for (date, description) in [
+        ("2025-10-12", "CB 12/10/2025 123456******7"),
+        ("2025-11-12", "CB 12/11/2025 123456******7"),
+        ("2025-12-12", "CB 12/12/2025 123456******7"),
+    ] {
+        let row = NewTransaction::new(checking.id, day(date), description, d("-12.00"));
+        transactions::insert(&c.app.state.db, &row, epoch())
+            .await
+            .unwrap();
+    }
+
+    let r = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(r, json!({"detected": 1}));
+
+    let list = c.get("/api/recurring").await;
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let navigo = &rows[0];
+    assert_eq!(navigo["label"], "Navigo");
+    assert!(navigo.get("counterparty").is_none());
+    assert_eq!(
+        (
+            navigo["status"].clone(),
+            navigo["autoConfirmed"].clone(),
+            navigo["cadence"].clone()
+        ),
+        (json!("CONFIRMED"), json!(true), json!("MONTHLY"))
+    );
+    assert_eq!(navigo["lastSeenDate"], "2025-12-05");
+    assert_eq!(navigo["nextDueDate"], "2026-01-05");
+    let id = navigo["id"].as_i64().unwrap();
+
+    let linked: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(linked, 4);
+
+    let mut enriched = NewTransaction::new(
+        checking.id,
+        day("2026-01-05"),
+        "NAVIGO PASS JANVIER",
+        d("-86.40"),
+    );
+    enriched.merchant_label = Some("Navigo".to_owned());
+    transactions::insert(&c.app.state.db, &enriched, epoch())
+        .await
+        .unwrap();
+
+    let r = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(r, json!({"detected": 1}));
+    let list = c.get("/api/recurring").await;
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["id"], id);
+    assert_eq!(rows[0]["lastSeenDate"], "2026-01-05");
+    assert_eq!(rows[0]["nextDueDate"], "2026-02-05");
+    let linked: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM \"transaction\" WHERE recurring_series_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(linked, 5);
+
+    let undone = c
+        .client
+        .post(&format!("/api/recurring/{id}/undo"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        (undone["status"].clone(), undone["autoConfirmed"].clone()),
+        (json!("IGNORED"), json!(false))
+    );
+    let r = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(r, json!({"detected": 0}));
+
+    c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    assert_eq!(bob.get("/api/recurring").send().await.json(), json!([]));
 }
 
 #[tokio::test]

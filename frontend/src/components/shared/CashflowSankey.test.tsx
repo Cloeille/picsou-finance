@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import type { TFunction } from 'i18next'
+import type { CashflowFlowResponse } from '@/types/api'
 import { mockFlow } from '@/demo/data/budget'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
@@ -11,9 +12,13 @@ import { flowNodeLabel, flowSides } from './flow-utils'
 const LABELS: Record<string, string> = {
   'budget.flow.node.savingsAccount': 'Épargne · {{name}}',
   'budget.flow.node.investmentAccount': 'Investissement · {{name}}',
+  'budget.flow.node.withdrawalAccount': 'Retrait · {{name}}',
   'budget.flow.node.uncategorized': 'Sans catégorie',
   'budget.flow.node.transferOut': 'Virements sortants',
   'budget.flow.node.unspent': 'Non dépensé',
+  'budget.flow.node.addedToBalance': 'Ajouté au solde',
+  'budget.flow.node.addedToBalanceHint': 'Inclut les liquidités issues de retraits ou virements.',
+  'budget.flow.node.shortfall': 'Pris sur le solde',
 }
 const t = ((key: string, opts?: { name?: string }) =>
   (LABELS[key] ?? key).replace('{{name}}', opts?.name ?? '')) as unknown as TFunction
@@ -105,5 +110,60 @@ describe('CashflowSankey', () => {
 
     expect(nodeXs('start')).toHaveLength(sinks.length)
     expect(Math.max(...nodeXs('end'))).toBeLessThan(Math.min(...nodeXs('start')))
+  })
+
+  describe('balance-addition wording when transfer inflows exceed outflows', () => {
+    const transferFundedFlow: CashflowFlowResponse = {
+      period: 'CYCLE',
+      from: '2026-01-01',
+      to: '2026-01-31',
+      income: 2400,
+      expense: 2550.25,
+      net: -150.25,
+      saved: 800,
+      withdrawn: 1500,
+      transferredOut: 0,
+      transferredIn: 0,
+      nodes: [
+        { key: 'cat:1', label: 'Salaire', color: '#10b981', type: 'INCOME' },
+        { key: 'acct:10', label: 'LDDS', color: '#f59e0b', type: 'WITHDRAWAL', assetClass: 'SAVINGS' },
+        { key: '__hub__', label: null, color: null, type: 'HUB' },
+        { key: 'cat:2', label: 'Logement', color: '#6366f1', type: 'EXPENSE' },
+        { key: 'acct:11', label: 'LEP', color: '#22c55e', type: 'SAVINGS', assetClass: 'SAVINGS' },
+        { key: '__unspent__', label: null, color: null, type: 'UNSPENT' },
+      ],
+      links: [
+        { source: 0, target: 2, value: 2400 },
+        { source: 1, target: 2, value: 1500 },
+        { source: 2, target: 3, value: 2550.25 },
+        { source: 2, target: 4, value: 800 },
+        { source: 2, target: 5, value: 549.75 },
+      ],
+    }
+
+    it('renders "Ajouté au solde" in both the Sankey SVG (>= 640px) and the sr-only data table', () => {
+      boxWidth = 960
+      const { container } = render(<CashflowSankey flow={transferFundedFlow} />)
+
+      const rightLabels = labelRows(container)
+        .filter((r) => r.anchor === 'start')
+        .map((r) => r.text)
+      expect(rightLabels.some((text) => text.startsWith('Ajouté au solde'))).toBe(true)
+      expect(rightLabels.some((text) => text.startsWith('Non dépensé'))).toBe(false)
+
+      const table = container.querySelector('table.sr-only')
+      expect(table).not.toBeNull()
+      expect(table!.textContent).toContain('Ajouté au solde')
+      expect(table!.textContent).not.toContain('Non dépensé')
+    })
+
+    it('renders "Ajouté au solde" in FlowBars (< 640px)', () => {
+      boxWidth = 392
+      const { container } = render(<CashflowSankey flow={transferFundedFlow} />)
+
+      expect(container.querySelector('svg')).toBeNull()
+      expect(screen.getByRole('progressbar', { name: 'Ajouté au solde' })).toBeInTheDocument()
+      expect(screen.queryByRole('progressbar', { name: 'Non dépensé' })).not.toBeInTheDocument()
+    })
   })
 })

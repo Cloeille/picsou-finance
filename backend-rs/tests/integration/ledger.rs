@@ -12,6 +12,7 @@ mod manual_isin;
 mod manual_ledger;
 mod manual_transactions;
 mod merchants;
+mod paypal;
 mod peer_loans;
 mod prices;
 mod reconstruct;

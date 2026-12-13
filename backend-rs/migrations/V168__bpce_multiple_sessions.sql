@@ -4,7 +4,7 @@
 -- identifier_fingerprint is a keyed one-way tag of the connection's identifier (see
 -- CryptoEncryption::fingerprint). It outlives a forgotten identifier, so signing in again with the
 -- same identifier still replaces that connection. It never logs anyone in.
--- SQLite counterpart: backend-rs/src/db/sqlite/migrations/V14__bpce_multiple_sessions.sql.
+-- SQLite counterpart: backend-rs/src/db/sqlite/migrations/V15__bpce_multiple_sessions.sql.
 ALTER TABLE sidecar_session DROP CONSTRAINT uq_sidecar_session_bank_member;
 
 CREATE UNIQUE INDEX uq_sidecar_session_bank_member ON sidecar_session (bank, member_id)

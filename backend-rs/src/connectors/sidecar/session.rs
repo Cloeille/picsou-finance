@@ -337,7 +337,7 @@ pub async fn find<'e>(
 }
 
 /// Every row of the member at this bank, oldest first. Only Caisse d'Epargne and Banque Populaire
-/// can hold more than one (V167).
+/// can hold more than one (V168).
 pub async fn find_all<'e>(
     db: impl DbExec<'e>,
     bank: SidecarBank,

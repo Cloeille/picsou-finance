@@ -38,10 +38,9 @@ const V10_ACCOUNT_TYPE_CROWDFUNDING: &str =
 const V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS: &str =
     include_str!("migrations/V11__widen_downstream_ticker_columns.sql");
 const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_history.sql");
-
 const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
-
-const V14_BPCE_MULTIPLE_SESSIONS: &str = include_str!("migrations/V14__bpce_multiple_sessions.sql");
+const V14_PRICE_ALIAS: &str = include_str!("migrations/V14__price_alias.sql");
+const V15_BPCE_MULTIPLE_SESSIONS: &str = include_str!("migrations/V15__bpce_multiple_sessions.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -201,9 +200,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "14",
+            description: "price alias",
+            sql: V14_PRICE_ALIAS,
+            checksum: sha256_checksum(V14_PRICE_ALIAS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "15",
             description: "bpce multiple sessions",
-            sql: V14_BPCE_MULTIPLE_SESSIONS,
-            checksum: sha256_checksum(V14_BPCE_MULTIPLE_SESSIONS),
+            sql: V15_BPCE_MULTIPLE_SESSIONS,
+            checksum: sha256_checksum(V15_BPCE_MULTIPLE_SESSIONS),
             mode: MigrationMode::TableRebuild,
         },
     ]
@@ -1128,13 +1134,13 @@ mod tests {
     }
 
     #[test]
-    fn v14_lets_bpce_banks_hold_several_sessions_and_keeps_the_rows_and_ids() {
+    fn v15_lets_bpce_banks_hold_several_sessions_and_keeps_the_rows_and_ids() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let before_v14: Vec<SqliteMigration> =
-            all.iter().filter(|m| m.version != "14").cloned().collect();
+        let before_v15: Vec<SqliteMigration> =
+            all.iter().filter(|m| m.version != "15").cloned().collect();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &before_v14)?, all.len() - 1);
+            assert_eq!(migrate_with(conn, &before_v15)?, all.len() - 1);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO sidecar_session (id, bank, member_id, session_state, skipped_accounts) VALUES (7, 'BOURSO', 1, 's', '[]');
@@ -1195,7 +1201,7 @@ mod tests {
             assert_eq!(remaining, 0, "deleting a member still cascades");
             Ok(())
         })
-        .expect("v14");
-        db.verify_schema().expect("schema parity after V14");
+        .expect("v15");
+        db.verify_schema().expect("schema parity after V15");
     }
 }

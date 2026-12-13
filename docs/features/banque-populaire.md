@@ -82,7 +82,7 @@ The bank answers a wrong identifier or password with a modal titled "Identifiant
 
 ## Several connections
 
-A member can hold several Banque Populaire connections, one `sidecar_session` row each (`V167`, SQLite `V14`, turns the unique constraint into a partial index that skips CE and BP; other sidecar banks stay single).
+A member can hold several Banque Populaire connections, one `sidecar_session` row each (`V168`, SQLite `V15`, turns the unique constraint into a partial index that skips CE and BP; other sidecar banks stay single).
 
 - A login with an identifier and regional bank that a connection already holds replaces it; any other login adds one. The match uses a keyed fingerprint of the identifier (`identifier_fingerprint`, HMAC-SHA256 scoped to member, bank and region), so it still works after the bank rejected the remembered identifier and it was forgotten. The fingerprint cannot log anyone in. A row whose identifier was already unreadable has no fingerprint: remove it with `DELETE /session?sessionId=<id>`. A blank identifier reuses the member's only connection; with several it is refused (`INVALID_CREDENTIALS`, no sidecar call).
 - `POST /sync` queues every active connection. `DELETE /session?sessionId=<id>` removes one connection of this bank (an id of another bank or member removes nothing), without it all. A blank, malformed or repeated `sessionId` is a 400, never a delete-all. Pending logins are cancelled only once a row was deleted (always for the delete-all form).

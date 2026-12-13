@@ -1,5 +1,7 @@
 //! BCrypt at cost 12, run off the async threads.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use tokio::sync::OnceCell;
 
 use crate::error::AppError;
@@ -28,7 +30,7 @@ pub async fn matches(plain: &str, hash: &str) -> bool {
 /// A throwaway hash at the same cost, so an unknown user or a pending activation costs the same
 /// bcrypt round as a wrong password (login timing-attack protection).
 #[derive(Debug, Default)]
-pub struct TimingEqualizer(OnceCell<String>);
+pub struct TimingEqualizer(OnceCell<String>, AtomicUsize);
 
 impl TimingEqualizer {
     pub async fn hash(&self) -> &str {
@@ -41,5 +43,11 @@ impl TimingEqualizer {
     pub async fn burn(&self, plain: &str) {
         let dummy = self.hash().await.to_owned();
         let _ = matches(plain, &dummy).await;
+        self.1.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many dummy comparisons ran: tests count rounds instead of timing them.
+    pub fn burns(&self) -> usize {
+        self.1.load(Ordering::Relaxed)
     }
 }

@@ -100,7 +100,7 @@
     },
     {
       "body": {
-        "detail": "Could not connect to MERIA. Please check your API keys.",
+        "detail": "Could not connect to KRAKEN. Please check your API keys.",
         "instance": "/api/crypto/exchange",
         "status": 422,
         "title": "Unprocessable Entity",
@@ -123,6 +123,30 @@
       "step": "08 POST /api/crypto/exchange as admin"
     },
     {
+      "body": {
+        "detail": "Could not connect to MERIA. Please check your API keys.",
+        "instance": "/api/crypto/exchange",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "about:blank"
+      },
+      "bodyKind": "json",
+      "cookies": [],
+      "headers": {
+        "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        "content-type": "application/problem+json",
+        "expires": "0",
+        "permissions-policy": "camera=(), microphone=(), geolocation=()",
+        "pragma": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY"
+      },
+      "status": 422,
+      "step": "09 POST /api/crypto/exchange as admin"
+    },
+    {
       "body": [],
       "bodyKind": "json",
       "cookies": [],
@@ -138,7 +162,7 @@
         "x-frame-options": "DENY"
       },
       "status": 200,
-      "step": "09 GET /api/crypto/exchange/status as admin"
+      "step": "10 GET /api/crypto/exchange/status as admin"
     }
   ]
 }

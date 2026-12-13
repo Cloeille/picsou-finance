@@ -247,7 +247,7 @@ fn all_17_connector_controllers_are_fully_covered() {
                 .then(|| (method.to_owned(), normalize(path)))
         })
         .collect();
-    assert_eq!(expected.len(), 93);
+    assert_eq!(expected.len(), 91);
 
     let routes = picsou::routes::all();
     let served: BTreeSet<(String, String)> = routes
