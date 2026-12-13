@@ -213,6 +213,51 @@ fn is_crypto_trading_row(
         && crypto_asset_names.contains(&java_trim(stock_name).to_lowercase())
 }
 
+struct ValidatedRow {
+    parts: Vec<String>,
+    date: NaiveDate,
+    amount: Decimal,
+}
+
+// Reject rows before binding any ids. Even a lookup can fail if a discarded
+// row contains a value that PostgreSQL cannot represent as text.
+fn validated_row(
+    line: &str,
+    currency_column: Option<usize>,
+    non_eur: &mut i32,
+) -> Option<ValidatedRow> {
+    let parts = parse_csv_line(java_trim(line));
+    // A blank id would collide on "_cash"/"_inv" with every other blank one.
+    if parts.len() < 19 || parts[18].trim().is_empty() {
+        return None;
+    }
+    let row_type = &parts[4];
+    if row_type.eq_ignore_ascii_case("TRANSFER_IN") || row_type.eq_ignore_ascii_case("TRANSFER_OUT")
+    {
+        return None;
+    }
+    // Every amount is stored as EUR. original_currency only names what a card
+    // payment abroad was charged in.
+    if let Some(currency) = currency_column.and_then(|c| parts.get(c))
+        && !currency.trim().is_empty()
+        && !currency.eq_ignore_ascii_case("EUR")
+    {
+        *non_eur += 1;
+        return None;
+    }
+    let amount = big_decimal(&parts[10].replace(',', "."))?;
+    let date_part: String = parts[1].chars().take(10).collect();
+    if date_part.len() != 10 {
+        return None;
+    }
+    let date = NaiveDate::parse_from_str(&date_part, "%Y-%m-%d").ok()?;
+    Some(ValidatedRow {
+        parts,
+        date,
+        amount,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn leg(
     account_id: i64,
@@ -273,6 +318,10 @@ pub async fn import_transactions(
     let tr_titres = first_of(AccountType::CompteTitres).map(|a| a.id);
     let tr_crypto = first_of(AccountType::Crypto).map(|a| a.id);
     let tr_cash = tr_cash.id;
+    let account_ids: Vec<_> = [Some(tr_cash), tr_pea, tr_titres, tr_crypto]
+        .into_iter()
+        .flatten()
+        .collect();
 
     let mut crypto_asset_names = HashSet::new();
     if let Some(crypto) = tr_crypto {
@@ -316,8 +365,7 @@ pub async fn import_transactions(
     loop {
         let chunk: Vec<_> = input
             .by_ref()
-            .map(|line| parse_csv_line(java_trim(line)))
-            .filter(|parts| parts.len() >= 19)
+            .filter_map(|line| validated_row(line, currency_column, &mut result.non_eur))
             .take(256)
             .collect();
         if chunk.is_empty() {
@@ -325,21 +373,24 @@ pub async fn import_transactions(
         }
         let ids: Vec<_> = chunk
             .iter()
-            .flat_map(|parts| {
-                let id = &parts[18];
+            .flat_map(|row| {
+                let id = &row.parts[18];
                 [format!("{id}_cash"), format!("{id}_inv")]
             })
             .collect();
         let mut known: HashMap<i64, HashSet<String>> = HashMap::new();
-        for row in transactions::stored_external_ids(&mut *conn, member_id, &ids).await? {
-            known
-                .entry(row.account_id)
-                .or_default()
-                .insert(row.external_id);
+        let stored =
+            transactions::stored_leg_keys(&mut *conn, member_id, &account_ids, &ids).await?;
+        for (account_id, external_id) in stored {
+            known.entry(account_id).or_default().insert(external_id);
         }
         let mut pending = Vec::new();
-        for parts in chunk {
-            let date_text = &parts[1];
+        for ValidatedRow {
+            parts,
+            date,
+            amount,
+        } in chunk
+        {
             let account_type = &parts[2];
             let category = &parts[3];
             let row_type = &parts[4];
@@ -347,38 +398,9 @@ pub async fn import_transactions(
                 .and_then(|c| parts.get(c))
                 .map_or("", String::as_str);
             let stock_name = &parts[6];
-            let amount_text = &parts[10];
             let description = &parts[17];
             let external_id = &parts[18];
 
-            // A blank id would collide on "_cash"/"_inv" with every other blank one.
-            if external_id.trim().is_empty() {
-                continue;
-            }
-            if row_type.eq_ignore_ascii_case("TRANSFER_IN")
-                || row_type.eq_ignore_ascii_case("TRANSFER_OUT")
-            {
-                continue;
-            }
-            // Every amount is stored as EUR; original_currency only names what a card payment
-            // abroad was charged in.
-            if let Some(currency) = currency_column.and_then(|c| parts.get(c))
-                && !currency.trim().is_empty()
-                && !currency.eq_ignore_ascii_case("EUR")
-            {
-                result.non_eur += 1;
-                continue;
-            }
-            let Some(amount) = big_decimal(&amount_text.replace(',', ".")) else {
-                continue;
-            };
-            let date_part: String = date_text.chars().take(10).collect();
-            let Ok(date) = NaiveDate::parse_from_str(&date_part, "%Y-%m-%d") else {
-                continue;
-            };
-            if date_part.len() != 10 {
-                continue;
-            }
             let mut final_description = if description.trim().is_empty() {
                 row_type.clone()
             } else {

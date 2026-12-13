@@ -127,10 +127,13 @@ it rejected using the untagged `current_price` column as a fallback.
 
 ### CSV transaction import
 
-The importer looks up existing cash and investment ids in groups of up to 256 rows
-for the signed-in member. It records each scheduled leg in memory so the next row
-also sees pending writes. A crypto leg already booked to the securities account
-still counts after a separate crypto account is added.
+The importer discards ineligible rows before looking up cash and investment ids
+in groups of up to 256 valid rows. It checks only the member's accounts selected
+at the start of the import. If an account is soft-deleted between batches, its
+existing legs still occupy their unique keys and count as duplicates. Each
+scheduled leg also counts immediately, before the batch is written. A crypto leg
+already booked to the securities account still counts after a separate crypto
+account is added.
 
 `TradeRepublicSyncService.importTransactionsCsv()` parses the full Trade Republic transaction history CSV (exported from the TR app). It implements a **double-entry** pattern to reflect real cash flows without creating holdings positions:
 

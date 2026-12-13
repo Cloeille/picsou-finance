@@ -329,6 +329,26 @@ pub async fn stored_external_ids<'e>(
     .await
 }
 
+/// Match legs on the member's accounts selected at the start of an import.
+/// Soft deletion during the import leaves the unique (account_id, external_id)
+/// keys in place, so those legs must still count on retry.
+pub(crate) async fn stored_leg_keys<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+    account_ids: &[i64],
+    external_ids: &[String],
+) -> sqlx::Result<Vec<(i64, String)>> {
+    crate::db::query_as(
+        "SELECT t.account_id, t.external_id FROM \"transaction\" t JOIN account a ON a.id = t.account_id \
+         WHERE a.member_id = $1 AND t.account_id = ANY($2) AND t.external_id = ANY($3)",
+    )
+    .bind(member_id)
+    .bind(account_ids)
+    .bind(external_ids)
+    .fetch_all(db)
+    .await
+}
+
 const INSERT: &str = "INSERT INTO \"transaction\" (account_id, date, description, amount, type, category, category_id, \
      category_manual, counterparty, merchant_label, merchant_brand_id, external_id, native_currency, created_at, \
      is_manual, budget_neutral, external_transaction_id, tx_type, ticker, name, quantity, price_per_unit, fees) VALUES ";
