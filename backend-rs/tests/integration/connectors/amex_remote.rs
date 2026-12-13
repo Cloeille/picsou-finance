@@ -1206,3 +1206,75 @@ async fn credentials_stored_while_a_relogin_is_pending_survive_its_refusal() {
         json!({ "login": "replacement-user", "password": "replacement-pass" })
     );
 }
+
+/// Credential writes lock the member row, then the session row. The manual-login completion
+/// used to read the session first and then needed the member for the reinsert's foreign key,
+/// so it crossed a PUT/DELETE holding the member and waiting for the session: a deadlock on
+/// PostgreSQL. SQLite serializes writers behind one gate and has no row locks to cross.
+#[tokio::test]
+async fn manual_login_completion_takes_the_member_lock_before_the_session() {
+    if picsou::testing::is_sqlite_test_db() {
+        return;
+    }
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    answer(
+        &sidecar,
+        "/remote/start",
+        json!({ "processId": "remote-order", "status": "WAITING_LOGIN" }),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/remote-order"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "status": "DONE", "sessionState": "new" })),
+        )
+        .mount(&sidecar)
+        .await;
+    answer(&sidecar, "/accounts", card_accounts()).await;
+    assert_eq!(
+        client.post("/api/amex/webview/start").send().await.status,
+        200
+    );
+
+    // A credential write in flight: it holds the member and is about to take the session.
+    let mut tx = app.state.db.begin().await.unwrap();
+    let _: i64 = picsou::db::query_scalar("SELECT id FROM family_member WHERE id = $1 FOR UPDATE")
+        .bind(member_id)
+        .fetch_one(&mut tx)
+        .await
+        .unwrap();
+    let poller = client.clone();
+    let completion = tokio::spawn(async move {
+        poller
+            .get("/api/amex/webview/status/remote-order")
+            .send()
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!completion.is_finished(), "completion waits for the member");
+
+    let locked = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        picsou::db::query_scalar::<i64>(
+            "SELECT id FROM sidecar_session WHERE bank = 'AMEX' AND member_id = $1 FOR UPDATE",
+        )
+        .bind(member_id)
+        .fetch_one(&mut tx),
+    )
+    .await
+    .expect("the session is not held by a completion waiting on the member");
+    locked.expect("session lock: no deadlock");
+    tx.commit().await.unwrap();
+
+    let done = tokio::time::timeout(std::time::Duration::from_secs(10), completion)
+        .await
+        .expect("completion ends once the member is free")
+        .unwrap();
+    assert_eq!(done.status, 200, "{}", done.text());
+    settle(&app).await;
+}

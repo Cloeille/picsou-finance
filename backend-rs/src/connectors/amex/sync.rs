@@ -677,6 +677,9 @@ async fn insert_queued_keeping_credentials(
     plain_state: String,
     history: bool,
 ) -> AppResult<SyncJob> {
+    // Member first, then the session, as the PUT and DELETE handlers do: the session read below
+    // and the reinsert's foreign-key check on the member would otherwise cross their locks.
+    members::lock_or_throw(&mut *conn, member_id).await?;
     let kept = session::find_for_update(&mut *conn, BANK, member_id)
         .await?
         .and_then(|s| s.encrypted_credentials);
