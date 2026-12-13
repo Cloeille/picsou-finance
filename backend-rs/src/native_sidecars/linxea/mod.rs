@@ -315,6 +315,11 @@ impl LinxeaConfig {
         self
     }
 
+    pub fn with_portfolio_deadline(mut self, deadline: Duration) -> Self {
+        self.portfolio_deadline = deadline;
+        self
+    }
+
     fn redirect_uri(&self) -> String {
         format!("{}{REDIRECT_PATH}", self.spa_origin)
     }
@@ -587,11 +592,12 @@ impl NativeLinxea {
             process_id: process_id.clone(),
         };
         let sent = self.send_code(client, &mfa_token).await;
-        slot.sidecar = None;
         if let Err(err) = sent {
             drop(self.inner.pending.take(&process_id).await);
+            slot.sidecar = None;
             return Err(err);
         }
+        slot.sidecar = None;
         Ok(NativeResponse::ok(json!({
             "processId": process_id,
             "mfaRequired": true,
@@ -600,10 +606,10 @@ impl NativeLinxea {
     }
 
     async fn complete(&self, req: CompleteRequest) -> Result<NativeResponse, NativeError> {
+        let process_id = process_id(&req.process_id)?.to_owned();
         if !OTP_RE.is_match(&req.code) {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_OTP"));
         }
-        let process_id = process_id(&req.process_id)?.to_owned();
         let Some(mut lease) = self.inner.pending.take_lease(&process_id).await else {
             return Err(NativeError::new(StatusCode::GONE, "AUTH_ATTEMPT_EXPIRED"));
         };
@@ -643,7 +649,9 @@ impl NativeLinxea {
     async fn portfolio(&self, req: PortfolioRequest) -> Result<NativeResponse, NativeError> {
         let session = parse_session(&req.session_state)?;
         let client = self.client(MemoryCookieJar::new())?;
-        let body = Self::deadline("portfolio", self.inner.config.portfolio_deadline, async {
+        let portfolio_limit = self.inner.config.portfolio_deadline;
+        let outer_deadline = tokio::time::Instant::now() + portfolio_limit;
+        let body = Self::deadline("portfolio", portfolio_limit, async {
             let tokens = self
                 .token(
                     &client,
@@ -659,7 +667,12 @@ impl NativeLinxea {
                 ..session.clone()
             };
             let contracts = match self
-                .read_contracts(&client, &tokens.access_token, &session.user_id)
+                .read_contracts(
+                    &client,
+                    &tokens.access_token,
+                    &session.user_id,
+                    outer_deadline,
+                )
                 .await
             {
                 Ok(contracts) => contracts,
@@ -715,11 +728,9 @@ impl NativeLinxea {
                 .map(|(_, v)| v.into_owned())
         };
         if let Some(error) = query("error") {
-            let error = if ERROR_CODE_RE.is_match(&error) {
-                error
-            } else {
-                "unreadable".to_owned()
-            };
+            if !ERROR_CODE_RE.is_match(&error) {
+                return Err(LinxeaError::format("login error=unreadable"));
+            }
             if matches!(error.as_str(), "server_error" | "temporarily_unavailable") {
                 return Err(LinxeaError::unavailable(format!("login error={error}")));
             }
@@ -991,6 +1002,7 @@ impl NativeLinxea {
         client: &reqwest::Client,
         token: &str,
         user_id: &str,
+        outer_deadline: tokio::time::Instant,
     ) -> Result<Vec<ContractPayload>, LinxeaError> {
         let list = self
             .pages(client, token, &format!("/users/{user_id}/contracts"))
@@ -1011,7 +1023,12 @@ impl NativeLinxea {
         }
         // The history is optional and shares one time slice across every contract, read after
         // the valuations: a failed or slow read keeps the stored operations, never fails a sync.
-        let deadline = tokio::time::Instant::now() + self.inner.config.operations_budget;
+        // Cap it short of the outer portfolio deadline so slow optional reads cannot abort the
+        // whole route (and drop the rotated refresh token).
+        let margin = (self.inner.config.portfolio_deadline / 10).min(Duration::from_secs(1));
+        let outer_cap = outer_deadline.checked_sub(margin).unwrap_or(outer_deadline);
+        let deadline =
+            (tokio::time::Instant::now() + self.inner.config.operations_budget).min(outer_cap);
         let mut contracts = Vec::new();
         for (listed, allocations, securities, entries) in read {
             let path = format!("/contracts/{}/operations", listed.id);

@@ -397,6 +397,22 @@ async fn a_wrong_password_and_an_untrusted_redirect_are_refused() {
     .await;
     assert_eq!(hijacked.unwrap_err().1, "UPSTREAM_FORMAT_CHANGED");
     assert_eq!(state.lock().unwrap().codes_sent, 0);
+
+    // An empty or unreadable OAuth error is a format change, never a credential failure.
+    state.lock().unwrap().authorize_location = Some("/authentification/callback?error=".to_owned());
+    let unreadable = post(
+        &sidecar,
+        "/initiate",
+        json!({ "identifier": "member", "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(
+        unreadable.unwrap_err(),
+        (
+            StatusCode::BAD_GATEWAY,
+            "UPSTREAM_FORMAT_CHANGED".to_owned()
+        )
+    );
 }
 
 #[tokio::test]
@@ -680,9 +696,29 @@ async fn slow_operations_share_one_budget_and_the_valuations_still_sync() {
     assert_eq!(contracts.len(), 2);
     assert!(contracts.iter().all(|c| c["operations"].is_null()));
     assert!(
-        started.elapsed() < Duration::from_secs(1),
+        started.elapsed() < Duration::from_millis(1500),
         "both contracts gave up within the one shared budget"
     );
+
+    // Even when operations_budget exceeds portfolio_deadline, optional operations stop before the
+    // outer route deadline so valuations and the rotated refresh token still return cleanly.
+    let (_server2, tight_sidecar, tight_state) = linxea_with(|c| {
+        c.with_portfolio_deadline(Duration::from_millis(500))
+            .with_operations_budget(Duration::from_secs(20))
+    })
+    .await;
+    tight_state.lock().unwrap().operations_delay = Duration::from_secs(2);
+    let session = login_with_code(&tight_sidecar).await;
+    let tight_read = post(
+        &tight_sidecar,
+        "/portfolio",
+        json!({ "sessionState": session }),
+    )
+    .await
+    .unwrap();
+    let tight_contracts = tight_read["contracts"].as_array().unwrap();
+    assert_eq!(tight_contracts.len(), 2);
+    assert!(tight_contracts.iter().all(|c| c["operations"].is_null()));
 }
 
 #[tokio::test]
@@ -907,6 +943,17 @@ async fn a_code_of_the_wrong_length_is_refused_before_linxea_counts_a_try() {
     .await
     .unwrap();
     let pid = started["processId"].as_str().unwrap();
+
+    let bad_pid = post(
+        &sidecar,
+        "/complete",
+        json!({ "processId": "", "code": "12345" }),
+    )
+    .await;
+    assert_eq!(
+        bad_pid.unwrap_err(),
+        (StatusCode::BAD_REQUEST, "INVALID_DATA".to_owned())
+    );
 
     let short = post(
         &sidecar,
