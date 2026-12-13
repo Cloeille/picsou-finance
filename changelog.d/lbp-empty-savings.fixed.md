@@ -1,3 +1,3 @@
-La Banque Postale sync now accepts the observed empty savings page for customers
-without savings products, while continuing to reject unrecognised or maintenance
-pages instead of treating them as an empty account list.
+- **La Banque Postale sync accepts an empty savings page.** Customers without
+  savings products no longer fail sync; unrecognised, incomplete or maintenance
+  pages are still rejected instead of being treated as an empty account list.

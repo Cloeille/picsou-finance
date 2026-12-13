@@ -144,6 +144,32 @@ class AccountCardsTest(unittest.TestCase):
         with self.assertRaises(parsers.FormatError):
             parsers.parse_account_cards(page)
 
+    def test_an_empty_savings_page_truncated_inside_the_title_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne"
+            "<body><h2>Mes comptes et contrats : Épargne</h2></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_truncated_inside_the_heading_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
+    def test_an_empty_savings_page_with_a_linkless_card_is_a_format_error(self):
+        page = (
+            "<html><head><title>Vos comptes épargne - La Banque Postale</title></head>"
+            "<body><h2>Mes comptes et contrats : Épargne</h2>"
+            '<div class="account-resume2020 account-resume--cne">'
+            "<p>Compte épargne sans lien de relevé</p></div></body></html>"
+        )
+        with self.assertRaises(parsers.FormatError):
+            parsers.parse_account_cards(page)
+
     def test_a_cardless_page_with_a_container_but_no_empty_message_is_a_format_error(self):
         # The list marker survived but no card parsed (stripped links): without
         # an explicit empty-state message this is a partial page, not "no accounts".

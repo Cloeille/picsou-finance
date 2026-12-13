@@ -182,12 +182,12 @@ _EMPTY_SYNTHESIS = re.compile(
 # both page identity markers; a title alone is not enough to trust a cardless
 # response as an empty account list.
 _EMPTY_SAVINGS_TITLE = re.compile(
-    r"<title\b[^>]*>\s*Vos\s+comptes\s+[ée]pargne\b", re.I
+    r"<title\b[^>]*>\s*Vos\s+comptes\s+[ée]pargne\b.*?</title\s*>", re.I | re.S
 )
 _EMPTY_SAVINGS_HEADING = re.compile(
-    r"<h[1-3]\b[^>]*>\s*Mes\s+comptes\s+et\s+contrats"
-    r"(?:\s|<[^>]*>)*:\s*[ée]pargne\b",
-    re.I,
+    r"<h([1-3])\b[^>]*>\s*Mes\s+comptes\s+et\s+contrats"
+    r"(?:\s|<[^>]*>)*:\s*[ée]pargne\b.*?</h\1\s*>",
+    re.I | re.S,
 )
 
 
@@ -287,6 +287,8 @@ def parse_account_cards(source: str) -> list[dict]:
     # closes real accounts at zero.
     if _SYNTHESIS_CONTAINER.search(source) and _EMPTY_SYNTHESIS.search(text(source)):
         return []
+    if saw_linkless_card:
+        raise FormatError()
     decoded = html_module.unescape(source)
     if _EMPTY_SAVINGS_TITLE.search(decoded) and _EMPTY_SAVINGS_HEADING.search(decoded):
         return []
