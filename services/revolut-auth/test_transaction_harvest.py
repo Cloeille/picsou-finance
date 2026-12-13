@@ -186,6 +186,21 @@ class TransactionHarvestTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(transactions[key].get("kind"))
         self.assertTrue(all("_sourceType" not in tx for account in accounts for tx in account["transactions"]))
 
+    def test_non_transfer_sharing_a_mirror_id_invalidates_the_pair(self):
+        for position in range(3):
+            legs = [("TRANSFER", -10), ("TRANSFER", 10)]
+            legs.insert(position, ("CARD_PAYMENT", 10))
+            accounts = [
+                {"externalId": str(i), "currency": "EUR", "transactions": [
+                    {"externalId": "same", "_sourceType": kind, "date": "2026-01-05", "amount": amount}
+                ]}
+                for i, (kind, amount) in enumerate(legs)
+            ]
+            main._classify_internal_transfers(accounts)
+            for account in accounts:
+                self.assertNotIn("kind", account["transactions"][0])
+                self.assertNotIn("_sourceType", account["transactions"][0])
+
     async def test_transaction_window_and_page_cap_are_bounded(self):
         fixed_now = datetime(2026, 10, 6, tzinfo=timezone.utc)
         now_ms = int(fixed_now.timestamp() * 1000)
