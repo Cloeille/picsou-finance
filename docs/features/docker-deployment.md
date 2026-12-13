@@ -15,7 +15,7 @@ Picsou deploys with Docker Compose using either `docker/docker-compose.yml` (Pos
 - **`lbp-auth`** — La Banque Postale browser-login sidecar (current account and livrets, on demand), published to GHCR as `ghcr.io/cloeille/picsou-finance/lbp-auth`.
 - **`bnp-auth`** — BNP Paribas / Hello bank! login (customer number, keypad clicked in the member's browser, app approval or SMS code) and account sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bnp-auth`. Opt-in through the Compose profile `bnp` (or `all-connectors`); the backend reaches it at `BNP_AUTH_URL` (`sidecars.tsv` defaults to `http://bnp-auth:8001`); see [`bnp-paribas.md`](bnp-paribas.md).
 - **`bricks-auth`** — Bricks.co login (e-mail, password, e-mailed code) and portfolio sidecar, on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/bricks-auth`. Opt-in through the Compose profile `bricks` (or `all-connectors`); `BRICKS_AUTH_URL` (`sidecars.tsv` defaults to `http://bricks-auth:8001`) is reserved for the backend connector, which follows in a later pull request: until then nothing in Picsou calls this sidecar; see [`bricks.md`](bricks.md).
-- **`premiere-brique-auth`** — La Première Brique login (e-mail and password) and export sidecar (loans, instalments, wallet balance and operations), on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/premiere-brique-auth`. Opt-in through the Compose profile `premiere-brique` (or `all-connectors`); `PREMIERE_BRIQUE_AUTH_URL` (`sidecars.tsv` defaults to `http://premiere-brique-auth:8001`) is reserved for the backend connector, which follows in a later pull request: until then nothing in Picsou calls this sidecar; see [`la-premiere-brique.md`](la-premiere-brique.md).
+- **`premiere-brique-auth`** — La Première Brique login (e-mail and password) and export sidecar (loans, instalments, wallet balance and operations), on the shared `sidecar-camoufox` base, published as `ghcr.io/cloeille/picsou-finance/premiere-brique-auth`. Opt-in through the Compose profile `premiere-brique` (or `all-connectors`); `PREMIERE_BRIQUE_AUTH_URL` (`sidecars.tsv` defaults to `http://premiere-brique-auth:8001`) is where the backend connector (`/api/premiere-brique`) reaches it; see [`la-premiere-brique.md`](la-premiere-brique.md).
 - **`fortuneo-auth`** — Fortuneo login/2FA, positions and transaction-history sidecar, published to GHCR as `ghcr.io/cloeille/picsou-finance/fortuneo-auth`.
 - **`revolut-auth`**, **`corum-auth`**, **`sofidy-auth`** — provider sidecars published under the same GHCR repository prefix.
 - **`cmes-auth`** — browserless Crédit Mutuel / CIC Épargne Salariale login/2FA and plans sidecar, on the shared `sidecar-python` base, published as `ghcr.io/cloeille/picsou-finance/cmes-auth`. The backend reaches it at `CMES_AUTH_URL` (`sidecars.tsv` defaults to `http://cmes-auth:8001`); see [`cmes-epargne-salariale.md`](cmes-epargne-salariale.md).
@@ -639,6 +639,19 @@ Each runner loads its base once and calls `make test-sidecar` separately for eac
 Camoufox runs on both x86-64 and ARM64. If a test fails, the runner finishes the remaining
 connectors and fails the job. A retry repeats that batch. Publishing still builds each image
 separately from its pinned base digest. Adding a connector folder updates both matrices.
+
+When CI selects both the backend and sidecars, two sidecar batches can run at once.
+Four pairs of jobs each share one slot within that run. The two lints form one pair,
+the deployment unit tests and Compose checks another. The sidecar base tests share
+with the Compose build, and the workflow inventory shares with Playwright.
+Each job still runs on a fresh machine and has its own result. Either job in a pair
+can start first. Other PRs can run up to six sidecar batches in parallel.
+
+The current full selection can use 20 slots after selection, or 17 on a tag alongside
+the three signed desktop builds. CodeQL uses at most two slots when scanning Rust.
+Docker publication runs up to 12 image builds at once. These limits apply per run.
+Other workflows and simultaneous PRs still compete for the same account capacity.
+
 `ci-ok` fails when a selected job did not succeed or when any job failed or was cancelled,
 so it is the one check branch protection needs.
 

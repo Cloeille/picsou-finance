@@ -219,6 +219,9 @@ jobs:
 
     strategy:
       fail-fast: false
+      # The long app build is first in the matrix. Leave eight of the 20
+      # slots available to other workflows while the smaller images publish.
+      max-parallel: 12
       matrix:
         include: ${{ fromJSON(needs.base.outputs.matrix) }}
 
