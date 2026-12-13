@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
@@ -22,7 +22,7 @@ pub trait ConfigSource: Send + Sync {
     /// The JWT kid; the application id when no key id is configured.
     async fn key_id(&self, state: &AppState) -> AppResult<Option<String>>;
     async fn redirect_uri(&self, state: &AppState) -> AppResult<Option<String>>;
-    fn private_key(&self, state: &AppState) -> AppResult<Option<RsaPrivateKey>>;
+    fn private_key(&self, state: &AppState) -> AppResult<Option<PrivateKey>>;
 }
 
 /// app_setting first, the ENABLEBANKING_* environment second, the key file before the inline PEM.
@@ -42,7 +42,7 @@ impl ConfigSource for AppSettingConfig {
         EnableBankingSettings::new(state).redirect_uri().await
     }
 
-    fn private_key(&self, state: &AppState) -> AppResult<Option<RsaPrivateKey>> {
+    fn private_key(&self, state: &AppState) -> AppResult<Option<PrivateKey>> {
         EnableBankingSettings::new(state).private_key()
     }
 }

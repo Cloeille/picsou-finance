@@ -9,7 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use picsou::clock::{Clock, SystemClock};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use rsa::traits::PublicKeyParts;
 use serde_json::{Map, Value, json};
@@ -34,15 +34,16 @@ struct Keys {
 fn keys() -> &'static Keys {
     static KEYS: OnceLock<Keys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut rng = rsa::rand_core::OsRng;
-        let key = RsaPrivateKey::new(&mut rng, 2048).expect("rsa key");
-        let other = RsaPrivateKey::new(&mut rng, 2048).expect("rsa key");
-        let b64 = |b: Vec<u8>| URL_SAFE_NO_PAD.encode(b);
+        let mut rng = rand::rngs::SysRng;
+        let key = PrivateKey::new(&mut rng, 2048).expect("rsa key");
+        let other = PrivateKey::new(&mut rng, 2048).expect("rsa key");
+        // JWK integers use the shortest unsigned big-endian representation.
+        let b64 = |n: &rsa::BoxedUint| URL_SAFE_NO_PAD.encode(n.to_be_bytes_trimmed_vartime());
         Keys {
             pem: key.to_pkcs8_pem(LineEnding::LF).expect("pem").to_string(),
             other_pem: other.to_pkcs8_pem(LineEnding::LF).expect("pem").to_string(),
             jwk: json!({"kty": "RSA", "kid": "test-key", "use": "sig", "alg": "RS256",
-                "n": b64(key.n().to_bytes_be()), "e": b64(key.e().to_bytes_be())}),
+                "n": b64(key.n()), "e": b64(key.e())}),
         }
     })
 }

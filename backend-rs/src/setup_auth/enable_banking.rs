@@ -9,7 +9,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use serde::Serialize;
 
 use crate::AppState;
@@ -71,7 +71,7 @@ impl<'a> EnableBankingSettings<'a> {
     }
 
     /// The wizard's key file, else the inline ENABLEBANKING_PRIVATE_KEY PEM.
-    pub fn private_key(&self) -> Result<Option<RsaPrivateKey>, AppError> {
+    pub fn private_key(&self) -> Result<Option<PrivateKey>, AppError> {
         let path = self.private_key_path();
         let pem = if path.exists() {
             std::fs::read_to_string(&path).map_err(|_| {
@@ -113,7 +113,7 @@ impl<'a> EnableBankingSettings<'a> {
     }
 }
 
-fn parse_pkcs8_pem(pem: &str) -> Result<RsaPrivateKey, String> {
+fn parse_pkcs8_pem(pem: &str) -> Result<PrivateKey, String> {
     let cleaned: String = pem
         .replace("-----BEGIN PRIVATE KEY-----", "")
         .replace("-----END PRIVATE KEY-----", "")
@@ -123,7 +123,7 @@ fn parse_pkcs8_pem(pem: &str) -> Result<RsaPrivateKey, String> {
     let der = STANDARD
         .decode(cleaned)
         .map_err(|_| "Unable to decode key".to_owned())?;
-    RsaPrivateKey::from_pkcs8_der(&der).map_err(|_| "Unable to decode key".to_owned())
+    PrivateKey::from_pkcs8_der(&der).map_err(|_| "Unable to decode key".to_owned())
 }
 
 /// Java's toPem: base64 in 64-character lines, each ending with a newline.
@@ -138,8 +138,8 @@ fn to_pem(der: &[u8], label: &str) -> String {
     out
 }
 
-fn public_pem(key: &RsaPrivateKey) -> Result<String, AppError> {
-    let der = RsaPublicKey::from(key)
+fn public_pem(key: &PrivateKey) -> Result<String, AppError> {
+    let der = PublicKey::from(key)
         .to_public_key_der()
         .map_err(AppError::internal)?;
     Ok(to_pem(der.as_bytes(), "PUBLIC KEY"))
@@ -236,11 +236,10 @@ pub async fn get_or_generate_public_pem(state: &AppState) -> Result<(String, boo
         );
         return Ok((derive_public_from_file(&path)?, false));
     }
-    let key =
-        tokio::task::spawn_blocking(|| RsaPrivateKey::new(&mut rsa::rand_core::OsRng, RSA_BITS))
-            .await
-            .map_err(AppError::internal)?
-            .map_err(AppError::internal)?;
+    let key = tokio::task::spawn_blocking(|| PrivateKey::new(&mut rand::rngs::SysRng, RSA_BITS))
+        .await
+        .map_err(AppError::internal)?
+        .map_err(AppError::internal)?;
     let der = key.to_pkcs8_der().map_err(AppError::internal)?;
     write_private(&path, &to_pem(der.as_bytes(), "PRIVATE KEY")).map_err(|e| {
         tracing::error!(
