@@ -119,7 +119,7 @@ AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its ow
 
 The `chromium-download` stage runs Playwright on the builder's CPU. This avoids
 running its Node downloader under QEMU when building ARM64 images on AMD64.
-`services/base/install_chromium.py` selects the browser for the target CPU and
+`services/base/chromium_target.py` selects the browser for the target CPU and
 checks the ELF headers of Chromium, its headless shell and FFmpeg. Only the
 browser directory crosses stages. The runtime installs its own Playwright wheel
 from the same pin. Keep the platform names in sync with the pinned Debian release.

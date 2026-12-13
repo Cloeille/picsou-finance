@@ -48,10 +48,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements-chromium.txt /opt/sidecar-base/requirements-chromium.txt
 RUN pip install --no-cache-dir -r /opt/sidecar-base/requirements-chromium.txt
-COPY install_chromium.py /opt/sidecar-base/
+COPY chromium_target.py /opt/sidecar-base/
 ARG TARGETARCH
-RUN python /opt/sidecar-base/install_chromium.py "${TARGETARCH:-$(dpkg --print-architecture)}" \
-    && chmod -R a+rX /opt/playwright-browsers
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
+RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+    && platform="$(python /opt/sidecar-base/chromium_target.py platform "$arch")" \
+    && PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" playwright install chromium \
+    && python /opt/sidecar-base/chromium_target.py verify "$arch" \
+    && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 
 FROM python AS chromium
 

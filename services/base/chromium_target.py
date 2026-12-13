@@ -1,24 +1,22 @@
-"""Download Playwright browsers on the build host for the target Linux image."""
+"""Select and verify the Playwright browser payload for the target Linux image."""
 
+import argparse
 import os
 from pathlib import Path
-import subprocess
-import sys
 
 
 # Playwright's Debian platform name and the ELF e_machine value for that CPU.
 TARGETS = {"amd64": ("debian12-x64", 62), "arm64": ("debian12-arm64", 183)}
 
 
-def install(arch, directory):
+def platform_for(arch):
     if arch not in TARGETS:
         raise ValueError(f"Unsupported Chromium architecture: {arch}")
-    platform, machine = TARGETS[arch]
-    subprocess.run(
-        ["playwright", "install", "chromium"],
-        env={**os.environ, "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE": platform, "PLAYWRIGHT_BROWSERS_PATH": str(directory)},
-        check=True,
-    )
+    return TARGETS[arch][0]
+
+
+def verify(arch, directory):
+    machine = TARGETS[arch][1]
     # A future driver could ignore the override and silently package host executables.
     # Check the three payloads without trying to run a foreign binary under QEMU.
     for pattern in ("chromium-*/**/chrome", "chromium_headless_shell-*/**/chrome-headless-shell", "ffmpeg-*/ffmpeg-linux"):
@@ -32,4 +30,11 @@ def install(arch, directory):
 
 
 if __name__ == "__main__":
-    install(sys.argv[1], Path("/opt/playwright-browsers"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("platform", "verify"))
+    parser.add_argument("arch", choices=TARGETS)
+    args = parser.parse_args()
+    if args.action == "platform":
+        print(platform_for(args.arch))
+    else:
+        verify(args.arch, Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]))

@@ -36,7 +36,11 @@ class SharedBaseRuntimeTest(unittest.TestCase):
         self.assertIn("ARG TARGETARCH", stage)
         self.assertIn("requirements-chromium.txt", stage)
         self.assertIn("libatomic1", stage)
-        self.assertIn('install_chromium.py "${TARGETARCH:-$(dpkg --print-architecture)}"', stage)
+        self.assertIn('arch="${TARGETARCH:-$(dpkg --print-architecture)}"', stage)
+        self.assertIn('chromium_target.py platform "$arch"', stage)
+        command = 'PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="$platform" playwright install chromium'
+        self.assertIn(command, stage)
+        self.assertIn('chromium_target.py verify "$arch"', stage.split(command)[1])
         target = dockerfile.split("FROM python AS chromium")[1].split("\nFROM ")[0]
         self.assertIn("COPY --from=chromium-download /opt/playwright-browsers /opt/playwright-browsers", target)
         self.assertNotIn("playwright install", target)
