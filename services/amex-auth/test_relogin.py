@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from picsou_sidecar import KEY_HEADER
 
+import a11y
 import display
 import main
 import relogin
@@ -427,6 +428,31 @@ class ReloginRouteTest(unittest.TestCase):
             })
             self.assertEqual(response.status_code, 400)
             self.assertNotIn(PASSWORD, response.text)
+
+
+class A11yScanEnvTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_helper_never_inherits_the_sidecar_key(self):
+        seen = {}
+
+        class Process:
+            returncode = 0
+
+            async def communicate(self):
+                return b'{"elements": [], "url": null, "titles": []}', b""
+
+        async def fake_exec(*args, **kwargs):
+            seen.update(kwargs["env"])
+            return Process()
+
+        fake_display = type("D", (), {"a11y_env": {"DISPLAY": ":20", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/x"}})()
+        with patch.dict(os.environ, {"APP_SIDECAR_API_KEY": KEY, "OTHER_SECRET": "x", "PATH": "/usr/bin"}), \
+                patch("asyncio.create_subprocess_exec", fake_exec):
+            await a11y.scan(fake_display)
+        self.assertNotIn("APP_SIDECAR_API_KEY", seen)
+        self.assertNotIn("OTHER_SECRET", seen)
+        self.assertEqual(seen["DISPLAY"], ":20")
+        self.assertEqual(seen["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/x")
+        self.assertEqual(seen["PATH"], "/usr/bin")
 
 
 class LoginUrlTest(unittest.TestCase):

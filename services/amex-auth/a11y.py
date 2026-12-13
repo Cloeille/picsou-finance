@@ -10,6 +10,8 @@ import logging
 import os
 from typing import Any
 
+from display import child_env
+
 log = logging.getLogger("amex-auth")
 
 HELPER_PYTHON = "/usr/bin/python3"
@@ -20,7 +22,8 @@ EMPTY: dict[str, Any] = {"elements": [], "url": None, "titles": []}
 
 async def scan(display: Any) -> dict[str, Any]:
     """The display's accessibility snapshot; an empty one when the reader fails (AT-SPI not ready yet)."""
-    env = {**os.environ, **(getattr(display, "a11y_env", None) or {})}
+    # The allowlisted environment only: the sidecar's own holds APP_SIDECAR_API_KEY.
+    env = child_env(getattr(display, "a11y_env", None) or {})
     process = await asyncio.create_subprocess_exec(
         HELPER_PYTHON, "-I", "-W", "ignore", HELPER_SCRIPT,
         env=env, stdin=asyncio.subprocess.DEVNULL,
