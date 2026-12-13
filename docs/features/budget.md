@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -194,6 +194,12 @@ left untouched.
 
 ### Cashflow flow diagram (Sankey)
 
+- Cashflow, the diagram, spending totals and allocation read only the account, date, amount,
+  currency, category and external ID of each movement. The external ID links mirrored trade
+  legs. Convert and round each foreign amount before summing to preserve the cents. Detail
+  views and recurring detection still read complete transactions.
+- Allocation loads positions together for the eligible accounts. It prices each account at
+  most once, when the pocket rules need its value.
 - **`CashflowFlowService`** (`backend-rs/src/budget/flow.rs`) — aggregates income sources
   → a central **hub** → sinks into a node/link graph, excluding `TRANSFER` from income/expense
   exactly as `CashflowService` does (so `income`/`expense`/`net` still equal the cashflow totals).

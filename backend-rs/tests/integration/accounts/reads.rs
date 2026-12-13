@@ -136,6 +136,65 @@ async fn a_co_owned_loan_weighs_its_payment_but_reports_its_own_progress() {
 }
 
 #[tokio::test]
+async fn history_carries_in_only_insurer_statements_and_replaces_todays_rows_with_live_values() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let cash = account(&app, me, "Cash", "CHECKING", "80").await;
+    let dormant = account(&app, me, "Dormant", "SAVINGS", "0").await;
+    let per = account(&app, me, "PER", "PER", "120").await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET is_manual = false, external_account_id = 'ce_per' WHERE id = {per}"
+        ),
+    )
+    .await;
+    snapshot(&app, dormant, "2025-12-01", "900", "900").await;
+    snapshot(&app, per, "2025-12-14", "100", "70").await;
+    snapshot(&app, cash, "2025-12-15", "50", "40").await;
+    snapshot(&app, per, "2026-01-03", "110", "75").await;
+    snapshot(&app, cash, "2026-01-15", "10", "10").await;
+    let client = app.login_admin().await;
+    let path = format!("/api/history?accountIds={cash},{dormant},{per}&months=1&split=true");
+    let history = client.get(&path).send().await.json();
+    let points = history.as_array().unwrap();
+    assert_eq!(points.len(), 3);
+    assert_eq!(points[0]["date"], "2025-12-15");
+    assert_eq!(num(&points[0]["total"]), "150.00000000");
+    // The insurer has no known cost basis, even though its statement has a value.
+    assert!(points[0].get("invested").is_none());
+    assert_eq!(num(&points[1]["total"]), "160.00000000");
+    assert_eq!(
+        num(&points[1]["accounts"][cash.to_string()]["pnl"]),
+        "10.00000000"
+    );
+    assert_eq!(points[2]["date"], "2026-01-15");
+    assert_eq!(num(&points[2]["total"]), "200.00000000");
+}
+
+#[tokio::test]
+async fn each_insurer_seeds_history_from_its_own_latest_statement_or_zero() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let first = account(&app, me, "One", "PER", "200").await;
+    let second = account(&app, me, "Two", "PER", "300").await;
+    let empty = account(&app, me, "Empty", "PER", "0").await;
+    for id in [first, second, empty] {
+        exec(&app,&format!("UPDATE account SET is_manual = false, external_account_id = 'ce_per{id}' WHERE id = {id}")).await;
+    }
+    snapshot(&app, first, "2025-11-05", "999", "900").await;
+    snapshot(&app, first, "2025-12-10", "100", "90").await;
+    snapshot(&app, second, "2025-12-14", "120", "100").await;
+    snapshot(&app, second, "2025-12-15", "130", "110").await;
+    let client = app.login_admin().await;
+    let path = format!("/api/history?accountIds={first},{second},{empty}&months=1&split=true");
+    let history = client.get(&path).send().await.json();
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_eq!(history[0]["date"], "2025-12-15");
+    assert_eq!(num(&history[0]["total"]), "230.00000000");
+}
+
+#[tokio::test]
 async fn history_forward_fills_and_negates_loans_with_zero_invested() {
     let app = TestApp::with_admin().await;
     let me = admin_member(&app).await;
