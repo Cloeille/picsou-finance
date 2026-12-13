@@ -11,7 +11,8 @@ publish = false
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
-tauri = { version = "2.12", features = ["tray-icon"] }
+# Tauri 2.13 moves GTK and the tray off glib 0.18 (RUSTSEC-2024-0429).
+tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-autostart = "2.7"
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-updater = "2.14"
