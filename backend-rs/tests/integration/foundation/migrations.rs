@@ -350,17 +350,17 @@ async fn v156_refuses_a_malformed_isin() {
     }
 }
 
-const V167: &str = "V167__trade_republic_trades_as_transfer.sql";
+const V168: &str = "V168__trade_republic_trades_as_transfer.sql";
 
 #[tokio::test]
-async fn v167_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category() {
+async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category() {
     let db = fresh_database().await;
     let mut conn = connect(&db).await;
-    let v167 = flyway::migrations()
+    let v168 = flyway::migrations()
         .unwrap()
         .into_iter()
-        .find(|m| m.script == V167)
-        .expect("V167 is embedded");
+        .find(|m| m.script == V168)
+        .expect("V168 is embedded");
 
     sqlx::raw_sql(
         "INSERT INTO family_member (id, display_name) VALUES
@@ -408,7 +408,7 @@ async fn v167_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
     .await
     .unwrap();
 
-    sqlx::raw_sql(sqlx::AssertSqlSafe(v167.sql.as_str()))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v168.sql.as_str()))
         .execute(&mut conn)
         .await
         .unwrap();

@@ -38,11 +38,10 @@ const V10_ACCOUNT_TYPE_CROWDFUNDING: &str =
 const V11_WIDEN_DOWNSTREAM_TICKER_COLUMNS: &str =
     include_str!("migrations/V11__widen_downstream_ticker_columns.sql");
 const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_history.sql");
-
 const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
-
-const V14_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
-    include_str!("migrations/V14__trade_republic_trades_as_transfer.sql");
+const V14_PRICE_ALIAS: &str = include_str!("migrations/V14__price_alias.sql");
+const V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
+    include_str!("migrations/V15__trade_republic_trades_as_transfer.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -202,9 +201,16 @@ pub fn migrations() -> Vec<SqliteMigration> {
         },
         SqliteMigration {
             version: "14",
+            description: "price alias",
+            sql: V14_PRICE_ALIAS,
+            checksum: sha256_checksum(V14_PRICE_ALIAS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "15",
             description: "trade republic trades as transfer",
-            sql: V14_TRADE_REPUBLIC_TRADES_AS_TRANSFER,
-            checksum: sha256_checksum(V14_TRADE_REPUBLIC_TRADES_AS_TRANSFER),
+            sql: V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER,
+            checksum: sha256_checksum(V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -1129,11 +1135,11 @@ mod tests {
     }
 
     #[test]
-    fn v14_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category() {
+    fn v15_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &all[..13])?, 13);
+            assert_eq!(migrate_with(conn, &all[..14])?, 14);
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES
                      (1, 'Alice', 0),
@@ -1177,7 +1183,7 @@ mod tests {
                      VALUES (1, 3, 'KEYWORD', 'etf', 302);",
             )?;
 
-            assert_eq!(migrate_with(conn, &all)?, all.len() - 13);
+            assert_eq!(migrate_with(conn, &all)?, all.len() - 14);
 
             let tx_categories: Vec<(i64, Option<i64>)> = conn
                 .prepare("SELECT id, category_id FROM \"transaction\" ORDER BY id")?
@@ -1208,9 +1214,9 @@ mod tests {
             assert!(super::super::query_foreign_key_violations(conn)?.is_empty());
             Ok(())
         })
-        .expect("v14");
-        db.verify_schema().expect("schema parity after V14");
-        let integrity = db.check_integrity().expect("integrity check after V14");
+        .expect("v15");
+        db.verify_schema().expect("schema parity after V15");
+        let integrity = db.check_integrity().expect("integrity check after V15");
         assert!(integrity.integrity_ok, "{:?}", integrity.integrity_messages);
         assert!(integrity.foreign_key_violations.is_empty());
     }

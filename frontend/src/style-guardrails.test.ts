@@ -35,7 +35,10 @@ function splitProps(body: string): string[] {
 }
 
 // A value computed at render (a member colour, a width in %) needs style; a literal does not.
-const LITERAL_PROP = /^\s*[\w]+\s*:\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?)\s*$/
+const LITERAL_PROP = /^\s*(?:\w+|'[^']*'|"[^"]*")\s*:\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?)\s*$/
+/** The bodies of every `style={{ ... }}`, with or without a trailing `as T` / `satisfies T`. */
+const STYLE_OBJECT = /style=\{\{([^{}]*)\}\s*(?:\}|(?:as|satisfies)\s+[^{}]*\})/g
+const styleBodies = (code: string) => Array.from(code.matchAll(STYLE_OBJECT), (m) => m[1])
 const isAllLiteral = (body: string) => {
   const props = splitProps(body)
   return props.length > 0 && props.every((p) => LITERAL_PROP.test(p))
@@ -49,6 +52,9 @@ describe('styling guardrails', () => {
       ` color: "rgb(0, 0, 0)", opacity: 0.5, `,
       ` maskImage:\n 'linear-gradient(to right, transparent, #000 var(--fade-start, 0px), transparent)',\n`,
       ` fontFamily: 'a, b', width: 10 `,
+      ` 'color': 'red' `,
+      ` "color": "red", 'opacity': 0.5 `,
+      ` '--x': 'red' `,
     ]) {
       expect(isAllLiteral(body), body).toBe(true)
     }
@@ -61,8 +67,26 @@ describe('styling guardrails', () => {
       ` background: shade(0, 1), opacity: 0.5 `,
       ` width: pct, color: 'rgb(0, 0, 0)' `,
       ` ...base, color: 'red' `,
+      ` 'color': member.color `,
+      ` '--x': \`${'$'}{pct}%\`, 'color': 'red' `,
     ]) {
       expect(isAllLiteral(body), body).toBe(false)
+    }
+  })
+
+  it('reads the style object through a type assertion', () => {
+    for (const [code, literal] of [
+      [`<div style={{ opacity: 0.5 } as React.CSSProperties} />`, true],
+      [`<div style={{ opacity: 0.5 } as CSSProperties} />`, true],
+      [`<div style={{ opacity: 0.5 } satisfies React.CSSProperties} />`, true],
+      [`<div style={{ '--x': 'red' } as React.CSSProperties} />`, true],
+      [`<div style={{ opacity: 0.5 }} />`, true],
+      [`<div style={{ opacity: pct } as React.CSSProperties} />`, false],
+      [`<div style={{ '--x': member.color } as React.CSSProperties} />`, false],
+    ] as const) {
+      const bodies = styleBodies(code)
+      expect(bodies, code).toHaveLength(1)
+      expect(isAllLiteral(bodies[0]), code).toBe(literal)
     }
   })
 
@@ -102,7 +126,7 @@ describe('styling guardrails', () => {
   it('writes constant styles as classes: a style object holds at least one computed value', () => {
     const hits: string[] = []
     for (const [file, content] of sources) {
-      for (const match of content.matchAll(/style=\{\{([^{}]*)\}\}/g)) {
+      for (const match of content.matchAll(STYLE_OBJECT)) {
         if (isAllLiteral(match[1])) {
           hits.push(`${file}:${content.slice(0, match.index).split('\n').length}: ${match[0].slice(0, 80)}`)
         }

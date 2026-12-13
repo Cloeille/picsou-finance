@@ -1,4 +1,4 @@
--- V167: Book Trade Republic trade cash legs as TRANSFER (`investissement`) instead of EXPENSE
+-- V168: Book Trade Republic trade cash legs as TRANSFER (`investissement`) instead of EXPENSE
 -- (`investissement-titres`), matching their mirrored `_inv` investment leg.
 --
 -- Previously, importing Trade Republic TRADING rows created an on-demand `investissement-titres`

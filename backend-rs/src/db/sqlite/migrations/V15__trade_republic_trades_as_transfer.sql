@@ -1,5 +1,5 @@
--- V14: Book Trade Republic trade cash legs as TRANSFER (`investissement`) instead of EXPENSE
--- (`investissement-titres`). Mirrors PostgreSQL V167.
+-- V15: Book Trade Republic trade cash legs as TRANSFER (`investissement`) instead of EXPENSE
+-- (`investissement-titres`). Mirrors PostgreSQL V168.
 --
 -- 1. Reclassifies auto-categorized TR Cash `_cash` TRADING rows still pointing at the member's
 --    `investissement-titres` category to that member's active `investissement` (TRANSFER)
