@@ -3327,6 +3327,43 @@ async fn setting_an_alias_rebuilds_the_derived_days_already_drawn_and_keeps_manu
     );
 }
 #[tokio::test]
+async fn an_alias_rebuild_keeps_the_ibkr_cash_of_each_day() {
+    let (app, member) = app().await;
+    let pea = pea_holding_an_unquoted_line(&app, member).await;
+    for day in [3, 2] {
+        snapshots::insert(
+            &app.state.db,
+            &NewSnapshot::derived(pea.id, days_ago(day), d("999"), d("999")),
+            now(),
+        )
+        .await
+        .unwrap();
+    }
+    // The Cash Report's end-of-day cash: 20 EUR three days ago, nothing reported since.
+    picsou::db::query(
+        "INSERT INTO ibkr_cash_history (account_id, date, cash_eur) VALUES ($1, $2, 20)",
+    )
+    .bind(pea.id)
+    .bind(days_ago(3))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    follow(&app, member, "LINE", "REF").await;
+
+    reconstruct::rebuild_securities_history(&app.state, member, "LINE")
+        .await
+        .unwrap();
+
+    // The redrawn days count the cash on both sides, the last known cash carrying on.
+    assert_eq!(
+        snapshots_of(&app, pea.id).await[..2],
+        [
+            (days_ago(3).to_string(), d("120"), d("100")),
+            (days_ago(2).to_string(), d("120"), d("100")),
+        ]
+    );
+}
+#[tokio::test]
 async fn a_rebuild_without_a_trade_the_replay_accepts_leaves_the_history_alone() {
     let (app, member) = app().await;
     let pea = insert_account(

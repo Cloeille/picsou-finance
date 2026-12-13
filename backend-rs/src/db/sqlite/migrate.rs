@@ -42,6 +42,7 @@ const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connect
 const V14_PRICE_ALIAS: &str = include_str!("migrations/V14__price_alias.sql");
 const V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
     include_str!("migrations/V15__trade_republic_trades_as_transfer.sql");
+const V16_IBKR_CASH_HISTORY: &str = include_str!("migrations/V16__ibkr_cash_history.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -211,6 +212,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "trade republic trades as transfer",
             sql: V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER,
             checksum: sha256_checksum(V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "16",
+            description: "ibkr cash history",
+            sql: V16_IBKR_CASH_HISTORY,
+            checksum: sha256_checksum(V16_IBKR_CASH_HISTORY),
             mode: MigrationMode::Transactional,
         },
     ]
