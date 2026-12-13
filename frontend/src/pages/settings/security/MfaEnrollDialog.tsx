@@ -6,7 +6,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { SecurityDialog } from './SecurityDialog'
+import { SecurityDialog, type RecoveryCodeControls } from './SecurityDialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -26,12 +26,12 @@ export function MfaEnrollDialog({
 }) {
   return (
     <SecurityDialog open={open} onOpenChange={onOpenChange} className="sm:max-w-md max-h-[90vh] overflow-y-auto">
-      <MfaEnrollForm close={() => onOpenChange(false)} />
+      {controls => <MfaEnrollForm {...controls} close={() => onOpenChange(false)} />}
     </SecurityDialog>
   )
 }
 
-function MfaEnrollForm({ close }: { close: () => void }) {
+function MfaEnrollForm({ close, locked, setLocked }: RecoveryCodeControls & { close: () => void }) {
   const { t } = useTranslation()
   const enrollInit = useMfaEnrollInit()
   const enrollVerify = useMfaEnrollVerify()
@@ -62,12 +62,15 @@ function MfaEnrollForm({ close }: { close: () => void }) {
 
   const handleStep3 = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (locked) return
+    setLocked(true)
     setError(null)
     try {
       const data = await enrollVerify.mutateAsync({ code })
       setRecoveryCodes(data.recoveryCodes)
       setStep(4)
     } catch (err: unknown) {
+      setLocked(false)
       const status = getErrorStatus(err)
       if (status === 400) setError(t('auth.mfaInvalidCode'))
       else setError(formatApiError(err, t))
@@ -165,11 +168,11 @@ function MfaEnrollForm({ close }: { close: () => void }) {
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-            <Button type="button" variant="ghost" onClick={() => setStep(2)}>
+            <Button type="button" variant="ghost" disabled={locked} onClick={() => setStep(2)}>
               {t('settings.mfaPrevious')}
             </Button>
-            <Button type="submit" disabled={enrollVerify.isPending || code.length !== 6}>
-              {enrollVerify.isPending && <CircleNotch size={14} className="animate-spin" />}
+            <Button type="submit" disabled={locked || code.length !== 6}>
+              {locked && <CircleNotch size={14} className="animate-spin" />}
               {t('settings.mfaConfirm')}
             </Button>
           </DialogFooter>

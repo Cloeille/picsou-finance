@@ -6,7 +6,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { SecurityDialog } from './SecurityDialog'
+import { SecurityDialog, type RecoveryCodeControls } from './SecurityDialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -24,12 +24,12 @@ export function RecoveryCodesDialog({
 }) {
   return (
     <SecurityDialog open={open} onOpenChange={onOpenChange} className="sm:max-w-md max-h-[90vh] overflow-y-auto">
-      <RecoveryCodesForm close={() => onOpenChange(false)} />
+      {controls => <RecoveryCodesForm {...controls} close={() => onOpenChange(false)} />}
     </SecurityDialog>
   )
 }
 
-function RecoveryCodesForm({ close }: { close: () => void }) {
+function RecoveryCodesForm({ close, locked, setLocked }: RecoveryCodeControls & { close: () => void }) {
   const { t } = useTranslation()
   const regenerate = useRegenerateRecoveryCodes()
   const [currentPassword, setCurrentPassword] = useState('')
@@ -39,11 +39,14 @@ function RecoveryCodesForm({ close }: { close: () => void }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (locked) return
+    setLocked(true)
     setError(null)
     try {
       const data = await regenerate.mutateAsync({ currentPassword, code })
       setGenerated(data.recoveryCodes)
     } catch (err: unknown) {
+      setLocked(false)
       const status = getErrorStatus(err)
       if (status === 400) setError(safeBackendMessage(err) ?? t('auth.mfaInvalidCode'))
       else setError(formatApiError(err, t))
@@ -92,11 +95,11 @@ function RecoveryCodesForm({ close }: { close: () => void }) {
           {error && <p className="text-sm text-destructive">{error}</p>}
 
           <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
-            <Button type="button" variant="ghost" onClick={close}>
+            <Button type="button" variant="ghost" disabled={locked} onClick={close}>
               {t('settings.mfaCancel')}
             </Button>
-            <Button type="submit" disabled={regenerate.isPending || code.length !== 6}>
-              {regenerate.isPending && <CircleNotch size={14} className="animate-spin" />}
+            <Button type="submit" disabled={locked || code.length !== 6}>
+              {locked && <CircleNotch size={14} className="animate-spin" />}
               {t('settings.mfaRegenerate')}
             </Button>
           </DialogFooter>

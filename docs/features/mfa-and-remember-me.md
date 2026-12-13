@@ -353,7 +353,11 @@ CREATE INDEX idx_persistent_session_series ON persistent_session(series_id);
 1. Réauth password.
 2. Show QR code + secret in base32 with a copy button + instructions ("Scannez avec Google Authenticator, Aegis, 1Password, …").
 3. 6-digit input to verify enrollment.
-4. Backup codes shown once with [Télécharger .txt] [Imprimer] [Copier]; checkbox "J'ai sauvegardé mes codes" required to close.
+4. Save the recovery codes by copying or downloading them and confirm that they are saved.
+
+Enrollment verification and regeneration both return recovery codes only once. While the
+request is pending, the dialog blocks dismissal and back navigation within the form. An error
+allows retry or cancellation. On success, check the saved-codes box and select Done to close.
 
 All UIs are mobile-responsive (per repo convention).
 
