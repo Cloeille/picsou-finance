@@ -89,6 +89,8 @@ function mockStatusEndpoints(exchanges: unknown[] = []) {
         return Promise.resolve({ data: cmesStatus })
       case '/natixis/status':
         return Promise.resolve({ data: natixisStatus })
+      case '/linxea/status':
+        return Promise.resolve({ data: linxeaStatus })
       case '/cic/status':
         return Promise.resolve({ data: cicStatus })
       case '/lbp/status':
@@ -142,6 +144,7 @@ let corumStatus: Record<string, unknown>
 let sofidyStatus: Record<string, unknown>
 let cmesStatus: Record<string, unknown>
 let natixisStatus: Record<string, unknown>
+let linxeaStatus: Record<string, unknown>
 let cicStatus: Record<string, unknown>
 let lbpStatus: Record<string, unknown>
 const TR_NO_SESSION = { isActive: false, syncStatus: 'IDLE', lastSyncError: null, lastSyncStartedAt: '2026-07-07T08:00:00Z', lastSyncCompletedAt: null, maskedPhone: null }
@@ -238,6 +241,7 @@ function resetFixtures() {
   sofidyStatus = AMUNDI_INACTIVE
   cmesStatus = AMUNDI_INACTIVE
   natixisStatus = AMUNDI_INACTIVE
+  linxeaStatus = AMUNDI_INACTIVE
   cicStatus = AMUNDI_INACTIVE
   lbpStatus = { ...AMUNDI_INACTIVE, unsupported: [], unsupportedCount: 0, savedIdentifier: null }
   trStatus = TR_NO_SESSION
@@ -860,6 +864,17 @@ describe('SyncAllModal session providers', () => {
     const row = (await screen.findByText('Natixis Interépargne')).closest('[data-slot="card"]') as HTMLElement
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/natixis/sync'))
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('lists and syncs a live Linxea session', async () => {
+    linxeaStatus = { ...AMUNDI_INACTIVE, isActive: true, syncStatus: 'SUCCESS' }
+    apiPost.mockResolvedValue({ data: linxeaStatus })
+    renderModal()
+
+    const row = (await screen.findByText('Linxea')).closest('[data-slot="card"]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button'))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/linxea/sync'))
     expect(navigate).not.toHaveBeenCalled()
   })
 

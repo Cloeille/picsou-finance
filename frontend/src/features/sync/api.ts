@@ -58,6 +58,8 @@ import type {
   CmesAuthInitResponse,
   NatixisSessionStatus,
   NatixisAuthInitResponse,
+  LinxeaSessionStatus,
+  LinxeaAuthInitResponse,
   CicSessionStatus,
   CicAuthInitResponse,
   CicBank,
@@ -527,6 +529,14 @@ export const natixisApi = {
       '/natixis/auth/initiate',
       companyNumber !== undefined ? { email, password, companyNumber } : { email, password },
     ).then(r => r.data),
+}
+
+// --- Linxea (assurance vie and PER; `remember` stores the credentials for the unattended re-login) ---
+
+export const linxeaApi = {
+  ...sidecarApi<LinxeaSessionStatus, LinxeaAuthInitResponse>('/linxea'),
+  initiateAuth: (login: string, password: string, remember = false) =>
+    api.post<LinxeaAuthInitResponse>('/linxea/auth/initiate', { login, password, remember }).then(r => r.data),
 }
 
 // --- CIC and Crédit Mutuel online banking (livrets the PSD2 connection does not expose) ---

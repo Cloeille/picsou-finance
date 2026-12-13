@@ -1408,7 +1408,8 @@
       "caisseEpargne": "Current account, Livret A, LDDS, PEL, LEP, PER, life insurance, loans and cards at Caisse d'Epargne",
       "banquePopulaire": "Current account, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposit, cooperative shares, PER, and personal and home loans at Banque Populaire",
       "lbp": "Current account, Livret A and LEP at La Banque Postale",
-      "bnp": "Current accounts, savings, securities and life insurance at BNP Paribas or Hello bank!"
+      "bnp": "Current accounts, savings, securities and life insurance at BNP Paribas or Hello bank!",
+      "linxea": "Sync your Linxea life insurance and PER contracts."
     },
     "categories": {
       "all": "All",
@@ -2582,7 +2583,40 @@
       "cryptoAndWealth": "Crypto & Wealth",
       "imports": "Imports & Visibility"
     },
-    "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
+    "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically.",
+    "linxea": {
+      "title": "Linxea",
+      "login": "Identifier (e-mail or client number)",
+      "password": "Password",
+      "otpCode": "Code received by e-mail",
+      "otpPrompt": "Enter the 6-digit code Linxea just sent you by e-mail. Picsou asks Linxea to remember this device for 30 days.",
+      "connect": "Connect",
+      "connecting": "Connecting…",
+      "validate": "Validate code",
+      "validating": "Validating…",
+      "sync": "Sync",
+      "queued": "Sync queued…",
+      "syncing": "Syncing…",
+      "syncSuccess": "Contracts synced.",
+      "clearSession": "Disconnect",
+      "noSession": "No active session",
+      "sessionActive": "Session active",
+      "remember": "Remember my credentials (encrypted)",
+      "credentialsRemembered": "Credentials remembered (encrypted): Picsou logs in again by itself when the session expires, with no code while Linxea remembers the device (30 days). Disconnect to forget them.",
+      "scope": "Syncs your Linxea life insurance and PER contracts (Linxea Vie, Linxea Spirit PER…): supports, valuation, past values and operations. A code is sent by e-mail on the first login, then Linxea remembers the device for 30 days.",
+      "errors": {
+        "tooManyAttempts": "Linxea blocked further attempts. Try again later.",
+        "invalidCredentials": "Linxea rejected the identifier or password.",
+        "mfaTypeUnsupported": "Linxea asks for a second factor other than the e-mail code, which Picsou cannot handle.",
+        "authAttemptExpired": "The authentication attempt expired. Start again.",
+        "sessionExpired": "The Linxea session expired. Reconnect to resume syncing.",
+        "portfolioIncomplete": "Linxea returned incomplete contracts. Your existing data was kept.",
+        "formatChanged": "The Linxea website format changed. Your existing data was kept.",
+        "invalidData": "Linxea returned invalid contract data. Your existing data was kept.",
+        "serverError": "Linxea is temporarily unavailable. Please try again.",
+        "invalidCode": "Incorrect code. Check it and enter it again."
+      }
+    }
   },
   "settings": {
     "title": "Settings",
