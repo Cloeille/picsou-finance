@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -185,6 +185,38 @@ since it started. A newer login's credentials survive an older rejection. The me
 new credentials after rejection. `SESSION_EXPIRED` also makes the session inactive but keeps the
 credentials for reconnect. Other sync failures leave the session active for retry.
 
+**Refused logins** (shared with Crédit Mutuel Épargne Salariale, in `euro_info.rs` and the
+Python `euro_information` client alike). Every error banner of the refused page (`blocmsg err` or
+`blocmsg alerte`) is read, a notice above the refusal included, except a banner the login page
+already showed: a standing notice is not why this login was refused, and a "bloqué" in it must
+not make the backend forget a password. A wrong login or password, or a locked access (`bloqué`,
+`pas autorisé à accéder à ce service`), is `INVALID_CREDENTIALS`, worded "rejected the …
+password, or locked the access": the stored password is forgotten, never replayed against an
+access the site locks. Any other banner is `ACTION_REQUIRED`: the member logs in once on the
+bank's website to see why.
+
+When the login form comes back without a banner of its own, the visible text the refused page
+shows that the login page did not is read the same way, with a locked access matched only as the
+access itself (`accès est bloqué`, `accès bloqué`…), since a help panel can say "carte bloquée".
+Crédit Mutuel Épargne Salariale answers a wrong code this way, with "Votre code d'accès est
+inconnu ou votre mot de passe est faux." in no banner at all: `INVALID_CREDENTIALS`. No such
+text, or text the connector does not know, is `ACTION_REQUIRED`. These cases used to read as
+`UPSTREAM_FORMAT_CHANGED` and sent "broken connector" reports (#1170) for what was the bank
+refusing; like that code, `ACTION_REQUIRED` leaves the session active. A redirect back to the
+login form without a banner of its own stays `INVALID_CREDENTIALS`, the way the site answers a
+wrong password once the form is accepted. Only a page with no banner that is neither the login
+form nor the customer space is `UPSTREAM_FORMAT_CHANGED`.
+
+The banners reach the log, truncated to 200 characters, and the new text of a refused page
+without one, truncated to 300. The login and password the member typed, e-mail addresses and
+digits (a customer number) are masked; another name is not. Visible text leaves out script and
+style bodies and comments, an unclosed one included, and reads a `>` inside a quoted attribute
+as part of the tag.
+
+Every `UPSTREAM_FORMAT_CHANGED` of the in-process connector logs its reason ("Euro-Information
+site format changed: …"), as the Python sidecars already did: the messages name a step, a status
+or a row label, never the customer's data. Before, the desktop log only said the sync failed.
+
 Pending second factors hold plaintext credentials in memory for ten minutes. A task runs every
 minute to remove expired entries even without another login. Completing an expired attempt also
 removes its credentials immediately. Unexpired attempts remain available for SMS correction.
@@ -199,7 +231,8 @@ Transient upstream failures report `FAILED` without requiring another login.
 
 Terminal phone-confirmation polling failures withdraw the confirmation request. HTTP 429 and 5xx
 report `UPSTREAM_UNAVAILABLE`. Redirects and authentication errors report `AUTH_ATTEMPT_EXPIRED`.
-Unexpected responses or states report `UPSTREAM_FORMAT_CHANGED`.
+Unexpected responses or states report `UPSTREAM_FORMAT_CHANGED`; an unknown state is named in
+the log (`state=...`).
 
 **Daily sync limit**: CIC asks its customers to confirm on the phone again every 24 hours, with
 no remembered device. The daily 08:00 re-login therefore only gets through within a day of the

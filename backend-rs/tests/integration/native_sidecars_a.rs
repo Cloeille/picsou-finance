@@ -22,6 +22,8 @@ use serde_json::{Map, Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+mod euro_info_login;
+
 fn d(s: &str) -> Decimal {
     s.parse().expect("valid decimal literal")
 }
@@ -1190,6 +1192,49 @@ async fn cmes_mobile_confirmation_remembered_device_and_unattended_withdrawal() 
         (bad_code.status, bad_code.detail.as_str()),
         (StatusCode::BAD_REQUEST, "INVALID_OTP")
     );
+}
+
+#[tokio::test]
+async fn an_unknown_confirmation_state_is_named_in_the_log() {
+    let bank = MockServer::start().await;
+    let fake = Arc::new(CmesFakeSite {
+        second_factor: "mobile",
+        poll_calls: AtomicUsize::new(0),
+        poll_states: vec!["REFUSED"],
+        cancelled: AtomicUsize::new(0),
+        dashboard_status: 200,
+    });
+    Mock::given(wiremock::matchers::any())
+        .respond_with(CmesResponder(fake.clone()))
+        .mount(&bank)
+        .await;
+    let mut site = cmes::default_site(&bank.uri());
+    site.app_validation_poll = Duration::ZERO;
+    let cmes_sidecar = NativeCmes::with_site(site);
+    let init = cmes_sidecar
+        .call(
+            Method::POST,
+            "/initiate",
+            json!({"login": "12345678", "password": "secret"}),
+        )
+        .await
+        .unwrap();
+    let pid = init["processId"].as_str().unwrap().to_owned();
+    let (logs, _capture) = euro_info_login::capture_logs();
+
+    let err = cmes_sidecar
+        .call(
+            Method::POST,
+            "/complete",
+            json!({"processId": pid, "code": Value::Null}),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.detail, "UPSTREAM_FORMAT_CHANGED");
+    assert_eq!(fake.cancelled.load(Ordering::SeqCst), 1);
+    let text = logs.text();
+    assert!(text.contains("unknown state (state=REFUSED)"), "{text}");
 }
 
 #[tokio::test]

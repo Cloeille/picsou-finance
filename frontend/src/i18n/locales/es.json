@@ -1893,8 +1893,8 @@
       "scope": "Sincroniza tus planes de ahorro salarial de Crédit Mutuel o CIC (PEE, PEG, PERCOL) y los fondos que contienen: participaciones, valor liquidativo y plusvalía.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera antes de volver a intentarlo.",
-        "invalidCredentials": "Usuario o contraseña incorrectos.",
-        "actionRequired": "El sitio necesita que hagas algo primero (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web y vuelve a intentarlo.",
+        "invalidCredentials": "Usuario o contraseña incorrectos. Puede que el banco también haya bloqueado el acceso: compruébalo en su sitio antes de volver a intentarlo.",
+        "actionRequired": "El banco rechazó el inicio de sesión sin un motivo que Picsou pueda leer, o necesita que hagas algo en su sitio (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web para ver el motivo y vuelve a intentarlo.",
         "mfaTypeUnsupported": "El sitio pidió un Digipass o Safetrans, que Picsou no puede gestionar. Elige la confirmación móvil o el SMS en tus ajustes de seguridad.",
         "appValidationTimeout": "La confirmación móvil no se aprobó a tiempo. Vuelve a empezar.",
         "appValidationCancelled": "La confirmación móvil se rechazó en la app.",
@@ -1932,8 +1932,8 @@
       "scope": "Sincroniza tus cuentas corrientes y de ahorro de CIC o Crédit Mutuel (Livret A, LDDS, PEL…), que la conexión bancaria PSD2 no devuelve. Solo saldos.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera antes de volver a intentarlo.",
-        "invalidCredentials": "Número de cliente o contraseña no válidos. Comprueba también el banco elegido.",
-        "actionRequired": "El sitio necesita que hagas algo primero (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web y vuelve a intentarlo.",
+        "invalidCredentials": "Número de cliente o contraseña no válidos. Comprueba también el banco elegido. Puede que el banco también haya bloqueado el acceso: compruébalo en su sitio antes de volver a intentarlo.",
+        "actionRequired": "El banco rechazó el inicio de sesión sin un motivo que Picsou pueda leer, o necesita que hagas algo en su sitio (aceptar condiciones, completar tus datos de contacto). Inicia sesión una vez en el sitio web para ver el motivo y vuelve a intentarlo.",
         "mfaTypeUnsupported": "El sitio pidió un Digipass o Safetrans, que Picsou no puede gestionar. Elige la confirmación móvil o el SMS en tus ajustes de seguridad.",
         "appValidationTimeout": "La confirmación móvil no se aprobó a tiempo. Vuelve a empezar.",
         "appValidationCancelled": "La confirmación móvil se rechazó en la app.",
