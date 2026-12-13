@@ -35,7 +35,7 @@ import {
 import { useConnectorError } from "@/features/sync/use-connector-error"
 import { extractTypedErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from "@/lib/connector-report"
 import { getErrorCode, getErrorDetail, getErrorStatus } from "@/lib/errors"
-import type { BpceAuthInitResponse, BpceSessionStatus, CaisseEpargneSessionStatus } from "@/types/api"
+import type { BpceAuthInitResponse, CaisseEpargneSessionStatus } from "@/types/api"
 
 /**
  * `KEYPAD` is a pop-up showing the bank's virtual keypad: the user reads the
@@ -155,9 +155,8 @@ export type BpceProviderId = "caisseEpargne" | "banquePopulaire"
 export interface BpceLoginApi {
   initiateAuth: (customerId: string, region: string) => Promise<BpceAuthInitResponse>
   sendKeypad: (processId: string, positions: number[]) => Promise<unknown>
-  getStatusWithin: (timeoutMs: number) => Promise<BpceSessionStatus>
-  /** One status per connection of the member. */
-  listSessions: () => Promise<CaisseEpargneSessionStatus[]>
+  /** One status per connection of the member; `timeoutMs` bounds a read made outside the query cache. */
+  listSessions: (timeoutMs?: number) => Promise<CaisseEpargneSessionStatus[]>
   /** No id removes every connection. */
   clearSession: (sessionId?: number) => Promise<unknown>
 }
@@ -219,6 +218,10 @@ export function BpceSessionPanel({
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   // When the completion request was lost: the waiting card stays and the session is polled.
   const [lostCompletionAt, setLostCompletionAt] = useState<number | null>(null)
+  // The ids of the connections stored when the attempt started, null when the list was not read
+  // yet. A login always stores a new row (a replaced connection is deleted first, ids are never
+  // reused), so a row outside this set is this attempt's, whatever the other connections are.
+  const [knownConnectionIds, setKnownConnectionIds] = useState<ReadonlySet<number> | null>(null)
   // Synchronous guard: state updates are async, so a fast double click could
   // otherwise reach the bank twice.
   const submitting = useRef(false)
@@ -313,12 +316,15 @@ export function BpceSessionPanel({
         return
       }
       const readStartedAt = Date.now()
+      // A connection that was already active makes the aggregate status active before this
+      // login is stored: only a connection this attempt did not start with confirms it.
       void api
-        .getStatusWithin(LOST_COMPLETION_READ_TIMEOUT_MS)
-        .then((data) => {
+        .listSessions(LOST_COMPLETION_READ_TIMEOUT_MS)
+        .then((rows) => {
           if (cancelled || attempt !== authAttempt.current) return
           if (Date.now() - readStartedAt >= LOST_COMPLETION_READ_TIMEOUT_MS) return
-          if (!data?.isActive) return
+          if (!knownConnectionIds || !Array.isArray(rows)) return
+          if (!rows.some((row) => row.id != null && !knownConnectionIds.has(row.id))) return
           cancelled = true
           clearInterval(timer)
           setError(null)
@@ -332,7 +338,7 @@ export function BpceSessionPanel({
       cancelled = true
       clearInterval(timer)
     }
-  }, [api, key, lostCompletionAt, setError, startFirstSync, t])
+  }, [api, key, knownConnectionIds, lostCompletionAt, setError, startFirstSync, t])
 
   const connected = status.data?.isActive === true
   if (confirmingDisconnect && !connected && !logout.isPending) {
@@ -343,12 +349,8 @@ export function BpceSessionPanel({
   const isSyncing = syncStatus === "QUEUED" || syncStatus === "RUNNING"
   // A connection only turns inactive through a failed sync, so a member with none active but
   // some left still has a sync state: they stay listed and can be removed.
-  const sessions = useBpceSessions(
-    provider,
-    api.listSessions,
-    status.dataUpdatedAt,
-    connected || syncStatus !== "IDLE",
-  )
+  const sessionsEnabled = connected || syncStatus !== "IDLE"
+  const sessions = useBpceSessions(provider, api.listSessions, status.dataUpdatedAt, sessionsEnabled)
   const disconnectOne = useBpceClearSession(provider, api.clearSession)
   const requestingSync = sync.isPending || isSyncing
   const backgroundError =
@@ -367,11 +369,19 @@ export function BpceSessionPanel({
         ? extractTypedErrorCode(status.error)
         : null
 
+  // The aggregate stays FAILED while another connection is failed, so the login this attempt
+  // stored also counts as synced once its own row is.
+  const attemptSynced =
+    syncStatus === "SUCCESS"
+    || (knownConnectionIds !== null
+      && (Array.isArray(sessions.data) ? sessions.data : []).some(
+        (row) => row.id != null && !knownConnectionIds.has(row.id) && row.syncStatus === "SUCCESS",
+      ))
   useEffect(() => {
-    if (syncStatus !== "SUCCESS" || !notifyConnectedOnSuccess.current) return
+    if (!attemptSynced || !notifyConnectedOnSuccess.current) return
     notifyConnectedOnSuccess.current = false
     onConnected?.()
-  }, [onConnected, syncStatus])
+  }, [attemptSynced, onConnected])
 
   useEffect(() => {
     if (authState !== "AWAITING_APP") return
@@ -437,6 +447,11 @@ export function BpceSessionPanel({
     authAttempt.current += 1
     firstSyncStarted.current = false
     setLostCompletionAt(null)
+    setKnownConnectionIds(
+      sessionsEnabled && sessions.data === undefined
+        ? null
+        : new Set((sessions.data ?? []).flatMap((row) => (row.id == null ? [] : [row.id]))),
+    )
     setError(null)
     setAuthState("SUBMITTING")
     try {

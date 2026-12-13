@@ -24,6 +24,9 @@ vi.mock('react-i18next', () => {
 
 const { BanquePopulaireTab } = await import('./BanquePopulaireTab')
 
+/** The connection a login stores: an id the member did not have before it. */
+const NEW_CONNECTION = { id: 7, isActive: true, syncStatus: 'RUNNING', identifierHint: '678' }
+
 const DISCONNECTED = {
   isActive: false,
   syncStatus: 'IDLE',
@@ -326,8 +329,10 @@ describe('BanquePopulaireTab', () => {
   it('keeps waiting when the completion is lost, then queues the first sync once the session is live', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let live = false
-    apiGet.mockImplementation(async () => ({
-      data: live ? { ...DISCONNECTED, isActive: true, syncStatus: 'RUNNING' } : DISCONNECTED,
+    apiGet.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/sessions')
+        ? live ? [{ ...DISCONNECTED, ...NEW_CONNECTION }] : []
+        : live ? { ...DISCONNECTED, isActive: true, syncStatus: 'RUNNING' } : DISCONNECTED,
     }))
     apiPost.mockImplementation(async (url: string) => {
       if (url === '/banque-populaire/auth/initiate') return { data: INITIATED }
@@ -348,7 +353,7 @@ describe('BanquePopulaireTab', () => {
       await vi.advanceTimersByTimeAsync(3_000)
     })
     expect(screen.getByText('sync.banquePopulaire.securPassPrompt')).toBeInTheDocument()
-    expect(apiGet).toHaveBeenCalledWith('/banque-populaire/status', {
+    expect(apiGet).toHaveBeenCalledWith('/banque-populaire/sessions', {
       skipGlobalErrorRedirect: true,
       timeout: 10_000,
     })
