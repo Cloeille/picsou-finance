@@ -3,10 +3,13 @@
 //! opening a write transaction.
 
 mod client;
+mod history;
+
+use std::collections::HashSet;
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -20,6 +23,7 @@ use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::clip;
 use crate::ledger::model::{AccountType, HoldingDraft, YOMONI_LIFE_EXTERNAL_ID_PREFIX};
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::snapshots::NewSnapshot;
 use crate::ledger::{holdings, members, snapshots};
 use crate::routes::Routes;
 
@@ -547,16 +551,40 @@ async fn write_contract(
         })
         .collect();
     holdings::replace_all(&mut *conn, saved.id, &lines, now).await?;
-    snapshots::upsert(
-        conn,
-        saved.id,
-        c.total,
-        c.invested,
-        state.clock.today(),
-        now,
-    )
-    .await?;
+    let today = state.clock.today();
+    snapshots::upsert(&mut *conn, saved.id, c.total, c.invested, today, now).await?;
+    if let Some(history) = &c.history {
+        write_history(conn, saved.id, history, today, now).await?;
+    }
     Ok(true)
+}
+
+/// Adds the provider's past days the account has no snapshot for. Today stays the live sync's,
+/// and an existing day is never replaced: Picsou's own row for it, or a hand-typed one, wins.
+async fn write_history(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    history: &[history::HistoryPoint],
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> AppResult<()> {
+    let known: HashSet<NaiveDate> = snapshots::find_by_account(&mut *conn, account_id)
+        .await?
+        .into_iter()
+        .map(|s| s.date)
+        .collect();
+    let mut added = 0;
+    for point in history
+        .iter()
+        .filter(|p| p.date < today && !known.contains(&p.date))
+    {
+        let row = NewSnapshot::derived(account_id, point.date, point.balance, point.invested);
+        added += snapshots::insert_if_absent(&mut *conn, &row, now).await?;
+    }
+    if added > 0 {
+        tracing::info!("Yomoni: added {added} past balance snapshot(s) to account {account_id}");
+    }
+    Ok(())
 }
 
 /// Removes the member's stored Yomoni refresh token; imported accounts stay.
