@@ -1,6 +1,6 @@
 # Feature: Trade Republic Sync
 
-> Last updated: 2026-11-30 (fail closed on partial sub-account errors and keep WebSocket fragments across Ping/Pong)
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -126,6 +126,11 @@ it rejected using the untagged `current_price` column as a fallback.
 `TradeRepublicSyncService.importCsv()` parses a CSV file with columns `name,type,balance`. Accounts are deduplicated via a stable external ID derived from the name (`tr_csv_` prefix + slugified name).
 
 ### CSV transaction import
+
+The importer looks up existing cash and investment ids in groups of up to 256 rows
+for the signed-in member. It records each scheduled leg in memory so the next row
+also sees pending writes. A crypto leg already booked to the securities account
+still counts after a separate crypto account is added.
 
 `TradeRepublicSyncService.importTransactionsCsv()` parses the full Trade Republic transaction history CSV (exported from the TR app). It implements a **double-entry** pattern to reflect real cash flows without creating holdings positions:
 

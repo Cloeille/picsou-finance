@@ -1118,6 +1118,46 @@ async fn the_transactions_csv_books_both_legs_once_and_only_for_the_owner() {
 }
 
 #[tokio::test]
+async fn crypto_replay_recognizes_an_older_titres_leg_across_batches() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+    let accounts = upload(
+        &client,
+        "/api/tr/import",
+        "Cash TR,CHECKING,10\nCTO TR,COMPTE_TITRES,50",
+    )
+    .await
+    .json();
+    let path = format!(
+        "/api/tr/accounts/{}/transactions/import-csv",
+        accounts[0]["id"]
+    );
+    let trade = "2024-03-01T10:00:00Z,2024-03-01,CRYPTO,TRADING,BUY,COIN,Bitcoin,BTC,1,100,-100,0,0,EUR,,,,,old";
+    let first = upload(&client, &path, &export(&[trade])).await.json();
+    assert_eq!(first["inserted"], 2);
+    let crypto = upload(&client, "/api/tr/import", "Crypto TR,CRYPTO,100")
+        .await
+        .json();
+    assert_eq!(crypto[0]["type"], "CRYPTO");
+
+    let new = trade.replace(",old", ",new");
+    let mut batch = vec![new.as_str(); 257];
+    batch.push(trade);
+    let replay = upload(&client, &path, &export(&batch)).await.json();
+    assert_eq!(replay, json!({"inserted": 2, "skipped": 257, "nonEur": 0}));
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM \"transaction\" WHERE external_id = 'old_inv'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(count(&app, &format!("SELECT count(*) FROM \"transaction\" WHERE external_id = 'new_inv' AND account_id = {}", crypto[0]["id"])).await, 1);
+}
+
+#[tokio::test]
 async fn multiple_tax_wrapper_fr_entries_consolidate_into_one_pea_account() {
     let sidecar = MockServer::start().await;
     mount_session(
