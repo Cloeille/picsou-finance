@@ -1,6 +1,7 @@
 """Regression checks for published sidecar and image-test workflow coverage."""
 
 from collections import Counter
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,9 @@ BACKEND_CONFIG = ROOT / "backend-rs/src/config.rs"
 BASE_DOCKERFILE = "services/base/Dockerfile"
 
 
+# These fixtures are read-only for a test run. Keep one parse per workflow and one
+# dry run per image, even when several independent assertions inspect the same job.
+@cache
 def _load(path):
     with path.open(encoding="utf-8") as workflow:
         return yaml.safe_load(workflow)
@@ -72,30 +76,45 @@ def _sidecars_module():
     return module
 
 
+@cache
 def _inventory():
     return json.loads(_sidecars())
 
 
-def _legs():
+@cache
+def _batches():
     with tempfile.NamedTemporaryFile(mode="r") as output:
         _sidecars("--select", env={"ALL": "true", "FILES": "[]", "GITHUB_OUTPUT": output.name})
         return json.loads(dict(line.rstrip("\n").split("=", 1) for line in output)["matrix"])
 
 
+def _legs(batches):
+    return [{**batch, "service": service} for batch in batches for service in batch["services"]]
+
+
+def _run_batch(batch, fail=""):
+    """Run the workflow loop with a recording make, including its exit status."""
+    steps = _load(CI_WORKFLOW)["jobs"]["sidecar"]["steps"]
+    step = next(s for s in steps if "make test-sidecar" in s.get("run", ""))
+    values = {"${{ join(matrix.services, ' ') }}": " ".join(batch["services"]), "${{ matrix.arch }}": batch["arch"]}
+    env = {key: values[value] for key, value in step["env"].items()}
+    return subprocess.run(
+        ["bash", "-eo", "pipefail", "-c",
+         'make() { echo "make $*"; [[ "$2" != "SIDECAR=$FAIL" ]]; }\n' + step["run"]],
+        env={**os.environ, **env, "FAIL": fail},
+        text=True, capture_output=True,
+    )
+
+
+@cache
 def _sidecar_steps(service, arch="x86_64"):
-    """The sidecar matrix job's steps as they run for one service on one architecture."""
-    entry = next(item for item in _legs() if item["service"] == service and item["arch"] == arch)
-    job = _load(CI_WORKFLOW)["jobs"]["sidecar"]
-    steps = []
-    for step in job["steps"]:
-        condition = step.get("if")
-        if condition and condition != f"matrix.base == '{entry['base']}'":
-            continue
-        text = step.get("run", "")
-        for key, value in entry.items():
-            text = re.sub(r"\$\{\{ matrix\." + key + r" \}\}", value, text)
-        steps.append(_expand(text))
-    return "\n".join(steps)
+    """Keep all job commands, but expand only the make call for this service."""
+    batch = next(b for b in _batches() if service in b["services"] and b["arch"] == arch)
+    result = _run_batch(batch)
+    result.check_returncode()
+    command = next(line for line in result.stdout.splitlines()
+                   if line.startswith("make ") and f"SIDECAR={service}" in line.split())
+    return _run_commands(_load(CI_WORKFLOW)["jobs"]["sidecar"]) + "\n" + _expand(command)
 
 
 class SidecarWorkflowInventoryTest(unittest.TestCase):
@@ -380,7 +399,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         # build the manifest but cannot provide this runtime guarantee.
         job = _load(CI_WORKFLOW)["jobs"]["sidecar"]
         self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
-        legs = {(leg["service"], leg["arch"]): leg["runner"] for leg in _legs()}
+        legs = {(leg["service"], leg["arch"]): leg["runner"] for leg in _legs(_batches())}
         self.assertEqual(
             {service for service, arch in legs if arch == "aarch64"},
             {entry["service"] for entry in _inventory() if entry["base"] == "camoufox"},
@@ -768,7 +787,7 @@ def _selected(jobs, path):
     filtered = set(json.loads(selection["jobs"]))
     if "sidecar" not in filtered:
         return filtered
-    legs = json.loads(selection["matrix"])
+    legs = _legs(json.loads(selection["matrix"]))
     return (filtered - {"sidecar"}) | {
         f"sidecar:{leg['service']}" if leg["arch"] == "x86_64" else f"sidecar:{leg['service']}:arm64"
         for leg in legs
@@ -855,7 +874,7 @@ class CiJobSelectionTest(unittest.TestCase):
         self.assertIn("frontend", json.loads(draft["jobs"]))
         # Without the path filter every job runs, so the sidecar matrix stays full.
         huge = _select_sidecars([], every=True, changes=(), draft=True)
-        self.assertEqual(json.loads(huge["matrix"]), _legs())
+        self.assertEqual(json.loads(huge["matrix"]), _batches())
         ready = _select_sidecars(["services/sofidy-auth/main.py"], changes=every)
         self.assertTrue(_sidecars_module().DRAFT_SKIPPED <= set(json.loads(ready["jobs"])))
         self.assertTrue(DESKTOP_JOBS <= NON_BLOCKING)
@@ -871,8 +890,8 @@ class CiJobSelectionTest(unittest.TestCase):
 
     def test_runs_without_a_file_list_select_every_sidecar(self):
         everything = _select_sidecars([], every=True, changes=())
-        self.assertEqual(json.loads(everything["matrix"]), _legs())
-        self.assertEqual(len(_legs()), len(_inventory()) + 4)
+        self.assertEqual(json.loads(everything["matrix"]), _batches())
+        self.assertEqual(len(_legs(_batches())), len(_inventory()) + 4)
         self.assertEqual(_select_sidecars([], changes=["frontend"]), {"jobs": '["frontend"]', "matrix": "[]"})
         removed = _select_sidecars(["services/gone-auth/main.py"], changes=["workflow-inventory", "sidecar"])
         self.assertEqual(removed, {"jobs": '["workflow-inventory"]', "matrix": "[]"})
@@ -977,10 +996,48 @@ class CiJobSelectionTest(unittest.TestCase):
                 legs = {job for job in _selected(jobs, f"services/{service}/test_main.py") if job.startswith("sidecar:")}
                 arm = {f"sidecar:{service}:arm64"} if _sidecar_base(service) == "camoufox" else set()
                 self.assertEqual(legs, {f"sidecar:{service}"} | arm)
-        both = json.loads(_select_sidecars(["services/tr-auth/main.py", "services/cic-auth/main.py"])["matrix"])
+        both = _legs(json.loads(_select_sidecars(["services/tr-auth/main.py", "services/cic-auth/main.py"])["matrix"]))
         self.assertEqual([(leg["service"], leg["arch"]) for leg in both], [("cic-auth", "x86_64"), ("tr-auth", "x86_64")])
         mixed = _select_sidecars(["services/tr-auth/main.py", "services/base/requirements.txt"])
-        self.assertEqual(json.loads(mixed["matrix"]), _legs())
+        self.assertEqual(json.loads(mixed["matrix"]), _batches())
+
+    def test_batches_build_each_image_once_per_native_architecture_on_its_own_base(self):
+        batches = _batches()
+        expected = Counter(
+            (s["base"], arch, s["service"]) for s in _inventory()
+            for arch in (["x86_64", "aarch64"] if s["base"] == "camoufox" else ["x86_64"])
+        )
+        sizes = Counter((base, arch) for base, arch, _ in expected)
+        self.assertEqual(len(batches), sum((count + 3) // 4 for count in sizes.values()))
+        actual = Counter()
+        for batch in batches:
+            self.assertTrue(1 <= len(batch["services"]) <= 4)
+            run = _run_batch(batch)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            commands = [line for line in run.stdout.splitlines() if line.startswith("make ")]
+            self.assertEqual(commands, [
+                f"make test-sidecar SIDECAR={name} ARCH={batch['arch']} SKIP_BASE_BUILD=1"
+                for name in batch["services"]
+            ])
+            actual.update((batch["base"], batch["arch"], name) for name in batch["services"])
+        self.assertEqual(actual, expected)
+
+    def test_a_folder_cannot_be_split_into_two_image_tests(self):
+        selector = _sidecars_module()
+        with tempfile.TemporaryDirectory() as directory:
+            selector.ROOT = Path(directory)
+            folder = selector.ROOT / "services" / "first-auth second-auth"
+            folder.mkdir(parents=True)
+            (folder / "Dockerfile").write_text("ARG SIDECAR_BASE=picsou-sidecar-python\n", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "invalid sidecar name"):
+                selector.select(True, [])
+
+    def test_a_failed_image_fails_the_batch_without_hiding_the_other_results(self):
+        batch = next(b for b in _batches() if len(b["services"]) >= 3)
+        run = _run_batch(batch, fail=batch["services"][1])
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn(f"SIDECAR={batch['services'][-1]} ", run.stdout)
+        self.assertNotEqual(_run_batch({**batch, "services": []}).returncode, 0)
 
     def test_a_new_connector_folder_joins_ci_and_publishing_without_a_workflow_change(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1075,7 +1132,7 @@ class CiJobSelectionTest(unittest.TestCase):
             "frontend": ("make lint-frontend",),
             "e2e": ("make test-e2e",),
             "sidecar-base": ("make test-sidecar-base SKIP_BASE_BUILD=1",),
-            "sidecar": ("make test-sidecar SIDECAR=${{ matrix.service }} ARCH=${{ matrix.arch }} SKIP_BASE_BUILD=1",),
+            "sidecar": ('make test-sidecar SIDECAR="$service" ARCH="$ARCH" SKIP_BASE_BUILD=1 || failed=1',),
             "compose-sidecar-build": ('make build SERVICES="tr-auth bourso-auth amex-auth"',),
         }
         for job, commands in expected.items():
@@ -1188,6 +1245,35 @@ class CiJobSelectionTest(unittest.TestCase):
         running = [name for name, job in jobs.items() if "test:e2e" in _run_commands(job)]
 
         self.assertEqual(running, ["e2e"])
+
+    def test_only_the_ci_probe_installs_chromium_and_only_branches_save_it(self):
+        steps = _load(CI_WORKFLOW)["jobs"]["e2e"]["steps"]
+        restore, save = [s for s in steps if s.get("with", {}).get("path") == "~/.cache/ms-playwright"]
+        self.assertIn("playwright-core/browsers.json", restore["with"]["key"])
+        self.assertTrue(restore["uses"].startswith("actions/cache/restore@"))
+        self.assertTrue(save["uses"].startswith("actions/cache/save@"))
+        self.assertEqual(save["with"]["key"], "${{ steps.browsers.outputs.cache-primary-key }}")
+        self.assertEqual(save["if"], "github.event_name == 'push' && github.ref_type == 'branch' "
+                         "&& steps.browsers.outputs.cache-hit != 'true'")
+        install = next(s for s in steps if "playwright install --only-shell chromium" in s.get("run", ""))
+        probe = next(s for s in steps if s.get("id") == "chromium-probe")
+        suite = next(s for s in steps if s.get("run") == "make test-e2e")
+        order = [steps.index(s) for s in (restore, install, probe, save, suite)]
+        self.assertEqual(order, sorted(order))
+        local = _expand("make test-e2e PLAYWRIGHT_READY=0")
+        ci = _expand(f"make test-e2e PLAYWRIGHT_READY={suite['env']['PLAYWRIGHT_READY']}")
+        self.assertIn("playwright install", local)
+        self.assertNotIn("playwright install", ci)
+        for commands in (local, ci):
+            self.assertEqual(commands.count("VITE_DEMO_MODE=true bun run test:e2e"), 1)
+
+    def test_precompressed_installers_keep_their_files_without_recompression(self):
+        ci = _load(CI_WORKFLOW)["jobs"]
+        release = _load(ROOT / ".github/workflows/desktop-release.yml")["jobs"]
+        for job in (ci["desktop-windows"], ci["desktop-macos"], release["build"]):
+            upload, = [s["with"] for s in job["steps"] if "upload-artifact@" in s.get("uses", "")]
+            self.assertEqual(upload["compression-level"], 0)
+            self.assertEqual(upload["if-no-files-found"], "error")
 
     def test_frontend_jobs_restore_bun_downloads_before_installing(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
