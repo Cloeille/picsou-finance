@@ -62,6 +62,22 @@ describe('AmexAutoReconnect', () => {
     expect(screen.queryByText(LABEL)).toBeNull()
   })
 
+  it('stays available to opt out when the session lapsed but the login is still stored', async () => {
+    apiGet.mockResolvedValue({
+      data: { ...ACTIVE, isActive: false, syncStatus: 'FAILED', lastSyncError: 'SESSION_EXPIRED', autoReconnect: true },
+    })
+    apiDelete.mockResolvedValue({ data: { ...ACTIVE, isActive: false, autoReconnect: false } })
+    renderIt()
+    const box = await screen.findByRole('checkbox', { name: LABEL })
+    expect(box).toBeChecked()
+
+    apiGet.mockResolvedValue({ data: { ...ACTIVE, isActive: false, autoReconnect: false } })
+    fireEvent.click(box)
+
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith('/amex/auto-reconnect'))
+    await waitFor(() => expect(screen.queryByText(LABEL)).toBeNull())
+  })
+
   it('is unchecked by default and shows no form', async () => {
     apiGet.mockResolvedValue({ data: { ...ACTIVE, autoReconnect: false } })
     renderIt()

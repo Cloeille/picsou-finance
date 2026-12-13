@@ -15,9 +15,11 @@ import {
 import { extractErrorMessage } from "@/lib/errors"
 
 /**
- * Opt-in "automatic reconnection" of the AMEX session. Shown only to a connected member on an
- * install that reports `autoReconnect` (server/Docker, never the desktop app). The stored
- * password is write-only: the API never returns it, so the form always starts empty.
+ * Opt-in "automatic reconnection" of the AMEX session. Shown on an install that reports
+ * `autoReconnect` (server/Docker, never the desktop app), to a connected member or to one whose
+ * session lapsed but still holds a stored login (a relogin that needs a code or failed
+ * temporarily keeps it), so the member can always opt out. The stored password is write-only:
+ * the API never returns it, so the form always starts empty.
  */
 export function AmexAutoReconnect() {
   const { t } = useTranslation()
@@ -30,7 +32,7 @@ export function AmexAutoReconnect() {
   const [error, setError] = useState<string | null>(null)
 
   const stored = status.data?.autoReconnect
-  if (status.data?.isActive !== true || stored === undefined) return null
+  if (stored === undefined || (!stored && status.data?.isActive !== true)) return null
 
   const busy = enable.isPending || disable.isPending
   const failure = (value: unknown) => setError(extractErrorMessage(value, t("sync.amex.autoReconnect.error")))
