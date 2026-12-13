@@ -1,14 +1,13 @@
 import { useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { useQuery } from '@tanstack/react-query'
 import { Check, CircleNotch } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { AlertBanner } from '@/components/shared/AlertBanner'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
-import { oauthConsentApi } from '@/features/oauthConsent/api'
+import { useConsentInfo } from '@/features/oauthConsent/hooks'
 import { scopeGroup, scopeI18nKey } from '@/features/accessKeys/scopes'
 
 // One accessible checkbox for a single requested scope. Unlike the access-key create dialog's
@@ -74,12 +73,7 @@ export function ConsentPage() {
   const scopeParam = searchParams.get('scope') ?? ''
   const state = searchParams.get('state') ?? ''
 
-  const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['oauthConsentInfo', clientId, scopeParam, state],
-    queryFn: () => oauthConsentApi.getConsentInfo({ clientId, scope: scopeParam, state }),
-    enabled: !!clientId,
-    retry: false,
-  })
+  const { data, isLoading, isError, error } = useConsentInfo({ clientId, scope: scopeParam, state })
 
   // Every requested scope starts pre-approved (standard consent-screen UX) — the user opts OUT
   // of a scope by unchecking it, rather than having to opt into everything from scratch. Synced

@@ -9,7 +9,8 @@ use super::catch_up::DAILY_BANK_SYNC;
 use crate::AppState;
 use crate::market::runners::{
     SqlAppSettings, isin_ticker_repair, link_manual_holding_isins, price_backfill,
-    price_fx_cleanup, rewrite_isin_history, schedule_security_profile_recheck,
+    price_fx_cleanup, rewrite_isin_history, schedule_isin_share_profile_recheck,
+    schedule_security_profile_recheck,
 };
 
 /// Runs the full startup sequence (sync DB recovery/gates followed by background maintenance) in
@@ -32,6 +33,7 @@ pub async fn on_startup(state: &AppState) -> anyhow::Result<()> {
 /// 2. `market::runners::price_fx_cleanup` (`@Order(0)`) — one-shot FX purge behind `app_setting`.
 ///    Must complete before `run_startup_sync` (`@Order(1)`) or early HTTP requests write snapshots.
 /// 3. `market::runners::schedule_security_profile_recheck` — pure-DB one-shot recheck flag.
+/// 4. `market::runners::schedule_isin_share_profile_recheck` — pure-DB one-shot recheck flag.
 ///
 /// Makes zero external network calls.
 pub async fn on_startup_sync(state: &AppState) -> anyhow::Result<()> {
@@ -43,6 +45,9 @@ pub async fn on_startup_sync(state: &AppState) -> anyhow::Result<()> {
     }
     if let Err(e) = schedule_security_profile_recheck(state).await {
         tracing::error!("Security profile recheck scheduling failed: {e}");
+    }
+    if let Err(e) = schedule_isin_share_profile_recheck(state).await {
+        tracing::error!("ISIN share profile recheck scheduling failed: {e}");
     }
     Ok(())
 }

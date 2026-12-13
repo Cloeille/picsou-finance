@@ -254,9 +254,10 @@ pub async fn remove_password(
     }
     delete_mfa(&mut tx.as_handle(), user.id).await?;
     crate::db::query(
-        "UPDATE app_user SET password_hash = '', token_version = token_version + 1, updated_at = now() WHERE id = $1",
+        "UPDATE app_user SET password_hash = '', token_version = token_version + 1, updated_at = $2 WHERE id = $1",
     )
     .bind(user.id)
+    .bind(state.clock.now())
     .execute(&mut tx)
     .await?;
     crate::db::query(
@@ -320,10 +321,11 @@ pub async fn set_password(
     }
     let hash = password::hash(&request.new_password.unwrap_or_default()).await?;
     crate::db::query(
-        "UPDATE app_user SET password_hash = $2, token_version = token_version + 1, updated_at = now() WHERE id = $1",
+        "UPDATE app_user SET password_hash = $2, token_version = token_version + 1, updated_at = $3 WHERE id = $1",
     )
     .bind(user.id)
     .bind(hash)
+    .bind(state.clock.now())
     .execute(&mut tx)
     .await?;
     crate::db::query(

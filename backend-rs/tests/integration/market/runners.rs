@@ -5,7 +5,7 @@ use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::AccountType;
 use picsou::market::runners::{
     AppSettings, SqlAppSettings, isin_ticker_repair, price_backfill, price_fx_cleanup,
-    schedule_security_profile_recheck,
+    schedule_isin_share_profile_recheck, schedule_security_profile_recheck,
 };
 use picsou::testing::TestApp;
 use serde_json::json;
@@ -625,4 +625,128 @@ async fn profile_recheck_caps_recent_last_attempt_at_so_batch_zero_is_immediatel
         .await
         .unwrap();
     assert_eq!(updated, ("OK".to_owned(), Some("FR".to_owned()), Some(now)));
+}
+
+#[tokio::test]
+async fn isin_share_recheck_makes_no_data_profiles_held_under_their_isin_due_once() {
+    use std::collections::BTreeSet;
+    use wiremock::matchers::query_param;
+
+    let yahoo = MockServer::start().await;
+    let boursorama = MockServer::start().await;
+    let justetf = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/finance/search"))
+        .and(query_param("q", "FR0000121014"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "quotes": [{
+                "symbol": "MC.PA",
+                "quoteType": "EQUITY",
+                "isYahooFinance": true,
+                "sector": "Consumer Cyclical"
+            }]
+        })))
+        .mount(&yahoo)
+        .await;
+
+    let app = TestApp::builder()
+        .with_admin()
+        .env("YAHOO_FINANCE_BASE_URL", yahoo.uri())
+        .env("BOURSORAMA_BASE_URL", boursorama.uri())
+        .env("JUSTETF_BASE_URL", justetf.uri())
+        .spawn()
+        .await;
+    // TestApp runs the startup runners on the empty database, this pass among them; clear its
+    // flag to simulate an upgrade from a database whose profiles were written before the fix.
+    let claimed_at_startup = picsou::db::query(
+        "DELETE FROM app_setting WHERE setting_key = 'security_profile.isin_share_fix_v1_done'",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(claimed_at_startup, 1);
+
+    let now = app.state.clock.now();
+    let yesterday = now - chrono::Duration::days(1);
+    let long_ago = now - chrono::Duration::days(60);
+    // 1 and 2: lines held under their ISIN, looked up yesterday and left without data; 2 was
+    // never retried. 3: a ticker Yahoo does not chart, with its ISIN known. 4: a fund held under
+    // its ISIN that resolved. 5: already due. 6: no ISIN to search. The last three stay as they are.
+    picsou::db::query(
+        "INSERT INTO security_profile \
+         (id, ticker, asset_type, isin, status, last_attempt_at, refreshed_at, created_at, updated_at) VALUES \
+         (1, 'FR0000121014', 'UNKNOWN', 'FR0000121014', 'NO_DATA', $1, $1, $1, $1), \
+         (2, 'FR0000120271', 'UNKNOWN', 'FR0000120271', 'NO_DATA', NULL, $1, $1, $1), \
+         (3, 'RAW_ISIN', 'UNKNOWN', 'FR0013412020', 'NO_DATA', $1, $1, $1, $1), \
+         (4, 'FR0011550185', 'ETF', 'FR0011550185', 'OK', $1, $1, $1, $1), \
+         (5, 'NL0000235190', 'UNKNOWN', 'NL0000235190', 'NO_DATA', $2, $2, $2, $2), \
+         (6, 'NO_ISIN', 'UNKNOWN', NULL, 'NO_DATA', $1, $1, $1, $1)",
+    )
+    .bind(yesterday)
+    .bind(long_ago)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        schedule_isin_share_profile_recheck(&app.state)
+            .await
+            .unwrap(),
+        3
+    );
+
+    type RecheckTimestamps = (
+        String,
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    );
+    let due = now - chrono::Duration::days(31);
+    let rows: Vec<RecheckTimestamps> = picsou::db::query_as(
+        "SELECT ticker, refreshed_at, last_attempt_at FROM security_profile ORDER BY id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("FR0000121014".to_owned(), Some(due), Some(due)),
+            ("FR0000120271".to_owned(), Some(due), None),
+            ("RAW_ISIN".to_owned(), Some(due), Some(due)),
+            ("FR0011550185".to_owned(), Some(yesterday), Some(yesterday)),
+            ("NL0000235190".to_owned(), Some(long_ago), Some(long_ago)),
+            ("NO_ISIN".to_owned(), Some(yesterday), Some(yesterday)),
+        ]
+    );
+
+    // The lines that know their ISIN are due at once: the next pass looks them up, where
+    // yesterday's lookup alone keeps the line without an ISIN waiting.
+    let tickers = BTreeSet::from([
+        "FR0000121014".to_owned(),
+        "RAW_ISIN".to_owned(),
+        "NO_ISIN".to_owned(),
+    ]);
+    let refreshed = app
+        .state
+        .accounts
+        .analysis
+        .profile_runner
+        .refresh_stale(&app.state.db, &tickers, 10)
+        .await;
+    assert_eq!(refreshed, 2);
+    let status: String =
+        picsou::db::query_scalar("SELECT status FROM security_profile WHERE id = 1")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(status, "OK");
+
+    // A second run is a no-op once the flag is claimed.
+    assert_eq!(
+        schedule_isin_share_profile_recheck(&app.state)
+            .await
+            .unwrap(),
+        0
+    );
 }

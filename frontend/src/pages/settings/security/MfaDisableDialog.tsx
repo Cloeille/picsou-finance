@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { CircleNotch } from '@phosphor-icons/react'
 import { useMfaDisable } from '@/features/mfa/hooks'
-import { getErrorStatus, getErrorDetail } from '@/lib/errors'
+import { getErrorStatus, getErrorDetail, formatApiError } from '@/lib/errors'
 
 export function MfaDisableDialog({
   open,
@@ -51,7 +51,7 @@ export function MfaDisableDialog({
     } catch (err: unknown) {
       const status = getErrorStatus(err)
       if (status === 400) setError(getErrorDetail(err) ?? t('auth.mfaInvalidCode'))
-      else setError(`${status ?? ''} — ${(err as { message?: string })?.message ?? 'Error'}`)
+      else setError(formatApiError(err, t))
     }
   }
 

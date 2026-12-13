@@ -16,7 +16,7 @@ connector turns that read into `CROWDFUNDING` and `CHECKING` accounts (issue #10
 
 `/api/premiere-brique` (see `backend-rs/docs/API.md`): `POST /auth` with the e-mail and password
 signs in through the sidecar and stores the session (the browser's cookies, encrypted) in
-`sidecar_session` (bank `PREMIERE_BRIQUE`, migration V167 / SQLite V14), then queues the first
+`sidecar_session` (bank `PREMIERE_BRIQUE`, migration V168 / SQLite V15), then queues the first
 import; `POST /sync`, `GET /status`, `DELETE /session`. No password is stored. The scheduled sync
 (`premiere-brique` in `member_sync`) reuses the session and never signs in: LPB's form carries a
 reCAPTCHA, so an expired session (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) ends it and waits for
@@ -113,7 +113,7 @@ loan. One browser runs at a time.
 ### Key files
 
 - `backend-rs/src/connectors/premiere_brique/` — routes, sign-in, import strategy, account mapping
-- `backend-rs/migrations/V167__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V14__premiere_brique_sidecar_session.sql`
+- `backend-rs/migrations/V168__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V15__premiere_brique_sidecar_session.sql`
 - `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
 
 - `services/premiere-brique-auth/main.py` — endpoints, browser plumbing, request guard, export socket

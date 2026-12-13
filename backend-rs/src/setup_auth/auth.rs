@@ -611,9 +611,10 @@ pub async fn change_username(
             Problem::with_detail(StatusCode::CONFLICT, "Username already taken").into_response(),
         );
     }
-    crate::db::query("UPDATE app_user SET username = $1, updated_at = now() WHERE id = $2")
+    crate::db::query("UPDATE app_user SET username = $1, updated_at = $3 WHERE id = $2")
         .bind(&new_username)
         .bind(user.id)
+        .bind(state.clock.now())
         .execute(&mut tx)
         .await?;
     // Clear any stale rows orphaned under the freed username before reassigning this user's rows.
@@ -706,11 +707,12 @@ pub async fn change_password(
     let hash = password::hash(&req.new_password.unwrap_or_default()).await?;
     let mut tx = state.db.begin().await?;
     user.token_version = crate::db::query_scalar(
-        "UPDATE app_user SET password_hash = $1, token_version = token_version + 1, updated_at = now() \
+        "UPDATE app_user SET password_hash = $1, token_version = token_version + 1, updated_at = $3 \
          WHERE id = $2 RETURNING token_version",
     )
     .bind(&hash)
     .bind(user.id)
+    .bind(state.clock.now())
     .fetch_one(&mut tx)
     .await?;
     crate::db::query(
@@ -819,10 +821,11 @@ pub async fn complete_invitation_on(
 ) -> Result<(), sqlx::Error> {
     crate::db::query(
         "UPDATE app_user SET password_hash = $1, activation_token = NULL, activation_token_expires = NULL, \
-         is_activated = true, acknowledged_warning = true, token_version = token_version + 1, updated_at = now() WHERE id = $2",
+         is_activated = true, acknowledged_warning = true, token_version = token_version + 1, updated_at = $3 WHERE id = $2",
     )
     .bind(hash)
     .bind(user_id)
+    .bind(now)
     .execute(&mut *tx)
     .await?;
     crate::db::query(

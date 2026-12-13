@@ -63,8 +63,6 @@ import type {
   CicAuthInitResponse,
   CicBank,
   AmexSessionStatus,
-  AmexAuthInitResponse,
-  AmexOtpMethod,
   AmexWebviewStartResponse,
   AmexWebviewStatusResponse,
   AmexWebviewCancelResponse,
@@ -565,16 +563,6 @@ export const cicApi = {
 // --- American Express ---
 
 export const amexApi = {
-  initiateAuth: (login: string, password: string, method: AmexOtpMethod) =>
-    api
-      .post<AmexAuthInitResponse>('/amex/auth/initiate', { login, password, method })
-      .then(r => r.data),
-
-  completeAuth: (processId: string, code: string) =>
-    api
-      .post<AmexSessionStatus>('/amex/auth/complete', { processId, otp: code })
-      .then(r => r.data),
-
   sync: () => api.post<AmexSessionStatus>('/amex/sync').then(r => r.data),
 
   recoverHistory: () => api.post<AmexSessionStatus>('/amex/history-recovery').then(r => r.data),
@@ -588,9 +576,12 @@ export const amexApi = {
 
   clearSession: () => api.delete('/amex/session'),
 
-  /** Picsou Desktop only: opens a native OS WebView directly on American Express's login page. */
-  startWebview: () =>
-    api.post<AmexWebviewStartResponse>('/amex/webview/start').then(r => r.data),
+  /**
+   * Opens the AMEX login: a native OS WebView on Picsou Desktop, a remote
+   * browser shown in the panel otherwise. The viewport sizes the remote screen.
+   */
+  startWebview: (viewport?: { width: number; height: number }) =>
+    api.post<AmexWebviewStartResponse>('/amex/webview/start', { viewport }).then(r => r.data),
 
   getWebviewStatus: (processId: string) =>
     api

@@ -20,6 +20,7 @@ pub mod manual_transactions;
 pub mod members;
 pub mod merchants;
 pub mod model;
+pub mod paypal;
 pub mod peer_loans;
 pub mod prices;
 pub mod providers;

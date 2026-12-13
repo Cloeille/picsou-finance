@@ -21,7 +21,7 @@ scale; they never hardcode a pixel radius or a pill shape:
 | Button, input, select trigger, tab list | `rounded-lg` | 10 |
 | Tab trigger, menu item | `rounded-md` | 8 |
 | Dropdown / select popover | `rounded-xl` | 14 |
-| Cards / large surfaces | `rounded-xl` … `rounded-4xl` | 14+ |
+| Cards / large surfaces | `rounded-xl` | 14 |
 | Circular by nature (avatar, switch thumb, badge, status dot, scrollbar) | `rounded-full` | — |
 
 Shape lives in the shadcn primitives (`frontend/src/components/ui/button.tsx`, `tabs.tsx`,
@@ -35,14 +35,13 @@ code must not re-shape a control with a local `rounded-*` className.
 - `frontend/src/components/ui/tabs.tsx` — list `rounded-lg`, trigger `rounded-md`
 - `frontend/src/components/ui/dropdown-menu.tsx` — container `rounded-xl`, items `rounded-md`
 - `docs/conventions/frontend.md` — the enforced rule + Don'ts (§ Controls, § Don'ts)
-- `frontend/src/conventions.test.ts` — refuses a pill radius on text controls
 
 ## Technical choices
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
 | Single `--radius` token, scale derived | One knob re-shapes the whole app coherently | Per-component hardcoded radii — drift, no single source of truth |
-| Controls at `rounded-md`, not `rounded-full` | Pills next to `rounded-lg` cards read as a foreign design system in a data-dense finance UI | Full-pill controls (would require pilling inputs/badges too to stay coherent) |
+| Controls at `rounded-lg` (tab triggers and menu items `rounded-md`), not `rounded-full` | Pills next to `rounded-xl` cards read as a foreign design system in a data-dense finance UI | Full-pill controls (would require pilling inputs/badges too to stay coherent) |
 | Radius owned by shadcn `ui/` primitives | Compose-and-inherit; pages never restyle shape | Per-page `rounded-*` overrides — the exact drift #29 introduced |
 
 ## Gotchas / Pitfalls
@@ -55,13 +54,13 @@ code must not re-shape a control with a local `rounded-*` className.
   `rounded-full` filter chips across pages, **and rewrote `docs/conventions/frontend.md` in the same
   diff to bless pills and forbid `rounded-md`** — which made the deviation look compliant in review.
   Reverted 2026-07-12. This is why the convention-integrity rule exists (`CLAUDE.md`: a rule change is a pull request of its own).
-- **`rounded-4xl` on cards is intentional**, not drift — it predates #29. Do not "fix" card radius to
+- **`rounded-xl` on cards (`ui/card.tsx`) is intentional**, not drift. Do not "fix" card radius to
   match controls; cards are deliberately rounder than controls.
 - **The rule is honoured by the primitives, not yet by every call site.** Roughly 19 hardcoded
   `rounded-xl`/`rounded-2xl` controls predate the 2026-07-12 revert and are still there:
   `AccountForm`, `AddAccountModal` and `FinaryTab` selects, `SettingsPage` controls, `AccessKeysSection` code
   rows, and the setup layout. So `rounded-xl` on a select is what most of the app currently
-  *does*, while `rounded-md` is what the charter *says* — copying a neighbouring form is how a
+  *does*, while `rounded-lg` is what the charter *says* — copying a neighbouring form is how a
   new screen inherits the deviation, which is exactly how the property flow got it. Judge a new
   control against this document, not against the file next to it. Fixing the backlog is a
   separate sweep, deliberately not folded into feature branches.
@@ -80,5 +79,4 @@ code must not re-shape a control with a local `rounded-*` className.
 
 - ADR: `docs/decisions/2026-07-12-ui-controls-follow-shadcn-theme-radius.md`
 - Convention: `docs/conventions/frontend.md` (§ Controls, § Don'ts)
-- Guard: `frontend/src/conventions.test.ts`
 - Related feature: `docs/features/theme-persistence.md` (theme tokens, dark/light)
