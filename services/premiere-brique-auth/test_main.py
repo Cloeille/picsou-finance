@@ -132,6 +132,20 @@ class GuardTest(unittest.IsolatedAsyncioTestCase):
                 await guard.closing
                 guard.context.close.assert_awaited_once()
 
+    async def test_the_export_url_matches_whatever_the_host_case_or_default_port(self):
+        self.guard.expect(EXPORT_URL.replace("la-premiere-brique-production.s3", "LA-PREMIERE-BRIQUE-PRODUCTION.s3")
+                          .replace(".amazonaws.com/", ".amazonaws.com:443/"))
+        self.guard.observe(request(EXPORT_URL, resource_type="document", navigation=True))
+        self.assertIsNone(self.guard.closing)
+
+    async def test_an_off_list_hop_beyond_the_redirect_cap_still_closes_the_browser(self):
+        self.guard.expect(EXPORT_URL)
+        lpb = ["https://app.lapremierebrique.fr/r%d" % i for i in range(main.MAX_REDIRECTS)]
+        self.guard.observe(request("https://tracker.example/collect", *lpb, EXPORT_URL,
+                                   resource_type="document", navigation=True))
+        await self.guard.closing
+        self.context.close.assert_awaited_once()
+
     async def test_without_the_push_the_export_url_is_an_escape(self):
         self.guard.observe(request(EXPORT_URL, resource_type="document", navigation=True))
         await self.guard.closing
@@ -154,6 +168,9 @@ class LaunchTest(unittest.IsolatedAsyncioTestCase):
             opened = await main._open()
         self.addAsyncCleanup(main._close_resources, opened[2], opened[1], opened[0])
         self.assertEqual(camoufox.call_args.kwargs["proxy"]["server"], "http://proxy.internal:3128")
+        # The page's own copy of an export is cancelled: the sidecar downloads the file itself.
+        self.assertIs(browser.new_context.call_args.kwargs["accept_downloads"], False)
+        self.assertIs(opened[2].lpb_guard.context, context)
 
 
 class MalformedProxyTest(unittest.IsolatedAsyncioTestCase):
@@ -246,8 +263,10 @@ class ExportWatchTest(unittest.IsolatedAsyncioTestCase):
         watch = main._ExportWatch(seen.append)
         watch.frame(frame(EXPORT_URL))
         self.assertEqual(seen, [EXPORT_URL])  # before anyone awaits the URL
-        watch.frame(frame(EXPORT_URL))
-        self.assertEqual(seen, [EXPORT_URL])  # once
+        second = EXPORT_URL.replace("abc.xlsx", "def.xlsx")
+        watch.frame(frame(second))
+        self.assertEqual(seen, [EXPORT_URL, second])  # a later push is handed on too
+        self.assertEqual(await watch.url, EXPORT_URL)  # the first is the one downloaded
 
     async def test_a_closed_page_fails_the_wait_at_once(self):
         watch = main._ExportWatch()
@@ -347,13 +366,13 @@ class DownloadExportTest(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(status=200, headers={}, body=AsyncMock(return_value=b"xlsx"))
 
         async def get(url, **_):
-            self.assertIn(url, guard.expected)
+            self.assertIn(main._url_key(url), guard.expected)
             return response
 
         context = SimpleNamespace(request=SimpleNamespace(get=get), lpb_guard=guard)
         with patch.object(main, "_goto", AsyncMock()), patch.object(main, "SUBSCRIBE_TIMEOUT_SECONDS", 0.01):
             await main._download_export(page, context, main.WALLET_URL, "form", submit=True)
-        self.assertEqual(guard.expected, {EXPORT_URL})
+        self.assertEqual(guard.expected, {main._url_key(EXPORT_URL)})
 
     async def test_the_pushed_file_is_downloaded_without_redirects_and_the_listeners_removed(self):
         page, context, data = await self.download()

@@ -155,7 +155,10 @@ loan. One browser runs at a time.
   not hand to the route handler. The request guard would close the browser on that off-list hop and
   fail the export at random (whichever of the page and the sidecar's download came first). A plain
   GET of the exact URL pushed over the page's socket is therefore logged, not an escape: the browser
-  goes nowhere the sidecar is not going itself. Any other off-list hop still closes it.
+  goes nowhere the sidecar is not going itself. Every URL LPB pushes is registered, compared by
+  host, path and query (host case and an explicit `:443` aside), within the redirect cap; any other
+  off-list hop still closes it. The context refuses downloads, so the page's own copy of the file is
+  cancelled rather than saved in the container.
 - The app's scripts come from a CloudFront distribution: `*.cloudfront.net` is allowed for passive
   script, stylesheet and image loads only.
 - Picsou Desktop does not ship Camoufox sidecars, so `premiere-brique-auth` is Docker/Kubernetes only.
