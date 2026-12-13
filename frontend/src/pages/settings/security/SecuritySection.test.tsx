@@ -231,6 +231,24 @@ describe('SecuritySection', () => {
     })
   })
 
+  it.each([
+    [en.settings.exportButton, false],
+    [en.settings.mfaEnable, false],
+    [en.settings.mfaDisable, true],
+    [en.settings.mfaRegenerate, true],
+  ] as const)('clears the password when reopening %s immediately', async (name, enabled) => {
+    api.getMfaStatus.mockResolvedValue({ enabled, remainingRecoveryCodes: 0 })
+    renderSection('/settings', WITH_PASSWORD)
+    const open = await screen.findByRole('button', { name })
+    fireEvent.click(open)
+    const password = await screen.findByLabelText(en.settings.currentPassword)
+    fireEvent.change(password, { target: { value: 'sample' } })
+    expect(password).toHaveValue('sample')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    fireEvent.click(open)
+    expect(screen.getByLabelText(en.settings.currentPassword)).toHaveValue('')
+  })
+
   it('shows why the export cannot be confirmed instead of asking for a password', async () => {
     api.getSignInMethods.mockRejectedValue(apiError(409, 'SSO_DISABLED'))
     mountSection('/settings')
