@@ -39,6 +39,20 @@ RUN echo /opt/sidecar-base/lib > "$(python -c 'import site; print(site.getsitepa
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["python", "-c", "import os, sys, urllib.request; r = urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:' + (os.environ.get('SIDECAR_PORT') or '8001') + '/health', timeout=3); sys.exit(0 if r.status == 200 else 1)"]
 
+# Playwright's ARM64 Node downloader can crash under QEMU on a cold build.
+# Run it natively. Docker's legacy builder has no automatic platform arguments,
+# so local native builds fall back to Linux and the Debian package architecture.
+FROM --platform=${BUILDPLATFORM:-linux} python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS chromium-download
+
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements-chromium.txt /opt/sidecar-base/requirements-chromium.txt
+RUN pip install --no-cache-dir -r /opt/sidecar-base/requirements-chromium.txt
+COPY install_chromium.py /opt/sidecar-base/
+ARG TARGETARCH
+RUN python /opt/sidecar-base/install_chromium.py "${TARGETARCH:-$(dpkg --print-architecture)}" \
+    && chmod -R a+rX /opt/playwright-browsers
+
 FROM python AS chromium
 
 ENV PICSOU_SIDECAR_BASE=sidecar-chromium
@@ -61,9 +75,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
 
 COPY requirements-chromium.txt /opt/sidecar-base/requirements-chromium.txt
-RUN pip install --no-cache-dir -r /opt/sidecar-base/requirements-chromium.txt \
-    && playwright install chromium \
-    && chmod -R a+rX /opt/playwright-browsers
+RUN pip install --no-cache-dir -r /opt/sidecar-base/requirements-chromium.txt
+COPY --from=chromium-download /opt/playwright-browsers /opt/playwright-browsers
 
 FROM python AS camoufox
 

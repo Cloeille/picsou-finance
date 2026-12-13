@@ -117,6 +117,13 @@ Their shared browser/addons live in `/opt/camoufox-cache/camoufox`, readable by
 both service users; no IP-geolocation database is downloaded.
 AMEX uses `python` and adds Firefox, TigerVNC and the `websockets` pin in its own Dockerfile. A sidecar Dockerfile otherwise only adds its user and code.
 
+The `chromium-download` stage runs Playwright on the builder's CPU. This avoids
+running its Node downloader under QEMU when building ARM64 images on AMD64.
+`services/base/install_chromium.py` selects the browser for the target CPU and
+checks the ELF headers of Chromium, its headless shell and FFmpeg. Only the
+browser directory crosses stages. The runtime installs its own Playwright wheel
+from the same pin. Keep the platform names in sync with the pinned Debian release.
+
 Camoufox protocol compatibility depends on the Firefox release pinned in
 `services/base/pin_camoufox.py`, not just the Camoufox Python package version.
 Keep browser-specific requirements separate even when their Playwright pins match.
