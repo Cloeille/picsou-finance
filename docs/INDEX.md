@@ -117,7 +117,7 @@
 | Feature | Last updated | Note |
 |---------|-------------|------|
 | Contributors page | 2026-11-30 | [contributors-page.md](./features/contributors-page.md) |
-| Desktop app (Linux shell) | 2026-12-03 | [desktop-app.md](./features/desktop-app.md) |
+| Desktop app (Linux shell) | 2026-12-13 | [desktop-app.md](./features/desktop-app.md) |
 | Encrypted archive Docker ⇄ desktop | 2026-11-28 | [docker-desktop-archive.md](./features/docker-desktop-archive.md) |
 | Scheduler catch-up after a missed slot | 2026-11-15 | [scheduler-catch-up.md](./features/scheduler-catch-up.md) |
 | MCP server + scoped access-keys | 2026-12-03 | [mcp-server.md](./features/mcp-server.md) |
@@ -127,7 +127,7 @@
 | Internationalization (FR/EN/DE/ES) | 2026-11-03 | [i18n.md](./features/i18n.md) |
 | German and Spanish strings awaiting translation | 2026-11-03 | [i18n-untranslated.md](./features/i18n-untranslated.md) |
 | Frontend utilities (lib/utils.ts) | 2026-11-01 | [frontend-utils.md](./features/frontend-utils.md) |
-| Demo mode | 2026-10-31 | [demo-mode.md](./features/demo-mode.md) |
+| Demo mode | 2026-12-13 | [demo-mode.md](./features/demo-mode.md) |
 | Account list display order and collapse (Tout tab) | 2026-11-18 | [account-list-display.md](./features/account-list-display.md) |
 | Favourite accounts on the dashboard | 2026-11-30 | [dashboard-favourite-accounts.md](./features/dashboard-favourite-accounts.md) |
 | Theme (dark / light / system) + theme-adaptive rendering | 2026-10-31 | [theme-persistence.md](./features/theme-persistence.md) |
