@@ -13,10 +13,11 @@ interface Hit {
   match: string
 }
 
-// `_` is the Tailwind track separator, so a track after it is bare unless it sits inside minmax(0,…).
-const BARE_FR_TRACK = /grid-cols-\[[^\]]*(?<![A-Za-z0-9(,.])\d*\.?\d+fr/
+// `_` is the Tailwind track separator, so a track after it is bare unless it is the max of the minmax(…,) it sits in.
+// A comma alone is no proof: repeat(2,1fr) is bare, minmax(0,_1fr) is not (the `_` is a space inside the wrapper).
+const BARE_FR_TRACK = /grid-cols-\[[^\]]*(?<![A-Za-z0-9.])(?<!minmax\([^()]*,_*)\d*\.?\d+fr/
 // A zero or a code shape (000000, 123456) is a format hint, not a value. Negative amounts and {'…'} count; a +33 phone prefix is not an amount.
-const EXAMPLE_AMOUNT_PLACEHOLDER = /placeholder=(?:\{\s*)?(["'`])(?!0\1|0+\1|123456\1)[-\u2212]?[0-9][0-9 ,.]*\1/
+const EXAMPLE_AMOUNT_PLACEHOLDER = /placeholder\s*=\s*(?:\{\s*)?(["'`])(?!0\1|0+\1|123456\1)[-\u2212]?[0-9][0-9 ,.]*\1/
 // Any variant prefix counts (sm:focus:, dark:focus-visible:, group-focus:).
 const ONE_OFF_FOCUS_CLASS = /(?:^|[\s"'`:])(?:group-)?focus(?:-visible|-within)?:/
 
@@ -76,11 +77,20 @@ describe('guardrail detectors', () => {
     expect(flagged('<div className="sm:grid-cols-[minmax(0,2.5fr)_minmax(0,1fr)]" />', BARE_FR_TRACK)).toBe(0)
   })
 
+  it('reads minmax and repeat wrappers instead of trusting a comma', () => {
+    expect(flagged('<div className="grid-cols-[minmax(0,_1fr)_auto]" />', BARE_FR_TRACK)).toBe(0)
+    expect(flagged('<div className="grid-cols-[minmax(0,_1fr)_1fr]" />', BARE_FR_TRACK)).toBe(1)
+    expect(flagged('<div className="grid-cols-[repeat(2,minmax(0,1fr))]" />', BARE_FR_TRACK)).toBe(0)
+    expect(flagged('<div className="grid-cols-[repeat(2,1fr)]" />', BARE_FR_TRACK)).toBe(1)
+    expect(flagged('<div className="grid-cols-[minmax(0,1fr)_repeat(2,1fr)]" />', BARE_FR_TRACK)).toBe(1)
+    expect(flagged('<div className="grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))]" />', BARE_FR_TRACK)).toBe(0)
+  })
+
   it('flags example amounts, signed or in a JSX string expression', () => {
-    for (const attr of ['placeholder="1000"', 'placeholder="-13.49"', 'placeholder="\u22125"', "placeholder={'1000'}", 'placeholder={ "12,5" }', 'placeholder={`1 000`}']) {
+    for (const attr of ['placeholder="1000"', 'placeholder="-13.49"', 'placeholder="\u22125"', "placeholder={'1000'}", 'placeholder={ "12,5" }', 'placeholder={`1 000`}', 'placeholder = "1000"', 'placeholder =\n  {"12,5"}']) {
       expect(flagged(`<Input ${attr} />`, EXAMPLE_AMOUNT_PLACEHOLDER), attr).toBe(1)
     }
-    for (const attr of ['placeholder="0"', 'placeholder="000000"', 'placeholder="123456"', "placeholder={'0'}", 'placeholder="Jean"', 'placeholder="+33..."']) {
+    for (const attr of ['placeholder="0"', 'placeholder="000000"', 'placeholder="123456"', "placeholder={'0'}", 'placeholder="Jean"', 'placeholder="+33..."', 'placeholder = "0"', 'placeholder = "123456"']) {
       expect(flagged(`<Input ${attr} />`, EXAMPLE_AMOUNT_PLACEHOLDER), attr).toBe(0)
     }
   })

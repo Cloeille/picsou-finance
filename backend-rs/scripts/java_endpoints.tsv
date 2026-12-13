@@ -19,6 +19,8 @@ DELETE	/api/accounts/{id}/holdings/{ticker}	AccountController	deleteHolding
 PUT	/api/accounts/{id}/holdings/{ticker}	AccountController	updateHolding
 GET	/api/accounts/{id}/holdings/{ticker}/classification	AccountController	holdingClassification
 PUT	/api/accounts/{id}/holdings/{ticker}/classification	AccountController	classifyHolding
+GET	/api/accounts/{id}/holdings/{ticker}/price-alias	AccountController	priceAlias
+PUT	/api/accounts/{id}/holdings/{ticker}/price-alias	AccountController	setPriceAlias
 GET	/api/accounts/{id}/institution-logo	InstitutionLogoController	logo
 GET	/api/accounts/{id}/loan-summary	AccountController	getLoanSummary
 GET	/api/accounts/{id}/ownership	AccountController	getOwnership

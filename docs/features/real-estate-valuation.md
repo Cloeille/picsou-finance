@@ -1,6 +1,6 @@
 # Feature: Real estate valuation
 
-> Last updated: 2026-08-10
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -14,6 +14,12 @@ no subscription. See [the ADR](../decisions/2026-08-01-open-data-property-valuat
 why that constraint drove the whole design.
 
 ## How it works
+
+The summary loads holdings, property details, latest valuations and loans in groups
+for readable accounts. A left join keeps the latest valuation even if the property
+has no metadata. The summary applies visibility and ownership independently to each
+property and loan. The debt list retains its original order, including when several
+mortgages finance one property.
 
 ### Flow
 

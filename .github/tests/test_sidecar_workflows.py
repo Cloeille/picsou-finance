@@ -161,6 +161,14 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
 
         self.assertIn("python -m pip install PyYAML==6.0.3", commands)
 
+    def test_the_changes_job_runs_the_docs_checks(self):
+        # A docs-only change selects no job, so workflow-inventory never sees it.
+        commands = _run_commands(_load(CI_WORKFLOW)["jobs"]["changes"])
+        conventions = (ROOT / ".github/tests/test_repo_conventions.py").read_text(encoding="utf-8")
+
+        self.assertIn("-s .github/tests -p test_repo_conventions.py -k DocsTest", commands)
+        self.assertRegex(conventions, r"(?m)^class DocsTest\(")  # `-k` matching nothing would pass
+
     def test_application_yml_is_the_only_place_sidecar_urls_are_set(self):
         for path in (DOCKER_COMPOSE, SQLITE_COMPOSE, ROOT / ".env.example",
                      ROOT / "docker/.env.example"):

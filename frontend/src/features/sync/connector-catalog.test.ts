@@ -94,4 +94,20 @@ describe('connector-catalog', () => {
     expect(matchesConnectorSearch(amundi, 'Épargne salariale', tFr)).toBe(true)
     expect(matchesConnectorSearch(amundi, 'epargne salariale', tFr)).toBe(true)
   })
+
+  it('pins the accounts tab first and keeps it out of the Add Account modal', () => {
+    expect(CONNECTOR_CATALOG[0].id).toBe('visibility')
+    expect(CONNECTOR_CATALOG.filter((c) => c.pinned).map((c) => c.id)).toEqual(['visibility'])
+    expect(CONNECTOR_CATALOG[0].addAccount).toBeUndefined()
+    expect(ADD_ACCOUNT_SOURCES.some((s) => s.labelKey === 'sync.visibility.title')).toBe(false)
+  })
+
+  it.each([
+    ['en', 'All current accounts'],
+    ['fr', 'Tous les comptes actuels'],
+    ['de', 'Alle aktuellen Konten'],
+    ['es', 'Todas las cuentas actuales'],
+  ] as const)('names the accounts tab in %s', (locale, name) => {
+    expect(lookup(LOCALES[locale], 'sync.visibility.title')).toBe(name)
+  })
 })

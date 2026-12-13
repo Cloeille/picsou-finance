@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-02
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -194,6 +194,12 @@ left untouched.
 
 ### Cashflow flow diagram (Sankey)
 
+- Cashflow, the diagram, spending totals and allocation read only the account, date, amount,
+  currency, category and external ID of each movement. The external ID links mirrored trade
+  legs. Convert and round each foreign amount before summing to preserve the cents. Detail
+  views and recurring detection still read complete transactions.
+- Allocation loads positions together for the eligible accounts. It prices each account at
+  most once, when the pocket rules need its value.
 - **`CashflowFlowService`** (`backend-rs/src/budget/flow.rs`) — aggregates income sources
   → a central **hub** → sinks into a node/link graph, excluding `TRANSFER` from income/expense
   exactly as `CashflowService` does (so `income`/`expense`/`net` still equal the cashflow totals).
@@ -211,13 +217,15 @@ left untouched.
       **`TRANSFER_OUT`** sink (`__transfer_out__`, "Transferred out"); `ext < 0` → **`TRANSFER_IN`**
       source (`__transfer_in__`, "Transferred in"). This covers a transfer to/from an account Picsou
       does not see (e.g. an external Livret). It is deliberately *not* called savings — we can't know.
-    - **Trade Republic trades** have a non-transfer cash leg (`<externalId>_cash`) already
-      counted as spending for a buy or income for a sale, and a mirrored investment transfer
-      leg (`<externalId>_inv`). When both matching legs are present in the period, the investment
-      leg is excluded from both the per-account and external transfer sums, so the trade is
-      counted once and does not invent an external transfer. Matching requires Trade Republic
-      accounts, the same external-id stem and date, and exactly opposite amounts. An unmatched
-      investment leg keeps the normal transfer treatment; no counterparty is inferred.
+    - **Trade Republic trades** book both the cash leg (`<externalId>_cash`) and the mirrored
+      investment leg (`<externalId>_inv`) under `investissement` (`TRANSFER`), so buys and sales
+      stay out of spending/income, cancel out in external transfers, and appear as `SAVINGS` or
+      `WITHDRAWAL` on the target investment account. As a safety net, if a member manually
+      reclassifies a `_cash` leg out of `TRANSFER`, `trade_republic_cash_legs` /
+      `consume_mirrored_leg` excludes its matching `_inv` transfer leg (same Trade Republic
+      provider, external-id stem, date, and opposite amount) from both per-account and external
+      transfer sums so the trade is counted once and never invents an external transfer. An
+      unmatched investment leg keeps the normal transfer treatment; no counterparty is inferred.
   - **Sources**: income categories, `WITHDRAWAL` nodes (largest first), `TRANSFER_IN`, then a
     **`SHORTFALL`** source (`__shortfall__`, "taken from balance") when `out > in`.
   - **Sinks**: expense categories (top 8 + rollup), `SAVINGS` nodes (largest first), `TRANSFER_OUT`,
@@ -225,6 +233,11 @@ left untouched.
   - With `in = income + withdrawn + transferredIn` and `out = expense + saved + transferredOut`:
     `unspent − shortfall == income − expense + Σ legs on non-tracked accounts`, i.e. the net change of
     the current accounts' balance. Surplus left on the checking account is `UNSPENT`, never "savings".
+    When net transfer inflows exceed transfer outflows (`withdrawn + transferredIn > saved +
+    transferredOut`, compared in integer cents via `isUnspentFromTransfers`), the frontend labels the
+    `UNSPENT` sink "Added to balance" ("Ajouté au solde") instead of "Unspent" ("Non dépensé") across
+    the Sankey, its `sr-only` data table, and `FlowBars`, and adds an explanatory hint in the tooltip
+    so a deficit month funded by a savings withdrawal never reads as unspent income.
   - `CashflowFlowResponse` carries `saved`, `withdrawn`, `transferredOut`, `transferredIn` (all ≥ 0;
     at most one of the last two is non-zero); `net` stays `income − expense`.
   - Conservation invariant (test-locked): `intoHub == outOfHub == max(in, out)`.
@@ -251,7 +264,12 @@ left untouched.
   diagram grows 30px per node in its busiest column past a 360px minimum: a long sink list can't
   squeeze the nodes, and the labels, to nothing. The `FlowBars` sink list is titled "Income allocation"
   ("Répartition du revenu"), not "Out": it also holds savings, transfers and money left unspent, so it
-  must not share a label with the expense KPI.
+  must not share a label with the expense KPI. When `hasTransferMovements(flow)` is true,
+  `SpendingPage` shows a "Savings and transfers" switch in the diagram card header (default on);
+  turning it off projects the graph client-side onto income and expenses only (`flowWithoutTransfers`,
+  re-balanced with the backend's exact `net` via `SHORTFALL` or `UNSPENT` while preserving
+  `__expense_more__` order) without refetching, and keeps the switch visible on transfers-only periods
+  so the user can turn it back on.
 - **`MerchantAvatar`** (`components/shared/MerchantAvatar.tsx`) — initial-monogram with a
   **deterministic colour derived from the name**, fully offline; switches to a proxied `<img>` only
   when `logo_fetch_enabled` (M5). Used across every transaction list.
@@ -376,15 +394,21 @@ The pre-1.1.0 detector drifted on the raw `counterparty` and never auto-acted. M
 around the canonical `merchant_label` identity and lets it **confirm high-confidence series
 silently**, with a safety net so silent ≠ unexplained.
 
-- **`RecurringDetectionService`** (rewritten, pure/static core) — `analyse(transactions)` groups
-  by normalized merchant identity (not raw counterparty), then scores a `Candidate`:
+- **Recurring detector** (`backend-rs/src/budget/detection.rs`) — `group_by_identity` groups
+  transactions by normalized merchant identity resolved in order: `merchant_label`, then
+  `counterparty`, then `merchants::normalize(None, Some(&tx.description))` (shared with the
+  series display label). Unenriched rows (such as imports or manual entries without a stored
+  `merchant_label` or `counterparty`) therefore still group across varying dates and reference
+  numbers and merge with later enriched rows; blank descriptions are skipped, while opaque dated
+  rows whose stripping removes everything fall back to their trimmed text and stay separate.
+  `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
   only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `upsert`
-  finds by `findByMemberIdAndLabelIgnoreCase` (the `(member_id, lower(label))` unique index),
-  **never resurrects an `IGNORED` series**, auto-confirms only what is still `SUGGESTED`, and on a
-  price step stamps `previousAmount` + `priceChangedAt`. `linkTransactions` finally populates
-  `transaction.recurring_series_id` (previously always null).
+  matches existing series case-insensitively by label (`recurring::by_label` /
+  `(member_id, lower(label))`), **never resurrects an `IGNORED` series**, auto-confirms only what
+  is still `SUGGESTED`, and on a price step stamps `previous_amount` + `price_changed_at`, while
+  linking every grouped row via `transaction.recurring_series_id`.
 - **Price-change detection** — `isPriceChange(prev, curr)` fires only on a step that is **both**
   ≥ 0.01 absolute **and** > 5% relative, so cent-level drift on a "fixed" subscription stays quiet.
 - **Runtime status is computed, never stored** — `recurring_status` is a native PG enum
@@ -532,7 +556,7 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
 | `CategoryKind` pivot (INCOME/EXPENSE/TRANSFER) | Transfers between own accounts must not count as spend/income | Single flat list |
 | **Silent auto-confirm** of high-confidence recurring series | Zero-config "grandmother" UX — nothing to triage in the ideal case | Always leave detections as `SUGGESTED` for manual review |
 | Safety net: activity feed + per-item undo + price alerts | Silent ≠ unexplained; every silent action is reversible and surfaced | Trust the math with no recourse |
-| Recurring identity = canonical `merchant_label` | Stable grouping; raw `counterparty` drifts (card digits, cities, dates) | Group on raw bank string |
+| Recurring identity = `merchant_label` → `counterparty` → `merchants::normalize(description)` | Stable grouping for enriched rows, while unenriched imports/manual rows with only a `description` still detect and merge cleanly without grouping opaque dated rows | Group only on `merchant_label`/`counterparty` (drops unenriched rows) or on raw bank strings (drifts on dates/references) |
 | Runtime status (`LATE`/`DUE_SOON`/`STALE`) computed in the DTO | `recurring_status` is an append-only PG enum; transient states aren't persisted; `STALE` auto-reactivates without a DB write | Store every transient state as an enum value |
 | Opt-in logos via a **server-side proxy** (off by default) | Enabling logos never leaks the member's IP or the list of brands they spend at to a third party on every render; lets us cache, gate, and rate-limit centrally | Browser `<img>` straight to a logo CDN |
 | **DuckDuckGo** keyless icon service behind `MerchantLogoPort` | No API key or quota to manage in a self-hosted app; privacy-aligned; swappable in a single adapter | Google s2 favicons (routes every brand through Google), Clearbit / Brandfetch (API key + commercial terms) |
@@ -579,8 +603,9 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   totals.
 - The cycle is **not** the calendar month; `cycleStartDay` 28 clamps to a short month's last day.
 - Recurring detection needs **≥3 regular occurrences** with a stable amount; auto-confirm
-  additionally requires a **FIXED** amount class and **confidence ≥ 0.80**. Identity is the
-  canonical `merchant_label`, deduped via the `(member_id, lower(label))` unique index.
+  additionally requires a **FIXED** amount class and **confidence ≥ 0.80**. Identity resolves
+  `merchant_label` → `counterparty` → `merchants::normalize(None, Some(&tx.description))`,
+  deduped case-insensitively per member via `(member_id, lower(label))`.
 - **`IGNORED` is durable on purpose.** Re-detection (`upsert`) skips `IGNORED` series so a user's
   rejection — including an undone auto-confirm — is never silently re-confirmed on the next sync.
 - **`STALE` is computed, not stored; it auto-heals.** A CONFIRMED series whose `nextDueDate` is ≥

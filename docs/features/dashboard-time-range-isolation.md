@@ -1,6 +1,6 @@
 # Feature: Dashboard Time Range Isolation
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -9,6 +9,12 @@ The Dashboard displays net worth history, account distribution, and goals. The t
 ## How it works
 
 The dashboard fetches its payload once via `useDashboard()` (no range parameter). The backend returns 12 months of top-level net-worth history (`netWorthHistory`, `split=false`).
+
+Both the dashboard and `/api/history` walk the snapshot dates in order. Each account keeps
+its latest weighted balance and invested amount until the next observation. Only insurer
+contracts can carry a statement in from before the window. A single contract uses a direct
+date lookup. Several contracts share one query for their latest statements.
+Those statements add no dates to the chart. Live valuations replace any point for today.
 
 - In the default **net worth** mode for `7D`, `1M`, `3M`, `YTD`, and `1Y`, `DashboardPage` passes `data.netWorthHistory` directly to `NetWorthChart` (which filters it client-side) and disables the separate `useHistory` query — eliminating a redundant `/api/history` round-trip on initial load and making range switches instant without unmounting the page.
 - `useHistory` is only enabled when the chart needs data outside that 12-month net-worth window: `ALL` (1200 months), or a filtered wealth mode (`gross` / `financial`). Both `useHistory` and `usePnl` preserve previous data across range changes for the same account set (`placeholderData`) so switching ranges never flashes a skeleton or bleeds another account's values.
