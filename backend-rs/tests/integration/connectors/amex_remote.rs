@@ -937,6 +937,44 @@ async fn enabling_validates_the_body() {
     assert!(stored(&app, member_id).await.is_none());
 }
 
+/// The sidecar types each character as a key press and refuses a control character (Unicode
+/// category Cc), so a value that carries one would be stored, reported as enabled, and then
+/// refused at the next expiry. It is refused up front instead.
+#[tokio::test]
+async fn enabling_refuses_a_login_or_password_the_sidecar_cannot_type() {
+    let sidecar = MockServer::start().await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    super::support::store_session(&app, BANK, member_id, "old").await;
+    for body in [
+        json!({ "login": "x\n", "password": "p" }),
+        json!({ "login": "a\tb", "password": "p" }),
+        json!({ "login": "x", "password": "p\r" }),
+        json!({ "login": "x", "password": "p\u{7f}" }),
+        json!({ "login": "x\u{85}", "password": "p" }),
+        json!({ "login": "x", "password": "p\u{0}q" }),
+    ] {
+        let response = client
+            .put("/api/amex/auto-reconnect")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(response.status, 422, "{body}: {}", response.text());
+    }
+    assert!(stored(&app, member_id).await.is_none());
+    assert_eq!(
+        client.get("/api/amex/status").send().await.json()["autoReconnect"],
+        false
+    );
+
+    let printable = client
+        .put("/api/amex/auto-reconnect")
+        .json(&json!({ "login": "jean dupont", "password": "pässwörd 12 \u{200b}" }))
+        .send()
+        .await;
+    assert_eq!(printable.status, 200, "{}", printable.text());
+}
+
 #[tokio::test]
 async fn desktop_has_no_auto_reconnect() {
     let sidecar = MockServer::start().await;

@@ -68,7 +68,23 @@ impl Validate for AutoReconnectRequest {
         e.not_blank("login", login).size("login", login, 1, 100);
         e.not_blank("password", password)
             .size("password", password, 1, 200);
+        for (field, value) in [("login", login), ("password", password)] {
+            if value.is_some_and(has_control_character) {
+                let message = e.default_message(
+                    "must not contain control characters",
+                    "ne doit pas contenir de caractère de contrôle",
+                );
+                e.add(field, message);
+            }
+        }
     }
+}
+
+/// The sidecar types each character as a key press and refuses a control character (Unicode
+/// category Cc: tab, newline, DEL...). A value with one would be stored and reported as enabled,
+/// then refused at the next expiry, so it is refused here.
+fn has_control_character(value: &str) -> bool {
+    value.chars().any(char::is_control)
 }
 
 fn validate_process_id(process_id: &str) -> AppResult<()> {
