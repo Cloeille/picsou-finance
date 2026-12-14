@@ -57,3 +57,12 @@ class ConnectorStarterTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertNotEqual(self.generate(name).returncode, 0)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_reserved_rust_names_are_rejected_before_writing_a_draft(self):
+        for name in ("self", "super", "crate", "type", "async", "gen", "try"):
+            with self.subTest(name=name):
+                result = self.generate(name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Rust", result.stderr)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(self.generate("self-savings").returncode, 0)

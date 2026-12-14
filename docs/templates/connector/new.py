@@ -7,10 +7,21 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 
+# The registration steps use the slug as a Rust 2024 module name without
+# raw identifiers. The slug "self" would also produce SidecarBank::Self.
+RUST_KEYWORDS = frozenset("""
+    abstract as async await become box break const continue crate do dyn else enum
+    extern false final fn for gen if impl in let loop macro match mod move mut
+    override priv pub ref return self static struct super trait true try type
+    typeof unsafe unsized use virtual where while yield
+""".split())
+
 
 def generate(slug: str, destination: Path) -> Path:
     if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*", slug) or len(slug) > 48:
         raise ValueError("Use lowercase words separated by hyphens, e.g. example-savings.")
+    if slug in RUST_KEYWORDS:
+        raise ValueError("This name is reserved in Rust. Add a word, e.g. self-savings.")
     title = slug.replace("-", " ").title()
     name = title.replace(" ", "")
     values = {

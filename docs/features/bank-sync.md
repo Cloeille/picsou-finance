@@ -382,6 +382,8 @@ A disconnected or replaced session takes its own history with it.
 #### Starting an employee savings connector
 
 Run `make new-connector NAME=example-savings` from the repository root.
+Use lowercase words separated by hyphens. The generator rejects Rust
+keywords such as `self` because the name also identifies a Rust module.
 It writes a new directory under `connector-starters/` and refuses to replace
 an existing draft. Read its `README.md` before moving files. The generator
 leaves the service list, bank registry, database and scheduler untouched.
