@@ -77,7 +77,7 @@ describe('demo fixtures', () => {
     ])
     const held = accounts.filter((a) => a.parentAccountId == null && !a.hidden)
     const investment = held
-      .filter((a) => ['PEA', 'COMPTE_TITRES', 'CRYPTO'].includes(a.type))
+      .filter((a) => ['PEA', 'COMPTE_TITRES', 'CRYPTO', 'CROWDFUNDING'].includes(a.type))
       .reduce((sum, a) => sum + a.currentBalance, 0)
     expect(allocation.stock.map((s) => s.assetClass)).toEqual(['CURRENT', 'SAVINGS', 'INVESTMENT'])
     expect(allocation.stock.find((s) => s.assetClass === 'INVESTMENT')?.amount).toBeCloseTo(investment, 2)

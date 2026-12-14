@@ -163,6 +163,32 @@ loan sheet shows), the `ticker` of its line in the loans account while capital i
 loan is in the account's positions when that ticker is among its holdings), and `stale` when its
 details are older than the account's last import (not in that export, or its details unread).
 
+The loans account's page shows these loans in place of the generic lines
+(`frontend/src/components/crowdfunding/`): the running ones in a positions table (project, our state
+of it, rate, invested, capital repaid, outstanding, interest received, gain and gain %), the state
+being "Running", "Late" (flagged as late badges are, and counted in the header) or "Finished", from
+the API's `state`, never LPB's own wording; a subscription still in collection (an `LPB-SUB-` line,
+which no loan carries yet) is a row of its own, "Collecting", with what was put in and dashes
+elsewhere; a line entered by hand stays in the holdings table under "Other lines"; a running loan is a position only while the account holds the line its `ticker` names (the lines
+make the account's value; a platform without lines, Bricks, shows every running loan); a loan whose
+details are older than the account's last import (`stale`) is kept and marked "data of <date>"; the
+account's summary leaves out the generic gain (a loan's cost equals its value, so it reads 0) and
+the change since the period's start, which counted the money lent as a gain, and keeps its value
+and its curve; the repaid ones in "Finished loans", with the total realized,
+negative after a default. Every figure is gross, said once on the page. The two tables are the
+holdings table's and the realized gains' (Astryx `Table`, sortable, their columns following their
+width: beside a sidebar what was invested, repaid and received goes, the gain saying what it made;
+on a phone the state and the rate move under the name and the gain under what is still owed). A
+crowdfunding account with no stored loan (entered by hand, or never read) keeps the generic lines.
+Crowdfunding has a tab of its own on the Accounts page. Its positions card lists a loan's line like
+any other, with La Première Brique's mark (bundled `public/providers/la-premiere-brique.svg`,
+matched on the `LPB-` ticker prefix and on the provider for its accounts) read as the platform's
+name, its account instead of its internal ticker, and the loan's own gain (interest, bonus and
+penalty included, over what was invested, from its account's loans): worth the capital it still
+owes, a platform's line reads 0 % by construction. The card has no total, so nothing is counted
+twice with the interest the wallet received. A status or rate
+the platform does not give reads "—".
+
 The wallet's successful operations become transactions on the wallet account, gross: the
 transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its
 amount and execution instant (in UTC, so the offset the sidecar writes does not matter), numbered
@@ -310,6 +336,7 @@ loan. One browser runs at a time.
 - `backend-rs/src/accounts/crowdfunding_loans.rs` — the loans' read API under `/api/accounts/{id}`
 - `backend-rs/migrations/V170__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V17__premiere_brique_sidecar_session.sql`
 - `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
+- `frontend/src/components/crowdfunding/` — the loans account's positions and finished loans
 
 - `services/premiere-brique-auth/main.py` — endpoints, browser plumbing, request guard, export socket
 - `services/premiere-brique-auth/export_parser.py` — loans, instalments, late detection, schedule check,
@@ -376,6 +403,10 @@ loan. One browser runs at a time.
 - `backend-rs/src/connectors/premiere_brique/wallet.rs` (unit tests) — pairing withholdings with
   repayments, withholdings present or not, unsettled operations, the capital split
 - `frontend/src/demo/premiere-brique.test.ts` — demo-mode endpoints
+- `frontend/src/components/crowdfunding/CrowdfundingLoansSection.test.tsx` — positions, late flag, order,
+  finished loans and their total, a loss, the gross note written once
+- `frontend/src/pages/accounts/AccountDetailPage.duplicateSections.test.tsx` — loans instead of the
+  generic lines, the lines kept without loans, no flash while loading
 
 - `services/premiere-brique-auth/test_export_parser.py` — balances, late loans, schedule check, ids,
   `.xlsx` limits, wallet text, on synthetic workbooks (`xlsx_fixture.py`)

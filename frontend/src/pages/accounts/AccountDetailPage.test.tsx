@@ -57,6 +57,7 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
     useAccountHistory: hooks.useAccountHistory,
     useHoldingsWithLivePrices: hooks.useHoldingsWithLivePrices,
     useAccountPositions: hooks.useAccountPositions,
+    useCrowdfundingLoans: () => ({ data: undefined, isLoading: false }),
     useAccountTransactions: hooks.useAccountTransactions,
     useAddTransaction: hooks.useAddTransaction,
     useDeleteTransaction: hooks.useDeleteTransaction,

@@ -378,6 +378,7 @@
       "CHECKING": "Comptes courants",
       "CRYPTO": "Crypto",
       "REAL_ESTATE": "Immobilier",
+      "CROWDFUNDING": "Financement participatif",
       "RECEIVABLES": "Créances",
       "DEBTS": "Dettes",
       "OTHER": "Autre"
@@ -4263,6 +4264,37 @@
     "proceeds": "Montant de la vente",
     "avgCost": "Prix moyen d'achat",
     "qtySold": "Quantité vendue"
+  },
+  "crowdfunding": {
+    "grossNote": "Avant impôts et prélèvements sociaux",
+    "project": "Projet",
+    "status": "Statut",
+    "rate": "Taux",
+    "invested": "Investi",
+    "capitalRepaid": "Capital rendu",
+    "remaining": "Restant dû",
+    "interest": "Intérêts reçus",
+    "gain": "Gain",
+    "gainPercent": "Gain %",
+    "late": "En retard",
+    "lateCount_one": "{{count}} prêt en retard",
+    "lateCount_other": "{{count}} prêts en retard",
+    "positions": {
+      "title": "Positions"
+    },
+    "finished": {
+      "title": "Prêts terminés",
+      "realized": "Réalisé",
+      "total": "Total réalisé"
+    },
+    "state": {
+      "COLLECTING": "En collecte",
+      "ONGOING": "En cours",
+      "LATE": "En retard",
+      "FINISHED": "Terminé"
+    },
+    "otherLines": "Autres lignes",
+    "staleSince": "données du {{date}}"
   },
   "property": {
     "kind": {
