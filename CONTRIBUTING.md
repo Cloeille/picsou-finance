@@ -256,8 +256,11 @@ the checklist below.
    requests. Do not mix a mechanical change (rename, move, reformat) with behaviour changes.
 2. **Stay under about 600 changed lines**, not counting lockfiles, the changelog, snapshots and
    fixtures. It is a soft budget: a workflow comments when a ready, human-authored pull request
-   against `main` is above it (never on a draft or a bot's) and never blocks it. If the work is
-   bigger, land a small refactor first, then the feature in complete slices that each build and
+   against `main` or `release/**` is above it (never on a draft or a bot's) and never blocks it.
+   When GitHub requests a CI run, `PR size` uses the default branch's script to read the changed
+   files through the API. It can update the same comment on a fork's pull request without
+   running any code from the fork. For larger changes, land a small refactor first, then
+   the feature in complete slices that each build and
    pass on their own (keep later pull requests in draft until they are ready to ship, with no
    feature-flag framework). If it cannot be split, say why in the description.
 3. **Discuss first** what is not a bug fix: open an issue for a feature, a new bank connector or a
