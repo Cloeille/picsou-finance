@@ -1,6 +1,6 @@
 # Feature: Docker deployment
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -898,11 +898,15 @@ docker build -f docker/Dockerfile --build-arg APP_VERSION=1.0.13 .
   (`foundation::migrations`) on real PostgreSQL.
 - CI builds the release image and runs `test_deploy_integration.py` against real PostgreSQL,
   the packaged binary, the normal application entrypoint, and its API route. The build goes
-  through Buildx with the GitHub Actions layer cache (its own `release-smoke` scope, plus the
-  release build's `app` scope from `docker.yml`), so crates.io and the npm registry are only
-  contacted when the backend's manifests or `macros` crate, `frontend/package.json` or `frontend/bun.lock` change, or
-  when the cached layers are missing (evicted or cache unavailable). Cold builds from shared runners
-  were rejected by Maven Central with `429 Too Many Requests`.
+  through Buildx with the layer caches kept as tags of the app's package on GHCR
+  (`buildcache-release-smoke`, plus the release build's `buildcache-app` from `docker.yml`), so
+  crates.io and the npm registry are only contacted when the backend's manifests or `macros` crate,
+  `frontend/package.json` or `frontend/bun.lock` change, or when the registry is unavailable. Only
+  a push to `main` writes these tags (the `http` leg here, the base, app and demo builds in
+  `docker.yml`); pull requests, release branches and tags read them, a fork's without a token.
+  The Actions cache held them until its 10 GB eviction deleted layers the indexes still listed:
+  see [BuildKit layer caches in GHCR](../decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md).
+  Cold builds from shared runners were rejected by Maven Central with `429 Too Many Requests`.
 - Build validation: `docker build -f docker/Dockerfile .`.
 - Backend unit tests run separately via `./mvnw test` (not in Docker build — skipped with `-DskipTests`).
 - `LegacyMigrationRenumberingTest` (Testcontainers) upgrades databases built under the old V80–V88

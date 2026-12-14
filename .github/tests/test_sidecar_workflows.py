@@ -495,7 +495,7 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         chart = workflow["jobs"]["chart"]
         self.assertEqual(set(base["outputs"]), {
             "python", "chromium", "camoufox", "app-version", "image-tag", "chart-release-version",
-            "latest", "latest-major", "latest-minor", "matrix",
+            "latest", "latest-major", "latest-minor", "matrix", "buildcache",
         })
         self.assertEqual(chart["needs"], ["base", "build"])
         version = next(step for step in chart["steps"] if step.get("id") == "version")
@@ -731,7 +731,7 @@ PUBLISH = "docker"
 NON_BLOCKING = {"helm-chart", "desktop", "desktop-windows", "desktop-macos"}
 DESKTOP_JOBS = {"desktop", "desktop-windows", "desktop-macos"}
 # Path filters that select no job of their own.
-HELPER_FILTERS = {"workflows", "release-deps"}
+HELPER_FILTERS = {"workflows"}
 
 
 def _selectable(jobs):
@@ -843,6 +843,7 @@ class CiJobSelectionTest(unittest.TestCase):
             "jobs": "${{ steps.sidecars.outputs.jobs }}",
             "sidecar-matrix": "${{ steps.sidecars.outputs.matrix }}",
             "release-cases": "${{ steps.release.outputs.release-cases }}",
+            "buildcache": "${{ steps.buildcache.outputs.ref }}",
         })
         self.assertEqual(set(_filters(jobs)) - HELPER_FILTERS, _selectable(jobs))
         self.assertEqual(
@@ -1793,88 +1794,147 @@ class RunnerBudgetTest(unittest.TestCase):
             self.assertEqual(_eval_gha_expr(analysis["max-parallel"][3:-2], ctx), limit)
 
 
-class ActionsCacheBudgetTest(unittest.TestCase):
-    def test_buildkit_caches_never_write_on_tags_and_ignore_export_errors(self):
-        branch = {"github": {"event_name": "push", "ref_type": "branch", "ref": "refs/heads/main"}}
-        tag = {"github": {"event_name": "push", "ref_type": "tag", "ref": "refs/tags/1.3.4"}}
-        docker = _load(DOCKER_WORKFLOW)["jobs"]
-        ci = _load(CI_WORKFLOW)["jobs"]
+# What `changes` (ci.yml) and `base` (docker.yml) name the layer caches for a repository o/r.
+BUILDCACHE = "ghcr.io/o/r:buildcache"
+MAIN_PUSH = {"event_name": "push", "ref_type": "branch", "ref": "refs/heads/main"}
+OTHER_EVENTS = {
+    "tag push": {"event_name": "push", "ref_type": "tag", "ref": "refs/tags/1.3.12"},
+    "release branch push": {"event_name": "push", "ref_type": "branch", "ref": "refs/heads/release/1.3"},
+    "pull request": {"event_name": "pull_request", "ref_type": "branch", "ref": "refs/pull/1/merge"},
+}
 
-        base_steps = {step["id"]: step for step in docker["base"]["steps"] if "build-push-action" in step.get("uses", "")}
-        self.assertEqual(set(base_steps), {"python", "chromium", "camoufox"})
-        for target, step in base_steps.items():
-            with self.subTest(job="docker.base", target=target):
-                self.assertEqual(_eval_gha_lines(step["with"].get("cache-from"), tag), [f"type=gha,scope=sidecar-{target}"])
-                self.assertEqual(_eval_gha_lines(step["with"].get("cache-to"), tag), [])
-                self.assertEqual(
-                    _eval_gha_lines(step["with"].get("cache-to"), branch),
-                    [f"type=gha,mode=max,scope=sidecar-{target},ignore-error=true"],
-                )
 
-        build_step = next(s for s in docker["build"]["steps"] if "build-push-action" in s.get("uses", ""))
+def _buildkit_steps():
+    """Every build-push-action step of ci.yml and docker.yml, once per matrix entry its job builds."""
+    cases = subprocess.check_output([sys.executable, str(ROOT / ".github/scripts/release_cases.py")], text=True)
+    matrices = {
+        ("ci.yml", "release-deployment"): [{"task": case} for case in json.loads(cases.removeprefix("release-cases="))],
+        ("ci.yml", "sidecar"): [{"base": base} for base in sorted({batch["base"] for batch in _batches()})],
+        ("docker.yml", "build"): json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "o/r"})),
+    }
+    for path in (CI_WORKFLOW, DOCKER_WORKFLOW):
+        for job_name, job in _load(path)["jobs"].items():
+            for step in job.get("steps", []):
+                if "build-push-action" in step.get("uses", ""):
+                    for matrix in matrices.get((path.name, job_name), [{}]):
+                        label = "/".join(str(v) for k, v in matrix.items() if k in ("task", "base", "name"))
+                        yield f"{path.name} {job_name} {step.get('id') or step['name']} {label}".strip(), step, matrix
+
+
+def _cache_context(github, matrix, jobs="[]"):
+    outputs = {"buildcache": BUILDCACHE}
+    return {
+        "github": github, "matrix": matrix,
+        "steps": {"names": {"outputs": outputs}},
+        "needs": {"base": {"outputs": outputs}, "changes": {"outputs": {**outputs, "jobs": jobs}}},
+    }
+
+
+def _step_outputs(step, env):
+    """Runs a workflow step's script and returns what it wrote to $GITHUB_OUTPUT."""
+    with tempfile.NamedTemporaryFile(mode="r") as output:
+        subprocess.run(["bash", "-e", "-c", step["run"]], env={**os.environ, **env, "GITHUB_OUTPUT": output.name},
+                       check=True, capture_output=True)
+        return dict(line.rstrip("\n").split("=", 1) for line in output)
+
+
+class LayerCacheTest(unittest.TestCase):
+    """BuildKit layers live in GHCR tags, not in the 10 GB Actions cache, whose LRU eviction deleted
+    blobs the BuildKit indexes still listed (docs/decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md)."""
+
+    def test_buildkit_layers_never_use_the_actions_cache(self):
+        for label, step, matrix in _buildkit_steps():
+            for event, github in {"main push": MAIN_PUSH, **OTHER_EVENTS}.items():
+                with self.subTest(step=label, event=event):
+                    for field in ("cache-from", "cache-to"):
+                        self.assertNotIn("type=gha", str(step["with"].get(field, "")))
+                        for line in _eval_gha_lines(step["with"].get(field), _cache_context(github, matrix)):
+                            self.assertTrue(line.startswith(f"type=registry,ref={BUILDCACHE}-"), line)
+
+    def test_only_pushes_to_main_write_the_layer_caches(self):
+        written = {}
+        for label, step, matrix in _buildkit_steps():
+            cache_to = step["with"].get("cache-to")
+            for event, github in OTHER_EVENTS.items():
+                # A pull request that changes the image's dependencies writes nothing either:
+                # its cache would count against the 10 GB and be visible to that pull request alone.
+                for jobs in ("[]", '["release-deployment"]'):
+                    with self.subTest(step=label, event=event, jobs=jobs):
+                        self.assertEqual(_eval_gha_lines(cache_to, _cache_context(github, matrix, jobs)), [])
+            if lines := _eval_gha_lines(cache_to, _cache_context(MAIN_PUSH, matrix)):
+                written[label] = lines
+
+        export = "type=registry,ref=" + BUILDCACHE + "-{},mode=max,ignore-error=true"
+        self.assertEqual(written, {
+            "docker.yml base python": [export.format("sidecar-python")],
+            "docker.yml base chromium": [export.format("sidecar-chromium")],
+            "docker.yml base camoufox": [export.format("sidecar-camoufox")],
+            "docker.yml build Build and push app": [export.format("app")],
+            "docker.yml build Build and push demo": [export.format("demo")],
+            "ci.yml release-deployment Build the real release image for migration smoke tests http":
+                [export.format("release-smoke")],
+        })
+
+    def test_every_layer_cache_read_is_one_main_writes(self):
+        def refs(field, github):
+            return {
+                line.split(",")[0].removeprefix("type=registry,ref=")
+                for _, step, matrix in _buildkit_steps()
+                for line in _eval_gha_lines(step["with"].get(field), _cache_context(github, matrix))
+            }
+
+        written = refs("cache-to", MAIN_PUSH)
+        # A read of a tag nobody writes misses on every run; a tag nobody reads is storage for nothing.
+        self.assertEqual(refs("cache-from", MAIN_PUSH), written)
+        self.assertEqual(refs("cache-from", OTHER_EVENTS["pull request"]), written)
+
+    @unittest.skipUnless(BASH_HAS_CASE_EXPANSION, "the steps use ${VAR,,}, which needs bash 4 (macOS ships 3.2)")
+    def test_both_workflows_name_the_same_lowercase_layer_caches(self):
+        ci = _load(CI_WORKFLOW)["jobs"]["changes"]
+        docker = _load(DOCKER_WORKFLOW)["jobs"]["base"]
+        self.assertEqual(ci["outputs"]["buildcache"], "${{ steps.buildcache.outputs.ref }}")
+        self.assertEqual(docker["outputs"]["buildcache"], "${{ steps.names.outputs.buildcache }}")
+        env = {"GITHUB_REPOSITORY": "Owner/Repo", "REGISTRY": _load(DOCKER_WORKFLOW)["env"]["REGISTRY"]}
+        ci_step = next(s for s in ci["steps"] if s.get("id") == "buildcache")
+        docker_step = next(s for s in docker["steps"] if s.get("id") == "names")
+
+        self.assertEqual(_step_outputs(ci_step, env)["ref"], "ghcr.io/owner/repo:buildcache")
+        self.assertEqual(_step_outputs(docker_step, env)["buildcache"], "ghcr.io/owner/repo:buildcache")
+
+    def test_only_the_exporting_leg_logs_in_with_a_write_token(self):
+        jobs = _load(CI_WORKFLOW)["jobs"]
+        steps = jobs["release-deployment"]["steps"]
+        login = next(i for i, s in enumerate(steps) if "login-action" in s.get("uses", ""))
+        build = next(i for i, s in enumerate(steps) if "build-push-action" in s.get("uses", ""))
+        self.assertLess(login, build)
+        self.assertEqual(jobs["release-deployment"]["permissions"], {"contents": "read", "packages": "write"})
+        cases = json.loads(subprocess.check_output(
+            [sys.executable, str(ROOT / ".github/scripts/release_cases.py")], text=True).removeprefix("release-cases="))
+        for github in (MAIN_PUSH, *OTHER_EVENTS.values()):
+            for task in cases:
+                with self.subTest(event=github["ref"], task=task):
+                    ctx = _cache_context(github, {"task": task})
+                    exports = bool(_eval_gha_lines(steps[build]["with"]["cache-to"], ctx))
+                    self.assertEqual(_eval_gha_expr(steps[login]["if"], ctx), exports)
+
+        # Elsewhere in CI, a token that can write packages goes only to the publish workflow.
+        writers = {name for name, job in jobs.items() if job.get("permissions", {}).get("packages") == "write"}
+        self.assertEqual(writers, {"release-deployment", "docker"})
+        logins = [name for name, job in jobs.items() for s in job.get("steps", []) if "login-action" in s.get("uses", "")]
+        self.assertEqual(logins, ["release-deployment"])
+
+    def test_thin_sidecars_skip_the_layer_cache_and_app_imports_release_smoke(self):
+        build_step = next(s for s in _load(DOCKER_WORKFLOW)["jobs"]["build"]["steps"] if "build-push-action" in s.get("uses", ""))
         for entry in json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "o/r"})):
-            with self.subTest(job="docker.build", name=entry["name"]):
-                self.assertEqual(_eval_gha_lines(build_step["with"].get("cache-to"), {**tag, "matrix": entry}), [])
-                branch_to = _eval_gha_lines(build_step["with"].get("cache-to"), {**branch, "matrix": entry})
-                if entry.get("base"):
-                    self.assertEqual(branch_to, [])
-                else:
-                    self.assertEqual(branch_to, [f"type=gha,mode=max,scope={entry['name']},ignore-error=true"])
-
-        smoke_step = next(s for s in ci["release-deployment"]["steps"] if "build-push-action" in s.get("uses", ""))
-        smoke_cases = {
-            "branch push http": ({**branch, "matrix": {"task": "http"}, "needs": {"changes": {"outputs": {"jobs": "[]"}}}}, True),
-            "tag push http": ({**tag, "matrix": {"task": "http"}, "needs": {"changes": {"outputs": {"jobs": "[]"}}}}, False),
-            "pr with release-deps": ({
-                "github": {"event_name": "pull_request", "ref_type": "branch", "ref": "refs/pull/1/merge"},
-                "matrix": {"task": "http"},
-                "needs": {"changes": {"outputs": {"jobs": '["release-deps","release-deployment"]'}}},
-            }, True),
-            "pr without release-deps": ({
-                "github": {"event_name": "pull_request", "ref_type": "branch", "ref": "refs/pull/1/merge"},
-                "matrix": {"task": "http"},
-                "needs": {"changes": {"outputs": {"jobs": '["release-deployment"]'}}},
-            }, False),
-            "branch push non-http": ({**branch, "matrix": {"task": "https"}, "needs": {"changes": {"outputs": {"jobs": "[]"}}}}, False),
-        }
-        for label, (ctx, should_export) in smoke_cases.items():
-            with self.subTest(job="ci.release-deployment", case=label):
-                expected = ["type=gha,mode=max,scope=release-smoke,ignore-error=true"] if should_export else []
-                self.assertEqual(_eval_gha_lines(smoke_step["with"].get("cache-to"), ctx), expected)
-
-        # Whole bug class guard: no build-push-action step anywhere in ci.yml or docker.yml writes cache on a tag.
-        for path, workflow_jobs in ((CI_WORKFLOW, ci), (DOCKER_WORKFLOW, docker)):
-            for job_name, job in workflow_jobs.items():
-                for step in job.get("steps", []):
-                    if "build-push-action" not in step.get("uses", ""):
-                        continue
-                    cache_to = step.get("with", {}).get("cache-to")
-                    if not cache_to:
-                        continue
-                    with self.subTest(workflow=path.name, job=job_name, step=step.get("name")):
-                        self.assertIn("ignore-error=true", str(cache_to))
-                        ctx = {
-                            **tag,
-                            "matrix": {"name": "app", "task": "http"},
-                            "needs": {"changes": {"outputs": {"jobs": "[]"}}},
-                        }
-                        self.assertEqual(_eval_gha_lines(cache_to, ctx), [])
-
-    def test_thin_sidecars_skip_gha_cache_and_app_imports_release_smoke(self):
-        docker = _load(DOCKER_WORKFLOW)["jobs"]
-        build_step = next(s for s in docker["build"]["steps"] if "build-push-action" in s.get("uses", ""))
-        branch = {"github": {"event_name": "push", "ref_type": "branch", "ref": "refs/heads/main"}}
-        matrix = json.loads(_sidecars("--publish", env={"GITHUB_REPOSITORY": "o/r"}))
-
-        for entry in matrix:
-            ctx = {**branch, "matrix": entry}
+            ctx = _cache_context(MAIN_PUSH, entry)
             cache_from = _eval_gha_lines(build_step["with"].get("cache-from"), ctx)
             cache_to = _eval_gha_lines(build_step["with"].get("cache-to"), ctx)
             with self.subTest(name=entry["name"]):
                 if entry["name"] == "app":
-                    self.assertEqual(cache_from, ["type=gha,scope=app", "type=gha,scope=release-smoke"])
+                    self.assertEqual(cache_from, [f"type=registry,ref={BUILDCACHE}-app",
+                                                  f"type=registry,ref={BUILDCACHE}-release-smoke"])
                 elif entry["name"] == "demo":
-                    self.assertEqual(cache_from, ["type=gha,scope=demo"])
+                    self.assertEqual(cache_from, [f"type=registry,ref={BUILDCACHE}-demo"])
                 else:
                     self.assertTrue(entry.get("base"))
                     self.assertEqual(cache_from, [])
@@ -1882,8 +1942,9 @@ class ActionsCacheBudgetTest(unittest.TestCase):
 
     def test_sidecar_ci_jobs_reuse_published_base_caches_read_only(self):
         jobs = _load(CI_WORKFLOW)["jobs"]
+        base_cache = "type=registry,ref=${{ needs.changes.outputs.buildcache }}-sidecar-"
 
-        # sidecar-base: builds camoufox via isolated Buildx from GHA cache (read-only), then runs tests without rebuilding base.
+        # sidecar-base: builds camoufox via isolated Buildx from the published layers (read-only), then runs tests without rebuilding base.
         sb_steps = jobs["sidecar-base"]["steps"]
         sb_buildx = next(i for i, s in enumerate(sb_steps) if "setup-buildx-action" in s.get("uses", ""))
         sb_base = next(i for i, s in enumerate(sb_steps) if "build-push-action" in s.get("uses", ""))
@@ -1895,12 +1956,12 @@ class ActionsCacheBudgetTest(unittest.TestCase):
         self.assertEqual(sb_steps[sb_base]["with"]["target"], "camoufox")
         self.assertEqual(sb_steps[sb_base]["with"]["tags"], "picsou-sidecar-camoufox")
         self.assertIs(sb_steps[sb_base]["with"]["load"], True)
-        self.assertEqual(sb_steps[sb_base]["with"]["cache-from"], "type=gha,scope=sidecar-camoufox")
+        self.assertEqual(sb_steps[sb_base]["with"]["cache-from"], base_cache + "camoufox")
         self.assertNotIn("cache-to", sb_steps[sb_base]["with"])
         self.assertNotIn("docker build", _expand(sb_steps[sb_run]["run"]))
         self.assertIn("docker build --target camoufox --tag picsou-sidecar-camoufox services/base", _expand("make test-sidecar-base"))
 
-        # sidecar: builds matrix.base via isolated Buildx from GHA cache (read-only), then builds/tests the thin sidecar.
+        # sidecar: builds matrix.base via isolated Buildx from the published layers (read-only), then builds/tests the thin sidecar.
         sc_steps = jobs["sidecar"]["steps"]
         sc_buildx = next(i for i, s in enumerate(sc_steps) if "setup-buildx-action" in s.get("uses", ""))
         sc_base = next(i for i, s in enumerate(sc_steps) if "build-push-action" in s.get("uses", ""))
@@ -1912,7 +1973,7 @@ class ActionsCacheBudgetTest(unittest.TestCase):
         self.assertEqual(sc_steps[sc_base]["with"]["target"], "${{ matrix.base }}")
         self.assertEqual(sc_steps[sc_base]["with"]["tags"], "picsou-sidecar-${{ matrix.base }}")
         self.assertIs(sc_steps[sc_base]["with"]["load"], True)
-        self.assertEqual(sc_steps[sc_base]["with"]["cache-from"], "type=gha,scope=sidecar-${{ matrix.base }}")
+        self.assertEqual(sc_steps[sc_base]["with"]["cache-from"], base_cache + "${{ matrix.base }}")
         self.assertNotIn("cache-to", sc_steps[sc_base]["with"])
         for service in _shared_base_services():
             target = _sidecar_base(service)
@@ -1941,10 +2002,9 @@ class ActionsCacheBudgetTest(unittest.TestCase):
                 self.assertIs(step["with"]["load"], True)
                 self.assertNotIn("cache-to", step["with"])
                 target = step["with"]["target"]
-                self.assertEqual(step["with"]["cache-from"], f"type=gha,scope=sidecar-{target}")
+                self.assertEqual(step["with"]["cache-from"], base_cache + target)
                 warmed[target] = step
         self.assertEqual(set(warmed), {"python", "chromium", "camoufox"})
-
 
 if __name__ == "__main__":
     unittest.main()
