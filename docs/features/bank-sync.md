@@ -466,6 +466,25 @@ bank and active running session. If stale recovery has already queued the
 next attempt, the previous worker cannot fail that attempt. Neither path
 retries a login, stores new credentials or prolongs a revoked session.
 
+#### BPCE session renewal
+
+Caisse d’Épargne and Banque Populaire share `bpce.accounts.AccountRead`.
+A cached bearer must cover the 100-second import budget. With 100 seconds
+or less left, the reader requests a fresh one using the saved session.
+A data call that rejects the bearer allows one retry. A refused bank sign-in
+ends the attempt immediately. The access token stays in memory.
+
+A successful token exchange may replace existing cookie values. The reader
+uses the latest values for subsequent requests in the same import. The
+backend verifies the bank domain, cookie names, paths and unchanged login
+parameters before saving the session encrypted. If collection then fails,
+only `sessionState` and `collectionError` come back. The next sync can reuse
+the new cookies without treating the failed import as an empty portfolio.
+
+The bearer expiry gives no deadline for the underlying bank session. No
+request runs between imports to keep the session open. Overnight acceptance
+still needs testing with each bank.
+
 #### Checking a connector with your own account
 
 1. On your own instance, check the fields in Add account and the bank's tab.

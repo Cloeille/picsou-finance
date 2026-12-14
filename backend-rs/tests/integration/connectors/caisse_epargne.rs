@@ -1346,3 +1346,87 @@ pub async fn check_daily_bpce(url: &str, base: &str, login: Value, provider: &st
             .unwrap();
     assert_eq!(balances, vec![(owner, provider.to_owned(), d("42"))]);
 }
+
+#[tokio::test]
+async fn approved_cookie_changes_survive_a_failed_import() {
+    check_bpce_renewal(URL, BANK, ".caisse-epargne.fr").await;
+}
+
+pub async fn check_bpce_renewal(url: &str, bank: SidecarBank, host: &str) {
+    use picsou::sync::member_sync::resync_scheduled;
+
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(url, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let jar = |value: &str, domain: &str, hint: &str| {
+        json!({
+            "cookies": [{"name": "SSO", "value": value, "domain": domain, "path": "/"}],
+            "authorizeParams": {
+                "client_id": "test", "redirect_uri": "https://example.com", "login_hint": hint
+            }
+        })
+        .to_string()
+    };
+    let old = jar("old", host, "same");
+    let new = jar("new", host, "same");
+    let mut extended: Value = serde_json::from_str(&new).unwrap();
+    extended["cookies"][0]["expires"] = json!(4_000_000_000_u64);
+    store_session(&app, bank, owner, &old).await;
+    let status_path = format!("/api/{}/status", bank.source());
+    for (replacement, expected) in [
+        (jar("new", host, "changed"), &old),
+        (jar("new", ".outside.invalid", "same"), &old),
+        (extended.to_string(), &old),
+        (new.clone(), &new),
+    ] {
+        sidecar.reset().await;
+        answer(
+            &sidecar,
+            "/accounts",
+            json!({
+                "sessionState":replacement, "collectionError":"UPSTREAM_UNAVAILABLE"
+            }),
+        )
+        .await;
+        resync_scheduled(&app.state, owner).await;
+        settle(&app).await;
+        let status = client.get(&status_path).send().await.json();
+        assert_eq!(status["isActive"], true);
+        assert_eq!(status["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+        assert!(status["lastSuccessfulSyncAt"].is_null());
+        let saved = session_of(&app, bank, owner).await.unwrap();
+        assert_eq!(
+            &app.state.crypto.decrypt(&saved.session_state).unwrap(),
+            expected
+        );
+    }
+    sidecar.reset().await;
+    app.clock.advance(Duration::from_secs(86_400));
+    let latest = jar("latest", host, "same");
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({"sessionState":new})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "sessionState":latest, "accounts":[account("1","CURRENT_ACCOUNT","42",json!({}))]
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    sidecar.verify().await;
+    let saved = session_of(&app, bank, owner).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&saved.session_state).unwrap(),
+        latest
+    );
+    let status = app
+        .login_admin()
+        .await
+        .get(&status_path)
+        .send()
+        .await
+        .json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+    assert!(!status.to_string().contains("login_hint"));
+}

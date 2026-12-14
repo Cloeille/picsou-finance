@@ -53,7 +53,10 @@ The [daily job](scheduler-catch-up.md), optional startup sync and full member
 sync call `/portfolio` once for an active session. They never call `/initiate`
 or `/complete`. Earlier testing found sessions could expire after about
 30 minutes of inactivity. A scheduled slot can therefore arrive too late.
-Picsou stores no password or TOTP secret and cannot sign in again on its own.
+The saved session contains an account number and a session id. It provides
+neither a renewal token nor an expiry time. Picsou cannot schedule a refresh
+from that historical observation. It stores no password or TOTP secret and
+does not send requests between imports to keep the session alive.
 
 An explicit session expiry sets `REAUTH_REQUIRED`. Further runs skip the
 portfolio until the member signs in again. A temporary outage leaves the

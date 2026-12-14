@@ -184,3 +184,8 @@ async fn daily_sync_reuses_the_approved_regional_session_until_expiry() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn approved_cookie_changes_survive_a_failed_import() {
+    super::caisse_epargne::check_bpce_renewal(URL, BANK, ".banquepopulaire.fr").await;
+}

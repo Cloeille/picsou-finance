@@ -749,7 +749,7 @@ impl SyncStrategy for Strategy {
     type Prepared = Fetched;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Fetched> {
-        let fetched = adapter::fetch_accounts(state, self.bank, &job.plain_state).await?;
+        let fetched = adapter::fetch_accounts(state, self.bank, job).await?;
         let snapshot = prepare::snapshot(state, self.bank, fetched).await?;
         // Read once per sync, after the snapshot was accepted: a refused snapshot costs no lookup.
         let region = session::find(&state.db, self.bank.codes, job.member_id)

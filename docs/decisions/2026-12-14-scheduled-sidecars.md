@@ -72,6 +72,13 @@ scheduled and full imports. Reuse their existing account and portfolio calls
 without a keep-alive or a second login. A temporary outage leaves the next
 slot available. A confirmed expiry requires an interactive login.
 
+For Caisse d’Épargne and Banque Populaire, refresh the short-lived bearer
+at import time when it may expire during the read. A completed token grant
+can confirm changes to existing cookie values. Use the same guarded save
+and collection error response as other cookie adapters. The bearer deadline
+cannot predict the end of the bank session. DEGIRO supplies no comparable
+grant in the stored session.
+
 This supersedes only the scheduling exclusions in the
 [Caisse d'Épargne](2026-10-07-caisse-epargne-httpx-sidecar.md) and
 [DEGIRO](2026-08-05-degiro-session-only-no-stored-totp.md) decisions.

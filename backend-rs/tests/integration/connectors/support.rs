@@ -148,12 +148,13 @@ pub async fn store_session(
 ) -> i64 {
     let encrypted = app.state.crypto.encrypt(plain_state).expect("encrypt");
     picsou::db::query_scalar(
-        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, sync_status) \
-         VALUES ($1, $2, $3, now(), true, 'IDLE') RETURNING id",
+        "INSERT INTO sidecar_session (bank, member_id, session_state, last_validated_at, is_active, sync_status, region) \
+         VALUES ($1, $2, $3, now(), true, 'IDLE', $4) RETURNING id",
     )
     .bind(bank.as_str())
     .bind(member_id)
     .bind(encrypted)
+    .bind((bank == SidecarBank::BanquePopulaire).then_some("NORD"))
     .fetch_one(&app.state.db)
     .await
     .expect("session")

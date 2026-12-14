@@ -53,6 +53,8 @@ pub(crate) fn valid_rotation(bank: SidecarBank, original: &str, replacement: &st
         let domain = match bank {
             SidecarBank::PremiereBrique => Some("lapremierebrique.fr"),
             SidecarBank::Lbp => Some("labanquepostale.fr"),
+            SidecarBank::CaisseEpargne => Some("caisse-epargne.fr"),
+            SidecarBank::BanquePopulaire => Some("banquepopulaire.fr"),
             SidecarBank::Amex => Some("americanexpress.com"),
             _ => None,
         };
@@ -67,7 +69,12 @@ pub(crate) fn valid_rotation(bank: SidecarBank, original: &str, replacement: &st
             return None;
         }
         allowed.insert("value".into(), Value::from(value));
-        if let Some(expires) = next.get("expires") {
+        // BPCE captures no lifetime at login. Only the value can change.
+        if !matches!(
+            bank,
+            SidecarBank::CaisseEpargne | SidecarBank::BanquePopulaire
+        ) && let Some(expires) = next.get("expires")
+        {
             expires.as_f64()?;
             allowed.insert("expires".into(), expires.clone());
         }
@@ -86,6 +93,16 @@ fn decode(bank: SidecarBank, state: &str) -> Option<Value> {
                 || !matches!(jar.get("brand")?.as_str()?, "bnp" | "hellobank")
             {
                 return None;
+            }
+            Some(jar)
+        }
+        SidecarBank::CaisseEpargne | SidecarBank::BanquePopulaire if state.len() <= 200_000 => {
+            let jar: Value = serde_json::from_str(state).ok()?;
+            let params = jar.get("authorizeParams")?.as_object()?;
+            for key in ["client_id", "redirect_uri"] {
+                if params.get(key)?.as_str()?.trim().is_empty() {
+                    return None;
+                }
             }
             Some(jar)
         }

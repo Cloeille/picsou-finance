@@ -10,6 +10,11 @@ queue the same account import as the Sync button. The worker sends the saved
 session to `/accounts`. It never starts the keypad or Sécur'Pass flow.
 Temporary failures leave the session available for the next slot. If the
 session expires or becomes unreadable, reconnect from the Sync page.
+
+At the start of an import, the [shared BPCE reader](bank-sync.md#bpce-session-renewal)
+requests a fresh access token if the cached one could expire during the read.
+Picsou keeps cookie changes confirmed by the bank even if the subsequent
+account import fails. The bank still decides when to require Sécur'Pass.
 Synthetic tests cover these transitions, including retention of the last
 successful import. A real session may expire before the next slot.
 
