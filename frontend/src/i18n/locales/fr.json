@@ -1232,8 +1232,6 @@
       "detect": "Détecter",
       "add": "Ajouter",
       "edit": "Modifier le paiement récurrent",
-      "showAmount": "Afficher le montant",
-      "hideAmount": "Masquer le montant",
       "subtitle": "Abonnements et prélèvements récurrents.",
       "series": "Abonnements et récurrents",
       "upcoming": "Prochaines échéances",

@@ -3891,8 +3891,6 @@
       "detect": "Detect",
       "add": "Add",
       "edit": "Editar pago recurrente",
-      "showAmount": "Mostrar importe",
-      "hideAmount": "Ocultar importe",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Suscripciones y recurrentes",
       "upcoming": "Upcoming payments",

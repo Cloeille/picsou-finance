@@ -164,7 +164,6 @@ describe('SubscriptionCard', () => {
   it('keeps the saved amount out of the dialog while renaming a series in privacy mode', () => {
     const amount = editInPrivacyMode()
     expect(amount).toHaveValue(AMOUNT_MASK)
-    expect(amount).toHaveAttribute('readonly')
     expect(screen.getByRole('dialog').innerHTML).not.toContain('13.49')
     fireEvent.change(screen.getByLabelText('budget.recurring.label'), { target: { value: 'Films' } })
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
@@ -173,10 +172,10 @@ describe('SubscriptionCard', () => {
 
   it('reveals only this amount on request and keeps edits after masking it again', () => {
     const amount = editInPrivacyMode()
-    fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.showAmount' }))
+    fireEvent.click(screen.getByRole('button', { name: 'common.showAmount' }))
     expect(amount).toHaveValue('-13.49')
     fireEvent.change(amount, { target: { value: '-15,99' } })
-    fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.hideAmount' }))
+    fireEvent.click(screen.getByRole('button', { name: 'common.hideAmount' }))
     expect(amount).toHaveValue(AMOUNT_MASK)
     expect(useAppStore.getState().hideAmounts).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))

@@ -94,14 +94,15 @@ properties.
   `PrivateAmountField` binds it through `useController`: the form holds the parsed number, the
   field the text being typed ("12," parses to 12 and must survive the keystroke).
 
-Covered: envelope limit, transaction (amount, quantity, fees, live total), account balance and
+Covered: envelope limit, recurring payment amount, transaction (amount, quantity, fees, live total), account balance and
 loan figures, month-end balances, holding quantity and total invested, property acquisition
 figures, SCPI share count, peer loan principal, planned monthly amount and repayment, goal target,
 monthly amount and allocations, goal calendar override and manual contribution, profile incomes
 and savings capacity, savings ceiling, essential expenses of the allocation targets.
 
-Create-only forms (new property, new SCPI, new recurring payment) keep `NumericInput`: they open
-empty, so there is no stored figure to hide.
+Create-only forms (new property, new SCPI) keep `NumericInput`: they open empty, so there is no
+stored figure to hide. The recurring payment form had its own eye button from #1282 (a read-only
+field until revealed); it now uses the shared component, so one click in the field is enough.
 
 ## Technical choices
 
