@@ -287,8 +287,11 @@ sessions/credentials as the documented side effect of deleting a connection's la
   clears it — it stops an agent loop, it is not a durable PSD2 counter. Trade Republic has no
   last-sync column, so its status line says `lastSync=none`.
 - **Sofidy participates in full and broker sync.** It only reads positions with an active
-  session. The status tool lists typed bank connectors in member sync order. An expired
-  Sofidy session or an unreadable BNP or La Banque Postale session reports `NEEDS_REAUTH`.
+  session. The status tool lists typed bank connectors in member sync order.
+- **Status reflects the last recorded result.** `get_sync_status` does not decrypt
+  sessions or ask a bank whether they are valid. It can still show `CONNECTED`
+  until a sync detects and records an expired Sofidy session or an unreadable
+  BNP or La Banque Postale session. It then reports `NEEDS_REAUTH`.
 - **A queued import can still be recovering.** Full and broker sync use the
   [shared retry policy](bank-sync.md#recovering-a-snapshot-after-a-brief-outage).
   An eligible read can run a second time within the same job. Check

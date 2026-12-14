@@ -240,9 +240,10 @@ transient failure leaves it usable.
 ### Sync semantics
 
 - `POST /api/lbp/sync` queues one sync (202); rate-limited like the other sync
-  endpoints. Scheduled sync (source `lbp`) queues a live session. An expired
-  or unreadable session reports `NEEDS_REAUTH` on the first attempt and
-  subsequent runs. The panel explains how to sign in again.
+  endpoints. Scheduled sync (source `lbp`) reports `NEEDS_REAUTH` immediately
+  if Picsou cannot decrypt the stored session. An active, readable session
+  returns `QUEUED`. If the bank then rejects it, the worker records
+  `SESSION_EXPIRED`. Subsequent runs report `NEEDS_REAUTH` until the user signs in again.
 - The sync fetches outside any transaction, validates the whole snapshot, then
   writes every account and its transactions in **one** transaction. One
   doubtful account refuses the whole import: a partial list never overwrites a
@@ -308,10 +309,8 @@ Two real sessions were captured (trusted device and new device):
    minutes of inactivity (public guidance says ~5 min). A dead session requires
    a new login + A2F. This is the same model as Caisse d'Épargne: no keep-alive,
    the panel runs the first sync right after login, and a dead session asks for
-   a reconnect. During a scheduled sync, a live
-   session syncs normally, an expired overnight one reports `NEEDS_REAUTH` (not
-   `FAILED`), and the Sync-all modal routes the row to `/sync?tab=lbp` for a
-   manual login + mobile approval.
+   a reconnect. Once the worker records an overnight expiry, Sync all
+   routes the row to `/sync?tab=lbp` for a manual login and mobile approval.
 6. **Transaction history** — `init-releve_ccp` returns about 90 days;
    `telechargementMouvements.ea` is the export path; the `relevePdf` history
    holds monthly statements.

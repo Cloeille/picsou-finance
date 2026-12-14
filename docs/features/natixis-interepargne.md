@@ -133,7 +133,9 @@ spending. The rows stay visible on the account page and in exports.
 - **A replacement session survives an unreadable plan.** When `/positions`
   returns a nonblank session in a successful response, Picsou stores it
   before decoding amounts. A later plan error leaves the old balances intact
-  and the new session available for the next daily run.
+  and the new session available for the next daily run. If Natixis rotates
+  the token and the adapter fails to collect the plans, the error response
+  carries no replacement. The next sync may require a new code.
 - **The SAML response carries no `relayState`.** The SPA posts the literal string
   `"undefined"`, and the sidecar does the same. Do not "fix" this to an empty value
   without checking against the live site.
