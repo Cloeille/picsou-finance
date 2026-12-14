@@ -1230,6 +1230,8 @@
       "detect": "Detect",
       "add": "Add",
       "edit": "Edit recurring payment",
+      "showAmount": "Show amount",
+      "hideAmount": "Hide amount",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Subscriptions and recurring",
       "upcoming": "Upcoming payments",

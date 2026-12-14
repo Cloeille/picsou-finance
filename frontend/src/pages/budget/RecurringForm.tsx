@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Eye, EyeSlash } from '@phosphor-icons/react'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,6 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useCategories, useCreateRecurring, useUpdateRecurring } from '@/features/budget/hooks'
+import { useMoney } from '@/hooks/use-money'
 import { formatApiError } from '@/lib/errors'
 import { parseAmount } from '@/lib/utils'
 import type { RecurringCadence, RecurringSeries } from '@/types/api'
@@ -32,6 +34,7 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
   editing?: RecurringSeries | null
 }) {
   const { t } = useTranslation()
+  const money = useMoney()
   const { data: categories } = useCategories()
   const createRecurring = useCreateRecurring()
   const updateRecurring = useUpdateRecurring()
@@ -40,6 +43,10 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
   const [label, setLabel] = useState(editing?.label ?? '')
   const [counterparty, setCounterparty] = useState(editing?.counterparty ?? '')
   const [amount, setAmount] = useState(editing ? String(editing.expectedAmount) : '')
+  // Only the input sees the mask. Editing a label must preserve the amount in the PUT.
+  const [revealed, setRevealed] = useState(false)
+  const privateAmount = editing != null && money.hidden
+  const masked = privateAmount && !revealed
   const [cadence, setCadence] = useState<RecurringCadence>(editing?.cadence ?? 'MONTHLY')
   const [nextDueDate, setNextDueDate] = useState(editing?.nextDueDate ?? '')
   // False while the date field shows text that is not a date (31/02/2027): nextDueDate still
@@ -94,9 +101,21 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
           <div className="grid grid-cols-2 items-end gap-4">
             <div className="min-w-0 space-y-2">
               <Label htmlFor="rec-amount">{t('budget.recurring.amount')}</Label>
-              <NumericInput id="rec-amount" inputMode="text" value={amount}
-                aria-describedby="rec-amount-hint"
-                onChange={(e) => setAmount(e.target.value)} />
+              <div className="relative">
+                <NumericInput id="rec-amount" inputMode="text" autoComplete="off"
+                  className={privateAmount ? 'pr-10' : undefined}
+                  value={masked ? money.quantity(amount) : amount} readOnly={masked}
+                  aria-describedby="rec-amount-hint"
+                  onChange={masked ? undefined : (e) => setAmount(e.target.value)} />
+                {privateAmount && (
+                  <Button type="button" size="icon-xs" variant="ghost"
+                    className="absolute right-1 top-1/2 -translate-y-1/2"
+                    aria-label={t(masked ? 'budget.recurring.showAmount' : 'budget.recurring.hideAmount')}
+                    onClick={() => setRevealed((value) => !value)}>
+                    {masked ? <Eye aria-hidden="true" /> : <EyeSlash aria-hidden="true" />}
+                  </Button>
+                )}
+              </div>
             </div>
             <div className="min-w-0 space-y-2">
               <Label htmlFor="rec-cadence">{t('budget.recurring.cadence')}</Label>

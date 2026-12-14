@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { AMOUNT_MASK } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 import type { RecurringSeries } from '@/types/api'
 import { SubscriptionCard } from './SubscriptionCard'
 
@@ -30,10 +32,6 @@ vi.mock('@/features/budget/hooks', () => ({
   useCreateRecurring: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useCategories: () => ({ data: [] }),
 }))
-vi.mock('@/hooks/use-money', () => ({ useMoney: () => ({ amount: (v: number) => `${v} EUR` }) }))
-vi.mock('@/components/shared/CurrencyDisplay', () => ({
-  CurrencyDisplay: ({ value }: { value: number }) => <span>{value} EUR</span>,
-}))
 
 function series(overrides: Partial<RecurringSeries>): RecurringSeries {
   return {
@@ -61,6 +59,7 @@ describe('SubscriptionCard', () => {
   })
 
   beforeEach(() => {
+    useAppStore.setState({ hideAmounts: false })
     mocks.confirmMutate.mockReset()
     mocks.ignoreMutate.mockReset()
     mocks.deleteMutateAsync.mockReset().mockResolvedValue(undefined)
@@ -151,6 +150,37 @@ describe('SubscriptionCard', () => {
       },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     )
+  })
+
+  function editInPrivacyMode() {
+    useAppStore.setState({ hideAmounts: true })
+    render(<SubscriptionCard series={series({ status: 'CONFIRMED' })} />)
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'common.actionsFor:Netflix' }),
+      { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
+    return screen.getByLabelText('budget.recurring.amount')
+  }
+
+  it('keeps the saved amount out of the dialog while renaming a series in privacy mode', () => {
+    const amount = editInPrivacyMode()
+    expect(amount).toHaveValue(AMOUNT_MASK)
+    expect(amount).toHaveAttribute('readonly')
+    expect(screen.getByRole('dialog').innerHTML).not.toContain('13.49')
+    fireEvent.change(screen.getByLabelText('budget.recurring.label'), { target: { value: 'Films' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(mocks.updateMutate.mock.calls[0][0].data).toMatchObject({ label: 'Films', expectedAmount: -13.49 })
+  })
+
+  it('reveals only this amount on request and keeps edits after masking it again', () => {
+    const amount = editInPrivacyMode()
+    fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.showAmount' }))
+    expect(amount).toHaveValue('-13.49')
+    fireEvent.change(amount, { target: { value: '-15,99' } })
+    fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.hideAmount' }))
+    expect(amount).toHaveValue(AMOUNT_MASK)
+    expect(useAppStore.getState().hideAmounts).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(mocks.updateMutate.mock.calls[0][0].data.expectedAmount).toBe(-15.99)
   })
 
   it('refuses to save while the date field shows text that is not a date', () => {

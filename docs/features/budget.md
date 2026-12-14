@@ -440,7 +440,9 @@ silently**, with a safety net so silent ≠ unexplained.
   field: the backend replaces label, counterparty, amount, cadence, next due date and category, so
   an emptied field is sent absent and cleared. The status is left as it was. The form is mounted
   only while open, so it always starts from the series as listed, and it keeps an archived
-  category listed when the series still points at one.
+  category listed when the series still points at one. With hidden amounts, the edit dialog
+  keeps the saved amount out of the input until you reveal it. You can edit other fields
+  without revealing the amount. Closing the form resets the reveal for the next edit.
 - **Recurring page layout (1.2.2 redesign)**: a three-card KPI strip on top, computed client-side
   by `pages/budget/recurring-summary.ts` — monthly totals normalise each cadence to a month and
   count only `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects);
