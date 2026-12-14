@@ -137,6 +137,10 @@ describe('AmundiTab', () => {
     expect(
       await screen.findByText('sync.amundi.errors.portfolioIncomplete'),
     ).toBeInTheDocument()
+    expect(screen.queryByText('PORTFOLIO_INCOMPLETE')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'sync.failure.code' }))
+    expect(screen.getByText('PORTFOLIO_INCOMPLETE')).toBeInTheDocument()
+    expect(apiPost).not.toHaveBeenCalled()
   })
 
   it('offers sync and disconnect once a session is active', async () => {

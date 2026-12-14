@@ -27,6 +27,14 @@ never guessed.
    table (bank `BNP`, `brand` carried in the jar). No password, key position, SMS code or customer number is
    stored. A session that expires is renewed by a new login; there is no unattended re-login.
 
+When `/accounts` returns a new cookie jar, Picsou stores it before it checks
+the accounts. Once the bank confirms the member is signed in, the adapter
+captures changed cookies before loading the accounts. A later collection
+failure can return those cookies and the error code together. The original
+brand, landing host and cookie scope must match. A failed login check,
+expired session or blocked browser request cannot renew the session.
+The bank's idle timeout still applies to both BNP Paribas and Hello bank!.
+
 One attempt only: a refused password is never retried, because a wrong attempt counts against the bank's
 lock-out limit.
 

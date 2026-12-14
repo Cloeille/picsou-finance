@@ -747,6 +747,17 @@ class SecuritiesHistoryRequestTest(unittest.IsolatedAsyncioTestCase):
 
 
 class PageFetchTest(unittest.IsolatedAsyncioTestCase):
+    async def test_an_opaque_response_never_invites_a_second_read(self):
+        from main import _fetch_equipment
+
+        page = AsyncMock()
+        for delay, retry in [(None, False), (True, False), (False, True)]:
+            with self.subTest(delay=delay):
+                page.evaluate.return_value = {"status": 503, "hasRetryAfter": delay}
+                with self.assertRaises(HTTPException) as raised:
+                    await _fetch_equipment(page, "synthetic")
+                self.assertEqual(bool(raised.exception.headers), retry)
+
     async def test_in_page_fetch_receives_an_abort_timeout(self):
         from main import DATA_REQUEST_TIMEOUT_MS, _PAGE_FETCH_SCRIPT, _page_fetch
 

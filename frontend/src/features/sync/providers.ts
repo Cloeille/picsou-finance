@@ -322,8 +322,23 @@ export type SidecarProviderId = keyof Providers
 /** Providers rendered by the shared `SidecarSessionPanel`. */
 export type PanelProviderId = Exclude<
   SidecarProviderId,
-  'bourso' | 'caisseEpargne' | 'banquePopulaire' | 'fortuneo' | 'lbp' | 'bnp'
+  'bourso' | 'caisseEpargne' | 'banquePopulaire' | 'lbp' | 'bnp'
 >
+
+// Match the backend request validators. Browser validity and the submit button
+// must agree, especially for the banks that reject a short code outright.
+export const panelFields = {
+  amundi: { otp: [6, 6] },
+  bourseDirect: { otp: [6, 6] },
+  cic: { otp: [4, 8] },
+  cmes: { otp: [4, 8] },
+  fortuneo: { otp: [6, 6] },
+  natixis: { otp: [4, 12] },
+  sofidy: { otp: [6, 6], loginDigits: 6 },
+  amex: {},
+  corum: {},
+  premiereBrique: {},
+} satisfies Record<PanelProviderId, { otp?: [number, number]; loginDigits?: number }>
 
 /** What `SidecarSessionPanel` reads from an entry: a login answer, then session statuses. */
 interface PanelProviderEntry extends SidecarProviderEntry {

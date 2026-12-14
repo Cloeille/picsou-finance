@@ -12,7 +12,8 @@ import time
 from contextlib import asynccontextmanager
 from typing import Callable, Protocol
 
-from fastapi import FastAPI, Request
+import httpx
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -49,6 +50,25 @@ def key_matches(supplied: str) -> bool:
     # a UTF-8 key with non-ASCII characters compares exactly as configured.
     return bool(expected) and secrets.compare_digest(
         supplied.encode("latin-1"), expected.encode("utf-8")
+    )
+
+
+def upstream_unavailable(
+    cause: int | httpx.HTTPError, *, has_retry_after: bool | None = None, status_code: int = 502
+) -> HTTPException:
+    """Preserve the public error while identifying a brief upstream outage.
+
+    A rate limit, a timeout and a dropped connection can all lead to this
+    detail. Missing access to the bank's headers must fail closed. Only the
+    backend knows whether the operation itself is safe to repeat.
+    """
+    transient = isinstance(cause, httpx.ConnectError) or (
+        cause in (502, 503, 504) and has_retry_after is False
+    )
+    return HTTPException(
+        status_code=status_code,
+        detail="UPSTREAM_UNAVAILABLE",
+        headers={"X-Picsou-Upstream-Transient": "1"} if transient else None,
     )
 
 

@@ -9,7 +9,6 @@ import unittest
 import urllib.parse
 from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
 
 import httpx
@@ -398,7 +397,7 @@ class HomeLoanMainWiringTest(unittest.IsolatedAsyncioTestCase):
         seen: list = []
 
         async def get(_state, *, chain=replay.MAIN_CHAIN, **_kwargs):
-            return SimpleNamespace(access_token=tokens[chain])
+            return replay.TokenResult(tokens[chain], 267)
 
         async def fetch(site, access_token, **kwargs):
             self.assertIs(site, main.SITE)
@@ -408,8 +407,8 @@ class HomeLoanMainWiringTest(unittest.IsolatedAsyncioTestCase):
             return {"accounts": []}
 
         with patch.object(main._token_cache, "get", AsyncMock(side_effect=get)) as cache, \
-             patch.object(main.fetcher, "fetch_import", AsyncMock(side_effect=fetch)):
-            await main._fetch_once("synthetic-state")
+             patch.object(fetcher, "fetch_import", AsyncMock(side_effect=fetch)):
+            await main._account_read("synthetic-state").fetch_once()
         return cache, seen
 
     async def test_the_home_loan_token_is_minted_on_the_bpce_chain(self):

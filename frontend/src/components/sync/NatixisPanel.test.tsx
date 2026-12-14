@@ -53,6 +53,19 @@ describe('NatixisPanel', () => {
     apiGet.mockResolvedValue({ data: NO_SESSION })
   })
 
+  it('submits the full twelve-digit code, including leading zeroes', async () => {
+    apiPost.mockResolvedValueOnce({ data: { processId: 'p1', mfaRequired: true, mfaType: 'SMS' } })
+      .mockResolvedValueOnce({ data: { ...NO_SESSION, isActive: true, syncStatus: 'QUEUED' } })
+    renderPanel()
+    const code = await reachSmsCode()
+    expect(code).toHaveAttribute('maxlength', '12')
+    fireEvent.change(code, { target: { value: '001234567890' } })
+    fireEvent.click(screen.getByRole('button', { name: 'sync.natixis.validate' }))
+    await waitFor(() => expect(apiPost).toHaveBeenLastCalledWith('/natixis/auth/complete', {
+      processId: 'p1', code: '001234567890',
+    }))
+  })
+
   /** The sidecar keeps the attempt after a wrong SMS code: the saver types it again. */
   it('stays on the code form with the same attempt after a wrong SMS code', async () => {
     apiPost.mockImplementation((url: string, body: { code?: string }) => {

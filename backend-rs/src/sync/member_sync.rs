@@ -10,7 +10,7 @@ use futures::FutureExt;
 
 use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise, yomoni};
 use crate::AppState;
-use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::sidecar::{SidecarBank, SourceSyncResult, SyncStatus};
 use crate::ledger::transfers;
 
 /// The order every run follows. Revolut owns the IBAN row before Enable Banking: the Enable
@@ -19,12 +19,12 @@ pub const CANONICAL_ORDER: &[&str] = &[
     "revolut",
     "enable-banking",
     "enable-banking-retry",
-    "trade-republic",
-    "bourso",
-    "bourse-direct",
-    "amundi",
-    "fortuneo",
-    "amex",
+    SidecarBank::TradeRepublic.source(),
+    SidecarBank::Bourso.source(),
+    SidecarBank::BourseDirect.source(),
+    SidecarBank::Amundi.source(),
+    SidecarBank::Fortuneo.source(),
+    SidecarBank::Amex.source(),
     "ibkr",
     simplefin::SOURCE,
     wise::SOURCE,
@@ -33,19 +33,20 @@ pub const CANONICAL_ORDER: &[&str] = &[
     "wallets",
     "finary",
     "degiro",
-    "cmes",
-    "cic",
-    "corum",
-    "natixis",
-    "lbp",
-    "bnp",
-    "premiere-brique",
+    SidecarBank::Cmes.source(),
+    SidecarBank::Cic.source(),
+    SidecarBank::Corum.source(),
+    SidecarBank::Natixis.source(),
+    SidecarBank::CaisseEpargne.source(),
+    SidecarBank::BanquePopulaire.source(),
+    SidecarBank::Lbp.source(),
+    SidecarBank::Bnp.source(),
+    SidecarBank::PremiereBrique.source(),
+    SidecarBank::Sofidy.source(),
     "louve",
 ];
 
-/// The sources whose sync track T6 owns (the bank sidecars), each as MemberSyncService runs it:
-/// resyncReporting, userSyncReporting for DEGIRO (the scheduled path never reaches it), and the
-/// status-then-queue mapping for LBP.
+/// Each connector decides whether the saved session can run without user input.
 #[async_trait]
 pub trait SidecarSources: Send + Sync {
     async fn resync_reporting(
@@ -71,22 +72,9 @@ impl SidecarSources for NoSidecarSessions {
     }
 }
 
-/// resyncScheduled: every source except DEGIRO, whose unattended sync is disabled.
+/// Scheduled and full member syncs share the same sources and post-import work.
 pub async fn resync_scheduled(state: &AppState, member_id: i64) -> Vec<SourceSyncResult> {
-    let mut results = Vec::with_capacity(CANONICAL_ORDER.len());
-    for &source in CANONICAL_ORDER {
-        if source == "degiro" {
-            results.push(result(
-                source,
-                SyncStatus::Skipped,
-                "Unattended DEGIRO sync is disabled",
-            ));
-        } else {
-            results.push(execute_source(state, source, member_id).await);
-        }
-    }
-    after_import(state, member_id).await;
-    results
+    resync_for_user(state, member_id, None).await
 }
 
 /// resyncForUser: every source, or only those in `sources`, in the canonical order.

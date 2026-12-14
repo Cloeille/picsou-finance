@@ -1,12 +1,11 @@
 import { useTranslation } from 'react-i18next'
-import { Input } from '@/components/ui/input'
+import { ConnectorField, ConnectorSubmit } from './ConnectorControls'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { InputOTP, InputOTPGroup } from '@/components/ui/input-otp'
 import { MaskedOTPSlot } from '@/components/sync/MaskedOTPSlot'
-import { CircleNotch, Lock, DeviceMobile } from '@phosphor-icons/react'
+import { Lock } from '@phosphor-icons/react'
 
 export interface RevolutCredentials {
   phoneNumber: string
@@ -29,30 +28,20 @@ export function RevolutCredentialsForm({ value, onChange, onSubmit, busy, varian
 
   const fields = (
     <>
-      <div className="space-y-2">
-        <Label htmlFor="revolut-phone">
-          <DeviceMobile className="size-4 inline-block mr-1" />
-          {t('sync.revolut.phone')}
-        </Label>
-        <Input
-          id="revolut-phone"
-          type="tel"
-          value={value.phoneNumber}
-          onChange={(e) => onChange({ ...value, phoneNumber: e.target.value })}
-          required
-          disabled={busy}
-          placeholder="+33..."
-          autoFocus={modal}
-        />
-      </div>
+      <ConnectorField
+        id="revolut-phone" kind="phone" label={t('sync.revolut.phone')} placeholder="+33..."
+        value={value.phoneNumber} onChange={phoneNumber => onChange({ ...value, phoneNumber })}
+        disabled={busy} autoFocus={modal}
+      />
 
-      <div className="space-y-2">
-        <Label htmlFor="revolut-passcode">
-          <Lock className="size-4 inline-block mr-1" />
-          {t('sync.revolut.passcode')}
-        </Label>
-        {modal ? (
+      {modal ? (
+        <div className="space-y-2">
+          <Label htmlFor="revolut-passcode">
+            <Lock className="size-4 inline-block mr-1" />
+            {t('sync.revolut.passcode')}
+          </Label>
           <InputOTP
+            id="revolut-passcode"
             maxLength={6}
             value={value.passcode}
             onChange={(passcode) => onChange({ ...value, passcode })}
@@ -64,19 +53,14 @@ export function RevolutCredentialsForm({ value, onChange, onSubmit, busy, varian
               ))}
             </InputOTPGroup>
           </InputOTP>
-        ) : (
-          <Input
-            id="revolut-passcode"
-            type="password"
-            inputMode="numeric"
-            maxLength={6}
-            value={value.passcode}
-            onChange={(e) => onChange({ ...value, passcode: e.target.value })}
-            required
-            disabled={busy}
-          />
-        )}
-      </div>
+        </div>
+      ) : (
+        <ConnectorField
+          id="revolut-passcode" kind="password" format="digits" label={t('sync.revolut.passcode')}
+          maxLength={6} value={value.passcode} onChange={passcode => onChange({ ...value, passcode })}
+          disabled={busy}
+        />
+      )}
 
       <label className="flex items-center gap-2 cursor-pointer">
         <Checkbox
@@ -87,10 +71,7 @@ export function RevolutCredentialsForm({ value, onChange, onSubmit, busy, varian
         <span className="text-sm text-muted-foreground">{t('sync.revolut.remember')}</span>
       </label>
 
-      <Button type="submit" disabled={busy} className="w-full">
-        {busy && <CircleNotch className="size-4 animate-spin" />}
-        {busy ? t('sync.revolut.syncing') : t('sync.revolut.sync')}
-      </Button>
+      <ConnectorSubmit busy={busy} label={t('sync.revolut.sync')} busyLabel={t('sync.revolut.syncing')} layout="full" />
     </>
   )
 

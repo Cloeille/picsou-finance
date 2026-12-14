@@ -6,9 +6,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 
 use crate::AppState;
 use crate::ledger::sidecar::SidecarBank;
-
-const REAUTH_ON_INVALID_CREDENTIALS: &[&str] =
-    &["bourso", "cmes", "cic", "corum", "natixis", "lbp", "bnp"];
+use crate::sync::member_sync::CANONICAL_ORDER;
 
 pub async fn describe(state: &AppState, member_id: i64) -> String {
     let mut lines = Vec::new();
@@ -18,34 +16,16 @@ pub async fn describe(state: &AppState, member_id: i64) -> String {
         "enable-banking",
         banking(state, member_id).await,
     );
-    for (source, bank) in [
-        ("trade-republic", SidecarBank::TradeRepublic),
-        ("bourso", SidecarBank::Bourso),
-        ("bourse-direct", SidecarBank::BourseDirect),
-        ("amundi", SidecarBank::Amundi),
-        ("cmes", SidecarBank::Cmes),
-        ("cic", SidecarBank::Cic),
-        ("corum", SidecarBank::Corum),
-        ("natixis", SidecarBank::Natixis),
-        ("premiere-brique", SidecarBank::PremiereBrique),
-    ] {
-        push_reader(
-            &mut lines,
-            source,
-            sidecar_broker(state, source, bank, member_id).await,
-        );
-    }
-    push_reader(&mut lines, "lbp", lbp_broker(state, member_id).await);
-    for (source, bank) in [
-        ("bnp", SidecarBank::Bnp),
-        ("fortuneo", SidecarBank::Fortuneo),
-        ("amex", SidecarBank::Amex),
-    ] {
-        push_reader(
-            &mut lines,
-            source,
-            sidecar_broker(state, source, bank, member_id).await,
-        );
+    // Follow the same membership and order as the jobs, including new sidecars.
+    for &source in CANONICAL_ORDER {
+        if let Some(bank) = SidecarBank::from_source(source) {
+            let status = if bank == SidecarBank::Lbp {
+                lbp_broker(state, member_id).await
+            } else {
+                sidecar_broker(state, bank, member_id).await
+            };
+            push_reader(&mut lines, source, status);
+        }
     }
     push_reader(&mut lines, "ibkr", ibkr(state, member_id).await);
     push_reader(&mut lines, "simplefin", simplefin(state, member_id).await);
@@ -151,46 +131,45 @@ async fn banking(state: &AppState, member_id: i64) -> Result<Vec<String>, sqlx::
 
 async fn sidecar_broker(
     state: &AppState,
-    source: &str,
     bank: SidecarBank,
     member_id: i64,
 ) -> Result<Vec<String>, sqlx::Error> {
     let row: Option<BrokerSessionRow> = crate::db::query_as(
-        "SELECT is_active, sync_status, last_sync_completed_at, last_sync_error \
+        "SELECT is_active, sync_status, last_successful_sync_at, last_sync_error \
          FROM sidecar_session WHERE bank = $1 AND member_id = $2",
     )
     .bind(bank.as_str())
     .bind(member_id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((active, sync_status, completed, error)) = row else {
-        return Ok(vec![broker(source, false, "IDLE", None, None)]);
+    let Some((active, sync_status, succeeded, error)) = row else {
+        return Ok(vec![broker(bank, false, "IDLE", None, None)]);
     };
     Ok(vec![broker(
-        source,
+        bank,
         active,
         &sync_status,
-        completed,
+        succeeded,
         error.as_deref(),
     )])
 }
 
 async fn lbp_broker(state: &AppState, member_id: i64) -> Result<Vec<String>, sqlx::Error> {
     let row: Option<BrokerSessionRow> = crate::db::query_as(
-        "SELECT is_active, sync_status, last_sync_completed_at, last_sync_error \
+        "SELECT is_active, sync_status, last_successful_sync_at, last_sync_error \
          FROM lbp_session WHERE member_id = $1",
     )
     .bind(member_id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((active, sync_status, completed, error)) = row else {
-        return Ok(vec![broker("lbp", false, "IDLE", None, None)]);
+    let Some((active, sync_status, succeeded, error)) = row else {
+        return Ok(vec![broker(SidecarBank::Lbp, false, "IDLE", None, None)]);
     };
     Ok(vec![broker(
-        "lbp",
+        SidecarBank::Lbp,
         active,
         &sync_status,
-        completed,
+        succeeded,
         error.as_deref(),
     )])
 }
@@ -393,17 +372,15 @@ async fn degiro(state: &AppState, member_id: i64) -> Result<Vec<String>, sqlx::E
 }
 
 fn broker(
-    source: &str,
+    bank: SidecarBank,
     active: bool,
     sync_status: &str,
-    completed: Option<DateTime<Utc>>,
+    succeeded: Option<DateTime<Utc>>,
     error_name: Option<&str>,
 ) -> String {
-    let reauth = error_name == Some("SESSION_EXPIRED")
-        || (REAUTH_ON_INVALID_CREDENTIALS.contains(&source)
-            && error_name == Some("INVALID_CREDENTIALS"))
-        || (matches!(source, "trade-republic" | "premiere-brique")
-            && error_name == Some("INVALID_SESSION_STATE"));
+    let reauth = bank
+        .parse(error_name)
+        .is_some_and(|error| bank.needs_reauth(error));
     let status = if reauth {
         "NEEDS_REAUTH"
     } else if !active && error_name.is_none() {
@@ -417,7 +394,7 @@ fn broker(
     } else {
         "CONNECTED"
     };
-    line(source, status, completed, reauth, error_name)
+    line(bank.source(), status, succeeded, reauth, error_name)
 }
 
 fn reauth_text(value: Option<&str>) -> bool {

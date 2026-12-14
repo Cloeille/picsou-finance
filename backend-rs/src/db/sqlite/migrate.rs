@@ -46,6 +46,9 @@ const V16_IBKR_CASH_HISTORY: &str = include_str!("migrations/V16__ibkr_cash_hist
 const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
     include_str!("migrations/V17__premiere_brique_sidecar_session.sql");
 
+const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
+    include_str!("migrations/V18__last_successful_sidecar_sync.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -229,6 +232,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V17_PREMIERE_BRIQUE_SIDECAR_SESSION,
             checksum: sha256_checksum(V17_PREMIERE_BRIQUE_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "18",
+            description: "last successful sidecar sync",
+            sql: V18_LAST_SUCCESSFUL_SIDECAR_SYNC,
+            checksum: sha256_checksum(V18_LAST_SUCCESSFUL_SIDECAR_SYNC),
+            mode: MigrationMode::Transactional,
         },
     ]
 }

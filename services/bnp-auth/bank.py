@@ -43,6 +43,7 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 from fastapi import HTTPException
 from picsou_sidecar import PendingStore
+from picsou_sidecar.renewal import renewal_or_raise, renewed_cookies
 
 import parsers
 
@@ -1079,18 +1080,33 @@ class BrowserBankClient:
                 require_clean(state, "snapshot_load")
                 raise fail(502, "UPSTREAM_UNAVAILABLE", stage="snapshot_load") from None
             require_clean(state, "snapshot_load")
-            snapshot = await self._read_snapshot(state, brand, "fresh_browser", landing)
+            try:
+                snapshot = await self._read_snapshot(state, brand, "fresh_browser", landing, cookies)
+            except HTTPException as exc:
+                require_clean(state, "snapshot")
+                return renewal_or_raise(state.get("verified_renewal"), exc).model_dump()
             require_clean(state, "snapshot")
+            try:
+                latest = await state["context"].cookies()
+            except Exception:
+                # The browser can close after all accounts were read. Only a
+                # verified replacement can stand in for the final cookie export.
+                if "verified_renewal" not in state:
+                    raise
+                session = state["verified_renewal"]
+            else:
+                session = encode_session(brand, latest, landing_host(page.url, brand) or landing)
             return {
                 "brand": brand.name,
                 "accounts": snapshot[0],
                 "unsupported": snapshot[1],
-                "sessionState": encode_session(brand, await state["context"].cookies(), landing_host(page.url, brand) or landing),
+                "sessionState": session,
             }
         finally:
             await _close(state)
 
-    async def _read_snapshot(self, state: dict[str, Any], brand: Brand, phase: str, landing: str | None) -> tuple[list[dict], list[dict]]:
+    async def _read_snapshot(self, state: dict[str, Any], brand: Brand, phase: str, landing: str | None,
+                             previous: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
         """Check the session, then read the accounts, on the page the state holds. Every way the session
         can be found dead has its own stage, and leaves one structure-only line (`log_session_stop`):
           snapshot_off_site    the page is not on the bank's site (bounced to a login page or off it);
@@ -1110,6 +1126,18 @@ class BrowserBankClient:
         try:
             if not session_alive(await fetch_json(page, INFOS_CLIENT)):
                 raise await stop("snapshot_info_dead")
+            # Only the confirmed session is eligible. A later error page can
+            # change cookies again, including replacing them with anonymous ones.
+            if previous is not None:
+                require_clean(state, "snapshot")
+                renewed = await renewed_cookies(state["context"], previous,
+                                                 in_scope=lambda cookie: cookie_in_scope(cookie, brand))
+                if renewed:
+                    try:
+                        state["verified_renewal"] = encode_session(brand, renewed, landing)
+                    except HTTPException:
+                        # An oversized intermediate jar must not block a complete read.
+                        pass
             return await self._snapshot(page)
         except parsers.SessionExpired:
             raise await stop("snapshot_info_dead") from None

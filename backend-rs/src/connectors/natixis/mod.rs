@@ -354,14 +354,7 @@ async fn recover_before(state: &AppState, stale_before: DateTime<Utc>) -> sqlx::
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(
-            member_id,
-            "natixis",
-            get_status(state, member_id),
-            || async { queue_sync(state, member_id).await.map(|_| ()) },
-        )
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -385,7 +378,6 @@ struct Operation {
 #[serde(rename_all = "camelCase")]
 struct PositionsData {
     plans: Option<Vec<Option<PlanData>>>,
-    session_state: Option<String>,
     operations_complete: Option<bool>,
     operations: Option<Vec<Option<Operation>>>,
     operations_from: Option<String>,
@@ -421,28 +413,32 @@ pub struct Strategy;
 impl SyncStrategy for Strategy {
     type Prepared = Prepared;
 
+    fn renewal_only_error(
+        &self,
+        original: &str,
+        replacement: &str,
+        code: &str,
+    ) -> Option<SidecarErrorCode> {
+        use crate::native_sidecars::natixis::{is_collection_error, is_rotation};
+
+        if !is_collection_error(code) || !is_rotation(original, replacement) {
+            return None;
+        }
+        BANK.parse(Some(code))
+    }
+
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Prepared> {
-        let fetched: Option<PositionsData> = {
-            let client = client(state);
-            let message = "Could not fetch Natixis Interépargne plans";
-            let response = client
-                .post_raw(
-                    "/positions",
-                    &json!({ "sessionState": job.plain_state }),
-                    POSITIONS_TIMEOUT,
-                )
-                .await
-                .map_err(|e| client.map_call_error(message, e))?;
-            if !response.is_success() {
-                return Err(client
-                    .map_status(message, &response, Some(SidecarErrorCode::SessionExpired))
-                    .into());
-            }
-            client.decode(message, &response)?
-        };
-        let fetched = fetched
+        let fetched: PositionsData = template()
+            .read_rotating_snapshot(
+                state,
+                job,
+                client(state),
+                "/positions",
+                POSITIONS_TIMEOUT,
+                "Could not fetch Natixis Interépargne plans",
+            )
+            .await?
             .ok_or_else(|| error(SidecarErrorCode::InvalidData, "Natixis returned no answer"))?;
-        store_refreshed_state(state, job, fetched.session_state.as_deref()).await?;
         let plans = fetched.plans.clone().ok_or_else(|| {
             error(
                 SidecarErrorCode::PortfolioIncomplete,
@@ -535,33 +531,6 @@ impl SyncStrategy for Strategy {
     fn describe(&self, prepared: &Prepared) -> String {
         format!("plans={}", prepared.plans.len())
     }
-}
-
-/// Keeps the renewed refresh token the sidecar handed back, even if the import then fails.
-async fn store_refreshed_state(
-    state: &AppState,
-    job: &SyncJob,
-    plain: Option<&str>,
-) -> JobResult<()> {
-    let Some(plain) = plain.filter(|s| !s.trim().is_empty()) else {
-        tracing::warn!(
-            "Natixis returned no session state, keeping the stored one (member={})",
-            job.member_id
-        );
-        return Ok(());
-    };
-    let encrypted = state.crypto.encrypt(plain)?;
-    let mut tx = state.db.begin().await?;
-    if let Some(mut current) =
-        session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await?
-        && current.active
-    {
-        let now = state.clock.now();
-        current.update_session_state(encrypted, now);
-        session::save(&mut tx, &current, now).await?;
-    }
-    tx.commit().await?;
-    Ok(())
 }
 
 /// The operations history, or None when it is missing or unreadable: the stored one is kept.
