@@ -1,6 +1,7 @@
 //! SharedSidecarTransactionImportService: the EUR ledger import of the bank sidecars (Bnp,
-//! BoursoBank, Revolut, La Première Brique's wallet). Keys are "prefix:sourceId" (or a synthetic content key); a legacy
-//! row of the same content is kept as it is, its category included, instead of a new row.
+//! BoursoBank, Revolut, La Première Brique's wallet). Keys are "prefix:sourceId" (or a synthetic
+//! content key); a legacy row of the same content is kept as it is, its category included,
+//! instead of a new row.
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,7 +10,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
 use super::bank_import::{collapse_whitespace, sha256_hex};
-use super::categorize::{self, CategorizationContext, TAX_SLUG, TRANSFER_SLUG};
+use super::categorize::{
+    self, CAPITAL_INCOME_SLUG, CategorizationContext, TAX_SLUG, TRANSFER_SLUG,
+};
 use super::decimal::{HALF_UP, set_scale};
 use super::model::{Account, CategoryKind, NewTransaction};
 use super::sidecar::SidecarTransaction;
@@ -167,6 +170,16 @@ pub async fn import(
         if let Some(hinted) = hinted_category(provider, data.kind.as_deref(), ctx) {
             row.category_id = Some(hinted);
         }
+        // A move to or from an LPB loan has no other side to pair with (the loan's account holds
+        // no transactions): kept out of transfer pairing, which skips budget-neutral rows.
+        if provider == SidecarProvider::PremiereBrique
+            && data
+                .kind
+                .as_deref()
+                .is_some_and(|k| k.eq_ignore_ascii_case("LOAN"))
+        {
+            row.budget_neutral = true;
+        }
         pending.push(row);
         inserted += 1;
         if pending.len() == transactions::INSERT_BATCH_SIZE {
@@ -180,9 +193,10 @@ pub async fn import(
     Ok(inserted)
 }
 
-/// The category a sidecar's own row kind settles: a move between the member's own accounts (a
-/// Revolut transfer, an LPB subscription or top-up) is not spending; a tax LPB withholds on a
-/// repayment is a tax. None when the member has no such category, or for any other kind.
+/// The category a sidecar's own row kind settles, over the member's rules, as for Revolut: a move
+/// between the member's own accounts (a Revolut transfer; an LPB top-up, subscription or capital
+/// coming back) is not spending; a tax LPB withholds on a repayment is a tax; LPB interest is
+/// capital income. None when the member has no such category, or for any other kind.
 fn hinted_category(
     provider: SidecarProvider,
     kind: Option<&str>,
@@ -195,8 +209,14 @@ fn hinted_category(
         {
             (TRANSFER_SLUG, CategoryKind::Transfer)
         }
+        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("LOAN") => {
+            (TRANSFER_SLUG, CategoryKind::Transfer)
+        }
         SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("TAX") => {
             (TAX_SLUG, CategoryKind::Expense)
+        }
+        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("INCOME") => {
+            (CAPITAL_INCOME_SLUG, CategoryKind::Income)
         }
         _ => return None,
     };

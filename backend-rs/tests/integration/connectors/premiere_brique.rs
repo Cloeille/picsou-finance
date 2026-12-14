@@ -623,13 +623,24 @@ async fn wallet_operations_become_gross_transactions_and_taxes_once() {
     operations.push(failed);
     operations[2]["project"] = json!("Projet Alpha 🏗️");
     operations[2]["instalmentNumber"] = json!(2);
-    // The schedule's instalment of that rank, for the same gross amount: 8 € of it is capital.
-    let schedule = json!([{
-        "project": "Projet Alpha", "kind": "OPERATION", "number": 2, "status": "Payée",
-        "paid": true, "dueOn": "2026-12-06", "paidOn": "2026-12-06", "amountEur": n("10.00"),
-        "capitalOwedBeforeEur": n("100.00"), "interestEur": n("2.00"), "capitalEur": n("8.00"),
-        "bonusEur": n("0"), "penaltyEur": n("0"), "extended": false
-    }]);
+    operations[5]["project"] = json!("Projet Alpha 🏗️");
+    operations[5]["instalmentNumber"] = json!(3);
+    // The schedule's instalments of those ranks, for the same gross amounts: 8 € of the first is
+    // capital, none of the second (interest only).
+    let schedule = json!([
+        {
+            "project": "Projet Alpha", "kind": "OPERATION", "number": 2, "status": "Payée",
+            "paid": true, "dueOn": "2026-12-06", "paidOn": "2026-12-06", "amountEur": n("10.00"),
+            "capitalOwedBeforeEur": n("100.00"), "interestEur": n("2.00"),
+            "capitalEur": n("8.00"), "bonusEur": n("0"), "penaltyEur": n("0"), "extended": false
+        },
+        {
+            "project": "Projet Alpha", "kind": "OPERATION", "number": 3, "status": "Payée",
+            "paid": true, "dueOn": "2026-12-10", "paidOn": "2026-12-10", "amountEur": n("5.00"),
+            "capitalOwedBeforeEur": n("92.00"), "interestEur": n("5.00"),
+            "capitalEur": n("0"), "bonusEur": n("0"), "penaltyEur": n("0"), "extended": false
+        }
+    ]);
     let mut body = snapshot(vec![], "513.30", Some(vec![]));
     body["walletOperations"] = json!(operations);
     body["instalments"] = schedule;
@@ -659,10 +670,31 @@ async fn wallet_operations_become_gross_transactions_and_taxes_once() {
             "{moved}"
         );
     }
-    assert_ne!(
-        category_of(&app, "REPAYMENT repayment").await.as_deref(),
-        Some("virement-interne")
-    );
+    // The interest a repayment brings is capital income; an interest-only one is all interest.
+    for interest in ["REPAYMENT repayment", "REPAYMENT fresh"] {
+        assert_eq!(
+            category_of(&app, interest).await.as_deref(),
+            Some("revenus-capital"),
+            "{interest}"
+        );
+    }
+    // A move to or from a loan has no other side: out of the budget and of transfer pairing. A
+    // top-up's other side is on the bank: it stays in.
+    for (description, neutral) in [
+        ("SUBSCRIPTION subscription", true),
+        ("REPAYMENT repayment (capital)", true),
+        ("TOP_UP top-up", false),
+        ("REPAYMENT repayment", false),
+    ] {
+        let budget_neutral: bool = picsou::db::query_scalar(
+            "SELECT budget_neutral FROM transaction WHERE description = $1",
+        )
+        .bind(description)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(budget_neutral, neutral, "{description}");
+    }
     // What LPB withholds on a repayment is a tax.
     for withheld in [
         "CSG_CRDS csg · REPAYMENT repayment",

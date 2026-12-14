@@ -67,18 +67,34 @@ repayments of one instant to choose from, keeps LPB's label alone. Pairing count
 changes no label; only "Réussi" operations are written. Only "Réussi" and "Échec" have been seen on
 a live account.
 
-Most of a repayment is the member's own capital coming back. When the schedule has a loan instalment
-(not a rental one, not seen on a live account yet) of the repayment's project (by project key) and
-rank for exactly its gross amount, paid or not yet marked so, the repayment is
-two transactions: the capital (`<key>:capital`, an internal transfer, like the subscription
-that lent it) and the rest, interest, bonus and penalty, gross (`<key>`), unless that rest is 0.
-Otherwise (an early repayment names no rank, or the amounts differ) it stays one gross transaction,
-an internal transfer too: it is mostly capital. Each instalment splits one repayment at most, and a
-repayment already stored whole is never split later, nor one stored split written whole, so none
-is counted twice.
+Most of a repayment is the member's own capital coming back. A repayment takes the schedule's loan
+instalment (not a rental one, not seen on a live account yet) of its project (by project key) and
+rank for exactly its gross amount, paid or not yet marked so; when that line is the only one at its
+project and rank, also within 5 cents of it (LPB rounds an extended instalment on one side). A project
+has one loan, a later subscription adding to it, so one line per rank is the rule, and a repayment
+paid in two parts is far more than 5 cents from its line. With a line:
+
+- its capital is a transaction of its own (`<key>:capital`), an internal transfer, like the
+  subscription that lent it, and the rest (interest, bonus, penalty: LPB adds the penalty) is
+  gross, in the capital-income category (`revenus-capital`) (`<key>`), unless that rest is 0;
+- a capital of 0 is an interest-only instalment (a loan repaid in fine, or one paying interest
+  first): the whole repayment is interest, with no capital line.
+
+Without one (no rank in the label, no line, several lines and no exact amount, or more than 5 cents
+off), it stays one gross transaction, an internal transfer: it is mostly capital, and its
+withholdings are still written as taxes, so its interest is missing from capital income (on a live
+account, no repayment was left without a line). Gift codes and unknown operations are left to the
+member's rules. Each line
+serves one repayment, a repayment already stored whole is never split later, nor one stored split
+written whole, so none is counted twice.
 
 Subscriptions, their cancellations, top-ups and withdrawals are moves between the member's own
-accounts and get the internal-transfer category. When the operations do not
+accounts and get the internal-transfer category; the wallet's own interest is capital income.
+These categories win over the member's rules, as Revolut's transfers do. A move to or from a loan
+(a subscription, its cancellation, a repayment's capital) has no other side to pair with, the
+loan's account holding no transactions: it is budget-neutral, so transfer pairing never ties it
+to an unrelated bank row of the same amount. A top-up or a withdrawal keeps pairing with the
+bank's side. When the operations do not
 add up to the balance within the sidecar's 5 cents (`walletReconciled` not true), none is written and
 a warning is logged: a missing line would shift the numbered keys of the identical lines after it.
 

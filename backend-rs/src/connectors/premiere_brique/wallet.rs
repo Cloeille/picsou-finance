@@ -4,12 +4,15 @@
 //! Every successful operation is one transaction, so the transactions add up to the wallet. Its
 //! key hashes the kind, amount and execution time (numbered when several operations share all
 //! three), not the label: a label LPB rewords (a project renamed, an emoji added) does not make
-//! the history new again. Most of a repayment is the member's own capital coming back from the
-//! loan: when the schedule has an instalment of the repayment's project and rank for exactly its
-//! gross amount, the repayment is two transactions, the capital (an internal transfer, like the
-//! subscription that lent it) and the rest (interest, bonus, penalty), gross, as income. A
-//! repayment the schedule does not match (an early repayment names no rank) is mostly capital:
-//! one gross transaction, an internal transfer. One already stored whole is never split later.
+//! the history new again.
+//!
+//! Most of a repayment is the member's own capital coming back from the loan. A repayment takes
+//! the schedule's loan instalment of its project and rank for exactly its gross amount, or within
+//! 5 cents when that line is the only one there. Its capital is then a transaction of its own, a
+//! move from the loan like the subscription that lent it, and the rest (interest, bonus, penalty)
+//! is gross capital income; a capital of 0 (an interest-only instalment) makes it all interest.
+//! A repayment with no such line is one gross move from the loan: it is mostly capital. One
+//! already stored whole is never split later, nor one stored split written whole.
 //!
 //! LPB debits the withholdings as operations that name no project: they are tied to their
 //! repayment by time, only to say which repayment they were taken on. Taken in time order, each
@@ -31,13 +34,11 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::sync::project_key;
 
-/// Moves between the member's own accounts: the bank, the wallet and the loans.
-const TRANSFER_KINDS: [&str; 4] = [
-    "SUBSCRIPTION",
-    "SUBSCRIPTION_CANCELLED",
-    "TOP_UP",
-    "WITHDRAWAL",
-];
+/// Moves between the member's bank and the wallet: the bank's side can pair with them.
+const BANK_TRANSFER_KINDS: [&str; 2] = ["TOP_UP", "WITHDRAWAL"];
+/// Moves between the wallet and a loan, whose account holds no transactions: nothing pairs with
+/// them, and nothing must (`LOAN` keeps them out of the budget and out of transfer pairing).
+const LOAN_TRANSFER_KINDS: [&str; 2] = ["SUBSCRIPTION", "SUBSCRIPTION_CANCELLED"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,39 +70,57 @@ pub struct Instalment {
     pub capital_eur: Option<Decimal>,
 }
 
-/// The capital part of each loan instalment, by project key and rank, with its gross amount.
-struct Schedule(HashMap<(String, u32), Vec<(Decimal, Decimal)>>);
+/// How far a repayment may be from its instalment's amount and still take it, when it is the only
+/// line of its project and rank (a rounding: a live account had one, on an extended instalment).
+/// A repayment paid in two parts is far more than this from its line.
+const ROUNDING_GAP: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
+
+/// The capital part of each loan instalment, by project key and rank, with its gross amount,
+/// and how many lines the schedule has at that project and rank.
+struct Schedule {
+    usable: HashMap<(String, u32), Vec<(Decimal, Decimal)>>,
+    lines_at: HashMap<(String, u32), usize>,
+}
 
 impl Schedule {
     fn new(instalments: &[Instalment]) -> Self {
-        let mut by_rank: HashMap<(String, u32), Vec<(Decimal, Decimal)>> = HashMap::new();
+        let mut usable: HashMap<(String, u32), Vec<(Decimal, Decimal)>> = HashMap::new();
+        let mut lines_at: HashMap<(String, u32), usize> = HashMap::new();
         // Paid or not yet marked so: the wallet may credit a repayment before the schedule says
-        // it is paid, and the project, rank and exact amount already tie the two.
+        // it is paid, and the project, rank and amount already tie the two.
         for line in instalments.iter().filter(|i| i.kind == "OPERATION") {
-            if let (Some(number), Some(amount), Some(capital)) =
-                (line.number, line.amount_eur, line.capital_eur)
-                && capital > Decimal::ZERO
+            let Some(number) = line.number else {
+                continue;
+            };
+            let key = (project_key(&line.project), number);
+            *lines_at.entry(key.clone()).or_default() += 1;
+            // A capital of 0 is an interest-only instalment (a loan repaid in fine).
+            if let (Some(amount), Some(capital)) = (line.amount_eur, line.capital_eur)
+                && capital >= Decimal::ZERO
                 && capital <= amount
             {
-                by_rank
-                    .entry((project_key(&line.project), number))
-                    .or_default()
-                    .push((amount, capital));
+                usable.entry(key).or_default().push((amount, capital));
             }
         }
-        Self(by_rank)
+        Self { usable, lines_at }
     }
 
-    /// The capital of the repayment, taken from the schedule so no other repayment gets it.
+    /// The capital of the repayment, taken from the schedule so no other repayment gets it: the
+    /// line of its project and rank for exactly its amount, or, when that line is the only one
+    /// there, within a rounding gap of it.
     fn take_capital(&mut self, repayment: &WalletOperation) -> Option<Decimal> {
         let key = (
             project_key(repayment.project.as_deref()?),
             repayment.instalment_number?,
         );
-        let lines = self.0.get_mut(&key)?;
-        let at = lines
-            .iter()
-            .position(|(amount, _)| *amount == repayment.amount_eur)?;
+        let only_line = self.lines_at.get(&key) == Some(&1);
+        let lines = self.usable.get_mut(&key)?;
+        let amount = repayment.amount_eur;
+        let at = lines.iter().position(|(a, _)| *a == amount).or_else(|| {
+            lines
+                .iter()
+                .position(|(a, c)| only_line && (*a - amount).abs() <= ROUNDING_GAP && *c <= amount)
+        })?;
         Some(lines.swap_remove(at).1)
     }
 }
@@ -150,12 +169,19 @@ pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
         .collect()
 }
 
-/// The sidecar import's category hint: an internal transfer, a tax, or none (left to the rules).
+/// The sidecar import's category hint: a move to or from the bank (`TRANSFER`) or a loan
+/// (`LOAN`), a tax, capital income, or none (left to the rules). A repayment's own hint is set
+/// where it is split.
 fn hint(op: &WalletOperation) -> Option<&'static str> {
-    if TRANSFER_KINDS.contains(&op.kind.as_str()) {
+    let kind = op.kind.as_str();
+    if BANK_TRANSFER_KINDS.contains(&kind) {
         Some("TRANSFER")
-    } else if is_withholding(&op.kind) {
+    } else if LOAN_TRANSFER_KINDS.contains(&kind) {
+        Some("LOAN")
+    } else if is_withholding(kind) {
         Some("TAX")
+    } else if kind == "WALLET_INTEREST" {
+        Some("INCOME")
     } else {
         None
     }
@@ -182,17 +208,15 @@ fn row(
 /// For each withholding (its index in `live`), the repayment it was taken on, if any.
 fn pair_withholdings(live: &[&WalletOperation]) -> HashMap<usize, usize> {
     let mut repayment_of: HashMap<usize, usize> = HashMap::new();
+    // (repayment, withholding kind) already paired: each repayment takes one of each kind.
+    let mut taken: HashSet<(usize, &str)> = HashSet::new();
     for (index, op) in live.iter().enumerate() {
         if !is_withholding(&op.kind) {
             continue;
         }
         let day = op.executed_at.date_naive();
-        let open = |i: usize| {
-            live[i].kind == "REPAYMENT"
-                && !repayment_of
-                    .iter()
-                    .any(|(&w, &r)| r == i && live[w].kind == op.kind)
-        };
+        let open =
+            |i: usize| live[i].kind == "REPAYMENT" && !taken.contains(&(i, op.kind.as_str()));
         let same_day = || {
             (0..index)
                 .rev()
@@ -209,6 +233,7 @@ fn pair_withholdings(live: &[&WalletOperation]) -> HashMap<usize, usize> {
             > 1;
         if !tied {
             repayment_of.insert(index, repayment);
+            taken.insert((repayment, op.kind.as_str()));
         }
     }
     repayment_of
@@ -250,19 +275,23 @@ pub fn transactions(
             }
             match capital {
                 Some(capital) => {
-                    rows.push(row(
-                        capital_key,
-                        op,
-                        format!("{label} (capital)"),
-                        capital,
-                        Some("TRANSFER"),
-                    ));
-                    amount -= capital;
-                    if amount.is_zero() {
-                        continue;
+                    // An interest-only instalment has no capital line: it is all interest.
+                    if !capital.is_zero() {
+                        rows.push(row(
+                            capital_key,
+                            op,
+                            format!("{label} (capital)"),
+                            capital,
+                            Some("LOAN"),
+                        ));
+                        amount -= capital;
+                        if amount.is_zero() {
+                            continue;
+                        }
                     }
+                    kind = Some("INCOME");
                 }
-                None => kind = Some("TRANSFER"),
+                None => kind = Some("LOAN"),
             }
         }
         let description = match repayment_of.get(&index) {
@@ -356,14 +385,14 @@ mod tests {
                     "sub".into(),
                     "-200.00".into(),
                     "SUBSCRIPTION sub".into(),
-                    Some("TRANSFER".into())
+                    Some("LOAN".into())
                 ),
                 // No schedule to split it: mostly capital, an internal transfer.
                 (
                     "rep".into(),
                     "2.97".into(),
                     "REPAYMENT rep".into(),
-                    Some("TRANSFER".into())
+                    Some("LOAN".into())
                 ),
                 (
                     "csg".into(),
@@ -499,8 +528,8 @@ mod tests {
                 ("rep4".into(), "22.50".into()),
             ]
         );
-        assert_eq!(rows[0].kind.as_deref(), Some("TRANSFER"));
-        assert_eq!(rows[1].kind, None);
+        assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
+        assert_eq!(rows[1].kind.as_deref(), Some("INCOME"));
         let total: Decimal = rows.iter().filter_map(|r| r.amount).sum();
         assert_eq!(total, ops.iter().map(|o| o.amount_eur).sum::<Decimal>());
     }
@@ -583,5 +612,70 @@ mod tests {
         }];
         let stored: HashSet<String> = [format!("{}:capital", keys(&ops)[0])].into();
         assert!(transactions(&ops, &[], &stored).is_empty());
+    }
+
+    fn ranked(id: &str, number: u32, amount: &str) -> WalletOperation {
+        WalletOperation {
+            project: Some("Le Sapin".to_owned()),
+            instalment_number: Some(number),
+            ..op(id, "REPAYMENT", amount, "2026-11-24T08:35:26+01:00")
+        }
+    }
+
+    fn line(number: u32, amount: &str, capital: &str) -> Instalment {
+        Instalment {
+            project: "Le Sapin".to_owned(),
+            kind: "OPERATION".to_owned(),
+            number: Some(number),
+            amount_eur: Some(Decimal::from_str(amount).unwrap()),
+            capital_eur: Some(Decimal::from_str(capital).unwrap()),
+        }
+    }
+
+    #[test]
+    fn an_interest_only_instalment_makes_the_whole_repayment_interest() {
+        let ops = [ranked("rep", 5, "9.99")];
+        let rows = transactions(&ops, &[line(5, "9.99", "0")], &none());
+        assert_eq!(
+            lines(&rows, &ops),
+            [(
+                "rep".into(),
+                "9.99".into(),
+                "REPAYMENT rep".into(),
+                Some("INCOME".into())
+            )]
+        );
+    }
+
+    #[test]
+    fn a_rounding_gap_is_split_only_on_the_one_line_of_its_rank() {
+        let ops = [ranked("rep", 9, "25.72")];
+        // 3 cents from the only line of rank 9: its capital, the rest as interest.
+        assert_eq!(
+            ids_and_amounts(
+                &transactions(&ops, &[line(9, "25.75", "24.00")], &none()),
+                &ops
+            ),
+            [
+                ("rep:capital".into(), "24.00".into()),
+                ("rep".into(), "1.72".into())
+            ]
+        );
+        // Two lines at rank 9: which one is not known, so an internal transfer, whole.
+        let two = [line(9, "25.75", "24.00"), line(9, "30.00", "28.00")];
+        let rows = transactions(&ops, &two, &none());
+        assert_eq!(
+            ids_and_amounts(&rows, &ops),
+            [("rep".into(), "25.72".into())]
+        );
+        assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
+        // A euro away is no rounding: an internal transfer, whole.
+        let far = [ranked("rep", 9, "24.75")];
+        let rows = transactions(&far, &[line(9, "25.75", "24.00")], &none());
+        assert_eq!(
+            ids_and_amounts(&rows, &far),
+            [("rep".into(), "24.75".into())]
+        );
+        assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
     }
 }

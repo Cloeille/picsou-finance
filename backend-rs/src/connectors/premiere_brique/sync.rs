@@ -473,7 +473,8 @@ async fn import_wallet_operations(
     let Some(operations) = known_operations(snapshot) else {
         if snapshot.wallet_operations.is_some() {
             tracing::warn!(
-                "La Première Brique wallet operations do not add up to the balance: none imported (member={member_id})"
+                "La Première Brique wallet operations do not add up to the balance: \
+                 none imported (member={member_id})"
             );
         }
         return Ok(());
