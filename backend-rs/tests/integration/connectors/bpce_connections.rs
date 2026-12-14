@@ -72,6 +72,22 @@ async fn sessions(client: &Client, base: &str) -> Vec<Value> {
     response.json().as_array().expect("a list").clone()
 }
 
+/// The connections once none is queued or running. A refused submission records its failure in a
+/// task the job pool does not track, so `settle` alone can return before that row is written.
+async fn sessions_once_idle(client: &Client, base: &str) -> Vec<Value> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let listed = sessions(client, base).await;
+        let pending = listed
+            .iter()
+            .any(|r| matches!(r["syncStatus"].as_str(), Some("QUEUED" | "RUNNING")));
+        if !pending || std::time::Instant::now() >= deadline {
+            return listed;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
 async fn status(client: &Client, base: &str) -> Value {
     client.get(&format!("{base}/status")).send().await.json()
 }
@@ -661,7 +677,7 @@ async fn a_sync_the_executor_only_partly_accepts_is_accepted_with_the_counts() {
 
     gate.add_permits(1000);
     settle(&app).await;
-    let listed = sessions(&client, CE_BASE).await;
+    let listed = sessions_once_idle(&client, CE_BASE).await;
     let mut states: Vec<&str> = listed
         .iter()
         .map(|r| r["syncStatus"].as_str().unwrap())
