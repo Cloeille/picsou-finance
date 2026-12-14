@@ -446,6 +446,11 @@ database write can then roll back the financial import without losing the
 replacement. The job still reports the import failure. HTTP failures, error
 envelopes and missing or unusable replacements leave the stored state alone.
 
+Natixis can also [return a renewed session when plan collection fails](../decisions/2026-12-14-natixis-renewal.md).
+Only Natixis accepts this result. The response must contain exactly a
+validated replacement for the same employee and device and a recognised
+`collectionError`. The job records the error without importing any plans.
+
 BoursoBank, CIC, CMES and CORUM also use `SyncTemplate::save_renewal` after
 their existing authorised sign-in flow. The write requires the same member,
 bank and active running session. If stale recovery has already queued the

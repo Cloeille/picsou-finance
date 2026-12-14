@@ -413,6 +413,20 @@ pub struct Strategy;
 impl SyncStrategy for Strategy {
     type Prepared = Prepared;
 
+    fn renewal_only_error(
+        &self,
+        original: &str,
+        replacement: &str,
+        code: &str,
+    ) -> Option<SidecarErrorCode> {
+        use crate::native_sidecars::natixis::{is_collection_error, is_rotation};
+
+        if !is_collection_error(code) || !is_rotation(original, replacement) {
+            return None;
+        }
+        BANK.parse(Some(code))
+    }
+
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Prepared> {
         let fetched: PositionsData = template()
             .read_rotating_snapshot(

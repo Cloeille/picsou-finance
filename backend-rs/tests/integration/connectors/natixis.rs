@@ -393,6 +393,119 @@ async fn company_number_is_forwarded_as_integer_when_provided_and_omitted_otherw
 }
 
 #[tokio::test]
+async fn natixis_renewal_only_keeps_the_last_snapshot_and_works_the_next_day() {
+    use picsou::native_sidecars::natixis::serialize_session;
+    use picsou::sync::member_sync::resync_scheduled;
+    use std::time::Duration;
+
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let old = serialize_session("initial", "device", "employee-1");
+    let new = serialize_session("replacement", "device", "employee-1");
+    store_session(&app, BANK, owner, &old).await;
+    let mut snapshot = positions(json!([operation("op1", "BUY", "2024-01-01")]));
+    snapshot["sessionState"] = json!(old);
+    answer(&sidecar, "/positions", snapshot).await;
+    resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    let endpoint = "/api/natixis/status";
+    let initial = client.get(endpoint).send().await.json();
+    assert!(initial["lastSuccessfulSyncAt"].is_string());
+
+    sidecar.reset().await;
+    app.clock.advance(Duration::from_secs(60));
+    answer(
+        &sidecar,
+        "/positions",
+        json!({
+            "sessionState": new, "collectionError": "UPSTREAM_UNAVAILABLE"
+        }),
+    )
+    .await;
+    resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    let failed = client.get(endpoint).send().await.json();
+    assert_eq!(failed["syncStatus"], "FAILED");
+    assert_eq!(failed["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+    assert_eq!(failed["isActive"], true);
+    assert_eq!(
+        failed["lastSuccessfulSyncAt"],
+        initial["lastSuccessfulSyncAt"]
+    );
+    assert!(!failed.to_string().contains("replacement"));
+    let saved = session_of(&app, BANK, owner).await.unwrap();
+    assert!(!saved.session_state.contains("replacement"));
+    assert_eq!(app.state.crypto.decrypt(&saved.session_state).unwrap(), new);
+    assert_eq!(count(&app, "SELECT count(*) FROM account_holding").await, 1);
+    assert_eq!(count(&app, "SELECT count(*) FROM \"transaction\"").await, 1);
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+
+    // Only the replacement can produce a successful import tomorrow.
+    sidecar.reset().await;
+    app.clock.advance(Duration::from_secs(24 * 60 * 60));
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .and(body_json(json!({ "sessionState": new })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(positions(json!([]))))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    let recovered = app.login_admin().await.get(endpoint).send().await.json();
+    assert_eq!(recovered["syncStatus"], "SUCCESS");
+    assert_ne!(
+        recovered["lastSuccessfulSyncAt"],
+        initial["lastSuccessfulSyncAt"]
+    );
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn natixis_renewal_only_rejects_mixed_payloads_and_other_identities() {
+    use picsou::native_sidecars::natixis::serialize_session;
+    use picsou::sync::member_sync::resync_scheduled;
+
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let old = serialize_session("original", "device", "employee-1");
+    let new = serialize_session("renewed", "device", "employee-1");
+    let mut unexpected: serde_json::Value = serde_json::from_str(&new).unwrap();
+    unexpected["accessToken"] = json!("unexpected");
+    store_session(&app, BANK, owner, &old).await;
+    let encrypted = session_of(&app, BANK, owner).await.unwrap().session_state;
+    for body in [
+        json!({"sessionState": new, "collectionError":"INVALID_DATA","plans":[]}),
+        json!({"sessionState": new, "collectionError":"SESSION_EXPIRED"}),
+        json!({"sessionState": new, "collectionError":"UNKNOWN"}),
+        json!({"sessionState": new, "collectionError":null}),
+        json!({"sessionState": old, "collectionError":"INVALID_DATA"}),
+        json!({"sessionState": "malformed", "collectionError":"INVALID_DATA"}),
+        json!({"sessionState": unexpected.to_string(), "collectionError":"INVALID_DATA"}),
+        json!({"sessionState": serialize_session("  ","device","employee-1"), "collectionError":"INVALID_DATA"}),
+        json!({"sessionState": serialize_session(&"x".repeat(10_000),"device","employee-1"), "collectionError":"INVALID_DATA"}),
+        json!({"sessionState": serialize_session("renewed","device","employee-2"), "collectionError":"INVALID_DATA"}),
+        json!({"sessionState": serialize_session("renewed","other","employee-1"), "collectionError":"INVALID_DATA"}),
+    ] {
+        sidecar.reset().await;
+        answer(&sidecar, "/positions", body).await;
+        resync_scheduled(&app.state, owner).await;
+        settle(&app).await;
+        assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+        let after = client.get("/api/natixis/status").send().await.json();
+        assert_eq!(after["syncStatus"], "FAILED");
+        assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+        assert_eq!(after["isActive"], true);
+        assert_eq!(
+            session_of(&app, BANK, owner).await.unwrap().session_state,
+            encrypted
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_renewal_survives_an_unreadable_plan_and_is_reused_without_login() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;

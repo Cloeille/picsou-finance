@@ -105,6 +105,16 @@ pub trait SyncStrategy: Send + Sync + 'static {
     /// The prepared data, built outside any transaction.
     type Prepared: Send + Sync + 'static;
 
+    /// Opt in only when the adapter can prove a grant completed before the read failed.
+    fn renewal_only_error(
+        &self,
+        _original: &str,
+        _replacement: &str,
+        _code: &str,
+    ) -> Option<SidecarErrorCode> {
+        None
+    }
+
     /// Calls the sidecar and prepares its answer; may be slow.
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Self::Prepared>;
 
@@ -262,6 +272,27 @@ impl<S: SyncStrategy> SyncTemplate<S> {
         let object = payload.as_object_mut().ok_or_else(invalid)?;
         if object.contains_key("detail") {
             return Err(invalid().into());
+        }
+        if let Some(reason) = object.get("collectionError") {
+            // This response must never reach an importer. In particular, an empty
+            // plan list could close accounts even though no snapshot was collected.
+            if object.len() != 2 {
+                return Err(invalid().into());
+            }
+            let plain = object
+                .get("sessionState")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(invalid)?;
+            let code = self
+                .strategy
+                .renewal_only_error(
+                    &job.plain_state,
+                    plain,
+                    reason.as_str().ok_or_else(invalid)?,
+                )
+                .ok_or_else(invalid)?;
+            self.save_renewal(state, job, plain).await?;
+            return Err(error(code, message).into());
         }
         match object.remove("sessionState") {
             Some(serde_json::Value::String(plain)) => {

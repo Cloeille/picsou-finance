@@ -1,6 +1,6 @@
 # Feature: Natixis Interépargne sync
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -21,11 +21,10 @@ ends the session.
   and fund lines, and reconciles them.
 - `services/natixis-auth/fixtures.py` and `op_fixtures.py`: synthetic responses
   shaped after the real API, with no value from a real account.
-- `NatixisAdapter.java`: the sidecar client, a concrete
-  component with no port.
-- `backend-rs/src/connectors/natixis/mod.rs`: the login hand-off, the job queue,
-  the reconciliation and account writes, and `resyncReporting`.
-- `backend-rs/src/connectors/natixis/mod.rs`: `/api/natixis` with
+- `backend-rs/src/native_sidecars/natixis/mod.rs` implements the same protocol in Rust.
+- `backend-rs/src/connectors/sidecar/template.rs` saves renewed sessions before import.
+- `backend-rs/src/connectors/natixis/mod.rs` handles jobs, reconciliation,
+  account writes, `resync_reporting` and the routes under `/api/natixis` including
   `/auth/initiate`, `/auth/complete`, `/sync`, `GET /status` and `DELETE /session`.
 - `backend-rs/src/connectors/sidecar/session.rs` (`bank = 'NATIXIS'`) and
   `backend-rs/migrations/V146__natixis_sidecar_session.sql`: one `sidecar_session` row per member,
@@ -52,8 +51,9 @@ backend stores sessionState = {refreshToken, deviceId, employeeId} (encrypted), 
 sync (manual or the 08:00 daily job) ──▶ sidecar /positions {sessionState}
         refresh-token grant → savings + products (+ one fund detail per fund for its AMF code)
         → reconcile → {plans, sessionState}
+        → if the token changed and collection failed → {sessionState, collectionError}
 backend stores the returned sessionState, re-checks plan totals and writes one
-EMPLOYEE_SAVINGS account per plan with its fund holdings
+EMPLOYEE_SAVINGS account per plan with its fund holdings on successful reads only
 ```
 
 ### Operations history
@@ -130,12 +130,14 @@ spending. The rows stay visible on the account page and in exports.
 - **The refresh token's lifetime is unknown.** When Natixis refuses it, the result
   is `SESSION_EXPIRED`: the session becomes inactive, the daily job reports
   `NEEDS_REAUTH`, and the saver reconnects from the Natixis tab with a new code.
-- **A replacement session survives an unreadable plan.** When `/positions`
-  returns a nonblank session in a successful response, Picsou stores it
-  before decoding amounts. A later plan error leaves the old balances intact
-  and the new session available for the next daily run. If Natixis rotates
-  the token and the adapter fails to collect the plans, the error response
-  carries no replacement. The next sync may require a new code.
+- **A renewal can succeed even when a read fails.** Both adapters keep a
+  changed refresh token across collection failures, including the positions
+  deadline. They return only `sessionState` and `collectionError` on HTTP 200.
+  Picsou verifies the employee, device, session version and changed token,
+  encrypts the session and marks the import failed with the original code.
+  The last successful sync time, plans and history stay intact. The next
+  scheduled sync uses that session. On a complete response Picsou still
+  saves the returned session before decoding amounts.
 - **The SAML response carries no `relayState`.** The SPA posts the literal string
   `"undefined"`, and the sidecar does the same. Do not "fix" this to an empty value
   without checking against the live site.
@@ -184,9 +186,9 @@ spending. The rows stay visible on the account page and in exports.
   refused refresh grant means `SESSION_EXPIRED`. A 403 is `UPSTREAM_FORMAT_CHANGED`,
   so a missing scope never forces the saver to type a new code. A refused
   authorization code during login is `AUTH_ATTEMPT_EXPIRED`.
-- **The adapter has to return the session.** If the adapter fails after a
-  refresh grant and returns only `{"detail": ...}`, Picsou has no replacement
-  to save. The member may need a new code if the previous token has expired.
+- **Delivery still matters.** A lost response or a failed session write
+  can leave Picsou with a token the bank has replaced. A new code may then
+  be necessary. Never replay the grant automatically after an uncertain result.
 - **Timeouts.** The login routes (`/initiate`, `/complete`) give up after 40 s,
   under the backend's 45 s adapter timeout, so a slow Natixis never leaves a code sent
   that the backend has stopped waiting for. `/positions` gives up
