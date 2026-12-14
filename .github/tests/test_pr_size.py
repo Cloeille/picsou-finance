@@ -61,9 +61,10 @@ class PrSizeWorkflowTest(unittest.TestCase):
         size = yaml.safe_load((workflows / "pr-size.yml").read_text())
         ci = yaml.safe_load((workflows / "ci.yml").read_text())
         # PyYAML reads an unquoted "on" as True.
-        self.assertEqual(size[True], {"workflow_run": {"workflows": [ci["name"]], "types": ["requested"]}})
-        self.assertTrue({"opened", "synchronize", "reopened", "ready_for_review"}
-                        <= set(ci[True]["pull_request"]["types"]))
+        trigger = size.get("on", size.get(True))
+        events = ci.get("on", ci.get(True))["pull_request"]["types"]
+        self.assertEqual(trigger, {"workflow_run": {"workflows": [ci["name"]], "types": ["requested"]}})
+        self.assertTrue({"opened", "synchronize", "reopened", "ready_for_review"} <= set(events))
         job = size["jobs"]["size"]
         self.assertIn("github.event.workflow_run.event == 'pull_request'", job["if"])
         self.assertEqual(job["permissions"], {"contents": "read", "pull-requests": "write"})
@@ -118,7 +119,7 @@ class PrSizeWorkflowTest(unittest.TestCase):
     def test_ineligible_or_stale_pull_never_reaches_the_comment_api(self):
         head = self.pull["head"]
         for change in (
-            {"draft": True}, {"user": {"type": "Bot"}}, {"state": "closed"},
+            {"draft": True}, {"user": {"type": "Bot"}}, {"user": None}, {"state": "closed"},
             {"base": {"ref": "develop"}}, {"head": {**head, "sha": "new"}},
             {"head": {**head, "ref": "other"}}, {"head": {**head, "repo": {"id": 9}}},
             {"head": {**head, "repo": None}},
@@ -133,6 +134,12 @@ class PrSizeWorkflowTest(unittest.TestCase):
         self.assertEqual(self.run_event([]), [])
         self.run_data.update(event="pull_request", head_repository=None)
         self.assertEqual(self.run_event([]), [])
+
+    def test_local_invocation_still_accepts_an_explicit_pr_number(self):
+        with patch.dict(os.environ, {"REPO": "o/r", "PR_NUMBER": "42"}, clear=True):
+            with patch.object(pr_size, "gh", side_effect=["src/file.py\t1\t2", ""]) as gh:
+                pr_size.main()
+                self.assertIn("repos/o/r/pulls/42/files", gh.call_args_list[0].args)
 
 
 if __name__ == "__main__":
