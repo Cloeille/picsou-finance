@@ -2239,7 +2239,7 @@
       "clearSession": "Trennen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, ein Konto pro Darlehen), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
+      "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, eine Position pro Projekt in einem einzigen Konto), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Falsche E-Mail-Adresse oder falsches Passwort für La Première Brique.",

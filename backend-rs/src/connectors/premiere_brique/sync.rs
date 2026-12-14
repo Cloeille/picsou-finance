@@ -1,6 +1,6 @@
 //! The La Première Brique login, the queued import and how its answer becomes accounts.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,6 +13,8 @@ use serde_json::json;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::AppState;
+use crate::accounts::connection::soft_delete;
+use crate::connectors::sidecar::portfolio::{self as portfolio_write, PortfolioAccount};
 use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
@@ -23,23 +25,27 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::categorize;
-use crate::ledger::members;
-use crate::ledger::model::{Account, AccountType};
+use crate::ledger::model::{Account, AccountType, HoldingDraft};
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sidecar_import::{self, SidecarProvider};
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
+use crate::ledger::{access, holdings, members, providers};
 
-use super::names::display_name_or;
+use super::portfolio;
+
 use super::wallet::{self, Instalment, WalletOperation};
 
 const BANK: SidecarBank = SidecarBank::PremiereBrique;
-pub const PROVIDER: &str = "La Première Brique";
+pub const PROVIDER: &str = providers::PREMIERE_BRIQUE;
 // Every account this connector writes has an external id starting with "premiere_brique_", which
 // is how `accounts::connection` traces an account back to its connection.
-const EXTERNAL_ID_PREFIX: &str = "premiere_brique_";
-const LOAN_PREFIX: &str = "premiere_brique_loan_";
-const PENDING_PREFIX: &str = "premiere_brique_pending_";
+const PORTFOLIO_ID: &str = "premiere_brique_loans";
+const PORTFOLIO_NAME: &str = "La Première Brique (prêts)";
+/// The account per loan and per subscription that imports wrote before the single account: the
+/// next import removes them.
+const RETIRED_PREFIXES: [&str; 2] = ["premiere_brique_loan_", RETIRED_PENDING_PREFIX];
+const RETIRED_PENDING_PREFIX: &str = "premiere_brique_pending_";
 const WALLET_ID: &str = "premiere_brique_wallet";
 const WALLET_NAME: &str = "La Première Brique";
 const COLOR: &str = "#c2410c";
@@ -198,6 +204,9 @@ pub struct Snapshot {
 #[serde(rename_all = "camelCase")]
 pub struct Loan {
     pub loan_id: String,
+    /// `OPERATION` or `RENTAL`: the schedule names a project and a kind, not a loan.
+    #[serde(default)]
+    pub kind: Option<String>,
     pub name: String,
     pub invested_eur: Decimal,
     pub value_eur: Decimal,
@@ -245,10 +254,6 @@ pub(super) fn project_key(name: &str) -> String {
         .join(" ")
 }
 
-fn pending_external_id(project: &str) -> String {
-    format!("{PENDING_PREFIX}{}", project_key(project).replace(' ', "-"))
-}
-
 /// Refuses a snapshot that cannot be written as it is.
 fn validate(snapshot: &Snapshot) -> Result<(), SyncError> {
     if snapshot.currency.as_deref() != Some("EUR") {
@@ -259,14 +264,15 @@ fn validate(snapshot: &Snapshot) -> Result<(), SyncError> {
     }
     let mut seen = HashSet::new();
     for loan in &snapshot.loans {
-        if loan.loan_id.trim().is_empty() || loan.name.trim().is_empty() {
+        // A name with no letter or digit has no project key: two of them would share a line.
+        if loan.loan_id.trim().is_empty() || project_key(&loan.name).is_empty() {
             return Err(error(
                 SidecarErrorCode::InvalidData,
                 "La Première Brique returned a loan without an id or a name",
             ));
         }
         if !seen.insert(loan.loan_id.as_str()) {
-            // One account per loan: the same id twice would write it from two lines.
+            // The same loan twice would count its capital twice in its project's line.
             return Err(error(
                 SidecarErrorCode::InvalidData,
                 "La Première Brique returned the same loan twice",
@@ -336,60 +342,14 @@ struct Line {
     invested: Option<Decimal>,
 }
 
-/// The accounts a snapshot writes. A repaid loan gets no new account (dozens of them would
-/// crowd the list at 0); one already imported is still written, at its value, 0 once repaid.
-fn lines(snapshot: &Snapshot, imported: &HashSet<String>) -> Vec<Line> {
-    let mut lines: Vec<Line> = snapshot
-        .loans
-        .iter()
-        .map(|loan| Line {
-            external_id: format!("{LOAN_PREFIX}{}", loan.loan_id),
-            name: display_name_or(&loan.name, PROVIDER),
-            account_type: AccountType::Crowdfunding,
-            balance: loan.value_eur,
-            invested: Some(loan.invested_eur),
-        })
-        .filter(|line| line.balance > Decimal::ZERO || imported.contains(&line.external_id))
-        .collect();
-    // A subscription whose project already has a loan is that loan: the collection closed,
-    // whatever the wallet's label made of the name. Two subscriptions with one key add up.
-    let with_loan: HashSet<String> = snapshot
-        .loans
-        .iter()
-        .map(|l| project_key(&l.name))
-        .collect();
-    let mut subscriptions: Vec<Line> = Vec::new();
-    for pending in known_subscriptions(snapshot).into_iter().flatten() {
-        if with_loan.contains(&project_key(&pending.project)) {
-            continue;
-        }
-        let external_id = pending_external_id(&pending.project);
-        match subscriptions
-            .iter_mut()
-            .find(|l| l.external_id == external_id)
-        {
-            Some(line) => {
-                line.balance += pending.amount_eur;
-                line.invested = Some(line.balance);
-            }
-            None => subscriptions.push(Line {
-                external_id,
-                name: display_name_or(&pending.project, PROVIDER),
-                account_type: AccountType::Crowdfunding,
-                balance: pending.amount_eur,
-                invested: Some(pending.amount_eur),
-            }),
-        }
-    }
-    lines.extend(subscriptions);
-    lines.push(Line {
+fn wallet_line(snapshot: &Snapshot) -> Line {
+    Line {
         external_id: WALLET_ID.to_owned(),
         name: WALLET_NAME.to_owned(),
         account_type: AccountType::Checking,
         balance: snapshot.wallet_eur.unwrap_or_default(),
         invested: None,
-    });
-    lines
+    }
 }
 
 pub struct Strategy;
@@ -429,8 +389,8 @@ impl SyncStrategy for Strategy {
         Ok(snapshot)
     }
 
-    /// A subscription account whose project now has a loan becomes that loan's account,
-    /// so its history carries on. Accounts no longer listed are kept at zero.
+    /// Stores the refreshed session, then writes the loans' account, the wallet, and removes the
+    /// accounts per loan earlier imports wrote.
     async fn commit(
         &self,
         state: &AppState,
@@ -446,45 +406,20 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
-        let mut imported: HashMap<String, Account> =
-            accounts::find_all_by_member_and_external_id_prefix(
-                &mut *conn,
-                job.member_id,
-                EXTERNAL_ID_PREFIX,
-            )
-            .await?
-            .into_iter()
-            .filter_map(|a| a.external_account_id.clone().map(|id| (id, a)))
-            .collect();
-        adopt_collected_subscriptions(conn, snapshot, &mut imported, synced_at).await?;
-        let ids: HashSet<String> = imported.keys().cloned().collect();
-        let written = lines(snapshot, &ids);
-        for line in &written {
-            upsert(state, conn, line, job.member_id, synced_at).await?;
+        let created = write_loans(state, conn, snapshot, job.member_id, synced_at).await?;
+        upsert(
+            state,
+            conn,
+            &wallet_line(snapshot),
+            job.member_id,
+            synced_at,
+        )
+        .await?;
+        let retired = retired_accounts(conn, job.member_id).await?;
+        if let Some(account) = created {
+            inherit_settings(state, conn, account, &retired).await?;
         }
-        let listed: HashSet<&str> = written.iter().map(|l| l.external_id.as_str()).collect();
-        // Compared by external id, never by the account's name: the name is shown without emoji
-        // (`display_name`), which drops some characters the project key keeps.
-        let with_loan: HashSet<String> = snapshot
-            .loans
-            .iter()
-            .map(|l| pending_external_id(&l.name))
-            .collect();
-        for (external_id, account) in imported {
-            let unlisted = !listed.contains(external_id.as_str());
-            // Without the wallet export a subscription is unknown, not gone, unless its project
-            // has a loan by now.
-            let unknown = external_id.starts_with(PENDING_PREFIX)
-                && known_subscriptions(snapshot).is_none()
-                && !with_loan.contains(&external_id);
-            if unlisted
-                && !unknown
-                && !account.is_manual
-                && account.current_balance != Decimal::ZERO
-            {
-                close(state, conn, account, synced_at).await?;
-            }
-        }
+        retire_accounts_per_loan(state, conn, job.member_id, &retired).await?;
         import_wallet_operations(state, conn, snapshot, job.member_id).await
     }
 
@@ -570,30 +505,154 @@ async fn import_wallet_operations(
     Ok(())
 }
 
-/// A subscription account whose project now has a loan with no account of its own takes that
-/// loan's external id: the collection closed, the money is the same. The loan's arrival is the
-/// proof, so this runs even when the wallet export (and so the pending list) could not be read.
-async fn adopt_collected_subscriptions(
+/// The single `CROWDFUNDING` account, one line per project still owing capital and per subscription
+/// still collecting (see [`portfolio`]), each costing its value.
+async fn write_loans(
+    state: &AppState,
     conn: &mut DbHandle<'_>,
     snapshot: &Snapshot,
-    imported: &mut HashMap<String, Account>,
+    member_id: i64,
     synced_at: DateTime<Utc>,
+) -> JobResult<Option<Account>> {
+    let existing =
+        accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?;
+    // The subscriptions known before this read: the loans account's lines, or on the first
+    // import after the accounts per loan, their subscription accounts.
+    let stored: Vec<HoldingDraft> = match &existing {
+        Some(account) => holdings::find_by_account(&mut *conn, account.id)
+            .await?
+            .iter()
+            .filter(|h| portfolio::is_subscription(&h.ticker))
+            .map(HoldingDraft::from)
+            .collect(),
+        // Keyed by the external id, which a rename leaves alone: `le-sapin` is `le sapin`.
+        None => retired_accounts(conn, member_id)
+            .await?
+            .iter()
+            .filter(|a| a.current_balance > Decimal::ZERO)
+            .filter_map(|a| {
+                let key = a
+                    .external_account_id
+                    .as_deref()?
+                    .strip_prefix(RETIRED_PENDING_PREFIX)?
+                    .replace('-', " ");
+                Some(portfolio::subscription_line(
+                    &key,
+                    &a.name,
+                    a.current_balance,
+                    synced_at,
+                ))
+            })
+            .collect(),
+    };
+    let drafts = portfolio::lines(
+        &snapshot.loans,
+        known_subscriptions(snapshot),
+        &stored,
+        synced_at,
+    );
+    if drafts.is_empty() && existing.is_none() {
+        // Nothing lent and nothing collecting: no account at 0 in the member's list.
+        return Ok(None);
+    }
+    let value: Decimal = drafts.iter().filter_map(|d| d.provider_value_eur).sum();
+    let account = PortfolioAccount {
+        external_id: PORTFOLIO_ID,
+        name: PORTFOLIO_NAME,
+        account_type: AccountType::Crowdfunding,
+        provider: PROVIDER,
+        color: COLOR,
+        balance_eur: value,
+        cash_balance: None,
+        // A loan costs what it still owes: repaid capital is no loss, and the interest is the
+        // wallet's (its transactions).
+        invested_eur: value,
+    };
+    let saved =
+        portfolio_write::write(state, conn, member_id, &account, &drafts, synced_at).await?;
+    Ok(saved.filter(|_| existing.is_none()))
+}
+
+/// The loans account takes over what the member set on the accounts per loan it replaces, when
+/// they all agree: who owns which share (a household splitting LPB keeps its split) and whether
+/// it is hidden. Only on the import that creates it.
+async fn inherit_settings(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    mut account: Account,
+    retired: &[Account],
 ) -> JobResult<()> {
-    for loan in &snapshot.loans {
-        let loan_id = format!("{LOAN_PREFIX}{}", loan.loan_id);
-        if imported.contains_key(&loan_id) {
-            continue;
+    if retired.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i64> = retired.iter().map(|a| a.id).collect();
+    let mut splits: HashMap<i64, BTreeSet<(i64, Decimal)>> =
+        ids.iter().map(|id| (*id, BTreeSet::new())).collect();
+    for row in access::ownerships_of_accounts(&mut *conn, &ids).await? {
+        if let Some(split) = splits.get_mut(&row.account_id) {
+            split.insert((row.member_id, row.share_percent.normalize()));
         }
-        let Some(mut account) = imported.remove(&pending_external_id(&loan.name)) else {
-            continue;
-        };
-        account.external_account_id = Some(loan_id.clone());
-        let account = accounts::update(&mut *conn, &account, synced_at).await?;
+    }
+    let mut distinct = splits.into_values().collect::<HashSet<_>>().into_iter();
+    if let (Some(split), None) = (distinct.next(), distinct.next()) {
+        let now = state.clock.now();
+        for (member_id, share) in split {
+            crate::db::query(
+                "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $4)",
+            )
+            .bind(account.id)
+            .bind(member_id)
+            .bind(share)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    if retired.iter().all(|a| a.hidden) {
+        account.hidden = true;
+        accounts::update(&mut *conn, &account, state.clock.now()).await?;
+    }
+    Ok(())
+}
+
+/// The member's live accounts per loan and per subscription, found by their external id: the
+/// provider label is the member's to edit.
+async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<Vec<Account>> {
+    Ok(accounts::find_all_by_member(&mut *conn, member_id)
+        .await?
+        .into_iter()
+        .filter(|a| {
+            a.external_account_id
+                .as_deref()
+                .is_some_and(|id| RETIRED_PREFIXES.iter().any(|p| id.starts_with(p)))
+        })
+        .collect())
+}
+
+/// Soft-deletes the accounts per loan and per subscription earlier imports wrote: their lines
+/// are in the single account now. Each goes the way a member's own deletion does.
+async fn retire_accounts_per_loan(
+    state: &AppState,
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    retired: &[Account],
+) -> JobResult<()> {
+    for account in retired {
+        soft_delete(
+            &mut *conn,
+            account,
+            member_id,
+            state.clock.now(),
+            state.clock.zone(),
+        )
+        .await?;
+    }
+    if !retired.is_empty() {
         tracing::info!(
-            "La Première Brique subscription became a loan (account={})",
-            account.id
+            "La Première Brique removed {} accounts per loan (member={member_id})",
+            retired.len()
         );
-        imported.insert(loan_id, account);
     }
     Ok(())
 }
@@ -644,19 +703,6 @@ async fn upsert(
     snapshot(state, conn, &account, line.balance, synced_at).await
 }
 
-/// An account the snapshot no longer lists (a cancelled subscription): kept, at 0.
-async fn close(
-    state: &AppState,
-    conn: &mut DbHandle<'_>,
-    mut account: Account,
-    synced_at: DateTime<Utc>,
-) -> JobResult<()> {
-    account.current_balance = Decimal::ZERO;
-    account.last_synced_at = Some(synced_at);
-    let account = accounts::update(&mut *conn, &account, synced_at).await?;
-    snapshot(state, conn, &account, Decimal::ZERO, synced_at).await
-}
-
 async fn snapshot(
     state: &AppState,
     conn: &mut DbHandle<'_>,
@@ -689,9 +735,5 @@ mod tests {
         // A combining accent matches the precomposed letter.
         assert_eq!(project_key("Cafe\u{301} Lyon"), project_key("Café Lyon"));
         assert_eq!(project_key("Cafe\u{301} Lyon"), "café lyon");
-        assert_eq!(
-            pending_external_id("Le Sapin 🎄"),
-            "premiere_brique_pending_le-sapin"
-        );
     }
 }
