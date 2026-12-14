@@ -1,6 +1,6 @@
 # Feature: 2FA (TOTP) and Remember Me
 
-> Last updated: 2026-11-30 (MFA challenge `tv`/activation enforcement and per-user MFA/password rate limits; persistent-token secret verification across trusted-device, logout, SSO, and session checks)
+> Last updated: 2026-12-13
 > Status: ✅ Implemented (2026-04-26)
 >
 > Implementation notes vs. original design:
@@ -8,6 +8,7 @@
 > - `MfaController.regenerate` accepts only TOTP, not recovery codes (rejects `isRecoveryCode=true`) — extra paranoia: don't let one stolen recovery code mint a fresh batch of ten.
 > - `FamilyMemberResponse` was extended with `mfaEnabled: boolean` so the admin Members list can show a "2FA on" badge and gate the Reset 2FA button without an extra round-trip.
 > - Settings UI: `pages/settings/security/` (`SecuritySection`, `MfaEnrollDialog`, `MfaDisableDialog`, `RecoveryCodesDialog`, `RecoveryCodesView`, `SessionsList`) — split out of the design's flat `features/mfa/` proposal because the dialogs are tightly coupled to the settings page layout.
+> - Each opening starts a fresh form. Reopening during the closing animation cannot restore a previous password, enrollment secret or set of recovery codes.
 > - `MfaChallengePage` lives under `<PublicOnly>` (not anonymous-permitted): the user is mid-login (no `access_token`), so `RequireAuth` would loop.
 
 ## Context
@@ -352,7 +353,11 @@ CREATE INDEX idx_persistent_session_series ON persistent_session(series_id);
 1. Réauth password.
 2. Show QR code + secret in base32 with a copy button + instructions ("Scannez avec Google Authenticator, Aegis, 1Password, …").
 3. 6-digit input to verify enrollment.
-4. Backup codes shown once with [Télécharger .txt] [Imprimer] [Copier]; checkbox "J'ai sauvegardé mes codes" required to close.
+4. Save the recovery codes by copying or downloading them and confirm that they are saved.
+
+Enrollment verification and regeneration both return recovery codes only once. While the
+request is pending, the dialog blocks dismissal and back navigation within the form. An error
+allows retry or cancellation. On success, check the saved-codes box and select Done to close.
 
 All UIs are mobile-responsive (per repo convention).
 
