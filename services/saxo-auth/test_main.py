@@ -181,26 +181,82 @@ class SlotWatchingBrowser:
 
 
 class BrowserSlotTest(unittest.TestCase):
-    def test_a_context_that_fails_to_open_releases_its_slot_and_browser(self):
+    def setUp(self):
+        slots = patch.object(main, "_browsers", 0)
+        slots.start()
+        self.addCleanup(slots.stop)
+
+    def start_driver(self, start):
+        """Runs `_start_driver` with a driver whose start is `start(caller)`, then the closings."""
+        async def scenario():
+            class Starter:
+                async def start(_self):
+                    return await start(caller)
+
+            with patch.object(main, "async_playwright", lambda: Starter()):
+                caller = asyncio.create_task(main._start_driver(main.time.monotonic() + 10))
+                outcome = (await asyncio.gather(caller, return_exceptions=True))[0]
+                await asyncio.gather(*main._closings)
+            return outcome
+
+        return run(scenario())
+
+    def test_a_context_that_fails_to_open_closes_its_browser(self):
         browser = FakeBrowser()
-        before = main._browsers
         with self.assertRaises(RuntimeError):
             run(_new_browser(FakePlaywright(browser), {"cookies": []}, {}))
-        self.assertEqual(main._browsers, before)
         self.assertTrue(browser.closed)
+
+    def test_a_started_driver_keeps_its_slot_for_the_caller_to_free(self):
+        driver = AsyncMock()
+
+        async def start(_caller):
+            return driver
+
+        self.assertIs(self.start_driver(start), driver)
+        self.assertEqual(main._browsers, 1)
+        driver.stop.assert_not_awaited()
+        run(_close_resources(None, None, driver))
+        self.assertEqual(main._browsers, 0)
+        driver.stop.assert_awaited_once()
+
+    def test_a_driver_that_fails_to_start_frees_its_slot(self):
+        async def start(_caller):
+            raise OSError("synthetic")
+
+        self.assertIsInstance(self.start_driver(start), OSError)
+        self.assertEqual(main._browsers, 0)
+
+    def test_a_driver_ready_as_its_caller_is_cancelled_is_stopped_once(self):
+        driver = AsyncMock()
+
+        async def start(caller):
+            caller.cancel()
+            return driver
+
+        self.assertIsInstance(self.start_driver(start), asyncio.CancelledError)
+        driver.stop.assert_awaited_once()
+        self.assertEqual(main._browsers, 0)
+
+    def test_no_driver_is_started_past_the_capacity(self):
+        started = []
+
+        async def start(_caller):
+            started.append(True)
+
+        main._browsers = main.MAX_CONCURRENT_BROWSERS
+        refused = self.start_driver(start)
+        self.assertEqual((refused.status_code, refused.detail), (503, "UPSTREAM_UNAVAILABLE"))
+        self.assertEqual((started, main._browsers), ([], main.MAX_CONCURRENT_BROWSERS))
 
     def test_the_slot_is_freed_only_once_the_browser_is_closed(self):
         async def scenario():
             await main._acquire_browser_slot()
-            held = main._browsers
             browser = SlotWatchingBrowser()
-            await _close_resources(None, browser, None)
-            return held, browser.slots_at_close, main._browsers
+            await _close_resources(None, browser, AsyncMock())
+            return browser.slots_at_close, main._browsers
 
-        held, at_close, after = run(scenario())
-        self.assertEqual(at_close, held)
-        self.assertEqual(after, held - 1)
-
+        self.assertEqual(run(scenario()), (1, 0))
 
     def test_a_slow_close_outlives_the_answer_and_keeps_its_slot_until_it_is_done(self):
         async def scenario():
@@ -212,7 +268,7 @@ class BrowserSlotTest(unittest.TestCase):
 
             await main._acquire_browser_slot()
             held = main._browsers
-            await main._close_by(_close_resources(None, SlowBrowser(), None), main.time.monotonic())
+            await main._close_by(_close_resources(None, SlowBrowser(), AsyncMock()), main.time.monotonic())
             while_closing, closings = main._browsers, list(main._closings)
             release.set()
             await asyncio.gather(*closings)
@@ -303,6 +359,7 @@ def portfolio_answers(positions_page=None, **extra):
         f"{GATEWAY}/port/v1/balances?{query}": (200, {"Currency": "EUR", "CashBalance": 250.5,
                                                       "NonMarginPositionsValue": 1500.3}),
         positions: (200, positions_page or {"Data": [{
+            "PositionId": "p-1",
             "PositionBase": {"AssetType": "Etf", "Status": "Open", "Amount": 3},
             "PositionView": {"MarketValueInBaseCurrency": 1500.3},
             "DisplayAndFormat": {"Symbol": "CW8:xpar", "Description": "Synthetic World ETF", "Currency": "EUR"},
@@ -354,7 +411,7 @@ class ReadAccountsTest(unittest.TestCase):
         line = answers[positions][1]["Data"][0]
         nxt = f"{positions}&$skip=1"
         answers[positions] = (200, {"Data": [line], "__count": 2, "__next": nxt})
-        answers[nxt] = (200, {"Data": [line], "__count": 2})
+        answers[nxt] = (200, {"Data": [{**line, "PositionId": "p-2"}], "__count": 2})
         answers[f"{GATEWAY}/port/v1/balances?ClientKey=ck-1&AccountKey=ak-eur"][1]["NonMarginPositionsValue"] = 3000.6
         accounts = run(read_accounts(_reader(FakePage(answers), GATEWAY, None)))
         self.assertEqual(len(accounts[0]["positions"]), 2)
@@ -370,7 +427,7 @@ class ReadAccountsTest(unittest.TestCase):
         line = answers[positions][1]["Data"][0]
         nxt = f"{positions}&$skip=1"
         answers[positions] = (200, {"Data": [line], "__count": first_count, "__next": nxt})
-        answers[nxt] = (200, {"Data": [line], "__count": last_count})
+        answers[nxt] = (200, {"Data": [{**line, "PositionId": "p-2"}], "__count": last_count})
         return run(read_accounts(_reader(FakePage(answers), GATEWAY, None)))
 
     def test_a_count_given_by_any_page_holds_until_the_end_of_the_feed(self):
@@ -499,6 +556,10 @@ class RoutesTest(unittest.TestCase):
         key = patch.dict(os.environ, {"APP_SIDECAR_API_KEY": "test-key"})
         key.start()
         self.addCleanup(key.stop)
+        # The fakes below close nothing: each test starts with every browser slot free.
+        slots = patch.object(main, "_browsers", 0)
+        slots.start()
+        self.addCleanup(slots.stop)
 
     def post(self, path, body):
         with TestClient(app) as client:
@@ -578,27 +639,41 @@ class RoutesTest(unittest.TestCase):
             self.assertNotIn("p-old", main._pending)
 
     def test_a_screen_that_stops_answering_never_holds_an_answer_past_its_budget(self):
+        clock = Clock()
         self.login_page()
         self.browser_answers("123456")
+        looks = []
+        shown = main._first_visible
 
         async def stuck(*_args):
-            await asyncio.sleep(30)
+            looks.append("started")
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                looks.append("cancelled")
+                raise
 
-        login = {"login": "investor", "password": "pw"}
-        with patch.object(main, "_await_sign_in", AsyncMock(return_value=False)), patch.object(main, "_login_error_visible", stuck):
-            # The form is sent with nothing left but a moment for the looks at the page.
-            with (patch.object(main, "INITIATE_BUDGET_SECONDS", 0.5), patch.object(main, "SUBMIT_MIN_SECONDS_LEFT", 0.2),
-                  patch.object(main, "_otp_input", AsyncMock(return_value=None))):
-                response = self.post("/initiate", login)
-            self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
-            self.park("p-stuck")
-            with (patch.object(main, "COMPLETE_BUDGET_SECONDS", 0.3),
-                  patch.object(main, "_otp_input", AsyncMock(return_value=None))):
-                response = self.post("/complete", {"processId": "p-stuck", "code": "123456"})
-        self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
+        async def late_submit(page, selectors):
+            # The form is filled in time, with a moment left for the looks at the page that follow.
+            if selectors is main.SUBMIT_SELECTORS:
+                clock.now = main.INITIATE_BUDGET_SECONDS - 0.2
+            return await shown(page, selectors)
+
+        with (patch.object(main, "time", clock), patch.object(main, "_first_visible", late_submit),
+              patch.object(main, "_await_sign_in", AsyncMock(return_value=False)),
+              patch.object(main, "_otp_input", AsyncMock(return_value=None)),
+              patch.object(main, "_login_error_visible", stuck), patch.object(main, "COMPLETE_BUDGET_SECONDS", 0.2)):
+            for path, body in (("/initiate", {"login": "investor", "password": "pw"}),
+                               ("/complete", {"processId": "p-stuck", "code": "123456"})):
+                looks.clear()
+                if path == "/complete":
+                    self.park("p-stuck")
+                response = self.post(path, body)
+                self.assertEqual(looks, ["started", "cancelled"], path)
+                self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}), path)
         self.assertNotIn("p-stuck", main._pending)
 
-    def login_page(self, show_code=None, on_poll=None, after_login=f"{SITE}/login/", start_seconds=0):
+    def login_page(self, show_code=None, on_poll=None, after_login=f"{SITE}/login/", until_started=None):
         """Patches the browser for /initiate: the login form is filled and submitted, then the
         page shows a code field after calling `show_code` (never when None), or the app prompt
         once `on_poll`, called at each look at the page, answers True. The submitted form leads to
@@ -634,7 +709,8 @@ class RoutesTest(unittest.TestCase):
 
         class Starter:
             async def start(_self):
-                await asyncio.sleep(start_seconds)
+                if until_started is not None:
+                    await until_started()
                 self.driver = AsyncMock()
                 return self.driver
 
@@ -734,24 +810,37 @@ class RoutesTest(unittest.TestCase):
         self.assertGreaterEqual(opened_at[0], sign_in_end - 40)
 
     def test_a_driver_slow_to_start_is_not_waited_for_and_is_stopped_once_it_has(self):
-        self.login_page(start_seconds=0.6)
+        gate = {}
+
+        async def until_released():
+            # The limit only ends a route that waits for the start, wrongly.
+            try:
+                await asyncio.wait_for(gate["release"].wait(), 10)
+            except TimeoutError:
+                pass
+
+        async def let_it_start():
+            gate["release"].set()
+            await asyncio.wait_for(asyncio.gather(*main._closings), 10)
+
+        self.login_page(until_started=until_released)
         calls = (("/initiate", {"login": "investor", "password": "pw"}, "INITIATE_BUDGET_SECONDS",
                   main.SUBMIT_MIN_SECONDS_LEFT + 0.1),
                  ("/accounts", {"sessionState": _encode_session({"cookies": []}, {})},
                   "ACCOUNTS_BUDGET_SECONDS", 0.1))
-
-        async def closings():
-            await asyncio.wait_for(asyncio.gather(*main._closings), 10)
-
         headers = {"X-Picsou-Sidecar-Key": "test-key"}
         with TestClient(app) as client:
             for path, body, budget, seconds in calls:
+                gate["release"] = asyncio.Event()
                 self.driver = None
                 with patch.object(main, budget, seconds):
                     response = client.post(path, json=body, headers=headers)
                 self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}), path)
-                client.portal.call(closings)
+                self.assertIsNone(self.driver, f"{path} waited for the driver")
+                self.assertEqual(main._browsers, 1, "a start under way keeps its slot")
+                client.portal.call(let_it_start)
                 self.driver.stop.assert_awaited_once()
+                self.assertEqual(main._browsers, 0)
 
     def test_a_driver_that_fails_to_start_is_an_internal_error_like_any_other(self):
         self.login_page()

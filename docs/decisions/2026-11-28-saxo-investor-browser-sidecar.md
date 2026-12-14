@@ -99,9 +99,10 @@ the shape Saxo documents.
 
 ## Live verification
 
-The author reports a login and a full sync on one real account, on a local instance, with the code
-as of 2026-12-09. The login and read changes made after that date have run on synthetic data only.
+The author ran it against one real account, on a local instance: on 2026-12-09, then on 2026-12-14
+with the checks added in review (`PositionId` required, lines reconciled with Saxo's own total). The
+login with its second factor and the import passed, read through Saxo's gateway, with the cost and the
+P&L of every line; the sidecar's log of that run holds no credential, token or figure.
 
-Still pending: the login with each second factor the account offers, which base and header the
-platform uses, the position fields of a share, an ETF and a fund, how long a stored session keeps
-working, and the absence of credentials, tokens and figures in the logs.
+Still pending: the second factor not used there (a code or an app approval), a bond, an account of
+another type, and how long a stored session keeps working.

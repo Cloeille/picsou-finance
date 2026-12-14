@@ -231,6 +231,12 @@ fn prepare_accounts(fetched: Vec<Option<AccountData>>) -> Result<Vec<PreparedAcc
         // Before the squared lines go: what they cost is still in the cash they left.
         let invested_amount_eur = invested_amount(balance_eur, cash_balance, &positions);
         positions.retain(|p| !p.quantity.is_zero());
+        // What is written must add up too: the two sides of a squared line may be priced a spread
+        // apart, but a real value left on it would vanish from the holdings.
+        let written_value: Decimal = positions.iter().map(|p| p.current_value_eur).sum();
+        if !money_close(written_value, provider_positions) {
+            return Err(incomplete("Saxo returned an incomplete portfolio"));
+        }
         prepared.push(PreparedAccount {
             external_id,
             name: limit(account.name.as_deref(), 100, "Saxo"),

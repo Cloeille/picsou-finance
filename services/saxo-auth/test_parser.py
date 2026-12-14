@@ -1,5 +1,6 @@
 """Saxo OpenAPI answers to the accounts payload. Synthetic figures only."""
 
+import itertools
 import json
 import unittest
 from decimal import Decimal
@@ -15,8 +16,12 @@ from saxo_parser import (
 )
 
 
+_ids = itertools.count(1)
+
+
 def position(**overrides):
     line = {
+        "PositionId": f"p-{next(_ids)}",
         "PositionBase": {"AssetType": "Stock", "Status": "Open", "Amount": 10, "OpenPrice": 150},
         "PositionView": {"MarketValue": 2000, "MarketValueInBaseCurrency": 1840.25,
                          "MarketValueOpenInBaseCurrency": 1380, "ProfitLossOnTradeInBaseCurrency": 460.25},
@@ -171,12 +176,20 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, "PORTFOLIO_INCOMPLETE")
 
     def test_a_position_listed_twice_is_refused_but_two_lots_of_one_ticker_are_not(self):
-        first, second = {**position(), "PositionId": "p-1"}, {**position(), "PositionId": "p-2"}
+        first, second = position(), position()
         lots = build_account(ACCOUNT, balance(0, 3680.5), [exact(first), exact(second)])
         self.assertEqual(len(lots["positions"]), 2)
         with self.assertRaises(SaxoFormatError) as raised:
             build_account(ACCOUNT, balance(0, 3680.5), [exact(first), exact(first)])
         self.assertEqual(raised.exception.code, "PORTFOLIO_INCOMPLETE")
+
+    def test_a_position_without_a_readable_id_is_refused_unless_it_is_left_out(self):
+        for unreadable in (None, "", 7):
+            with self.assertRaises(SaxoFormatError) as raised:
+                build_account(ACCOUNT, balance(0, 1840.25), [exact({**position(), "PositionId": unreadable})])
+            self.assertEqual(raised.exception.code, "INVALID_DATA", unreadable)
+        cfd = {**position(PositionBase={"AssetType": "CfdOnStock"}), "PositionId": None}
+        self.assertEqual(build_account(ACCOUNT, balance(0), [exact(cfd)])["positions"], [])
 
     def test_a_position_without_its_type_is_invalid_and_an_unknown_type_incomplete(self):
         for missing in (None, "", 7):

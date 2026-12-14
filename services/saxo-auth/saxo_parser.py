@@ -141,7 +141,7 @@ def account_type(account: dict[str, Any]) -> str:
 
 def _position(raw: Any) -> dict[str, Any] | None:
     """One open position as the payload line, None for one Picsou leaves out (closed, or a known
-    margin product). A position without a readable type is INVALID_DATA, one of a type Picsou
+    margin product). A position without a readable type or id is INVALID_DATA, one of a type Picsou
     does not know or without an EUR value is PORTFOLIO_INCOMPLETE: never silently dropped."""
     if not isinstance(raw, dict):
         raise SaxoFormatError("INVALID_DATA", "Saxo returned an unreadable position")
@@ -160,6 +160,9 @@ def _position(raw: Any) -> dict[str, Any] | None:
         raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned a position without its quantity")
     if quantity.is_zero():
         return None
+    if _text(raw, "PositionId") is None:
+        # Without it, a position served twice could not be told from two lots (`_reject_repeats`).
+        raise SaxoFormatError("INVALID_DATA", "Saxo returned a position without its id")
     symbol = _text(display, "Symbol")
     ticker = yahoo_ticker(symbol) if symbol else None
     if ticker is None:

@@ -26,7 +26,9 @@ itself reads from the OpenAPI. Decision:
    leave 25 s is `UPSTREAM_UNAVAILABLE` with nothing submitted, so Saxo sends no useless code. Every
    answer waits for the browser to close until four seconds past its budget at most; a slower one
    closes on its own and keeps its slot. A
-   pending second factor keeps its browser (and its slot, out of four) for ten minutes at most.
+   pending second factor keeps its browser (and its slot, out of four) for ten minutes at most. The
+   slot is taken before the browser driver starts: a start that hangs keeps it, so it cannot pile up,
+   and four of them need a restart of the sidecar.
 3. `POST /api/saxo/auth/complete {processId, code?}`: the code is typed and submitted, or, for an
    app approval, the sidecar waits up to 120 s (every answer stays under the backend's 150 s).
    Without a sign-in, a code field still shown is `INVALID_OTP`; for a code, an error without that
@@ -73,7 +75,8 @@ Saxo's gateway, else the relay, and only a 404 there moves on to the next one.
    platform's base, anything else is refused, 20 pages at most. Only an absent or `null` `__next`
    ends a list (any other non-link value is `UPSTREAM_FORMAT_CHANGED`), and when Saxo gives
    `__count` on any page, the items read must match it and no page may give another one (else
-   `PORTFOLIO_INCOMPLETE`), as is a `PositionId` listed twice. A figure out of any plausible range (`1e1000000`) is `INVALID_DATA`. An account row that is
+   `PORTFOLIO_INCOMPLETE`), as is a `PositionId` listed twice; a reportable position without one is
+   `INVALID_DATA`. A figure out of any plausible range (`1e1000000`) is `INVALID_DATA`. An account row that is
    not an object, or has no readable `Currency`, is `INVALID_DATA`: only rows Saxo marks inactive
    and rows in another currency are left out. A 401 is `SESSION_EXPIRED`; a 403 (Saxo's edge) is
    `UPSTREAM_UNAVAILABLE` and leaves the session alone;
@@ -93,7 +96,7 @@ supported type). A snapshot without Saxo's own total (`providerPositionsValueEur
 `INVALID_DATA`; one whose lines do not add up to it is `PORTFOLIO_INCOMPLETE`; a balance that is
 not cash plus lines is `INVALID_DATA`. It then merges lots of one ticker (each lot's cost kept, and
 the average derived from it when Saxo gives none; lots that cancel out leave no holding, but their
-cost stays in the amount invested) and writes through
+cost stays in the amount invested, and more than a price spread left on them is `PORTFOLIO_INCOMPLETE`) and writes through
 `sidecar::portfolio::write`: account `saxo_<AccountKey>` (`PEA` when Saxo's `AccountSubType` is
 `Pea` or `PEA_PME`, never from the member's nickname; `COMPTE_TITRES` otherwise), holdings
 replaced wholesale with Saxo's EUR value, P&L and today's price date, then today's snapshot. A

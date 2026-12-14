@@ -169,6 +169,48 @@ async fn lots_that_cancel_out_leave_no_holding_but_their_cost_counts() {
 }
 
 #[tokio::test]
+async fn lots_that_cancel_out_a_spread_apart_do_not_fail_the_import() {
+    let (app, status) = synced(json!([account(
+        "ak-1",
+        "COMPTE_TITRES",
+        "9998",
+        "0",
+        vec![
+            line("AAPL", "1", "110", Some("100"), None),
+            line("AAPL", "-1", "-112", Some("120"), None),
+            line("MC.PA", "20", "10000", Some("400"), None),
+        ]
+    )]))
+    .await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    let ticker: String = picsou::db::query_scalar("SELECT ticker FROM account_holding")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(ticker, "MC.PA");
+}
+
+#[tokio::test]
+async fn lots_that_cancel_out_with_a_value_left_fail_and_write_nothing() {
+    let (app, status) = synced(json!([account(
+        "ak-1",
+        "COMPTE_TITRES",
+        "190",
+        "200",
+        vec![
+            line("AAPL", "1", "110", Some("100"), None),
+            line("AAPL", "-1", "-120", Some("120"), None),
+        ]
+    )]))
+    .await;
+
+    assert_eq!(status["syncStatus"], "FAILED", "{status}");
+    assert_eq!(status["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
 async fn lines_short_of_saxos_own_total_fail_and_write_nothing() {
     let (app, status) = synced(json!([account(
         "ak-1",

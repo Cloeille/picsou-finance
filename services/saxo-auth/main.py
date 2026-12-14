@@ -308,16 +308,15 @@ async def _close_resources(
     browser: Browser | None,
     playwright: Playwright | None,
 ) -> None:
-    """Also frees the browser slot, keyed on `browser`: `_new_browser` either returns with a slot
-    held and a live browser, or raises having released both. The slot is freed only once the
-    browser has been closed (or its close given up on), so a new Chromium never starts while the
-    old one is still shutting down."""
+    """Also frees the browser slot, which goes with `playwright` (`_start_driver` took it). It is
+    freed only once the browser and the driver have been closed (or their close given up on), so a
+    new Chromium never starts while the old one is still shutting down."""
     try:
         await _close(context, "close")
         await _close(browser, "close")
         await _close(playwright, "stop")
     finally:
-        if browser is not None:
+        if playwright is not None:
             await _release_browser_slot()
 
 
@@ -338,27 +337,37 @@ async def _close_by(closing: Coroutine[Any, Any, None], deadline: float) -> None
     await asyncio.wait({_detach(closing)}, timeout=max(0.0, deadline - time.monotonic()))
 
 
-async def _stop_late_driver(starting: asyncio.Task[Playwright]) -> None:
+async def _launch_driver() -> Playwright:
+    return await async_playwright().start()
+
+
+async def _stop_unclaimed_driver(starting: asyncio.Task[Playwright]) -> None:
     try:
-        driver = await starting
+        await _close(await starting, "stop")
     except Exception as exc:
         log.warning("Saxo browser driver failed to start (error_type=%s)", type(exc).__name__)
-        return
-    await _close(driver, "stop")
+    finally:
+        await _release_browser_slot()
 
 
 async def _start_driver(deadline: float) -> Playwright:
-    """The Playwright driver, or TimeoutError past `deadline`. Cancelling its start would leave its
-    process without an owner: one that comes too late is stopped by a task of its own."""
-    starting = asyncio.create_task(async_playwright().start())
+    """The Playwright driver and a browser slot, both freed by `_close_resources`; TimeoutError past
+    `deadline`. The slot is taken first, so starts that hang are bounded like browsers are.
+    Cancelling a start would leave its process without an owner: one the caller does not get, late
+    or not, is stopped by a task that keeps the slot until then."""
+    await _acquire_browser_slot()
+    starting = asyncio.create_task(_launch_driver())
+    claimed = False
     try:
         await asyncio.wait({starting}, timeout=max(0.0, deadline - time.monotonic()))
-    finally:
         if not starting.done():
-            _detach(_stop_late_driver(starting))
-    if not starting.done():
-        raise TimeoutError
-    return starting.result()
+            raise TimeoutError
+        driver = starting.result()
+        claimed = True
+        return driver
+    finally:
+        if not claimed:
+            _detach(_stop_unclaimed_driver(starting))
 
 
 async def _dispose_pending_state(state: dict[str, Any]) -> None:
@@ -423,12 +432,8 @@ async def _new_browser(
     storage_state: dict[str, Any] | None = None,
     session_storage: dict[str, str] | None = None,
 ) -> tuple[Browser, BrowserContext, SessionCollector]:
-    await _acquire_browser_slot()
-    try:
-        browser = await pw.chromium.launch(headless=True, args=LAUNCH_ARGS)
-    except BaseException:
-        await _release_browser_slot()
-        raise
+    """A browser of the driver `pw`, whose slot stays with it: the caller closes both."""
+    browser = await pw.chromium.launch(headless=True, args=LAUNCH_ARGS)
     try:
         context = await browser.new_context(
             locale="fr-FR",
@@ -446,11 +451,8 @@ async def _new_browser(
             else route.continue_(),
         )
     except BaseException:
-        # The caller holds no browser yet: close what was opened here, then free its slot.
-        try:
-            await _close(browser, "close")
-        finally:
-            await _release_browser_slot()
+        # The caller holds no browser yet: close what was opened here.
+        await _close(browser, "close")
         raise
     collector = SessionCollector()
     collector.attach(context)
@@ -998,7 +1000,8 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
             reader, client = await open_reader(page, collector)
             return [AccountPayload.model_validate(account) for account in await read_accounts(reader, client)]
     except SaxoFormatError as exc:
-        log.warning("Saxo portfolio rejected (code=%s)", exc.code)
+        # The message names what was missing, never a value.
+        log.warning("Saxo portfolio rejected (code=%s): %s", exc.code, exc)
         raise HTTPException(status_code=502, detail=exc.code) from exc
     except ValidationError as exc:
         raise HTTPException(status_code=502, detail="INVALID_DATA") from exc
