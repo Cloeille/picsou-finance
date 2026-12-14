@@ -1229,6 +1229,7 @@
     "recurring": {
       "detect": "Détecter",
       "add": "Ajouter",
+      "edit": "Modifier le paiement récurrent",
       "subtitle": "Abonnements et prélèvements récurrents.",
       "series": "Abonnements et récurrents",
       "upcoming": "Prochaines échéances",

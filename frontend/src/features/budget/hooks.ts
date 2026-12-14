@@ -322,6 +322,11 @@ export function useCreateRecurring() {
   return useRecurringMutation((data: RecurringSeriesRequest) => budgetApi.createRecurring(data))
 }
 
+export function useUpdateRecurring() {
+  return useRecurringMutation(({ id, data }: { id: number; data: RecurringSeriesRequest }) =>
+    budgetApi.updateRecurring(id, data))
+}
+
 export function useConfirmRecurring() {
   return useRecurringMutation((id: number) => budgetApi.confirmRecurring(id))
 }

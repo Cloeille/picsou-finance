@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -435,6 +435,12 @@ silently**, with a safety net so silent ≠ unexplained.
   (Apple principle — no permanent review chore). Both are mobile-responsive via `flex-wrap`. New
   TanStack hooks `useRecurringActivity` / `useUndoRecurring` invalidate `['budget','activity']`
   (also swept by `useDetectRecurring`).
+- **Editing a series**: the card's overflow menu has **Edit**, which opens `RecurringForm` (the same
+  dialog as Add) filled with the series. Saving sends `PUT /api/recurring/{id}` with every editable
+  field: the backend replaces label, counterparty, amount, cadence, next due date and category, so
+  an emptied field is sent absent and cleared. The status is left as it was. The form is mounted
+  only while open, so it always starts from the series as listed, and it keeps an archived
+  category listed when the series still points at one.
 - **Recurring page layout (1.2.2 redesign)**: a three-card KPI strip on top, computed client-side
   by `pages/budget/recurring-summary.ts` — monthly totals normalise each cadence to a month and
   count only `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects);

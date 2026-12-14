@@ -3870,6 +3870,7 @@
     "recurring": {
       "detect": "Detect",
       "add": "Add",
+      "edit": "Editar pago recurrente",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Suscripciones y recurrentes",
       "upcoming": "Upcoming payments",

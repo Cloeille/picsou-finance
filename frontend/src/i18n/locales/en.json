@@ -1229,6 +1229,7 @@
     "recurring": {
       "detect": "Detect",
       "add": "Add",
+      "edit": "Edit recurring payment",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Subscriptions and recurring",
       "upcoming": "Upcoming payments",
