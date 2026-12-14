@@ -342,22 +342,24 @@ interface ConnectionSync {
  * The aggregate status stays FAILED while one connection is failed, so it never reports the
  * others' completed syncs: the account views are refreshed from each connection's own
  * completion instead (a transition into `SUCCESS` or a newer `lastSyncCompletedAt` after the
- * list was first read, never for a sync that was already complete).
+ * list was first read, never for a sync that was already complete). Every screen that polls a
+ * BPCE status (the provider panel, the Sync all dialog) calls this, so none depends on another
+ * one being mounted; `listSessions` is undefined for a provider that holds one connection.
  */
 export function useBpceSessions<T extends { id?: number | null } & ConnectionSync>(
-  id: BpceProviderId,
-  listSessions: (timeoutMs?: number) => Promise<T[]>,
+  id: SidecarProviderId,
+  listSessions: ((timeoutMs?: number) => Promise<T[]>) | undefined,
   statusReadAt: number,
   enabled: boolean,
 ): UseQueryResult<T[]> {
   const queryClient = useQueryClient()
   const query = useQuery({
-    queryKey: [...syncKeys[`${id}Sessions`](), statusReadAt],
-    queryFn: () => listSessions(),
-    enabled,
+    queryKey: [...entryOf(id).queryKey, 'sessions', statusReadAt],
+    queryFn: () => (listSessions ? listSessions() : Promise.resolve([] as T[])),
+    enabled: enabled && listSessions !== undefined,
     placeholderData: keepPreviousData,
   })
-  const seenRef = useRef<{ provider: BpceProviderId; rows: Map<number, ConnectionSync> } | null>(null)
+  const seenRef = useRef<{ provider: SidecarProviderId; rows: Map<number, ConnectionSync> } | null>(null)
 
   useEffect(() => {
     const rows = query.data

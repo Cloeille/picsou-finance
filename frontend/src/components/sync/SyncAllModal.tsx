@@ -40,6 +40,7 @@ import {
 } from '@phosphor-icons/react'
 import {
   useBankSyncStatus,
+  useBpceSessions,
   useProviderStatus,
   useProviderSync,
   useCryptoExchangeStatuses,
@@ -71,9 +72,10 @@ import {
   useLouveStatus,
   useSyncLouve,
 } from '@/features/sync/hooks'
+import { banquePopulaireApi, caisseEpargneApi } from '@/features/sync/api'
 import { useAccounts } from '@/features/accounts/hooks'
 import { formatDateTime, formatTimeAgo, isHttpUrl } from '@/lib/utils'
-import type { Account, SidecarSessionStatus } from '@/types/api'
+import type { Account, CaisseEpargneSessionStatus, SidecarSessionStatus } from '@/types/api'
 import { ConnectorDiagnostic } from './ConnectorDiagnostic'
 import type { SidecarProviderId } from '@/features/sync/providers'
 import { extractTypedErrorCode, sanitizeConnectorErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from '@/lib/connector-report'
@@ -234,14 +236,24 @@ function SyncTime({ label, at }: { label: string, at: string }) {
 
 // Keep one mutation observer per bank. Sharing one observer across a batch would
 // only run the last mutate call's callbacks, leaving the other rows spinning.
+// `listConnections` is given by the banks that hold several connections per member: the status
+// is then only their aggregate, so a connection that completes next to a failed one is only seen
+// through that list, which also refreshes the account views.
 function useSidecarRow(
   id: SidecarProviderId,
   name: string,
   provider: string | null = name,
   ownsAccount?: (account: Account) => boolean,
+  listConnections?: (timeoutMs?: number) => Promise<CaisseEpargneSessionStatus[]>,
 ): SessionProvider {
-  const { data, isLoading, isError, error, refetch } = useProviderStatus(id)
+  const { data, isLoading, isError, error, refetch, dataUpdatedAt } = useProviderStatus(id)
   const { mutate } = useProviderSync(id)
+  useBpceSessions(
+    id,
+    listConnections,
+    dataUpdatedAt,
+    data != null && (data.isActive === true || data.syncStatus !== 'IDLE'),
+  )
   const unavailable = !data && isError
   const failed = data?.syncStatus === 'FAILED'
   return {
@@ -318,10 +330,11 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
     useSidecarRow('amundi', 'Amundi', 'Amundi Épargne Salariale'),
     useSidecarRow('fortuneo', 'Fortuneo'),
     useSidecarRow('bourso', 'BoursoBank'),
-    useSidecarRow('caisseEpargne', "Caisse d'Epargne"),
+    useSidecarRow('caisseEpargne', "Caisse d'Epargne", "Caisse d'Epargne", undefined, caisseEpargneApi.listSessions),
     // Manual accounts picked from the regional bank catalog are not imports.
     useSidecarRow('banquePopulaire', 'Banque Populaire', null, a =>
-      !a.isManual && a.provider != null && BANQUE_POPULAIRE_PROVIDERS.has(a.provider)),
+      !a.isManual && a.provider != null && BANQUE_POPULAIRE_PROVIDERS.has(a.provider),
+    banquePopulaireApi.listSessions),
     useSidecarRow('lbp', 'La Banque Postale'),
     useSidecarRow('bnp', 'BNP Paribas / Hello bank!', 'BNP Paribas'),
     useSidecarRow('bourseDirect', 'Bourse Direct'),
