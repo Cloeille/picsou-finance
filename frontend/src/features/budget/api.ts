@@ -113,6 +113,9 @@ export const budgetApi = {
       .then(r => r.data),
   createRecurring: (data: RecurringSeriesRequest) =>
     api.post<RecurringSeries>('/recurring', data).then(r => r.data),
+  // PUT replaces every editable field: an omitted counterparty, due date or category is cleared.
+  updateRecurring: (id: number, data: RecurringSeriesRequest) =>
+    api.put<RecurringSeries>(`/recurring/${id}`, data).then(r => r.data),
   confirmRecurring: (id: number) =>
     api.post<RecurringSeries>(`/recurring/${id}/confirm`).then(r => r.data),
   ignoreRecurring: (id: number) =>

@@ -26,6 +26,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: [] }),
   useCreateRecurring: () => recurringMocks.createState,
+  useUpdateRecurring: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useDetectRecurring: () => ({ mutate: vi.fn(), isPending: false }),
   useRecurring: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
   useRecurringCalendar: () => ({

@@ -2387,6 +2387,17 @@ for (const s of mockRecurring) {
   handlers.set(key('POST', `/recurring/${s.id}/confirm`), () => ({ ...s, status: 'CONFIRMED' }))
   handlers.set(key('POST', `/recurring/${s.id}/ignore`), () => ({ ...s, status: 'IGNORED' }))
   handlers.set(key('DELETE', `/recurring/${s.id}`), () => ({}))
+  // Full replace like the backend PUT: the request carries every editable field.
+  handlers.set(key('PUT', `/recurring/${s.id}`), (config) => {
+    const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+    const cat = mockCategories.find((c) => c.id === body.categoryId)
+    return {
+      ...s, label: body.label ?? s.label, counterparty: body.counterparty ?? null,
+      expectedAmount: body.expectedAmount ?? s.expectedAmount, cadence: body.cadence ?? s.cadence,
+      nextDueDate: body.nextDueDate ?? null, categoryId: body.categoryId ?? null,
+      categoryName: cat?.name ?? null, categoryColor: cat?.color ?? null,
+    }
+  })
   // Context-aware undo, mirroring the backend: acknowledge a price step (keep the new amount,
   // clear the alert) or reject a silent auto-confirm (send the series back to IGNORED).
   handlers.set(key('POST', `/recurring/${s.id}/undo`), () =>
