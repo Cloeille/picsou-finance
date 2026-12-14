@@ -361,6 +361,7 @@
       "CHECKING": "Girokonten",
       "CRYPTO": "Krypto",
       "REAL_ESTATE": "Immobilien",
+      "CROWDFUNDING": "Crowdfunding",
       "RECEIVABLES": "Forderungen",
       "DEBTS": "Schulden",
       "OTHER": "Sonstiges"
@@ -3812,6 +3813,37 @@
     "proceeds": "Verkaufserlös",
     "avgCost": "Ø Kaufkurs",
     "qtySold": "Verkaufte Anzahl"
+  },
+  "crowdfunding": {
+    "grossNote": "Vor Steuern und Sozialabgaben",
+    "project": "Projekt",
+    "status": "Status",
+    "rate": "Zinssatz",
+    "invested": "Investiert",
+    "capitalRepaid": "Getilgtes Kapital",
+    "remaining": "Restschuld",
+    "interest": "Erhaltene Zinsen",
+    "gain": "Gewinn",
+    "gainPercent": "Gewinn %",
+    "late": "Im Verzug",
+    "lateCount_one": "{{count}} Darlehen im Verzug",
+    "lateCount_other": "{{count}} Darlehen im Verzug",
+    "positions": {
+      "title": "Positionen"
+    },
+    "finished": {
+      "title": "Beendete Darlehen",
+      "realized": "Realisiert",
+      "total": "Realisiert gesamt"
+    },
+    "state": {
+      "COLLECTING": "In Finanzierung",
+      "ONGOING": "Laufend",
+      "LATE": "Im Verzug",
+      "FINISHED": "Beendet"
+    },
+    "otherLines": "Weitere Positionen",
+    "staleSince": "Stand {{date}}"
   },
   "property": {
     "kind": {

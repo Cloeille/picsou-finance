@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@astryxdesign/core/Card'
 import { InfoTip } from '@astryxdesign/core/InfoTip'
@@ -47,6 +47,11 @@ interface AccountsSummaryCardProps {
    * balance is a saw over the month: its page shows the month's movements instead.
    */
   showsCurve?: boolean
+  /**
+   * In place of the change since the period's first reading: what a crowdfunding account earned,
+   * whose value moves with the money lent rather than with a gain. Null shows none.
+   */
+  renderChange?: (period: Period) => ReactNode
 }
 
 /**
@@ -88,6 +93,7 @@ export function AccountsSummaryCard({
   footnote,
   now,
   showsCurve = true,
+  renderChange,
 }: AccountsSummaryCardProps) {
   const { t } = useTranslation()
   const money = useMoney()
@@ -109,7 +115,7 @@ export function AccountsSummaryCard({
           <div className="flex min-w-0 flex-col gap-1.5">
             <Text type="label" color="secondary">{label}</Text>
             <Text type="display-1" weight="semibold" hasTabularNumbers>{money.amount(value)}</Text>
-            {delta != null && (
+            {renderChange ? renderChange(period) : delta != null && (
               <PeriodChange
                 delta={delta}
                 share={deltaShare}

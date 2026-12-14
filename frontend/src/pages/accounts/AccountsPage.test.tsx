@@ -134,7 +134,7 @@ function property(id: number, balanceEur: number, costBasis?: number): Account {
   } as Account
 }
 
-function investmentAccount(id: number, type: 'PEA' | 'PER' | 'PRECIOUS_METALS' | 'OTHER', balanceEur: number): Account {
+function investmentAccount(id: number, type: 'PEA' | 'PER' | 'PRECIOUS_METALS' | 'OTHER' | 'CROWDFUNDING', balanceEur: number): Account {
   return {
     id,
     name: `Compte ${id}`,
@@ -584,6 +584,20 @@ describe('AccountsPage — Métaux and Autre filters', () => {
 
     expect(screen.getByText('Compte 1')).toBeInTheDocument()
     expect(screen.queryByText('Compte 2')).not.toBeInTheDocument()
+  })
+
+  it('lists a crowdfunding account under its own filter, no longer under Autre', () => {
+    const accounts = [investmentAccount(3, 'CROWDFUNDING', 9000), investmentAccount(2, 'OTHER', 700)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+    render(<AccountsPage />)
+
+    selectTab('CROWDFUNDING')
+    expect(screen.getByText('Compte 3')).toBeInTheDocument()
+    expect(screen.queryByText('Compte 2')).not.toBeInTheDocument()
+    selectTab('OTHER')
+    expect(screen.getByText('Compte 2')).toBeInTheDocument()
+    expect(screen.queryByText('Compte 3')).not.toBeInTheDocument()
   })
 
   it('keeps an OTHER account reachable under its own filter', () => {

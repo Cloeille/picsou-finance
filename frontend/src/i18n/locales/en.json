@@ -378,6 +378,7 @@
       "CHECKING": "Current accounts",
       "CRYPTO": "Crypto",
       "REAL_ESTATE": "Real estate",
+      "CROWDFUNDING": "Crowdfunding",
       "RECEIVABLES": "Receivables",
       "DEBTS": "Debts",
       "OTHER": "Other"
@@ -4263,6 +4264,37 @@
     "proceeds": "Sale amount",
     "avgCost": "Avg buy-in",
     "qtySold": "Quantity sold"
+  },
+  "crowdfunding": {
+    "grossNote": "Before income tax and social levies",
+    "project": "Project",
+    "status": "Status",
+    "rate": "Rate",
+    "invested": "Invested",
+    "capitalRepaid": "Capital repaid",
+    "remaining": "Outstanding",
+    "interest": "Interest received",
+    "gain": "Gain",
+    "gainPercent": "Gain %",
+    "late": "Late",
+    "lateCount_one": "{{count}} loan late",
+    "lateCount_other": "{{count}} loans late",
+    "positions": {
+      "title": "Positions"
+    },
+    "finished": {
+      "title": "Finished loans",
+      "realized": "Realized",
+      "total": "Total realized"
+    },
+    "state": {
+      "COLLECTING": "Collecting",
+      "ONGOING": "Running",
+      "LATE": "Late",
+      "FINISHED": "Finished"
+    },
+    "otherLines": "Other lines",
+    "staleSince": "data of {{date}}"
   },
   "property": {
     "kind": {

@@ -333,3 +333,15 @@ describe('HoldingsTable in privacy mode', () => {
     expect(digits()).toContain('987654')
   })
 })
+
+describe('HoldingsTable title', () => {
+  it('takes the title it is given, the holdings by default', () => {
+    const { unmount } = render(<HoldingsTable holdings={HOLDINGS} />)
+    expect(screen.getByText('accounts.holdings')).toBeInTheDocument()
+    unmount()
+
+    render(<HoldingsTable holdings={HOLDINGS} title="Other lines" />)
+    expect(screen.getByText('Other lines')).toBeInTheDocument()
+    expect(screen.queryByText('accounts.holdings')).not.toBeInTheDocument()
+  })
+})
