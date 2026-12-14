@@ -41,6 +41,9 @@ const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(150);
 pub const EXTERNAL_ID_PREFIX: &str = "saxo_";
 /// account_holding.ticker is VARCHAR(100); the sidecar sends at most 30 characters.
 const MAX_TICKER_LENGTH: usize = 30;
+/// What lots that cancel out may leave, as a share of their gross value: a long and a short one
+/// can be priced a spread apart.
+const SPREAD_TOLERANCE: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,9 +93,18 @@ struct PreparedPosition {
     pnl_eur: Option<Decimal>,
     /// What the line cost, summed over its lots; None as soon as one lot's cost is unknown.
     cost_basis_eur: Option<Decimal>,
+    /// The absolute values of its lots, summed.
+    gross_value_eur: Decimal,
 }
 
 impl PreparedPosition {
+    /// Whether its lots cancel out and yet leave a value that would vanish with the line.
+    fn is_squared_with_a_value_left(&self) -> bool {
+        self.quantity.is_zero()
+            && !money_close(self.current_value_eur, Decimal::ZERO)
+            && self.current_value_eur.abs() > self.gross_value_eur * SPREAD_TOLERANCE
+    }
+
     /// Saxo's own average, else the one the line's cost gives: without it, a cost known only
     /// through the P&L would be lost once written, the holding keeping a unit price alone.
     fn average_buy_in(&self) -> Option<Decimal> {
@@ -228,15 +240,16 @@ fn prepare_accounts(fetched: Vec<Option<AccountData>>) -> Result<Vec<PreparedAcc
         if !money_close(cash_balance + position_value, balance_eur) {
             return Err(invalid("Saxo returned a balance that does not add up"));
         }
+        // Ticker by ticker: two of them could hide each other's, and the other lines have no say.
+        if positions
+            .iter()
+            .any(PreparedPosition::is_squared_with_a_value_left)
+        {
+            return Err(incomplete("Saxo returned an incomplete portfolio"));
+        }
         // Before the squared lines go: what they cost is still in the cash they left.
         let invested_amount_eur = invested_amount(balance_eur, cash_balance, &positions);
         positions.retain(|p| !p.quantity.is_zero());
-        // What is written must add up too: the two sides of a squared line may be priced a spread
-        // apart, but a real value left on it would vanish from the holdings.
-        let written_value: Decimal = positions.iter().map(|p| p.current_value_eur).sum();
-        if !money_close(written_value, provider_positions) {
-            return Err(incomplete("Saxo returned an incomplete portfolio"));
-        }
         prepared.push(PreparedAccount {
             external_id,
             name: limit(account.name.as_deref(), 100, "Saxo"),
@@ -281,6 +294,7 @@ fn prepare_positions(raw: Vec<Option<Position>>) -> Result<Vec<PreparedPosition>
                 current_value_eur,
                 position.pnl_eur,
             ),
+            gross_value_eur: current_value_eur.abs(),
         };
         match positions.iter_mut().find(|p| p.ticker == ticker) {
             Some(existing) => *existing = merge(existing, resolved),
@@ -315,6 +329,7 @@ fn merge(left: &PreparedPosition, right: PreparedPosition) -> PreparedPosition {
         pnl_eur: sum_complete(left.pnl_eur, right.pnl_eur),
         // Each lot's own cost, so a lot known only through its P&L still counts once merged.
         cost_basis_eur: sum_complete(left.cost_basis_eur, right.cost_basis_eur),
+        gross_value_eur: left.gross_value_eur + right.gross_value_eur,
     }
 }
 

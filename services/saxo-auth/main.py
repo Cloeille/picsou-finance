@@ -355,6 +355,8 @@ async def _start_driver(deadline: float) -> Playwright:
     `deadline`. The slot is taken first, so starts that hang are bounded like browsers are.
     Cancelling a start would leave its process without an owner: one the caller does not get, late
     or not, is stopped by a task that keeps the slot until then."""
+    if time.monotonic() >= deadline:
+        raise TimeoutError
     await _acquire_browser_slot()
     starting = asyncio.create_task(_launch_driver())
     claimed = False

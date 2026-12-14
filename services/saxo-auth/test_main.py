@@ -680,6 +680,7 @@ class RoutesTest(unittest.TestCase):
         `after_login`; the pages opened are in `self.opened`."""
         closed = []
         self.opened = []
+        self.driver = None
 
         class Field:
             def __init__(self, page):
@@ -940,6 +941,7 @@ class RoutesTest(unittest.TestCase):
         with patch.object(main, "time", clock), patch.object(main._pending, "expire", sweep):
             response = self.post("/initiate", {"login": "investor", "password": "pw"})
         self.assertEqual(response.json(), {"detail": "UPSTREAM_UNAVAILABLE"})
+        self.assertIsNone(self.driver, "no driver is started without the time to use it")
 
     def test_a_second_factor_shown_after_the_budget_is_never_parked(self):
         clock = Clock()

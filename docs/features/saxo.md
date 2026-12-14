@@ -96,11 +96,11 @@ supported type). A snapshot without Saxo's own total (`providerPositionsValueEur
 `INVALID_DATA`; one whose lines do not add up to it is `PORTFOLIO_INCOMPLETE`; a balance that is
 not cash plus lines is `INVALID_DATA`. It then merges lots of one ticker (each lot's cost kept, and
 the average derived from it when Saxo gives none; lots that cancel out leave no holding, but their
-cost stays in the amount invested, and more than a price spread left on them is `PORTFOLIO_INCOMPLETE`) and writes through
-`sidecar::portfolio::write`: account `saxo_<AccountKey>` (`PEA` when Saxo's `AccountSubType` is
-`Pea` or `PEA_PME`, never from the member's nickname; `COMPTE_TITRES` otherwise), holdings
-replaced wholesale with Saxo's EUR value, P&L and today's price date, then today's snapshot. A
-deleted account is not brought back.
+cost stays in the amount invested, and more than 1% of their gross value left on a ticker is
+`PORTFOLIO_INCOMPLETE`) and writes through `sidecar::portfolio::write`: account `saxo_<AccountKey>`
+(`PEA` when Saxo's `AccountSubType` is `Pea` or `PEA_PME`, never from the member's nickname;
+`COMPTE_TITRES` otherwise), holdings replaced wholesale with Saxo's EUR value, P&L and today's
+price date, then today's snapshot. A deleted account is not brought back.
 
 ### Key files
 
