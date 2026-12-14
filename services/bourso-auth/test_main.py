@@ -592,6 +592,7 @@ class CollectAccountsTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as raised:
                 await _collect_accounts(client, today=TODAY)
         self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+        self.assertEqual(raised.exception.headers, {"X-Picsou-Upstream-Transient": "1"})
 
     async def test_a_portfolio_that_does_not_reconcile_is_refused(self):
         truncated = json.loads(json.dumps(TRADING_SUMMARY))
@@ -714,6 +715,7 @@ class PerCollectTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as raised:
                 await _collect_accounts(client, today=TODAY)
         self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+        self.assertEqual(raised.exception.headers, {"X-Picsou-Upstream-Transient": "1"})
 
     async def test_a_per_page_401_expires_the_session(self):
         async with build_client(per_handler(status=401)) as client:

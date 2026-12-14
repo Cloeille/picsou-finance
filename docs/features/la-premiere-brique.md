@@ -23,8 +23,9 @@ reCAPTCHA, so an expired session (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) en
 the member. `CAPTCHA_BLOCKED` answers a refused sign-in, or a read Cloudflare challenged (the sync
 does not sign in; it reports the code and tries again at the next run).
 
-Each import stores the session the sidecar refreshed, then writes, under the provider
-"La Première Brique":
+Picsou saves the refreshed cookies in a separate transaction before decoding
+the portfolio. They survive a failed validation or a rollback of the account
+writes. The following accounts use the provider "La Première Brique".
 
 | Account | External id | Type | Balance |
 |---------|-------------|------|---------|

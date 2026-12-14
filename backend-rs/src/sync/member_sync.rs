@@ -10,21 +10,22 @@ use futures::FutureExt;
 
 use super::{enable_banking, exchanges, finary, ibkr, louve, simplefin, wallets, wise, yomoni};
 use crate::AppState;
-use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::sidecar::{SidecarBank, SourceSyncResult, SyncStatus};
 use crate::ledger::transfers;
 
 /// The order every run follows. Revolut owns the IBAN row before Enable Banking: the Enable
 /// Banking fallback matches by IBAN and only refreshes balance and uid.
+/// The two BPCE banks stay on demand until their sessions can survive a scheduled slot.
 pub const CANONICAL_ORDER: &[&str] = &[
     "revolut",
     "enable-banking",
     "enable-banking-retry",
-    "trade-republic",
-    "bourso",
-    "bourse-direct",
-    "amundi",
-    "fortuneo",
-    "amex",
+    SidecarBank::TradeRepublic.source(),
+    SidecarBank::Bourso.source(),
+    SidecarBank::BourseDirect.source(),
+    SidecarBank::Amundi.source(),
+    SidecarBank::Fortuneo.source(),
+    SidecarBank::Amex.source(),
     "ibkr",
     simplefin::SOURCE,
     wise::SOURCE,
@@ -33,13 +34,14 @@ pub const CANONICAL_ORDER: &[&str] = &[
     "wallets",
     "finary",
     "degiro",
-    "cmes",
-    "cic",
-    "corum",
-    "natixis",
-    "lbp",
-    "bnp",
-    "premiere-brique",
+    SidecarBank::Cmes.source(),
+    SidecarBank::Cic.source(),
+    SidecarBank::Corum.source(),
+    SidecarBank::Natixis.source(),
+    SidecarBank::Lbp.source(),
+    SidecarBank::Bnp.source(),
+    SidecarBank::PremiereBrique.source(),
+    SidecarBank::Sofidy.source(),
     "louve",
 ];
 

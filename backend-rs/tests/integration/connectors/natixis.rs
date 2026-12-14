@@ -391,3 +391,254 @@ async fn company_number_is_forwarded_as_integer_when_provided_and_omitted_otherw
         "must be between 1 and 999999999999999"
     );
 }
+
+#[tokio::test]
+async fn a_renewal_survives_an_unreadable_plan_and_is_reused_without_login() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "before").await;
+    answer(
+        &sidecar,
+        "/positions",
+        json!({
+            "sessionState":"replacement", "plans":[{"balanceEur": {"invalid":true}}]
+        }),
+    )
+    .await;
+    assert_eq!(client.post("/api/natixis/sync").send().await.status, 202);
+    settle(&app).await;
+    let failed = client.get("/api/natixis/status").send().await.json();
+    assert_eq!(failed["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+    assert_eq!(failed["isActive"], true);
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+    let stored = session_of(&app, BANK, owner).await.unwrap();
+    assert_ne!(stored.session_state, "replacement");
+
+    sidecar.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .and(body_json(json!({"sessionState":"replacement"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(positions(json!([]))))
+        .mount(&sidecar)
+        .await;
+    picsou::sync::member_sync::resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+    assert_eq!(
+        client.get("/api/natixis/status").send().await.json()["syncStatus"],
+        "SUCCESS"
+    );
+}
+
+#[tokio::test]
+async fn a_late_renewal_cannot_overwrite_a_session_replaced_during_the_read() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "before").await;
+    start_delayed_read(&sidecar, &client).await;
+    assert_eq!(
+        client.delete("/api/natixis/session").send().await.status,
+        204
+    );
+    store_session(&app, BANK, owner, "new-login").await;
+    settle(&app).await;
+    let current = session_of(&app, BANK, owner).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&current.session_state).unwrap(),
+        "new-login"
+    );
+    assert_eq!(
+        client.get("/api/natixis/status").send().await.json()["syncStatus"],
+        "IDLE"
+    );
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
+async fn an_error_or_unusable_renewal_never_replaces_the_stored_session() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "original").await;
+    let original = session_of(&app, BANK, owner).await.unwrap().session_state;
+    for (http, body) in [
+        (
+            502,
+            json!({"detail":"UPSTREAM_UNAVAILABLE","sessionState":"untrusted"}),
+        ),
+        (
+            200,
+            json!({"detail":"UPSTREAM_UNAVAILABLE","sessionState":"untrusted"}),
+        ),
+        (200, json!({"plans":null,"sessionState":"  "})),
+        (200, json!({"plans":null,"sessionState":null})),
+        (200, json!({"plans":null,"sessionState":{"unknown":true}})),
+        (200, json!({"plans":null})),
+    ] {
+        sidecar.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/positions"))
+            .respond_with(ResponseTemplate::new(http).set_body_json(body))
+            .mount(&sidecar)
+            .await;
+        assert_eq!(client.post("/api/natixis/sync").send().await.status, 202);
+        settle(&app).await;
+        let after = client.get("/api/natixis/status").send().await.json();
+        assert_eq!(after["syncStatus"], "FAILED");
+        assert_eq!(after["isActive"], true);
+        assert!(session_of(&app, BANK, owner).await.unwrap().session_state == original);
+    }
+}
+
+async fn start_delayed_read(sidecar: &MockServer, client: &picsou::testing::Client) {
+    use std::time::Duration;
+    let reached = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = reached.clone();
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .respond_with(move |_: &wiremock::Request| {
+            signal.notify_one();
+            ResponseTemplate::new(200)
+                .set_body_json(positions(json!([])))
+                .set_delay(Duration::from_secs(2))
+        })
+        .up_to_n_times(1)
+        .mount(sidecar)
+        .await;
+    assert_eq!(client.post("/api/natixis/sync").send().await.status, 202);
+    tokio::time::timeout(Duration::from_secs(5), reached.notified())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_late_renewal_after_stale_recovery_is_discarded() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "before").await;
+    let original = session_of(&app, BANK, owner).await.unwrap().session_state;
+    start_delayed_read(&sidecar, &client).await;
+    app.clock.advance(std::time::Duration::from_secs(11 * 60));
+    assert_eq!(
+        picsou::connectors::natixis::recover_stale_syncs(&app.state)
+            .await
+            .unwrap(),
+        1
+    );
+    settle(&app).await;
+    assert!(session_of(&app, BANK, owner).await.unwrap().session_state == original);
+    assert_eq!(
+        client.get("/api/natixis/status").send().await.json()["lastSyncError"],
+        "INTERNAL_ERROR"
+    );
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+}
+
+#[tokio::test]
+async fn a_late_renewal_cannot_expire_the_next_queued_import() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "before").await;
+    start_delayed_read(&sidecar, &client).await;
+    app.clock.advance(std::time::Duration::from_secs(11 * 60));
+    assert_eq!(
+        picsou::connectors::natixis::recover_stale_syncs(&app.state)
+            .await
+            .unwrap(),
+        1
+    );
+    // The same row can already be QUEUED for a different attempt when the old
+    // worker receives its response. Only the new worker may finish that attempt.
+    let mut next = positions(json!([]));
+    next["sessionState"] = json!("next");
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .and(body_json(json!({"sessionState":"before"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(next))
+        .mount(&sidecar)
+        .await;
+    let queued = client.post("/api/natixis/sync").send().await;
+    assert_eq!(queued.status, 202);
+    assert_eq!(queued.json()["syncStatus"], "QUEUED");
+    settle(&app).await;
+    let status = client.get("/api/natixis/status").send().await.json();
+    assert_eq!(status["syncStatus"], "SUCCESS");
+    assert_eq!(status["isActive"], true);
+    let current = session_of(&app, BANK, owner).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&current.session_state).unwrap(),
+        "next"
+    );
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn last_successful_sync_is_independent_of_attempts_and_token_renewals() {
+    use std::time::Duration;
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "new").await;
+    let endpoint = "/api/natixis/status";
+    let initial = client.get(endpoint).send().await.json();
+    assert!(initial.get("lastSuccessfulSyncAt").is_none());
+
+    answer(&sidecar, "/positions", positions(json!([]))).await;
+    assert_eq!(client.post("/api/natixis/sync").send().await.status, 202);
+    settle(&app).await;
+    let success = client.get(endpoint).send().await.json();
+    assert_eq!(success["syncStatus"], "SUCCESS");
+    let first = &success["lastSyncCompletedAt"];
+    assert!(first.is_string());
+    assert_eq!(&success["lastSuccessfulSyncAt"], first);
+
+    // Replacing a token validates the session, even when the new data is incomplete.
+    app.clock.advance(Duration::from_secs(60));
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/positions",
+        json!({"sessionState":"next","plans":null}),
+    )
+    .await;
+    let queued = client.post("/api/natixis/sync").send().await.json();
+    assert_eq!(queued["syncStatus"], "QUEUED");
+    assert_eq!(&queued["lastSuccessfulSyncAt"], first);
+    assert!(queued.get("lastSyncCompletedAt").is_none());
+    settle(&app).await;
+    let failed = client.get(endpoint).send().await.json();
+    assert_eq!(failed["syncStatus"], "FAILED");
+    assert!(failed["lastSyncCompletedAt"].is_string());
+    assert_ne!(&failed["lastSyncCompletedAt"], first);
+    assert_eq!(&failed["lastSuccessfulSyncAt"], first);
+
+    app.clock.advance(Duration::from_secs(60));
+    sidecar.reset().await;
+    answer(&sidecar, "/positions", positions(json!([]))).await;
+    assert_eq!(client.post("/api/natixis/sync").send().await.status, 202);
+    settle(&app).await;
+    let recovered = client.get(endpoint).send().await.json();
+    assert_eq!(recovered["syncStatus"], "SUCCESS");
+    assert_ne!(&recovered["lastSuccessfulSyncAt"], first);
+    assert_eq!(
+        recovered["lastSuccessfulSyncAt"],
+        recovered["lastSyncCompletedAt"]
+    );
+    assert_eq!(
+        client.delete("/api/natixis/session").send().await.status,
+        204
+    );
+    assert!(
+        client
+            .get(endpoint)
+            .send()
+            .await
+            .json()
+            .get("lastSuccessfulSyncAt")
+            .is_none()
+    );
+}

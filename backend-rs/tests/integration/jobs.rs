@@ -14,7 +14,7 @@ use picsou::jobs::catch_up::{
 use picsou::jobs::{scheduler, spawn_schedulers, startup};
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::AccountType;
-use picsou::ledger::sidecar::SyncStatus;
+use picsou::ledger::sidecar::{SidecarBank, SyncStatus};
 use picsou::sync::member_sync;
 use picsou::testing::TestApp;
 use rust_decimal::Decimal;
@@ -266,18 +266,24 @@ async fn member_sync_invokes_wired_t6_sidecars_and_skips_degiro_when_scheduled()
     let member = admin_member_id(&app).await;
     let now = app.state.clock.now();
 
-    // Seed an inactive Bourso session with SESSION_EXPIRED so T6's real resync_reporting returns
-    // NeedsReauth("SESSION_EXPIRED") instead of NoSidecarSessions's SkippedNotConnected!
-    picsou::db::query(
-        "INSERT INTO sidecar_session (bank, member_id, session_state, is_active, sync_status, \
-         last_sync_error, last_sync_life_ambiguous, created_at, updated_at) \
-         VALUES ('BOURSO', $1, 'enc', false, 'FAILED', 'SESSION_EXPIRED', 0, $2, $2)",
-    )
-    .bind(member)
-    .bind(now)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+    // A disconnected member would hide a missing handler. Each expired session must
+    // be attributed to its own bank, even when the previous bank also failed.
+    let banks = SidecarBank::ALL.iter().copied().filter(|bank| {
+        bank.stored_in_sidecar_session() && member_sync::CANONICAL_ORDER.contains(&bank.source())
+    });
+    for bank in banks.clone() {
+        picsou::db::query(
+            "INSERT INTO sidecar_session (bank, member_id, session_state, is_active, sync_status, \
+             last_sync_error, last_sync_life_ambiguous, created_at, updated_at) \
+             VALUES ($1, $2, 'enc', false, 'FAILED', 'SESSION_EXPIRED', 0, $3, $3)",
+        )
+        .bind(bank.as_str())
+        .bind(member)
+        .bind(now)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
 
     // Seed a DEGIRO session with REAUTH_REQUIRED so resync_for_user hits degiro::user_sync_reporting.
     picsou::db::query(
@@ -291,8 +297,21 @@ async fn member_sync_invokes_wired_t6_sidecars_and_skips_degiro_when_scheduled()
     .unwrap();
 
     let scheduled = member_sync::resync_scheduled(&app.state, member).await;
-    let bourso = scheduled.iter().find(|r| r.source == "bourso").unwrap();
-    assert_eq!(bourso.status, SyncStatus::NeedsReauth);
+    for bank in banks {
+        let result = scheduled
+            .iter()
+            .find(|r| r.source == bank.source())
+            .unwrap();
+        assert_eq!(result.status, SyncStatus::NeedsReauth, "{bank:?}");
+        assert_eq!(result.message, "SESSION_EXPIRED", "{bank:?}");
+    }
+    let unknown = app
+        .state
+        .sync
+        .sidecars()
+        .resync_reporting(&app.state, "unwired", member)
+        .await;
+    assert_eq!(unknown.status, SyncStatus::Failed);
     let degiro = scheduled.iter().find(|r| r.source == "degiro").unwrap();
     assert_eq!(degiro.status, SyncStatus::Skipped);
     assert_eq!(degiro.message, "Unattended DEGIRO sync is disabled");

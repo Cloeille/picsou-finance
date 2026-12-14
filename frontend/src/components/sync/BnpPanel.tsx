@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
-  Warning,
   Bank,
-  SignOut,
   ArrowsClockwise,
   DeviceMobile,
 } from '@phosphor-icons/react'
@@ -10,8 +8,7 @@ import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
 import {
   Dialog,
   DialogContent,
@@ -21,7 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
-import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
+import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import { bnpApi } from "@/features/sync/api"
 import {
   useProviderClear,
@@ -29,9 +26,8 @@ import {
   useProviderStatus,
   useProviderSync,
 } from "@/features/sync/hooks"
-import { useConnectorError } from "@/features/sync/use-connector-error"
 import { extractTypedErrorCode } from "@/lib/connector-report"
-import { getErrorCode, getErrorDetail, getErrorStatus } from "@/lib/errors"
+import { useSidecarErrors, formatCountdown, isLostRequest } from "@/features/sync/sidecar-errors"
 import type { BnpBrand } from "@/types/api"
 
 /**
@@ -82,59 +78,6 @@ const LOST_COMPLETION_POLL_MS = 3_000
 const LOST_COMPLETION_READ_TIMEOUT_MS = 10_000
 const WEBVIEW_POLL_MS = 1_500
 
-/** No answer from the backend (iOS drops requests while Safari is in the background). */
-function isLostRequest(value: unknown) {
-  const httpStatus = getErrorStatus(value)
-  return httpStatus === undefined || httpStatus === 502 || httpStatus === 504
-}
-
-const KNOWN_CODES = new Set([
-  "INVALID_CREDENTIALS",
-  "INVALID_OTP",
-  "KEYPAD_CHANGED",
-  "KEYPAD_EXPIRED",
-  "INVALID_POSITIONS",
-  "MFA_TYPE_UNSUPPORTED",
-  "ACTION_REQUIRED",
-  "RATE_LIMITED",
-  "APP_VALIDATION_TIMEOUT",
-  "AUTH_ATTEMPT_EXPIRED",
-  "SESSION_EXPIRED",
-  "UPSTREAM_UNAVAILABLE",
-  "UPSTREAM_FORMAT_CHANGED",
-  "INVALID_SESSION_STATE",
-  "INTERNAL_ERROR",
-])
-
-/** The code is in `code` when the backend sends one, else in the problem `detail`. */
-function errorCodeOf(error: unknown): string | undefined {
-  const code = getErrorCode(error)
-  if (code && KNOWN_CODES.has(code)) return code
-  const detail = getErrorDetail(error)
-  return detail && KNOWN_CODES.has(detail) ? detail : undefined
-}
-
-/** Whole seconds of a `Retry-After` header, from a plain object or AxiosHeaders. */
-function retryAfterSeconds(error: unknown): number | null {
-  const headers = (error as { response?: { headers?: unknown } })?.response?.headers as
-    | { get?: (name: string) => unknown; [key: string]: unknown }
-    | undefined
-  if (!headers) return null
-  const raw =
-    typeof headers.get === "function"
-      ? headers.get("retry-after")
-      : (headers["retry-after"] ?? headers["Retry-After"])
-  const seconds = Number(raw)
-  return Number.isFinite(seconds) && seconds > 0 ? seconds : null
-}
-
-function formatCountdown(totalSeconds: number): string {
-  const safe = Math.max(0, totalSeconds)
-  const minutes = Math.floor(safe / 60)
-  const seconds = safe % 60
-  return `${minutes}:${String(seconds).padStart(2, "0")}`
-}
-
 /** Ten distinct single digits, or nothing is clickable. */
 function safeKeys(keys: unknown): keys is string[] {
   return (
@@ -166,7 +109,6 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
   const [positions, setPositions] = useState<number[]>([])
   const [keypadSecondsLeft, setKeypadSecondsLeft] = useState(0)
   const [keypadDeadlineAt, setKeypadDeadlineAt] = useState<number | null>(null)
-  const { error, errorCode, reportable, setError, setLocalError } = useConnectorError()
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   // The attempt waiting for the SMS code, and the code being typed (never kept past sending).
@@ -187,71 +129,10 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
   const { mutate: syncMutate } = sync
   const { refetch: refetchStatus } = status
 
-  const messageForCode = useCallback(
-    (value: string | null | undefined) => {
-      switch (value) {
-        case "INVALID_CREDENTIALS":
-          return t("sync.bnp.errors.invalidCredentials")
-        case "INVALID_OTP":
-          return t("sync.bnp.errors.invalidCode")
-        case "KEYPAD_CHANGED":
-          return t("sync.bnp.errors.keypadChanged")
-        case "KEYPAD_EXPIRED":
-          return t("sync.bnp.errors.keypadExpired")
-        case "INVALID_POSITIONS":
-          return t("sync.bnp.errors.invalidPositions")
-        case "MFA_TYPE_UNSUPPORTED":
-          return t("sync.bnp.errors.mfaUnsupported")
-        case "ACTION_REQUIRED":
-          return t("sync.bnp.errors.actionRequired")
-        case "RATE_LIMITED":
-          return t("sync.bnp.errors.rateLimited")
-        case "APP_VALIDATION_TIMEOUT":
-          return t("sync.bnp.errors.appValidationTimeout")
-        case "AUTH_ATTEMPT_EXPIRED":
-          return t("sync.bnp.errors.authAttemptExpired")
-        case "SESSION_EXPIRED":
-          return t("sync.bnp.errors.sessionExpired")
-        case "UPSTREAM_FORMAT_CHANGED":
-          return t("sync.bnp.errors.formatChanged")
-        case "INVALID_SESSION_STATE":
-          return t("sync.bnp.errors.invalidSessionState")
-        case "UPSTREAM_UNAVAILABLE":
-        case "INTERNAL_ERROR":
-          return t("sync.bnp.errors.serverError")
-        default:
-          return null
-      }
-    },
-    [t],
-  )
-
-  // Never shows a raw backend message: an unknown failure gets the generic text.
-  const formatError = useCallback(
-    (value: unknown) => {
-      if (getErrorStatus(value) === 429) {
-        const seconds = retryAfterSeconds(value)
-        return seconds
-          ? t("sync.bnp.errors.rateLimitedRetryAfter", { minutes: Math.ceil(seconds / 60) })
-          : t("sync.bnp.errors.rateLimited")
-      }
-      return messageForCode(errorCodeOf(value)) ?? t("sync.bnp.errors.serverError")
-    },
-    [messageForCode, t],
-  )
-
-  const formatSyncError = useCallback(
-    (value: unknown) => {
-      if (getErrorStatus(value) === 429) {
-        const seconds = retryAfterSeconds(value)
-        return seconds
-          ? t("sync.bnp.errors.tooManySyncsRetryAfter", { minutes: Math.ceil(seconds / 60) })
-          : t("sync.bnp.errors.tooManySyncs")
-      }
-      return messageForCode(errorCodeOf(value)) ?? t("sync.bnp.errors.serverError")
-    },
-    [messageForCode, t],
-  )
+  const {
+    error, setError, setLocalError, messageForCode, formatSyncError, formatError,
+    statusError, visibleError, visibleErrorCode, canReportError,
+  } = useSidecarErrors("sync.bnp", status)
 
   const startFirstSync = useCallback(() => {
     if (firstSyncStarted.current) return
@@ -346,7 +227,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
             cancelled = true
             clearInterval(timer)
             setWebviewProcessId(null)
-            setError(messageForCode(res.errorCode) ?? t("sync.bnp.errors.serverError"), res.errorCode ?? null)
+            setError(messageForCode(res.errorCode), res.errorCode ?? null)
             setAuthState("ERROR")
           }
         })
@@ -385,20 +266,6 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
     startFirstSync,
   ])
 
-  const backgroundError =
-    syncStatus === "FAILED"
-      ? (messageForCode(status.data?.lastSyncError) ?? t("sync.bnp.errors.serverError"))
-      : null
-  const statusError = status.isError ? formatError(status.error) : null
-  const visibleError = error ?? backgroundError ?? statusError
-  const canReportError = error ? reportable : Boolean(backgroundError || statusError)
-  const visibleErrorCode = error
-    ? errorCode
-    : backgroundError
-      ? (status.data?.lastSyncError ?? null)
-      : statusError
-        ? extractTypedErrorCode(status.error)
-        : null
 
   useEffect(() => {
     if (syncStatus !== "SUCCESS" || !notifyConnectedOnSuccess.current) return
@@ -576,7 +443,7 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
         },
         onError: (value) => {
           submitting.current = false
-          if (errorCodeOf(value) === "INVALID_OTP") {
+          if (extractTypedErrorCode(value) === "INVALID_OTP") {
             // The attempt is still open on the bank's side: the code may be typed again.
             setError(t("sync.bnp.errors.invalidCode"), "INVALID_OTP")
             setAuthState("AWAITING_CODE")
@@ -669,43 +536,28 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
       </Card>
 
       {visibleError && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex flex-wrap items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p role="alert" className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            {canReportError && <ReportConnectorIssueButton connectorId="bnp" errorCode={visibleErrorCode} />}
-            {statusError && !error && (
-              <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
-                {t("common.retry")}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={visibleError}
+          code={visibleErrorCode}
+          connectorId={canReportError ? "bnp" : undefined}
+          onRetry={statusError && !error ? () => void status.refetch() : undefined}
+        />
       )}
 
       {connected && (
         <>
-          <div className="flex flex-wrap gap-3">
-            <Button
-              onClick={() => {
-                setError(null)
-                sync.mutate(undefined, { onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)) })
-              }}
-              disabled={requestingSync}
-            >
-              <ArrowsClockwise className={requestingSync ? "animate-spin" : undefined} />
-              {requestingSync ? t("sync.bnp.syncing") : t("sync.bnp.sync")}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => setConfirmingDisconnect(true)}
-              disabled={logout.isPending}
-            >
-              <SignOut aria-hidden="true" />
-              {t("sync.bnp.clearSession")}
-            </Button>
-          </div>
+          <ConnectorSessionActions
+            translationPrefix="sync.bnp"
+            syncing={requestingSync}
+            disconnecting={logout.isPending}
+            onSync={() => {
+              setError(null)
+              sync.mutate(undefined, {
+                onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+              })
+            }}
+            onDisconnect={() => setConfirmingDisconnect(true)}
+          />
 
           {(status.data?.unsupported.length ?? 0) > 0 && (
             <Card size="sm">
@@ -787,6 +639,8 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
 
       {showForm && !webviewSupported && (
         <form
+          // submit() checks the identifier and shows the bank's translated length limits.
+          noValidate
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault()
@@ -813,26 +667,13 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
                   ))}
                 </div>
               </fieldset>
-              <div className="space-y-2">
-                <Label htmlFor="bnp-customer-id">
-                  <Bank className="mr-1 inline-block size-4" />
-                  {t("sync.bnp.customerId")}
-                </Label>
-                <Input
-                  id="bnp-customer-id"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  minLength={MIN_IDENTIFIER}
-                  maxLength={MAX_IDENTIFIER}
-                  value={customerId}
-                  onChange={(event) => setCustomerId(event.target.value.replace(/\D/g, ""))}
-                  required
-                />
-              </div>
-              <Button type="submit" disabled={pending}>
-                {pending && <ArrowsClockwise className="animate-spin" />}
-                {pending ? t("sync.bnp.connecting") : t("sync.bnp.connect")}
-              </Button>
+              <ConnectorField
+                id="bnp-customer-id" kind="text" format="digits" icon={Bank} label={t("sync.bnp.customerId")}
+                minLength={MIN_IDENTIFIER} maxLength={MAX_IDENTIFIER} value={customerId} onChange={setCustomerId}
+              />
+              <ConnectorSubmit
+                busy={pending} label={t("sync.bnp.connect")} busyLabel={t("sync.bnp.connecting")}
+              />
             </CardContent>
           </Card>
         </form>
@@ -868,22 +709,14 @@ export function BnpPanel({ onConnected }: BnpPanelProps = {}) {
             <CardContent className="space-y-3">
               <p className="text-sm">{t("sync.bnp.codePrompt")}</p>
               <p className="text-sm text-muted-foreground">{t("sync.bnp.codeHint")}</p>
-              <div className="space-y-2">
-                <Label htmlFor="bnp-code">{t("sync.bnp.code")}</Label>
-                <Input
-                  id="bnp-code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={10}
-                  value={code}
-                  disabled={authState === "SENDING_CODE"}
-                  onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))}
-                />
-              </div>
-              <Button type="submit" disabled={authState === "SENDING_CODE" || !CODE_PATTERN.test(code)}>
-                {authState === "SENDING_CODE" && <ArrowsClockwise className="animate-spin" />}
-                {authState === "SENDING_CODE" ? t("sync.bnp.sendingCode") : t("sync.bnp.sendCode")}
-              </Button>
+              <ConnectorField
+                id="bnp-code" kind="otp" label={t("sync.bnp.code")} minLength={4} maxLength={10}
+                value={code} onChange={setCode} disabled={authState === "SENDING_CODE"}
+              />
+              <ConnectorSubmit
+                busy={authState === "SENDING_CODE"} disabled={!CODE_PATTERN.test(code)}
+                label={t("sync.bnp.sendCode")} busyLabel={t("sync.bnp.sendingCode")}
+              />
             </CardContent>
           </Card>
         </form>

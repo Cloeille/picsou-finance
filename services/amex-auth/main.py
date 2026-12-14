@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import HTTPException
-from picsou_sidecar import configure_logging, create_app
+from picsou_sidecar import configure_logging, create_app, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import hardening
@@ -176,7 +176,7 @@ async def _get_json(client: httpx.AsyncClient, path: str) -> Any:
             _masked_error_diagnostics(response),
         )
         if response.status_code == 429 or response.status_code >= 500:
-            raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE")
+            raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers, status_code=503)
         raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
     try:
         return response.json()
@@ -640,7 +640,7 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
         raise
     except httpx.HTTPError as exc:
         log.warning("AMEX accounts fetch failed error_type=%s", _safe_error_type(exc))
-        raise HTTPException(status_code=503, detail="UPSTREAM_UNAVAILABLE") from exc
+        raise upstream_unavailable(exc, status_code=503) from exc
     except Exception as exc:
         log.error("Unexpected AMEX accounts failure error_type=%s", _safe_error_type(exc))
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR") from exc

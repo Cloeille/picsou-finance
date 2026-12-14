@@ -6,6 +6,7 @@ import unittest
 from decimal import Decimal
 
 import httpx
+from fastapi import HTTPException
 
 from main import (
     BALANCES_PATH,
@@ -14,6 +15,7 @@ from main import (
     _account_token_from_member_payload,
     _collect_accounts,
     _entry_diagnostic_summary,
+    _get_json,
     _mask_digits,
     _masked_error_diagnostics,
     _merge_transactions,
@@ -28,6 +30,18 @@ from main import (
     _serialize_cookies,
     _shape_summary,
 )
+
+
+class AmexFailureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_rate_limit_and_gateway_failure_share_a_code_but_only_one_is_transient(self):
+        for status in (429, 503):
+            with self.subTest(status=status):
+                transport = httpx.MockTransport(lambda _: httpx.Response(status))
+                async with httpx.AsyncClient(base_url="https://amex.test", transport=transport) as client:
+                    with self.assertRaises(HTTPException) as raised:
+                        await _get_json(client, BALANCES_PATH)
+                self.assertEqual(raised.exception.status_code, 503)
+                self.assertEqual(bool(raised.exception.headers), status == 503)
 
 
 class AmexParsersTest(unittest.TestCase):

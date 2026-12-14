@@ -312,3 +312,49 @@ async fn the_eleventh_sync_from_one_ip_is_rate_limited_apart_from_logins() {
         "Too many Amundi synchronization requests. Please wait before retrying."
     );
 }
+
+#[tokio::test]
+async fn savings_import_makes_one_scheduled_read_without_explicit_retry_support() {
+    use picsou::connectors::sidecar::plans::PlanRules;
+    use picsou::connectors::sidecar::savings::SavingsImport;
+
+    // Bind a draft importer to the existing test route. The real Amundi
+    // strategy opts into retries, so the shared importer must respect its
+    // own policy even when the bank id is the same.
+    let template = SavingsImport {
+        bank: BANK,
+        provider: "Example Savings",
+        color: "#3d7665",
+        timeout: std::time::Duration::from_secs(10),
+        repeatable: false,
+        rules: PlanRules {
+            label: "Example Savings",
+            default_name: "Example Savings",
+            plan_word: "savings plan",
+            external_id_prefix: "example_",
+            fund_code_prefix: None,
+            drops_empty_merged_lines: true,
+            allows_no_plan: false,
+            hashes_label_fallback: true,
+        },
+    }
+    .template();
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "saved").await;
+    Mock::given(method("POST"))
+        .and(path("/positions"))
+        .and(body_json(json!({"sessionState":"saved"})))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    template.resync_reporting(&app.state, owner).await;
+    settle(&app).await;
+    let after = client.get("/api/amundi/status").send().await.json();
+    assert_eq!(after["lastSyncError"], "UPSTREAM_UNAVAILABLE");
+    assert_eq!(after["isActive"], true);
+    assert!(after.get("lastSuccessfulSyncAt").is_none());
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+}

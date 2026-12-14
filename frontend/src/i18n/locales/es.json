@@ -1118,6 +1118,21 @@
     }
   },
   "sync": {
+    "failure": {
+      "statusUnavailable": "No se ha podido comprobar la conexión. Vuelve a intentarlo para actualizar su estado.",
+      "code": "Código técnico",
+      "lastAttempt": "Último intento",
+      "rateLimited": "Demasiados intentos. Espera antes de volver a intentarlo.",
+      "credentials": "El banco ha rechazado tus credenciales. Compruébalas en su web antes de volver a intentarlo.",
+      "actionRequired": "El banco necesita que intervengas. Entra en su web, sigue las instrucciones y vuelve a intentarlo.",
+      "reconnect": "La sesión está inactiva. Vuelve a iniciar sesión para reanudar la sincronización.",
+      "unavailable": "El servicio del banco no está disponible. Inténtalo más tarde.",
+      "incomplete": "El banco ha devuelto una cartera incompleta. Revisa las inversiones en su web y vuelve a intentarlo.",
+      "formatChanged": "El formato de los datos ha cambiado. Informa del problema desde la pestaña del conector.",
+      "invalidData": "El banco ha devuelto datos incoherentes. Inténtalo más tarde e informa del problema si persiste.",
+      "internal": "Picsou no ha podido terminar la importación. Inténtalo de nuevo e informa del problema si persiste.",
+      "unknown": "La sincronización ha fallado por un motivo desconocido. Inténtalo de nuevo e informa del problema si persiste."
+    },
     "title": "Sincronización",
     "reportProblem": {
       "action": "Informar de este problema",
@@ -1543,6 +1558,7 @@
       "syncAll": "Sincronizar todo",
       "syncing": "Sincronizando...",
       "noConnections": "Sin conexiones de sincronización activas",
+      "lastSuccess": "Última sincronización correcta",
       "lastSync": "Última sincronización",
       "openFinary": "Abrir la página de Finary para sincronizar",
       "sessionExpired": "Sesión caducada",
@@ -1726,7 +1742,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tu cuenta corriente y tus libretas (Livret A, LDDS, LEP, Compte sur livret) de La Banque Postale. Solo se guarda la sesión, cifrada.",
+      "scope": "Picsou sincroniza tu cuenta corriente y tus libretas (Livret A, LDDS, LEP, Compte sur livret) de La Banque Postale a petición y a las horas programadas mientras la sesión siga activa. Cuando caduque, vuelve a iniciar sesión y confirma el acceso en la aplicación del banco.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. Pulsas tus seis cifras tú mismo en el teclado mezclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1771,6 +1787,7 @@
       "totpCode": "Código del autenticador",
       "connect": "Conectar",
       "sync": "Sincronizar",
+      "syncing": "Sincronizando…",
       "clearSession": "Desconectar",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
@@ -2113,7 +2130,7 @@
       "clearSession": "Desconectar",
       "noSession": "Ninguna sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza las participaciones SCPI de su cuenta Sofidy, al precio de reembolso. Un fondo sin cuenta recibe una, o se vincula a la cuenta SCPI con el mismo nombre.",
+      "scope": "A las horas programadas, Picsou actualiza tus participaciones de SCPI de Sofidy al precio de reembolso si la sesión sigue activa. Cuando caduque, vuelve a iniciar sesión con el código que recibas por correo electrónico. Si un fondo no tiene cuenta, Picsou busca una cuenta SCPI del mismo nombre o crea una.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espere, por favor.",
         "invalidCredentials": "Código de asociado o contraseña de Sofidy no válidos.",

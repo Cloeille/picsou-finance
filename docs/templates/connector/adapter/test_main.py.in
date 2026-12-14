@@ -1,0 +1,60 @@
+"""Offline smoke tests. Never ship this adapter as the bank implementation."""
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from picsou_sidecar import KEY_HEADER
+from picsou_sidecar import contract
+
+from main import create_connector
+
+
+class Synthetic:
+    pending = False
+
+    async def initiate(self, request):
+        self.pending = True
+        return "example"
+
+    async def complete(self, request):
+        active, self.pending = self.pending, False
+        if not active or request.processId != "example":
+            raise HTTPException(410, "AUTH_ATTEMPT_EXPIRED")
+        if request.code != "001234":
+            raise HTTPException(401, "INVALID_OTP")
+        return "synthetic-session"
+
+    async def positions(self, request):
+        if request.sessionState.get_secret_value() != "synthetic-session":
+            raise HTTPException(401, "SESSION_EXPIRED")
+        return [{
+            "externalId": "p1", "name": "Plan", "balanceEur": "30",
+            "snapshotComplete": True, "positions": [{
+                "label": "Fund", "fundCode": "F1", "quantity": "3",
+                "unitValue": "10", "valueEur": "30",
+            }],
+        }]
+
+
+class ConnectorTest(contract.SidecarAuthContract):
+    app = create_connector(Synthetic())
+
+    def test_one_confirmation_then_two_reads_without_another_login(self):
+        with TestClient(create_connector(Synthetic()), headers={KEY_HEADER: contract.TEST_KEY}) as client:
+            start = client.post("/initiate", json={"login": "fixture", "password": "example"})
+            self.assertEqual(start.json()["mfaType"], "SMS")
+            payload = {"processId": start.json()["processId"], "code": "001234"}
+            session = client.post("/complete", json=payload).json()
+            self.assertEqual(client.post("/complete", json=payload).status_code, 410)
+            for _ in range(2):
+                result = client.post("/positions", json=session)
+                self.assertEqual(result.json()[0]["balanceEur"], "30")
+            expired = client.post("/positions", json={"sessionState": "expired"})
+            self.assertEqual(expired.json(), {"detail": "SESSION_EXPIRED"})
+
+    def test_validation_never_echoes_credentials(self):
+        with TestClient(self.app, headers={KEY_HEADER: contract.TEST_KEY}) as client:
+            error = client.post("/complete", json={"processId": "example", "code": "not-a-code"})
+            self.assertEqual(error.json(), {"detail": "INVALID_OTP"})
+            bad = client.post("/positions", json={"sessionState": "state", "password": "example"})
+            self.assertEqual(bad.json(), {"detail": "INVALID_DATA"})

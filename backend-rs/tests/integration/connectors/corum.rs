@@ -1016,3 +1016,38 @@ async fn the_daily_sync_queues_an_active_session_and_reports_an_inactive_one() {
     assert_eq!(queued.message, "");
     assert_eq!(scpi_accounts(&app).await.len(), 2);
 }
+
+#[tokio::test]
+async fn scheduled_read_does_not_repeat_a_failed_credential_renewal() {
+    let sidecar = sidecar_with(two_funds()).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    login(&app, &client, true).await;
+    sidecar.reset().await;
+    fail(
+        &sidecar,
+        "/portfolio",
+        401,
+        json!({"detail":"SESSION_EXPIRED"}),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .respond_with(
+            ResponseTemplate::new(502)
+                .insert_header("X-Picsou-Upstream-Transient", "1")
+                .set_body_json(json!({"detail":"UPSTREAM_UNAVAILABLE"})),
+        )
+        .mount(&sidecar)
+        .await;
+
+    picsou::sync::member_sync::resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    let requests = sidecar.received_requests().await.unwrap();
+    let paths: Vec<_> = requests.iter().map(|r| r.url.path()).collect();
+    assert_eq!(paths, ["/portfolio", "/initiate"]);
+    assert_eq!(
+        status(&client).await["lastSyncError"],
+        "UPSTREAM_UNAVAILABLE"
+    );
+}

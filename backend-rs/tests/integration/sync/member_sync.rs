@@ -11,7 +11,7 @@ use picsou::db::AsDbHandle;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::locks::LockedConnection;
 use picsou::ledger::model::{AccountType, CategoryKind};
-use picsou::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use picsou::ledger::sidecar::{SidecarBank, SourceSyncResult, SyncStatus};
 use picsou::sync::member_sync::{self, CANONICAL_ORDER, SidecarSources};
 use picsou::testing::TestApp;
 use regex::Regex;
@@ -130,6 +130,23 @@ async fn member_id(app: &TestApp) -> i64 {
         .expect("seeded member")
 }
 
+#[test]
+fn every_sidecar_has_one_source_and_an_explicit_schedule() {
+    assert_eq!(
+        CANONICAL_ORDER.iter().collect::<HashSet<_>>().len(),
+        CANONICAL_ORDER.len()
+    );
+    for &bank in SidecarBank::ALL {
+        let source = bank.source();
+        assert_eq!(SidecarBank::from_source(source), Some(bank));
+        let on_demand = matches!(
+            bank,
+            SidecarBank::CaisseEpargne | SidecarBank::BanquePopulaire
+        );
+        assert_eq!(CANONICAL_ORDER.contains(&source), !on_demand, "{source}");
+    }
+}
+
 #[tokio::test]
 async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
     let app = TestApp::with_admin().await;
@@ -141,7 +158,7 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
 
     let sources: Vec<&str> = results.iter().map(|r| r.source.as_str()).collect();
     assert_eq!(sources, CANONICAL_ORDER);
-    assert_eq!(results.len(), 25);
+    assert_eq!(results.len(), 26);
 
     // Revolut precedes Enable Banking; Louve is last; DEGIRO is skipped without calling its hook.
     assert_eq!(results[0].source, "revolut");
@@ -150,7 +167,8 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
     assert_eq!(results[16].source, "degiro");
     assert_eq!(results[16].status, SyncStatus::Skipped);
     assert_eq!(results[16].message, "Unattended DEGIRO sync is disabled");
-    assert_eq!(results[24].source, "louve");
+    assert_eq!(results[24].source, "sofidy");
+    assert_eq!(results[25].source, "louve");
 
     assert!(
         !sidecars.calls().contains(&"degiro"),
@@ -173,6 +191,7 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
             "lbp",
             "bnp",
             "premiere-brique",
+            "sofidy",
         ]
     );
 
@@ -225,7 +244,7 @@ async fn resync_for_user_includes_degiro_and_filters_in_canonical_order() {
     let mid = member_id(&app).await;
 
     let full = member_sync::resync_for_user(&app.state, mid, None).await;
-    assert_eq!(full.len(), 25);
+    assert_eq!(full.len(), 26);
     let degiro = full.iter().find(|r| r.source == "degiro").unwrap();
     assert_eq!(degiro.status, SyncStatus::Synced);
     assert!(sidecars.calls().contains(&"degiro"));

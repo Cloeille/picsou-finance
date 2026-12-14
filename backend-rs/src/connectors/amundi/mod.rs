@@ -4,33 +4,25 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use crate::db::DbHandle;
-use async_trait::async_trait;
 use axum::Json as AxumJson;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::json;
 
 use super::sidecar::flow::{self, Login};
-use super::sidecar::plans::{PlanData, PlanRules, PreparedPlan};
-use super::sidecar::portfolio::{self, PortfolioAccount};
+use super::sidecar::plans::PlanRules;
+use super::sidecar::savings::SavingsImport;
 use super::sidecar::web::consume;
-use super::sidecar::{
-    AuthInitResponse, JobResult, SessionStatusResponse, SidecarClient, SidecarSession, SyncJob,
-    SyncStrategy, SyncTemplate,
-};
+use super::sidecar::{AuthInitResponse, SessionStatusResponse, SidecarClient, SyncTemplate};
 use crate::AppState;
 use crate::auth::Auth;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Validate};
 use crate::http::rate_limit::policies;
-use crate::ledger::members;
-use crate::ledger::model::AccountType;
 use crate::ledger::providers::AMUNDI as PROVIDER;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::routes::Routes;
@@ -99,8 +91,16 @@ fn client(state: &AppState) -> SidecarClient {
     SidecarClient::new(state, BANK, SidecarErrorCode::AuthAttemptExpired)
 }
 
-fn template() -> SyncTemplate<Strategy> {
-    SyncTemplate::new(BANK, Strategy, false)
+fn template() -> SyncTemplate<SavingsImport> {
+    SavingsImport {
+        bank: BANK,
+        provider: PROVIDER,
+        color: ACCOUNT_COLOR,
+        timeout: POSITIONS_TIMEOUT,
+        rules: RULES,
+        repeatable: true,
+    }
+    .template()
 }
 
 async fn initiate(
@@ -183,14 +183,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(
-            member_id,
-            "amundi",
-            get_status(state, member_id),
-            || async { queue_sync(state, member_id).await.map(|_| ()) },
-        )
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 const RULES: PlanRules = PlanRules {
@@ -203,67 +196,3 @@ const RULES: PlanRules = PlanRules {
     allows_no_plan: false,
     hashes_label_fallback: false,
 };
-
-pub struct Strategy;
-
-#[async_trait]
-impl SyncStrategy for Strategy {
-    type Prepared = Vec<PreparedPlan>;
-
-    async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Vec<PreparedPlan>> {
-        let fetched: Vec<Option<PlanData>> = client(state)
-            .post_for_list(
-                "/positions",
-                &json!({ "sessionState": job.plain_state }),
-                POSITIONS_TIMEOUT,
-                "Could not fetch Amundi savings plans",
-                SidecarErrorCode::PortfolioIncomplete,
-                &RULES.no_plan_message(),
-            )
-            .await?;
-        Ok(RULES.prepare(fetched)?)
-    }
-
-    async fn commit(
-        &self,
-        state: &AppState,
-        conn: &mut DbHandle<'_>,
-        _session: &mut SidecarSession,
-        job: &SyncJob,
-        prepared: &Vec<PreparedPlan>,
-        synced_at: DateTime<Utc>,
-    ) -> JobResult<()> {
-        if members::find_by_id(&mut *conn, job.member_id)
-            .await?
-            .is_none()
-        {
-            return Err(AppError::NotFound("Family member not found".to_owned()).into());
-        }
-        for plan in prepared {
-            let account = PortfolioAccount {
-                external_id: &plan.external_id,
-                name: &plan.name,
-                account_type: AccountType::EmployeeSavings,
-                provider: PROVIDER,
-                color: ACCOUNT_COLOR,
-                balance_eur: plan.balance_eur,
-                cash_balance: None,
-                invested_eur: plan.invested_amount_eur,
-            };
-            portfolio::write(
-                state,
-                conn,
-                job.member_id,
-                &account,
-                &plan.holdings(synced_at),
-                synced_at,
-            )
-            .await?;
-        }
-        Ok(())
-    }
-
-    fn describe(&self, prepared: &Vec<PreparedPlan>) -> String {
-        format!("plans={}", prepared.len())
-    }
-}

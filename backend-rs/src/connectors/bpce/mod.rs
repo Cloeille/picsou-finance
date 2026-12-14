@@ -578,6 +578,7 @@ pub struct StatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub unsupported: Vec<UnsupportedContract>,
     /// An identifier is remembered: a reconnect can send a blank one. Never the value itself.
@@ -592,6 +593,7 @@ impl StatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             unsupported: Vec::new(),
             remembered: false,
@@ -607,6 +609,7 @@ fn status_of(state: &AppState, bank: &Bank, session: &SidecarSession) -> StatusR
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
         last_sync_completed_at: session.last_sync_completed_at,
+        last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,

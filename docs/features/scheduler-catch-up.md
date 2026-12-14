@@ -1,6 +1,6 @@
 # Feature: Scheduler catch-up after a missed slot
 
-> Last updated: 2026-11-28
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -27,10 +27,23 @@ order:
 3. If that slot is already past, run the job and store the time it finished as its last run, even
    when it failed. A last run in the future (clock set back) is reset to now.
 
+### Direct bank connectors
+
+The [shared import path](../decisions/2026-12-14-scheduled-sidecars.md) includes
+Sofidy. The two BPCE banks remain on demand and a scheduled run skips DEGIRO.
+The optional startup job follows the same rules. A queued import finishes
+asynchronously. Check the connector's final status before treating a run as
+successful.
+
+If a worker cannot move a queued session to running, the shared queue tries to
+record a retryable failure on that same session. A later slot or a manual sync
+can then try again. A persistent database outage can still prevent that write.
+
 ### Key files
 
 - `backend-rs/src/jobs/catch_up.rs` — the tick, the job list, `runNow`
 - `backend-rs/src/jobs/scheduler.rs` — the jobs themselves
+- `backend-rs/src/sync/member_sync.rs` — ordered sources and unattended exclusions
 - `backend-rs/src/jobs/startup.rs` — the optional startup sync,
   now through `runNow` so it counts as the day's run
 
@@ -47,12 +60,13 @@ order:
 
 - **First start after the upgrade does not run anything.** A job with no stored last run records
   now and waits for its next slot, so an upgrade at 10:00 does not trigger a surprise sync.
-- **A failing job is still recorded.** It waits for its next slot instead of retrying every minute.
+- **A failing job is still recorded.** The scheduler waits for its next slot.
 - **A job already running is skipped, not queued**, so a long startup sync and the first tick
   cannot run the bank sync twice.
-- **A wake without network still counts as the day's run.** `dailyBankSync` catches failures per
-  member and per source, so a sync at the first tick after a wake, before Wi-Fi is back, records the
-  day and the next try is tomorrow's slot. Same as a cron run at 08:00 with the network down.
+- **A wake without network still consumes a slot.** An [eligible snapshot read](bank-sync.md#recovering-a-snapshot-after-a-brief-outage)
+  gets one more attempt after five seconds within the running import. If it
+  fails again, the next automatic attempt waits for the next configured slot.
+  Other sources and the daily counter are unaffected by the second read.
 - **A failed save keeps the run in memory**, so the job is not run again at every tick; it is
   stored again at its next run.
 - The ticks share Spring's single scheduler thread with `refreshPrices`, as the cron jobs did.
@@ -69,6 +83,12 @@ order:
   both run the jobs. The Helm chart already refuses `replicaCount > 1`.
 
 ## Tests
+
+- `backend-rs/tests/integration/connectors/sofidy.rs` covers a missed slot, a pending login
+  for another member, session expiry, a worker failing to start, brief and persistent
+  outages, a manual sync during recovery and a session replaced during the wait.
+- `backend-rs/tests/integration/connectors/sidecar.rs` checks the number of reads
+  per bank during a shared outage. `corum.rs` covers a failed credential renewal.
 
 - `CatchUpSchedulerTest` — missed slot, several missed days, restart after a run, first start,
   weekly catch-up, failing job, failed save, job already running, DST night, last run in the

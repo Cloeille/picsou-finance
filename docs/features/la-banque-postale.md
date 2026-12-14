@@ -1,6 +1,6 @@
 # Feature: La Banque Postale sync (sidecar, replaces Enable Banking)
 
-> Last updated: 2026-11-22 (login through the bank's new `digital-authentification` app)
+> Last updated: 2026-12-14
 > Status: 🟢 **Live-validated by the author on a test stack; the maintainer's
 > live run is still pending.** In November 2026 the bank moved its login to a
 > new app that shows the strong-authentication screens in place; see
@@ -240,9 +240,9 @@ transient failure leaves it usable.
 ### Sync semantics
 
 - `POST /api/lbp/sync` queues one sync (202); rate-limited like the other sync
-  endpoints. The daily 08:00 resync (`MemberSyncService`, source `lbp`, last in
-  `CANONICAL_ORDER`) queues a live session normally; an expired overnight
-  session reports `NEEDS_REAUTH`, not `FAILED`.
+  endpoints. Scheduled sync (source `lbp`) queues a live session. An expired
+  or unreadable session reports `NEEDS_REAUTH` on the first attempt and
+  subsequent runs. The panel explains how to sign in again.
 - The sync fetches outside any transaction, validates the whole snapshot, then
   writes every account and its transactions in **one** transaction. One
   doubtful account refuses the whole import: a partial list never overwrites a
@@ -308,7 +308,7 @@ Two real sessions were captured (trusted device and new device):
    minutes of inactivity (public guidance says ~5 min). A dead session requires
    a new login + A2F. This is the same model as Caisse d'Épargne: no keep-alive,
    the panel runs the first sync right after login, and a dead session asks for
-   a reconnect. The daily 08:00 resync includes La Banque Postale last: a live
+   a reconnect. During a scheduled sync, a live
    session syncs normally, an expired overnight one reports `NEEDS_REAUTH` (not
    `FAILED`), and the Sync-all modal routes the row to `/sync?tab=lbp` for a
    manual login + mobile approval.
@@ -343,9 +343,9 @@ layer is `httpx` cookie replay.
 - Shared-service wiring, like CIC: deleting the last `lbp_*` account clears the
   session (and the optionally remembered identifier) through
   `AccountConnectionService`; `SyncStatusService` reports the `lbp` line
-  (`SESSION_EXPIRED` and `INVALID_CREDENTIALS` read as `NEEDS_REAUTH`);
-  `SourceSyncResult` classifies the same two codes as `NEEDS_REAUTH`;
-  `MemberSyncService` runs `lbp` last in the sync order, queuing a live session
+  using the same classification as `SourceSyncResult`. The codes `SESSION_EXPIRED`,
+  `INVALID_SESSION_STATE` and `INVALID_CREDENTIALS` all report `NEEDS_REAUTH`.
+  `MemberSyncService` runs `lbp` in the sync order, queuing a live session
   and reporting an expired one without retrying; the MCP broker trigger covers
   it; the admin instance check probes `lbp-auth` (`sidecar-chromium` base) when
   its session table has a row.
@@ -430,7 +430,7 @@ The 108 sidecar tests pass in the published image.
 - Card, loan, life-insurance and PER parsing.
 - History beyond roughly 90 days: the export and the monthly PDFs are not
   parsed.
-- Scheduled automatic re-authentication: no credentials are stored, so an expired
+- Scheduled automatic re-authentication. Only the identifier can be remembered. An expired
   session can only be renewed by the user on the LBP tab. The scheduled and MCP
   syncs report it as `NEEDS_REAUTH` instead.
 - Enable Banking adoption/deduplication by IBAN.

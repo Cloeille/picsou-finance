@@ -1,6 +1,6 @@
 # Feature: DEGIRO sync
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-14
 > Status: ✅ **Active — validated end-to-end against a live DEGIRO account**
 > (login incl. TOTP, portfolio sync, holdings resolution). Wired into both
 > the DEGIRO tab in `SyncPage` and the unified "Add account" modal
@@ -119,7 +119,7 @@ position. Holdings that resolve to the same ticker are merged with
 - `backend-rs/src/connectors/degiro/mod.rs`, `DegiroSessionStatus.java`
 - `backend-rs/migrations/V71__degiro_session.sql`
 - `frontend/src/pages/sync/DegiroTab.tsx` — the DEGIRO tab in `SyncPage`
-- `frontend/src/components/sync/DegiroPanel.tsx` — same auth/sync flow, compact form for the unified "Add account" modal (mirrors `BourseDirectPanel.tsx`)
+- `frontend/src/components/sync/DegiroPanel.tsx` — uses the shared connector controls in both the tab and the wizard. The submit button requires all six TOTP digits.
 - `frontend/src/components/shared/AddAccountModal.tsx` — `degiro` wizard step, renders `DegiroPanel`
 - `frontend/src/features/sync/{api,hooks}.ts` — `degiroApi`, `useDegiroSessionStatus` etc.
 

@@ -12,12 +12,13 @@ import time
 import unittest
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from picsou_sidecar import KEY_ENV, KEY_HEADER, PendingStore, SafeFormatter, create_app, key_matches, otp_field_detail, proxy_from_env, safe
-from picsou_sidecar import contract
+from picsou_sidecar import contract, upstream_unavailable
 
 
 class Body(BaseModel):
@@ -37,6 +38,27 @@ def _app(**kwargs):
 
 class BareAppContractTest(contract.SidecarAuthContract):
     app = _app()
+
+
+class UpstreamFailureTest(unittest.TestCase):
+    def test_only_confirmed_outages_carry_the_transient_signal(self):
+        for cause, has_delay, transient in (
+            (httpx.ConnectError("offline"), None, True),
+            (httpx.ReadTimeout("timeout"), None, False),
+            (httpx.ConnectTimeout("timeout"), None, False),
+            (429, False, False),
+            (403, False, False),
+            (500, False, False),
+            (502, False, True),
+            (503, False, True),
+            (504, False, True),
+            (503, True, False),
+            (503, None, False),
+        ):
+            with self.subTest(cause=cause, has_delay=has_delay):
+                error = upstream_unavailable(cause, has_retry_after=has_delay)
+                self.assertEqual((error.status_code, error.detail), (502, "UPSTREAM_UNAVAILABLE"))
+                self.assertEqual(error.headers or {}, {"X-Picsou-Upstream-Transient": "1"} if transient else {})
 
 
 class KeyMatchesTest(unittest.TestCase):

@@ -60,6 +60,33 @@ async fn sync(app: &picsou::testing::TestApp, client: &picsou::testing::Client) 
 }
 
 #[tokio::test]
+async fn an_unreadable_session_requires_login_on_the_first_and_later_runs() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let id = store_lbp_session(&app, member_id, "stored-session").await;
+    picsou::db::query(
+        "UPDATE lbp_session SET session_state = 'unreadable' WHERE id = $1 AND member_id = $2",
+    )
+    .bind(id)
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    // The first pass fails while decrypting. Subsequent passes see an inactive row.
+    for _ in 0..2 {
+        let result = lbp::resync_reporting(&app.state, member_id).await;
+        assert_eq!(result.status, SyncStatus::NeedsReauth);
+        assert_eq!(result.message, "INVALID_SESSION_STATE");
+    }
+    let after = status(&client).await;
+    assert_eq!(after["isActive"], false);
+    assert_eq!(after["lastSyncError"], "INVALID_SESSION_STATE");
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn status_and_clear_without_a_session_and_strict_body_validation() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
@@ -617,4 +644,46 @@ async fn invalid_snapshots_fail_whole_and_recovery_marks_in_flight_failed() {
         .and(path("/unused"))
         .respond_with(ResponseTemplate::new(200));
     let _ = n("0");
+}
+
+#[tokio::test]
+async fn last_successful_sync_survives_expiry_without_leaking_to_another_member() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let (other, second) = member(&app, "another").await;
+    store_lbp_session(&app, owner, "saved").await;
+    store_lbp_session(&app, second, "second").await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({
+            "accounts":[acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "10")], "unsupported":[]
+        }),
+    )
+    .await;
+    let first = sync(&app, &client).await;
+    assert_eq!(first["syncStatus"], "SUCCESS");
+    assert!(first["lastSuccessfulSyncAt"].is_string());
+    assert_eq!(first["lastSuccessfulSyncAt"], first["lastSyncCompletedAt"]);
+
+    app.clock.advance(Duration::from_secs(120));
+    sidecar.reset().await;
+    fail(
+        &sidecar,
+        "/accounts",
+        401,
+        json!({"detail":"SESSION_EXPIRED"}),
+    )
+    .await;
+    let expired = sync(&app, &client).await;
+    assert_eq!(expired["isActive"], false);
+    assert_eq!(
+        expired["lastSuccessfulSyncAt"],
+        first["lastSuccessfulSyncAt"]
+    );
+    assert_ne!(expired["lastSyncCompletedAt"], first["lastSyncCompletedAt"]);
+    let failed_first_import = sync(&app, &other).await;
+    assert_eq!(failed_first_import["syncStatus"], "FAILED");
+    assert!(failed_first_import.get("lastSuccessfulSyncAt").is_none());
 }

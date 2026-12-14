@@ -130,9 +130,10 @@ spending. The rows stay visible on the account page and in exports.
 - **The refresh token's lifetime is unknown.** When Natixis refuses it, the result
   is `SESSION_EXPIRED`: the session becomes inactive, the daily job reports
   `NEEDS_REAUTH`, and the saver reconnects from the Natixis tab with a new code.
-- **The session state is replaced after every successful `/positions`**, even when
-  the backend then rejects the plans as incomplete. Natixis does not rotate refresh
-  tokens today, but if it starts, the old token may already be spent.
+- **A replacement session survives an unreadable plan.** When `/positions`
+  returns a nonblank session in a successful response, Picsou stores it
+  before decoding amounts. A later plan error leaves the old balances intact
+  and the new session available for the next daily run.
 - **The SAML response carries no `relayState`.** The SPA posts the literal string
   `"undefined"`, and the sidecar does the same. Do not "fix" this to an empty value
   without checking against the live site.
@@ -181,10 +182,9 @@ spending. The rows stay visible on the account page and in exports.
   refused refresh grant means `SESSION_EXPIRED`. A 403 is `UPSTREAM_FORMAT_CHANGED`,
   so a missing scope never forces the saver to type a new code. A refused
   authorization code during login is `AUTH_ATTEMPT_EXPIRED`.
-- **A rotated refresh token is lost if the read then fails.** The `{"detail"}` error
-  contract carries no session state. Natixis does not rotate today; if it starts, a
-  failed read means a new code at the next sync, and the sidecar logs a warning when
-  this happens.
+- **The adapter has to return the session.** If the adapter fails after a
+  refresh grant and returns only `{"detail": ...}`, Picsou has no replacement
+  to save. The member may need a new code if the previous token has expired.
 - **Timeouts.** The login routes (`/initiate`, `/complete`) give up after 40 s,
   under the backend's 45 s adapter timeout, so a slow Natixis never leaves a code sent
   that the backend has stopped waiting for. `/positions` gives up

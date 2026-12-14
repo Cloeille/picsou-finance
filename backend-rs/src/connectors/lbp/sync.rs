@@ -1,6 +1,6 @@
 //! LbpSyncService and LbpAdapter: the keypad login (identifier, clicked positions, approval in
 //! the bank's mobile app), the queued import and its all-or-nothing write. No password ever
-//! reaches Picsou and the sync is on demand: an expired session is renewed by the user only.
+//! reaches Picsou. Only the member can renew the session after expiry.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -31,7 +31,7 @@ use crate::ledger::{members, transactions};
 
 const BANK: SidecarBank = SidecarBank::Lbp;
 pub const PROVIDER: &str = "La Banque Postale";
-const SOURCE: &str = "lbp";
+const SOURCE: &str = BANK.source();
 const EXTERNAL_ID_PREFIX: &str = "lbp_";
 const MAX_EXTERNAL_ID_LENGTH: usize = 100;
 const MAX_UNSUPPORTED: usize = 100;
@@ -150,6 +150,7 @@ pub struct SessionStatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub unsupported: Vec<UnsupportedProduct>,
     pub unsupported_count: usize,
@@ -164,6 +165,7 @@ impl SessionStatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             unsupported: Vec::new(),
             unsupported_count: 0,
@@ -179,6 +181,7 @@ fn to_status(state: &AppState, session: &LbpSession) -> SessionStatusResponse {
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
         last_sync_completed_at: session.last_sync_completed_at,
+        last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,
@@ -1199,10 +1202,9 @@ pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncRes
         let status = get_status(state, member_id).await?;
         if !status.is_active {
             return Ok(match status.last_sync_error {
-                Some(
-                    code
-                    @ (SidecarErrorCode::SessionExpired | SidecarErrorCode::InvalidCredentials),
-                ) => result(SyncStatus::NeedsReauth, code.as_str()),
+                Some(code) if BANK.needs_reauth(code) => {
+                    result(SyncStatus::NeedsReauth, code.as_str())
+                }
                 Some(code) => result(SyncStatus::Failed, code.as_str()),
                 None => result(SyncStatus::SkippedNotConnected, "No active session"),
             });

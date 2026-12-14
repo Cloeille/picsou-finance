@@ -1214,11 +1214,9 @@ async fn unattended_sync(state: &AppState, member_id: i64) -> Result<(), JobErro
     .await
     {
         Ok(harvested) => harvested,
-        Err(JobError::Sync(error)) => {
-            return Err(JobError::Sync(SyncError {
-                message: friendly(&error.message).to_owned(),
-                code: error.code,
-            }));
+        Err(JobError::Sync(mut error)) => {
+            error.message = friendly(&error.message).to_owned();
+            return Err(JobError::Sync(error));
         }
         Err(other) => return Err(other),
     };

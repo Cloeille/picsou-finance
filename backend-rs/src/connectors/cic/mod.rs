@@ -29,8 +29,8 @@ use super::sidecar::session;
 use super::sidecar::template::error;
 use super::sidecar::web::{SidecarInitiate, SidecarSessionState, consume};
 use super::sidecar::{
-    AuthInitResponse, JobError, JobResult, SessionView, SidecarClient, SidecarSession,
-    SidecarSyncStatus, SyncError, SyncJob, SyncStrategy, SyncTemplate,
+    AuthInitResponse, JobError, JobResult, SidecarClient, SidecarSession, SidecarSyncStatus,
+    SyncError, SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::AppState;
 use crate::auth::Auth;
@@ -191,6 +191,7 @@ pub struct StatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub can_reconnect: bool,
 }
@@ -202,6 +203,7 @@ impl StatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             can_reconnect: false,
         }
@@ -213,19 +215,10 @@ impl StatusResponse {
             sync_status: session.sync_status,
             last_sync_started_at: session.last_sync_started_at,
             last_sync_completed_at: session.last_sync_completed_at,
+            last_successful_sync_at: session.last_successful_sync_at,
             last_sync_error: session.last_sync_error,
             can_reconnect: session.encrypted_credentials.is_some(),
         }
-    }
-}
-
-impl SessionView for StatusResponse {
-    fn is_active(&self) -> bool {
-        self.is_active
-    }
-
-    fn last_sync_error(&self) -> Option<SidecarErrorCode> {
-        self.last_sync_error
     }
 }
 
@@ -626,11 +619,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(member_id, "cic", get_status(state, member_id), || async {
-            queue_sync(state, member_id).await.map(|_| ())
-        })
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 /// CicAdapter.AccountData, as the sidecar sends it.
@@ -766,24 +755,7 @@ async fn reauthenticate_and_fetch(
         .session_state
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| error(SidecarErrorCode::InvalidData, "CIC returned no session"))?;
-    let encrypted = state.crypto.encrypt(&new_state)?;
-    let mut tx = state.db.begin().await?;
-    let updated =
-        match session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await? {
-            Some(mut current)
-                if current.active && current.sync_status == SidecarSyncStatus::Running =>
-            {
-                let now = state.clock.now();
-                current.update_session_state(encrypted, now);
-                session::save(&mut tx, &current, now).await?;
-                true
-            }
-            _ => false,
-        };
-    tx.commit().await?;
-    if !updated {
-        return Err(expired("CIC session changed").into());
-    }
+    template().save_renewal(state, job, &new_state).await?;
     tracing::info!(
         "CIC re-logged in with stored credentials (member={})",
         job.member_id
@@ -903,7 +875,10 @@ impl SyncStrategy for Strategy {
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Fetched> {
         let (site, credentials) = login_of(state, job).await?;
-        let listing = match fetch_accounts(state, &job.plain_state, site).await {
+        let listing = match job
+            .read_snapshot(state, || fetch_accounts(state, &job.plain_state, site))
+            .await
+        {
             Ok(listing) => listing,
             Err(JobError::Sync(e))
                 if template().code_of(&e) == SidecarErrorCode::SessionExpired =>

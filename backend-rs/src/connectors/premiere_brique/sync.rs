@@ -29,7 +29,6 @@ use crate::ledger::valuation::{self, SnapshotContext};
 
 const BANK: SidecarBank = SidecarBank::PremiereBrique;
 pub const PROVIDER: &str = "La Première Brique";
-const SOURCE: &str = "premiere-brique";
 // Every account this connector writes has an external id starting with "premiere_brique_", which
 // is how `accounts::connection` traces an account back to its connection.
 const LOAN_PREFIX: &str = "premiere_brique_loan_";
@@ -157,11 +156,7 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
 
 /// The scheduled sync: it reuses the stored session and never signs in.
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(member_id, SOURCE, get_status(state, member_id), || async {
-            queue_sync(state, member_id).await.map(|_| ())
-        })
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 /// What `/portfolio` answers; only the fields the import uses are read.
@@ -182,7 +177,6 @@ pub struct Snapshot {
     pub wallet_reconciled: Option<bool>,
     #[serde(default)]
     pub snapshot_complete: bool,
-    pub session_state: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -277,53 +271,6 @@ fn validate(snapshot: &Snapshot) -> Result<(), SyncError> {
     Ok(())
 }
 
-/// The sidecar's read, validated. A read refused here still carries the cookies LPB rewrote for
-/// it: they are stored before the refusal, so the next run does not replay older ones.
-async fn fetch_snapshot(state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
-    let snapshot: Snapshot = client(state)
-        .post(
-            "/portfolio",
-            &json!({ "sessionState": job.plain_state }),
-            PORTFOLIO_TIMEOUT,
-            "Could not read the La Première Brique portfolio",
-            Some(SidecarErrorCode::SessionExpired),
-        )
-        .await?;
-    if let Err(refused) = validate(&snapshot) {
-        keep_refreshed_session(state, job, &snapshot).await?;
-        return Err(refused.into());
-    }
-    Ok(snapshot)
-}
-
-async fn keep_refreshed_session(
-    state: &AppState,
-    job: &SyncJob,
-    snapshot: &Snapshot,
-) -> JobResult<()> {
-    let Some(refreshed) = refreshed_state(snapshot) else {
-        return Ok(());
-    };
-    let mut tx = state.db.begin().await?;
-    if let Some(mut current) =
-        session::find_by_id_for_update(&mut tx, job.session_id, job.member_id).await?
-        && current.active
-        && current.is_running()
-    {
-        current.session_state = state.crypto.encrypt(refreshed).map_err(AppError::from)?;
-        session::save(&mut tx, &current, state.clock.now()).await?;
-    }
-    tx.commit().await?;
-    Ok(())
-}
-
-fn refreshed_state(snapshot: &Snapshot) -> Option<&str> {
-    snapshot
-        .session_state
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-}
-
 /// The subscriptions this read can be trusted with: none when the wallet export failed, or when
 /// the wallet's operations did not add up to its balance (a subscription made between the two
 /// reads would be counted in both). The accounts already written are then left as they were.
@@ -406,17 +353,29 @@ impl SyncStrategy for Strategy {
     type Prepared = Snapshot;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
-        fetch_snapshot(state, job).await
+        let message = "Could not read the La Première Brique portfolio";
+        let snapshot = template()
+            .read_rotating_snapshot(
+                state,
+                job,
+                client(state),
+                "/portfolio",
+                PORTFOLIO_TIMEOUT,
+                message,
+            )
+            .await?
+            .ok_or_else(|| error(SidecarErrorCode::UpstreamUnavailable, message))?;
+        validate(&snapshot)?;
+        Ok(snapshot)
     }
 
-    /// Stores the refreshed session, then writes the accounts. A subscription account whose
-    /// project now has a loan becomes that loan's account, so its history carries on; an account
-    /// the snapshot no longer lists is kept at 0.
+    /// A subscription account whose project now has a loan becomes that loan's account,
+    /// so its history carries on. Accounts no longer listed are kept at zero.
     async fn commit(
         &self,
         state: &AppState,
         conn: &mut DbHandle<'_>,
-        session: &mut SidecarSession,
+        _session: &mut SidecarSession,
         job: &SyncJob,
         snapshot: &Snapshot,
         synced_at: DateTime<Utc>,
@@ -426,9 +385,6 @@ impl SyncStrategy for Strategy {
             .is_none()
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
-        }
-        if let Some(refreshed) = refreshed_state(snapshot) {
-            session.session_state = state.crypto.encrypt(refreshed).map_err(AppError::from)?;
         }
         let mut imported: HashMap<String, Account> =
             accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, PROVIDER)

@@ -249,6 +249,64 @@ impl SidecarBank {
         SidecarBank::TradeRepublic,
     ];
 
+    /// Stable source id shared by the scheduler, connector reports and MCP.
+    pub const fn source(self) -> &'static str {
+        match self {
+            Self::Amex => "amex",
+            Self::Amundi => "amundi",
+            Self::BanquePopulaire => "banque-populaire",
+            Self::Bnp => "bnp",
+            Self::BourseDirect => "bourse-direct",
+            Self::Bourso => "bourso",
+            Self::CaisseEpargne => "caisse-epargne",
+            Self::Lbp => "lbp",
+            Self::Cic => "cic",
+            Self::Cmes => "cmes",
+            Self::Corum => "corum",
+            Self::Fortuneo => "fortuneo",
+            Self::Natixis => "natixis",
+            Self::PremiereBrique => "premiere-brique",
+            Self::Sofidy => "sofidy",
+            Self::TradeRepublic => "trade-republic",
+        }
+    }
+
+    pub fn from_source(source: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|bank| bank.source() == source)
+    }
+
+    /// Whether a failure leaves the session unusable, so only a fresh login can replace it.
+    pub fn ends_session(self, error: SidecarErrorCode) -> bool {
+        use SidecarErrorCode::{InvalidCredentials, InvalidSessionState, SessionExpired};
+        match self {
+            SidecarBank::CaisseEpargne
+            | SidecarBank::BanquePopulaire
+            | SidecarBank::Bnp
+            | SidecarBank::Lbp
+            | SidecarBank::PremiereBrique
+            | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
+            SidecarBank::Natixis | SidecarBank::Cic | SidecarBank::Cmes | SidecarBank::Corum => {
+                matches!(error, SessionExpired | InvalidCredentials)
+            }
+            SidecarBank::Amex
+            | SidecarBank::Amundi
+            | SidecarBank::BourseDirect
+            | SidecarBank::Bourso
+            | SidecarBank::Fortuneo
+            | SidecarBank::Sofidy => error == SessionExpired,
+        }
+    }
+
+    /// Some login errors require user action without invalidating a previous good session.
+    pub fn needs_reauth(self, error: SidecarErrorCode) -> bool {
+        self.ends_session(error)
+            || (error == SidecarErrorCode::InvalidCredentials
+                && matches!(self, Self::Bourso | Self::Lbp | Self::Bnp))
+    }
+
     /// The Java constant name.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -989,10 +1047,7 @@ impl SourceSyncResult {
     /// never reaches the result.
     pub fn from_sync_exception(source: &str, code: Option<&str>, message: Option<&str>) -> Self {
         let needs_reauth = match source {
-            "trade-republic" => {
-                matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE"))
-                    || (code.is_none() && message == Some("AUTHENTICATION_ERROR"))
-            }
+            "trade-republic" if code.is_none() => message == Some("AUTHENTICATION_ERROR"),
             "revolut" => {
                 code == Some("SESSION_EXPIRED")
                     || (code.is_none() && message == Some("SESSION_EXPIRED"))
@@ -1002,16 +1057,12 @@ impl SourceSyncResult {
                     && (ends_with_provider_code(message, "1012")
                         || ends_with_provider_code(message, "1015"))
             }
-            "bourso" | "cmes" | "cic" | "corum" | "natixis" | "lbp" | "bnp" => {
-                matches!(code, Some("SESSION_EXPIRED" | "INVALID_CREDENTIALS"))
-            }
-            "louve" | "premiere-brique" => {
-                matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE"))
-            }
-            "bourse-direct" | "amundi" | "fortuneo" | "amex" | "simplefin" | "wise" => {
-                code == Some("SESSION_EXPIRED")
-            }
-            _ => false,
+            "louve" => matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE")),
+            "simplefin" | "wise" => code == Some("SESSION_EXPIRED"),
+            _ => SidecarBank::from_source(source).is_some_and(|bank| {
+                bank.parse(code)
+                    .is_some_and(|error| bank.needs_reauth(error))
+            }),
         };
         let (status, message) = if needs_reauth {
             (SyncStatus::NeedsReauth, "Reauthentication required")

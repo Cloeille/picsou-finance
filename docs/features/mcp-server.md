@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -286,6 +286,13 @@ sessions/credentials as the documented side effect of deleting a connection's la
   daily budget. The store is in-memory, like the other limiters, so a restart
   clears it — it stops an agent loop, it is not a durable PSD2 counter. Trade Republic has no
   last-sync column, so its status line says `lastSync=none`.
+- **Sofidy participates in full and broker sync.** It only reads positions with an active
+  session. The status tool lists typed bank connectors in member sync order. An expired
+  Sofidy session or an unreadable BNP or La Banque Postale session reports `NEEDS_REAUTH`.
+- **A queued import can still be recovering.** Full and broker sync use the
+  [shared retry policy](bank-sync.md#recovering-a-snapshot-after-a-brief-outage).
+  An eligible read can run a second time within the same job. Check
+  `get_sync_status` for the outcome.
 - **American Express participates in the same pipeline.** Its existing scheduled refresh and
   broker-tool refresh are preserved through `MemberSyncService`, immediately after Fortuneo and
   before IBKR. Full sync includes it once; `get_sync_status` exposes its queue/failure state and

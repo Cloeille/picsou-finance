@@ -17,6 +17,9 @@ green `make test-…` locally is the CI job. `make help` lists them.
 `make help` prints every target with its options (the `Makefile` is the source of truth). Notes
 the help does not carry:
 
+- `make new-connector NAME=example-savings` creates an isolated draft with
+  [shared connector components and synthetic tests](docs/features/bank-sync.md#starting-an-employee-savings-connector).
+  It does not register a bank or enable background imports.
 - `make dev` keeps its PostgreSQL container `picsou-db` between runs and generates the `JWT_SECRET` and
   `CRYPTO_ENCRYPTION_KEY` once, stored in it, so every checkout decrypts the same data. A
   `picsou-db` created by hand holds none: export the ones you ran it with. Exported values win.

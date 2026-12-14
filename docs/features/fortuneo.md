@@ -395,8 +395,8 @@ They must be deleted after diagnosis and must not be attached to public issues.
   orchestration and persistence.
 - `backend-rs/src/ledger/reconstruct.rs` — shared
   historical balance reconstruction.
-- `frontend/src/components/sync/FortuneoPanel.tsx` — shared authentication and
-  sync UI.
+- `frontend/src/components/sync/FortuneoPanel.tsx` — configures the shared
+  `SidecarSessionPanel` with Fortuneo’s six-digit code and investor-profile guidance.
 - `frontend/src/pages/sync/FortuneoTab.tsx` — dedicated sync page.
 
 ## Related documentation

@@ -1311,10 +1311,7 @@ impl NativeBourso {
                 status.as_u16()
             );
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                return Err(NativeError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "UPSTREAM_UNAVAILABLE",
-                ));
+                return Err(NativeError::unavailable(status, response.headers()));
             }
             return Err(NativeError::new(
                 StatusCode::BAD_GATEWAY,
@@ -1366,10 +1363,7 @@ impl NativeBourso {
         if status != StatusCode::OK {
             tracing::warn!("BoursoBank {kind} page failed (HTTP {})", status.as_u16());
             if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-                return Err(NativeError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "UPSTREAM_UNAVAILABLE",
-                ));
+                return Err(NativeError::unavailable(status, response.headers()));
             }
         }
         let text = read_text(response).await?;
@@ -1765,7 +1759,7 @@ fn http_err(err: reqwest::Error) -> NativeError {
         err.is_timeout(),
         err.is_connect()
     );
-    NativeError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE")
+    NativeError::request_failed(&err)
 }
 
 #[cfg(test)]

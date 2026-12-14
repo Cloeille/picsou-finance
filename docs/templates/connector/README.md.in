@@ -1,0 +1,93 @@
+# @label@ connector draft
+
+This starter covers one common case. A login and password start an SMS
+challenge. A six-digit code completes it. A saved session can read a list of
+employee savings plans in EUR without renewing its token. No bank has been
+registered. All fixtures are synthetic.
+
+## Run the adapter tests offline
+
+From the repository root, use a Python environment with the dependencies in
+`services/base/requirements.txt` and HTTPX.
+
+```sh
+PYTHONPATH=services/base python3 -m unittest discover -s connector-starters/@slug@/adapter -v
+```
+
+The test adapter lives in `adapter/test_main.py`. Never deploy it. Implement
+`Adapter` using the bank's authorised connection method and pass it to
+`create_connector`. Use the shared `PendingStore` for expiring challenges.
+The sidecar key protects the HTTP routes. Keep identifiers, passwords,
+codes, bank responses and session values out of logs and exceptions.
+Use declared errors such as `SESSION_EXPIRED` or `PORTFOLIO_INCOMPLETE`.
+A timeout alone gives no reason to expire the session.
+
+## Connect the backend
+
+1. Register `SidecarBank::@type@` in `backend-rs/src/ledger/sidecar.rs`, with
+   source `@slug@`, environment variable `@env@_AUTH_URL`, supported error
+   codes and explicit session-ending errors. Use `make new-migration` to
+   register the bank and its allowed errors on both engines. Check
+   `docs/decisions/2026-11-02-one-sidecar-session-table.md`.
+2. Put `backend/sync.rs` under `backend-rs/src/connectors/@key@/`. The
+   provider name must match the ledger constant and the UI account matcher.
+   Use `sync::template()` with the shared `sidecar::flow::initiate` and
+   `complete` helpers. See `backend-rs/src/connectors/amundi/mod.rs` for the
+   route, member, validation and rate-limit wiring. Require the code for this
+   SMS-only example. Keep the 5 routes under `/api/@slug@`.
+3. Connect `queue`, `find`, `clear` and `recover_interrupted` to the same
+   template. Use `SessionStatusResponse::of` for both sync and status.
+   `SavingsImport` handles plan validation and the atomic account write.
+   Replace it if the bank rotates the token, supplies another asset class or
+   needs history. A rotating read uses `read_rotating_snapshot` once.
+4. Place `backend/import_test.rs` in
+   `backend-rs/tests/integration/connectors/@key@.rs` and register the test
+   module in `tests/integration/connectors.rs`. Run
+   `make integration-backend TEST=connectors::@key@` on PostgreSQL, then
+   repeat with `DB=sqlite`. Cover partial data, expiry and replacement.
+5. Keep the connector on demand until a synthetic next-day run proves that
+   a stored session works without login. Register the dispatcher and decide
+   whether to include `@slug@` in `CANONICAL_ORDER`. Verify counts for both
+   a valid and expired session. Enable `repeatable` only for an idempotent
+   read. Never retry a password, code or token rotation.
+
+## Connect the frontend
+
+Follow `docs/conventions/frontend.md` under “Adding a browser-sidecar provider”.
+Use these entries in the corresponding registries.
+
+```ts
+// types/api.ts — narrow the error union to the declared bank codes.
+export type @type@SessionStatus = SidecarSessionStatusOf<@type@ErrorCode>
+export type @type@AuthInitResponse = SidecarAuthInitResponse<'SMS'>
+
+// features/sync/api.ts
+export const @id@Api = sidecarApi<@type@SessionStatus, @type@AuthInitResponse>('/@slug@')
+
+// features/sync/keys.ts, inside syncKeys
+@id@: () => [...syncKeys.all, '@id@'] as const,
+
+// features/sync/providers.ts, inside sidecarProviders then panelFields
+@id@: { queryKey: syncKeys.@id@(), refreshOnSuccess: PORTFOLIO_VIEWS, ...loginFlow(@id@Api) },
+@id@: { otp: [6, 6] },
+
+// lib/connector-report.ts — also add the slug to BANK_CONNECTOR_IDS
+@id@: '@slug@',
+
+// SyncAllModal.tsx — also add the icon
+useSidecarRow('@id@', '@label@'),
+```
+
+Move the pair in `frontend/` to `frontend/src/components/sync/@key@/`.
+Mount `@type@Panel` on the sync tab and in Add account. Provide the
+`sync.@id@` translations in all four languages. Verify that every supported
+error has an explanation, a next action and an allowlisted technical code.
+Run the generated panel test and the SyncAllModal tests. Check a failed
+first import and a later successful import before enabling the connector.
+
+## Real-bank verification
+
+Use a private installation. Record only the connector name, app version,
+account category, outcome and public error code. Confirm the expected
+accounts, totals, the next daily run and the absence of duplicates.
+Never share credentials, balances, screenshots, logs or session data.
