@@ -10,8 +10,10 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-// Desktop branch: the formatted text field, which is the one with the typing behaviour.
-vi.mock('@/hooks/use-touch-device', () => ({ useIsTouchDevice: () => false }))
+// Desktop branch by default: the formatted text field, which is the one with the typing
+// behaviour. A test flips it to check the switch to the native picker.
+const pointer = vi.hoisted(() => ({ touch: false }))
+vi.mock('@/hooks/use-touch-device', () => ({ useIsTouchDevice: () => pointer.touch }))
 
 const { DateInput } = await import('./DateInput')
 
@@ -20,6 +22,7 @@ const { DateInput } = await import('./DateInput')
 // same way, and day-first is the ordering this component's users actually type in.
 beforeEach(() => {
   document.documentElement.lang = 'fr'
+  pointer.touch = false
 })
 
 /** The real wiring: a parent that stores what the field emits and feeds it straight back. */
@@ -176,6 +179,21 @@ describe('DateInput', () => {
     fireEvent.change(input, { target: { value: '28/02/2027' } })
     expect(onValidityChange).toHaveBeenLastCalledWith(true)
     fireEvent.change(input, { target: { value: '' } })
+    expect(onValidityChange).toHaveBeenLastCalledWith(true)
+  })
+
+  // The native picker only holds a real date or nothing, so leaving the text field for it must
+  // lift an "invalid" left by half-typed text; otherwise a form would stay unable to save.
+  it('reports a usable value again once the field switches to the native picker', () => {
+    const onValidityChange = vi.fn()
+    const { rerender } = render(
+      <DateInput value="2026-12-01" onChange={() => {}} onValidityChange={onValidityChange} />,
+    )
+    fireEvent.change(field(), { target: { value: '31/02/2027' } })
+    expect(onValidityChange).toHaveBeenLastCalledWith(false)
+
+    pointer.touch = true
+    rerender(<DateInput value="2026-12-01" onChange={() => {}} onValidityChange={onValidityChange} />)
     expect(onValidityChange).toHaveBeenLastCalledWith(true)
   })
 })
