@@ -5,23 +5,29 @@ const t = (key: string) => key
 
 describe('sidecarErrorMessage', () => {
   it('explains how to unblock an investor-profile gate', () => {
-    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'INVESTOR_PROFILE_REQUIRED')).toBe(
+    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'request', 'INVESTOR_PROFILE_REQUIRED')).toBe(
       'sync.fortuneo.errors.investorProfileRequired'
     )
   })
 
   it('distinguishes an internal import failure from a bank outage', () => {
-    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'INTERNAL_ERROR')).toBe('sync.failure.internal')
-    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'UPSTREAM_UNAVAILABLE')).toBe('sync.fortuneo.errors.serverError')
+    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'sync', 'INTERNAL_ERROR')).toBe('sync.failure.internal')
+    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'sync', 'UPSTREAM_UNAVAILABLE')).toBe('sync.fortuneo.errors.serverError')
   })
 
   it('returns null for an unknown code so callers can fall back', () => {
-    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'SOMETHING_NEW')).toBeNull()
-    expect(sidecarErrorMessage(t, 'sync.fortuneo', null)).toBeNull()
+    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'request', 'SOMETHING_NEW')).toBeNull()
+    expect(sidecarErrorMessage(t, 'sync.fortuneo', 'request', null)).toBeNull()
   })
 })
 
 describe('formatSidecarError', () => {
+  it('only describes a failed import when the request was a sync', () => {
+    const error = { response: { status: 500, data: { code: 'INTERNAL_ERROR' } } }
+    expect(formatSidecarError(t, 'sync.bnp', error)).toBe('common.errors.serverError')
+    expect(formatSidecarError(t, 'sync.bnp', error, 'sync')).toBe('sync.failure.internal')
+  })
+
   it('maps rate limiting to the dedicated message', () => {
     expect(formatSidecarError(t, 'sync.fortuneo', { response: { status: 429 } })).toBe(
       'sync.fortuneo.errors.tooManyAttempts'

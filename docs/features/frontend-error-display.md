@@ -76,7 +76,10 @@ down the Accounts page.
 ### Direct bank connector failures
 
 `features/sync/sidecar-errors.ts` translates typed codes from requests and
-polled jobs. It gives local validation errors priority and keeps their report
+polled jobs. Only sync requests and failed import jobs use the import message
+for `INTERNAL_ERROR`. Sign-in, status checks and disconnects use the general
+server error and keep the technical code available.
+The panel gives local validation errors priority and keeps their report
 button hidden. A legacy problem detail is accepted only when the entire string
 is an allowlisted code. An unknown code falls back to a translated message.
 `ConnectorDiagnostic.tsx` uses the same code filter for the optional disclosure

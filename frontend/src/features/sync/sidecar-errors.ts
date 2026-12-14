@@ -80,9 +80,12 @@ interface Translate {
   (key: string, options: { minutes: number }): string
 }
 
-export function sidecarErrorMessage(t: Translate, prefix: string, code?: string | null) {
+// A sign-in, status check or disconnect can fail before any import exists.
+type Operation = 'request' | 'sync'
+
+export function sidecarErrorMessage(t: Translate, prefix: string, operation: Operation, code?: string | null) {
   const safe = sanitizeConnectorErrorCode(code)
-  if (safe === 'INTERNAL_ERROR') return t('sync.failure.internal')
+  if (safe === 'INTERNAL_ERROR') return t(operation === 'sync' ? 'sync.failure.internal' : 'common.errors.serverError')
   if (safe === 'MFA_TYPE_UNSUPPORTED' && prefix === 'sync.bnp') return t('sync.bnp.errors.mfaUnsupported')
   if (safe === 'RATE_LIMITED' && hasRetryDelay(prefix)) return t(`${prefix}.errors.rateLimited`)
   const suffix = ERROR_MESSAGE_SUFFIXES[safe]
@@ -93,17 +96,17 @@ function hasRetryDelay(prefix: string) {
   return ['sync.bnp', 'sync.lbp', 'sync.banquePopulaire', 'sync.caisseEpargne'].includes(prefix)
 }
 
-export function formatSidecarError(t: Translate, prefix: string, error: unknown, syncing = false) {
+export function formatSidecarError(t: Translate, prefix: string, error: unknown, operation: Operation = 'request') {
   const code = getErrorStatus(error) === 429 ? 'RATE_LIMITED' : extractTypedErrorCode(error)
   if (code === 'RATE_LIMITED' && hasRetryDelay(prefix)) {
     // BNP and LBP throttle imports separately. Asking the member to sign in again won't help.
-    const action = syncing && (prefix === 'sync.bnp' || prefix === 'sync.lbp') ? 'tooManySyncs' : 'rateLimited'
+    const action = operation === 'sync' && (prefix === 'sync.bnp' || prefix === 'sync.lbp') ? 'tooManySyncs' : 'rateLimited'
     const seconds = retryAfterSeconds(error)
     return seconds
       ? t(`${prefix}.errors.${action}RetryAfter`, { minutes: Math.ceil(seconds / 60) })
       : t(`${prefix}.errors.${action}`)
   }
-  return sidecarErrorMessage(t, prefix, code) ?? t(`${prefix}.errors.serverError`)
+  return sidecarErrorMessage(t, prefix, operation, code) ?? t(`${prefix}.errors.serverError`)
 }
 
 // A sync failure alone does not mean the session needs replacing.
@@ -141,15 +144,15 @@ export function useSidecarErrors(prefix: string, status: StatusQuery) {
   }, [i18n, prefix, translate])
   const state = useConnectorError()
   const formatError = useCallback((value: unknown) => formatSidecarError(t, prefix, value), [prefix, t])
-  const formatSyncError = useCallback((value: unknown) => formatSidecarError(t, prefix, value, true), [prefix, t])
-  const messageForCode = useCallback((code?: string | null) =>
-    sidecarErrorMessage(t, prefix, code) ?? t(`${prefix}.errors.serverError`), [prefix, t])
+  const formatSyncError = useCallback((value: unknown) => formatSidecarError(t, prefix, value, 'sync'), [prefix, t])
+  const messageForCode = useCallback((code?: string | null, operation: Operation = 'request') =>
+    sidecarErrorMessage(t, prefix, operation, code) ?? t(`${prefix}.errors.serverError`), [prefix, t])
 
   // Keep the text, code and report action on the same failure. A local validation
   // error takes precedence over a stale job and must never offer a public report.
   const failed = status.data?.syncStatus === 'FAILED'
   const statusError = status.isError ? formatError(status.error) : null
-  const visibleError = state.error ?? (failed ? messageForCode(status.data?.lastSyncError) : statusError)
+  const visibleError = state.error ?? (failed ? messageForCode(status.data?.lastSyncError, 'sync') : statusError)
   const visibleErrorCode = state.error ? state.errorCode
     : failed ? status.data?.lastSyncError
       : statusError ? extractTypedErrorCode(status.error) : null
