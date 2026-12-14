@@ -304,6 +304,30 @@ class SidecarWorkflowInventoryTest(unittest.TestCase):
         self.assertRegex(dockerfile, r"(?m)^USER amex$")
         self.assertRegex(dockerfile, r"chown -R amex:amex [^\n]*/data")
 
+    def test_the_admin_status_registry_expects_the_base_each_sidecar_is_built_on(self):
+        source = (ROOT / "backend-rs/src/admin/status.rs").read_text(encoding="utf-8")
+        bases = dict(re.findall(r'const (BASE_\w+): &str = "([\w-]+)";', source))
+        registry = source[source.index("const SIDECARS"):]
+        registry = registry[:registry.index("];")]
+        expected = {
+            name: bases[constant]
+            for name, constant in re.findall(r'"([\w-]+)",\s*(BASE_\w+)', registry)
+        }
+        self.assertTrue(expected)
+        for compose in (DOCKER_COMPOSE, SQLITE_COMPOSE):
+            services = _load(compose)["services"]
+            built = {
+                name: services[name]["build"]["args"]["SIDECAR_BASE"]
+                for name in expected
+                if name in services
+            }
+            with self.subTest(compose=compose.name):
+                self.assertEqual(built, {name: expected[name] for name in built})
+        for name, base in expected.items():
+            dockerfile = (ROOT / "services" / name / "Dockerfile").read_text(encoding="utf-8")
+            with self.subTest(dockerfile=name):
+                self.assertRegex(dockerfile, rf"(?m)^ARG SIDECAR_BASE=picsou-{re.escape(base)}$")
+
     def test_every_service_dockerfile_is_in_the_publish_matrix_exactly_once(self):
         workflow = _load(DOCKER_WORKFLOW)
         self.assertEqual(

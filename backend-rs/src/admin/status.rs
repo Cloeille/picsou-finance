@@ -69,7 +69,7 @@ const SIDECARS: &[(&str, &str, Sessions)] = &[
     ("fortuneo-auth", BASE_CHROMIUM, Sessions::Bank("FORTUNEO")),
     ("corum-auth", BASE_CHROMIUM, Sessions::Bank("CORUM")),
     ("lbp-auth", BASE_CHROMIUM, Sessions::Table("lbp_session")),
-    ("amex-auth", BASE_CAMOUFOX, Sessions::Bank("AMEX")),
+    ("amex-auth", BASE_PYTHON, Sessions::Bank("AMEX")),
     ("bnp-auth", BASE_CAMOUFOX, Sessions::Bank("BNP")),
     (
         "revolut-auth",
@@ -396,7 +396,7 @@ mod tests {
     fn native_webview_health_is_never_flagged_as_outdated() {
         let webview_ok = json!({ "status": "ok", "webview": true });
         assert!(health_issue(Some(&webview_ok), "bnp-auth", BASE_CAMOUFOX).is_none());
-        assert!(health_issue(Some(&webview_ok), "amex-auth", BASE_CAMOUFOX).is_none());
+        assert!(health_issue(Some(&webview_ok), "amex-auth", BASE_PYTHON).is_none());
         assert!(health_issue(Some(&webview_ok), "revolut-auth", BASE_CAMOUFOX).is_none());
 
         let docker_ok = json!({ "status": "ok", "base": "sidecar-camoufox" });
