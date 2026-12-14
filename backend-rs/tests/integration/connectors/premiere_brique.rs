@@ -558,3 +558,163 @@ async fn a_renewal_survives_rollback_of_the_account_write() {
         json!({"sessionState":"replacement"})
     );
 }
+
+fn operation(id: &str, kind: &str, amount: &str, at: &str) -> Value {
+    json!({
+        "operationId": id, "kind": kind, "label": format!("{kind} {id}"), "project": null,
+        "instalmentNumber": null, "method": null, "amountEur": n(amount), "status": "Réussi",
+        "succeeded": true, "executedAt": at
+    })
+}
+
+/// (description, amount) of the wallet's transactions, oldest first.
+async fn wallet_transactions(app: &TestApp) -> Vec<(String, Decimal)> {
+    let wallet = account(app, "premiere_brique_wallet").await.unwrap().0;
+    picsou::db::query_as(
+        "SELECT description, amount FROM transaction WHERE account_id = $1 ORDER BY date, id",
+    )
+    .bind(wallet)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+async fn category_of(app: &TestApp, description: &str) -> Option<String> {
+    picsou::db::query_scalar(
+        "SELECT c.slug FROM \"transaction\" t LEFT JOIN category c ON c.id = t.category_id \
+         WHERE t.description = $1",
+    )
+    .bind(description)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn wallet_operations_become_gross_transactions_and_taxes_once() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    // Before the sign-in: moving the clock afterwards would age its session.
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut operations = vec![
+        operation("top-up", "TOP_UP", "1000.00", "2026-12-01T10:00:00+01:00"),
+        operation(
+            "subscription",
+            "SUBSCRIPTION",
+            "-500.00",
+            "2026-12-02T10:00:00+01:00",
+        ),
+        operation(
+            "repayment",
+            "REPAYMENT",
+            "10.00",
+            "2026-12-06T05:47:00+01:00",
+        ),
+        operation("csg", "CSG_CRDS", "-1.00", "2026-12-06T05:47:01+01:00"),
+        operation("ir", "INCOME_TAX", "-0.70", "2026-12-06T05:47:01+01:00"),
+        // An hour old, its withholdings not in the export yet: written gross all the same.
+        operation("fresh", "REPAYMENT", "5.00", "2026-12-10T11:00:00+01:00"),
+    ];
+    let mut failed = operation("failed", "TOP_UP", "50.00", "2026-12-03T10:00:00+01:00");
+    failed["succeeded"] = json!(false);
+    failed["status"] = json!("Échec");
+    operations.push(failed);
+    operations[2]["project"] = json!("Projet Alpha 🏗️");
+    operations[2]["instalmentNumber"] = json!(2);
+    // The schedule's instalment of that rank, for the same gross amount: 8 € of it is capital.
+    let schedule = json!([{
+        "project": "Projet Alpha", "kind": "OPERATION", "number": 2, "status": "Payée",
+        "paid": true, "dueOn": "2026-12-06", "paidOn": "2026-12-06", "amountEur": n("10.00"),
+        "capitalOwedBeforeEur": n("100.00"), "interestEur": n("2.00"), "capitalEur": n("8.00"),
+        "bonusEur": n("0"), "penaltyEur": n("0"), "extended": false
+    }]);
+    let mut body = snapshot(vec![], "513.30", Some(vec![]));
+    body["walletOperations"] = json!(operations);
+    body["instalments"] = schedule;
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        wallet_transactions(&app).await,
+        [
+            ("TOP_UP top-up".to_owned(), d("1000.00")),
+            ("SUBSCRIPTION subscription".to_owned(), d("-500.00")),
+            ("REPAYMENT repayment (capital)".to_owned(), d("8.00")),
+            ("REPAYMENT repayment".to_owned(), d("2.00")),
+            ("CSG_CRDS csg · REPAYMENT repayment".to_owned(), d("-1.00")),
+            ("INCOME_TAX ir · REPAYMENT repayment".to_owned(), d("-0.70")),
+            ("REPAYMENT fresh".to_owned(), d("5.00")),
+        ]
+    );
+    // Money moved between the member's own accounts is not spending, nor income.
+    for moved in [
+        "TOP_UP top-up",
+        "SUBSCRIPTION subscription",
+        "REPAYMENT repayment (capital)",
+    ] {
+        assert_eq!(
+            category_of(&app, moved).await.as_deref(),
+            Some("virement-interne"),
+            "{moved}"
+        );
+    }
+    assert_ne!(
+        category_of(&app, "REPAYMENT repayment").await.as_deref(),
+        Some("virement-interne")
+    );
+    // What LPB withholds on a repayment is a tax.
+    for withheld in [
+        "CSG_CRDS csg · REPAYMENT repayment",
+        "INCOME_TAX ir · REPAYMENT repayment",
+    ] {
+        assert_eq!(
+            category_of(&app, withheld).await.as_deref(),
+            Some("impots"),
+            "{withheld}"
+        );
+    }
+
+    // The next read has the fresh repayment's withholdings: only they are new, nothing twice.
+    sidecar.reset().await;
+    operations.push(operation(
+        "csg-2",
+        "CSG_CRDS",
+        "-0.50",
+        "2026-12-10T11:00:01+01:00",
+    ));
+    operations.push(operation(
+        "ir-2",
+        "INCOME_TAX",
+        "-0.35",
+        "2026-12-10T11:00:01+01:00",
+    ));
+    let mut body = snapshot(vec![], "512.45", Some(vec![]));
+    body["walletOperations"] = json!(operations);
+    answer(&sidecar, "/portfolio", body.clone()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let written = wallet_transactions(&app).await;
+    assert_eq!(written.len(), 9, "{written:?}");
+    assert_eq!(
+        written[7..],
+        [
+            ("CSG_CRDS csg-2 · REPAYMENT fresh".to_owned(), d("-0.50")),
+            ("INCOME_TAX ir-2 · REPAYMENT fresh".to_owned(), d("-0.35"))
+        ]
+    );
+
+    // A read that does not add up to the balance writes no transaction.
+    sidecar.reset().await;
+    operations.push(operation(
+        "late",
+        "TOP_UP",
+        "20.00",
+        "2026-12-09T10:00:00+01:00",
+    ));
+    body["walletOperations"] = json!(operations);
+    body["walletReconciled"] = json!(false);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(wallet_transactions(&app).await.len(), 9);
+}

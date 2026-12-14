@@ -11,6 +11,7 @@
 //! wallet's balance.
 
 mod sync;
+mod wallet;
 
 use axum::Json as AxumJson;
 use axum::extract::State;

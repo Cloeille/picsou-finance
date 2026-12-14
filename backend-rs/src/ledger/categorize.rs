@@ -187,6 +187,9 @@ const DEFAULTS: &[DefaultCategory] = &[
 /// The slug of the default internal-transfer category.
 pub const TRANSFER_SLUG: &str = "virement-interne";
 
+/// The slug of the default taxes category.
+pub const TAX_SLUG: &str = "impots";
+
 /// The member's categories in display order, archived ones included or not.
 pub async fn categories_of_member<'e>(
     db: impl DbExec<'e>,

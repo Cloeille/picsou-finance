@@ -1,5 +1,5 @@
 //! SharedSidecarTransactionImportService: the EUR ledger import of the bank sidecars (Bnp,
-//! BoursoBank, Revolut). Keys are "prefix:sourceId" (or a synthetic content key); a legacy
+//! BoursoBank, Revolut, La Première Brique's wallet). Keys are "prefix:sourceId" (or a synthetic content key); a legacy
 //! row of the same content is kept as it is, its category included, instead of a new row.
 
 use std::collections::{HashMap, HashSet};
@@ -9,7 +9,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
 use super::bank_import::{collapse_whitespace, sha256_hex};
-use super::categorize::{self, CategorizationContext, TRANSFER_SLUG};
+use super::categorize::{self, CategorizationContext, TAX_SLUG, TRANSFER_SLUG};
 use super::decimal::{HALF_UP, set_scale};
 use super::model::{Account, CategoryKind, NewTransaction};
 use super::sidecar::SidecarTransaction;
@@ -32,22 +32,25 @@ pub enum SidecarProvider {
     Bnp,
     Bourso,
     Revolut,
+    PremiereBrique,
 }
 
 impl SidecarProvider {
-    pub const ALL: &'static [Self] = &[Self::Bnp, Self::Bourso, Self::Revolut];
+    pub const ALL: &'static [Self] =
+        &[Self::Bnp, Self::Bourso, Self::Revolut, Self::PremiereBrique];
 
     pub const fn key_prefix(self) -> &'static str {
         match self {
             Self::Bnp => "bnp",
             Self::Bourso => "bourso",
             Self::Revolut => "revolut",
+            Self::PremiereBrique => "premiere-brique",
         }
     }
 }
 
-/// Whether `key` carries a sidecar provider prefix (`"bnp:"`, `"bourso:"`, `"revolut:"`),
-/// derived from [`SidecarProvider::ALL`].
+/// Whether `key` carries a sidecar provider prefix (`"bnp:"`, `"bourso:"`, `"revolut:"`,
+/// `"premiere-brique:"`), derived from [`SidecarProvider::ALL`].
 pub fn is_sidecar_key(key: &str) -> bool {
     SidecarProvider::ALL.iter().any(|provider| {
         key.strip_prefix(provider.key_prefix())
@@ -161,17 +164,8 @@ pub async fn import(
         row.external_transaction_id = Some(stored_key.clone());
         row.native_currency = currency;
         categorize::auto_categorize(&mut row, ctx);
-        if provider == SidecarProvider::Revolut
-            && data
-                .kind
-                .as_deref()
-                .is_some_and(|k| k.eq_ignore_ascii_case("TRANSFER"))
-            && let Some(transfer) = ctx
-                .categories_by_slug
-                .get(TRANSFER_SLUG)
-                .filter(|c| c.kind == CategoryKind::Transfer)
-        {
-            row.category_id = Some(transfer.id);
+        if let Some(hinted) = hinted_category(provider, data.kind.as_deref(), ctx) {
+            row.category_id = Some(hinted);
         }
         pending.push(row);
         inserted += 1;
@@ -184,6 +178,32 @@ pub async fn import(
     }
     transactions::insert_batch(conn, &pending, now).await?;
     Ok(inserted)
+}
+
+/// The category a sidecar's own row kind settles: a move between the member's own accounts (a
+/// Revolut transfer, an LPB subscription or top-up) is not spending; a tax LPB withholds on a
+/// repayment is a tax. None when the member has no such category, or for any other kind.
+fn hinted_category(
+    provider: SidecarProvider,
+    kind: Option<&str>,
+    ctx: &CategorizationContext,
+) -> Option<i64> {
+    let kind = kind?;
+    let (slug, category_kind) = match provider {
+        SidecarProvider::Revolut | SidecarProvider::PremiereBrique
+            if kind.eq_ignore_ascii_case("TRANSFER") =>
+        {
+            (TRANSFER_SLUG, CategoryKind::Transfer)
+        }
+        SidecarProvider::PremiereBrique if kind.eq_ignore_ascii_case("TAX") => {
+            (TAX_SLUG, CategoryKind::Expense)
+        }
+        _ => return None,
+    };
+    ctx.categories_by_slug
+        .get(slug)
+        .filter(|c| c.kind == category_kind)
+        .map(|c| c.id)
 }
 
 fn currency_of(data: Option<&SidecarTransaction>, account: &Account) -> String {
@@ -258,6 +278,7 @@ mod tests {
                 SidecarProvider::Bnp => 0,
                 SidecarProvider::Bourso => 1,
                 SidecarProvider::Revolut => 2,
+                SidecarProvider::PremiereBrique => 3,
             };
             assert!(seen.insert(variant_id), "duplicate entry for {provider:?}");
             let prefix = provider.key_prefix();
@@ -272,7 +293,7 @@ mod tests {
                 "expected synthetic key for {prefix} to be recognised"
             );
         }
-        assert_eq!(seen.len(), 3);
+        assert_eq!(seen.len(), 4);
     }
 
     #[test]

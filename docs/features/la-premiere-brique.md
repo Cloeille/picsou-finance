@@ -46,7 +46,41 @@ up to its balance (`walletReconciled: false`), the subscription accounts with no
 as they were; a subscription whose project now has a loan is still adopted by it. The project key is
 the name lower-cased, letters, digits and single spaces only (the wallet's labels carry emoji the
 loans' names do not); its external id replaces the spaces with hyphens (`Le Sapin` →
-`premiere_brique_pending_le-sapin`). Loans and wallet operations are not imported as transactions yet.
+`premiere_brique_pending_le-sapin`). Loans are not imported as transactions.
+
+The wallet's successful operations become transactions on the wallet account, gross: the
+transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its kind,
+amount and execution time, numbered when several operations share all three, so an operation already
+stored is not written again. The key leaves the label out, unlike the sidecar's `operationId`: a
+label LPB rewords (a project renamed, an emoji added) does not make the whole history new again. LPB credits a repayment gross, then debits the
+CSG / CRDS and the income-tax advance (12.8 %) as operations of their own; each is a transaction of
+its own, in the taxes category (`impots`). Only the withholdings in the export are written, no rate
+is ever computed: a non-resident has none, a member exempted from the income-tax advance has no
+income-tax line, and neither is an error.
+
+The withholdings name no project. They are tied to their repayment by time, only to say in their
+label which repayment they were taken on (`CSG/CRDS · Remboursement mensualité nº3 liée au projet …`):
+LPB writes them a second after it on a live account, at worst hours later, always the same day.
+Taken in time order, each goes to the latest repayment of the same Paris day that has none of its
+kind yet; one with no such repayment (past midnight, or a second one of its kind), or with two
+repayments of one instant to choose from, keeps LPB's label alone. Pairing counts every operation that has not failed ("Échec"), so one LPB settles later
+changes no label; only "Réussi" operations are written. Only "Réussi" and "Échec" have been seen on
+a live account.
+
+Most of a repayment is the member's own capital coming back. When the schedule has a loan instalment
+(not a rental one, not seen on a live account yet) of the repayment's project (by project key) and
+rank for exactly its gross amount, paid or not yet marked so, the repayment is
+two transactions: the capital (`<key>:capital`, an internal transfer, like the subscription
+that lent it) and the rest, interest, bonus and penalty, gross (`<key>`), unless that rest is 0.
+Otherwise (an early repayment names no rank, or the amounts differ) it stays one gross transaction,
+an internal transfer too: it is mostly capital. Each instalment splits one repayment at most, and a
+repayment already stored whole is never split later, nor one stored split written whole, so none
+is counted twice.
+
+Subscriptions, their cancellations, top-ups and withdrawals are moves between the member's own
+accounts and get the internal-transfer category. When the operations do not
+add up to the balance within the sidecar's 5 cents (`walletReconciled` not true), none is written and
+a warning is logged: a missing line would shift the numbered keys of the identical lines after it.
 
 ### Sidecar
 
@@ -118,7 +152,8 @@ loan. One browser runs at a time.
 
 ### Key files
 
-- `backend-rs/src/connectors/premiere_brique/` — routes, sign-in, import strategy, account mapping
+- `backend-rs/src/connectors/premiere_brique/` — routes, sign-in, import strategy, account mapping;
+  `wallet.rs` turns the wallet operations into transactions
 - `backend-rs/migrations/V170__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V17__premiere_brique_sidecar_session.sql`
 - `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
 
@@ -172,7 +207,10 @@ loan. One browser runs at a time.
 ## Tests
 
 - `backend-rs/tests/integration/connectors/premiere_brique.rs` — sign-in, account mapping, subscription
-  becoming a loan, cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA
+  becoming a loan, cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA,
+  wallet transactions written gross and once, withholdings as taxes
+- `backend-rs/src/connectors/premiere_brique/wallet.rs` (unit tests) — pairing withholdings with
+  repayments, withholdings present or not, unsettled operations, the capital split
 - `frontend/src/demo/premiere-brique.test.ts` — demo-mode endpoints
 
 - `services/premiere-brique-auth/test_export_parser.py` — balances, late loans, schedule check, ids,
