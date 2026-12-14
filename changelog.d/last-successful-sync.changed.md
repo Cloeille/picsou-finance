@@ -1,0 +1,1 @@
+- **Sync all.** Direct bank connections now show the last successful import separately from a later failed attempt. A session renewal or a queued sync keeps the previous success visible.

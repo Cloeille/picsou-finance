@@ -1,6 +1,6 @@
 //! Native Yomoni assurance-vie connector: Cognito authentication (refresh token encrypted at rest)
-//! and JSON portfolio reads over HTTPS. Complete portfolio reads and reconciliation finish before
-//! opening a write transaction.
+//! and JSON portfolio reads over HTTPS. A rotated grant is saved before reading balances.
+//! Only a complete, reconciled portfolio opens the financial import transaction.
 
 mod client;
 
@@ -228,7 +228,7 @@ async fn finish_connect(
     .await?;
     let refresh = tokens
         .refresh_token
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| {
             AppError::status(
                 StatusCode::BAD_GATEWAY,
@@ -296,7 +296,7 @@ pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncRes
 }
 
 async fn resync(state: &AppState, member_id: i64) -> AppResult<usize> {
-    let current = load_session(&state.db, member_id)
+    let mut current = load_session(&state.db, member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Yomoni connection not found.".into()))?;
     if current.status == STATUS_REAUTH_REQUIRED {
@@ -306,7 +306,7 @@ async fn resync(state: &AppState, member_id: i64) -> AppResult<usize> {
             "Yomoni refused the stored session. Sign in again.",
         ));
     }
-    let result = refresh_and_import(state, member_id, &current).await;
+    let result = refresh_and_import(state, member_id, &mut current).await;
     if let Err(err) = &result {
         let status = if matches!(err, AppError::Coded { code, .. } if code == CODE_REAUTH_REQUIRED)
         {
@@ -329,7 +329,7 @@ async fn resync(state: &AppState, member_id: i64) -> AppResult<usize> {
 async fn refresh_and_import(
     state: &AppState,
     member_id: i64,
-    current: &Session,
+    current: &mut Session,
 ) -> AppResult<usize> {
     let refresh = state.crypto.decrypt(&current.refresh_token).map_err(|_| {
         tracing::error!("Yomoni: stored refresh token unreadable for member {member_id}");
@@ -347,25 +347,39 @@ async fn refresh_and_import(
         },
     )
     .await?;
+    // The old token may already be invalid. Commit a changed grant before reading
+    // balances so a failed read or a rolled-back snapshot cannot discard it.
+    if let Some(next) = tokens
+        .refresh_token
+        .filter(|s| !s.trim().is_empty() && *s != refresh)
+    {
+        let encrypted = state.crypto.encrypt(&next)?;
+        let revision = uuid::Uuid::new_v4().to_string();
+        let saved = db::query(
+            "UPDATE yomoni_connection SET refresh_token = $3, revision = $4, updated_at = $5 \
+             WHERE member_id = $1 AND revision = $2",
+        )
+        .bind(member_id)
+        .bind(&current.revision)
+        .bind(&encrypted)
+        .bind(&revision)
+        .bind(state.clock.now())
+        .execute(&state.db)
+        .await?;
+        if saved.rows_affected() != 1 {
+            return Err(superseded_sync());
+        }
+        // Both failure reporting and import must now target this revision.
+        current.revision = revision;
+        current.refresh_token = encrypted;
+    }
     let portfolio = client::fetch(
         &state.sync.yomoni.http,
         state.config.sync_url("yomoni-api"),
         &tokens.id_token,
     )
     .await?;
-    let encrypted = tokens
-        .refresh_token
-        .filter(|token| !token.is_empty())
-        .map(|token| state.crypto.encrypt(&token))
-        .transpose()?;
-    let contracts = commit_resync(
-        state,
-        member_id,
-        &current.revision,
-        encrypted.as_deref().unwrap_or(&current.refresh_token),
-        &portfolio,
-    )
-    .await?;
+    let contracts = commit_resync(state, member_id, &current.revision, &portfolio).await?;
     tracing::info!("Yomoni sync complete for member {member_id}: {contracts} contract(s) updated");
     Ok(contracts)
 }
@@ -426,7 +440,6 @@ async fn commit_resync(
     state: &AppState,
     member_id: i64,
     expected_revision: &str,
-    encrypted: &str,
     portfolio: &[Snapshot],
 ) -> AppResult<usize> {
     let mut tx = state.db.begin().await?;
@@ -435,14 +448,13 @@ async fn commit_resync(
     let next_revision = uuid::Uuid::new_v4().to_string();
     let claimed = db::query(
         "UPDATE yomoni_connection \
-         SET refresh_token = $2, revision = $5, status = 'CONNECTED', last_synced_at = $3, updated_at = $3 \
+         SET revision = $2, status = 'CONNECTED', last_synced_at = $3, updated_at = $3 \
          WHERE member_id = $1 AND revision = $4",
     )
     .bind(member_id)
-    .bind(encrypted)
+    .bind(&next_revision)
     .bind(now)
     .bind(expected_revision)
-    .bind(&next_revision)
     .execute(&mut tx)
     .await?;
     if claimed.rows_affected() != 1 {

@@ -40,6 +40,7 @@ from export_parser import (
 )
 from fastapi import HTTPException
 from picsou_sidecar import configure_logging, create_app, proxy_from_env
+from picsou_sidecar.renewal import RenewalOnly, renewal_or_raise, renewed_cookies
 from playwright.async_api import (
     Browser,
     BrowserContext,
@@ -551,8 +552,7 @@ def sign_in_refusal(messages: str) -> HTTPException:
 
 
 async def _refreshed_session(context: BrowserContext, previous: str) -> str:
-    """The session after a read, or the one the read started with when the browser died since:
-    the loans are read already, and the cookies sent stay valid for the next read."""
+    """Keep the last confirmed state if the browser closed after the export."""
     try:
         return await _session_state(context)
     except PlaywrightError:
@@ -760,16 +760,26 @@ def _today() -> date:
     return datetime.now(PARIS).date()
 
 
-@app.post("/portfolio", response_model=PortfolioPayload)
-async def portfolio(req: SessionRequest) -> dict:
+def _first_party(cookie: dict) -> bool:
+    domain = cookie["domain"].lstrip(".")
+    return domain == "lapremierebrique.fr" or domain.endswith(".lapremierebrique.fr")
+
+
+@app.post("/portfolio", response_model=PortfolioPayload | RenewalOnly)
+async def portfolio(req: SessionRequest) -> dict | RenewalOnly:
     """Every loan and the wallet, read in one browser session, with the refreshed session."""
     storage_state = _decode_session(req.sessionState)
+    replacement = None
     camoufox: AsyncCamoufox | None = None
     browser: Browser | None = None
     context: BrowserContext | None = None
     try:
         camoufox, browser, context, page = await _open(storage_state)
         wallet = await _wallet_balance(page)
+        # A readable wallet confirms the session before either export can fail.
+        renewed = await renewed_cookies(context, storage_state["cookies"], in_scope=_first_party)
+        if renewed:
+            replacement = json.dumps({"cookies": renewed}, separators=(",", ":"))
         portfolio_file = await _download_export(page, context, INVESTMENTS_URL, "#export-button")
         snapshot = parse_portfolio_export(portfolio_file, _today())
         if not snapshot.pop("scheduleMatches"):
@@ -793,17 +803,17 @@ async def portfolio(req: SessionRequest) -> dict:
             ),
             # Complete only when both exports were read.
             snapshotComplete=operations is not None,
-            sessionState=await _refreshed_session(context, req.sessionState),
+            sessionState=await _refreshed_session(context, replacement or req.sessionState),
         )
         return PortfolioPayload.model_validate(snapshot).model_dump()
     except PortfolioFormatError as exc:
         log.warning("LPB export rejected (code=%s)", exc.code)
-        raise HTTPException(status_code=502, detail=exc.code) from exc
-    except ValidationError as exc:
-        raise HTTPException(status_code=502, detail="INVALID_DATA") from exc
-    except HTTPException:
-        raise
+        return renewal_or_raise(replacement, HTTPException(status_code=502, detail=exc.code))
+    except ValidationError:
+        return renewal_or_raise(replacement, HTTPException(status_code=502, detail="INVALID_DATA"))
+    except HTTPException as exc:
+        return renewal_or_raise(replacement, exc)
     except Exception as exc:
-        raise _browser_failure(exc, "portfolio read") from exc
+        return renewal_or_raise(replacement, _browser_failure(exc, "portfolio read"))
     finally:
         await _close_resources(context, browser, camoufox)

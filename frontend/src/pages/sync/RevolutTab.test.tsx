@@ -57,7 +57,12 @@ describe('RevolutTab', () => {
   it('shows the phone and passcode form in Web/Docker mode', async () => {
     renderTab()
     expect(await screen.findByLabelText(/sync\.revolut\.phone/)).toBeInTheDocument()
-    expect(screen.getByLabelText(/sync\.revolut\.passcode/)).toBeInTheDocument()
+    const passcode = screen.getByLabelText(/sync\.revolut\.passcode/)
+    expect(passcode).toBeInTheDocument()
+    expect(passcode).toHaveAttribute('type', 'password')
+    expect(passcode).toHaveAttribute('inputmode', 'numeric')
+    fireEvent.change(passcode, { target: { value: '00x12' } })
+    expect(passcode).toHaveValue('0012')
     expect(screen.queryByText('sync.revolut.webview.connect')).toBeNull()
   })
 

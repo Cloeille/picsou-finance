@@ -17,7 +17,7 @@ from typing import Any
 from typing import Literal
 
 from fastapi import HTTPException
-from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, proxy_from_env
+from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail, proxy_from_env, upstream_unavailable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from playwright.async_api import (
     Browser,
@@ -616,7 +616,7 @@ async def positions(req: PositionsRequest) -> list[PlanPayload]:
         if not response.ok:
             log.warning("Amundi positions request failed (status=%d)", response.status)
             if response.status == 429 or response.status >= 500:
-                raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+                raise upstream_unavailable(response.status, has_retry_after="retry-after" in response.headers)
             # A 404/400 means the endpoint moved or the query contract changed --
             # exactly how `positionsFonds` failed before it was corrected. Calling
             # that "incomplete plans" points the operator at the wrong cause.

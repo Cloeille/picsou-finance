@@ -1172,34 +1172,38 @@ export interface YomoniSyncResponse {
   contracts: number
 }
 
+interface SidecarSyncTimes {
+  /** End of the latest attempt, including failures. Cleared when the next job is queued. */
+  lastSyncCompletedAt: string | null
+  /** Last committed import on this session. Omitted on older servers or before the first success. */
+  lastSuccessfulSyncAt?: string | null
+}
+
 /**
  * Session status every browser-sidecar provider answers with: a failed sync
  * carries one of the provider's error codes, any other state carries none.
  * `Extra` adds the fields only some providers report.
  */
-export type SidecarSessionStatusOf<ErrorCode extends string, Extra extends object = object> = Extra &
+export type SidecarSessionStatusOf<ErrorCode extends string, Extra extends object = object> = Extra & SidecarSyncTimes &
   (
     | {
         isActive: boolean
         lastSyncStartedAt: string | null
-        lastSyncCompletedAt: string | null
         syncStatus: 'FAILED'
         lastSyncError: ErrorCode
       }
     | {
         isActive: boolean
         lastSyncStartedAt: string | null
-        lastSyncCompletedAt: string | null
         syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS'
         lastSyncError: null
       }
   )
 
 /** What the shared panel and the status poll read from any provider's session status. */
-export interface SidecarSessionStatus {
+export interface SidecarSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
-  lastSyncCompletedAt: string | null
   lastSyncError: string | null
   /** Set by providers that can log in again from stored credentials. */
   canReconnect?: boolean
@@ -1306,11 +1310,10 @@ export type CaisseEpargneErrorCode =
   | 'INTERNAL_ERROR'
 
 /** Mirrors `CaisseEpargneSyncService.SessionStatusResponse`. */
-export interface CaisseEpargneSessionStatus {
+export interface CaisseEpargneSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: CaisseEpargneErrorCode | null
   unsupported: CaisseEpargneUnsupportedContract[]
   unsupportedCount: number
@@ -1400,11 +1403,10 @@ export interface LbpUnsupportedProduct {
 }
 
 /** Mirrors `LbpSyncService.SessionStatusResponse`. */
-export interface LbpSessionStatus {
+export interface LbpSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: LbpErrorCode | null
   unsupported: LbpUnsupportedProduct[]
   unsupportedCount: number
@@ -1471,11 +1473,10 @@ export interface BnpUnsupportedProduct {
 }
 
 /** Mirrors `BnpSyncService.SessionStatusResponse`. */
-export interface BnpSessionStatus {
+export interface BnpSessionStatus extends SidecarSyncTimes {
   isActive: boolean
   syncStatus: 'IDLE' | 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILED'
   lastSyncStartedAt: string | null
-  lastSyncCompletedAt: string | null
   lastSyncError: BnpErrorCode | null
   unsupported: BnpUnsupportedProduct[]
   unsupportedCount: number

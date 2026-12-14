@@ -1,5 +1,5 @@
 //! CaisseEpargneController and CaisseEpargneSyncService (track T6): the BPCE keypad login with
-//! the customer's identifier, and the on-demand import of the shared BPCE engine.
+//! the customer's identifier, and the shared BPCE import.
 
 use std::sync::LazyLock;
 
@@ -17,7 +17,7 @@ use crate::http::rate_limit::policies;
 use crate::ledger::sidecar::SidecarBank;
 use crate::routes::Routes;
 
-static BANK: Bank = Bank {
+pub(crate) static BANK: Bank = Bank {
     codes: SidecarBank::CaisseEpargne,
     prefix: crate::ledger::providers::CAISSE_EPARGNE_ID_PREFIX,
     auth_policy: &policies::CAISSE_EPARGNE_AUTH,

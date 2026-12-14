@@ -504,3 +504,57 @@ async fn an_unreconciled_wallet_leaves_the_subscriptions_as_they_were() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn verified_cookie_renewal_survives_failed_collection() {
+    super::support::check_cookie_renewal(BANK, URL, "/portfolio", None, ".lapremierebrique.fr")
+        .await;
+}
+
+#[tokio::test]
+async fn a_renewal_survives_rollback_of_the_account_write() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    store_session(&app, BANK, owner, "before").await;
+    let db = &app.state.db;
+    // Force a rollback after the accounts were written, in the same transaction
+    // as the SUCCESS transition. A replacement cookie is already valid by then.
+    db.execute_batch(if db.is_sqlite() {
+        "CREATE TRIGGER refuse_commit BEFORE UPDATE ON sidecar_session \
+         WHEN NEW.sync_status = 'SUCCESS' BEGIN SELECT RAISE(ABORT, 'commit failed'); END;"
+    } else {
+        "CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'commit failed'; END $$; \
+         CREATE TRIGGER refuse_commit BEFORE UPDATE ON sidecar_session \
+         FOR EACH ROW WHEN (NEW.sync_status = 'SUCCESS') EXECUTE FUNCTION refuse_commit();"
+    })
+    .await
+    .unwrap();
+    let mut body = snapshot(vec![], "41", None);
+    body["sessionState"] = json!("replacement");
+    answer(&sidecar, "/portfolio", body).await;
+    let failed = sync(&app, &client).await;
+    assert_eq!(failed["lastSyncError"], "INTERNAL_ERROR");
+    assert_eq!(failed["isActive"], true);
+    assert_eq!(
+        super::support::count(&app, "SELECT count(*) FROM account").await,
+        0
+    );
+    db.execute_batch(if db.is_sqlite() {
+        "DROP TRIGGER refuse_commit"
+    } else {
+        "DROP TRIGGER refuse_commit ON sidecar_session"
+    })
+    .await
+    .unwrap();
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", snapshot(vec![], "42", None)).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let requests = sidecar.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].body_json::<Value>().unwrap(),
+        json!({"sessionState":"replacement"})
+    );
+}

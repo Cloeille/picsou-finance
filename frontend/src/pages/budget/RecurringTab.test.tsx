@@ -95,3 +95,13 @@ it('tells the user that expenses are negative and income positive, without an ex
   expect(amountInput).toHaveAccessibleDescription('budget.recurring.amountHint')
   expect(amountInput).not.toHaveAttribute('placeholder')
 })
+
+it('lets the next-due and category cells shrink so the two-column row does not overlap on narrow screens', () => {
+  render(<RecurringTab />)
+  fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.add' }))
+
+  // A grid cell's default min-width is its content's; a native date input on iOS is wider than half
+  // the dialog, so without min-w-0 the Next due cell pushes into the Category cell.
+  expect(document.getElementById('rec-due')?.parentElement).toHaveClass('min-w-0')
+  expect(document.getElementById('rec-cat')?.parentElement).toHaveClass('min-w-0')
+})

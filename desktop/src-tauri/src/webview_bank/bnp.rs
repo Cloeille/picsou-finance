@@ -720,15 +720,19 @@ impl BnpWebviewManager {
     }
 
     /// Serves `POST /accounts` using either the fresh in-memory WebView snapshot or stored cookies.
-    pub async fn accounts(&self, session_state: &str) -> Result<AccountsResponse, ApiError> {
+    pub async fn accounts(
+        &self,
+        session_state: &str,
+    ) -> Result<super::renewal::Read<AccountsResponse>, ApiError> {
+        use super::renewal::{Read, checkpoint};
         let decoded = decode_session_state(session_state)?;
         if let Some((accounts, unsupported)) = self.take_cached_snapshot(session_state) {
-            return Ok(AccountsResponse {
+            return Ok(Read::Complete(AccountsResponse {
                 brand: decoded.brand.name.to_owned(),
                 accounts,
                 unsupported,
                 session_state: session_state.to_owned(),
-            });
+            }));
         }
         if decoded.cookies.is_empty() {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
@@ -738,7 +742,7 @@ impl BnpWebviewManager {
             .landing
             .clone()
             .unwrap_or_else(|| decoded.brand.site.to_owned());
-        let jar = Arc::new(Mutex::new(decoded.cookies));
+        let jar = Arc::new(Mutex::new(decoded.cookies.clone()));
 
         // Probe session first via InfosClient, matching services/bnp-auth/bank.py.
         let info = self
@@ -748,12 +752,19 @@ impl BnpWebviewManager {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED"));
         }
 
-        let (accounts, unsupported) = fetch_snapshot_with(|method, path, body| {
+        let confirmed = checkpoint(&decoded.cookies, &jar).and_then(|cookies| {
+            encode_session(decoded.brand, cookies, decoded.landing.as_deref()).ok()
+        });
+        let (accounts, unsupported) = match fetch_snapshot_with(|method, path, body| {
             let host = host.clone();
             let jar = Arc::clone(&jar);
             async move { self.http_fetch_json(&host, &jar, method, path, body).await }
         })
-        .await?;
+        .await
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) => return Read::failed(error, confirmed),
+        };
 
         let updated_cookies = jar
             .lock()
@@ -763,14 +774,14 @@ impl BnpWebviewManager {
             .cloned()
             .collect();
         let next_state = encode_session(decoded.brand, updated_cookies, Some(&host))
-            .unwrap_or_else(|_| session_state.to_owned());
+            .unwrap_or_else(|_| confirmed.unwrap_or_else(|| session_state.to_owned()));
 
-        Ok(AccountsResponse {
+        Ok(Read::Complete(AccountsResponse {
             brand: decoded.brand.name.to_owned(),
             accounts,
             unsupported,
             session_state: next_state,
-        })
+        }))
     }
 
     async fn http_fetch_json(

@@ -1837,6 +1837,24 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
         .await;
     let (uid, mid) = app.create_member("sync-alice", "pass12345678").await;
 
+    let last_success = app.state.clock.now() - chrono::Duration::days(1);
+    for (bank, code) in [
+        ("SOFIDY", "SESSION_EXPIRED"),
+        ("BNP", "INVALID_SESSION_STATE"),
+    ] {
+        picsou::db::query(
+            "INSERT INTO sidecar_session (bank, member_id, session_state, is_active, sync_status, last_sync_error, last_sync_completed_at, last_successful_sync_at) \
+             VALUES ($1, $2, 'unused-state', false, 'FAILED', $3, $4, $5)",
+        )
+        .bind(bank)
+        .bind(mid)
+        .bind(code)
+        .bind(app.state.clock.now())
+        .bind(last_success)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
     // Seed a Wise connection in REAUTH_REQUIRED and an Enable Banking requisition in
     // ENABLE_BANKING_NO_ACCOUNTS to check get_sync_status.
     picsou::db::query(
@@ -1896,6 +1914,25 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
     // get_sync_status: includes all sources, reports Wise and Enable Banking NO_ACCOUNTS as
     // NEEDS_REAUTH, never leaks secrets.
     let status = mcp.call_tool_ok(2, "get_sync_status", json!({})).await;
+    for &source in picsou::sync::member_sync::CANONICAL_ORDER {
+        if picsou::ledger::sidecar::SidecarBank::from_source(source).is_some() {
+            assert_eq!(
+                status
+                    .lines()
+                    .filter(|l| l.starts_with(&format!("{source}:")))
+                    .count(),
+                1,
+                "{source}"
+            );
+        }
+    }
+    assert!(status.contains("sofidy: NEEDS_REAUTH"));
+    assert!(status.contains("bnp: NEEDS_REAUTH"));
+    assert!(status.contains(&format!(
+        "bnp: NEEDS_REAUTH lastSync={}",
+        last_success.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+    )));
+    assert!(!status.contains("unused-state"));
     assert!(status.contains("wise: NEEDS_REAUTH"));
     assert!(status.contains("reauth=true"));
     let eb_line = status
@@ -1933,6 +1970,9 @@ async fn sync_and_oauth2_tools_enforce_cooldown_and_session_introspection() {
         let out = mcp.call_tool_ok(step, tool, json!({})).await;
         if tool == "trigger_broker_sync" {
             assert!(out.contains("yomoni: SKIPPED_NOT_CONNECTED"), "{out}");
+            assert!(out.contains("sofidy: NEEDS_REAUTH"), "{out}");
+            assert!(out.contains("bnp: NEEDS_REAUTH"), "{out}");
+            assert!(!out.contains("unused-state"));
         }
         assert!(
             !out.contains("cooldown"),

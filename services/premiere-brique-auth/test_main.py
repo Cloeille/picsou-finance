@@ -486,6 +486,28 @@ class EndpointTest(unittest.TestCase):
         self.assertFalse(body["snapshotComplete"])
         self.assertIsNone(body["pendingSubscriptions"])
 
+    def test_a_wallet_renewal_survives_an_export_failure_but_never_an_expiry(self):
+        cookie = {"name": "s", "value": "original", "domain": ".lapremierebrique.fr", "path": "/"}
+        session = json.dumps({"cookies": [cookie]})
+        context = self.open.return_value[2]
+        for status, code in ((502, "UPSTREAM_UNAVAILABLE"), (401, "SESSION_EXPIRED"), (403, "CAPTCHA_BLOCKED")):
+            context.cookies.return_value = [dict(cookie, value="renewed")]
+
+            async def fail_export(*args):
+                context.cookies.return_value = [dict(cookie, value="error-page")]
+                raise HTTPException(status_code=status, detail=code)
+
+            with self.subTest(code=code), patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("0"))), \
+                    patch.object(main, "_download_export", fail_export):
+                response = self.post("/portfolio", {"sessionState": session})
+                if status != 502:
+                    self.assertEqual((response.status_code, response.json()), (status, {"detail": code}))
+                    continue
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(set(response.json()), {"sessionState", "collectionError"})
+                self.assertEqual(response.json()["collectionError"], code)
+                self.assertEqual(json.loads(response.json()["sessionState"]), {"cookies": [dict(cookie, value="renewed")]})
+
     def test_an_expired_session_during_the_wallet_export_fails_the_read(self):
         expired = HTTPException(status_code=401, detail="SESSION_EXPIRED")
         with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("0"))), \
@@ -501,6 +523,17 @@ class EndpointTest(unittest.TestCase):
             response = self.post("/portfolio", {"sessionState": '{"cookies": [{"name": "old"}]}'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["sessionState"], '{"cookies": [{"name": "old"}]}')
+        self.assertEqual(len(response.json()["loans"]), 1)
+
+    def test_browser_loss_after_export_keeps_the_verified_wallet_session(self):
+        cookie = {"name": "s", "value": "original", "domain": "lapremierebrique.fr"}
+        renewed = dict(cookie, value="renewed")
+        self.open.return_value[2].cookies.side_effect = [[renewed], main.PlaywrightError("Target closed")]
+        with patch.object(main, "_wallet_balance", AsyncMock(return_value=Decimal("0"))), \
+                patch.object(main, "_download_export", AsyncMock(side_effect=[export_bytes(), wallet_export()])):
+            response = self.post("/portfolio", {"sessionState": json.dumps({"cookies": [cookie]})})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.json()["sessionState"]), {"cookies": [renewed]})
         self.assertEqual(len(response.json()["loans"]), 1)
 
     def test_loans_that_disagree_with_the_schedule_are_not_returned(self):
