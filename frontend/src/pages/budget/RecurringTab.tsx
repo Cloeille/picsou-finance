@@ -87,13 +87,13 @@ function RecurringForm({ open, onOpenChange }: {
               placeholder="NETFLIX.COM" />
           </div>
           <div className="grid grid-cols-2 items-end gap-4">
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="rec-amount">{t('budget.recurring.amount')}</Label>
               <NumericInput id="rec-amount" inputMode="text" value={amount}
                 aria-describedby="rec-amount-hint"
                 onChange={(e) => setAmount(e.target.value)} />
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="rec-cadence">{t('budget.recurring.cadence')}</Label>
               <NativeSelect id="rec-cadence" value={cadence}
                 onChange={(e) => setCadence(e.target.value as RecurringCadence)}
@@ -106,11 +106,11 @@ function RecurringForm({ open, onOpenChange }: {
           </div>
           <p id="rec-amount-hint" className="-mt-2 text-sm text-muted-foreground">{t('budget.recurring.amountHint')}</p>
           <div className="grid grid-cols-2 items-end gap-4">
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="rec-due">{t('budget.recurring.nextDue')}</Label>
               <DateInput id="rec-due" value={nextDueDate} onChange={setNextDueDate} />
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="rec-cat">{t('budget.recurring.category')}</Label>
               <NativeSelect id="rec-cat" value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
