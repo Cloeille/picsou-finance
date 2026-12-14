@@ -4,7 +4,7 @@ import { useAddSnapshot } from '@/features/accounts/hooks'
 import { extractErrorMessage } from '@/lib/errors'
 import { localeFromLanguage, parseAmount, capitalizeFirst } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { Label } from '@/components/ui/label'
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter
@@ -142,7 +142,7 @@ function MonthEndForm({ accountId, history, amountOwed, onClose }: MonthEndFormP
               >
                 {label}
               </Label>
-              <NumericInput
+              <PrivateAmountInput
                 id={`month-${key}`}
                 value={values[key] ?? ''}
                 onChange={e => handleChange(key, e.target.value)}

@@ -35,6 +35,8 @@
     "category": "Category",
     "notFound": "Elemento no encontrado.",
     "actionsFor": "Acciones para {{name}}",
+    "showAmount": "Mostrar importe",
+    "hideAmount": "Ocultar importe",
     "fileSize": {
       "B": "{{value}} B",
       "KB": "{{value}} KB",

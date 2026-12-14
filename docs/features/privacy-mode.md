@@ -1,6 +1,6 @@
 # Feature: Privacy mode (hiding amounts)
 
-> Last updated: 2026-10-31
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -10,7 +10,8 @@ build-time flag meant for the public deployment, and it therefore shows an insta
 not yours.
 
 Privacy mode is the opposite — the real app, the real structure, no figures. An eye button beside
-the sidebar logo replaces every amount with a fixed-length mask, chart scales included.
+the sidebar logo replaces every amount with a fixed-length mask, chart scales and the amounts an
+edit form opens with included.
 
 ## How it works
 
@@ -28,6 +29,11 @@ i18n locale ─────────────────────┘
 axes, hand-rolled tooltips, an amount interpolated into a translated sentence — call `useMoney()`
 themselves.
 
+An edit form prefills an `<input>`, which no formatter reaches. Its amount fields are
+`PrivateAmountInput` (`PrivateAmountField` under react-hook-form): masked like a displayed
+amount, readable once the member clicks, tabs or types into the field, or presses its eye button. See
+[Edit forms](#edit-forms).
+
 The budget allocation donut's centre total also uses `money.compact()`, with at most one
 fraction digit. The amount and its currency form one centered label, so the locale owns symbol
 placement and the entire total responds immediately to the privacy toggle.
@@ -39,6 +45,7 @@ placement and the entire total responds immediately to the privacy toggle.
   (an amount given without a currency is formatted in the store's `referenceCurrency`)
 - `frontend/src/components/shared/CurrencyDisplay.tsx` — the default path, plus the `publicQuote` opt-out
 - `frontend/src/components/shared/MoneyChartTooltip.tsx` — for charts that relied on the shadcn default
+- `frontend/src/components/shared/PrivateAmountInput.tsx` — the amount field of edit forms, and its react-hook-form binding
 - `frontend/src/stores/app-store.ts` — `hideAmounts`, `toggleHideAmounts`, `setHideAmounts`
 - `frontend/src/components/layout/AppSidebar.tsx` — the eye button
 - `frontend/src/pages/settings/SettingsPage.tsx` — the second entry point, reachable on mobile
@@ -51,16 +58,50 @@ placement and the entire total responds immediately to the privacy toggle.
 | Chart Y-axis scales | A curve plus its scale gives the magnitude away as surely as the number does |
 | Holding quantities | A quote is public, so quantity × price reconstitutes the line |
 | `principal` / `interest` in positions | They are decompositions of the quantity, not separate money |
+| Amounts an edit form opens with (`PrivateAmountInput`) | Opening Edit during a demo, to show the feature, is not a request to read the figure. One click must not undo the mode |
+| The live total in `AddTransactionModal` | It is quantity × price: with the quantity masked, showing the total would give it back |
 
 | Visible | Why |
 |---|---|
 | Percentages, /100 scores, coverage ratios | No amount can be derived, and they are what a demo is about |
 | Unit prices — current quote and average buy-in (`publicQuote`) | Published information; with the quantity masked they say nothing about the position |
 | Counts, dates, tickers, account names | Not amounts |
-| **Input values** (`NumericInput` in the goal, property and target forms) | Masking what someone is typing makes the form unusable. An open edit form is an explicit intent to read the figure |
-| **The live total in `AddTransactionModal`** | It is quantity × price as they are being typed — both operands are already on screen, so masking the product protects nothing. The only authorised caller of `formatCurrencyUnmasked` |
+| **The amount field being edited**, after a click, Tab or keystroke in it, or with its eye button pressed | Nobody can edit a number they cannot read |
+| Rates, percentages and unit prices in forms (plain `NumericInput`) | Same rule as on display: no amount can be derived from them |
 
 Placeholders in the goal calendar *are* masked: they are display-only, unlike a value being edited.
+
+## Edit forms
+
+Until 2026-12 input values were deliberately left in clear: masking what someone types makes the
+form unusable. A review of the recurring-payment edit form pointed out what that cost: the stored
+amount appeared as soon as Edit opened, in every edit form. `PrivateAmountInput` keeps both
+properties.
+
+- **Masked at rest.** A field holding a value shows `AMOUNT_MASK`, the same fixed-length token as
+  a displayed amount. An empty field stays empty: it hides nothing.
+- **Revealed by a gesture.** A click, a tap, Tab or a key that edits shows the figure; blur masks
+  it again. Focus alone does not: a Radix dialog focuses its first field when it opens, so the
+  envelope and month-end forms would open with their figure on screen. Escape, Enter and modifier
+  keys do not reveal either, so closing or submitting never flashes the figure. The eye button
+  inside the field keeps it shown, which is the only way to read a disabled field (a synced
+  holding's quantity) and the way to compare two fields.
+- **The mask is display only.** It replaces the input's value, so the real digits are not in the
+  DOM, but the form's state keeps the real text, so a save that leaves the field untouched submits
+  the stored amount. `onChange` is withheld while the mask shows: a drop or an autofill reaching
+  the masked field cannot write the mask into the form.
+- **react-hook-form.** `register` cannot drive it, because an uncontrolled input is its own value.
+  `PrivateAmountField` binds it through `useController`: the form holds the parsed number, the
+  field the text being typed ("12," parses to 12 and must survive the keystroke).
+
+Covered: envelope limit, transaction (amount, quantity, fees, live total), account balance and
+loan figures, month-end balances, holding quantity and total invested, property acquisition
+figures, SCPI share count, peer loan principal, planned monthly amount and repayment, goal target,
+monthly amount and allocations, goal calendar override and manual contribution, profile incomes
+and savings capacity, savings ceiling, essential expenses of the allocation targets.
+
+Create-only forms (new property, new SCPI, new recurring payment) keep `NumericInput`: they open
+empty, so there is no stored figure to hide.
 
 ## Technical choices
 
@@ -72,6 +113,8 @@ Placeholders in the goal calendar *are* masked: they are display-only, unlike a 
 | Keeping the currency symbol and the sign in the mask | `***** €` reads as "an amount, hidden"; a bare `*****` reads as a rendering fault. The sign states a direction, not a magnitude, and the visible percentages give that away anyway | Masking the whole string |
 | Masked axis ticks rather than a hidden axis | Every `<YAxis>` already carries an explicit `width`, so masked ticks shift nothing, the grid keeps its lines, and the mask is the only in-frame evidence of redaction on a cropped screen-share | `<YAxis hide>` |
 | A second toggle in Settings | The sidebar is `hidden md:flex`, so the eye button does not exist on mobile — where shoulder-surfing is likeliest | Sidebar only; a sixth item in the mobile bottom bar |
+| The mask written into the input's value | CSS (blur, transparent text) cannot change the field's width and leaves the digits in the DOM and in a copy-paste, as on display | Styling the real value away |
+| A gesture reveals (pointer down, Tab keyup, an editing key), blur masks again, the eye button pins | Editing needs the figure; leaving a field must not leave it on screen. Plain `focus` fired on every dialog open, before the member did anything. The eye covers disabled fields, which never take focus | Revealing on `focus`; a reveal that lasts until the dialog closes; an eye button as the only way in |
 | `size-7` on the button | `size="icon"` is `size-10` (40 px) against a 28 px logo, and the classic sidebar aligns its nav on a hard-coded `mt-[47px]` | The default icon size |
 
 ## Gotchas / Pitfalls
@@ -115,6 +158,14 @@ Placeholders in the goal calendar *are* masked: they are display-only, unlike a 
   The axis and tooltip rules check each element, not the file: a file-level check let the
   cashflow axis print raw euros because it had no formatter at all. Its docstring states what it
   cannot catch
+- `PrivateAmountInput.test.tsx` — masked at rest, an unchanged save submits the stored amount,
+  programmatic focus keeps the mask, a click, Tab or keystroke reveals and blur masks, Escape and
+  Enter keep the mask, the eye button pins (disabled field included), a toggle masks an
+  open form, a change reaching the masked field is ignored; under react-hook-form, the stored
+  number survives an untouched save and "12," survives typing
+- `EnvelopesTab.test.tsx`, `AddTransactionModal.test.tsx`, `AccountForm.test.tsx` — the same
+  untouched save through the real forms (the envelope dialog focuses the amount field on open and
+  it stays masked), the transaction's live total masked with its quantity
 - `AllocationTab.test.tsx` — the donut centre masks on toggle, restores when revealed, masks zero
   on initial render, and follows app language changes without relying on a locale translation key
 - `AppSidebar.test.tsx` — the toggle flips, `aria-pressed` follows, and the choice is persisted

@@ -5,10 +5,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { Label } from '@/components/ui/label'
-import { localeFromLanguage, parseAmount, toLocalIsoDate } from '@/lib/utils'
-import { formatCurrencyUnmasked } from '@/lib/money'
+import { parseAmount, toLocalIsoDate } from '@/lib/utils'
+import { useMoney } from '@/hooks/use-money'
 import { extractErrorMessage } from '@/lib/errors'
 import { CircleNotch } from '@phosphor-icons/react'
 import type { AccountType, TransactionRequest } from '@/types/api'
@@ -66,8 +67,8 @@ interface TransactionFormProps {
 }
 
 function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoading, initialValues }: TransactionFormProps) {
-  const { t, i18n } = useTranslation()
-  const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
+  const { t } = useTranslation()
+  const money = useMoney()
   const isInvestmentTx = initialValues?.txType === 'BUY' || initialValues?.txType === 'SELL'
   // A line that is not a trade (deposit, withdrawal, dividend, fee) keeps the cash form when
   // edited on an investment account: the buy/sell form would save it as a trade.
@@ -246,7 +247,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
           )}
           <div className="space-y-1">
             <Label>{quantityLabel}</Label>
-            <NumericInput value={quantity} onChange={e => setQuantity(e.target.value)} required />
+            <PrivateAmountInput value={quantity} onChange={e => setQuantity(e.target.value)} required />
           </div>
           <div className="space-y-1">
             <Label>{t('holdings.unitPrice')}</Label>
@@ -254,13 +255,12 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
           </div>
           <div className="space-y-1">
             <Label>{t('accounts.fees')} <span className="text-muted-foreground text-xs">({t('common.optional')})</span></Label>
-            <NumericInput value={fees} onChange={e => setFees(e.target.value)} />
+            <PrivateAmountInput value={fees} onChange={e => setFees(e.target.value)} />
           </div>
           <p className="text-sm text-muted-foreground">
-            {/* Deliberately unmasked in privacy mode: this is quantity x price as the member is
-                typing them, so both operands are already on screen and masking the product would
-                protect nothing while making the form unreadable. */}
-            {t('common.labelColon', { label: t('accounts.total') })} {total != null && Number.isFinite(total) ? formatCurrencyUnmasked(total, 'EUR', locale) : '—'}
+            {/* Masked like the quantity it is computed from: showing quantity x price while the
+                quantity field is masked would give the quantity back. */}
+            {t('common.labelColon', { label: t('accounts.total') })} {total != null && Number.isFinite(total) ? money.amount(total, 'EUR') : '—'}
           </p>
         </>
       ) : (
@@ -290,7 +290,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
           </div>
           <div className="space-y-1">
             <Label>{t('accounts.amount')}</Label>
-            <NumericInput value={cashAmount} onChange={e => setCashAmount(e.target.value)} required />
+            <PrivateAmountInput value={cashAmount} onChange={e => setCashAmount(e.target.value)} required />
           </div>
           <div className="space-y-1">
             <Label>

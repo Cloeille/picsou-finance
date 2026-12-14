@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { Info, CircleNotch } from '@phosphor-icons/react'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { formatApiError } from '@/lib/errors'
@@ -201,7 +202,7 @@ export function SavingsConfigSection({
               {t('savings.ceiling')}
               <span className="ml-1.5 text-xs text-muted-foreground">{t('savings.ceilingOptional')}</span>
             </Label>
-            <NumericInput
+            <PrivateAmountInput
               id="savings-ceiling"
               value={ceiling}
               onChange={(e) => setCeiling(e.target.value)}

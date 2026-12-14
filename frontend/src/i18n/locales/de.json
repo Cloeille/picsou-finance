@@ -35,6 +35,8 @@
     "category": "Category",
     "notFound": "Eintrag nicht gefunden.",
     "actionsFor": "Aktionen für {{name}}",
+    "showAmount": "Betrag einblenden",
+    "hideAmount": "Betrag ausblenden",
     "fileSize": {
       "B": "{{value}} B",
       "KB": "{{value}} KB",

@@ -35,6 +35,8 @@
     "labelColon": "{{label}}:",
     "notFound": "Item not found.",
     "actionsFor": "Actions for {{name}}",
+    "showAmount": "Show amount",
+    "hideAmount": "Hide amount",
     "fileSize": {
       "B": "{{value}} B",
       "KB": "{{value}} KB",

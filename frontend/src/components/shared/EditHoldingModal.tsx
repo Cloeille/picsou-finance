@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { Label } from '@/components/ui/label'
 import { parseAmount } from '@/lib/utils'
 import { formatApiError } from '@/lib/errors'
@@ -133,7 +134,7 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="space-y-1">
         <Label>{t('holdings.quantity')}</Label>
-        <NumericInput
+        <PrivateAmountInput
           value={quantity}
           onChange={e => onQuantityChange(e.target.value)}
           disabled={quantityReadOnly}
@@ -154,7 +155,7 @@ function HoldingForm({ holding, onOpenChange, onSubmit, isLoading, quantityReadO
         </div>
         <div className="space-y-1">
           <Label>{t('holdings.totalInvested')} <span className="text-muted-foreground text-xs">({t('common.optional')})</span></Label>
-          <NumericInput
+          <PrivateAmountInput
             value={totalInvested}
             onChange={e => onTotalChange(e.target.value)}
             placeholder="—"

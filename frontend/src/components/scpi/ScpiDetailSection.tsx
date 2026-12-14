@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
@@ -207,7 +208,7 @@ export function ScpiDetailSection({ account }: { account: Account }) {
             <div className="grid items-end grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="scpi-edit-shares">{t('scpi.shareCount')}</Label>
-                <NumericInput id="scpi-edit-shares" value={shareCount} onChange={(e) => setShareCount(e.target.value)} />
+                <PrivateAmountInput id="scpi-edit-shares" value={shareCount} onChange={(e) => setShareCount(e.target.value)} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="scpi-edit-withdrawal">{t('scpi.withdrawalPrice')}</Label>

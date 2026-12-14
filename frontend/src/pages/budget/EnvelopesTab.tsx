@@ -14,7 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
@@ -106,7 +106,7 @@ function EnvelopeForm({
           </div>
           <div className="space-y-2">
             <Label htmlFor="env-limit">{t('budget.envelope.monthlyLimit')}</Label>
-            <NumericInput
+            <PrivateAmountInput
               id="env-limit"
               value={limit}
               onChange={(e) => setLimit(e.target.value)}

@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { parseAmount, toLocalIsoDate } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
@@ -232,7 +233,7 @@ export function PeerLoanTermsDialog({
           <div className="grid items-end grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="peer-principal">{t('peerLoan.fields.principal')}</Label>
-              <NumericInput id="peer-principal" value={principal} onChange={(e) => setPrincipal(e.target.value)} />
+              <PrivateAmountInput id="peer-principal" value={principal} onChange={(e) => setPrincipal(e.target.value)} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="peer-rate">{t('peerLoan.fields.ratePct')}</Label>
@@ -280,7 +281,7 @@ export function PeerLoanTermsDialog({
               </div>
               <div className="space-y-2">
                 <Label htmlFor="peer-monthly">{t('peerLoan.fields.plannedMonthly')}</Label>
-                <NumericInput id="peer-monthly" value={monthly} onChange={(e) => {
+                <PrivateAmountInput id="peer-monthly" value={monthly} onChange={(e) => {
                   setMonthly(e.target.value)
                   setLastEdited('monthly')
                 }} />

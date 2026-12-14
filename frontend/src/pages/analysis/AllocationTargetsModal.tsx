@@ -13,6 +13,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { useEssentialExpenseEstimate, useSaveAllocationTargets } from '@/features/analysis/hooks'
 import { useRecurring } from '@/features/budget/hooks'
 import { useMoney } from '@/hooks/use-money'
@@ -162,7 +163,7 @@ function TargetsForm({
       <div className="space-y-6">
         <div className="space-y-2">
           <Label htmlFor="essential-expenses">{t('analysis.targets.expenses')}</Label>
-          <NumericInput
+          <PrivateAmountInput
             ref={expensesInputRef}
             id="essential-expenses"
             value={expenses}

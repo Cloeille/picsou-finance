@@ -6,6 +6,7 @@ import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { DateInput } from '@/components/shared/DateInput'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -197,7 +198,7 @@ function ProfileForm({
 
           <div className="flex flex-col gap-2">
             <Label htmlFor="profile-gross-income">{t('settings.profile.annualGrossIncome')}</Label>
-            <NumericInput
+            <PrivateAmountInput
               id="profile-gross-income"
               value={annualGrossIncome}
               onChange={e => setAnnualGrossIncome(e.target.value)}
@@ -208,7 +209,7 @@ function ProfileForm({
             <Label htmlFor="profile-net-before-tax">
               {t('settings.profile.monthlyNetBeforeTax')}
             </Label>
-            <NumericInput
+            <PrivateAmountInput
               id="profile-net-before-tax"
               value={netBeforeTax}
               onChange={e => setNetBeforeTax(e.target.value)}
@@ -228,7 +229,7 @@ function ProfileForm({
         <div className="grid items-end gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
             <Label htmlFor="profile-savings">{t('settings.profile.savingsCapacity')}</Label>
-            <NumericInput
+            <PrivateAmountInput
               id="profile-savings"
               value={savingsCapacity}
               onChange={e => setSavingsCapacity(e.target.value)}

@@ -24,6 +24,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NumericInput } from '@/components/shared/NumericInput'
+import { PrivateAmountInput } from '@/components/shared/PrivateAmountInput'
 import { DateInput } from '@/components/shared/DateInput'
 import { buildBackState } from '@/lib/back-navigation'
 import { formatApiError } from '@/lib/errors'
@@ -413,7 +414,7 @@ export function GoalsPage() {
               <div className="grid items-end grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="goal-target">{t('goals.targetAmount')}</Label>
-                  <NumericInput
+                  <PrivateAmountInput
                     id="goal-target"
                     required
                     value={form.targetAmount}
@@ -435,7 +436,7 @@ export function GoalsPage() {
                 <div className="grid items-end grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="goal-monthly">{t('goals.monthlyAmount')}</Label>
-                    <NumericInput
+                    <PrivateAmountInput
                       id="goal-monthly"
                       required
                       value={form.monthlyAmount}

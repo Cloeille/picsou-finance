@@ -2,6 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { chooseSelectOption, getSelectOptions } from '@/test/radix-select'
+import { AMOUNT_MASK } from '@/lib/money'
+import { useAppStore } from '@/stores/app-store'
 import { AddTransactionModal } from './AddTransactionModal'
 
 // jsdom lacks matchMedia, which DateInput probes for the touch/native date picker.
@@ -265,6 +267,34 @@ describe('AddTransactionModal account type forms', () => {
       expect(screen.queryByRole('button', { name: 'accounts.buy' })).not.toBeInTheDocument()
     },
   )
+})
+
+describe('AddTransactionModal privacy mode', () => {
+  afterEach(() => {
+    useAppStore.setState({ hideAmounts: false })
+  })
+
+  it('masks a stored trade and its live total, and an unchanged save submits the stored figures', async () => {
+    useAppStore.setState({ hideAmounts: true })
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<AddTransactionModal open onOpenChange={vi.fn()} accountId={2} accountType="PEA" onSubmit={onSubmit}
+      initialValues={{ id: 7, date: '2026-10-01', description: 'AAPL', amount: -1803, txType: 'BUY',
+        ticker: 'AAPL', quantity: 12, pricePerUnit: 150, fees: 3 }} />)
+
+    // The unit price is a public quote and stays legible; the quantity, the fees and the total
+    // computed from them do not.
+    expect(screen.getByDisplayValue('150')).toBeInTheDocument()
+    expect(screen.getAllByDisplayValue(AMOUNT_MASK)).toHaveLength(2)
+    expect(screen.getByText(/common\.labelColon/)).toHaveTextContent(AMOUNT_MASK)
+    expect(screen.queryByText(/1[,.\s]?800/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      txType: 'BUY', quantity: 12, pricePerUnit: 150, fees: 3, amount: -1803,
+    }))
+  })
 })
 
 describe('AddTransactionModal default local date', () => {
