@@ -24,6 +24,7 @@ use crate::db::AsDbHandle;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::categorize;
+use crate::ledger::crowdfunding_loans;
 use crate::ledger::model::{Account, AccountType, HoldingDraft};
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sidecar_import::{self, SidecarProvider};
@@ -31,6 +32,7 @@ use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
 use crate::ledger::{holdings, members, providers, snapshots};
 
+use super::loans::{self, LoanData};
 use super::portfolio;
 
 use super::wallet::{self, Instalment, WalletOperation};
@@ -200,6 +202,10 @@ pub struct Snapshot {
     pub wallet_reconciled: Option<bool>,
     #[serde(default)]
     pub snapshot_complete: bool,
+    /// Each loan's own figures and schedule, read from the same answer (see [`loans`]); None
+    /// when they could not be.
+    #[serde(skip)]
+    pub loan_data: Option<LoanData>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -376,7 +382,7 @@ impl SyncStrategy for Strategy {
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
         let message = "Could not read the La Première Brique portfolio";
-        let snapshot = template()
+        let answer: serde_json::Value = template()
             .read_rotating_snapshot(
                 state,
                 job,
@@ -387,6 +393,11 @@ impl SyncStrategy for Strategy {
             )
             .await?
             .ok_or_else(|| error(SidecarErrorCode::UpstreamUnavailable, message))?;
+        // Decoded twice: the lines read the loans' values, `loans` keeps each loan's details.
+        // Decoder errors stay out of the logs: they may quote the payload.
+        let mut snapshot = Snapshot::deserialize(&answer)
+            .map_err(|_| error(SidecarErrorCode::UpstreamUnavailable, message))?;
+        snapshot.loan_data = loans::read(&answer);
         validate(&snapshot)?;
         Ok(snapshot)
     }
@@ -409,6 +420,14 @@ impl SyncStrategy for Strategy {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
         let created = write_loans(state, conn, snapshot, job.member_id, synced_at).await?;
+        write_loan_data(
+            conn,
+            snapshot,
+            job.member_id,
+            state.clock.today(),
+            synced_at,
+        )
+        .await?;
         upsert(
             state,
             conn,
@@ -610,6 +629,46 @@ async fn inherit_settings(
         account.hidden = true;
         accounts::update(&mut *conn, &account, state.clock.now()).await?;
     }
+    Ok(())
+}
+
+/// Each loan's figures and schedule, on the loans account; none when there is no such account
+/// (nothing lent yet, or the member deleted it).
+async fn write_loan_data(
+    conn: &mut DbHandle<'_>,
+    snapshot: &Snapshot,
+    member_id: i64,
+    today: NaiveDate,
+    synced_at: DateTime<Utc>,
+) -> JobResult<()> {
+    let Some(data) = &snapshot.loan_data else {
+        return Ok(());
+    };
+    let Some(account) =
+        accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?
+    else {
+        return Ok(());
+    };
+    // An account the member made manual, or retyped, is theirs: the import writes nothing on it,
+    // as `write_loans` leaves its lines alone.
+    if account.is_manual || account.account_type != AccountType::Crowdfunding {
+        return Ok(());
+    }
+    let records = loans::records(data, today);
+    if !loans::fits(&records) {
+        tracing::warn!(
+            "La Première Brique returned a loan figure out of range: loans not stored (member={member_id})"
+        );
+        return Ok(());
+    }
+    crowdfunding_loans::write(
+        conn,
+        account.id,
+        crowdfunding_loans::Provider::PremiereBrique,
+        &records,
+        synced_at,
+    )
+    .await?;
     Ok(())
 }
 

@@ -2062,3 +2062,562 @@ async fn a_relabelled_account_is_migrated_unless_the_member_made_it_manual() {
     );
     assert_eq!(lines(&app).await.len(), 1);
 }
+
+fn instalment(project: &str, number: u32, paid: bool, due: &str, parts: [&str; 4]) -> Value {
+    let [capital, interest, bonus, penalty] = parts;
+    json!({
+        "project": project, "kind": "OPERATION", "number": number,
+        "status": if paid { "Payée" } else { "Programmée" }, "paid": paid,
+        "dueOn": due, "paidOn": if paid { json!(due) } else { Value::Null },
+        "capitalEur": n(capital), "interestEur": n(interest),
+        "bonusEur": n(bonus), "penaltyEur": n(penalty), "extended": false
+    })
+}
+
+/// A running loan (1 000 lent, 400 back) and a repaid one (500 lent, all back), with their
+/// schedules: today is 15 January 2026.
+fn two_loans() -> Value {
+    let mut running = loan("L1", "Projet Alpha", "1000", "600");
+    running["capitalRepaidEur"] = n("400");
+    running["ratePercent"] = n("10.5");
+    running["collectedOn"] = json!("2025-01-10");
+    running["maturityOn"] = json!("2027-01-10");
+    let mut repaid = loan("L2", "Projet Beta", "500", "0");
+    repaid["capitalRepaidEur"] = n("500");
+    repaid["status"] = json!("Remboursé");
+    let mut body = snapshot(vec![running, repaid], "0", Some(vec![]));
+    body["instalments"] = json!([
+        instalment(
+            "Projet Alpha",
+            1,
+            true,
+            "2025-11-01",
+            ["400", "50", "5", "0"]
+        ),
+        instalment(
+            "Projet Alpha",
+            2,
+            false,
+            "2026-01-01",
+            ["0", "10", "0", "0"]
+        ),
+        instalment(
+            "Projet Alpha",
+            3,
+            false,
+            "2026-06-01",
+            ["0", "10", "0", "0"]
+        ),
+        instalment(
+            "Projet Alpha",
+            4,
+            false,
+            "2027-06-01",
+            ["600", "10", "0", "0"]
+        ),
+        instalment(
+            "Projet Beta",
+            1,
+            true,
+            "2025-10-01",
+            ["500", "60", "0", "3"]
+        ),
+    ]);
+    // Alpha went into extension: with an instalment past due, it is late.
+    body["instalments"][3]["extended"] = json!(true);
+    body
+}
+
+/// (name, status, rate, collected on, invested, capital repaid, repaid) of a stored loan.
+type StoredLoanRow = (
+    String,
+    Option<String>,
+    Option<Decimal>,
+    Option<chrono::NaiveDate>,
+    Decimal,
+    Decimal,
+    bool,
+);
+
+async fn stored_loans(app: &TestApp) -> Vec<StoredLoanRow> {
+    picsou::db::query_as(
+        "SELECT l.name, l.status, l.rate_percent, l.collected_on, l.invested_eur, \
+         l.capital_repaid_eur, l.repaid FROM crowdfunding_loan l \
+         JOIN account a ON a.id = l.account_id \
+         WHERE a.external_account_id = $1 AND l.provider = 'PREMIERE_BRIQUE' ORDER BY l.id",
+    )
+    .bind(LOANS)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// (loan name, rank, paid, due on, interest, penalty) of a stored instalment.
+type StoredInstalmentRow = (
+    String,
+    Option<i32>,
+    bool,
+    Option<chrono::NaiveDate>,
+    Option<Decimal>,
+    Option<Decimal>,
+);
+
+async fn stored_instalments(app: &TestApp) -> Vec<StoredInstalmentRow> {
+    picsou::db::query_as(
+        "SELECT l.name, i.number, i.paid, i.due_on, i.interest_eur, i.penalty_eur \
+         FROM crowdfunding_instalment i JOIN crowdfunding_loan l ON l.id = i.loan_id \
+         ORDER BY l.id, i.number",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// Projet Beta alone, its schedule again: Projet Alpha is no longer listed.
+fn only_beta() -> Value {
+    let mut repaid = loan("L2", "Projet Beta", "500", "0");
+    repaid["capitalRepaidEur"] = n("500");
+    let mut body = snapshot(vec![repaid], "0", Some(vec![]));
+    body["instalments"] = json!([instalment(
+        "Projet Beta",
+        1,
+        true,
+        "2025-10-01",
+        ["500", "60", "0", "3"]
+    )]);
+    body
+}
+
+fn date(value: &str) -> Option<chrono::NaiveDate> {
+    Some(value.parse().unwrap())
+}
+
+#[tokio::test]
+async fn every_loan_is_stored_with_its_schedule_finished_ones_included() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(
+        stored_loans(&app).await,
+        [
+            (
+                "Projet Alpha".to_owned(),
+                Some("Finalisée".to_owned()),
+                Some(d("10.5")),
+                date("2025-01-10"),
+                d("1000"),
+                d("400"),
+                false
+            ),
+            (
+                "Projet Beta".to_owned(),
+                Some("Remboursé".to_owned()),
+                None,
+                None,
+                d("500"),
+                d("500"),
+                true
+            ),
+        ]
+    );
+    let schedule = stored_instalments(&app).await;
+    assert_eq!(schedule.len(), 5, "{schedule:?}");
+    assert_eq!(
+        schedule[0],
+        (
+            "Projet Alpha".to_owned(),
+            Some(1),
+            true,
+            date("2025-11-01"),
+            Some(d("50")),
+            Some(d("0"))
+        )
+    );
+    assert_eq!(schedule[4].5, Some(d("3")), "the penalty is kept");
+}
+
+#[tokio::test]
+async fn a_loan_a_later_read_omits_keeps_its_paid_instalments_only() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // LPB said Projet Alpha was late, then stops listing it.
+    let mut first = two_loans();
+    first["loans"][0]["late"] = json!(true);
+    answer(&sidecar, "/portfolio", first).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", only_beta()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(stored_loans(&app).await.len(), 2, "Projet Alpha is kept");
+    let late: Vec<bool> =
+        picsou::db::query_scalar("SELECT late FROM crowdfunding_loan ORDER BY id")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        late,
+        [false, false],
+        "nothing scheduled is left to be late on"
+    );
+    let schedule: Vec<(String, Option<i32>, bool)> = stored_instalments(&app)
+        .await
+        .into_iter()
+        .map(|(name, number, paid, ..)| (name, number, paid))
+        .collect();
+    // Alpha's scheduled instalments went (they would turn overdue unread); Beta's is there once.
+    assert_eq!(
+        schedule,
+        [
+            ("Projet Alpha".to_owned(), Some(1), true),
+            ("Projet Beta".to_owned(), Some(1), true)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_loan_the_schedule_does_not_cover_keeps_its_stored_schedule() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    app.clock.advance(std::time::Duration::from_secs(60));
+    // Both loans listed again, but the schedule only covers Projet Beta.
+    let mut body = two_loans();
+    body["instalments"] = json!([instalment(
+        "Projet Beta",
+        1,
+        true,
+        "2025-10-01",
+        ["500", "60", "0", "3"]
+    )]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let alpha: Vec<(String, Option<i32>, bool)> = stored_instalments(&app)
+        .await
+        .into_iter()
+        .filter(|(name, ..)| name == "Projet Alpha")
+        .map(|(name, number, paid, ..)| (name, number, paid))
+        .collect();
+    assert_eq!(
+        alpha.len(),
+        4,
+        "Alpha's paid history and schedule are kept: {alpha:?}"
+    );
+    let late: bool =
+        picsou::db::query_scalar("SELECT late FROM crowdfunding_loan WHERE name = 'Projet Alpha'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert!(late, "its late flag stays as last judged");
+    // Its sync time stays too, so the read side shows it stale.
+    let times: Vec<(String, chrono::DateTime<chrono::Utc>)> =
+        picsou::db::query_as("SELECT name, last_synced_at FROM crowdfunding_loan ORDER BY name")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert!(
+        times[0].1 < times[1].1,
+        "Alpha kept its time, Beta moved on: {times:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_schedule_sheet_keeps_every_schedule_and_still_takes_lpb_s_repaid() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // The schedule sheet came back empty; LPB now says Alpha is repaid.
+    let mut body = two_loans();
+    body["loans"][0]["status"] = json!("Remboursée");
+    body["loans"][0]["repaid"] = json!(true);
+    body["loans"][0]["capitalRepaidEur"] = n("1000");
+    body["loans"][0]["valueEur"] = n("0");
+    body["loansTotalEur"] = n("0");
+    body["instalments"] = json!([]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(stored_instalments(&app).await.len(), 5, "no schedule wiped");
+    let (repaid, late): (bool, bool) = picsou::db::query_as(
+        "SELECT repaid, late FROM crowdfunding_loan WHERE name = 'Projet Alpha'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!((repaid, late), (true, false));
+}
+
+#[tokio::test]
+async fn an_empty_schedule_sheet_never_cleans_up_the_loans_it_does_not_list() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // Only Beta listed, and the schedule sheet came back empty.
+    let mut body = only_beta();
+    body["instalments"] = json!([]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let alpha = stored_instalments(&app)
+        .await
+        .into_iter()
+        .filter(|(name, ..)| name == "Projet Alpha")
+        .count();
+    assert_eq!(
+        alpha, 4,
+        "Alpha's schedule is kept, scheduled lines included"
+    );
+    let late: bool =
+        picsou::db::query_scalar("SELECT late FROM crowdfunding_loan WHERE name = 'Projet Alpha'")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert!(late);
+}
+
+#[tokio::test]
+async fn an_empty_schedule_sheet_never_turns_a_repaid_loan_running_again() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Still "Finalisée", its capital all back, nothing scheduled: stored repaid.
+    let body = |instalments: Value| {
+        let mut settled = loan("L1", "Projet Alpha", "500", "0");
+        settled["capitalRepaidEur"] = n("500");
+        settled["repaid"] = json!(false);
+        let running = loan("L2", "Projet Beta", "1000", "1000");
+        let mut body = snapshot(vec![settled, running], "0", Some(vec![]));
+        body["instalments"] = instalments;
+        body
+    };
+    answer(
+        &sidecar,
+        "/portfolio",
+        body(json!([instalment(
+            "Projet Alpha",
+            1,
+            true,
+            "2025-10-01",
+            ["500", "40", "0", "0"]
+        )])),
+    )
+    .await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", body(json!([]))).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let repaid: bool = picsou::db::query_scalar(
+        "SELECT repaid FROM crowdfunding_loan WHERE name = 'Projet Alpha'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert!(
+        repaid,
+        "a read without a schedule never makes it running again"
+    );
+}
+
+#[tokio::test]
+async fn a_loan_lpb_now_says_repaid_is_no_longer_late_without_its_schedule() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // Alpha, late until now, is "Remboursée" at LPB; the schedule only covers Beta.
+    let mut body = two_loans();
+    body["loans"][0]["status"] = json!("Remboursée");
+    body["loans"][0]["repaid"] = json!(true);
+    body["loans"][0]["capitalRepaidEur"] = n("1000");
+    body["loans"][0]["valueEur"] = n("0");
+    body["loansTotalEur"] = n("0");
+    body["instalments"] = json!([instalment(
+        "Projet Beta",
+        1,
+        true,
+        "2025-10-01",
+        ["500", "60", "0", "3"]
+    )]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let (repaid, late): (bool, bool) = picsou::db::query_as(
+        "SELECT repaid, late FROM crowdfunding_loan WHERE name = 'Projet Alpha'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        (repaid, late),
+        (true, false),
+        "repaid wins over the late flag kept"
+    );
+}
+
+#[tokio::test]
+async fn a_loans_account_the_member_made_manual_gets_no_loan_written() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    picsou::db::query("UPDATE account SET is_manual = $1 WHERE external_account_id = $2")
+        .bind(true)
+        .bind(LOANS)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sidecar.reset().await;
+    // LPB now says more capital came back: the member's account is theirs, nothing changes.
+    let mut body = two_loans();
+    body["loans"][0]["capitalRepaidEur"] = n("500");
+    body["loans"][0]["valueEur"] = n("500");
+    body["loansTotalEur"] = n("500");
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(stored_loans(&app).await[0].5, d("400"));
+}
+
+#[tokio::test]
+async fn a_loan_whose_capital_is_back_with_nothing_scheduled_is_stored_finished() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Still "Finalisée" at LPB, its capital all back, nothing left scheduled.
+    let mut settled = loan("L1", "Projet Alpha", "500", "0");
+    settled["capitalRepaidEur"] = n("500");
+    settled["repaid"] = json!(false);
+    // A running loan, so the loans account exists.
+    let running = loan("L2", "Projet Beta", "1000", "1000");
+    let mut body = snapshot(vec![settled, running], "0", Some(vec![]));
+    body["instalments"] = json!([instalment(
+        "Projet Alpha",
+        1,
+        true,
+        "2025-10-01",
+        ["500", "40", "0", "0"]
+    )]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let (repaid, late): (bool, bool) = picsou::db::query_as(
+        "SELECT repaid, late FROM crowdfunding_loan WHERE name = 'Projet Alpha'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!((repaid, late), (true, false));
+}
+
+#[tokio::test]
+async fn two_subscriptions_to_one_project_store_one_instalment_per_rank_unless_half_paid() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = snapshot(
+        vec![loan("L1", "Projet Delta", "500", "450")],
+        "0",
+        Some(vec![]),
+    );
+    // LPB schedules each subscription on its own: every rank comes twice.
+    let mut half = instalment("Projet Delta", 2, false, "2026-01-01", ["4", "1", "0", "0"]);
+    half["status"] = json!("Programmée");
+    body["instalments"] = json!([
+        instalment("Projet Delta", 1, true, "2025-12-01", ["40", "4", "0", "0"]),
+        instalment("Projet Delta", 1, true, "2025-12-01", ["10", "1", "0", "0"]),
+        instalment("Projet Delta", 2, true, "2026-01-01", ["40", "4", "0", "0"]),
+        half,
+    ]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    // (rank, paid, capital, interest)
+    type Line = (Option<i32>, bool, Option<Decimal>, Option<Decimal>);
+    let lines: Vec<Line> = picsou::db::query_as(
+        "SELECT number, paid, capital_eur, interest_eur FROM crowdfunding_instalment \
+         ORDER BY number, paid DESC",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        lines,
+        [
+            (Some(1), true, Some(d("50")), Some(d("5"))),
+            (Some(2), true, Some(d("40")), Some(d("4"))),
+            (Some(2), false, Some(d("4")), Some(d("1"))),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_read_listing_no_loan_leaves_the_stored_schedules_alone() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // An export whose loans sheet came back empty.
+    answer(&sidecar, "/portfolio", snapshot(vec![], "0", Some(vec![]))).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert_eq!(stored_instalments(&app).await.len(), 5, "no schedule wiped");
+}
+
+#[tokio::test]
+async fn loan_details_that_cannot_be_read_hold_up_nothing_else() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = two_loans();
+    // The lines need no repaid capital; the loans' details do.
+    body["loans"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("capitalRepaidEur");
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    assert!(stored_loans(&app).await.is_empty());
+    assert_eq!(
+        lines(&app).await.len(),
+        1,
+        "Projet Alpha's line is still written"
+    );
+    let session = session_of(&app, BANK, member_id).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&session.session_state).unwrap(),
+        "{\"cookies\":[\"refreshed\"]}"
+    );
+}
