@@ -12,7 +12,13 @@ describe('scheduled session guidance', () => {
     ['de', de, /geplanten Zeiten/i, /erneut an/i],
     ['es', es, /horas programadas/i, /vuelve a iniciar sesión/i],
   ] as const)('%s explains the schedule and how to resume after expiry', (_, locale, schedule, reconnect) => {
-    for (const { scope } of [locale.sync.lbp, locale.sync.sofidy]) {
+    for (const { scope } of [
+      locale.sync.lbp,
+      locale.sync.sofidy,
+      locale.sync.caisseEpargne,
+      locale.sync.banquePopulaire,
+      locale.sync.degiro,
+    ]) {
       expect(scope).toMatch(schedule)
       expect(scope).toMatch(reconnect)
     }

@@ -1,7 +1,17 @@
 # Feature: Banque Populaire sync
 
-> Last updated: 2026-11-28
-> Status: sidecar, backend and frontend are in the codebase. Docker Compose (profile `banque-populaire`) and the Helm chart run the `banque-populaire-auth` sidecar. The user connects from the Sync page (Banque Populaire tab) or the add-account modal: they pick their regional bank, type their identifier, click their own digits on the bank's keypad, then approve in Sécur'Pass. Sync is on demand only. Full logins and syncs through Picsou ran against real Rives de Paris (2026-11-05) and Val de France (2026-11-08, 2026-11-28) accounts (see "Verification boundaries").
+> Last updated: 2026-12-14
+> Status: sidecar, backend and frontend are in the codebase. Docker Compose (profile `banque-populaire`) and the Helm chart run the `banque-populaire-auth` sidecar. The user connects from the Sync page (Banque Populaire tab) or the add-account modal: they pick their regional bank, type their identifier, click their own digits on the bank's keypad, then approve in Sécur'Pass. Scheduled imports reuse the approved session while it remains valid. Full logins and syncs through Picsou ran against real Rives de Paris (2026-11-05) and Val de France (2026-11-08, 2026-11-28) accounts (see "Verification boundaries").
+
+## Scheduled imports
+
+The [daily job](scheduler-catch-up.md), optional startup sync and full member sync
+queue the same account import as the Sync button. The worker sends the saved
+session to `/accounts`. It never starts the keypad or Sécur'Pass flow.
+Temporary failures leave the session available for the next slot. If the
+session expires or becomes unreadable, reconnect from the Sync page.
+Synthetic tests cover these transitions, including retention of the last
+successful import. A real session may expire before the next slot.
 
 ## Context
 

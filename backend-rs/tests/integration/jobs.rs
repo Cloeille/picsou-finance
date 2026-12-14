@@ -261,7 +261,7 @@ async fn account_deletion_removes_t5_and_t6_connections_without_deadlocking() {
 }
 
 #[tokio::test]
-async fn member_sync_invokes_wired_t6_sidecars_and_skips_degiro_when_scheduled() {
+async fn scheduled_sync_reports_expired_sessions_for_every_bank() {
     let app = TestApp::with_admin().await;
     let member = admin_member_id(&app).await;
     let now = app.state.clock.now();
@@ -274,18 +274,18 @@ async fn member_sync_invokes_wired_t6_sidecars_and_skips_degiro_when_scheduled()
     for bank in banks.clone() {
         picsou::db::query(
             "INSERT INTO sidecar_session (bank, member_id, session_state, is_active, sync_status, \
-             last_sync_error, last_sync_life_ambiguous, created_at, updated_at) \
-             VALUES ($1, $2, 'enc', false, 'FAILED', 'SESSION_EXPIRED', 0, $3, $3)",
+             last_sync_error, last_sync_life_ambiguous, created_at, updated_at, region) \
+             VALUES ($1, $2, 'enc', false, 'FAILED', 'SESSION_EXPIRED', 0, $3, $3, $4)",
         )
         .bind(bank.as_str())
         .bind(member)
         .bind(now)
+        .bind((bank == SidecarBank::BanquePopulaire).then_some("NORD"))
         .execute(&app.state.db)
         .await
         .unwrap();
     }
 
-    // Seed a DEGIRO session with REAUTH_REQUIRED so resync_for_user hits degiro::user_sync_reporting.
     picsou::db::query(
         "INSERT INTO degiro_session (member_id, session_blob, status, created_at, updated_at) \
          VALUES ($1, 'enc', 'REAUTH_REQUIRED', $2, $2)",
@@ -313,8 +313,8 @@ async fn member_sync_invokes_wired_t6_sidecars_and_skips_degiro_when_scheduled()
         .await;
     assert_eq!(unknown.status, SyncStatus::Failed);
     let degiro = scheduled.iter().find(|r| r.source == "degiro").unwrap();
-    assert_eq!(degiro.status, SyncStatus::Skipped);
-    assert_eq!(degiro.message, "Unattended DEGIRO sync is disabled");
+    assert_eq!(degiro.status, SyncStatus::NeedsReauth);
+    assert_eq!(degiro.message, "SESSION_EXPIRED");
 
     let only_degiro = HashSet::from(["degiro".to_owned()]);
     let user_sync = member_sync::resync_for_user(&app.state, member, Some(&only_degiro)).await;

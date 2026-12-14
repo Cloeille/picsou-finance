@@ -225,3 +225,12 @@ impl wiremock::Respond for DelayedNotify {
             .set_body_json(self.body.clone())
     }
 }
+
+/// Advance through a missed slot, then poll again to catch accidental double imports.
+pub async fn next_daily_sync(app: &TestApp) {
+    app.clock.advance(std::time::Duration::from_secs(86_400));
+    for _ in 0..2 {
+        app.state.jobs.catch_up.tick(Some(&app.state)).await;
+        settle(app).await;
+    }
+}

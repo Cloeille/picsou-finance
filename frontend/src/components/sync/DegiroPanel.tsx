@@ -102,6 +102,7 @@ export function DegiroPanel({ onConnected }: DegiroPanelProps = {}) {
               </span>
             )}
           </div>
+          <p className="mt-2 text-sm text-muted-foreground">{t("sync.degiro.scope")}</p>
         </CardContent>
       </Card>
 

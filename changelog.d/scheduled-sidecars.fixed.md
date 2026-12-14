@@ -1,3 +1,4 @@
+- **Caisse d'Épargne, Banque Populaire and DEGIRO.** Picsou now tries to refresh your accounts at the scheduled times using your saved session. If the bank ends the session, sign in again to resume automatic imports.
 - **Daily bank sync.** Sofidy now refreshes SCPI positions while the saved session is valid. An import that cannot start can run again at the next slot. BNP Paribas and La Banque Postale now report when an unreadable session requires a new login.
 - **Brief bank outages.** Nine direct connectors now retry a scheduled account or portfolio read once after five seconds. A concurrent click on Sync joins the running import. The retry never resubmits a password or verification code.
 - **BoursoBank.** A temporary outage or rate limit on the home page no longer triggers a new login. Picsou keeps the session for the next sync.

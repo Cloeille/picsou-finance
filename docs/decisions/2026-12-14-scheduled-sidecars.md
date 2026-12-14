@@ -64,6 +64,19 @@ timeout and whether the read is repeatable. Amundi opts in to repeatable
 reads. The contributor starter keeps them disabled. Bank-specific login,
 token rotation and transaction history remain separate.
 
+### Short-lived sessions
+
+A scheduled read needs an active session. It does not require the ability to
+start a new login. Include Caisse d'Épargne, Banque Populaire and DEGIRO in
+scheduled and full imports. Reuse their existing account and portfolio calls
+without a keep-alive or a second login. A temporary outage leaves the next
+slot available. A confirmed expiry requires an interactive login.
+
+This supersedes only the scheduling exclusions in the
+[Caisse d'Épargne](2026-10-07-caisse-epargne-httpx-sidecar.md) and
+[DEGIRO](2026-08-05-degiro-session-only-no-stored-totp.md) decisions.
+Credential storage and approval rules remain unchanged.
+
 ## Alternatives considered
 
 ### Save the session alongside the accounts
@@ -82,9 +95,8 @@ the client lets a strategy opt in only where a second read is safe.
 
 ### Schedule every registered route
 
-This would include short-lived sessions by default. Caisse d'Épargne and
-Banque Populaire require an interactive keypad and approval. DEGIRO cannot
-renew its session overnight. Keep those flows under the member's control.
+A route alone says nothing about whether it can trigger a challenge.
+Review each connector before adding it to the shared list.
 
 ### Ask each connector for its web status before scheduling
 

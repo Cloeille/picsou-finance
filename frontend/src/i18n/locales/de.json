@@ -1633,7 +1633,7 @@
       "disconnectConfirmAction": "Gespeicherte Sitzung löschen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert Ihre Girokonten, Livret A, LDDS, PEL, LEP, PER (mit seinen Fonds, wenn die Versicherungsdetails verfügbar sind), Lebensversicherung, Privatkredite und Karten bei der Caisse d'Epargne auf Abruf. Nur die Sitzung und Ihre Kennung werden verschlüsselt gespeichert, nie Ihr Passwort. Verträge, die Picsou nicht importieren kann, werden aufgelistet, aber nie angelegt.",
+      "scope": "Synchronisiert Ihre Girokonten, Livret A, LDDS, PEL, LEP, PER (mit seinen Fonds, wenn die Versicherungsdetails verfügbar sind), Lebensversicherung, Privatkredite und Karten bei der Caisse d'Epargne. Picsou synchronisiert bei gültiger Sitzung zu den geplanten Zeiten. Melden Sie sich nach Ablauf erneut an. Picsou speichert Sitzung und Kennung verschlüsselt und speichert nie Ihr Passwort. Verträge, die Picsou nicht importieren kann, werden aufgelistet, aber nie angelegt.",
       "notice": {
         "neverStored": "Picsou sieht und speichert Ihr Passwort nie. Sie klicken es selbst auf der Tastatur der Bank; nur die Tastenpositionen werden einmalig gesendet.",
         "noRetry": "Picsou wiederholt eine Anmeldung nie. Schlägt sie fehl, wird nichts erneut gesendet, bis Sie das Formular selbst absenden.",
@@ -1688,7 +1688,7 @@
       "disconnectConfirmAction": "Gespeicherte Sitzung löschen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert Ihre Girokonten, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, Festgelder, Genossenschaftsanteile, PER sowie Privat- und Immobilienkredite bei der Banque Populaire auf Abruf. Nur die Sitzung und Ihre Kennung werden verschlüsselt gespeichert, nie Ihr Passwort. Verträge, die Picsou nicht importieren kann, werden aufgelistet, aber nie angelegt.",
+      "scope": "Synchronisiert Ihre Girokonten, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, Festgelder, Genossenschaftsanteile, PER sowie Privat- und Immobilienkredite bei der Banque Populaire. Picsou synchronisiert bei gültiger Sitzung zu den geplanten Zeiten. Melden Sie sich nach Ablauf erneut an. Picsou speichert Sitzung und Kennung verschlüsselt und speichert nie Ihr Passwort. Verträge, die Picsou nicht importieren kann, werden aufgelistet, aber nie angelegt.",
       "notice": {
         "neverStored": "Picsou sieht und speichert Ihr Passwort nie. Sie klicken es selbst auf der Tastatur der Bank; nur die Tastenpositionen werden einmalig gesendet.",
         "noRetry": "Picsou wiederholt eine Anmeldung nie. Schlägt sie fehl, wird nichts erneut gesendet, bis Sie das Formular selbst absenden.",
@@ -1782,6 +1782,7 @@
     },
     "degiro": {
       "title": "DEGIRO",
+      "scope": "Picsou aktualisiert Ihr Portfolio bei gültiger Sitzung zu den geplanten Zeiten. Wenn DEGIRO die Sitzung vorher beendet, melden Sie sich erneut an.",
       "username": "Benutzername",
       "password": "Passwort",
       "totpCode": "Authenticator-Code",

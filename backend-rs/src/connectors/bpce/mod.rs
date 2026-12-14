@@ -5,7 +5,7 @@
 //!
 //! The password never reaches Picsou: /initiate answers with the bank's keypad, the user clicks
 //! it in the browser, /keypad forwards only the positions and /complete waits for the phone
-//! approval. The sync is on demand only, and the identifier of the last login is kept encrypted.
+//! approval. Only the approved session and encrypted identifier survive login.
 
 mod adapter;
 mod commit;
@@ -34,7 +34,7 @@ use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::http::rate_limit::Policy;
 use crate::ledger::members;
-use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
+use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values;
 
 /// The keypad is 10 images in 5 columns; anything else is a changed page.
@@ -69,6 +69,16 @@ pub struct Bank {
 impl Bank {
     pub fn provider(&self) -> &'static str {
         self.codes.label()
+    }
+
+    /// The saved identifier is only for the interactive keypad flow. A scheduled
+    /// job can read accounts with the approved session and cannot start a login.
+    pub(crate) async fn resync_reporting(
+        &'static self,
+        state: &AppState,
+        member_id: i64,
+    ) -> SourceSyncResult {
+        self.template().resync_reporting(state, member_id).await
     }
 
     fn template(&'static self) -> SyncTemplate<Strategy> {

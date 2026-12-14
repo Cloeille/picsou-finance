@@ -292,6 +292,9 @@ sessions/credentials as the documented side effect of deleting a connection's la
   sessions or ask a bank whether they are valid. It can still show `CONNECTED`
   until a sync detects and records an expired Sofidy session or an unreadable
   BNP or La Banque Postale session. It then reports `NEEDS_REAUTH`.
+- **Full sync includes Caisse d'Épargne, Banque Populaire and DEGIRO.** It
+  uses the same active sessions as the daily job. The bank and broker tools
+  keep their existing source lists. Check `get_sync_status` after a queued import.
 - **A queued import can still be recovering.** Full and broker sync use the
   [shared retry policy](bank-sync.md#recovering-a-snapshot-after-a-brief-outage).
   An eligible read can run a second time within the same job. Check

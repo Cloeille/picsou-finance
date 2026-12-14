@@ -1633,7 +1633,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, LDDS, PEL, LEP, PER (con sus fondos cuando el detalle del asegurador está disponible), seguro de vida, préstamos personales y tarjetas de Caisse d'Epargne. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
+      "scope": "Sincroniza tus cuentas corrientes, Livret A, LDDS, PEL, LEP, PER (con sus fondos cuando el detalle del asegurador está disponible), seguro de vida, préstamos personales y tarjetas de Caisse d'Epargne. Picsou sincroniza estas cuentas a las horas programadas mientras la sesión siga activa. Si caduca, vuelve a iniciar sesión. Picsou cifra la sesión y tu identificador y nunca guarda tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. La pulsas tú mismo en el teclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1688,7 +1688,7 @@
       "disconnectConfirmAction": "Borrar la sesión guardada",
       "noSession": "Sin sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza bajo demanda tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Solo se guardan la sesión y tu identificador, cifrados; nunca tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
+      "scope": "Sincroniza tus cuentas corrientes, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, depósitos a plazo, participaciones sociales, PER y préstamos personales e hipotecarios de Banque Populaire. Picsou sincroniza estas cuentas a las horas programadas mientras la sesión siga activa. Si caduca, vuelve a iniciar sesión. Picsou cifra la sesión y tu identificador y nunca guarda tu contraseña. Los contratos que Picsou no puede importar se listan pero nunca se crean.",
       "notice": {
         "neverStored": "Picsou nunca ve ni guarda tu contraseña. La pulsas tú mismo en el teclado del banco; solo se envían las posiciones de las teclas, una única vez.",
         "noRetry": "Picsou nunca reintenta un inicio de sesión. Si falla, no se vuelve a enviar nada hasta que envíes el formulario tú mismo.",
@@ -1782,6 +1782,7 @@
     },
     "degiro": {
       "title": "DEGIRO",
+      "scope": "Picsou actualiza tu cartera a las horas programadas mientras la sesión siga activa. Si DEGIRO la cierra antes de la próxima sincronización, vuelve a iniciar sesión.",
       "username": "Usuario",
       "password": "Contraseña",
       "totpCode": "Código del autenticador",

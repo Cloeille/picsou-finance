@@ -1424,16 +1424,21 @@ impl SidecarSources for ConnectorSidecars {
             Some(Bank::TradeRepublic) => {
                 connectors::trade_republic::resync_reporting(state, member_id).await
             }
-            Some(Bank::BanquePopulaire | Bank::CaisseEpargne) => SourceSyncResult {
-                source: source.to_owned(),
-                status: crate::ledger::sidecar::SyncStatus::Skipped,
-                message: "On-demand sync only".to_owned(),
-            },
+            Some(Bank::BanquePopulaire) => {
+                connectors::banque_populaire::BANK
+                    .resync_reporting(state, member_id)
+                    .await
+            }
+            Some(Bank::CaisseEpargne) => {
+                connectors::caisse_epargne::BANK
+                    .resync_reporting(state, member_id)
+                    .await
+            }
             None if source == "revolut" => {
                 connectors::revolut::resync_reporting(state, member_id).await
             }
             None if source == "degiro" => {
-                connectors::degiro::user_sync_reporting(state, member_id).await
+                connectors::degiro::resync_reporting(state, member_id).await
             }
             // A missing dispatch must never look like a member who has no account.
             None => SourceSyncResult {

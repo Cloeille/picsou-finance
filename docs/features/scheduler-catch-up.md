@@ -30,8 +30,10 @@ order:
 ### Direct bank connectors
 
 The [shared import path](../decisions/2026-12-14-scheduled-sidecars.md) includes
-Sofidy. The two BPCE banks remain on demand and a scheduled run skips DEGIRO.
-The optional startup job follows the same rules. A queued import finishes
+Sofidy, Caisse d'Épargne, Banque Populaire and DEGIRO. The two BPCE banks
+queue an account import and DEGIRO reads the portfolio. Only an active
+session is eligible. A confirmed expiry stops these reads until the member
+signs in again. The optional startup job follows the same rules. A queued import finishes
 asynchronously. Check the connector's final status before treating a run as
 successful.
 
@@ -43,7 +45,7 @@ can then try again. A persistent database outage can still prevent that write.
 
 - `backend-rs/src/jobs/catch_up.rs` — the tick, the job list, `runNow`
 - `backend-rs/src/jobs/scheduler.rs` — the jobs themselves
-- `backend-rs/src/sync/member_sync.rs` — ordered sources and unattended exclusions
+- `backend-rs/src/sync/member_sync.rs` — ordered sources for full and scheduled imports
 - `backend-rs/src/jobs/startup.rs` — the optional startup sync,
   now through `runNow` so it counts as the day's run
 

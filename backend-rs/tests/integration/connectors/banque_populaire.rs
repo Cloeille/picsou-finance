@@ -173,3 +173,14 @@ async fn the_region_is_read_by_its_exact_name_before_any_attempt_is_spent() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn daily_sync_reuses_the_approved_regional_session_until_expiry() {
+    super::caisse_epargne::check_daily_bpce(
+        URL,
+        BASE,
+        json!({"customerId":"A1234567","region":"NORD"}),
+        "Banque Populaire du Nord",
+    )
+    .await;
+}

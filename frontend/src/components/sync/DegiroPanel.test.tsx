@@ -16,6 +16,7 @@ it('requires a six-digit DEGIRO code and keeps leading zeroes', async () => {
     .mockResolvedValueOnce({ data: { isActive: true } })
   render(<QueryClientProvider client={new QueryClient()}><DegiroPanel /></QueryClientProvider>)
   fireEvent.change(await screen.findByLabelText('sync.degiro.username'), { target: { value: 'sample' } })
+  expect(screen.getByText('sync.degiro.scope')).toBeVisible()
   const password = screen.getByLabelText('sync.degiro.password')
   expect(password).toHaveAttribute('type', 'password')
   fireEvent.change(password, { target: { value: 'synthetic' } })

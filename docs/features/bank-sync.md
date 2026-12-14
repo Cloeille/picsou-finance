@@ -412,6 +412,11 @@ The [scheduler](scheduler-catch-up.md) and MCP status reader use that order.
 Check the source's behaviour with an active, pending and expired session before
 enabling background imports.
 
+Caisse d'Épargne, Banque Populaire and DEGIRO can import with an active session
+even though a new login requires the member. Their daily job never submits
+credentials or requests approval. The next slot may fall after session expiry.
+See [scheduled imports](scheduler-catch-up.md#direct-bank-connectors).
+
 #### Recovering a snapshot after a brief outage
 
 During member sync, `job.read_snapshot(state, || ...)` can repeat a read once
