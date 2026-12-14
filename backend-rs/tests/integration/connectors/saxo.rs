@@ -1,7 +1,12 @@
 //! SaxoController and SaxoSyncService over HTTP, the `saxo-auth` sidecar stubbed. Synthetic keys,
 //! codes and figures only.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use picsou::ledger::sidecar::SidecarBank;
+use picsou::testing::{Client, Response};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::MockServer;
@@ -139,6 +144,31 @@ async fn a_cost_known_only_by_the_pnl_of_a_lot_is_written_as_the_holdings_averag
 }
 
 #[tokio::test]
+async fn lots_that_cancel_out_leave_no_holding_but_their_cost_counts() {
+    let (app, status) = synced(json!([account(
+        "ak-1",
+        "COMPTE_TITRES",
+        "200",
+        "200",
+        vec![
+            line("AAPL", "1", "110", Some("100"), None),
+            line("AAPL", "-1", "-110", Some("120"), None),
+        ]
+    )]))
+    .await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    assert_eq!(count(&app, "SELECT count(*) FROM account_holding").await, 0);
+    let invested: Decimal =
+        picsou::db::query_scalar("SELECT invested_amount FROM balance_snapshot")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    // 200 of cash + 100 − 120
+    assert_eq!(invested, d("180"));
+}
+
+#[tokio::test]
 async fn lines_short_of_saxos_own_total_fail_and_write_nothing() {
     let (app, status) = synced(json!([account(
         "ak-1",
@@ -192,6 +222,190 @@ async fn a_login_without_second_factor_stores_the_session_and_queues_the_import(
     );
 }
 
+/// Signs in up to the second factor, which the sidecar keeps under `process_id`.
+async fn pending_login(sidecar: &MockServer, client: &Client, process_id: &str) {
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "processId": process_id, "mfaRequired": true, "mfaType": "APP_PUSH", "sessionState": null
+        })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(sidecar)
+        .await;
+    let response = initiate(client).await;
+    assert_eq!(response.json()["processId"], process_id);
+}
+
+async fn initiate(client: &Client) -> Response {
+    client
+        .post("/api/saxo/auth/initiate")
+        .json(&json!({ "login": "synthetic-user", "password": "synthetic-password" }))
+        .send()
+        .await
+}
+
+async fn complete(client: &Client, process_id: &str) -> Response {
+    client
+        .post("/api/saxo/auth/complete")
+        .json(&json!({ "processId": process_id }))
+        .send()
+        .await
+}
+
+/// `route` answers with a session after two seconds; the flag turns true once it was called.
+async fn slow_session(sidecar: &MockServer, route: &str) -> Arc<AtomicBool> {
+    let reached = Arc::new(AtomicBool::new(false));
+    let seen = reached.clone();
+    Mock::given(method("POST"))
+        .and(path(route))
+        .respond_with(move |_: &wiremock::Request| {
+            seen.store(true, Ordering::SeqCst);
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "mfaRequired": false, "sessionState": "late" }))
+                .set_delay(Duration::from_secs(2))
+        })
+        .mount(sidecar)
+        .await;
+    reached
+}
+
+async fn once(reached: &AtomicBool) {
+    while !reached.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_disconnect_during_a_login_is_not_undone_by_it() {
+    for route in ["/initiate", "/complete"] {
+        let sidecar = MockServer::start().await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        if route == "/complete" {
+            pending_login(&sidecar, &client, "p").await;
+        }
+        let reached = slow_session(&sidecar, route).await;
+
+        let signing_in = async {
+            if route == "/complete" {
+                complete(&client, "p").await
+            } else {
+                initiate(&client).await
+            }
+        };
+        let disconnecting = async {
+            once(&reached).await;
+            client.delete("/api/saxo/session").send().await
+        };
+        let (signed_in, disconnected) = tokio::join!(signing_in, disconnecting);
+        settle(&app).await;
+
+        assert_eq!(disconnected.status, 204);
+        assert_eq!(
+            signed_in.json()["code"],
+            "AUTH_ATTEMPT_EXPIRED",
+            "{route}: {}",
+            signed_in.text()
+        );
+        assert!(session_of(&app, BANK, member_id).await.is_none(), "{route}");
+    }
+}
+
+#[tokio::test]
+async fn deleting_the_last_account_during_an_approval_removes_the_connection_for_good() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([account("ak-1", "PEA", "0", "0", vec![])]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+    let account_id = count(&app, "SELECT id FROM account").await;
+    pending_login(&sidecar, &client, "p").await;
+    let reached = slow_session(&sidecar, "/complete").await;
+
+    let deleting = async {
+        once(&reached).await;
+        client
+            .delete(&format!("/api/accounts/{account_id}"))
+            .send()
+            .await
+    };
+    let (signed_in, deleted) = tokio::join!(complete(&client, "p"), deleting);
+    settle(&app).await;
+
+    assert!(deleted.status.is_success(), "{}", deleted.text());
+    assert_eq!(
+        signed_in.json()["code"],
+        "AUTH_ATTEMPT_EXPIRED",
+        "{}",
+        signed_in.text()
+    );
+    assert!(session_of(&app, BANK, member_id).await.is_none());
+}
+
+#[tokio::test]
+async fn an_attempt_is_only_completed_by_its_member_and_not_after_a_disconnect() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/complete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "sessionState": "s" })))
+        .expect(0)
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let (other, other_id) = member(&app, "bob").await;
+    pending_login(&sidecar, &client, "p").await;
+
+    assert_eq!(
+        complete(&other, "p").await.json()["code"],
+        "AUTH_ATTEMPT_EXPIRED"
+    );
+    client.delete("/api/saxo/session").send().await;
+    assert_eq!(
+        complete(&client, "p").await.json()["code"],
+        "AUTH_ATTEMPT_EXPIRED"
+    );
+
+    assert!(session_of(&app, BANK, member_id).await.is_none());
+    assert!(session_of(&app, BANK, other_id).await.is_none());
+}
+
+#[tokio::test]
+async fn a_wrong_code_leaves_the_attempt_open_for_the_right_one() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/complete"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({ "detail": "INVALID_OTP" })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&sidecar)
+        .await;
+    answer(&sidecar, "/complete", json!({ "sessionState": "s" })).await;
+    answer(
+        &sidecar,
+        "/accounts",
+        json!([account("ak-1", "PEA", "0", "0", vec![])]),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    pending_login(&sidecar, &client, "p").await;
+
+    let wrong = complete(&client, "p").await;
+    let right = complete(&client, "p").await;
+    settle(&app).await;
+
+    assert_eq!(wrong.json()["code"], "INVALID_OTP", "{}", wrong.text());
+    assert_eq!(right.status, 200, "{}", right.text());
+    assert!(session_of(&app, BANK, member_id).await.is_some());
+}
+
 #[tokio::test]
 async fn an_app_approval_completes_without_a_code_and_a_code_is_sent_as_typed() {
     let sidecar = MockServer::start().await;
@@ -217,6 +431,7 @@ async fn an_app_approval_completes_without_a_code_and_a_code_is_sent_as_typed() 
     .await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
+    pending_login(&sidecar, &client, "p-1").await;
 
     let push = client
         .post("/api/saxo/auth/complete")
@@ -224,6 +439,7 @@ async fn an_app_approval_completes_without_a_code_and_a_code_is_sent_as_typed() 
         .send()
         .await;
     settle(&app).await;
+    pending_login(&sidecar, &client, "p-2").await;
     let code = client
         .post("/api/saxo/auth/complete")
         .json(&json!({ "processId": "p-2", "code": "123456" }))
@@ -255,6 +471,7 @@ async fn sidecar_refusals_reach_the_client_with_their_own_codes() {
     .await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, _) = admin(&app).await;
+    pending_login(&sidecar, &client, "p").await;
 
     let login = client
         .post("/api/saxo/auth/initiate")

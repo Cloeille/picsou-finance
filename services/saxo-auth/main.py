@@ -79,6 +79,10 @@ APP_PROMPT_SELECTORS = [
 PENDING_TTL_SECONDS = 600
 RESOURCE_CLOSE_TIMEOUT_SECONDS = 5
 SHORT_ACTION_TIMEOUT_MS = 5_000
+# Reading a control that is there answers at once; one that just went must not hold the answer for
+# Playwright's own 30 s.
+INSPECT_TIMEOUT_MS = 1_000
+DIAGNOSTICS_SECONDS = 2
 LOGIN_FORM_TIMEOUT_SECONDS = 20
 SIGN_IN_TIMEOUT_SECONDS = 30
 # Each answer stays under the backend's timeout for it: 90 s for /initiate, 150 s for /complete.
@@ -225,6 +229,8 @@ class SessionCollector:
         # its bearer to the relay for calls (logging) that relay serves no portfolio for.
         self.port_base: str | None = None
         self.authorization: str | None = None
+        # -1 is what Playwright gives for an answer without timings, such as a cached one.
+        self.authorized_at = float("-inf")
         self.bearer_targets: set[str] = set()
 
     @property
@@ -247,6 +253,7 @@ class SessionCollector:
             if base is None or response.status != 200:
                 return
             path = response.url[len(base):]
+            sent_at = response.request.timing["startTime"]
         except Exception:  # noqa: BLE001 - a dead response must never break the login
             return
         if path.startswith(SIGNED_IN_PREFIX):
@@ -255,8 +262,10 @@ class SessionCollector:
             return
         if self.base is None:
             self.base = base
-        if bearer is not None:
+        # By when the call was sent: a slow answer to an older one must not bring its token back.
+        if bearer is not None and sent_at >= self.authorized_at:
             self.authorization = bearer
+            self.authorized_at = sent_at
 
     def candidate_bases(self) -> list[str]:
         """The bases to read the portfolio from, best first: where a portfolio call succeeded,
@@ -316,13 +325,40 @@ async def _close_resources(
 _closings: set[asyncio.Task[None]] = set()
 
 
-async def _close_by(closing: Coroutine[Any, Any, None], deadline: float) -> None:
-    """Runs `closing` as a task that owns the resources and their slot until it is done, and
-    waits for it until `deadline` only: a slow Chromium must not cost the member their answer."""
+def _detach(closing: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
     task = asyncio.create_task(closing)
     _closings.add(task)
     task.add_done_callback(_closings.discard)
-    await asyncio.wait({task}, timeout=max(0.0, deadline - time.monotonic()))
+    return task
+
+
+async def _close_by(closing: Coroutine[Any, Any, None], deadline: float) -> None:
+    """Runs `closing` as a task that owns the resources and their slot until it is done, and
+    waits for it until `deadline` only: a slow Chromium must not cost the member their answer."""
+    await asyncio.wait({_detach(closing)}, timeout=max(0.0, deadline - time.monotonic()))
+
+
+async def _stop_late_driver(starting: asyncio.Task[Playwright]) -> None:
+    try:
+        driver = await starting
+    except Exception as exc:
+        log.warning("Saxo browser driver failed to start (error_type=%s)", type(exc).__name__)
+        return
+    await _close(driver, "stop")
+
+
+async def _start_driver(deadline: float) -> Playwright:
+    """The Playwright driver, or TimeoutError past `deadline`. Cancelling its start would leave its
+    process without an owner: one that comes too late is stopped by a task of its own."""
+    starting = asyncio.create_task(async_playwright().start())
+    try:
+        await asyncio.wait({starting}, timeout=max(0.0, deadline - time.monotonic()))
+    finally:
+        if not starting.done():
+            _detach(_stop_late_driver(starting))
+    if not starting.done():
+        raise TimeoutError
+    return starting.result()
 
 
 async def _dispose_pending_state(state: dict[str, Any]) -> None:
@@ -458,8 +494,8 @@ async def _otp_input(page: Page):
         try:
             for index in range(await locator.count()):
                 field = locator.nth(index)
-                test_id = (await field.get_attribute("data-test-id")) or ""
-                autocomplete = (await field.get_attribute("autocomplete")) or ""
+                test_id = (await field.get_attribute("data-test-id", timeout=INSPECT_TIMEOUT_MS)) or ""
+                autocomplete = (await field.get_attribute("autocomplete", timeout=INSPECT_TIMEOUT_MS)) or ""
                 if test_id in ("username", "password") or autocomplete in ("username", "current-password"):
                     continue
                 if await field.is_visible():
@@ -475,7 +511,7 @@ async def _login_error_visible(page: Page) -> bool:
         try:
             for index in range(await locator.count()):
                 element = locator.nth(index)
-                if await element.is_visible() and (await element.inner_text()).strip():
+                if await element.is_visible() and (await element.inner_text(timeout=INSPECT_TIMEOUT_MS)).strip():
                     return True
         except PlaywrightError:
             continue
@@ -493,15 +529,17 @@ def _on_login_screens(page: Page) -> bool:
 async def _capture_diagnostics(page: Page, label: str) -> None:
     """One log line on the screen the sidecar stopped on: the step, whether it is still a login
     screen, and which of the controls it knows are visible. Booleans only: never a screenshot,
-    the page's text, its query string, a phone number or an identifier. Never raises."""
+    the page's text, its query string, a phone number or an identifier. Never raises, and gives up
+    after DIAGNOSTICS_SECONDS."""
     try:
-        controls = {
-            "username": await _first_visible(page, USERNAME_SELECTORS) is not None,
-            "password": await _first_visible(page, PASSWORD_SELECTORS) is not None,
-            "code": await _otp_input(page) is not None,
-            "app_prompt": await _app_prompt_visible(page),
-            "error": await _login_error_visible(page),
-        }
+        async with asyncio.timeout(DIAGNOSTICS_SECONDS):
+            controls = {
+                "username": await _first_visible(page, USERNAME_SELECTORS) is not None,
+                "password": await _first_visible(page, PASSWORD_SELECTORS) is not None,
+                "code": await _otp_input(page) is not None,
+                "app_prompt": await _app_prompt_visible(page),
+                "error": await _login_error_visible(page),
+            }
         log.info(
             "Saxo stopped at step=%s login_screen=%s %s",
             label,
@@ -601,10 +639,11 @@ async def initiate(req: InitiateRequest) -> dict:
     pw: Playwright | None = None
     browser: Browser | None = None
     context: BrowserContext | None = None
+    submitted = False
     try:
-        # Started outside the time limit: cancelled halfway, the driver would have no owner.
-        pw = await async_playwright().start()
-        async with asyncio.timeout(max(0.0, budget_end - SUBMIT_MIN_SECONDS_LEFT - time.monotonic())):
+        form_end = budget_end - SUBMIT_MIN_SECONDS_LEFT
+        pw = await _start_driver(form_end)
+        async with asyncio.timeout(max(0.0, form_end - time.monotonic())):
             browser, context, collector = await _new_browser(pw)
             page = await context.new_page()
             await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
@@ -619,63 +658,67 @@ async def initiate(req: InitiateRequest) -> dict:
             submit = await _first_visible(page, SUBMIT_SELECTORS)
             if submit is None:
                 raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        await submit.click(timeout=SHORT_ACTION_TIMEOUT_MS)
+        submitted = True
+        # The looks at the page count in the budget too: a page that stops answering must not hold
+        # the answer past the backend's timeout.
+        async with asyncio.timeout(max(0.0, budget_end - time.monotonic())):
+            await submit.click(timeout=SHORT_ACTION_TIMEOUT_MS)
 
-        # The second factor, or the platform itself, whichever shows first. While the login form
-        # is still shown nothing else is classified: a rejected password shows its error there.
-        # Both paths share one absolute deadline, under the backend's timeout for /initiate: an
-        # answer the backend no longer waits for must not leave a parked browser behind.
-        mfa_type: str | None = None
-        sign_in_end = budget_end - SESSION_CAPTURE_SECONDS
-        # The page off the login screens that asks for nothing, and since when.
-        idle_url: str | None = None
-        idle_since = 0.0
-        reopened = False
-        while not collector.signed_in and time.monotonic() < sign_in_end:
-            if await _first_visible(page, PASSWORD_SELECTORS) is not None:
-                if await _login_error_visible(page):
-                    raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
-            elif await _otp_input(page) is not None:
-                mfa_type = "OTP"
-                break
-            elif await _app_prompt_visible(page):
-                mfa_type = "APP_PUSH"
-                break
-            elif _on_login_screens(page):
-                idle_url = None
-            elif page.url != idle_url:
-                idle_url, idle_since = page.url, time.monotonic()
-            elif (
-                not reopened
-                and time.monotonic() >= max(idle_since + SETTLE_SECONDS, sign_in_end - REOPEN_SECONDS)
-            ):
-                reopened = True
-                await _open_platform(page, sign_in_end)
-            await asyncio.sleep(0.25)
+            # The second factor, or the platform itself, whichever shows first. While the login form
+            # is still shown nothing else is classified: a rejected password shows its error there.
+            # Both paths share one absolute deadline, under the backend's timeout for /initiate: an
+            # answer the backend no longer waits for must not leave a parked browser behind.
+            mfa_type: str | None = None
+            sign_in_end = budget_end - SESSION_CAPTURE_SECONDS
+            # The page off the login screens that asks for nothing, and since when.
+            idle_url: str | None = None
+            idle_since = 0.0
+            reopened = False
+            while not collector.signed_in and time.monotonic() < sign_in_end:
+                if await _first_visible(page, PASSWORD_SELECTORS) is not None:
+                    if await _login_error_visible(page):
+                        raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
+                elif await _otp_input(page) is not None:
+                    mfa_type = "OTP"
+                    break
+                elif await _app_prompt_visible(page):
+                    mfa_type = "APP_PUSH"
+                    break
+                elif _on_login_screens(page):
+                    idle_url = None
+                elif page.url != idle_url:
+                    idle_url, idle_since = page.url, time.monotonic()
+                elif (
+                    not reopened
+                    and time.monotonic() >= max(idle_since + SETTLE_SECONDS, sign_in_end - REOPEN_SECONDS)
+                ):
+                    reopened = True
+                    await _open_platform(page, sign_in_end)
+                await asyncio.sleep(0.25)
 
-        if mfa_type is not None:
-            if time.monotonic() >= budget_end:
-                log.warning("Saxo second factor shown after the initiation budget")
-                raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
-            # From here the pending store owns the browser: `finally` leaves it open.
-            await _pending.put_or_raise(process_id, {
-                "playwright": pw, "browser": browser, "context": context, "page": page,
-                "collector": collector, "mfaType": mfa_type, "created_at": time.time(),
-                "codeAttempts": 0,
-            })
-            return {"processId": process_id, "mfaRequired": True, "mfaType": mfa_type, "sessionState": None}
+            if mfa_type is None:
+                if not await _await_sign_in(page, collector, sign_in_end):
+                    await _capture_diagnostics(page, "login_outcome")
+                    if _on_login_screens(page) and await _login_error_visible(page):
+                        raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
+                    raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+                session_state = await _session_state(page, context, budget_end)
+                return {"processId": None, "mfaRequired": False, "mfaType": None, "sessionState": session_state}
 
-        if not await _await_sign_in(page, collector, sign_in_end):
-            await _capture_diagnostics(page, "login_outcome")
-            if _on_login_screens(page) and await _login_error_visible(page):
-                raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        session_state = await _session_state(page, context, budget_end)
-        return {"processId": None, "mfaRequired": False, "mfaType": None, "sessionState": session_state}
+        if time.monotonic() >= budget_end:
+            log.warning("Saxo second factor shown after the initiation budget")
+            raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE")
+        # From here the pending store owns the browser: `finally` leaves it open.
+        await _pending.put_or_raise(process_id, {
+            "playwright": pw, "browser": browser, "context": context, "page": page,
+            "collector": collector, "mfaType": mfa_type, "created_at": time.time(),
+            "codeAttempts": 0,
+        })
+        return {"processId": process_id, "mfaRequired": True, "mfaType": mfa_type, "sessionState": None}
     except HTTPException:
         raise
     except TimeoutError as exc:
-        log.warning("Saxo login form took too long, nothing was submitted")
+        log.warning("Saxo login took too long (submitted=%s)", submitted)
         raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
     except PlaywrightError as exc:
         log.warning("Saxo authentication initiation failed (error_type=%s)", type(exc).__name__)
@@ -733,36 +776,41 @@ async def complete(req: CompleteRequest) -> dict:
     # attempt is then parked again for another try instead of being disposed.
     keep_pending = False
     try:
-        if is_code:
-            if req.code is None:
-                # Nothing was typed: the code screen is untouched, the member can still send one.
-                keep_pending = _can_retry(state)
-                if not keep_pending:
-                    raise HTTPException(status_code=410, detail="AUTH_ATTEMPT_EXPIRED")
-                raise HTTPException(status_code=400, detail="INVALID_OTP")
-            state["codeAttempts"] = state.get("codeAttempts", 0) + 1
-            await _submit_code(page, req.code)
-            wait = OTP_VALIDATION_TIMEOUT_SECONDS
-        else:
-            # Nothing to submit: the page waits on its own for the approval in the Saxo app.
-            wait = APP_VALIDATION_TIMEOUT_SECONDS
-        deadline = min(time.monotonic() + wait, budget_end - SESSION_CAPTURE_SECONDS)
-        if not await _await_sign_in(page, collector, deadline):
-            await _capture_diagnostics(page, "second_factor")
-            if is_code and (await _otp_input(page) is not None or await _login_error_visible(page)):
-                keep_pending = _can_retry(state) and await _otp_input(page) is not None
-                if not keep_pending:
-                    # The attempt is disposed below: say so, rather than invite another code
-                    # the next call could only answer with AUTH_ATTEMPT_EXPIRED.
-                    raise HTTPException(status_code=410, detail="AUTH_ATTEMPT_EXPIRED")
-                raise HTTPException(status_code=401, detail="INVALID_OTP")
-            if not is_code and await _app_prompt_visible(page):
-                raise HTTPException(status_code=408, detail="APP_VALIDATION_TIMEOUT")
-            # Another screen than the one the sidecar knows: a choice or a question to answer.
-            raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
-        return {"sessionState": await _session_state(page, state["context"], budget_end)}
+        # As in /initiate, what is asked of the page counts in the budget.
+        async with asyncio.timeout(max(0.0, budget_end - time.monotonic())):
+            if is_code:
+                if req.code is None:
+                    # Nothing was typed: the code screen is untouched, the member can still send one.
+                    keep_pending = _can_retry(state)
+                    if not keep_pending:
+                        raise HTTPException(status_code=410, detail="AUTH_ATTEMPT_EXPIRED")
+                    raise HTTPException(status_code=400, detail="INVALID_OTP")
+                state["codeAttempts"] = state.get("codeAttempts", 0) + 1
+                await _submit_code(page, req.code)
+                wait = OTP_VALIDATION_TIMEOUT_SECONDS
+            else:
+                # Nothing to submit: the page waits on its own for the approval in the Saxo app.
+                wait = APP_VALIDATION_TIMEOUT_SECONDS
+            deadline = min(time.monotonic() + wait, budget_end - SESSION_CAPTURE_SECONDS)
+            if not await _await_sign_in(page, collector, deadline):
+                await _capture_diagnostics(page, "second_factor")
+                if is_code and (await _otp_input(page) is not None or await _login_error_visible(page)):
+                    keep_pending = _can_retry(state) and await _otp_input(page) is not None
+                    if not keep_pending:
+                        # The attempt is disposed below: say so, rather than invite another code
+                        # the next call could only answer with AUTH_ATTEMPT_EXPIRED.
+                        raise HTTPException(status_code=410, detail="AUTH_ATTEMPT_EXPIRED")
+                    raise HTTPException(status_code=401, detail="INVALID_OTP")
+                if not is_code and await _app_prompt_visible(page):
+                    raise HTTPException(status_code=408, detail="APP_VALIDATION_TIMEOUT")
+                # Another screen than the one the sidecar knows: a choice or a question to answer.
+                raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED")
+            return {"sessionState": await _session_state(page, state["context"], budget_end)}
     except HTTPException:
         raise
+    except TimeoutError as exc:
+        log.warning("Saxo second factor took too long to settle")
+        raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
     except PlaywrightError as exc:
         log.warning("Saxo authentication completion failed (error_type=%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="UPSTREAM_UNAVAILABLE") from exc
@@ -936,8 +984,9 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
     browser: Browser | None = None
     context: BrowserContext | None = None
     try:
-        pw = await async_playwright().start()
-        async with asyncio.timeout(max(0.0, started + ACCOUNTS_BUDGET_SECONDS - time.monotonic())):
+        budget_end = started + ACCOUNTS_BUDGET_SECONDS
+        pw = await _start_driver(budget_end)
+        async with asyncio.timeout(max(0.0, budget_end - time.monotonic())):
             browser, context, collector = await _new_browser(pw, storage_state, session_storage)
             page = await context.new_page()
             await page.goto(APP_URL, wait_until="domcontentloaded", timeout=45_000)

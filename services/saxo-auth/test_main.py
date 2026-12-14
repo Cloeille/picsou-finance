@@ -34,15 +34,16 @@ RELAY = f"{SITE}/oapi"
 
 
 class FakeRequest:
-    def __init__(self, headers):
+    def __init__(self, headers, sent_at):
         self.headers = headers
+        self.timing = {"startTime": sent_at}
 
 
 class FakeResponse:
-    def __init__(self, url, status=200, headers=None):
+    def __init__(self, url, status=200, headers=None, sent_at=1.0):
         self.url = url
         self.status = status
-        self.request = FakeRequest(headers or {})
+        self.request = FakeRequest(headers or {}, sent_at)
 
 
 def _reader(page, base, authorization):
@@ -79,6 +80,13 @@ class SessionCollectorTest(unittest.TestCase):
         self.assertEqual(collector.authorization, "Bearer t1")
         collector._on_response(FakeResponse(f"{GATEWAY}/port/v1/balances/me",
                                             headers={"authorization": "Bearer t2"}))
+        self.assertEqual(collector.authorization, "Bearer t2")
+
+    def test_a_late_answer_to_an_older_call_never_brings_its_token_back(self):
+        collector = SessionCollector()
+        for token, sent_at in (("t1", 10.0), ("t2", 30.0), ("t1", 20.0)):
+            collector._on_response(FakeResponse(f"{GATEWAY}/port/v1/balances/me", sent_at=sent_at,
+                                                headers={"authorization": f"Bearer {token}"}))
         self.assertEqual(collector.authorization, "Bearer t2")
 
     def test_the_login_pages_own_calls_never_sign_in(self):
@@ -569,6 +577,27 @@ class RoutesTest(unittest.TestCase):
             self.assertEqual((late.status_code, late.json()), (410, {"detail": "AUTH_ATTEMPT_EXPIRED"}), code)
             self.assertNotIn("p-old", main._pending)
 
+    def test_a_screen_that_stops_answering_never_holds_an_answer_past_its_budget(self):
+        self.login_page()
+        self.browser_answers("123456")
+
+        async def stuck(*_args):
+            await asyncio.sleep(30)
+
+        login = {"login": "investor", "password": "pw"}
+        with patch.object(main, "_await_sign_in", AsyncMock(return_value=False)), patch.object(main, "_login_error_visible", stuck):
+            # The form is sent with nothing left but a moment for the looks at the page.
+            with (patch.object(main, "INITIATE_BUDGET_SECONDS", 0.5), patch.object(main, "SUBMIT_MIN_SECONDS_LEFT", 0.2),
+                  patch.object(main, "_otp_input", AsyncMock(return_value=None))):
+                response = self.post("/initiate", login)
+            self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
+            self.park("p-stuck")
+            with (patch.object(main, "COMPLETE_BUDGET_SECONDS", 0.3),
+                  patch.object(main, "_otp_input", AsyncMock(return_value=None))):
+                response = self.post("/complete", {"processId": "p-stuck", "code": "123456"})
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
+        self.assertNotIn("p-stuck", main._pending)
+
     def login_page(self, show_code=None, on_poll=None, after_login=f"{SITE}/login/", start_seconds=0):
         """Patches the browser for /initiate: the login form is filled and submitted, then the
         page shows a code field after calling `show_code` (never when None), or the app prompt
@@ -606,7 +635,7 @@ class RoutesTest(unittest.TestCase):
         class Starter:
             async def start(_self):
                 await asyncio.sleep(start_seconds)
-                self.driver = object()
+                self.driver = AsyncMock()
                 return self.driver
 
         async def new_browser(_pw, *_args):
@@ -704,21 +733,31 @@ class RoutesTest(unittest.TestCase):
         sign_in_end = main.INITIATE_BUDGET_SECONDS - main.SESSION_CAPTURE_SECONDS
         self.assertGreaterEqual(opened_at[0], sign_in_end - 40)
 
-    def test_a_driver_slow_to_start_is_never_left_without_an_owner(self):
-        closed = self.login_page(start_seconds=0.3)
+    def test_a_driver_slow_to_start_is_not_waited_for_and_is_stopped_once_it_has(self):
+        self.login_page(start_seconds=0.6)
         calls = (("/initiate", {"login": "investor", "password": "pw"}, "INITIATE_BUDGET_SECONDS",
                   main.SUBMIT_MIN_SECONDS_LEFT + 0.1),
                  ("/accounts", {"sessionState": _encode_session({"cookies": []}, {})},
                   "ACCOUNTS_BUDGET_SECONDS", 0.1))
-        for path, body, budget, seconds in calls:
-            closed.clear()
-            self.driver = None
-            with patch.object(main, budget, seconds), patch.object(SessionCollector, "wait_until", AsyncMock(return_value=False)):
-                response = self.post(path, body)
-            # Its start counts in the budget, so nothing more is tried, and it is closed.
-            self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}), path)
-            self.assertIsNotNone(self.driver, path)
-            self.assertIs(closed[0][-1], self.driver, path)
+
+        async def closings():
+            await asyncio.wait_for(asyncio.gather(*main._closings), 10)
+
+        headers = {"X-Picsou-Sidecar-Key": "test-key"}
+        with TestClient(app) as client:
+            for path, body, budget, seconds in calls:
+                self.driver = None
+                with patch.object(main, budget, seconds):
+                    response = client.post(path, json=body, headers=headers)
+                self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}), path)
+                client.portal.call(closings)
+                self.driver.stop.assert_awaited_once()
+
+    def test_a_driver_that_fails_to_start_is_an_internal_error_like_any_other(self):
+        self.login_page()
+        with patch.object(main, "async_playwright", side_effect=OSError("synthetic")):
+            response = self.post("/initiate", {"login": "investor", "password": "pw"})
+        self.assertEqual((response.status_code, response.json()), (500, {"detail": "INTERNAL_ERROR"}))
 
     def test_a_login_form_too_slow_to_answer_is_an_outage_and_nothing_is_typed(self):
         self.login_page()
@@ -749,14 +788,22 @@ class RoutesTest(unittest.TestCase):
     def test_no_route_waits_for_a_slow_close_past_its_budget(self):
         self.login_page(show_code=None, on_poll=None)
         self.browser_answers("123456")
-        done = []
+        gate = {}
 
         async def slow_close(*_resources):
-            await asyncio.sleep(0.5)
-            done.append(True)
+            # Held until the answer is in; the limit only ends a route that waits for it, wrongly.
+            try:
+                await asyncio.wait_for(gate["release"].wait(), 10)
+            except TimeoutError:
+                pass
+            gate["closed"].set()
 
         async def stuck(_self, _deadline):
             return False
+
+        async def let_it_close():
+            gate["release"].set()
+            await asyncio.wait_for(gate["closed"].wait(), 10)
 
         headers = {"X-Picsou-Sidecar-Key": "test-key"}
         calls = (("/initiate", {"login": "investor", "password": "pw"}),
@@ -767,11 +814,10 @@ class RoutesTest(unittest.TestCase):
               patch.object(main, "_wait_for_visible", AsyncMock(return_value=None)), TestClient(app) as client):
             self.park("p-close")
             for path, body in calls:
-                done.clear()
+                gate.update(release=asyncio.Event(), closed=asyncio.Event())
                 client.post(path, json=body, headers=headers)
-                self.assertEqual(done, [], path)
-                client.portal.call(asyncio.sleep, 0.7)
-                self.assertEqual(done, [True], path)
+                self.assertFalse(gate["closed"].is_set(), path)
+                client.portal.call(let_it_close)
 
     def test_a_code_keeps_time_to_capture_the_session_it_opens(self):
         self.browser_answers("123456")

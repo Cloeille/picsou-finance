@@ -170,6 +170,14 @@ class AccountTest(unittest.TestCase):
             build_account(ACCOUNT, {"Currency": "EUR", "CashBalance": 1}, [])
         self.assertEqual(raised.exception.code, "PORTFOLIO_INCOMPLETE")
 
+    def test_a_position_listed_twice_is_refused_but_two_lots_of_one_ticker_are_not(self):
+        first, second = {**position(), "PositionId": "p-1"}, {**position(), "PositionId": "p-2"}
+        lots = build_account(ACCOUNT, balance(0, 3680.5), [exact(first), exact(second)])
+        self.assertEqual(len(lots["positions"]), 2)
+        with self.assertRaises(SaxoFormatError) as raised:
+            build_account(ACCOUNT, balance(0, 3680.5), [exact(first), exact(first)])
+        self.assertEqual(raised.exception.code, "PORTFOLIO_INCOMPLETE")
+
     def test_a_position_without_its_type_is_invalid_and_an_unknown_type_incomplete(self):
         for missing in (None, "", 7):
             with self.assertRaises(SaxoFormatError) as raised:

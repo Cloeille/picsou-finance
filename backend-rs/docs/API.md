@@ -2232,7 +2232,7 @@ another currency are not imported.
 #### `POST /api/saxo/auth/initiate`
 
 - **Auth:** Required
-- **Rate limit:** 5 attempts per IP per 15 minutes
+- **Rate limit:** 5 requests per IP per 15 minutes, shared between `initiate` and `complete`
 
 **Request body:**
 ```json
@@ -2253,7 +2253,7 @@ at once and `mfaRequired` is `false`.
 #### `POST /api/saxo/auth/complete`
 
 - **Auth:** Required
-- **Rate limit:** 5 attempts per IP per 15 minutes
+- **Rate limit:** 5 requests per IP per 15 minutes, shared between `initiate` and `complete`
 
 **Request body** — `code` is omitted for an app approval:
 ```json

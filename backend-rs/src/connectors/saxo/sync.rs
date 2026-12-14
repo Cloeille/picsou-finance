@@ -219,7 +219,7 @@ fn prepare_accounts(fetched: Vec<Option<AccountData>>) -> Result<Vec<PreparedAcc
         ) else {
             return Err(invalid("Saxo returned incomplete account values"));
         };
-        let positions = prepare_positions(raw_positions)?;
+        let mut positions = prepare_positions(raw_positions)?;
         let position_value: Decimal = positions.iter().map(|p| p.current_value_eur).sum();
         // Saxo's own total of the lines: one dropped or misread on the way shows here.
         if !money_close(position_value, provider_positions) {
@@ -228,19 +228,24 @@ fn prepare_accounts(fetched: Vec<Option<AccountData>>) -> Result<Vec<PreparedAcc
         if !money_close(cash_balance + position_value, balance_eur) {
             return Err(invalid("Saxo returned a balance that does not add up"));
         }
+        // Before the squared lines go: what they cost is still in the cash they left.
+        let invested_amount_eur = invested_amount(balance_eur, cash_balance, &positions);
+        positions.retain(|p| !p.quantity.is_zero());
         prepared.push(PreparedAccount {
             external_id,
             name: limit(account.name.as_deref(), 100, "Saxo"),
             account_type,
             balance_eur,
             cash_balance,
-            invested_amount_eur: invested_amount(balance_eur, cash_balance, &positions),
+            invested_amount_eur,
             positions,
         });
     }
     Ok(prepared)
 }
 
+/// One line per ticker, a ticker whose lots cancel out (a long and a short one Saxo has not netted
+/// yet) included, with a zero quantity.
 fn prepare_positions(raw: Vec<Option<Position>>) -> Result<Vec<PreparedPosition>, SyncError> {
     let mut positions: Vec<PreparedPosition> = Vec::new();
     for position in raw {
@@ -276,7 +281,6 @@ fn prepare_positions(raw: Vec<Option<Position>>) -> Result<Vec<PreparedPosition>
             None => positions.push(resolved),
         }
     }
-    positions.retain(|p| !p.quantity.is_zero());
     Ok(positions)
 }
 

@@ -40,6 +40,11 @@ itself reads from the OpenAPI. Decision:
 4. The session stored (encrypted, `sidecar_session`, bank `SAXO`) is Playwright's storage state
    plus the platform's sessionStorage; the first import is queued.
 
+The backend keeps each pending login (`processId`, member, no credentials) in memory for the same ten
+minutes: an unknown one, or another member's, is `AUTH_ATTEMPT_EXPIRED` without calling the sidecar,
+and a backend restart drops it. Disconnecting, or deleting the last Saxo account, voids the member's
+logins under way: an approval that comes afterwards stores nothing (`AUTH_ATTEMPT_EXPIRED`).
+
 A login that ends on another page without loading the platform opens `/investor/` once, in the last
 twelve seconds of the wait, unless that page still asks for a code or an approval. During the first
 step the page must also have stayed the same for two seconds without asking for either, and a second
@@ -48,8 +53,8 @@ factor it shows late, outside `/login` included, is still found until the wait e
 **Sign-in signal.** The login page's own OpenAPI calls carry no Authorization header. A successful
 call under `https://gateway.saxobank.com/openapi` or `https://www.saxoinvestor.fr/oapi` that
 carries a bearer, or any successful `/port/` call there, means signed in, and gives the header the
-data calls repeat (the latest one, as the platform renews its token). The first base seen that way
-is the sign-in base; the portfolio is read from the base of a successful `/port/` call, else
+data calls repeat (the one of the latest call sent, as the platform renews its token). The first
+base seen that way is the sign-in base; the portfolio is read from the base of a successful `/port/` call, else
 Saxo's gateway, else the relay, and only a 404 there moves on to the next one.
 
 ### Import
@@ -68,7 +73,7 @@ Saxo's gateway, else the relay, and only a 404 there moves on to the next one.
    platform's base, anything else is refused, 20 pages at most. Only an absent or `null` `__next`
    ends a list (any other non-link value is `UPSTREAM_FORMAT_CHANGED`), and when Saxo gives
    `__count` on any page, the items read must match it and no page may give another one (else
-   `PORTFOLIO_INCOMPLETE`). A figure out of any plausible range (`1e1000000`) is `INVALID_DATA`. An account row that is
+   `PORTFOLIO_INCOMPLETE`), as is a `PositionId` listed twice. A figure out of any plausible range (`1e1000000`) is `INVALID_DATA`. An account row that is
    not an object, or has no readable `Currency`, is `INVALID_DATA`: only rows Saxo marks inactive
    and rows in another currency are left out. A 401 is `SESSION_EXPIRED`; a 403 (Saxo's edge) is
    `UPSTREAM_UNAVAILABLE` and leaves the session alone;
@@ -87,7 +92,8 @@ The backend (`connectors/saxo/sync.rs`) checks the snapshot again (complete, no 
 supported type). A snapshot without Saxo's own total (`providerPositionsValueEur`) is
 `INVALID_DATA`; one whose lines do not add up to it is `PORTFOLIO_INCOMPLETE`; a balance that is
 not cash plus lines is `INVALID_DATA`. It then merges lots of one ticker (each lot's cost kept, and
-the average derived from it when Saxo gives none) and writes through
+the average derived from it when Saxo gives none; lots that cancel out leave no holding, but their
+cost stays in the amount invested) and writes through
 `sidecar::portfolio::write`: account `saxo_<AccountKey>` (`PEA` when Saxo's `AccountSubType` is
 `Pea` or `PEA_PME`, never from the member's nickname; `COMPTE_TITRES` otherwise), holdings
 replaced wholesale with Saxo's EUR value, P&L and today's price date, then today's snapshot. A

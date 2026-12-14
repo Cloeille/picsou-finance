@@ -543,6 +543,7 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             ConnectionKind::Cmes
                 | ConnectionKind::Cic
                 | ConnectionKind::Natixis
+                | ConnectionKind::Saxo
                 | ConnectionKind::TradeRepublic
         )
     }
@@ -561,6 +562,9 @@ impl ConnectionRemoval for SyncConnectionRemoval {
                 kind,
                 state.connectors.natixis_logins.write_lock_owned().await,
             ),
+            K::Saxo => {
+                RemovalLock::new(kind, state.connectors.saxo_logins.write_lock_owned().await)
+            }
             K::TradeRepublic => RemovalLock::new(
                 kind,
                 state
@@ -647,7 +651,11 @@ impl ConnectionRemoval for SyncConnectionRemoval {
             }
             K::Bourso => delete_sidecar(&mut *conn, SidecarBank::Bourso, member_id).await?,
             K::Fortuneo => delete_sidecar(&mut *conn, SidecarBank::Fortuneo, member_id).await?,
-            K::Saxo => delete_sidecar(&mut *conn, SidecarBank::Saxo, member_id).await?,
+            K::Saxo => {
+                debug_assert!(lock.covers(K::Saxo));
+                state.connectors.saxo_logins.forget_member(member_id);
+                delete_sidecar(&mut *conn, SidecarBank::Saxo, member_id).await?
+            }
             K::Corum => delete_sidecar(&mut *conn, SidecarBank::Corum, member_id).await?,
             K::Bnp => delete_sidecar(&mut *conn, SidecarBank::Bnp, member_id).await?,
             K::PremiereBrique => {

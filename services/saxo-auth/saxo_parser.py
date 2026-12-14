@@ -192,6 +192,19 @@ def _position(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _reject_repeats(positions: list[Any]) -> None:
+    """A position listed twice (a page served again) stands where another one is missing, and two
+    lines of the same value still add up to Saxo's total: only its own id tells them apart."""
+    seen: set[str] = set()
+    for raw in positions:
+        position_id = _text(raw, "PositionId")
+        if position_id is None:
+            continue
+        if position_id in seen:
+            raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned the same position twice")
+        seen.add(position_id)
+
+
 def build_account(account: dict[str, Any], balance: dict[str, Any], positions: list[Any]) -> dict[str, Any]:
     """One EUR account with its cash and positions; the balance is cash plus Saxo's line values,
     and `providerPositionsValueEur` is Saxo's own total of the same lines for the backend's check."""
@@ -206,6 +219,7 @@ def build_account(account: dict[str, Any], balance: dict[str, Any], positions: l
     positions_total = decimal_value(balance.get("NonMarginPositionsValue"))
     if positions_total is None:
         raise SaxoFormatError("PORTFOLIO_INCOMPLETE", "Saxo returned an account without its positions total")
+    _reject_repeats(positions)
     lines = [line for line in (_position(raw) for raw in positions) if line is not None]
     label = _text(account, "DisplayName") or _text(account, "AccountId") or "account"
     return {
