@@ -1791,6 +1791,93 @@ fn operations_rib_and_page_extractors() {
     }
 }
 
+/// The identifier BoursoBank gives a card purchase it has authorised but not posted yet: base64
+/// of `{"id":"0011…eeff","d":"2026-10-12","ac":"ffee…1100","m":false}`. Synthetic values.
+const CARD_AUTHORISATION_ID: &str = "eyJpZCI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwiZCI6IjIwMjYtMTAtMTIiLCJhYyI6ImZmZWVkZGNjYmJhYTk5ODg3NzY2NTU0NDMzMjIxMTAwIiwibSI6ZmFsc2V9";
+
+/// The same token with `"m":true`.
+const MOVEMENT_TOKEN_ID: &str = "eyJpZCI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwiZCI6IjIwMjYtMTAtMTIiLCJhYyI6ImZmZWVkZGNjYmJhYTk5ODg3NzY2NTU0NDMzMjIxMTAwIiwibSI6dHJ1ZX0=";
+
+fn movement_row(id: &str, amount: &str, label: &str) -> String {
+    format!(
+        r#"<li data-id="{id}"><div class="list-operation-item__amount">{amount}</div><div class="list-operation-item__label-name">{label}</div></li>"#
+    )
+}
+
+#[test]
+fn a_card_purchase_listed_as_authorised_then_as_posted_is_imported_once() {
+    // The bank keeps the authorisation row until the purchase posts, two days later here, then
+    // replaces it with a row that has another identifier and another label (#640).
+    let html = format!(
+        r#"<ul class="list__movement">
+      <li class="date-line">14 octobre 2026</li>
+      {posted}
+      <li class="date-line">12 octobre 2026</li>
+      {authorised}
+    </ul>"#,
+        posted = movement_row(
+            "0123456789abcdef01234567",
+            "− 24,90 €",
+            "Carte 12/10/26 Boulangerie Dupont Cb*1234"
+        ),
+        authorised = movement_row(
+            CARD_AUTHORISATION_ID,
+            "− 24,90 €",
+            "BOULANGERIE DUPONT PARIS FR"
+        ),
+    );
+    let from = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+    let to = NaiveDate::from_ymd_opt(2026, 10, 31).unwrap();
+
+    let (txs, _) = parse_operations(&html, from, to).unwrap();
+
+    let ids: Vec<&str> = txs.iter().map(|tx| tx.external_id.as_str()).collect();
+    assert_eq!(ids, ["0123456789abcdef01234567"]);
+}
+
+#[test]
+fn a_token_identifier_that_is_not_a_card_authorisation_is_still_imported() {
+    let html = format!(
+        r#"<ul class="list__movement">
+      <li class="date-line">12 octobre 2026</li>
+      {flagged}
+      {not_json}
+    </ul>"#,
+        flagged = movement_row(MOVEMENT_TOKEN_ID, "− 10,00 €", "PRLV SEPA ASSURANCE"),
+        not_json = movement_row("bm90IGEgdG9rZW4", "− 5,00 €", "VIR SEPA LOYER"),
+    );
+    let from = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+    let to = NaiveDate::from_ymd_opt(2026, 10, 31).unwrap();
+
+    let (txs, _) = parse_operations(&html, from, to).unwrap();
+
+    let ids: Vec<&str> = txs.iter().map(|tx| tx.external_id.as_str()).collect();
+    assert_eq!(ids, [MOVEMENT_TOKEN_ID, "bm90IGEgdG9rZW4"]);
+}
+
+#[test]
+fn a_card_authorisation_is_recognised_with_or_without_base64_padding() {
+    // Both identifiers are base64 of `{"m":false}`: only that flag is read.
+    let html = format!(
+        r#"<ul class="list__movement">
+      <li class="date-line">12 octobre 2026</li>
+      {padded}
+      {unpadded}
+      {posted}
+    </ul>"#,
+        padded = movement_row("eyJtIjpmYWxzZX0=", "− 1,00 €", "CAFE UN PARIS FR"),
+        unpadded = movement_row("eyJtIjpmYWxzZX0", "− 2,00 €", "CAFE DEUX PARIS FR"),
+        posted = movement_row("0123456789abcdef01234567", "− 3,00 €", "VIR SEPA LOYER"),
+    );
+    let from = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+    let to = NaiveDate::from_ymd_opt(2026, 10, 31).unwrap();
+
+    let (txs, _) = parse_operations(&html, from, to).unwrap();
+
+    let ids: Vec<&str> = txs.iter().map(|tx| tx.external_id.as_str()).collect();
+    assert_eq!(ids, ["0123456789abcdef01234567"]);
+}
+
 // ─── Wiremock End-to-End Flow Tests ─────────────────────────────────────────
 
 /// A page that sends the session to the logout page, over any mock of that page.
@@ -3173,8 +3260,19 @@ fn accounts_parser_never_panics_on_a_mangled_page() {
         RIB_HTML.to_owned(),
         MOVEMENTS_HTML.to_owned(),
         dashboard_with_life_insurance(),
+        format!(
+            r#"<ul class="list__movement"><li class="date-line">12 octobre 2026</li>{}</ul>"#,
+            movement_row(
+                CARD_AUTHORISATION_ID,
+                "− 24,90 €",
+                "BOULANGERIE DUPONT PARIS FR"
+            )
+        ),
     ];
-    assert_never_panics("bourso", &pages, |page| {
+    let from = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    let to = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    assert_never_panics("bourso", &pages, move |page| {
+        let _ = accounts_parser::parse_operations(page, from, to);
         let _ = accounts_parser::parse_dashboard(page);
         let _ = accounts_parser::parse_iban_page(page);
         let _ = accounts_parser::choose_personal_identity(page);
