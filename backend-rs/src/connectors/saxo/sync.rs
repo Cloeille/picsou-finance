@@ -25,11 +25,14 @@ use crate::connectors::sidecar::{
 };
 use crate::db::DbHandle;
 use crate::error::{AppError, AppResult};
+use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::members;
 use crate::ledger::model::{AccountType, HoldingDraft};
 use crate::ledger::providers::SAXO as PROVIDER;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
-use crate::ledger::sync_values::{clean, limit, money_close, sum_complete, weighted_average};
+use crate::ledger::sync_values::{
+    UNIT_PRICE_SCALE, clean, limit, money_close, sum_complete, weighted_average,
+};
 
 const BANK: SidecarBank = SidecarBank::Saxo;
 /// The sidecar opens the platform and reads each account's balance and positions in turn.
@@ -87,6 +90,17 @@ struct PreparedPosition {
     pnl_eur: Option<Decimal>,
     /// What the line cost, summed over its lots; None as soon as one lot's cost is unknown.
     cost_basis_eur: Option<Decimal>,
+}
+
+impl PreparedPosition {
+    /// Saxo's own average, else the one the line's cost gives: without it, a cost known only
+    /// through the P&L would be lost once written, the holding keeping a unit price alone.
+    fn average_buy_in(&self) -> Option<Decimal> {
+        self.average_buy_in_eur.or_else(|| {
+            self.cost_basis_eur
+                .map(|cost| divide(cost, self.quantity, UNIT_PRICE_SCALE, HALF_UP))
+        })
+    }
 }
 
 pub(super) fn client(state: &AppState) -> SidecarClient {
@@ -338,7 +352,7 @@ async fn write_account(
             ticker: p.ticker.clone(),
             name: Some(p.name.clone()),
             quantity: p.quantity,
-            average_buy_in: p.average_buy_in_eur,
+            average_buy_in: p.average_buy_in(),
             current_price: p.current_price_eur,
             quote_currency: Some("EUR".to_owned()),
             provider_value_eur: Some(p.current_value_eur),

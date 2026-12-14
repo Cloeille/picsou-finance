@@ -160,6 +160,8 @@ export interface SidecarSessionPanelProps {
    * the panel stays on the code form for another try instead of starting over.
    */
   otpRetryable?: boolean
+  /** The exact length of the provider's code, when it has one: a shorter code cannot be sent. */
+  otpLength?: number
   /** An extra login-form choice merged into the initiate payload (e.g. AMEX's SMS/e-mail pick). */
   extraField?: SidecarExtraField
   /** An extra login-form input merged into the initiate payload when non-empty (e.g. Natixis company number). */
@@ -213,6 +215,7 @@ export function SidecarSessionPanel({
   loginIcon: LoginIcon,
   appPush = false,
   otpRetryable = false,
+  otpLength,
   extraField,
   extraInput,
   rememberCredentials = false,
@@ -905,8 +908,8 @@ export function SidecarSessionPanel({
                   id={`${fieldIdPrefix}-otp`}
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  pattern="[0-9]{4,10}"
-                  maxLength={10}
+                  pattern={`[0-9]{${otpLength ?? "4,10"}}`}
+                  maxLength={otpLength ?? 10}
                   value={code}
                   onChange={(event) =>
                     setCode(event.target.value.replace(/\D/g, ""))
@@ -916,7 +919,7 @@ export function SidecarSessionPanel({
               </div>
               <Button
                 type="submit"
-                disabled={complete.isPending || code.length < 4}
+                disabled={complete.isPending || code.length < (otpLength ?? 4)}
               >
                 {complete.isPending && <ArrowsClockwise className="animate-spin" />}
                 {complete.isPending

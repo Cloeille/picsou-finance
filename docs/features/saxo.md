@@ -23,7 +23,7 @@ itself reads from the OpenAPI. Decision:
    second factor. Both outcomes share one deadline (80 s, under the backend's 90 s): a second
    factor found later is not parked, so no browser is left waiting for an answer nobody reads, and
    a direct sign-in keeps the last five seconds to capture its session. A login form too slow to
-   leave 25 s is `UPSTREAM_UNAVAILABLE` with nothing typed, so Saxo sends no useless code. Every
+   leave 25 s is `UPSTREAM_UNAVAILABLE` with nothing submitted, so Saxo sends no useless code. Every
    answer waits for the browser to close until four seconds past its budget at most; a slower one
    closes on its own and keeps its slot. A
    pending second factor keeps its browser (and its slot, out of four) for ten minutes at most.
@@ -38,6 +38,9 @@ itself reads from the OpenAPI. Decision:
    six-digit codes (`otpLength`).
 4. The session stored (encrypted, `sidecar_session`, bank `SAXO`) is Playwright's storage state
    plus the platform's sessionStorage; the first import is queued.
+
+A login that ends on another page without loading the platform opens `/investor/` once, in the last
+twelve seconds of the wait, unless that page still asks for a code or an approval.
 
 **Sign-in signal.** The login page's own OpenAPI calls carry no Authorization header. A successful
 call under `https://gateway.saxobank.com/openapi` or `https://www.saxoinvestor.fr/oapi` that

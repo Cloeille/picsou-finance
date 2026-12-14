@@ -55,15 +55,28 @@ _CURRENCY = re.compile(r"[A-Za-z]{3}")
 PEA_SUBTYPES = {"PEA": "PEA", "PEAPME": "PEA"}
 
 
+# Powers of ten a Saxo figure can plausibly have. JSON also allows 1e1000000, a finite Decimal
+# that overflows the first division or sum it enters.
+MAX_EXPONENT = 15
+MIN_EXPONENT = -30
+
+
 def decimal_value(raw: Any) -> Decimal | None:
-    """A JSON number as an exact Decimal; booleans, text and non-finite values are not numbers."""
+    """A JSON number as an exact Decimal; booleans, text and non-finite values are not numbers,
+    and one no amount or quantity could be is invalid data rather than an arithmetic failure."""
     if isinstance(raw, bool) or not isinstance(raw, (int, float, Decimal)):
         return None
     try:
         value = raw if isinstance(raw, Decimal) else Decimal(str(raw))
     except InvalidOperation:
         return None
-    return value if value.is_finite() else None
+    if not value.is_finite():
+        return None
+    if value.is_zero():
+        return Decimal(0)
+    if not MIN_EXPONENT <= value.adjusted() <= MAX_EXPONENT:
+        raise SaxoFormatError("INVALID_DATA", "Saxo returned a number out of range")
+    return value
 
 
 def _text(node: Any, field: str) -> str | None:

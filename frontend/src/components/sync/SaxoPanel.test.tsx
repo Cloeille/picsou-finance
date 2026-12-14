@@ -77,6 +77,20 @@ describe('SaxoPanel', () => {
       expect(apiPost).toHaveBeenLastCalledWith('/saxo/auth/complete', { processId: 'p1', code: '123456' }))
   })
 
+  /** The backend refuses a short code without INVALID_OTP, which would cost the attempt. */
+  it('sends nothing until the code has its six digits', async () => {
+    apiPost.mockResolvedValue({ data: { processId: 'p1', mfaRequired: true, mfaType: 'OTP' } })
+    renderPanel()
+
+    const otp = await reachCode()
+    expect(otp).toHaveAttribute('maxlength', '6')
+    expect(otp).toHaveAttribute('pattern', '[0-9]{6}')
+    fireEvent.change(otp, { target: { value: '12345' } })
+    expect(screen.getByRole('button', { name: 'sync.saxo.validate' })).toBeDisabled()
+    fireEvent.change(otp, { target: { value: '123456' } })
+    expect(screen.getByRole('button', { name: 'sync.saxo.validate' })).toBeEnabled()
+  })
+
   it('drops the attempt on any other second-factor error', async () => {
     apiPost.mockImplementation((url: string) =>
       url === '/saxo/auth/initiate'

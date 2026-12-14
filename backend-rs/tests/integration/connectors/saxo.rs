@@ -115,6 +115,30 @@ async fn each_account_is_written_with_its_cash_and_saxo_valued_lines() {
 }
 
 #[tokio::test]
+async fn a_cost_known_only_by_the_pnl_of_a_lot_is_written_as_the_holdings_average() {
+    let (app, status) = synced(json!([account(
+        "ak-1",
+        "COMPTE_TITRES",
+        "220",
+        "0",
+        vec![
+            line("AAPL", "1", "110", Some("100"), None),
+            line("AAPL", "1", "110", None, Some("20")),
+        ]
+    )]))
+    .await;
+
+    assert_eq!(status["syncStatus"], "SUCCESS", "{status}");
+    let average: Option<Decimal> =
+        picsou::db::query_scalar("SELECT average_buy_in FROM account_holding")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    // (100 + (110 − 20)) / 2
+    assert_eq!(average, Some(d("95")));
+}
+
+#[tokio::test]
 async fn lines_short_of_saxos_own_total_fail_and_write_nothing() {
     let (app, status) = synced(json!([account(
         "ak-1",

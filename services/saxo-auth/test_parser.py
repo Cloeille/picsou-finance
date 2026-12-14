@@ -47,6 +47,14 @@ class DecimalTest(unittest.TestCase):
         for raw in (None, True, "12", float("nan"), Decimal("Infinity")):
             self.assertIsNone(decimal_value(raw), raw)
 
+    def test_a_number_out_of_any_plausible_range_is_invalid_data(self):
+        for raw in ("1e1000000", "-1e1000000", "1e-1000000", "1e16"):
+            with self.assertRaises(SaxoFormatError) as raised:
+                decimal_value(Decimal(raw))
+            self.assertEqual(raised.exception.code, "INVALID_DATA", raw)
+        self.assertEqual(decimal_value(Decimal("0e1000000")).as_tuple().exponent, 0)
+        self.assertEqual(decimal_value(Decimal("999999999999999.99")), Decimal("999999999999999.99"))
+
 
 class TickerTest(unittest.TestCase):
     def test_symbols_take_the_yahoo_suffix_of_their_exchange(self):

@@ -5,7 +5,7 @@ import asyncio
 import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -43,6 +43,12 @@ class FakeResponse:
         self.url = url
         self.status = status
         self.request = FakeRequest(headers or {})
+
+
+def _reader(page, base, authorization):
+    collector = SessionCollector()
+    collector.authorization = authorization
+    return _Reader(page, base, collector)
 
 
 class FakePage:
@@ -188,7 +194,83 @@ class BrowserSlotTest(unittest.TestCase):
         self.assertEqual(after, held - 1)
 
 
+    def test_a_slow_close_outlives_the_answer_and_keeps_its_slot_until_it_is_done(self):
+        async def scenario():
+            release = asyncio.Event()
+
+            class SlowBrowser:
+                async def close(self):
+                    await release.wait()
+
+            await main._acquire_browser_slot()
+            held = main._browsers
+            await main._close_by(_close_resources(None, SlowBrowser(), None), main.time.monotonic())
+            while_closing, closings = main._browsers, list(main._closings)
+            release.set()
+            await asyncio.gather(*closings)
+            return held, while_closing, main._browsers, len(closings)
+
+        held, while_closing, after, closings = run(scenario())
+        self.assertEqual((while_closing, after, closings), (held, held - 1, 1))
+
+
+class AwaitSignInTest(unittest.TestCase):
+    def wait(self, url, *, code_field=False, app_prompt=False, interrupted=False):
+        """Waits for a sign-in on a page at `url`; returns the outcome and the pages opened.
+        `interrupted`: opening the platform fails because the site navigates by itself."""
+        collector = SessionCollector()
+        opened = []
+
+        class Page:
+            def __init__(self):
+                self.url = url
+
+            async def goto(self, target, **_kwargs):
+                opened.append(target)
+                if interrupted:
+                    asyncio.get_running_loop().call_later(0.1, setattr, collector, "base", GATEWAY)
+                    raise main.PlaywrightError("interrupted by another navigation")
+                collector.base = GATEWAY
+
+        async def scenario():
+            return await main._await_sign_in(Page(), collector, main.time.monotonic() + 5.8)
+
+        with (patch.object(main, "REOPEN_SECONDS", 5.7),
+              patch.object(main, "_otp_input", AsyncMock(return_value=object() if code_field else None)),
+              patch.object(main, "_app_prompt_visible", AsyncMock(return_value=app_prompt))):
+            return run(scenario()), opened
+
+    def test_a_login_that_ended_elsewhere_opens_the_platform_once(self):
+        self.assertEqual(self.wait(f"{SITE}/welcome"), (True, [main.APP_URL]))
+
+    def test_an_interrupted_opening_still_waits_for_the_sign_in(self):
+        self.assertEqual(self.wait(f"{SITE}/welcome", interrupted=True), (True, [main.APP_URL]))
+
+    def test_a_login_or_second_factor_screen_is_never_navigated_away(self):
+        self.assertEqual(self.wait(f"{SITE}/login/code"), (False, []))
+        self.assertEqual(self.wait(f"{SITE}/verify", code_field=True), (False, []))
+        self.assertEqual(self.wait(f"{SITE}/verify", app_prompt=True), (False, []))
+
+
 class SessionStateTest(unittest.TestCase):
+    def test_the_capture_stops_at_its_deadline(self):
+        class StuckContext:
+            async def storage_state(self):
+                await asyncio.sleep(30)
+
+        class SettledPage:
+            url = "https://other.example/"
+
+            async def wait_for_load_state(self, _state, timeout):
+                raise AssertionError(f"no time left to settle (timeout={timeout})")
+
+        async def scenario():
+            await main._session_state(SettledPage(), StuckContext(), main.time.monotonic() + 0.1)
+
+        with self.assertRaises(HTTPException) as raised:
+            run(scenario())
+        self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+
     def test_round_trips_cookies_and_session_storage(self):
         raw = _encode_session({"cookies": [], "origins": []}, {"k": "v"})
         self.assertEqual(_decode_session(raw), ({"cookies": [], "origins": []}, {"k": "v"}))
@@ -226,7 +308,7 @@ class ReadAccountsTest(unittest.TestCase):
     def test_reads_the_active_eur_accounts_with_the_platforms_header(self):
         answers, _ = portfolio_answers()
         page = FakePage(answers)
-        accounts = run(read_accounts(_Reader(page, GATEWAY, "Bearer t1")))
+        accounts = run(read_accounts(_reader(page, GATEWAY, "Bearer t1")))
         self.assertEqual([a["externalId"] for a in accounts], ["ak-eur"])
         self.assertEqual(str(accounts[0]["balanceEur"]), "1750.8")
         self.assertTrue(all(auth == "Bearer t1" for _, auth in page.calls))
@@ -236,7 +318,7 @@ class ReadAccountsTest(unittest.TestCase):
         answers, positions = portfolio_answers({"Data": [], "__next": "https://evil.example/openapi/x"})
         page = FakePage(answers)
         with self.assertRaises(HTTPException) as raised:
-            run(read_accounts(_Reader(page, GATEWAY, "Bearer t1")))
+            run(read_accounts(_reader(page, GATEWAY, "Bearer t1")))
         self.assertEqual(raised.exception.detail, "UPSTREAM_FORMAT_CHANGED")
         self.assertFalse(any("evil.example" in url for url, _ in page.calls))
 
@@ -244,7 +326,7 @@ class ReadAccountsTest(unittest.TestCase):
         for link in ("", "  ", 7, {"href": "x"}, False):
             answers, _ = portfolio_answers({"Data": [], "__next": link})
             with self.assertRaises(HTTPException) as raised:
-                run(read_accounts(_Reader(FakePage(answers), GATEWAY, None)))
+                run(read_accounts(_reader(FakePage(answers), GATEWAY, None)))
             self.assertEqual(raised.exception.detail, "UPSTREAM_FORMAT_CHANGED", link)
 
     def test_a_feed_shorter_than_its_count_is_an_incomplete_portfolio(self):
@@ -254,10 +336,10 @@ class ReadAccountsTest(unittest.TestCase):
                               (True, "UPSTREAM_FORMAT_CHANGED")):
             answers[positions] = (200, {**body, "__count": count, "__next": None})
             with self.assertRaises(HTTPException) as raised:
-                run(read_accounts(_Reader(FakePage(answers), GATEWAY, None)))
+                run(read_accounts(_reader(FakePage(answers), GATEWAY, None)))
             self.assertEqual(raised.exception.detail, detail, count)
         answers[positions] = (200, {**body, "__count": 1})
-        self.assertEqual(len(run(read_accounts(_Reader(FakePage(answers), GATEWAY, None)))), 1)
+        self.assertEqual(len(run(read_accounts(_reader(FakePage(answers), GATEWAY, None)))), 1)
 
     def test_pages_are_followed_on_the_same_collection_only(self):
         answers, positions = portfolio_answers()
@@ -266,26 +348,79 @@ class ReadAccountsTest(unittest.TestCase):
         answers[positions] = (200, {"Data": [line], "__count": 2, "__next": nxt})
         answers[nxt] = (200, {"Data": [line], "__count": 2})
         answers[f"{GATEWAY}/port/v1/balances?ClientKey=ck-1&AccountKey=ak-eur"][1]["NonMarginPositionsValue"] = 3000.6
-        accounts = run(read_accounts(_Reader(FakePage(answers), GATEWAY, None)))
+        accounts = run(read_accounts(_reader(FakePage(answers), GATEWAY, None)))
         self.assertEqual(len(accounts[0]["positions"]), 2)
         answers[positions] = (200, {"Data": [line], "__next": f"{GATEWAY}/port/v1/orders?$skip=1"})
         page = FakePage(answers)
         with self.assertRaises(HTTPException) as raised:
-            run(read_accounts(_Reader(page, GATEWAY, None)))
+            run(read_accounts(_reader(page, GATEWAY, None)))
         self.assertEqual(raised.exception.detail, "UPSTREAM_FORMAT_CHANGED")
         self.assertFalse(any("/orders" in url for url, _ in page.calls))
+
+    def two_pages(self, first_count, last_count):
+        answers, positions = portfolio_answers()
+        line = answers[positions][1]["Data"][0]
+        nxt = f"{positions}&$skip=1"
+        answers[positions] = (200, {"Data": [line], "__count": first_count, "__next": nxt})
+        answers[nxt] = (200, {"Data": [line], "__count": last_count})
+        return run(read_accounts(_reader(FakePage(answers), GATEWAY, None)))
+
+    def test_a_count_given_by_any_page_holds_until_the_end_of_the_feed(self):
+        for counts in ((3, None), (None, 3), (2, 3), (3, 2)):
+            with self.assertRaises(HTTPException) as raised:
+                self.two_pages(*counts)
+            self.assertEqual(raised.exception.detail, "PORTFOLIO_INCOMPLETE", counts)
+        for counts in ((2, None), (None, 2), (2, 2), (None, None)):
+            self.assertEqual(len(self.two_pages(*counts)[0]["positions"]), 2, counts)
+
+    def test_a_next_page_of_another_account_is_never_requested(self):
+        answers, positions = portfolio_answers()
+        line = answers[positions][1]["Data"][0]
+        for link in (positions.replace("AccountKey=ak-eur", "AccountKey=ak-usd"),
+                     positions.replace("&AccountKey=ak-eur", ""),
+                     f"{positions}&AccountKey=ak-usd"):
+            answers[positions] = (200, {"Data": [line], "__next": link})
+            answers[link] = answers[positions] if link == positions else (200, {"Data": [line]})
+            page = FakePage(answers)
+            with self.assertRaises(HTTPException) as raised:
+                run(read_accounts(_reader(page, GATEWAY, None)))
+            self.assertEqual(raised.exception.detail, "UPSTREAM_FORMAT_CHANGED", link)
+            self.assertNotIn(link, [url for url, _ in page.calls])
+
+    def test_each_call_carries_the_latest_bearer_the_platform_used(self):
+        answers, _ = portfolio_answers()
+        collector = SessionCollector()
+        collector.port_base = GATEWAY
+        collector.authorization = "Bearer t1"
+
+        class RenewingPage(FakePage):
+            async def evaluate(self, script, args):
+                answer = await super().evaluate(script, args)
+                collector.authorization = "Bearer t2"
+                return answer
+
+        page = RenewingPage(answers)
+        reader, client = run(open_reader(page, collector))
+        run(read_accounts(reader, client))
+        self.assertEqual([auth for _, auth in page.calls], ["Bearer t1"] + ["Bearer t2"] * 3)
+
+    def test_a_number_python_refuses_to_parse_is_a_format_change(self):
+        page = FakePage({f"{GATEWAY}/port/v1/clients/me": (200, '{"ClientKey": 1' + "0" * 5000 + "}")})
+        with self.assertRaises(HTTPException) as raised:
+            run(read_accounts(_reader(page, GATEWAY, None)))
+        self.assertEqual(raised.exception.detail, "UPSTREAM_FORMAT_CHANGED")
 
     def test_an_account_row_that_cannot_be_classified_fails_the_read(self):
         for row, error in (("not-an-account", HTTPException), ({"AccountKey": "k", "Active": True}, SaxoFormatError)):
             answers, _ = portfolio_answers()
             answers[f"{GATEWAY}/port/v1/accounts/me"] = (200, {"Data": [row]})
             with self.assertRaises(error):
-                run(read_accounts(_Reader(FakePage(answers), GATEWAY, None)))
+                run(read_accounts(_reader(FakePage(answers), GATEWAY, None)))
 
     def test_a_refused_session_is_session_expired(self):
         page = FakePage({f"{GATEWAY}/port/v1/clients/me": (401, "")})
         with self.assertRaises(HTTPException) as raised:
-            run(read_accounts(_Reader(page, GATEWAY, None)))
+            run(read_accounts(_reader(page, GATEWAY, None)))
         self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
 
     def test_a_base_without_the_portfolio_gives_way_to_the_next(self):
@@ -322,7 +457,7 @@ class ReadAccountsTest(unittest.TestCase):
     def test_a_forbidden_read_is_an_outage_not_an_ended_session(self):
         page = FakePage({f"{GATEWAY}/port/v1/clients/me": (403, "<html>Access Denied</html>")})
         with self.assertRaises(HTTPException) as raised:
-            run(read_accounts(_Reader(page, GATEWAY, "Bearer t1")))
+            run(read_accounts(_reader(page, GATEWAY, "Bearer t1")))
         self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
 
     def test_no_eur_account_is_an_incomplete_portfolio(self):
@@ -331,8 +466,24 @@ class ReadAccountsTest(unittest.TestCase):
             f"{GATEWAY}/port/v1/accounts/me": (200, {"Data": [{"AccountKey": "k", "Currency": "USD"}]}),
         })
         with self.assertRaises(HTTPException) as raised:
-            run(read_accounts(_Reader(page, GATEWAY, None)))
+            run(read_accounts(_reader(page, GATEWAY, None)))
         self.assertEqual(raised.exception.detail, "PORTFOLIO_INCOMPLETE")
+
+
+class Clock:
+    """Stands for the `time` module in main: moves only when told to."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def time(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
 
 
 class RoutesTest(unittest.TestCase):
@@ -373,7 +524,7 @@ class RoutesTest(unittest.TestCase):
         async def nothing(*_args):
             return False
 
-        async def session(_page, _context):
+        async def session(_page, _context, _deadline):
             return "{}"
 
         async def no_dispose(_state):
@@ -409,9 +560,19 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual((wrong.status_code, wrong.json()), (410, {"detail": "AUTH_ATTEMPT_EXPIRED"}))
         self.assertNotIn("p-last", main._pending)
 
-    def login_page(self, code_after=None):
+    def test_an_attempt_about_to_expire_is_not_offered_for_another_try(self):
+        self.browser_answers("123456")
+        almost = main.PENDING_TTL_SECONDS - main.RETRY_MIN_SECONDS_LEFT + 5
+        for code in ("000000", None):
+            self.park("p-old")["created_at"] -= almost
+            late = self.post("/complete", {"processId": "p-old", "code": code})
+            self.assertEqual((late.status_code, late.json()), (410, {"detail": "AUTH_ATTEMPT_EXPIRED"}), code)
+            self.assertNotIn("p-old", main._pending)
+
+    def login_page(self, show_code=None, on_poll=None):
         """Patches the browser for /initiate: the login form is filled and submitted, then the
-        page shows a code field once `code_after` seconds have passed (never when None)."""
+        page shows a code field after calling `show_code` (never when None), or the app prompt
+        once `on_poll`, called at each look at the page, answers True."""
         closed = []
 
         class Field:
@@ -429,7 +590,8 @@ class RoutesTest(unittest.TestCase):
             submitted = False
 
             async def goto(self, *_args, **_kwargs):
-                return None
+                # A real page always yields to the loop, which is when a time limit can stop it.
+                await asyncio.sleep(0.01)
 
         page = LoginPage()
 
@@ -453,13 +615,16 @@ class RoutesTest(unittest.TestCase):
             return Field(page)
 
         async def code_field(_page):
-            if code_after is None:
+            if show_code is None:
                 return None
-            await asyncio.sleep(code_after)
+            show_code()
             return Field(page)
 
         async def nothing(*_args):
             return False
+
+        async def app_prompt(_page):
+            return on_poll() if on_poll is not None else False
 
         async def close(*resources):
             closed.append(resources)
@@ -467,7 +632,7 @@ class RoutesTest(unittest.TestCase):
         for name, fake in (("async_playwright", lambda: Starter()), ("_new_browser", new_browser),
                            ("_wait_for_visible", wait_visible), ("_first_visible", first_visible),
                            ("_dismiss_consent", nothing), ("_otp_input", code_field),
-                           ("_app_prompt_visible", nothing), ("_login_error_visible", nothing),
+                           ("_app_prompt_visible", app_prompt), ("_login_error_visible", nothing),
                            ("_await_sign_in", nothing), ("_capture_diagnostics", nothing),
                            ("_close_resources", close)):
             patcher = patch.object(main, name, fake)
@@ -475,21 +640,141 @@ class RoutesTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
         return closed
 
+    def polls(self, clock, shown_at=None):
+        """An `on_poll` that takes five seconds a look, the prompt showing from `shown_at` on."""
+        def look():
+            clock.advance(5)
+            return shown_at is not None and clock.now >= shown_at
+        return look
+
     def test_the_second_factor_wait_ends_with_the_initiation_budget(self):
-        self.login_page(code_after=None)
-        with patch.object(main, "INITIATE_BUDGET_SECONDS", 0.3), patch.object(main, "MFA_PROMPT_TIMEOUT_SECONDS", 30):
-            started = __import__("time").monotonic()
+        clock = Clock()
+        self.login_page(on_poll=self.polls(clock))
+        with patch.object(main, "time", clock):
             response = self.post("/initiate", {"login": "investor", "password": "pw"})
-            elapsed = __import__("time").monotonic() - started
         self.assertEqual(response.json(), {"detail": "UPSTREAM_FORMAT_CHANGED"})
-        self.assertLess(elapsed, 5, "the 30 s prompt wait must stop at the 0.3 s budget")
+        self.assertLess(clock.now, main.INITIATE_BUDGET_SECONDS)
+
+    def test_a_second_factor_slow_to_show_is_still_found_within_the_budget(self):
+        clock = Clock()
+        self.login_page(on_poll=self.polls(clock, shown_at=70))
+        with patch.object(main, "time", clock):
+            response = self.post("/initiate", {"login": "investor", "password": "pw"})
+        self.assertEqual((response.status_code, response.json()["mfaType"]), (200, "APP_PUSH"))
+
+    def test_a_login_form_too_slow_to_answer_is_an_outage_and_nothing_is_typed(self):
+        self.login_page()
+        typed = []
+
+        async def slow_form(_page, _selectors, _timeout):
+            await asyncio.sleep(30)
+            typed.append("identifier")
+
+        with (patch.object(main, "_wait_for_visible", slow_form),
+              patch.object(main, "INITIATE_BUDGET_SECONDS", main.SUBMIT_MIN_SECONDS_LEFT + 0.1)):
+            response = self.post("/initiate", {"login": "investor", "password": "pw"})
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
+        self.assertEqual(typed, [])
+
+    def test_a_portfolio_read_out_of_time_is_an_outage_and_closes_its_browser(self):
+        closed = self.login_page()
+
+        async def stuck(_self, _deadline):
+            await asyncio.sleep(30)
+
+        with (patch.object(main, "ACCOUNTS_BUDGET_SECONDS", 0.1),
+              patch.object(SessionCollector, "wait_until", stuck)):
+            response = self.post("/accounts", {"sessionState": _encode_session({"cookies": []}, {})})
+        self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
+        self.assertEqual(len(closed), 1)
+
+    def test_no_route_waits_for_a_slow_close_past_its_budget(self):
+        self.login_page(show_code=None, on_poll=None)
+        self.browser_answers("123456")
+        done = []
+
+        async def slow_close(*_resources):
+            await asyncio.sleep(0.5)
+            done.append(True)
+
+        async def stuck(_self, _deadline):
+            return False
+
+        headers = {"X-Picsou-Sidecar-Key": "test-key"}
+        calls = (("/initiate", {"login": "investor", "password": "pw"}),
+                 ("/complete", {"processId": "p-close", "code": "123456"}),
+                 ("/accounts", {"sessionState": _encode_session({"cookies": []}, {})}))
+        with (patch.object(main, "CLEANUP_GRACE_SECONDS", -1000), patch.object(main, "_close_resources", slow_close),
+              patch.object(main, "_dispose_pending_state", slow_close), patch.object(SessionCollector, "wait_until", stuck),
+              patch.object(main, "_wait_for_visible", AsyncMock(return_value=None)), TestClient(app) as client):
+            self.park("p-close")
+            for path, body in calls:
+                done.clear()
+                client.post(path, json=body, headers=headers)
+                self.assertEqual(done, [], path)
+                client.portal.call(asyncio.sleep, 0.7)
+                self.assertEqual(done, [True], path)
+
+    def test_a_code_keeps_time_to_capture_the_session_it_opens(self):
+        self.browser_answers("123456")
+        clock = Clock()
+        deadlines = {}
+
+        async def signed_in(_page, _collector, deadline):
+            deadlines["sign_in"] = deadline
+            return True
+
+        async def session(_page, _context, deadline):
+            deadlines["capture"] = deadline
+            return "{}"
+
+        budget = main.SESSION_CAPTURE_SECONDS + 20
+        with (patch.object(main, "_await_sign_in", signed_in), patch.object(main, "_session_state", session),
+              patch.object(main, "COMPLETE_BUDGET_SECONDS", budget)):
+            self.park("p-time")
+            with patch.object(main, "time", clock):
+                self.assertEqual(self.post("/complete", {"processId": "p-time", "code": "123456"}).status_code, 200)
+        self.assertEqual(deadlines, {"sign_in": 20, "capture": budget})
+
+    def test_the_pending_sweep_counts_against_the_initiation_budget(self):
+        clock = Clock()
+        self.login_page(on_poll=self.polls(clock))
+        swept = []
+
+        async def sweep():
+            swept.append(clock.advance(main.INITIATE_BUDGET_SECONDS))
+
+        with patch.object(main, "time", clock), patch.object(main._pending, "expire", sweep):
+            response = self.post("/initiate", {"login": "investor", "password": "pw"})
+        self.assertEqual(response.json(), {"detail": "UPSTREAM_UNAVAILABLE"})
 
     def test_a_second_factor_shown_after_the_budget_is_never_parked(self):
-        closed = self.login_page(code_after=0.2)
-        with patch.object(main, "INITIATE_BUDGET_SECONDS", 0.1):
+        clock = Clock()
+        closed = self.login_page(show_code=lambda: clock.advance(main.INITIATE_BUDGET_SECONDS + 1))
+        with patch.object(main, "time", clock):
             response = self.post("/initiate", {"login": "investor", "password": "pw"})
         self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}))
         self.assertEqual(len(closed), 1, "the browser is closed, not handed to the pending store")
+
+    def test_a_sign_in_without_a_second_factor_leaves_time_to_capture_its_session(self):
+        clock = Clock()
+        self.login_page(on_poll=self.polls(clock))
+        deadlines = {}
+
+        async def signed_in(_page, _collector, deadline):
+            deadlines["sign_in"] = deadline
+            return True
+
+        async def session(_page, _context, deadline):
+            deadlines["capture"] = deadline
+            return "{}"
+
+        with (patch.object(main, "time", clock),
+              patch.object(main, "_await_sign_in", signed_in), patch.object(main, "_session_state", session)):
+            response = self.post("/initiate", {"login": "investor", "password": "pw"})
+        self.assertEqual(response.json()["sessionState"], "{}")
+        budget = main.INITIATE_BUDGET_SECONDS
+        self.assertEqual(deadlines, {"sign_in": budget - main.SESSION_CAPTURE_SECONDS, "capture": budget})
 
     def test_a_malformed_code_or_body_never_reaches_the_browser(self):
         self.assertEqual(self.post("/complete", {"processId": "p", "code": "12ab"}).json(),
