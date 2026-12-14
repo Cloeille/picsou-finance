@@ -123,7 +123,11 @@ display label alone.
 ## Portfolio collection
 
 Securities positions come from the provider's legacy portfolio view after the
-sidecar establishes the corresponding legacy session. The parser reads:
+sidecar establishes the corresponding legacy session. The legacy site keys each
+account by its own `ca` id, read from the legacy home page's account links
+(`mes-comptes/<segment>/situation/?ca=…`, or `situation/portefeuille-temps-reel.jsp?ca=…`,
+the only form the PEA link still takes). The id is 31 or 32 lowercase hex
+digits: a PEA id can be 31. The parser reads:
 
 - the provider instrument label and identifier;
 - quantity, current price and average purchase price;
