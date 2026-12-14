@@ -240,7 +240,8 @@ transient failure leaves it usable. In particular, rate limits and outages
 during the session check report `UPSTREAM_UNAVAILABLE`.
 
 After parsing a summary or statement, the adapter can keep changed values for
-existing bank cookies with the same name, domain and path. A later collection
+existing bank cookies with the same name, domain and path, including changes
+on the redirect chain of a successfully parsed statement. A later collection
 failure can return [only that renewal and the failure code](../decisions/2026-12-14-scheduled-sidecars.md).
 The backend saves the encrypted replacement for the same running session
 before importing balances. An invalid page cannot supply a renewal. An

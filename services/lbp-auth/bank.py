@@ -712,10 +712,12 @@ class HttpxBankClient:
 
             def confirmed(response: httpx.Response) -> None:
                 nonlocal replacement
-                # The client jar can also contain Set-Cookie from a failed page
-                # or a redirect. Accept only changes on this parsed bank page.
+                # Only this parsed page and its own bank redirects are trusted.
+                # The client jar may also include cookies from failed requests.
                 values = {
-                    (c.name, c.domain, c.path): c.value for c in response.cookies.jar
+                    (c.name, c.domain, c.path): c.value
+                    for hop in (*response.history, response)
+                    for c in hop.cookies.jar
                     if c.value and c.value.strip() and not c.is_expired()
                 }
                 if not values:

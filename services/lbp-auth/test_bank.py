@@ -248,6 +248,30 @@ class BankTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["accounts"]), 3)
         self.assertEqual(attempts, 2)
 
+    async def test_only_a_parsed_statement_confirms_its_redirect_cookies(self):
+        state = await self.login()
+        for success in (True, False):
+            def respond(request):
+                if request.url.path == bank.RELEVE_CCP:
+                    return httpx.Response(302, headers={
+                        "location": "/statement",
+                        "set-cookie": "XO1_SESSIONID=rotated; Path=/",
+                    })
+                if request.url.path == "/statement":
+                    if not success:
+                        return httpx.Response(401)
+                    return httpx.Response(200, text=fixtures.STATEMENT_HTML)
+                return self.fake(request)
+
+            client = bank.HttpxBankClient(transport=httpx.MockTransport(respond))
+            if success:
+                data = await client.accounts(state)
+                self.assertEqual(json.loads(data["sessionState"])["cookies"][0]["value"], "rotated")
+            else:
+                with self.assertRaises(HTTPException) as raised:
+                    await client.accounts(state)
+                self.assertEqual(raised.exception.detail, "SESSION_EXPIRED")
+
     async def test_a_balance_page_without_a_table_has_no_transactions(self):
         self.fake.expired = False
         self.fake.statement_html = "<html><body>no operations</body></html>"

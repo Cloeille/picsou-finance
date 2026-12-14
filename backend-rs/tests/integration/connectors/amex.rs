@@ -13,6 +13,58 @@ use super::support::{
 const URL: &str = "AMEX_AUTH_URL";
 const BANK: SidecarBank = SidecarBank::Amex;
 
+#[tokio::test]
+async fn a_verified_balance_rotation_survives_a_failed_transaction_read() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let jar = |value: &str, card: &str| {
+        json!({"cookies":[{"name":"S","value":value,"domain":".americanexpress.com","path":"/"}],
+               "accountToken": card})
+        .to_string()
+    };
+    let first = jar("initial", "card");
+    let rotated = jar("rotated", "card");
+    store_session(&app, BANK, owner, &first).await;
+    for (state, expected) in [(jar("wrong", "other"), &first), (rotated.clone(), &rotated)] {
+        mount_accounts(
+            &sidecar,
+            json!({"sessionState": state, "collectionError": "UPSTREAM_FORMAT_CHANGED"}),
+        )
+        .await;
+        let failed = sync(&app, &client).await;
+        assert_eq!(failed["syncStatus"], "FAILED");
+        assert_eq!(failed["isActive"], true);
+        let saved = session_of(&app, BANK, owner).await.unwrap();
+        assert_eq!(
+            &app.state.crypto.decrypt(&saved.session_state).unwrap(),
+            expected
+        );
+    }
+    sidecar.reset().await;
+    app.clock.advance(std::time::Duration::from_secs(86_400));
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({"sessionState":rotated})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "sessionState":jar("latest","card"), "accounts":[card(vec![],true)]
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    picsou::sync::member_sync::resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    let saved = session_of(&app, BANK, owner).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&saved.session_state).unwrap(),
+        jar("latest", "card")
+    );
+    assert_eq!(
+        status(&app.login_admin().await).await["syncStatus"],
+        "SUCCESS"
+    );
+}
+
 fn tx(date: &str, description: &str, amount: &str, status: &str) -> Value {
     json!({ "date": date, "description": description, "amount": n(amount), "status": status })
 }

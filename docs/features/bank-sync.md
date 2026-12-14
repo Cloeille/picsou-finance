@@ -447,8 +447,8 @@ replacement. The job still reports the import failure. HTTP failures, error
 envelopes and missing or unusable replacements leave the stored state alone.
 
 Natixis can also [return a renewed session when plan collection fails](../decisions/2026-12-14-natixis-renewal.md).
-BNP Paribas, Hello bank!, La Banque Postale and La Première Brique can report the same outcome
-after a successful signed-in check, bank page or wallet read. The response must contain
+American Express, BNP Paribas, Hello bank!, La Banque Postale and La Première Brique can report the same outcome
+after a successful signed-in check, bank page or balance read. The response must contain
 exactly a validated replacement and a recognised `collectionError`. Natixis
 checks the employee and device. The cookie adapters can update only existing
 cookie values and expiry dates within the same scope. The job reports the

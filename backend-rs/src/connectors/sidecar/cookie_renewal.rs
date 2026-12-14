@@ -53,6 +53,7 @@ pub(crate) fn valid_rotation(bank: SidecarBank, original: &str, replacement: &st
         let domain = match bank {
             SidecarBank::PremiereBrique => Some("lapremierebrique.fr"),
             SidecarBank::Lbp => Some("labanquepostale.fr"),
+            SidecarBank::Amex => Some("americanexpress.com"),
             _ => None,
         };
         if let Some(domain) = domain
@@ -89,7 +90,32 @@ fn decode(bank: SidecarBank, state: &str) -> Option<Value> {
             Some(jar)
         }
         SidecarBank::Lbp if state.len() <= 200_000 => serde_json::from_str(state).ok(),
-        SidecarBank::PremiereBrique if state.len() <= 2_000_000 => serde_json::from_str(state).ok(),
+        SidecarBank::PremiereBrique | SidecarBank::Amex if state.len() <= 2_000_000 => {
+            serde_json::from_str(state).ok()
+        }
         _ => None,
     }
+}
+
+/// A cookie renewal may accompany either a collection error or a snapshot.
+/// The error form is deliberately disjoint from any financial data.
+pub(crate) fn account_renewal<'a>(
+    bank: SidecarBank,
+    original: &str,
+    payload: &'a Value,
+) -> Option<(&'a str, Option<SidecarErrorCode>)> {
+    let object = payload.as_object()?;
+    let plain = object.get("sessionState")?.as_str()?;
+    if let Some(reason) = object.get("collectionError") {
+        if object.len() != 2 {
+            return None;
+        }
+        let code = verified_renewal(bank, original, plain, reason.as_str()?)?;
+        return Some((plain, Some(code)));
+    }
+    if object.contains_key("detail") || !object.get("accounts")?.is_array() {
+        return None;
+    }
+    valid_rotation(bank, original, plain)?;
+    Some((plain, None))
 }

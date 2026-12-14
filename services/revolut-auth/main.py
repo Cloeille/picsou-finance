@@ -1000,3 +1000,21 @@ async def sync(req: SyncRequest):
 @app.get("/progress/{member_id}")
 async def progress(member_id: str):
     return _progress.get(_profile_key(member_id), {"phase": None})
+
+
+@app.delete("/session/{member_id}")
+async def forget_profile(member_id: str):
+    """Only explicit Forget can remove a profile that no longer opens."""
+    # Never normalise an untrusted path component into another member's key.
+    if not re.fullmatch(r"[1-9][0-9]*", member_id):
+        raise HTTPException(400, "INVALID_DATA")
+    async with _member_lock(member_id):
+        _progress.pop(member_id, None)
+        profile = os.path.join(PROFILES_ROOT, member_id)
+        try:
+            await asyncio.to_thread(shutil.rmtree, profile)
+        except FileNotFoundError:
+            return {"cleared": False}
+        except OSError:
+            raise HTTPException(503, "UPSTREAM_UNAVAILABLE") from None
+        return {"cleared": True}

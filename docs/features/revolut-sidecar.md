@@ -428,6 +428,11 @@ Unattended: `SchedulerService.dailyBankSync → resyncIfSessionActive` → synch
   60s). A headless launch failure returns `503 BROWSER_LAUNCH_FAILED` without
   moving the profile. During a fresh login only, the sidecar can move a broken
   profile under `.quarantine/` and retry once with a clean profile.
+  If a profile no longer opens, explicit **Forget** requests
+  `DELETE /session/{member_id}` from the sidecar. It waits for the member's
+  profile lock, removes the active browser profile and clears progress.
+  Imported accounts stay in Picsou. The backend deletes the saved credentials
+  even when the sidecar is offline. In that case, repeat Forget once it is back.
 - **Future phases (Invest / Revolut X)** are separate surfaces with stricter auth: `invest.revolut.com`
   (`/api/retail/trading/accounts`, `/trading-access/portfolios/<id>`, `/trading/v2/users/<id>/SECURITY/allocation`,
   `/trading/transactions`) and `exchange.revolut.com` (Revolut X crypto). Both need extra in-memory headers

@@ -14,12 +14,14 @@ responses are never logged.
 
 import json
 import re
+from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 import httpx
 from fastapi import HTTPException
 from picsou_sidecar import configure_logging, create_app, upstream_unavailable
+from picsou_sidecar.renewal import RenewalOnly, renewal_or_raise
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import hardening
@@ -560,9 +562,12 @@ def _parse_scheduled_due_date(payload: Any, account_token: str | None = None) ->
     return None
 
 
-async def _collect_accounts(client: httpx.AsyncClient, account_token: str | None = None, enrichment: dict[str, Any] | None = None, history: bool = False) -> list[AccountPayload]:
+async def _collect_accounts(client: httpx.AsyncClient, account_token: str | None = None, enrichment: dict[str, Any] | None = None, history: bool = False,
+                            on_balance: Callable[[], None] | None = None) -> list[AccountPayload]:
     balance_json = await _get_json(client, BALANCES_PATH)
     account = _parse_balance(balance_json, account_token)
+    if on_balance:
+        on_balance()
     enrichment = enrichment or {}
     account["dueDate"] = account.get("dueDate") or enrichment.get("dueDate")
     account["rewardPoints"] = account.get("rewardPoints") if account.get("rewardPoints") is not None else enrichment.get("rewardPoints")
@@ -614,10 +619,37 @@ async def _collect_accounts(client: httpx.AsyncClient, account_token: str | None
     return [AccountPayload.model_validate(account)]
 
 
-@app.post("/accounts", response_model=list[AccountPayload])
-async def accounts(req: AccountsRequest) -> list[AccountPayload]:
+class RenewedAccounts(BaseModel):
+    accounts: list[AccountPayload]
+    sessionState: str
+
+
+@app.post("/accounts", response_model=list[AccountPayload] | RenewedAccounts | RenewalOnly)
+async def accounts(req: AccountsRequest) -> list[AccountPayload] | RenewedAccounts | RenewalOnly:
     cookies, account_token, enrichment = _restore_cookies(req.sessionState)
     client = _new_client(cookies, account_token)
+    confirmed = None
+
+    def on_balance() -> None:
+        nonlocal confirmed
+        # The balance confirms the session. A later optional payment or
+        # transaction request may set an anonymous cookie even on failure.
+        current = {(c.name, c.domain.lstrip("."), c.path): c.value for c in client.cookies.jar
+                   if c.value and c.value.strip() and not c.is_expired()}
+        state = json.loads(req.sessionState)
+        for cookie in state["cookies"]:
+            domain = (cookie.get("domain") or "").lstrip(".")
+            if domain != "americanexpress.com" and not domain.endswith(".americanexpress.com"):
+                continue
+            key = (cookie["name"], domain, cookie.get("path") or "/")
+            if key not in current:
+                return
+            cookie["value"] = current[key]
+        if state["cookies"] != cookies:
+            replacement = json.dumps(state, separators=(",", ":"))
+            if len(replacement) <= 2_000_000:
+                confirmed = replacement
+
     try:
         if not account_token:
             # Older sessionState predating token capture in /complete, or a
@@ -629,20 +661,21 @@ async def accounts(req: AccountsRequest) -> list[AccountPayload]:
             log.info("AMEX account token discovered via member API token_found=%s", bool(account_token))
             if account_token:
                 client.headers[ACCOUNT_TOKEN_HEADER] = account_token
-        return await _collect_accounts(client, account_token, enrichment, req.history)
-    except AmexFormatError as exc:
-        log.warning("AMEX accounts payload rejected: %s", exc)
-        raise HTTPException(status_code=502, detail="UPSTREAM_FORMAT_CHANGED") from exc
-    except ValidationError as exc:
-        log.warning("AMEX accounts payload failed validation: %s", exc.error_count())
-        raise HTTPException(status_code=502, detail="INVALID_DATA") from exc
-    except HTTPException:
-        raise
+        data = await _collect_accounts(client, account_token, enrichment, req.history, on_balance)
+        if confirmed:
+            return RenewedAccounts(accounts=data, sessionState=confirmed)
+        return data
+    except AmexFormatError:
+        return renewal_or_raise(confirmed, HTTPException(502, "UPSTREAM_FORMAT_CHANGED"))
+    except ValidationError:
+        return renewal_or_raise(confirmed, HTTPException(502, "INVALID_DATA"))
+    except HTTPException as exc:
+        return renewal_or_raise(confirmed, exc)
     except httpx.HTTPError as exc:
         log.warning("AMEX accounts fetch failed error_type=%s", _safe_error_type(exc))
-        raise upstream_unavailable(exc, status_code=503) from exc
+        return renewal_or_raise(confirmed, upstream_unavailable(exc, status_code=503))
     except Exception as exc:
         log.error("Unexpected AMEX accounts failure error_type=%s", _safe_error_type(exc))
-        raise HTTPException(status_code=500, detail="INTERNAL_ERROR") from exc
+        return renewal_or_raise(confirmed, HTTPException(500, "INTERNAL_ERROR"))
     finally:
         await client.aclose()

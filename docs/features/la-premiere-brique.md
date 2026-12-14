@@ -20,15 +20,16 @@ signs in through the sidecar and stores the session (the browser's cookies, encr
 import; `POST /sync`, `GET /status`, `DELETE /session`. No password is stored. The scheduled sync
 (`premiere-brique` in `member_sync`) reuses the session and never signs in: LPB's form carries a
 reCAPTCHA, so an expired session (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) ends it and waits for
-the member. `CAPTCHA_BLOCKED` answers a refused sign-in, or a read Cloudflare challenged (the sync
-does not sign in; it reports the code and tries again at the next run).
+the member. A challenge during sign-in or the required investments export
+reports `CAPTCHA_BLOCKED`. A challenge during the optional wallet export
+leaves the portfolio partial, with `snapshotComplete=false`.
 
 Picsou saves the refreshed cookies in a separate transaction before decoding
 the portfolio. They survive a failed validation or a rollback of the account
 writes. A successful wallet read also lets the adapter retain changes to
-existing first-party cookies before the exports. If an export fails, the
-adapter can return that renewal with the collection error. Expiry and
-verification challenges still follow their usual error paths.
+existing first-party cookies before the exports. If the required export fails,
+the adapter can return that renewal with the collection error. An expired
+session or an explicit challenge cannot issue a renewal-only response.
 The following accounts use the provider "La Première Brique".
 
 | Account | External id | Type | Balance |

@@ -1135,7 +1135,8 @@ pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<StatusRes
     })
 }
 
-/// Forgets the remembered credentials; accounts already synced are left untouched.
+/// Explicit Forget also resets the member's browser profile. A failed
+/// scheduled read never invokes this recovery path.
 pub async fn disconnect(state: &AppState, member_id: i64) -> AppResult<()> {
     let logins = webview_logins(state);
     let cancelled_webviews = {
@@ -1147,8 +1148,9 @@ pub async fn disconnect(state: &AppState, member_id: i64) -> AppResult<()> {
             .revolut_progress
             .clear_credentials(member_id);
         if let Some(session) = find_session(&state.db, member_id).await? {
-            crate::db::query("DELETE FROM revolut_session WHERE id = $1")
+            crate::db::query("DELETE FROM revolut_session WHERE id = $1 AND member_id = $2")
                 .bind(session.id)
+                .bind(member_id)
                 .execute(&state.db)
                 .await?;
         }
@@ -1157,7 +1159,7 @@ pub async fn disconnect(state: &AppState, member_id: i64) -> AppResult<()> {
     for process_id in cancelled_webviews {
         cancel_bridge_webview(state, &process_id).await;
     }
-    if webview_supported(state) && !state.connectors.base_url(SERVICE).is_empty() {
+    if !state.connectors.base_url(SERVICE).is_empty() {
         let http = SidecarHttp::new(state, SERVICE, PROVIDER);
         let path = format!("/session/{member_id}");
         let _ = http

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::session::{self, LbpSession};
 use crate::AppState;
-use crate::connectors::sidecar::cookie_renewal::{valid_rotation, verified_renewal};
+use crate::connectors::sidecar::cookie_renewal::account_renewal;
 use crate::connectors::sidecar::jobs::Pool;
 use crate::connectors::sidecar::keypad::{Keypad, RawKeypad, safe_keypad};
 use crate::connectors::sidecar::{
@@ -334,29 +334,15 @@ async fn fetch_accounts(state: &AppState, job: &SyncJob) -> JobResult<AccountsSn
     if object.contains_key("detail") {
         return Err(invalid().into());
     }
-    if let Some(reason) = object.get("collectionError") {
-        // A renewal without accounts must never be treated as an empty import.
-        let plain = object
-            .get("sessionState")
-            .and_then(Value::as_str)
-            .ok_or_else(invalid)?;
-        let code = verified_renewal(
-            BANK,
-            &job.plain_state,
-            plain,
-            reason.as_str().ok_or_else(invalid)?,
-        )
-        .filter(|_| object.len() == 2)
-        .ok_or_else(invalid)?;
+    if object.contains_key("collectionError")
+        || object.get("sessionState").is_some_and(|v| !v.is_null())
+    {
+        let (plain, failure) =
+            account_renewal(BANK, &job.plain_state, &payload).ok_or_else(invalid)?;
         save_renewal(state, job, plain).await?;
-        return Err(error(code, message).into());
-    }
-    if let Some(replacement) = object.get("sessionState").filter(|v| !v.is_null()) {
-        let plain = replacement.as_str().ok_or_else(invalid)?;
-        valid_rotation(BANK, &job.plain_state, plain)
-            .filter(|_| object.get("accounts").is_some_and(Value::is_array))
-            .ok_or_else(invalid)?;
-        save_renewal(state, job, plain).await?;
+        if let Some(code) = failure {
+            return Err(error(code, message).into());
+        }
     }
     Ok(serde_json::from_value(payload).map_err(|_| invalid())?)
 }

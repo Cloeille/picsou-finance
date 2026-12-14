@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 
 use super::history::{self, PreparedTransaction};
 use crate::AppState;
+use crate::connectors::sidecar::cookie_renewal::account_renewal;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
     CallError, JobResult, SessionStatusResponse, SidecarClient, SidecarHttp, SidecarSession,
@@ -316,20 +317,27 @@ impl SyncStrategy for Strategy {
             (ACCOUNTS_TIMEOUT, "Could not fetch Amex accounts")
         };
         let body = Value::Object(body);
-        let fetched: Vec<Option<AccountData>> = job
+        let mut payload: Value = job
             .read_snapshot(state, || async {
                 client(state)
-                    .post_for_list(
-                        "/accounts",
-                        &body,
-                        timeout,
-                        message,
-                        SidecarErrorCode::InvalidData,
-                        "Amex returned no account",
-                    )
+                    .post("/accounts", &body, timeout, message, None)
                     .await
             })
             .await?;
+        // The original list contract is still used when no cookies changed.
+        // Never repeat a read with the old session once a renewal arrived.
+        let malformed = || error(SidecarErrorCode::UpstreamUnavailable, message);
+        if payload.is_object() {
+            let (plain, failure) = account_renewal(BANK, &job.plain_state, &payload)
+                .filter(|_| payload.as_object().is_some_and(|object| object.len() == 2))
+                .ok_or_else(malformed)?;
+            template().save_renewal(state, job, plain).await?;
+            if let Some(code) = failure {
+                return Err(error(code, message).into());
+            }
+            payload = payload["accounts"].take();
+        }
+        let fetched = serde_json::from_value(payload).map_err(|_| malformed())?;
         Ok(prepare_accounts(fetched)?)
     }
 

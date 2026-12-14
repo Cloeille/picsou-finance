@@ -27,6 +27,24 @@ import main
 
 
 class ProfileLockTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_explicit_forget_can_clear_an_unusable_profile(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(main, "PROFILES_ROOT", root):
+            profile = main._profile_dir("42")
+            other = main._profile_dir("43")
+            main._set_progress("42", "CHECKING_SESSION")
+            with self.assertRaises(main.HTTPException):
+                await main.forget_profile("42!")
+            async with main._member_lock("42"):
+                pending = asyncio.create_task(main.forget_profile("42"))
+                await asyncio.sleep(0)
+                self.assertFalse(pending.done())
+                self.assertTrue(os.path.isdir(profile))
+            self.assertEqual(await pending, {"cleared": True})
+            self.assertFalse(os.path.exists(profile))
+            self.assertTrue(os.path.isdir(other))
+            self.assertIsNone((await main.progress("42"))["phase"])
+            self.assertEqual(await main.forget_profile("42"), {"cleared": False})
+
     async def test_concurrent_sync_for_same_member_fast_fails_409(self):
         """A second /sync for a member whose sync is already in flight must be rejected
         with 409 and must NOT reach the browser layer (which would collide on the profile)."""
