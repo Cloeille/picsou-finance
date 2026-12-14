@@ -38,6 +38,7 @@ export function AmexAutoReconnect() {
   const failure = (value: unknown) => setError(extractErrorMessage(value, t("sync.amex.autoReconnect.error")))
 
   const closeForm = () => {
+    setError(null)
     setEditing(false)
     setLogin("")
     setPassword("")
@@ -86,7 +87,10 @@ export function AmexAutoReconnect() {
                 type="text"
                 autoComplete="off"
                 value={login}
-                onChange={(e) => setLogin(e.target.value)}
+                onChange={(e) => {
+                  setError(null)
+                  setLogin(e.target.value)
+                }}
                 maxLength={100}
                 required
                 disabled={busy}
@@ -99,7 +103,10 @@ export function AmexAutoReconnect() {
                 type="password"
                 autoComplete="new-password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setError(null)
+                  setPassword(e.target.value)
+                }}
                 maxLength={200}
                 required
                 disabled={busy}

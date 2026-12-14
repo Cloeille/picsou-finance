@@ -146,4 +146,41 @@ describe('AmexAutoReconnect', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('sync.amex.autoReconnect.error')
     expect(screen.getByLabelText('sync.amex.autoReconnect.login')).toBeInTheDocument()
   })
+
+  describe('after a failed save', () => {
+    async function failedSave() {
+      apiGet.mockResolvedValue({ data: { ...ACTIVE, autoReconnect: false } })
+      apiPut.mockRejectedValue({})
+      renderIt()
+      fireEvent.click(await screen.findByRole('checkbox', { name: LABEL }))
+      fireEvent.change(screen.getByLabelText('sync.amex.autoReconnect.login'), { target: { value: 'u' } })
+      fireEvent.change(screen.getByLabelText('sync.amex.autoReconnect.password'), { target: { value: 'p' } })
+      fireEvent.click(screen.getByRole('button', { name: 'sync.amex.autoReconnect.save' }))
+      expect(await screen.findByRole('alert')).toBeInTheDocument()
+    }
+
+    it('keeps the error while the failed values are unchanged', async () => {
+      await failedSave()
+      expect(screen.getByRole('alert')).toHaveTextContent('sync.amex.autoReconnect.error')
+      expect(screen.getByLabelText('sync.amex.autoReconnect.login')).toHaveValue('u')
+    })
+
+    it('clears the error when the login is edited', async () => {
+      await failedSave()
+      fireEvent.change(screen.getByLabelText('sync.amex.autoReconnect.login'), { target: { value: 'u2' } })
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('clears the error when the password is edited', async () => {
+      await failedSave()
+      fireEvent.change(screen.getByLabelText('sync.amex.autoReconnect.password'), { target: { value: 'p2' } })
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('clears the error when the form is cancelled', async () => {
+      await failedSave()
+      fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+  })
 })
