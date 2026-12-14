@@ -5,12 +5,12 @@
 //! finished ones included, and rewrites their instalments; a loan it did not read is kept with
 //! its paid instalments, not the ones still scheduled, which would turn overdue unread. Only what
 //! the platform reports is stored: the interest received, the gain and the capital still owed are
-//! computed by whoever reads them.
+//! computed on read (`accounts::crowdfunding_loans`).
 
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
-use crate::db::{self, DbFromRow, DbHandle};
+use crate::db::{self, DbExec, DbFromRow, DbHandle};
 
 use crate::ledger::model::UnknownVariant;
 pub use crate::ledger::model::{LoanProduct as Product, LoanProvider as Provider};
@@ -68,6 +68,39 @@ impl InstalmentRecord {
         !self.paid && self.status.to_lowercase().starts_with("programm")
     }
 }
+
+/// A stored loan.
+#[derive(Debug, Clone, DbFromRow)]
+pub struct StoredLoan {
+    pub id: i64,
+    pub provider: Provider,
+    pub product: Product,
+    pub project_key: String,
+    pub name: String,
+    pub status: Option<String>,
+    pub rate_percent: Option<Decimal>,
+    pub collected_on: Option<NaiveDate>,
+    pub maturity_on: Option<NaiveDate>,
+    pub invested_eur: Decimal,
+    pub capital_repaid_eur: Decimal,
+    pub repaid: bool,
+    pub late: bool,
+    pub last_synced_at: DateTime<Utc>,
+}
+
+/// A stored instalment and the loan it belongs to.
+#[derive(Debug, Clone, DbFromRow)]
+pub struct StoredInstalment {
+    pub loan_id: i64,
+    #[db(flatten)]
+    pub instalment: InstalmentRecord,
+}
+
+const LOAN_COLUMNS: &str = "id, provider, product, project_key, name, status, rate_percent, \
+     collected_on, maturity_on, invested_eur, capital_repaid_eur, repaid, late, last_synced_at";
+const INSTALMENT_COLUMNS: &str = "i.loan_id, i.number, i.status, i.paid, i.due_on, i.paid_on, \
+     i.amount_eur, i.capital_owed_before_eur, i.capital_eur, i.interest_eur, i.bonus_eur, \
+     i.penalty_eur, i.extended";
 
 /// Writes each loan of `account_id` and replaces its instalments.
 pub async fn write(
@@ -177,4 +210,53 @@ pub async fn write(
             .await?;
     }
     Ok(())
+}
+
+/// The account's loans, by name (the same order on both engines, whatever their collation).
+pub async fn find_by_account<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+) -> sqlx::Result<Vec<StoredLoan>> {
+    let mut loans: Vec<StoredLoan> = db::query_as(&format!(
+        "SELECT {LOAN_COLUMNS} FROM crowdfunding_loan WHERE account_id = $1"
+    ))
+    .bind(account_id)
+    .fetch_all(db)
+    .await?;
+    loans.sort_by_cached_key(|loan| (loan.name.to_lowercase(), loan.id));
+    Ok(loans)
+}
+
+/// One loan of the account.
+pub async fn find_one<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    loan_id: i64,
+) -> sqlx::Result<Option<StoredLoan>> {
+    db::query_as(&format!(
+        "SELECT {LOAN_COLUMNS} FROM crowdfunding_loan WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(account_id)
+    .bind(loan_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// The instalments of the account's loans (of one loan when `loan_id` is set), loan by loan, then
+/// by due date and rank, the undated ones last on both engines.
+pub async fn instalments<'e>(
+    db: impl DbExec<'e>,
+    account_id: i64,
+    loan_id: Option<i64>,
+) -> sqlx::Result<Vec<StoredInstalment>> {
+    db::query_as(&format!(
+        "SELECT {INSTALMENT_COLUMNS} FROM crowdfunding_instalment i \
+         JOIN crowdfunding_loan l ON l.id = i.loan_id \
+         WHERE l.account_id = $1 AND ($2 IS NULL OR l.id = $2) \
+         ORDER BY i.loan_id, i.due_on IS NULL, i.due_on, i.number IS NULL, i.number, i.id"
+    ))
+    .bind(account_id)
+    .bind(loan_id)
+    .fetch_all(db)
+    .await
 }
