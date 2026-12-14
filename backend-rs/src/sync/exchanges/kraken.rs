@@ -44,7 +44,8 @@ const NOT_BASE64: &str =
 /// Kraken's fee credits: a balance, but not an asset.
 const FEE_CREDITS: &str = "KFEE";
 
-/// Kraken's legacy asset codes, and its own names for BTC and DOGE.
+/// Kraken's legacy asset codes, and its own names for BTC, DOGE and XNO (Nano, listed under its
+/// pre-rebrand code).
 const LEGACY_NAMES: &[(&str, &str)] = &[
     ("XXBT", "BTC"),
     ("XBT", "BTC"),
@@ -59,6 +60,7 @@ const LEGACY_NAMES: &[(&str, &str)] = &[
     ("XXMR", "XMR"),
     ("XXRP", "XRP"),
     ("XZEC", "ZEC"),
+    ("NANO", "XNO"),
     ("ZAUD", "AUD"),
     ("ZCAD", "CAD"),
     ("ZCHF", "CHF"),
@@ -301,6 +303,18 @@ mod tests {
             assert_eq!(
                 position_of(key),
                 Some((product, symbol.to_owned())),
+                "{key}"
+            );
+        }
+    }
+
+    /// Kraken still lists Nano under its pre-rebrand name; the coin's ticker is XNO.
+    #[test]
+    fn nano_balance_is_reported_as_xno() {
+        for key in ["NANO", "nano", "NANO.HOLD"] {
+            assert_eq!(
+                position_of(key),
+                Some((Product::Spot, "XNO".to_owned())),
                 "{key}"
             );
         }
