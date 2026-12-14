@@ -1,1 +1,0 @@
-- **Bank connections.** Sync all now explains failed imports, suggests the next step and lets you reveal the technical code. Direct bank connectors share form controls and check one-time codes against each bank’s accepted length.

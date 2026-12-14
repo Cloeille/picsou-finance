@@ -3890,6 +3890,9 @@
     "recurring": {
       "detect": "Detect",
       "add": "Add",
+      "edit": "Wiederkehrende Zahlung bearbeiten",
+      "showAmount": "Betrag anzeigen",
+      "hideAmount": "Betrag ausblenden",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Abos und wiederkehrende Zahlungen",
       "upcoming": "Upcoming payments",
