@@ -91,6 +91,8 @@ COMPLETE_BUDGET_SECONDS = 140
 SESSION_CAPTURE_SECONDS = 5
 # The end of a sign-in wait, kept for opening the platform when the login left it unopened.
 REOPEN_SECONDS = 12
+# How long a page off the login screens must have shown no second factor before it is left.
+SETTLE_SECONDS = 2
 # Under this much time left, /initiate stops before submitting the login form: Saxo
 # would send a code for an attempt that could no longer be kept.
 SUBMIT_MIN_SECONDS_LEFT = 25
@@ -561,26 +563,32 @@ async def _capture_session(page: Page, context: BrowserContext, settle_until: fl
     return _encode_session(await context.storage_state(), session_storage)
 
 
+async def _open_platform(page: Page, deadline: float) -> None:
+    """Opens the platform for a login that ended elsewhere, if `deadline` leaves it time to load."""
+    remaining = deadline - time.monotonic()
+    if remaining < 5 or page.url.startswith(APP_URL):
+        return
+    try:
+        await page.goto(APP_URL, wait_until="domcontentloaded", timeout=remaining * 1000)
+    except PlaywrightError:
+        # The site may have been navigating on its own: what it opens can still sign in.
+        log.info("Saxo platform could not be opened after the login")
+
+
 async def _await_sign_in(page: Page, collector: SessionCollector, deadline: float) -> bool:
     """Whether the platform signed in before `deadline`. When the login screens ended on another
     page without the platform loading, it is opened once, near the end of the same deadline; a page still
     on the login screens (a code being checked, an approval awaited) is never navigated away."""
     if await collector.wait_until(deadline - REOPEN_SECONDS):
         return True
-    remaining = deadline - time.monotonic()
     waiting = (
         _on_login_screens(page)
-        or page.url.startswith(APP_URL)
         # A second factor may be shown outside /login: the member may be about to answer it.
         or await _otp_input(page) is not None
         or await _app_prompt_visible(page)
     )
-    if remaining >= 5 and not waiting:
-        try:
-            await page.goto(APP_URL, wait_until="domcontentloaded", timeout=remaining * 1000)
-        except PlaywrightError:
-            # The site may have been navigating on its own: what it opens can still sign in.
-            log.info("Saxo platform could not be opened after the login")
+    if not waiting:
+        await _open_platform(page, deadline)
     return await collector.wait_until(deadline)
 
 
@@ -619,10 +627,11 @@ async def initiate(req: InitiateRequest) -> dict:
         # answer the backend no longer waits for must not leave a parked browser behind.
         mfa_type: str | None = None
         sign_in_end = budget_end - SESSION_CAPTURE_SECONDS
-        while not collector.signed_in and time.monotonic() < (
-            # Off the login screens, the last seconds go to opening the platform instead.
-            sign_in_end if _on_login_screens(page) else sign_in_end - REOPEN_SECONDS
-        ):
+        # The page off the login screens that asks for nothing, and since when.
+        idle_url: str | None = None
+        idle_since = 0.0
+        reopened = False
+        while not collector.signed_in and time.monotonic() < sign_in_end:
             if await _first_visible(page, PASSWORD_SELECTORS) is not None:
                 if await _login_error_visible(page):
                     raise HTTPException(status_code=401, detail="INVALID_CREDENTIALS")
@@ -632,6 +641,16 @@ async def initiate(req: InitiateRequest) -> dict:
             elif await _app_prompt_visible(page):
                 mfa_type = "APP_PUSH"
                 break
+            elif _on_login_screens(page):
+                idle_url = None
+            elif page.url != idle_url:
+                idle_url, idle_since = page.url, time.monotonic()
+            elif (
+                not reopened
+                and time.monotonic() >= max(idle_since + SETTLE_SECONDS, sign_in_end - REOPEN_SECONDS)
+            ):
+                reopened = True
+                await _open_platform(page, sign_in_end)
             await asyncio.sleep(0.25)
 
         if mfa_type is not None:

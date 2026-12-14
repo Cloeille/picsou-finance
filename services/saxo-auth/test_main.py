@@ -569,11 +569,13 @@ class RoutesTest(unittest.TestCase):
             self.assertEqual((late.status_code, late.json()), (410, {"detail": "AUTH_ATTEMPT_EXPIRED"}), code)
             self.assertNotIn("p-old", main._pending)
 
-    def login_page(self, show_code=None, on_poll=None):
+    def login_page(self, show_code=None, on_poll=None, after_login=f"{SITE}/login/", start_seconds=0):
         """Patches the browser for /initiate: the login form is filled and submitted, then the
         page shows a code field after calling `show_code` (never when None), or the app prompt
-        once `on_poll`, called at each look at the page, answers True."""
+        once `on_poll`, called at each look at the page, answers True. The submitted form leads to
+        `after_login`; the pages opened are in `self.opened`."""
         closed = []
+        self.opened = []
 
         class Field:
             def __init__(self, page):
@@ -584,24 +586,28 @@ class RoutesTest(unittest.TestCase):
 
             async def click(self, **_kwargs):
                 self.page.submitted = True
+                self.page.url = after_login
 
         class LoginPage:
             url = f"{SITE}/login/"
             submitted = False
 
-            async def goto(self, *_args, **_kwargs):
+            async def goto(_self, target, **_kwargs):
+                self.opened.append(target)
                 # A real page always yields to the loop, which is when a time limit can stop it.
                 await asyncio.sleep(0.01)
 
-        page = LoginPage()
+        page = self.page = LoginPage()
 
         class Context:
             async def new_page(self):
                 return page
 
         class Starter:
-            async def start(self):
-                return object()
+            async def start(_self):
+                await asyncio.sleep(start_seconds)
+                self.driver = object()
+                return self.driver
 
         async def new_browser(_pw, *_args):
             return object(), Context(), SessionCollector()
@@ -661,6 +667,58 @@ class RoutesTest(unittest.TestCase):
         with patch.object(main, "time", clock):
             response = self.post("/initiate", {"login": "investor", "password": "pw"})
         self.assertEqual((response.status_code, response.json()["mfaType"]), (200, "APP_PUSH"))
+
+    def test_a_late_second_factor_outside_the_login_pages_is_still_parked(self):
+        clock = Clock()
+
+        def look():
+            # A slow login passes through another page, then reaches its second factor when opening
+            # the platform is already due; the prompt takes two seconds to render.
+            clock.advance(1)
+            if clock.now >= 62:
+                self.page.url = f"{SITE}/callback"
+            if clock.now >= 63:
+                self.page.url = f"{SITE}/verify"
+            return clock.now >= 65
+
+        self.login_page(on_poll=look)
+        with patch.object(main, "time", clock):
+            response = self.post("/initiate", {"login": "investor", "password": "pw"})
+        self.assertEqual((response.status_code, response.json().get("mfaType")), (200, "APP_PUSH"))
+        self.assertEqual(self.opened, [main.LOGIN_URL])
+
+    def test_a_page_that_settles_without_a_second_factor_opens_the_platform_once(self):
+        clock = Clock()
+        looks = self.polls(clock)
+        opened_at = []
+
+        def look():
+            if len(self.opened) == 2 and not opened_at:
+                opened_at.append(clock.now)
+            return looks()
+
+        self.login_page(on_poll=look, after_login=f"{SITE}/welcome")
+        with patch.object(main, "time", clock), patch.object(main, "REOPEN_SECONDS", 40):
+            self.post("/initiate", {"login": "investor", "password": "pw"})
+        self.assertEqual(self.opened, [main.LOGIN_URL, main.APP_URL])
+        sign_in_end = main.INITIATE_BUDGET_SECONDS - main.SESSION_CAPTURE_SECONDS
+        self.assertGreaterEqual(opened_at[0], sign_in_end - 40)
+
+    def test_a_driver_slow_to_start_is_never_left_without_an_owner(self):
+        closed = self.login_page(start_seconds=0.3)
+        calls = (("/initiate", {"login": "investor", "password": "pw"}, "INITIATE_BUDGET_SECONDS",
+                  main.SUBMIT_MIN_SECONDS_LEFT + 0.1),
+                 ("/accounts", {"sessionState": _encode_session({"cookies": []}, {})},
+                  "ACCOUNTS_BUDGET_SECONDS", 0.1))
+        for path, body, budget, seconds in calls:
+            closed.clear()
+            self.driver = None
+            with patch.object(main, budget, seconds), patch.object(SessionCollector, "wait_until", AsyncMock(return_value=False)):
+                response = self.post(path, body)
+            # Its start counts in the budget, so nothing more is tried, and it is closed.
+            self.assertEqual((response.status_code, response.json()), (502, {"detail": "UPSTREAM_UNAVAILABLE"}), path)
+            self.assertIsNotNone(self.driver, path)
+            self.assertIs(closed[0][-1], self.driver, path)
 
     def test_a_login_form_too_slow_to_answer_is_an_outage_and_nothing_is_typed(self):
         self.login_page()

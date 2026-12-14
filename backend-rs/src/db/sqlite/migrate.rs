@@ -1100,8 +1100,36 @@ mod tests {
 
     #[test]
     fn v18_accepts_saxo_and_keeps_the_sessions_of_the_other_banks() {
+        // Every bank V17 accepts, with the columns only some may fill. The rebuild copies each row
+        // through the new CHECKs, so a bank lost from one of them fails here.
+        const BANKS: [&str; 15] = [
+            "AMEX",
+            "AMUNDI",
+            "BANQUE_POPULAIRE",
+            "BNP",
+            "BOURSE_DIRECT",
+            "BOURSO",
+            "CAISSE_EPARGNE",
+            "CIC",
+            "CMES",
+            "CORUM",
+            "FORTUNEO",
+            "NATIXIS",
+            "PREMIERE_BRIQUE",
+            "SOFIDY",
+            "TRADE_REPUBLIC",
+        ];
+        const WITH_CREDENTIALS: [&str; 6] = [
+            "BANQUE_POPULAIRE",
+            "BOURSO",
+            "CAISSE_EPARGNE",
+            "CIC",
+            "CMES",
+            "CORUM",
+        ];
         const STORED: &str = "SELECT group_concat(bank || ':' || session_state || ':' \
              || coalesce(skipped_accounts, '-') || ':' || coalesce(region, '-') || ':' \
+             || coalesce(encrypted_credentials, '-') || ':' \
              || coalesce(last_sync_error, '-'), '|') \
              FROM (SELECT * FROM sidecar_session WHERE bank <> 'SAXO' ORDER BY id)";
         const SAXO: &str =
@@ -1113,13 +1141,26 @@ mod tests {
         db.with_conn(|conn| {
             migrate_with(conn, &before_v18)?;
             conn.execute_batch(
-                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
-                 INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts) VALUES ('BOURSO', 1, 's1', '[\"x\"]');
-                 INSERT INTO sidecar_session (bank, member_id, session_state, region) VALUES ('BANQUE_POPULAIRE', 1, 's2', 'BRED');
-                 INSERT INTO sidecar_session (bank, member_id, session_state, sync_status, last_sync_error) VALUES ('PREMIERE_BRIQUE', 1, 's3', 'FAILED', 'CAPTCHA_BLOCKED');",
+                "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);",
             )?;
+            for bank in BANKS {
+                conn.execute(
+                    "INSERT INTO sidecar_session (bank, member_id, session_state, skipped_accounts, region, \
+                     encrypted_credentials, sync_status, last_sync_error) \
+                     VALUES (?1, 1, 'state-' || ?1, ?2, ?3, ?4, 'FAILED', ?5)",
+                    params![
+                        bank,
+                        (bank == "BOURSO").then_some("[\"x\"]"),
+                        (bank == "BANQUE_POPULAIRE").then_some("BRED"),
+                        WITH_CREDENTIALS.contains(&bank).then_some("enc"),
+                        // The code the shape before V17 did not know.
+                        if bank == "PREMIERE_BRIQUE" { "CAPTCHA_BLOCKED" } else { "UPSTREAM_UNAVAILABLE" },
+                    ],
+                )?;
+            }
             assert!(conn.execute(SAXO, []).is_err(), "the old CHECK refuses SAXO");
             let before: String = conn.query_row(STORED, [], |r| r.get(0))?;
+            assert_eq!(before.split('|').count(), BANKS.len());
 
             assert_eq!(migrate_with(conn, &all)?, 1);
 

@@ -29,9 +29,10 @@ itself reads from the OpenAPI. Decision:
    pending second factor keeps its browser (and its slot, out of four) for ten minutes at most.
 3. `POST /api/saxo/auth/complete {processId, code?}`: the code is typed and submitted, or, for an
    app approval, the sidecar waits up to 120 s (every answer stays under the backend's 150 s).
-   Without a sign-in, a code field or error still shown is `INVALID_OTP`, the approval prompt
-   still shown `APP_VALIDATION_TIMEOUT`, and any other screen `UPSTREAM_FORMAT_CHANGED`. After a
-   wrong code with the code field still shown, the attempt is parked again under the same
+   Without a sign-in, a code field still shown is `INVALID_OTP`; for a code, an error without that
+   field is `AUTH_ATTEMPT_EXPIRED` (no other code can be typed); the approval prompt still shown is
+   `APP_VALIDATION_TIMEOUT`, and any other screen `UPSTREAM_FORMAT_CHANGED`. After a wrong code
+   with the code field still shown, the attempt is parked again under the same
    `processId` (its ten minutes unchanged) and the panel (`otpRetryable`) stays on the code form;
    the third wrong code, or one with under 30 s left on the attempt, disposes of it and is
    answered `AUTH_ATTEMPT_EXPIRED` so the panel goes back to the login form. The panel sends only
@@ -40,7 +41,9 @@ itself reads from the OpenAPI. Decision:
    plus the platform's sessionStorage; the first import is queued.
 
 A login that ends on another page without loading the platform opens `/investor/` once, in the last
-twelve seconds of the wait, unless that page still asks for a code or an approval.
+twelve seconds of the wait, unless that page still asks for a code or an approval. During the first
+step the page must also have stayed the same for two seconds without asking for either, and a second
+factor it shows late, outside `/login` included, is still found until the wait ends.
 
 **Sign-in signal.** The login page's own OpenAPI calls carry no Authorization header. A successful
 call under `https://gateway.saxobank.com/openapi` or `https://www.saxoinvestor.fr/oapi` that

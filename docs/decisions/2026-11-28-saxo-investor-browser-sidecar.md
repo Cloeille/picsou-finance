@@ -1,7 +1,7 @@
 # ADR: Saxo through a SaxoInvestor browser sidecar that reads the platform's own OpenAPI calls
 
 > Date: 2026-11-28
-> Status: 🟡 Proposed (not yet run against a real account, see [Live verification](#live-verification))
+> Status: 🟡 Proposed (run against one real account, see [Live verification](#live-verification))
 
 ## Context
 
@@ -33,7 +33,8 @@ carry no Authorization header.
    signal, and from the platform's own page fetches `/port/v1/clients/me`, `/port/v1/accounts/me`,
    and per active EUR account `/port/v1/balances` and
    `/port/v1/positions?FieldGroups=PositionBase,PositionView,DisplayAndFormat`. A `__next` link is
-   followed only under the same base, so the session never leaves Saxo.
+   followed only under one of the two known bases (and moved onto the one in use), on the same
+   collection and account, so the session never leaves Saxo.
 4. **Saxo's own EUR values.** Each line is valued by Saxo (`MarketValueInBaseCurrency`, else the
    EUR instrument's `MarketValue`, else a share's `ExposureInBaseCurrency`); its cost from
    `MarketValueOpenInBaseCurrency`; its P&L from `ProfitLossOnTradeInBaseCurrency`. The balance is
@@ -98,7 +99,9 @@ the shape Saxo documents.
 
 ## Live verification
 
-Pending, with the member's real account: the login with each second factor the account offers,
-which base and header the platform uses, the position fields of a share, an ETF and a fund, how
-long a stored session keeps working, and the absence of credentials, tokens and figures in the
-logs.
+The author reports a login and a full sync on one real account, on a local instance, with the code
+as of 2026-12-09. The login and read changes made after that date have run on synthetic data only.
+
+Still pending: the login with each second factor the account offers, which base and header the
+platform uses, the position fields of a share, an ETF and a fund, how long a stored session keeps
+working, and the absence of credentials, tokens and figures in the logs.
