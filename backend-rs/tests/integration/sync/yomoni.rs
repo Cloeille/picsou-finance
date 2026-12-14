@@ -81,6 +81,11 @@ impl Yomoni {
     }
 
     async fn stub_refresh(&self, expected_refresh: &str, id_token: &str) {
+        self.stub_grant(expected_refresh, json!({ "IdToken": id_token }))
+            .await;
+    }
+
+    async fn stub_grant(&self, expected_refresh: &str, grant: Value) {
         Mock::given(method("POST"))
             .and(header("content-type", "application/x-amz-json-1.1"))
             .and(header(
@@ -92,7 +97,7 @@ impl Yomoni {
                 "AuthParameters": { "REFRESH_TOKEN": expected_refresh }
             })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "AuthenticationResult": { "IdToken": id_token }
+                "AuthenticationResult": grant
             })))
             .mount(&self.cognito)
             .await;
@@ -423,7 +428,69 @@ async fn revoked_or_unreadable_refresh_token_marks_reauth_required_and_skips_fur
 }
 
 #[tokio::test]
+async fn rotation_survives_an_incomplete_read_and_is_used_by_the_next_scheduled_run() {
+    let y = Yomoni::start().await;
+    let (member_id, client) = y.member("alice").await;
+    y.stub_login("id-1", "refresh-1").await;
+    y.stub_portfolio("id-1", 150.0, 120.0, two_supports(100.0, 50.0))
+        .await;
+    assert_eq!(
+        connect(&client, "alice@example.com", "pw").await.status,
+        StatusCode::OK
+    );
+    let initial = client.get("/api/yomoni/status").send().await.json();
+    let original = y.connection_row(member_id).await.unwrap();
+
+    y.cognito.reset().await;
+    y.api.reset().await;
+    y.app.clock.advance(Duration::from_secs(60));
+    y.stub_grant(
+        "refresh-1",
+        json!({"IdToken":"id-2", "RefreshToken":"refresh-2"}),
+    )
+    .await;
+    y.stub_portfolio("id-2", 240.0, 120.0, json!([])).await;
+    let failed = client.post("/api/yomoni/sync").send().await;
+    assert_eq!(failed.json()["code"], "PORTFOLIO_INCOMPLETE");
+    let after = client.get("/api/yomoni/status").send().await.json();
+    assert_eq!(after["status"], "ERROR");
+    assert_eq!(after["lastSyncedAt"], initial["lastSyncedAt"]);
+    assert!(!after.to_string().contains("refresh-2"));
+    let (encrypted, revision, _) = y.connection_row(member_id).await.unwrap();
+    assert_eq!(y.app.state.crypto.decrypt(&encrypted).unwrap(), "refresh-2");
+    assert_ne!(revision, original.1);
+    assert_eq!(y.cognito.received_requests().await.unwrap().len(), 1);
+
+    y.cognito.reset().await;
+    y.api.reset().await;
+    y.app.clock.advance(Duration::from_secs(24 * 60 * 60));
+    y.stub_grant("refresh-2", json!({"IdToken":"id-3", "RefreshToken":"  "}))
+        .await;
+    y.stub_portfolio("id-3", 240.0, 180.0, two_supports(150.0, 90.0))
+        .await;
+    assert_eq!(
+        yomoni::resync_reporting(&y.app.state, member_id)
+            .await
+            .status,
+        SyncStatus::Synced
+    );
+    assert_eq!(y.cognito.received_requests().await.unwrap().len(), 1);
+    let (stored, _, status) = y.connection_row(member_id).await.unwrap();
+    assert_eq!(status, "CONNECTED");
+    assert_eq!(y.app.state.crypto.decrypt(&stored).unwrap(), "refresh-2");
+}
+
+#[tokio::test]
 async fn snapshot_write_failure_rolls_back_the_import_and_can_be_retried() {
+    check_failed_write(false).await;
+}
+
+#[tokio::test]
+async fn rotation_survives_a_rolled_back_import() {
+    check_failed_write(true).await;
+}
+
+async fn check_failed_write(rotate: bool) {
     let y = Yomoni::start().await;
     let (member_id, client) = y.member("alice").await;
     y.stub_login("id-1", "refresh-1").await;
@@ -440,7 +507,7 @@ async fn snapshot_write_failure_rolls_back_the_import_and_can_be_retried() {
         .fetch_one(db)
         .await
         .unwrap();
-    // Reject the final write, after the new session, account and holdings have been staged.
+    // Reject the final write after the account and holdings have been staged.
     let drop_trigger = if db.is_sqlite() {
         picsou::db::query("CREATE TRIGGER reject_snapshot BEFORE INSERT ON balance_snapshot BEGIN SELECT RAISE(ABORT, 'snapshot rejected'); END")
             .execute(db).await.unwrap();
@@ -452,17 +519,31 @@ async fn snapshot_write_failure_rolls_back_the_import_and_can_be_retried() {
             .execute(db).await.unwrap();
         "DROP TRIGGER reject_snapshot ON balance_snapshot"
     };
-    y.stub_refresh("refresh-1", "id-2").await;
+    if rotate {
+        y.stub_grant(
+            "refresh-1",
+            json!({"IdToken":"id-2", "RefreshToken":"refresh-2"}),
+        )
+        .await;
+    } else {
+        y.stub_refresh("refresh-1", "id-2").await;
+    }
     y.stub_portfolio("id-2", 240.0, 180.0, two_supports(150.0, 90.0))
         .await;
     assert_eq!(
         client.post("/api/yomoni/sync").send().await.status,
         StatusCode::INTERNAL_SERVER_ERROR
     );
-    assert_eq!(
-        y.connection_row(member_id).await.unwrap(),
-        (initial.0, initial.1, "ERROR".to_owned())
-    );
+    let stored = y.connection_row(member_id).await.unwrap();
+    if rotate {
+        assert_eq!(stored.2, "ERROR");
+        assert_ne!(stored.1, initial.1);
+        assert_eq!(y.app.state.crypto.decrypt(&stored.0).unwrap(), "refresh-2");
+        y.cognito.reset().await;
+        y.stub_refresh("refresh-2", "id-2").await;
+    } else {
+        assert_eq!(stored, (initial.0, initial.1, "ERROR".to_owned()));
+    }
     let account_balance: Decimal =
         picsou::db::query_scalar("SELECT current_balance FROM account WHERE id = $1")
             .bind(account_id)
