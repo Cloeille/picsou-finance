@@ -352,6 +352,20 @@ pub struct Strategy;
 impl SyncStrategy for Strategy {
     type Prepared = Snapshot;
 
+    fn renewal_only_error(
+        &self,
+        original: &str,
+        replacement: &str,
+        code: &str,
+    ) -> Option<SidecarErrorCode> {
+        crate::connectors::sidecar::cookie_renewal::verified_renewal(
+            BANK,
+            original,
+            replacement,
+            code,
+        )
+    }
+
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
         let message = "Could not read the La Première Brique portfolio";
         let snapshot = template()

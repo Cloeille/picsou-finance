@@ -506,6 +506,12 @@ async fn an_unreconciled_wallet_leaves_the_subscriptions_as_they_were() {
 }
 
 #[tokio::test]
+async fn verified_cookie_renewal_survives_failed_collection() {
+    super::support::check_cookie_renewal(BANK, URL, "/portfolio", None, ".lapremierebrique.fr")
+        .await;
+}
+
+#[tokio::test]
 async fn a_renewal_survives_rollback_of_the_account_write() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;

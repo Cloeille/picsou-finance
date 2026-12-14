@@ -847,6 +847,16 @@ async fn start_webview_racing_a_disconnect_cancels_the_opened_bank_window() {
 }
 
 #[tokio::test]
+async fn verified_cookie_renewal_survives_failed_collection_for_both_brands() {
+    for (brand, domain) in [
+        ("bnp", "mabanque.bnpparibas"),
+        ("hellobank", "www.hellobank.fr"),
+    ] {
+        super::support::check_cookie_renewal(BANK, URL, "/accounts", Some(brand), domain).await;
+    }
+}
+
+#[tokio::test]
 async fn a_rejected_snapshot_keeps_the_renewal_for_the_next_daily_import() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;

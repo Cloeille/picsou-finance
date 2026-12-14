@@ -1,6 +1,6 @@
 # Feature: La Première Brique connector (`premiere-brique-auth`)
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -25,7 +25,11 @@ does not sign in; it reports the code and tries again at the next run).
 
 Picsou saves the refreshed cookies in a separate transaction before decoding
 the portfolio. They survive a failed validation or a rollback of the account
-writes. The following accounts use the provider "La Première Brique".
+writes. A successful wallet read also lets the adapter retain changes to
+existing first-party cookies before the exports. If an export fails, the
+adapter can return that renewal with the collection error. Expiry and
+verification challenges still follow their usual error paths.
+The following accounts use the provider "La Première Brique".
 
 | Account | External id | Type | Balance |
 |---------|-------------|------|---------|
@@ -103,8 +107,8 @@ first subscription time and the operations behind it. Names are matched without 
 wallet's labels carry emoji ("🎄") the loans' names do not. An emoji's variation selector (U+FE0F in
 "🏗️") goes with it, and accents are composed first, so a combining accent matches the letter. It is null when the wallet operations are.
 
-`snapshotComplete` is true only when both exports were read. If the browser dies after the loans are
-read, the session the read started with is returned unchanged rather than losing the loans.
+`snapshotComplete` is true only when both exports were read. If the browser closes after the loans
+are read, the adapter returns the wallet's verified cookies, or the original session if unchanged.
 
 The export carries no loan id: `loanId` is a hash of the product, the project name and the collection
 date (the member's own subscription date, set on every row), so it is stable from one export to the

@@ -82,7 +82,8 @@ bank-specific.
 
 ### Normalized snapshot
 
-`POST /accounts` answers `{accounts, unsupported}`. Each account carries:
+`POST /accounts` answers `{accounts, unsupported}` with an optional replacement
+`sessionState` when the bank changes an existing cookie. Each account carries:
 
 | Field | Meaning |
 |---|---|
@@ -178,7 +179,7 @@ the box clears the remembered identifier on the next successful login.
 | `POST /keypad` | `{processId, positions}` | `{processId, status: "APPROVAL_PENDING"}` |
 | `POST /complete` | `{processId}` | `{sessionState}` |
 | `POST /token-check` | `{sessionState}` | `{ok, expiresIn}` |
-| `POST /accounts` | `{sessionState}` | `{accounts, unsupported}` |
+| `POST /accounts` | `{sessionState}` | `{accounts, unsupported, sessionState?}` or `{sessionState, collectionError}` |
 
 - Picsou never stores the password. The keypad labels and the clicked positions
   — together password-equivalent — are held only in transit and never logged or
@@ -235,7 +236,15 @@ always empty today). Deliberately no password or keypad-position column.
 
 A session the bank rejects (`SESSION_EXPIRED`) or that cannot be decrypted
 (`INVALID_SESSION_STATE`) becomes inactive and must be renewed by the user. A
-transient failure leaves it usable.
+transient failure leaves it usable. In particular, rate limits and outages
+during the session check report `UPSTREAM_UNAVAILABLE`.
+
+After parsing a summary or statement, the adapter can keep changed values for
+existing bank cookies with the same name, domain and path. A later collection
+failure can return [only that renewal and the failure code](../decisions/2026-12-14-scheduled-sidecars.md).
+The backend saves the encrypted replacement for the same running session
+before importing balances. An invalid page cannot supply a renewal. An
+explicit expiry still requires a login. This does not extend an idle session.
 
 ### Sync semantics
 
@@ -251,8 +260,9 @@ transient failure leaves it usable.
 - Transactions are upserted by `(account, externalId)`; rows are never deleted
   and manual rows are never touched.
 - A read that hits a transient bank page (`502 UPSTREAM_UNAVAILABLE`) is retried
-  **once** inside the sidecar, reusing the same cookie jar; a login step is never
-  retried. The retry logs the failing path and status, so a deterministic failure
+  **once** inside the sidecar, using the last verified cookies. Cookies from
+  the failing page are discarded. A login step is never retried.
+  The retry logs the failing path and status, so a deterministic failure
   stays diagnosable.
 - A soft-deleted account is skipped, not recreated.
 - The bank's `compte.numero` UUID changes at every login; accounts are keyed on

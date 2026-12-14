@@ -3,6 +3,7 @@
 
 pub mod base_url;
 pub mod client;
+pub(crate) mod cookie_renewal;
 pub mod error;
 pub mod flow;
 pub mod jobs;

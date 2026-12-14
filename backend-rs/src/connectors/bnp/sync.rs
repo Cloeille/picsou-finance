@@ -895,6 +895,20 @@ struct PreparedPosition {
 impl SyncStrategy for Strategy {
     type Prepared = Prepared;
 
+    fn renewal_only_error(
+        &self,
+        original: &str,
+        replacement: &str,
+        code: &str,
+    ) -> Option<SidecarErrorCode> {
+        crate::connectors::sidecar::cookie_renewal::verified_renewal(
+            BANK,
+            original,
+            replacement,
+            code,
+        )
+    }
+
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Prepared> {
         let message = "Could not fetch BNP Paribas accounts";
         let snapshot = template()

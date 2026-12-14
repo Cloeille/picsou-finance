@@ -52,6 +52,93 @@ pub async fn session_of(
         .expect("session read")
 }
 
+/// A successful session check followed by a failed financial read must keep
+/// the same cookie scope, even when the adapter supplies a malformed renewal.
+pub async fn check_cookie_renewal(
+    bank: SidecarBank,
+    url: &str,
+    path: &str,
+    brand: Option<&str>,
+    domain: &str,
+) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use picsou::sync::member_sync::resync_scheduled;
+    use serde_json::json;
+    use wiremock::matchers::{body_json, method};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let jar = |value: &str, host: &str, name: Option<&str>| {
+        let cookies = json!([{"name":"S", "domain":host, "path":"/", "value":value}]);
+        match name {
+            Some(b) => STANDARD.encode(json!({"v":2,"brand":b,"cookies":cookies}).to_string()),
+            None => json!({"cookies":cookies}).to_string(),
+        }
+    };
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(url, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let old = jar("initial", domain, brand);
+    let new = jar("renewed", domain, brand);
+    store_session(&app, bank, owner, &old).await;
+    let status_path = format!("/api/{}/status", bank.source());
+    for (replacement, code) in [
+        (jar("new", "outside.invalid", brand), "INVALID_DATA"),
+        (
+            jar(
+                "new",
+                domain,
+                Some(if brand == Some("bnp") {
+                    "hellobank"
+                } else {
+                    "bnp"
+                }),
+            ),
+            "INVALID_DATA",
+        ),
+        (jar(" ", domain, brand), "INVALID_DATA"),
+        (new.clone(), "SESSION_EXPIRED"),
+        (new.clone(), "PORTFOLIO_INCOMPLETE"),
+    ] {
+        sidecar.reset().await;
+        answer(
+            &sidecar,
+            path,
+            json!({"sessionState":replacement,"collectionError":code}),
+        )
+        .await;
+        resync_scheduled(&app.state, owner).await;
+        settle(&app).await;
+        let status = client.get(&status_path).send().await.json();
+        let valid = code == "PORTFOLIO_INCOMPLETE";
+        assert_eq!(status["syncStatus"], "FAILED");
+        assert_eq!(status["isActive"], true);
+        assert_eq!(
+            status["lastSyncError"],
+            if valid { code } else { "UPSTREAM_UNAVAILABLE" }
+        );
+        let saved = session_of(&app, bank, owner).await.unwrap();
+        assert_eq!(
+            app.state.crypto.decrypt(&saved.session_state).unwrap(),
+            if valid { &new } else { &old }.as_str()
+        );
+    }
+
+    sidecar.reset().await;
+    app.clock.advance(std::time::Duration::from_secs(86_400));
+    Mock::given(method("POST"))
+        .and(wiremock::matchers::path(path))
+        .and(body_json(json!({"sessionState": new})))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"detail":"SESSION_EXPIRED"})))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    resync_scheduled(&app.state, owner).await;
+    settle(&app).await;
+    sidecar.verify().await;
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+    assert!(!session_of(&app, bank, owner).await.unwrap().active);
+}
+
 /// Stores an active, idle session as a completed login leaves it, without calling the sidecar.
 pub async fn store_session(
     app: &TestApp,

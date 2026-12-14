@@ -49,6 +49,15 @@ in its own short transaction before decoding balances. It takes the same
 locks as the account commit and checks that the original session is still
 active and running. An authorised re-login uses the same write.
 
+BNP Paribas, Hello bank!, La Banque Postale and La Première Brique extend the [Natixis renewal
+response](./2026-12-14-natixis-renewal.md) to cookies. Capture them
+after verifying the signed-in session and before the next request can fail.
+Accept changes to values and expiry dates only within the stored cookie scope.
+A challenge, logout or failed session check cannot issue a renewal. This
+leaves new cookie names out of a failed read. La Banque Postale saves changes
+from parsed bank pages to its own table. Yomoni has its own table
+and uses its existing revision check to protect the equivalent write.
+
 Employee savings connectors that read a non-rotating list of EUR plans
 can share `SavingsImport`. The bank declares its plan rules, provider,
 timeout and whether the read is repeatable. Amundi opts in to repeatable

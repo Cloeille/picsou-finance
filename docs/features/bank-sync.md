@@ -447,9 +447,13 @@ replacement. The job still reports the import failure. HTTP failures, error
 envelopes and missing or unusable replacements leave the stored state alone.
 
 Natixis can also [return a renewed session when plan collection fails](../decisions/2026-12-14-natixis-renewal.md).
-Only Natixis accepts this result. The response must contain exactly a
-validated replacement for the same employee and device and a recognised
-`collectionError`. The job records the error without importing any plans.
+BNP Paribas, Hello bank!, La Banque Postale and La Première Brique can report the same outcome
+after a successful signed-in check, bank page or wallet read. The response must contain
+exactly a validated replacement and a recognised `collectionError`. Natixis
+checks the employee and device. The cookie adapters can update only existing
+cookie values and expiry dates within the same scope. The job reports the
+error without importing a portfolio. Yomoni commits a rotated token directly
+against the member's connection revision before requesting the portfolio.
 
 BoursoBank, CIC, CMES and CORUM also use `SyncTemplate::save_renewal` after
 their existing authorised sign-in flow. The write requires the same member,

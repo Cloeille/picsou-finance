@@ -36,12 +36,13 @@ import uuid
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from html import unescape
-from typing import Any, Literal, get_args
+from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 import httpx
 from fastapi import HTTPException, Response
 from picsou_sidecar import PendingStore, configure_logging, create_app, otp_field_detail
+from picsou_sidecar.renewal import RenewalOnly, renewal_or_raise
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from operations_parser import finished_demands, operation_fund_ids, parse_operations
@@ -210,20 +211,6 @@ class PositionsResponse(BaseModel):
     # The first listing date the history was requested from; null when it was not read.
     operationsFrom: str | None = None
     operations: list[OperationPayload]
-
-
-CollectionError = Literal[
-    "UPSTREAM_UNAVAILABLE", "UPSTREAM_FORMAT_CHANGED", "PORTFOLIO_INCOMPLETE",
-    "RATE_LIMITED", "INVALID_DATA", "INTERNAL_ERROR",
-]
-
-
-class RenewalOnly(BaseModel):
-    """A completed grant with no portfolio. An empty plan list would close every account."""
-
-    model_config = ConfigDict(extra="forbid")
-    sessionState: str
-    collectionError: CollectionError
 
 
 # ─── Plumbing ───────────────────────────────────────────────────────────────
@@ -822,6 +809,4 @@ async def positions(req: PositionsRequest) -> PositionsResponse | RenewalOnly:
         except HTTPException as exc:
             # Outside the deadline so a timed-out read can still deliver the grant.
             # A refused session always follows the normal authentication error path.
-            if replacement is not None and exc.detail in get_args(CollectionError):
-                return RenewalOnly(sessionState=replacement, collectionError=exc.detail)
-            raise
+            return renewal_or_raise(replacement, exc)

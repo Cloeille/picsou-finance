@@ -44,7 +44,8 @@ response or failed session write can still require a new code.
 
 Update the backend and the Python adapter together for the original error
 code to reach the member. No new credentials, migrations or retries are needed.
-Other connectors reject this response by default.
+Other connectors reject this response by default. The [scheduled import decision](./2026-12-14-scheduled-sidecars.md)
+lists the browser adapters that opt in with their own cookie checks.
 
 ## Supersedes
 

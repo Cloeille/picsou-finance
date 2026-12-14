@@ -60,6 +60,81 @@ async fn sync(app: &picsou::testing::TestApp, client: &picsou::testing::Client) 
 }
 
 #[tokio::test]
+async fn renewed_cookies_survive_a_failed_read_and_the_next_scheduled_import() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let jar = |value: &str| {
+        json!({"cookies": [{"name": "S", "value": value,
+            "domain": "voscomptesenligne.labanquepostale.fr", "path": "/"}]})
+        .to_string()
+    };
+    store_lbp_session(&app, member_id, &jar("initial")).await;
+    let stored = || async {
+        let encrypted: String =
+            picsou::db::query_scalar("SELECT session_state FROM lbp_session WHERE member_id = $1")
+                .bind(member_id)
+                .fetch_one(&app.state.db)
+                .await
+                .unwrap();
+        app.state.crypto.decrypt(&encrypted).unwrap()
+    };
+
+    for rejected in [
+        json!({"sessionState": jar("anonymous"), "detail": "SESSION_EXPIRED"}),
+        json!({"sessionState": jar("untrusted"), "collectionError": "SESSION_EXPIRED"}),
+        json!({"sessionState": jar("mixed"), "collectionError": "UPSTREAM_FORMAT_CHANGED", "accounts":[]}),
+        json!({"sessionState": jar("other").replace("labanquepostale.fr", "outside.invalid"), "accounts":[]}),
+    ] {
+        answer(&sidecar, "/accounts", rejected).await;
+        lbp::resync_reporting(&app.state, member_id).await;
+        settle(&app).await;
+        assert_eq!(stored().await, jar("initial"));
+        assert_eq!(
+            status(&client).await["lastSyncError"],
+            "UPSTREAM_UNAVAILABLE"
+        );
+        sidecar.reset().await;
+    }
+
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({
+            "sessionState": jar("renewed"), "collectionError": "UPSTREAM_FORMAT_CHANGED"
+        }),
+    )
+    .await;
+    let failed = sync(&app, &client).await;
+    assert_eq!(failed["syncStatus"], "FAILED");
+    assert_eq!(failed["lastSyncError"], "UPSTREAM_FORMAT_CHANGED");
+    assert_eq!(failed["isActive"], true);
+    assert_eq!(stored().await, jar("renewed"));
+
+    sidecar.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(wiremock::matchers::body_json(
+            json!({"sessionState": jar("renewed")}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "accounts": [acct("1001", "CURRENT_ACCOUNT", Some("CCP"), "10")],
+            "sessionState": jar("latest")
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    app.clock.advance(Duration::from_secs(86_400));
+    lbp::resync_reporting(&app.state, member_id).await;
+    settle(&app).await;
+    assert_eq!(stored().await, jar("latest"));
+    assert_eq!(
+        status(&app.login_admin().await).await["syncStatus"],
+        "SUCCESS"
+    );
+}
+
+#[tokio::test]
 async fn an_unreadable_session_requires_login_on_the_first_and_later_runs() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
