@@ -572,6 +572,23 @@ class CollectAccountsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(contract.positions[0].symbol, "FR0010315770")
         self.assertEqual(contract.positions[0].currentValueEur, Decimal("350.00"))
 
+    async def test_home_outages_do_not_expire_the_session(self):
+        for status, headers, retry in (
+            (503, {}, True), (502, {}, True), (504, {}, True),
+            (503, {"Retry-After": "90"}, False), (429, {}, False), (500, {}, False), (408, {}, False),
+        ):
+            with self.subTest(status=status, headers=headers):
+                def unavailable(request):
+                    self.assertEqual(request.url.path, "/")
+                    return httpx.Response(status, headers=headers, text="<html>Unavailable</html>")
+
+                async with build_client(unavailable) as client:
+                    with self.assertRaises(HTTPException) as raised:
+                        await _collect_accounts(client, today=TODAY)
+                self.assertEqual(raised.exception.status_code, 502)
+                self.assertEqual(raised.exception.detail, "UPSTREAM_UNAVAILABLE")
+                self.assertEqual(raised.exception.headers, {"X-Picsou-Upstream-Transient": "1"} if retry else None)
+
     async def test_a_logged_out_home_page_reports_an_expired_session(self):
         async with build_client(default_handler(home="<html>Connexion</html>")) as client:
             with self.assertRaises(HTTPException) as raised:

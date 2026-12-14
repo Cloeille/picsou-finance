@@ -388,7 +388,11 @@ async def _login(client: httpx.AsyncClient, customer_id: str, password: str) -> 
 
 
 async def _home(client: httpx.AsyncClient) -> str:
-    return (await client.get("/", follow_redirects=True)).text
+    response = await client.get("/", follow_redirects=True)
+    # An outage page lacks the signed-in marker too. It must not trigger a new login.
+    if response.status_code in (408, 429) or response.status_code >= 500:
+        raise upstream_unavailable(response.status_code, has_retry_after="retry-after" in response.headers)
+    return response.text
 
 
 def is_fraud_education_page(home: str) -> bool:

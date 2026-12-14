@@ -1029,6 +1029,16 @@ impl NativeBourso {
 
     async fn home(&self, session: &SessionClient) -> Result<String, NativeError> {
         let resp = session.get("/", true).await?;
+        // An outage page also lacks the signed-in marker. Treating it as a
+        // logout would discard a usable session or resubmit saved credentials.
+        let status = resp.status();
+        if matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        ) || status.is_server_error()
+        {
+            return Err(NativeError::unavailable(status, resp.headers()));
+        }
         read_text(resp).await
     }
 

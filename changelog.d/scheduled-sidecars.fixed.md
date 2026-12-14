@@ -1,3 +1,4 @@
 - **Daily bank sync.** Sofidy now refreshes SCPI positions while the saved session is valid. An import that cannot start can run again at the next slot. BNP Paribas and La Banque Postale now report when an unreadable session requires a new login.
 - **Brief bank outages.** Nine direct connectors now retry a scheduled account or portfolio read once after five seconds. A concurrent click on Sync joins the running import. The retry never resubmits a password or verification code.
-- **Bank sessions.** BNP Paribas, Hello bank!, Natixis and La Première Brique now keep a replacement session even if the account import fails. The next sync can reuse it while the bank still accepts it.
+- **BoursoBank.** A temporary outage or rate limit on the home page no longer triggers a new login. Picsou keeps the session for the next sync.
+- **Bank sessions.** When a connector returns a replacement session in a successful response, Picsou saves it before importing the accounts. This lets BNP Paribas, Hello bank!, Natixis and La Première Brique reuse it after an import failure if the bank still accepts it.
