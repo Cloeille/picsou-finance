@@ -51,7 +51,8 @@ backend stores sessionState = {refreshToken, deviceId, employeeId} (encrypted), 
 sync (manual or the 08:00 daily job) ──▶ sidecar /positions {sessionState}
         refresh-token grant → savings + products (+ one fund detail per fund for its AMF code)
         → reconcile → {plans, sessionState}
-        → if the token changed and collection failed → {sessionState, collectionError}
+        → changed token + allowed collection error → {sessionState, collectionError}
+        → refused grant or 401 reading savings or products → 401 {detail: SESSION_EXPIRED}
 backend stores the returned sessionState, re-checks plan totals and writes one
 EMPLOYEE_SAVINGS account per plan with its fund holdings on successful reads only
 ```
@@ -130,10 +131,14 @@ spending. The rows stay visible on the account page and in exports.
 - **The refresh token's lifetime is unknown.** When Natixis refuses it, the result
   is `SESSION_EXPIRED`: the session becomes inactive, the daily job reports
   `NEEDS_REAUTH`, and the saver reconnects from the Natixis tab with a new code.
-- **A renewal can succeed even when a read fails.** Both adapters keep a
-  changed refresh token across collection failures, including the positions
-  deadline. They return only `sessionState` and `collectionError` on HTTP 200.
-  Picsou verifies the employee, device, session version and changed token,
+- **A renewal can survive a failed read.** Both adapters keep a changed
+  refresh token only for `UPSTREAM_UNAVAILABLE` (including the positions
+  deadline), `UPSTREAM_FORMAT_CHANGED`, `PORTFOLIO_INCOMPLETE`, `RATE_LIMITED`,
+  `INVALID_DATA` or `INTERNAL_ERROR` during collection. They return only
+  `sessionState` and `collectionError` on HTTP 200. A 401 on a required read
+  of savings or products returns `SESSION_EXPIRED` without a replacement,
+  even after rotation.
+  For a renewal, Picsou verifies the employee, device, session version and changed token,
   encrypts the session and marks the import failed with the original code.
   The last successful sync time, plans and history stay intact. The next
   scheduled sync uses that session. On a complete response Picsou still
