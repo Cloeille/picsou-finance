@@ -741,10 +741,21 @@ export function BpceSessionPanel({
         loading={disconnectOne.isPending}
         onConfirm={() => {
           if (removingId === null) return
+          // The caller waits for the first sync of the connection this attempt stored. Removing
+          // that one cancels the notification, so another connection's success cannot stand in
+          // for it; removing any other connection leaves it armed.
+          const removingAwaited =
+            notifyConnectedOnSuccess.current
+            && knownConnectionIds !== null
+            && !knownConnectionIds.has(removingId)
+          if (removingAwaited) notifyConnectedOnSuccess.current = false
           setError(null)
           disconnectOne.mutate(removingId, {
             onSettled: () => setRemovingId(null),
-            onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+            onError: (value) => {
+              if (removingAwaited) notifyConnectedOnSuccess.current = true
+              setError(formatError(value), extractTypedErrorCode(value))
+            },
           })
         }}
       />

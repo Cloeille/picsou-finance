@@ -1184,6 +1184,76 @@ describe('CaisseEpargneTab', () => {
       })
     })
 
+    describe('removing a connection while the login is waiting for its first sync', () => {
+      const KNOWN = { ...DISCONNECTED, id: 1, isActive: true, identifierHint: '123', syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-10-07T08:00:00Z' }
+      const FRESH = { ...NEW_CONNECTION, syncStatus: 'RUNNING', lastSyncCompletedAt: null }
+
+      async function addAndAwaitFirstSync(onConnected: () => void) {
+        let rows: unknown[] = [KNOWN]
+        let aggregate: Record<string, unknown> = { ...KNOWN, id: undefined, remembered: false }
+        apiGet.mockImplementation(async (url: string) => answer(url, aggregate, rows))
+        apiPost.mockImplementation(async (url: string) => {
+          if (url === '/caisse-epargne/auth/initiate') return { data: INITIATED }
+          if (url === '/caisse-epargne/auth/keypad') return { data: KEYPAD_DONE }
+          if (url === '/caisse-epargne/auth/complete') return { data: { connected: true } }
+          rows = [KNOWN, FRESH]
+          aggregate = { ...aggregate, syncStatus: 'RUNNING' }
+          return { data: aggregate }
+        })
+        apiDelete.mockResolvedValue({ data: { removed: true, bankSessionRevoked: false, message: 'm' } })
+        renderTab({ onConnected })
+        await screen.findByText(/connectionLabel.*123/)
+        fireEvent.click(screen.getByText('sync.caisseEpargne.addConnection'))
+        await signIn('87654321')
+        await screen.findByTestId('caisse-epargne-keypad-grid')
+        pressKeys(4, 0, 9, 9, 2, 7)
+        fireEvent.click(validateButton())
+        await screen.findByText(/connectionLabel.*678/)
+        return {
+          settle: (next: unknown[]) => {
+            rows = next
+            aggregate = { ...aggregate, syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-10-08T08:00:00Z' }
+          },
+        }
+      }
+
+      const removeRow = async (hint: string) => {
+        const item = screen.getByText(new RegExp(`connectionLabel.*${hint}`)).closest('li')!
+        fireEvent.click(within(item).getByLabelText('sync.caisseEpargne.clearSession'))
+        fireEvent.click(await screen.findByText('sync.caisseEpargne.disconnectConfirmAction'))
+      }
+
+      it('does not tell the caller the login is done when the awaited connection is removed', async () => {
+        const onConnected = vi.fn()
+        const { settle } = await addAndAwaitFirstSync(onConnected)
+
+        settle([KNOWN])
+        await removeRow('678')
+
+        await waitFor(() =>
+          expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session', { params: { sessionId: 7 } }),
+        )
+        await waitFor(() => expect(screen.queryByText(/connectionLabel.*678/)).not.toBeInTheDocument())
+        await act(async () => {
+          await queryClient.invalidateQueries()
+        })
+        expect(onConnected).not.toHaveBeenCalled()
+      })
+
+      it('still tells the caller once the awaited connection synced when another one is removed', async () => {
+        const onConnected = vi.fn()
+        const { settle } = await addAndAwaitFirstSync(onConnected)
+
+        settle([{ ...FRESH, syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-10-08T08:00:00Z' }])
+        await removeRow('123')
+
+        await waitFor(() =>
+          expect(apiDelete).toHaveBeenCalledWith('/caisse-epargne/session', { params: { sessionId: 1 } }),
+        )
+        await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
+      })
+    })
+
     it('keeps the panel open and explains a failed first sync, without calling onConnected', async () => {
       const onConnected = vi.fn()
       apiPost
