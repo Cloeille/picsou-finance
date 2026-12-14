@@ -71,6 +71,9 @@ const LEGACY_NAMES: &[(&str, &str)] = &[
     ("ZUSD", "USD"),
 ];
 
+/// Tickers this adapter synced before LEGACY_NAMES mapped them.
+const RENAMED_TICKERS: &[(&str, &str)] = &[("NANO", "XNO")];
+
 pub struct Kraken<'a> {
     http: &'a reqwest::Client,
     base_url: &'a str,
@@ -232,6 +235,10 @@ fn position_of(key: &str) -> Option<(Product, String)> {
 
 #[async_trait]
 impl ExchangePort for Kraken<'_> {
+    fn renamed_tickers(&self) -> &'static [(&'static str, &'static str)] {
+        RENAMED_TICKERS
+    }
+
     async fn fetch_positions(
         &self,
         credentials: &ExchangeCredentials,
@@ -316,6 +323,18 @@ mod tests {
                 position_of(key),
                 Some((Product::Spot, "XNO".to_owned())),
                 "{key}"
+            );
+        }
+    }
+
+    /// A renamed ticker is the one the old balance key now syncs as.
+    #[test]
+    fn renamed_tickers_are_what_the_old_key_now_reports() {
+        for (old, new) in RENAMED_TICKERS {
+            assert_eq!(
+                position_of(old),
+                Some((Product::Spot, (*new).to_owned())),
+                "{old}"
             );
         }
     }
