@@ -28,6 +28,7 @@ jobs:
       latest-major: ${{ steps.versions.outputs.latest-major }}
       latest-minor: ${{ steps.versions.outputs.latest-minor }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      buildcache: ${{ steps.names.outputs.buildcache }}
 
     steps:
       - name: Checkout
@@ -106,6 +107,9 @@ jobs:
           echo "python=${repo}/sidecar-python" >> "$GITHUB_OUTPUT"
           echo "chromium=${repo}/sidecar-chromium" >> "$GITHUB_OUTPUT"
           echo "camoufox=${repo}/sidecar-camoufox" >> "$GITHUB_OUTPUT"
+          # The BuildKit layer caches: one `buildcache-<scope>` tag each on the public app package,
+          # the names ci.yml reads (docs/decisions/2026-12-14-buildkit-layer-cache-in-ghcr.md).
+          echo "buildcache=${repo}:buildcache" >> "$GITHUB_OUTPUT"
 
       - name: Tags for the python base
         id: meta-python
@@ -134,8 +138,10 @@ jobs:
           # Links the package to this repository so it inherits the repository's
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=sidecar-python
-          cache-to: ${{ github.ref_type == 'branch' && 'type=gha,mode=max,scope=sidecar-python,ignore-error=true' || '' }}
+          cache-from: type=registry,ref=${{ steps.names.outputs.buildcache }}-sidecar-python
+          cache-to: >-
+            ${{ github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-sidecar-python,mode=max,ignore-error=true', steps.names.outputs.buildcache) || '' }}
 
       - name: Tags for the chromium base
         id: meta-chromium
@@ -164,8 +170,10 @@ jobs:
           # Links the package to this repository so it inherits the repository's
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=sidecar-chromium
-          cache-to: ${{ github.ref_type == 'branch' && 'type=gha,mode=max,scope=sidecar-chromium,ignore-error=true' || '' }}
+          cache-from: type=registry,ref=${{ steps.names.outputs.buildcache }}-sidecar-chromium
+          cache-to: >-
+            ${{ github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-sidecar-chromium,mode=max,ignore-error=true', steps.names.outputs.buildcache) || '' }}
 
       - name: Tags for the Camoufox base
         id: meta-camoufox
@@ -194,8 +202,10 @@ jobs:
           # Links the package to this repository so it inherits the repository's
           # access; check it is public after the first publish (anonymous pulls).
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=sidecar-camoufox
-          cache-to: ${{ github.ref_type == 'branch' && 'type=gha,mode=max,scope=sidecar-camoufox,ignore-error=true' || '' }}
+          cache-from: type=registry,ref=${{ steps.names.outputs.buildcache }}-sidecar-camoufox
+          cache-to: >-
+            ${{ github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-sidecar-camoufox,mode=max,ignore-error=true', steps.names.outputs.buildcache) || '' }}
 
       - name: Pin the bases by digest
         id: refs
@@ -290,16 +300,16 @@ jobs:
           build-args: |
             ${{ matrix.versioned && format('APP_VERSION={0}', needs.base.outputs.app-version) || '' }}
             ${{ matrix.base && format('SIDECAR_BASE={0}', needs.base.outputs[matrix.base]) || '' }}
-          # Only app and demo use GHA cache; sidecars inherit their digest-pinned base
+          # Only app and demo keep a layer cache; sidecars inherit their digest-pinned base
           # and add only 2-3 tiny layers. App also imports release-smoke (built earlier
-          # in ci.yml) to avoid a cold amd64 build after dependency bumps. Writes happen
-          # on branch refs only (never tags, whose caches are unreachable from main/PRs).
+          # in ci.yml) to avoid a cold amd64 build after dependency bumps. Only main
+          # writes: a tag reads main's layers, and nothing else may overwrite them.
           cache-from: |
-            ${{ !matrix.base && format('type=gha,scope={0}', matrix.name) || '' }}
-            ${{ matrix.name == 'app' && 'type=gha,scope=release-smoke' || '' }}
+            ${{ !matrix.base && format('type=registry,ref={0}-{1}', needs.base.outputs.buildcache, matrix.name) || '' }}
+            ${{ matrix.name == 'app' && format('type=registry,ref={0}-release-smoke', needs.base.outputs.buildcache) || '' }}
           cache-to: >-
-            ${{ !matrix.base && github.ref_type == 'branch'
-            && format('type=gha,mode=max,scope={0},ignore-error=true', matrix.name) || '' }}
+            ${{ !matrix.base && github.ref == 'refs/heads/main'
+            && format('type=registry,ref={0}-{1},mode=max,ignore-error=true', needs.base.outputs.buildcache, matrix.name) || '' }}
 
   # Publishes the Helm chart once every image of this commit is pushed, next to them
   # on GHCR (oci://ghcr.io/<owner>/charts/picsou):
