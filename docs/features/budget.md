@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-12
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -194,6 +194,12 @@ left untouched.
 
 ### Cashflow flow diagram (Sankey)
 
+- Cashflow, the diagram, spending totals and allocation read only the account, date, amount,
+  currency, category and external ID of each movement. The external ID links mirrored trade
+  legs. Convert and round each foreign amount before summing to preserve the cents. Detail
+  views and recurring detection still read complete transactions.
+- Allocation loads positions together for the eligible accounts. It prices each account at
+  most once, when the pocket rules need its value.
 - **`CashflowFlowService`** (`backend-rs/src/budget/flow.rs`) — aggregates income sources
   → a central **hub** → sinks into a node/link graph, excluding `TRANSFER` from income/expense
   exactly as `CashflowService` does (so `income`/`expense`/`net` still equal the cashflow totals).
@@ -211,13 +217,15 @@ left untouched.
       **`TRANSFER_OUT`** sink (`__transfer_out__`, "Transferred out"); `ext < 0` → **`TRANSFER_IN`**
       source (`__transfer_in__`, "Transferred in"). This covers a transfer to/from an account Picsou
       does not see (e.g. an external Livret). It is deliberately *not* called savings — we can't know.
-    - **Trade Republic trades** have a non-transfer cash leg (`<externalId>_cash`) already
-      counted as spending for a buy or income for a sale, and a mirrored investment transfer
-      leg (`<externalId>_inv`). When both matching legs are present in the period, the investment
-      leg is excluded from both the per-account and external transfer sums, so the trade is
-      counted once and does not invent an external transfer. Matching requires Trade Republic
-      accounts, the same external-id stem and date, and exactly opposite amounts. An unmatched
-      investment leg keeps the normal transfer treatment; no counterparty is inferred.
+    - **Trade Republic trades** book both the cash leg (`<externalId>_cash`) and the mirrored
+      investment leg (`<externalId>_inv`) under `investissement` (`TRANSFER`), so buys and sales
+      stay out of spending/income, cancel out in external transfers, and appear as `SAVINGS` or
+      `WITHDRAWAL` on the target investment account. As a safety net, if a member manually
+      reclassifies a `_cash` leg out of `TRANSFER`, `trade_republic_cash_legs` /
+      `consume_mirrored_leg` excludes its matching `_inv` transfer leg (same Trade Republic
+      provider, external-id stem, date, and opposite amount) from both per-account and external
+      transfer sums so the trade is counted once and never invents an external transfer. An
+      unmatched investment leg keeps the normal transfer treatment; no counterparty is inferred.
   - **Sources**: income categories, `WITHDRAWAL` nodes (largest first), `TRANSFER_IN`, then a
     **`SHORTFALL`** source (`__shortfall__`, "taken from balance") when `out > in`.
   - **Sinks**: expense categories (top 8 + rollup), `SAVINGS` nodes (largest first), `TRANSFER_OUT`,
@@ -427,6 +435,14 @@ silently**, with a safety net so silent ≠ unexplained.
   (Apple principle — no permanent review chore). Both are mobile-responsive via `flex-wrap`. New
   TanStack hooks `useRecurringActivity` / `useUndoRecurring` invalidate `['budget','activity']`
   (also swept by `useDetectRecurring`).
+- **Editing a series**: the card's overflow menu has **Edit**, which opens `RecurringForm` (the same
+  dialog as Add) filled with the series. Saving sends `PUT /api/recurring/{id}` with every editable
+  field: the backend replaces label, counterparty, amount, cadence, next due date and category, so
+  an emptied field is sent absent and cleared. The status is left as it was. The form is mounted
+  only while open, so it always starts from the series as listed, and it keeps an archived
+  category listed when the series still points at one. With hidden amounts, the edit dialog
+  keeps the saved amount out of the input until you reveal it. You can edit other fields
+  without revealing the amount. Closing the form resets the reveal for the next edit.
 - **Recurring page layout (1.2.2 redesign)**: a three-card KPI strip on top, computed client-side
   by `pages/budget/recurring-summary.ts` — monthly totals normalise each cadence to a month and
   count only `CONFIRMED` series that are not `STALE` (the same set the upcoming calendar projects);

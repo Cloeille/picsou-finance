@@ -1,19 +1,11 @@
 import { runSpeculativePrefetch } from '@/lib/chunk-reload'
+import * as pages from './lazy-pages'
 
 type RouteLoader = () => Promise<unknown>
 
-const loadDashboard = () => import('@/pages/dashboard/DashboardPage')
 const loadAccounts = () => import('@/pages/accounts/AccountsPage')
 const loadAnalysis = () => import('@/pages/analysis/AnalysisPage')
 const loadGoals = () => import('@/pages/goals/GoalsPage')
-const loadBudgetLayout = () => import('@/pages/budget/BudgetLayout')
-const loadBudgetOverview = () => import('@/pages/budget/BudgetOverviewPage')
-const loadBudgetSpending = () => import('@/pages/budget/SpendingPage')
-const loadBudgetSubscriptions = () => import('@/pages/budget/SubscriptionsPage')
-const loadBudgetEnvelopes = () => import('@/pages/budget/EnvelopesPage')
-const loadBudgetReview = () => import('@/pages/budget/ReviewPage')
-const loadBudgetTransactions = () => import('@/pages/budget/BudgetTransactionsPage')
-const loadBudgetSettings = () => import('@/pages/budget/BudgetSettingsPage')
 const loadFamily = () => import('@/pages/family/FamilyDashboardPage')
 const loadSettings = () => import('@/pages/settings/SettingsPage')
 const loadSync = () => import('@/pages/sync/SyncPage')
@@ -23,23 +15,23 @@ const loadAdmin = () => import('@/pages/admin/AdminPage')
  * JS-chunk-only loaders for top-level and Budget routes.
  *
  * Nested `/budget/*` entries preload both `BudgetLayout` and the target leaf page in
- * parallel so navigating to `/budget` avoids a two-step Suspense waterfall without
+ * parallel so navigating to `/budget` avoids two sequential downloads without
  * pulling `BudgetLayout` (and its feature hooks) into the initial entry bundle.
  *
  * Intentionally never triggers API data prefetches on hover/focus.
  */
 const ROUTE_LOADERS: Record<string, readonly RouteLoader[]> = {
-  '/': [loadDashboard],
+  '/': [pages.DashboardPage.preload],
   '/accounts': [loadAccounts],
   '/analysis': [loadAnalysis],
   '/goals': [loadGoals],
-  '/budget': [loadBudgetLayout, loadBudgetOverview],
-  '/budget/spending': [loadBudgetLayout, loadBudgetSpending],
-  '/budget/subscriptions': [loadBudgetLayout, loadBudgetSubscriptions],
-  '/budget/envelopes': [loadBudgetLayout, loadBudgetEnvelopes],
-  '/budget/review': [loadBudgetLayout, loadBudgetReview],
-  '/budget/transactions': [loadBudgetLayout, loadBudgetTransactions],
-  '/budget/settings': [loadBudgetLayout, loadBudgetSettings],
+  '/budget': [pages.BudgetLayout.preload, pages.BudgetOverviewPage.preload],
+  '/budget/spending': [pages.BudgetLayout.preload, pages.SpendingPage.preload],
+  '/budget/subscriptions': [pages.BudgetLayout.preload, pages.SubscriptionsPage.preload],
+  '/budget/envelopes': [pages.BudgetLayout.preload, pages.EnvelopesPage.preload],
+  '/budget/review': [pages.BudgetLayout.preload, pages.ReviewPage.preload],
+  '/budget/transactions': [pages.BudgetLayout.preload, pages.BudgetTransactionsPage.preload],
+  '/budget/settings': [pages.BudgetLayout.preload, pages.BudgetSettingsPage.preload],
   '/family': [loadFamily],
   '/settings': [loadSettings],
   '/sync': [loadSync],

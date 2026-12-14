@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -41,6 +41,10 @@ authentication, scopes, curated tools, and member isolation. See
 [the dual-transport decision](../decisions/2026-12-02-mcp-auto-dual-transport.md).
 
 ### Security properties
+
+Both transports send `Cache-Control: no-cache, no-store` on event streams, including a
+single tool result sent as an SSE response to a POST. This keeps session identifiers and
+financial results out of HTTP caches. `X-Accel-Buffering: no` allows immediate delivery.
 
 Three security properties are guaranteed structurally (not by per-call checks):
 
@@ -282,6 +286,19 @@ sessions/credentials as the documented side effect of deleting a connection's la
   daily budget. The store is in-memory, like the other limiters, so a restart
   clears it — it stops an agent loop, it is not a durable PSD2 counter. Trade Republic has no
   last-sync column, so its status line says `lastSync=none`.
+- **Sofidy participates in full and broker sync.** It only reads positions with an active
+  session. The status tool lists typed bank connectors in member sync order.
+- **Status reflects the last recorded result.** `get_sync_status` does not decrypt
+  sessions or ask a bank whether they are valid. It can still show `CONNECTED`
+  until a sync detects and records an expired Sofidy session or an unreadable
+  BNP or La Banque Postale session. It then reports `NEEDS_REAUTH`.
+- **Full sync includes Caisse d'Épargne, Banque Populaire and DEGIRO.** It
+  uses the same active sessions as the daily job. The bank and broker tools
+  keep their existing source lists. Check `get_sync_status` after a queued import.
+- **A queued import can still be recovering.** Full and broker sync use the
+  [shared retry policy](bank-sync.md#recovering-a-snapshot-after-a-brief-outage).
+  An eligible read can run a second time within the same job. Check
+  `get_sync_status` for the outcome.
 - **American Express participates in the same pipeline.** Its existing scheduled refresh and
   broker-tool refresh are preserved through `MemberSyncService`, immediately after Fortuneo and
   before IBKR. Full sync includes it once; `get_sync_status` exposes its queue/failure state and

@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
-  Warning,
   Bank,
-  SignOut,
   ArrowsClockwise,
   Plus,
+  SignOut,
   DeviceMobile,
 } from '@phosphor-icons/react'
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
+import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
 import { Label } from "@/components/ui/label"
 import {
   Dialog,
@@ -23,7 +22,7 @@ import {
 } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { NativeSelect } from "@/components/shared/NativeSelect"
-import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
+import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import {
   useBpceClearSession,
   useBpceSessions,
@@ -32,9 +31,8 @@ import {
   useProviderStatus,
   useProviderSync,
 } from "@/features/sync/hooks"
-import { useConnectorError } from "@/features/sync/use-connector-error"
 import { extractTypedErrorCode, SIDECAR_PROVIDER_TO_CONNECTOR_ID } from "@/lib/connector-report"
-import { getErrorCode, getErrorDetail, getErrorStatus } from "@/lib/errors"
+import { useSidecarErrors, formatCountdown, isLostRequest } from "@/features/sync/sidecar-errors"
 import type { BpceAuthInitResponse, CaisseEpargneSessionStatus } from "@/types/api"
 
 /**
@@ -83,59 +81,6 @@ const LOST_COMPLETION_POLL_MS = 3_000
  * returns. Reads may overlap; the first live answer wins.
  */
 const LOST_COMPLETION_READ_TIMEOUT_MS = 10_000
-
-/**
- * The completion request got no answer from the backend: iOS drops it while Safari sits
- * in the background, which is exactly when the user approves Sécur'Pass in the bank's app
- * on the same phone. The backend carries on and stores the session regardless.
- */
-function isLostRequest(value: unknown) {
-  const httpStatus = getErrorStatus(value)
-  return httpStatus === undefined || httpStatus === 502 || httpStatus === 504
-}
-
-const KNOWN_CODES = new Set([
-  "INVALID_CREDENTIALS",
-  "KEYPAD_CHANGED",
-  "KEYPAD_EXPIRED",
-  "INVALID_POSITIONS",
-  "APP_VALIDATION_TIMEOUT",
-  "AUTH_ATTEMPT_EXPIRED",
-  "SESSION_EXPIRED",
-  "UPSTREAM_UNAVAILABLE",
-  "UPSTREAM_FORMAT_CHANGED",
-  "INVALID_SESSION_STATE",
-  "INTERNAL_ERROR",
-])
-
-/** The code is in `code` when the backend sends one, else in the problem `detail`. */
-function errorCodeOf(error: unknown): string | undefined {
-  const code = getErrorCode(error)
-  if (code && KNOWN_CODES.has(code)) return code
-  const detail = getErrorDetail(error)
-  return detail && KNOWN_CODES.has(detail) ? detail : undefined
-}
-
-/** Whole seconds of a `Retry-After` header, from a plain object or AxiosHeaders. */
-function retryAfterSeconds(error: unknown): number | null {
-  const headers = (error as { response?: { headers?: unknown } })?.response?.headers as
-    | { get?: (name: string) => unknown; [key: string]: unknown }
-    | undefined
-  if (!headers) return null
-  const raw =
-    typeof headers.get === "function"
-      ? headers.get("retry-after")
-      : (headers["retry-after"] ?? headers["Retry-After"])
-  const seconds = Number(raw)
-  return Number.isFinite(seconds) && seconds > 0 ? seconds : null
-}
-
-function formatCountdown(totalSeconds: number): string {
-  const safe = Math.max(0, totalSeconds)
-  const minutes = Math.floor(safe / 60)
-  const seconds = safe % 60
-  return `${minutes}:${String(seconds).padStart(2, "0")}`
-}
 
 /** Contracts Picsou does not import but can name, by "family/sub-family" code. */
 const KNOWN_UNSUPPORTED_CONTRACTS = new Map([
@@ -209,7 +154,6 @@ export function BpceSessionPanel({
   // state only: no query, no mutation cache, no storage, no log.
   const [positions, setPositions] = useState<number[]>([])
   const [keypadSecondsLeft, setKeypadSecondsLeft] = useState(0)
-  const { error, errorCode, setError } = useConnectorError()
   const [secondsLeft, setSecondsLeft] = useState(0)
   // Shows the login form while a connection already exists, to add another one.
   const [adding, setAdding] = useState(false)
@@ -239,49 +183,10 @@ export function BpceSessionPanel({
   const { mutate: syncMutate } = sync
   const { refetch: refetchStatus } = status
 
-  const messageForCode = useCallback((value: string | null | undefined) => {
-    switch (value) {
-      case "INVALID_CREDENTIALS":
-        return t(key("errors.invalidCredentials"))
-      case "KEYPAD_CHANGED":
-        return t(key("errors.keypadChanged"))
-      case "KEYPAD_EXPIRED":
-        return t(key("errors.keypadExpired"))
-      case "INVALID_POSITIONS":
-        return t(key("errors.invalidPositions"))
-      case "APP_VALIDATION_TIMEOUT":
-        return t(key("errors.appValidationTimeout"))
-      case "AUTH_ATTEMPT_EXPIRED":
-        return t(key("errors.authAttemptExpired"))
-      case "SESSION_EXPIRED":
-        return t(key("errors.sessionExpired"))
-      case "UPSTREAM_FORMAT_CHANGED":
-        return t(key("errors.formatChanged"))
-      case "INVALID_SESSION_STATE":
-        return t(key("errors.invalidSessionState"))
-      case "UPSTREAM_UNAVAILABLE":
-      case "INTERNAL_ERROR":
-        return t(key("errors.serverError"))
-      default:
-        return null
-    }
-  }, [key, t])
-
-  // Never shows a raw backend message: the bank's own detail can carry
-  // internals, and an unknown failure gets the generic text.
-  const formatError = useCallback((value: unknown) => {
-    if (getErrorStatus(value) === 429) {
-      const seconds = retryAfterSeconds(value)
-      return seconds
-        ? t(key("errors.rateLimitedRetryAfter"), {
-            minutes: Math.ceil(seconds / 60),
-          })
-        : t(key("errors.rateLimited"))
-    }
-    return (
-      messageForCode(errorCodeOf(value)) ?? t(key("errors.serverError"))
-    )
-  }, [key, messageForCode, t])
+  const {
+    error, setError, formatSyncError, formatError, messageForCode,
+    statusError, visibleError, visibleErrorCode, canReportError,
+  } = useSidecarErrors(translationPrefix, status)
 
   const startFirstSync = useCallback(() => {
     if (firstSyncStarted.current) return
@@ -298,9 +203,9 @@ export function BpceSessionPanel({
       onSuccess: () => {
         notifyConnectedOnSuccess.current = true
       },
-      onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
+      onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
     })
-  }, [formatError, refetchStatus, setError, syncMutate])
+  }, [formatSyncError, refetchStatus, setError, syncMutate])
 
   useEffect(() => {
     if (lostCompletionAt === null) return
@@ -353,21 +258,7 @@ export function BpceSessionPanel({
   const sessions = useBpceSessions(provider, api.listSessions, status.dataUpdatedAt, sessionsEnabled)
   const disconnectOne = useBpceClearSession(provider, api.clearSession)
   const requestingSync = sync.isPending || isSyncing
-  const backgroundError =
-    syncStatus === "FAILED"
-      ? (messageForCode(status.data?.lastSyncError) ??
-        t(key("errors.serverError")))
-      : null
   const unsupportedCount = status.data?.unsupported.length ?? 0
-  const statusError = status.isError ? formatError(status.error) : null
-  const visibleError = error ?? backgroundError ?? statusError
-  const visibleErrorCode = error
-    ? errorCode
-    : backgroundError
-      ? (status.data?.lastSyncError ?? null)
-      : statusError
-        ? extractTypedErrorCode(status.error)
-        : null
 
   // The aggregate stays FAILED while another connection is failed, so the login this attempt
   // stored also counts as synced once its own row is.
@@ -558,54 +449,35 @@ export function BpceSessionPanel({
       </Card>
 
       {visibleError && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex flex-wrap items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            <ReportConnectorIssueButton
-              connectorId={SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider]}
-              errorCode={visibleErrorCode}
-            />
-            {statusError && !error && (
-              <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
-                {t("common.retry")}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={visibleError}
+          code={visibleErrorCode}
+          connectorId={canReportError ? SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider] : undefined}
+          onRetry={statusError && !error ? () => void status.refetch() : undefined}
+        />
       )}
 
       {connected && (
         <>
-          <div className="flex flex-wrap gap-3">
-            <Button
-              onClick={() => {
-                setError(null)
-                sync.mutate(undefined, {
-                  onError: (value) => setError(formatError(value), extractTypedErrorCode(value)),
-                })
-              }}
-              disabled={requestingSync}
-            >
-              <ArrowsClockwise className={requestingSync ? "animate-spin" : undefined} />
-              {requestingSync ? t(key("syncing")) : t(key("sync"))}
-            </Button>
+          <ConnectorSessionActions
+            translationPrefix={translationPrefix}
+            syncing={requestingSync}
+            disconnecting={logout.isPending}
+            onSync={() => {
+              setError(null)
+              sync.mutate(undefined, {
+                onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+              })
+            }}
+            onDisconnect={() => setConfirmingDisconnect(true)}
+          >
             {!adding && (
               <Button type="button" variant="outline" onClick={() => setAdding(true)}>
                 <Plus aria-hidden="true" />
                 {t(key("addConnection"))}
               </Button>
             )}
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => setConfirmingDisconnect(true)}
-              disabled={logout.isPending}
-            >
-              <SignOut aria-hidden="true" />
-              {t(key("clearSession"))}
-            </Button>
-          </div>
+          </ConnectorSessionActions>
 
           {unsupportedCount > 0 && (
             <Card size="sm">
@@ -652,7 +524,7 @@ export function BpceSessionPanel({
                         ? t(key("syncing"))
                         : row.syncStatus === "SUCCESS"
                           ? t(key("syncSuccess"))
-                          : (messageForCode(row.lastSyncError) ?? t(key("errors.serverError")))}
+                          : (messageForCode(row.lastSyncError, "sync") ?? t(key("errors.serverError")))}
                 </Badge>
               )}
               <Button
@@ -718,41 +590,27 @@ export function BpceSessionPanel({
                   </div>
                 ) : (
                   <>
-                <Label htmlFor={`${fieldIdPrefix}-customer-id`}>
-                  <Bank className="mr-1 inline-block size-4" />
-                  {t(key("customerId"))}
-                </Label>
-                <Input
-                  id={`${fieldIdPrefix}-customer-id`}
-                  inputMode={alphanumericIdentifier ? "text" : "numeric"}
-                  autoComplete="off"
-                  autoCapitalize={alphanumericIdentifier ? "characters" : undefined}
-                  spellCheck={false}
-                  value={customerId}
-                  onChange={(event) =>
-                    setCustomerId(
-                      event.target.value.replace(alphanumericIdentifier ? /[^A-Za-z0-9]/g : /\D/g, ""),
-                    )
-                  }
-                  required
-                />
-                {status.data?.remembered === true && !adding && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => setTypingIdentifier(false)}
-                  >
-                    {t(key("backToRememberedIdentifier"))}
-                  </Button>
-                )}
+                    <ConnectorField
+                      id={`${fieldIdPrefix}-customer-id`} kind="text" icon={Bank} label={t(key("customerId"))}
+                      format={alphanumericIdentifier ? "alphanumeric" : "digits"}
+                      value={customerId} onChange={setCustomerId}
+                    />
+                    {status.data?.remembered === true && !adding && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setTypingIdentifier(false)}
+                      >
+                        {t(key("backToRememberedIdentifier"))}
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
-              <Button type="submit" disabled={pending || incomplete}>
-                {pending && <ArrowsClockwise className="animate-spin" />}
-                {pending ? t(key("connecting")) : t(key("connect"))}
-              </Button>
+              <ConnectorSubmit
+                busy={pending} disabled={incomplete} label={t(key("connect"))} busyLabel={t(key("connecting"))}
+              />
             </CardContent>
           </Card>
         </form>

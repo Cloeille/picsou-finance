@@ -5,7 +5,7 @@
 //!
 //! The password never reaches Picsou: /initiate answers with the bank's keypad, the user clicks
 //! it in the browser, /keypad forwards only the positions and /complete waits for the phone
-//! approval. The sync is on demand only, and the identifier of the last login is kept encrypted.
+//! approval. Only the approved session and encrypted identifier survive login.
 
 mod adapter;
 mod commit;
@@ -34,7 +34,7 @@ use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::http::rate_limit::Policy;
 use crate::ledger::members;
-use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
+use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values;
 
 /// The keypad is 10 images in 5 columns; anything else is a changed page.
@@ -69,6 +69,16 @@ pub struct Bank {
 impl Bank {
     pub fn provider(&self) -> &'static str {
         self.codes.label()
+    }
+
+    /// The saved identifier is only for the interactive keypad flow. A scheduled
+    /// job can read accounts with the approved session and cannot start a login.
+    pub(crate) async fn resync_reporting(
+        &'static self,
+        state: &AppState,
+        member_id: i64,
+    ) -> SourceSyncResult {
+        self.template().resync_reporting(state, member_id).await
     }
 
     fn template(&'static self) -> SyncTemplate<Strategy> {
@@ -545,12 +555,7 @@ pub async fn queue_sync(
     {
         row.mark_queued()?;
         match state.crypto.decrypt(&row.session_state) {
-            Ok(plain_state) => jobs.push(SyncJob {
-                session_id: row.id,
-                member_id,
-                plain_state,
-                history: false,
-            }),
+            Ok(plain_state) => jobs.push(SyncJob::interactive(row.id, member_id, plain_state)),
             Err(_) => {
                 // Unreadable (wrong key, corrupted): this connection is dead, not a server fault.
                 row.mark_failed(SidecarErrorCode::InvalidSessionState, now)?;
@@ -763,6 +768,7 @@ pub struct StatusResponse {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub unsupported: Vec<UnsupportedContract>,
     /// An identifier is remembered: a reconnect can send a blank one. Never the value itself.
@@ -784,6 +790,7 @@ impl StatusResponse {
             sync_status: SidecarSyncStatus::Idle,
             last_sync_started_at: None,
             last_sync_completed_at: None,
+            last_successful_sync_at: None,
             last_sync_error: None,
             unsupported: Vec::new(),
             remembered: false,
@@ -831,6 +838,7 @@ fn aggregate(mut rows: Vec<StatusResponse>) -> StatusResponse {
         sync_status,
         last_sync_started_at: rows.iter().filter_map(|r| r.last_sync_started_at).max(),
         last_sync_completed_at: rows.iter().filter_map(|r| r.last_sync_completed_at).max(),
+        last_successful_sync_at: rows.iter().filter_map(|r| r.last_successful_sync_at).max(),
         last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,
@@ -862,6 +870,7 @@ fn status_of(state: &AppState, bank: &Bank, session: &SidecarSession) -> StatusR
         sync_status: session.sync_status,
         last_sync_started_at: session.last_sync_started_at,
         last_sync_completed_at: session.last_sync_completed_at,
+        last_successful_sync_at: session.last_successful_sync_at,
         last_sync_error: session.last_sync_error,
         unsupported_count: unsupported.len(),
         unsupported,
@@ -998,7 +1007,7 @@ impl SyncStrategy for Strategy {
     type Prepared = Fetched;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Fetched> {
-        let fetched = adapter::fetch_accounts(state, self.bank, &job.plain_state).await?;
+        let fetched = adapter::fetch_accounts(state, self.bank, job).await?;
         let snapshot = prepare::snapshot(state, self.bank, fetched).await?;
         // Read once per sync, after the snapshot was accepted: a refused snapshot costs no lookup.
         let region =

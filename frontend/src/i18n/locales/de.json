@@ -876,6 +876,16 @@
     "value": "Wert"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Folgt dem Kurs von",
+      "placeholder": "ISIN oder Ticker, z. B. FR0000120073",
+      "help": "Für eine Position ohne eigenen Kurs (Treueprämien-Aktien, nicht notierte Fondsklasse) in einem synchronisierten PEA oder Wertpapierdepot: Sie übernimmt den Kurs dieses Wertpapiers im Verhältnis 1:1, und der Verlauf des Kontos wird neu berechnet.",
+      "save": "Speichern",
+      "loadError": "Der verfolgte Kurs konnte nicht geladen werden.",
+      "retry": "Erneut versuchen",
+      "clear": "Entfernen",
+      "error": "Speichern nicht möglich: ISIN oder Ticker prüfen."
+    },
     "totalValue": "Gesamtwert",
     "deleteTitle": "Position löschen",
     "deleteConfirm": "„{{name}}“ aus diesem Konto löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
@@ -1088,6 +1098,7 @@
       "amex": "American Express Kreditkarte: Kontostand und Transaktionen",
       "corum": "CORUM-SCPI und CORUM-Life-Lebensversicherung: Anteile, Bewertung und Umsätze",
       "sofidy": "Sofidy-SCPI-Anteile zum Rücknahmepreis",
+      "premiereBrique": "Immobilien-Crowdlending bei La Première Brique: Darlehen, Projekte in der Finanzierung und Geldbörse",
       "louve": "Über Louve Invest gekaufte SCPI-Anteile, nur lesend, zum Rücknahmepreis",
       "yomoni": "Suravenir-Lebensversicherung mit Vermögensverwaltung und Fondspositionen",
       "property": "Haus, Wohnung, Grundstück…",
@@ -1107,6 +1118,21 @@
     }
   },
   "sync": {
+    "failure": {
+      "statusUnavailable": "Die Verbindung konnte nicht geprüft werden. Versuche es erneut, um den Status zu aktualisieren.",
+      "code": "Technischer Code",
+      "lastAttempt": "Letzter Versuch",
+      "rateLimited": "Zu viele Versuche. Bitte warte vor dem nächsten Versuch.",
+      "credentials": "Die Bank hat die Anmeldung abgelehnt. Prüfe deine Zugangsdaten auf ihrer Website.",
+      "actionRequired": "Die Bank benötigt deine Bestätigung. Melde dich auf ihrer Website an, folge den Anweisungen und versuche es erneut.",
+      "reconnect": "Die Sitzung ist inaktiv. Melde dich erneut an, um weiter zu synchronisieren.",
+      "unavailable": "Der Bankdienst ist nicht verfügbar. Versuche es später erneut.",
+      "incomplete": "Die Bank hat ein unvollständiges Portfolio geliefert. Prüfe deine Anlagen auf ihrer Website und versuche es erneut.",
+      "formatChanged": "Das Datenformat hat sich geändert. Melde das Problem im Tab des Konnektors.",
+      "invalidData": "Die Bank hat widersprüchliche Daten geliefert. Versuche es später erneut und melde das Problem, falls es weiterhin auftritt.",
+      "internal": "Picsou konnte den Import nicht abschließen. Versuche es erneut und melde das Problem, falls es weiterhin auftritt.",
+      "unknown": "Die Synchronisierung ist aus unbekanntem Grund fehlgeschlagen. Versuche es erneut und melde das Problem, falls es weiterhin auftritt."
+    },
     "title": "Synchronisierung",
     "reportProblem": {
       "action": "Dieses Problem melden",
@@ -1229,7 +1255,7 @@
         "openPositions": "Wählen Sie im Abschnitt Open Positions die Option Summary und mindestens diese Felder aus: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price und Level Of Detail.",
         "accountInformation": "Aktivieren Sie im Abschnitt Account Information die Felder Account ID, Currency und Date Opened (Beginn des Transaktionsverlaufs). Die Basiswährung des Kontos muss der Euro sein.",
         "trades": "Um auch den Transaktionsverlauf zu importieren, fügen Sie den Abschnitt Trades mit der Option Execution hinzu und aktivieren Sie mindestens: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash und Level Of Detail. Ohne ihn werden nur die aktuellen Positionen synchronisiert.",
-        "cashReport": "Um das Barguthaben des Kontos einzubeziehen, fügen Sie den Abschnitt Cash Report mit der Option Base Currency Summary und mindestens Currency und Ending Cash hinzu. Ohne ihn zählt das Konto nur seine Positionen.",
+        "cashReport": "Um das Barguthaben des Kontos einzubeziehen, fügen Sie den Abschnitt Cash Report mit den Optionen Base Currency Summary und Breakout by Day sowie mindestens Currency, From Date, To Date und Ending Cash hinzu. Mit Breakout by Day zählt der Verlauf das Barguthaben jedes Tages. Ohne den Abschnitt zählt das Konto nur seine Positionen.",
         "delivery": "Wählen Sie unten auf der Seite das Format XML und den Zeitraum Last Business Day, ohne tageweise Aufteilung (Breakout by Day auf No). Speichern Sie und notieren Sie die in der Liste angezeigte Kennung der Abfrage (Query ID).",
         "token": "Aktivieren Sie auf derselben Seite unter Flex Web Service Configuration den Dienst und generieren Sie ein Token. Standardmäßig läuft es bei IBKR nach 6 Stunden ab: Wählen Sie unter Expires After eine lange Gültigkeit (bis zu einem Jahr), damit die tägliche Synchronisierung weiter funktioniert, und generieren Sie vor Ablauf ein neues. Fügen Sie dann das Token und die Flex-Abfrage-ID in das Picsou-Formular ein."
       }
@@ -1532,6 +1558,7 @@
       "syncAll": "Alle synchronisieren",
       "syncing": "Wird synchronisiert...",
       "noConnections": "Keine aktiven Sync-Verbindungen",
+      "lastSuccess": "Letzte erfolgreiche Synchronisierung",
       "lastSync": "Letzte Synchronisierung",
       "openFinary": "Finary-Seite zum Synchronisieren öffnen",
       "sessionExpired": "Sitzung abgelaufen",
@@ -1608,7 +1635,7 @@
       "disconnectConfirmAction": "Gespeicherte Sitzung löschen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert Ihre Girokonten, Livret A, LDDS, PEL, LEP, PER (mit seinen Fonds, wenn die Versicherungsdetails verfügbar sind), Lebensversicherung, Privatkredite und Karten bei der Caisse d'Epargne auf Abruf. Nur die Sitzung und Ihre Kennung werden verschlüsselt gespeichert, nie Ihr Passwort. Verträge, die Picsou nicht importieren kann, werden aufgelistet, aber nie angelegt.",
+      "scope": "Synchronisiert Ihre Girokonten, Livret A, LDDS, PEL, LEP, PER (mit seinen Fonds, wenn die Versicherungsdetails verfügbar sind), Lebensversicherung, Privatkredite und Karten bei der Caisse d'Epargne. Picsou synchronisiert bei gültiger Sitzung zu den geplanten Zeiten. Melden Sie sich nach Ablauf erneut an. Picsou speichert Sitzung und Kennung verschlüsselt und speichert nie Ihr Passwort. Verträge, die Picsou nicht importieren kann, werden aufgelistet, aber nie angelegt.",
       "notice": {
         "neverStored": "Picsou sieht und speichert Ihr Passwort nie. Sie klicken es selbst auf der Tastatur der Bank; nur die Tastenpositionen werden einmalig gesendet.",
         "noRetry": "Picsou wiederholt eine Anmeldung nie. Schlägt sie fehl, wird nichts erneut gesendet, bis Sie das Formular selbst absenden.",
@@ -1665,7 +1692,7 @@
       "disconnectConfirmAction": "Gespeicherte Sitzung löschen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert Ihre Girokonten, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, Festgelder, Genossenschaftsanteile, PER sowie Privat- und Immobilienkredite bei der Banque Populaire auf Abruf. Nur die Sitzung und Ihre Kennung werden verschlüsselt gespeichert, nie Ihr Passwort. Verträge, die Picsou nicht importieren kann, werden aufgelistet, aber nie angelegt.",
+      "scope": "Synchronisiert Ihre Girokonten, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, Festgelder, Genossenschaftsanteile, PER sowie Privat- und Immobilienkredite bei der Banque Populaire. Picsou synchronisiert bei gültiger Sitzung zu den geplanten Zeiten. Melden Sie sich nach Ablauf erneut an. Picsou speichert Sitzung und Kennung verschlüsselt und speichert nie Ihr Passwort. Verträge, die Picsou nicht importieren kann, werden aufgelistet, aber nie angelegt.",
       "notice": {
         "neverStored": "Picsou sieht und speichert Ihr Passwort nie. Sie klicken es selbst auf der Tastatur der Bank; nur die Tastenpositionen werden einmalig gesendet.",
         "noRetry": "Picsou wiederholt eine Anmeldung nie. Schlägt sie fehl, wird nichts erneut gesendet, bis Sie das Formular selbst absenden.",
@@ -1719,7 +1746,7 @@
       "disconnectConfirmAction": "Gespeicherte Sitzung löschen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert auf Abruf Ihr Girokonto und Ihre Sparkonten (Livret A, LDDS, LEP, Compte sur livret) bei La Banque Postale. Nur die Sitzung wird verschlüsselt gespeichert.",
+      "scope": "Picsou synchronisiert Ihr Girokonto und Ihre Sparkonten (Livret A, LDDS, LEP, Compte sur livret) bei La Banque Postale auf Abruf und zu den geplanten Zeiten, solange Ihre Sitzung gültig ist. Melden Sie sich nach Ablauf erneut an und bestätigen Sie die Anmeldung in der App Ihrer Bank.",
       "notice": {
         "neverStored": "Picsou sieht und speichert Ihr Passwort nie. Sie klicken Ihre sechs Ziffern selbst auf der gemischten Tastatur der Bank; nur die Tastenpositionen werden einmalig gesendet.",
         "noRetry": "Picsou wiederholt eine Anmeldung nie. Schlägt sie fehl, wird nichts erneut gesendet, bis Sie das Formular selbst absenden.",
@@ -1759,11 +1786,13 @@
     },
     "degiro": {
       "title": "DEGIRO",
+      "scope": "Picsou aktualisiert Ihr Portfolio bei gültiger Sitzung zu den geplanten Zeiten. Wenn DEGIRO die Sitzung vorher beendet, melden Sie sich erneut an.",
       "username": "Benutzername",
       "password": "Passwort",
       "totpCode": "Authenticator-Code",
       "connect": "Verbinden",
       "sync": "Synchronisieren",
+      "syncing": "Synchronisierung läuft…",
       "clearSession": "Trennen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Aktive Sitzung",
@@ -2106,7 +2135,7 @@
       "clearSession": "Trennen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert die SCPI-Anteile Ihres Sofidy-Kontos zum Rücknahmepreis. Ein Fonds ohne Konto erhält eines oder wird mit dem gleichnamigen SCPI-Konto verknüpft.",
+      "scope": "Zu den geplanten Zeiten aktualisiert Picsou Ihre Sofidy-SCPI-Anteile zum Rücknahmepreis, solange Ihre Sitzung gültig ist. Melden Sie sich nach Ablauf mit dem Code aus der E-Mail erneut an. Für einen Fonds ohne Konto sucht Picsou ein gleichnamiges SCPI-Konto oder legt eines an.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
         "invalidCredentials": "Ungültiger Sofidy-Partner-Code oder ungültiges Passwort.",
@@ -2122,6 +2151,38 @@
         "formatChanged": "Das Format der Sofidy-Website hat sich geändert. Ihre bestehenden Daten wurden beibehalten.",
         "invalidData": "Sofidy hat widersprüchliche Daten geliefert. Ihre bestehenden Daten wurden beibehalten.",
         "serverError": "Sofidy ist nicht erreichbar. Bitte erneut versuchen."
+      }
+    },
+    "premiereBrique": {
+      "title": "La Première Brique",
+      "login": "E-Mail-Adresse",
+      "password": "Passwort",
+      "otpCode": "Sicherheitscode",
+      "otpPrompt": "La Première Brique verlangt keinen Code.",
+      "appValidationPrompt": "La Première Brique verlangt keine Bestätigung.",
+      "appValidationHint": "Diese Seite aktualisiert sich von selbst.",
+      "connect": "Verbinden",
+      "connecting": "Anmeldung läuft…",
+      "validate": "Bestätigen",
+      "validating": "Wird bestätigt…",
+      "sync": "Synchronisieren",
+      "queued": "Synchronisierung vorgemerkt…",
+      "syncing": "Synchronisierung läuft…",
+      "syncSuccess": "La-Première-Brique-Synchronisierung abgeschlossen.",
+      "clearSession": "Trennen",
+      "noSession": "Keine aktive Sitzung",
+      "sessionActive": "Sitzung aktiv",
+      "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, ein Konto pro Darlehen), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
+      "errors": {
+        "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
+        "invalidCredentials": "Falsche E-Mail-Adresse oder falsches Passwort für La Première Brique.",
+        "captchaBlocked": "Die Anti-Bot-Prüfung von La Première Brique hat den Zugriff blockiert (Anmeldung oder Lesen des Portfolios). Bitte später erneut versuchen.",
+        "appValidationTimeout": "Die Anmeldung wurde nicht rechtzeitig bestätigt. Bitte erneut beginnen.",
+        "sessionExpired": "Die Sitzung bei La Première Brique ist abgelaufen. Bitte erneut verbinden.",
+        "portfolioIncomplete": "Darlehen und Zahlungsplan von La Première Brique stimmen nicht überein. Ihre vorhandenen Daten wurden behalten.",
+        "formatChanged": "Das Format der Website von La Première Brique hat sich geändert. Ihre vorhandenen Daten wurden behalten.",
+        "invalidData": "La Première Brique hat inkonsistente Daten geliefert. Ihre vorhandenen Daten wurden behalten.",
+        "serverError": "La Première Brique ist nicht erreichbar. Bitte erneut versuchen."
       }
     },
     "louve": {
@@ -3831,6 +3892,9 @@
     "recurring": {
       "detect": "Detect",
       "add": "Add",
+      "edit": "Wiederkehrende Zahlung bearbeiten",
+      "showAmount": "Betrag anzeigen",
+      "hideAmount": "Betrag ausblenden",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Abos und wiederkehrende Zahlungen",
       "upcoming": "Upcoming payments",

@@ -1,7 +1,22 @@
 # Feature: Banque Populaire sync
 
-> Last updated: 2026-11-28
-> Status: sidecar, backend and frontend are in the codebase. Docker Compose (profile `banque-populaire`) and the Helm chart run the `banque-populaire-auth` sidecar. The user connects from the Sync page (Banque Populaire tab) or the add-account modal: they pick their regional bank, type their identifier, click their own digits on the bank's keypad, then approve in Sécur'Pass. Sync is on demand only. Full logins and syncs through Picsou ran against real Rives de Paris (2026-11-05) and Val de France (2026-11-08, 2026-11-28) accounts (see "Verification boundaries").
+> Last updated: 2026-12-14
+> Status: sidecar, backend and frontend are in the codebase. Docker Compose (profile `banque-populaire`) and the Helm chart run the `banque-populaire-auth` sidecar. The user connects from the Sync page (Banque Populaire tab) or the add-account modal: they pick their regional bank, type their identifier, click their own digits on the bank's keypad, then approve in Sécur'Pass. Scheduled imports reuse the approved session while it remains valid. Full logins and syncs through Picsou ran against real Rives de Paris (2026-11-05) and Val de France (2026-11-08, 2026-11-28) accounts (see "Verification boundaries").
+
+## Scheduled imports
+
+The [daily job](scheduler-catch-up.md), optional startup sync and full member sync
+queue the same account import as the Sync button. The worker sends the saved
+session to `/accounts`. It never starts the keypad or Sécur'Pass flow.
+Temporary failures leave the session available for the next slot. If the
+session expires or becomes unreadable, reconnect from the Sync page.
+
+At the start of an import, the [shared BPCE reader](bank-sync.md#bpce-session-renewal)
+requests a fresh access token if the cached one could expire during the read.
+Picsou keeps cookie changes confirmed by the bank even if the subsequent
+account import fails. The bank still decides when to require Sécur'Pass.
+Synthetic tests cover these transitions, including retention of the last
+successful import. A real session may expire before the next slot.
 
 ## Context
 
@@ -82,7 +97,7 @@ The bank answers a wrong identifier or password with a modal titled "Identifiant
 
 ## Several connections
 
-A member can hold several Banque Populaire connections, one `sidecar_session` row each (`V168`, SQLite `V15`, turns the unique constraint into a partial index that skips CE and BP; other sidecar banks stay single).
+A member can hold several Banque Populaire connections, one `sidecar_session` row each (`V172`, SQLite `V19`, turns the unique constraint into a partial index that skips CE and BP; other sidecar banks stay single).
 
 - A login with an identifier and regional bank that a connection already holds replaces it; any other login adds one. The match uses a keyed fingerprint of the identifier (`identifier_fingerprint`, HMAC-SHA256 scoped to member, bank and region), so it still works after the bank rejected the remembered identifier and it was forgotten. The fingerprint cannot log anyone in. A row whose identifier was already unreadable has no fingerprint: remove it with `DELETE /session?sessionId=<id>`. A blank identifier reuses the member's only connection; with several it is refused (`INVALID_CREDENTIALS`, no sidecar call).
 - Panel: when the answer to the completion call is lost, the panel polls `GET /sessions` and takes the login as stored only once it lists a connection id that was not listed when the attempt started (an already active connection makes the aggregate `/status` active before the new login is stored). The add dialog closes (`onConnected`) once the aggregate is `SUCCESS` or the new connection's own sync succeeded, and the account views refresh on each connection's own completion, so a connection that stays `FAILED` blocks neither.

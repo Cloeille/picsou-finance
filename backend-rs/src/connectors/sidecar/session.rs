@@ -71,6 +71,7 @@ struct Row {
     sync_status: String,
     last_sync_started_at: Option<DateTime<Utc>>,
     last_sync_completed_at: Option<DateTime<Utc>>,
+    last_successful_sync_at: Option<DateTime<Utc>>,
     last_sync_error: Option<String>,
     last_sync_life_ambiguous: i32,
     created_at: DateTime<Utc>,
@@ -100,6 +101,7 @@ pub struct SidecarSession {
     pub sync_status: SidecarSyncStatus,
     pub last_sync_started_at: Option<DateTime<Utc>>,
     pub last_sync_completed_at: Option<DateTime<Utc>>,
+    pub last_successful_sync_at: Option<DateTime<Utc>>,
     pub last_sync_error: Option<SidecarErrorCode>,
     pub last_sync_life_ambiguous: i32,
     pub created_at: DateTime<Utc>,
@@ -142,6 +144,7 @@ impl TryFrom<Row> for SidecarSession {
             sync_status: row.sync_status.parse().map_err(decode)?,
             last_sync_started_at: row.last_sync_started_at,
             last_sync_completed_at: row.last_sync_completed_at,
+            last_successful_sync_at: row.last_successful_sync_at,
             last_sync_error: row
                 .last_sync_error
                 .map(|code| {
@@ -240,6 +243,9 @@ impl SidecarSession {
         }
         self.sync_status = SidecarSyncStatus::Success;
         self.last_validated_at = Some(completed_at);
+        // This timestamp advances only with the account commit. A later
+        // failure or a session renewal only describes that later attempt.
+        self.last_successful_sync_at = Some(completed_at);
         self.last_sync_completed_at = Some(completed_at);
         self.last_sync_error = None;
         Ok(())
@@ -263,7 +269,7 @@ impl SidecarSession {
         self.sync_status = SidecarSyncStatus::Failed;
         self.last_sync_completed_at = Some(completed_at);
         self.last_sync_error = Some(code);
-        if self.ends_session(code) {
+        if self.bank.ends_session(code) {
             self.active = false;
         }
         Ok(())
@@ -276,27 +282,6 @@ impl SidecarSession {
         self.sync_status = SidecarSyncStatus::Failed;
         self.last_sync_completed_at = Some(completed_at);
         self.last_sync_error = Some(SidecarErrorCode::InvalidCredentials);
-    }
-
-    /// Whether a failure leaves the session unusable, so only a fresh login can replace it.
-    fn ends_session(&self, error: SidecarErrorCode) -> bool {
-        use SidecarErrorCode::{InvalidCredentials, InvalidSessionState, SessionExpired};
-        match self.bank {
-            SidecarBank::CaisseEpargne
-            | SidecarBank::BanquePopulaire
-            | SidecarBank::Bnp
-            | SidecarBank::Lbp
-            | SidecarBank::TradeRepublic => matches!(error, SessionExpired | InvalidSessionState),
-            SidecarBank::Natixis | SidecarBank::Cic | SidecarBank::Cmes | SidecarBank::Corum => {
-                matches!(error, SessionExpired | InvalidCredentials)
-            }
-            SidecarBank::Amex
-            | SidecarBank::Amundi
-            | SidecarBank::BourseDirect
-            | SidecarBank::Bourso
-            | SidecarBank::Fortuneo
-            | SidecarBank::Sofidy => error == SessionExpired,
-        }
     }
 }
 
@@ -314,7 +299,7 @@ pub struct NewSession {
 }
 
 const COLUMNS: &str = "id, bank, member_id, session_state, encrypted_credentials, unsupported_contracts, skipped_accounts, region, identifier_fingerprint, \
-    last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_sync_error, \
+    last_validated_at, is_active, sync_status, last_sync_started_at, last_sync_completed_at, last_successful_sync_at, last_sync_error, \
     last_sync_life_ambiguous, created_at, updated_at";
 
 fn decode(row: Option<Row>) -> sqlx::Result<Option<SidecarSession>> {
@@ -337,7 +322,7 @@ pub async fn find<'e>(
 }
 
 /// Every row of the member at this bank, oldest first. Only Caisse d'Epargne and Banque Populaire
-/// can hold more than one (V168).
+/// can hold more than one (V172).
 pub async fn find_all<'e>(
     db: impl DbExec<'e>,
     bank: SidecarBank,
@@ -447,7 +432,7 @@ pub async fn save<'e>(
         "UPDATE sidecar_session SET session_state = $2, encrypted_credentials = $3, unsupported_contracts = $4, \
          last_validated_at = $5, is_active = $6, sync_status = $7, last_sync_started_at = $8, \
          last_sync_completed_at = $9, last_sync_error = $10, last_sync_life_ambiguous = $11, updated_at = $12, \
-         skipped_accounts = $13, identifier_fingerprint = $14 WHERE id = $1",
+         skipped_accounts = $13, last_successful_sync_at = $14, identifier_fingerprint = $15 WHERE id = $1",
     )
     .bind(session.id)
     .bind(&session.session_state)
@@ -462,6 +447,7 @@ pub async fn save<'e>(
     .bind(session.last_sync_life_ambiguous)
     .bind(now)
     .bind(&session.skipped_accounts)
+    .bind(session.last_successful_sync_at)
     .bind(&session.identifier_fingerprint)
     .execute(db)
     .await?;

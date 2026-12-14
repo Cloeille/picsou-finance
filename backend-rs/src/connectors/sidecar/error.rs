@@ -15,6 +15,9 @@ use crate::ledger::sidecar::SidecarErrorCode;
 pub struct SyncError {
     pub message: String,
     pub code: Option<String>,
+    /// Only the transport knows whether this was an outage. The public fallback
+    /// UPSTREAM_UNAVAILABLE also covers malformed data and rejected requests.
+    pub(super) transient: bool,
 }
 
 impl SyncError {
@@ -22,6 +25,7 @@ impl SyncError {
         Self {
             message: message.into(),
             code: Some(code.as_str().to_owned()),
+            transient: false,
         }
     }
 
@@ -29,6 +33,7 @@ impl SyncError {
         Self {
             message: message.into(),
             code: Some(code.into()),
+            transient: false,
         }
     }
 
@@ -36,6 +41,7 @@ impl SyncError {
         Self {
             message: message.into(),
             code: None,
+            transient: false,
         }
     }
 

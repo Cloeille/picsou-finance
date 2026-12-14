@@ -1,13 +1,28 @@
 # Feature: Caisse d'Epargne sync
 
-> Last updated: 2026-11-28
-> Status: sidecar, backend and frontend are in the codebase. `docker/docker-compose.yml` runs the `caisse-epargne-auth` sidecar; `application.yml` gives the backend its URL. The user connects from the Sync page (Caisse d'Epargne tab) or the add-account modal: a pop-up shows the bank's virtual keypad, the user clicks his own digits, then approves in Sécur'Pass. There is no keypad table: the sidecar never maps a key image to a digit. Sync is on demand only. Tested offline only: no test covers a full login against the real bank, and the card-transaction `accountIds` is still unverified live (see the sidecar README).
+> Last updated: 2026-12-14
+> Status: sidecar, backend and frontend are in the codebase. `docker/docker-compose.yml` runs the `caisse-epargne-auth` sidecar; `application.yml` gives the backend its URL. The user connects from the Sync page (Caisse d'Epargne tab) or the add-account modal: a pop-up shows the bank's virtual keypad, the user clicks his own digits, then approves in Sécur'Pass. There is no keypad table: the sidecar never maps a key image to a digit. Scheduled imports reuse the approved session while it remains valid. Tested offline only: no test covers a full login against the real bank, and the card-transaction `accountIds` is still unverified live (see the sidecar README).
+
+## Scheduled imports
+
+The [daily job](scheduler-catch-up.md), optional startup sync and full member sync
+queue the same account import as the Sync button. The worker sends the saved
+session to `/accounts`. It never starts the keypad or Sécur'Pass flow.
+Temporary failures leave the session available for the next slot. If the
+session expires or becomes unreadable, reconnect from the Sync page.
+
+At the start of an import, the [shared BPCE reader](bank-sync.md#bpce-session-renewal)
+requests a fresh access token if the cached one could expire during the read.
+Picsou keeps cookie changes confirmed by the bank even if the subsequent
+account import fails. The bank still decides when to require Sécur'Pass.
+Synthetic tests cover these transitions, including retention of the last
+successful import. A real session may expire before the next slot.
 
 ## Context
 
 The sidecar logic lives in the shared `services/base/bpce` package and the sync logic in `BpceSyncEngine`; Banque Populaire uses both with its own `Site` and bank descriptor ([ADR](../decisions/2026-11-05-bpce-shared-sidecar-and-engine.md), [banque-populaire.md](banque-populaire.md)). This connector keeps its table, `ce_` prefix and REST paths. The shared code logs under the `bpce` logger name.
 
-The `caisse-epargne-auth` sidecar drives the browser login (`POST /initiate`, `POST /keypad`, `POST /complete`), then replays the stored bank session to a bearer token and reads accounts and transactions (`POST /token-check`, `POST /accounts`). The backend stores that session encrypted, calls the sidecar on demand and writes the result. It mirrors the BoursoBank connector with the differences below.
+The `caisse-epargne-auth` sidecar drives the browser login (`POST /initiate`, `POST /keypad`, `POST /complete`), then replays the stored bank session to a bearer token and reads accounts and transactions (`POST /token-check`, `POST /accounts`). The backend stores that session encrypted, calls the sidecar on demand and at scheduled times and writes the result. It mirrors the BoursoBank connector with the differences below.
 
 ## How it works
 
@@ -20,7 +35,7 @@ other accounts. Mixed euro-fund/support classification is still tested with synt
 only (the observed contract held no euro fund). A real end-to-end sync is still required
 before claiming a successful PER import.
 
-- `POST /api/caisse-epargne/sync` queues one sync (202). It is **on demand only**: no scheduler, no startup sync, no auto-resync hook. It is rate-limited like the other sync endpoints (10 requests/min per IP, shared `syncBuckets`).
+- `POST /api/caisse-epargne/sync` queues one sync (202). It is rate-limited like the other sync endpoints (10 requests/min per IP, shared `syncBuckets`).
 - `GET /api/caisse-epargne/status` returns `isActive`, `syncStatus`, timestamps, `lastSyncError`, `unsupportedCount` and the `unsupported` list (`externalId`, `familyCode`, `subFamilyCode`; the last is null when the bank sends no sub family and on a list stored before it was recorded). The Sync tab shows each as `family/sub`, never its id. Known codes are named before the code, e.g. "Revolving credit (2/11)" (`6/12` personal loan and `6/13` home loan are named too for the shared panel, though Caisse d'Epargne never lists them: it imports both, and `LOAN` is not a provisional kind here, so an unreadable loan entry fails the synthesis instead of being listed), and while the session is active the success line adds how many contracts were not imported.
 - `DELETE /api/caisse-epargne/session` deletes the stored row and answers `{removed, bankSessionRevoked: false, message}`. **It does not revoke the bank session**, which may stay active until it expires. The UI must say so and must not claim a logout.
 - The sync fetches outside any transaction, validates the whole snapshot, then writes every account and its transactions in one transaction. A failure on any account rolls all of them back.
@@ -102,7 +117,7 @@ Login is three backend calls that drive the sidecar's browser login (`POST /init
 - **No retry anywhere.** A wrong password consumes a bank attempt and can lock the account. The adapter has no retry filter (asserted against a real HTTP server), the service calls the sidecar once per request, and each step takes the process id out before calling the sidecar, so a failure cannot be replayed from the backend. `/keypad` is accepted once per process.
 - Rate limits per IP: `/auth/initiate` **3 per 15 minutes** (`caisseEpargneAuthBuckets`, stricter than Bourso's 5); `/auth/keypad` 5 per 15 minutes in its own bucket, so it never eats a login attempt. A refused call answers 429 with `Retry-After`. `/auth/complete` takes no secret and draws from no bucket.
 - The service keeps the pending login (`processId`, member, identifier, deadlines) in memory only: the keypad deadline is the sidecar's `expiresInSeconds`, the approval window 180 s after the keypad step. An unknown, used, expired or other member's process id is refused with `AUTH_ATTEMPT_EXPIRED` (or `KEYPAD_EXPIRED` when the user took too long to click) without contacting the sidecar. A restart drops the attempt and the user starts again. The identifier therefore stays in plaintext in process memory while its attempt is pending: a completed or refused step removes it, an expired one is swept at the next `initiateAuth`, and disconnect drops the member's. There is no scheduled eviction (unlike CIC/CMES), so an abandoned attempt can linger until the next login or a restart; accepted, since the identifier alone cannot log in.
-- On success `completeAuth` stores the encrypted session and the encrypted identifier through `storeSession` and does **not** queue a sync (sync stays on demand). A failed login never deactivates or deletes an existing session; only a sync that ends `SESSION_EXPIRED` or `INVALID_SESSION_STATE` does.
+- On success `completeAuth` stores the encrypted session and the encrypted identifier through `storeSession` and does **not** queue a sync. A failed login never deactivates or deletes an existing session; only a sync that ends `SESSION_EXPIRED` or `INVALID_SESSION_STATE` does.
 - Timeouts: `/initiate` 90 s, `/keypad` 70 s, `/complete` 170 s (above the sidecar's 150 s wait for the phone).
 - No proxy timeout sits in front of them (Tomcat has none): the sidecar's own deadlines (80 s, 60 s and 160 s, `services/base/bpce/login.py`) end each call before the backend's wait above.
 
@@ -162,7 +177,7 @@ The login codes are in `SidecarBank.CAISSE_EPARGNE` and in the `last_sync_error`
 
 ## Several connections
 
-A member can hold several Caisse d'Epargne connections, one `sidecar_session` row each (`V168`, SQLite `V15`, turns the unique constraint into a partial index that skips CE and BP; other sidecar banks stay single).
+A member can hold several Caisse d'Epargne connections, one `sidecar_session` row each (`V172`, SQLite `V19`, turns the unique constraint into a partial index that skips CE and BP; other sidecar banks stay single).
 
 - A login with an identifier that a connection already holds replaces it; any other login adds one. The match uses a keyed fingerprint of the identifier (`identifier_fingerprint`, HMAC-SHA256 scoped to member and bank), so it still works after the bank rejected the remembered identifier and it was forgotten. The fingerprint cannot log anyone in. A row whose identifier was already unreadable has no fingerprint: remove it with `DELETE /session?sessionId=<id>`. A blank identifier reuses the member's only connection; with several it is refused (`INVALID_CREDENTIALS`, no sidecar call).
 - Panel: when the answer to the completion call is lost, the panel polls `GET /sessions` and takes the login as stored only once it lists a connection id that was not listed when the attempt started (an already active connection makes the aggregate `/status` active before the new login is stored). The add dialog closes (`onConnected`) once the aggregate is `SUCCESS` or the new connection's own sync succeeded, and the account views refresh on each connection's own completion, so a connection that stays `FAILED` blocks neither.
@@ -173,14 +188,12 @@ A member can hold several Caisse d'Epargne connections, one `sidecar_session` ro
 ## Not in this slice
 
 - A live end-to-end login: everything above is tested offline only (the sidecar README lists the selectors not yet observed live).
-- Automatic sync: no scheduler, no startup sync, no auto-resync hook.
 - Preview LINK / CREATE / SKIP at first sync.
 - Matching with Enable Banking accounts by IBAN (the IBAN is deliberately not stored, so the EB sync cannot adopt these accounts by accident).
 - Card account link to its parent current account (`Account.parentAccountId` is documented for Revolut pockets only, and the dashboard skips any account with a parent, which would drop the card liability).
 - Livret A, LDDS, PEL and LEP ceiling, remaining deposit capacity, filling ratio and the current account overdraft: carried by the port, not persisted. Each account keeps its own ceiling from the bank; nothing is shared between them.
 - PER contributions and historical unit counts, and other insurance contracts. Current PER quantities are never used to reconstruct past ownership; portfolio history uses actual balance observations, not a backfilled series multiplied by today's quantities. Investment P&L is unavailable when acquisition cost is unknown: `/history/pnl` leaves such a contract out of `invested` and `pnl` and lists it in `excludedAccountIds`, so the other accounts of the selection keep their P&L (#1198). With no other holding in the selection, `invested` and `pnl` stay absent. Scheduled snapshots can update today's PER observation using current prices.
 - Best-effort bank logout on delete.
-- Sync status feeds (`SyncStatusService`, `MemberSyncService`, MCP `SyncTools`) do not know this connector.
 
 ## Verification boundaries
 

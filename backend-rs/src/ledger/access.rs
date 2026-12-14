@@ -130,6 +130,15 @@ pub async fn shares_for<'e>(
     accounts: &[Account],
     member_id: i64,
 ) -> sqlx::Result<HashMap<i64, Decimal>> {
+    shares_by(db, accounts, |_| member_id).await
+}
+
+/// A family view weights each account for its own owner, even across a mixed batch.
+pub(crate) async fn shares_by<'e>(
+    db: impl DbExec<'e>,
+    accounts: &[Account],
+    member: impl Fn(&Account) -> i64,
+) -> sqlx::Result<HashMap<i64, Decimal>> {
     if accounts.is_empty() {
         return Ok(HashMap::new());
     }
@@ -142,7 +151,7 @@ pub async fn shares_for<'e>(
         .iter()
         .map(|a| {
             let rows = by_account.get(&a.id).map(Vec::as_slice).unwrap_or_default();
-            (a.id, share_from(rows, a, member_id))
+            (a.id, share_from(rows, a, member(a)))
         })
         .collect())
 }

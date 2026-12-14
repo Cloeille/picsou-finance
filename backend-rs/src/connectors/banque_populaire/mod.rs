@@ -63,7 +63,7 @@ fn branding(region: Option<&str>) -> Branding {
     }
 }
 
-static BANK: Bank = Bank {
+pub(crate) static BANK: Bank = Bank {
     codes: SidecarBank::BanquePopulaire,
     prefix: crate::ledger::providers::BANQUE_POPULAIRE_ID_PREFIX,
     auth_policy: &policies::BANQUE_POPULAIRE_AUTH,

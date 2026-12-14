@@ -257,6 +257,10 @@ POST	/api/peer-loans/from-transaction	PeerLoanController	createFromTransaction
 GET	/api/peer-loans/open	PeerLoanController	openLoans
 GET	/api/peer-loans/overview	PeerLoanController	overview
 POST	/api/peer-loans/simulate	PeerLoanController	simulate
+POST	/api/premiere-brique/auth	PremiereBriqueController	authenticate
+DELETE	/api/premiere-brique/session	PremiereBriqueController	clear
+GET	/api/premiere-brique/status	PremiereBriqueController	status
+POST	/api/premiere-brique/sync	PremiereBriqueController	sync
 GET	/api/prices	PriceController	getPrices
 GET	/api/prices/precious-metals	PriceController	getPreciousMetals
 GET	/api/prices/{ticker}/history	PriceController	getPriceHistory

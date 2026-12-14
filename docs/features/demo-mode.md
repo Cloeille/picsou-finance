@@ -1,6 +1,6 @@
 # Feature: Demo mode
 
-> Last updated: 2026-11-30 (demo image pins base digests, disables nginx server tokens, and emits the app's HTTP security headers on every location and error response)
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -108,4 +108,7 @@ The Playwright suite (`frontend/e2e/*.spec.ts`, `make test-e2e`) runs entirely a
 
 The goals E2E test waits for each named savings goal and its progress bar, including "Voyage au Japon". Navigation alone does not establish readiness because route fallbacks wait 200 ms before appearing. The demo session probe still sets the signed-in user while `RequireAuth` renders immediately. The admin guard waits for the user before checking the role and uses the same delayed loading spinner as other guards.
 
-CI (`.github/workflows/ci.yml` job `e2e`) installs Chromium, runs the same command, and uploads `playwright-report/` on failure. A red e2e job blocks the Docker publish job.
+The `e2e` job installs and probes the Chromium headless shell before `make test-e2e`.
+It keys the cache on Playwright's browser manifest. Only branch pushes save the cache.
+Local runs still install full Chromium. CI uploads `playwright-report/` on failure and
+blocks Docker publishing if the suite fails.

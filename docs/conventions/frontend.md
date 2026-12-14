@@ -107,12 +107,21 @@ copying hooks. For a standard provider:
    argument: copy it only for a provider with the same API.
 4. Add the slug to `BANK_CONNECTOR_IDS` and a key to `SIDECAR_PROVIDER_TO_CONNECTOR_ID` in
    `frontend/src/lib/connector-report.ts`. Type-checking fails until both exist.
-5. Mount `SidecarSessionPanel` (`frontend/src/components/sync/SidecarSessionPanel.tsx`) with a
-   `translationPrefix` of `sync.<id>`. Add the `sync.<id>.*` keys to every file in `frontend/src/i18n/locales/`.
-6. Add the provider to Sync all by hand in `frontend/src/components/sync/SyncAllModal.tsx`: a
-   `useProviderStatus('<id>')`, a row in the provider list, a `useProviderSync('<id>')` and its case in
-   the sync dispatch (copy every `amundi` entry of that file; `cic` also reads `canReconnect`, which a
-   standard status does not have). Without it the provider never appears in Sync all.
+5. Mount `SidecarSessionPanel` with `translationPrefix="sync.<id>"`. Set the
+   `panelFields` entry in `providers.ts` from the backend validators. For example,
+   Fortuneo uses `otp: [6, 6]` and Natixis uses `otp: [4, 12]`. Provide the translations
+   in all four locales. For a custom challenge, reuse `ConnectorField`, `ConnectorSubmit`
+   and `ConnectorSessionActions` from `components/sync/ConnectorControls.tsx` around it.
+   Keep the bank's keypad positions and pending challenge in the component.
+6. In `components/sync/SyncAllModal.tsx`, add the icon and one unconditional
+   `useSidecarRow('<id>', 'Display name')` call. Supply a third argument if the
+   account provider differs from the display name. The connector slug is the tab id.
+   The hook handles status, polling, retries and batch dispatch.
+7. For a new error, check the code allowlist in `lib/connector-report.ts` and the
+   message and recovery action in `features/sync/sidecar-errors.ts`. Use
+   `useSidecarErrors` and `ConnectorErrorCard` for custom sidecar panels. Test a
+   queued import that later fails, recovery and an unexpected response on synthetic data.
+   The Sync all batch test checks that each registered provider gets exactly one request.
 
 `SidecarProviderId` is derived from the `sidecarProviders` keys: do not declare a separate ID type.
 
@@ -187,6 +196,8 @@ refuses one-off focus classes outside skip links.
 #### Page layout
 
 Top-level app pages should start flush with the main content column, not centered inside `mx-auto` wrappers. Use `PageHeader` so every page title carries the same date surtitle and action alignment as the dashboard. Sub-pages pass `back={{ to: '<logical-parent>' }}` to `PageHeader` (or render `<BackLink to="..." />` directly when mounted inside a parent section layout or standalone auth card) in every state (loading, error, not found) so the Back link stays top-left above the title and separate from right-hand actions. Cross-section callers can pass `{ state: buildBackState(location) }` from `@/lib/back-navigation`; `BackLink` validates `location.state.from` as an internal relative path before overriding the logical parent. An empty primary page state wraps its `EmptyState` in a `Card` (`design-guardrails.test.ts` refuses viewport-tall floating empty states).
+
+No scrollbar is ever drawn: `index.css` hides them all, and `layout-guardrails.test.ts` refuses scrollbar styling, `scrollbar-gutter` and the shadcn `ScrollArea` elsewhere. Scroll with `overflow-*-auto` only. The page scrolls in `AppLayout`'s content column, never the document: content that must sit outside the flow (`absolute`, `sr-only`) stays inside that column, and a hidden `<table>` goes in a `div.sr-only` wrapper because a table ignores the 1px size ([sidebar-navigation.md](../features/sidebar-navigation.md#scrolling)).
 
 #### Color tokens — always semantic, never raw palette
 

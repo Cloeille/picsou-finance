@@ -1,4 +1,4 @@
-//! Several Caisse d'Epargne and Banque Populaire connections per member (V168): a new identifier
+//! Several Caisse d'Epargne and Banque Populaire connections per member (V172): a new identifier
 //! adds a connection, a known one replaces its own, a sync queues every active connection, the
 //! status is their aggregate and a disconnect removes one connection or all of them. A forgotten
 //! identifier still finds its connection, a partly refused sync is still accepted and a disconnect

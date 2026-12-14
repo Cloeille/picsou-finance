@@ -1,1 +1,0 @@
-- **The Sync page lists "All current accounts" first.** The tab that hides or shows accounts (formerly "Accounts") now leads the connector list under every category, set apart from the connectors below by a separator, and is renamed "All current accounts" in English, French, German and Spanish. `?tab=visibility` still opens it.

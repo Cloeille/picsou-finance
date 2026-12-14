@@ -889,6 +889,16 @@
     "value": "Value"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Follows the price of",
+      "placeholder": "ISIN or ticker, e.g. FR0000120073",
+      "help": "For a line without a price of its own (loyalty-bonus shares, an unquoted fund class) on a synced PEA or securities account: it takes this instrument's price, one to one, and the account's history is rebuilt.",
+      "save": "Save",
+      "loadError": "Could not load the price this line follows.",
+      "retry": "Retry",
+      "clear": "Remove",
+      "error": "Could not save: check the ISIN or ticker."
+    },
     "totalValue": "Total value",
     "deleteTitle": "Delete holding",
     "deleteConfirm": "Delete \"{{name}}\" from this account? This action cannot be undone.",
@@ -1219,6 +1229,9 @@
     "recurring": {
       "detect": "Detect",
       "add": "Add",
+      "edit": "Edit recurring payment",
+      "showAmount": "Show amount",
+      "hideAmount": "Hide amount",
       "subtitle": "Subscriptions and recurring payments.",
       "series": "Subscriptions and recurring",
       "upcoming": "Upcoming payments",
@@ -1411,6 +1424,7 @@
       "amex": "American Express credit card: balance and transactions",
       "corum": "CORUM SCPI and CORUM Life insurance: units, valuation and operations",
       "sofidy": "Sofidy SCPI units, at the withdrawal price",
+      "premiereBrique": "La Première Brique crowdlending: loans, projects still raising money and wallet",
       "louve": "SCPI units bought through Louve Invest, read-only, at the withdrawal price",
       "yomoni": "Suravenir life insurance in discretionary management, with fund holdings",
       "property": "House, apartment, land…",
@@ -1429,6 +1443,21 @@
     }
   },
   "sync": {
+    "failure": {
+      "statusUnavailable": "Could not check the connection. Retry to refresh its status.",
+      "code": "Technical code",
+      "lastAttempt": "Last attempt",
+      "rateLimited": "Too many attempts. Wait before trying again.",
+      "credentials": "The bank rejected your login. Check your credentials on its website before trying again.",
+      "actionRequired": "The bank needs your input. Sign in on its website, follow its instructions and try again.",
+      "reconnect": "The session is inactive. Sign in again to resume syncing.",
+      "unavailable": "The bank’s service is unavailable. Try again later.",
+      "incomplete": "The bank returned an incomplete portfolio. Check your investments on its website and try again.",
+      "formatChanged": "The data format has changed. Report the problem from the connector tab.",
+      "invalidData": "The bank returned inconsistent data. Try again later and report the problem if it persists.",
+      "internal": "Picsou could not finish the import. Try again and report the problem if it persists.",
+      "unknown": "The sync failed for an unknown reason. Try again and report the problem if it persists."
+    },
     "title": "Synchronization",
     "reportProblem": {
       "action": "Report this problem",
@@ -1594,7 +1623,7 @@
         "openPositions": "In the Open Positions section, choose the Summary option and tick at least these fields: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price and Level Of Detail.",
         "accountInformation": "In the Account Information section, tick Account ID, Currency and Date Opened (where the trade history starts). The account's base currency must be the euro.",
         "trades": "To also import the trade history, add the Trades section with the Execution option and tick at least: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash and Level Of Detail. Without it, only the current positions are synced.",
-        "cashReport": "To include the account's cash, add the Cash Report section with the Base Currency Summary option and at least Currency and Ending Cash. Without it, the account is worth its positions only.",
+        "cashReport": "To include the account's cash, add the Cash Report section with the Base Currency Summary and Breakout by Day options and at least Currency, From Date, To Date and Ending Cash. Breakout by Day lets the history count each day's cash. Without the section, the account is worth its positions only.",
         "delivery": "At the bottom of the page, choose the XML format and the Last Business Day period, with no day-by-day breakout (Breakout by Day set to No). Save, then note the query's identifier (Query ID) shown in the list.",
         "token": "On the same page, under Flex Web Service Configuration, enable the service and generate a token. IBKR's default lifetime is only 6 hours: in Expires After, choose a long one (up to a year) so the daily sync keeps working, and generate a new token before it runs out. Then paste the token and the Flex Query ID into the Picsou form."
       }
@@ -1897,6 +1926,7 @@
       "syncAll": "Sync all",
       "syncing": "Syncing...",
       "noConnections": "No active sync connections",
+      "lastSuccess": "Last successful sync",
       "lastSync": "Last sync",
       "openFinary": "Open Finary page to sync",
       "openRevolut": "Open the Revolut page to connect",
@@ -1973,7 +2003,7 @@
       "disconnectConfirmAction": "Delete the stored session",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your Caisse d'Epargne current accounts, Livret A, LDDS, PEL, LEP, PER (with its funds when the insurer details are available), life insurance, personal loans and cards on demand. Only the session and your identifier are kept, encrypted; never your password. Contracts Picsou cannot import are listed but never created.",
+      "scope": "Syncs your Caisse d'Epargne current accounts, Livret A, LDDS, PEL, LEP, PER (with its funds when the insurer details are available), life insurance, personal loans and cards. Picsou syncs on schedule while your session is valid. Sign in again if it expires. Picsou encrypts your session and identifier and never stores your password. Contracts Picsou cannot import are listed but never created.",
       "notice": {
         "neverStored": "Picsou never sees or stores your password. You click it on the bank's keypad yourself; only the positions of the keys are sent, once.",
         "noRetry": "Picsou never retries a sign-in. If it fails, nothing is sent again until you submit the form yourself.",
@@ -2030,7 +2060,7 @@
       "disconnectConfirmAction": "Delete the stored session",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your Banque Populaire current accounts, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposits, cooperative shares, PER, and personal and home loans on demand. Only the session and your identifier are kept, encrypted; never your password. Contracts Picsou cannot import are listed but never created.",
+      "scope": "Syncs your Banque Populaire current accounts, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, term deposits, cooperative shares, PER, and personal and home loans. Picsou syncs on schedule while your session is valid. Sign in again if it expires. Picsou encrypts your session and identifier and never stores your password. Contracts Picsou cannot import are listed but never created.",
       "notice": {
         "neverStored": "Picsou never sees or stores your password. You click it on the bank's keypad yourself; only the positions of the keys are sent, once.",
         "noRetry": "Picsou never retries a sign-in. If it fails, nothing is sent again until you submit the form yourself.",
@@ -2084,7 +2114,7 @@
       "disconnectConfirmAction": "Delete the stored session",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your La Banque Postale current account and savings books (Livret A, LDDS, LEP, Compte sur livret) on demand. Only the session is kept, encrypted.",
+      "scope": "Picsou syncs your La Banque Postale current account and savings accounts (Livret A, LDDS, LEP, Compte sur livret) on demand and on schedule while your session is valid. When it expires, sign in again and approve the login in the bank’s app.",
       "notice": {
         "neverStored": "Picsou never sees or stores your password. You click your six digits yourself on the bank's shuffled keypad; only the key positions are sent, once.",
         "noRetry": "Picsou never retries a sign-in. If it fails, nothing is sent again until you submit the form yourself.",
@@ -2124,11 +2154,13 @@
     },
     "degiro": {
       "title": "DEGIRO",
+      "scope": "Picsou checks your portfolio on schedule while your session is valid. If DEGIRO ends it before the next sync, sign in again.",
       "username": "Username",
       "password": "Password",
       "totpCode": "Authenticator code",
       "connect": "Connect",
       "sync": "Synchronize",
+      "syncing": "Syncing…",
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Active session",
@@ -2374,7 +2406,7 @@
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs the SCPI shares in your Sofidy account, valued at the withdrawal price. A fund without an account gets one, or is linked to the SCPI account with the same name.",
+      "scope": "Scheduled syncs update your Sofidy SCPI shares at the withdrawal price while your session is valid. When it expires, sign in again with the code sent by email. For an unlinked fund, Picsou looks for an SCPI account with the same name or creates one.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait.",
         "invalidCredentials": "Invalid Sofidy associate code or password.",
@@ -2390,6 +2422,38 @@
         "formatChanged": "The Sofidy website format changed. Your existing data was kept.",
         "invalidData": "Sofidy returned inconsistent data. Your existing data was kept.",
         "serverError": "Could not reach Sofidy. Please try again."
+      }
+    },
+    "premiereBrique": {
+      "title": "La Première Brique",
+      "login": "E-mail address",
+      "password": "Password",
+      "otpCode": "Security code",
+      "otpPrompt": "La Première Brique asks for no code.",
+      "appValidationPrompt": "La Première Brique asks for no approval.",
+      "appValidationHint": "This page updates on its own.",
+      "connect": "Connect",
+      "connecting": "Signing in…",
+      "validate": "Validate",
+      "validating": "Validating…",
+      "sync": "Sync",
+      "queued": "Sync queued…",
+      "syncing": "Syncing…",
+      "syncSuccess": "La Première Brique sync complete.",
+      "clearSession": "Disconnect",
+      "noSession": "No active session",
+      "sessionActive": "Session active",
+      "scope": "Syncs your La Première Brique loans (capital still owed, one account per loan), your subscriptions to projects still raising money, and your wallet balance. An account opened with Google, Apple or LinkedIn needs a password first: set one with \"Mot de passe oublié\" on the La Première Brique website.",
+      "errors": {
+        "tooManyAttempts": "Too many attempts. Please wait.",
+        "invalidCredentials": "Wrong La Première Brique e-mail or password.",
+        "captchaBlocked": "La Première Brique's anti-robot check blocked access (sign-in or portfolio read). Try again later.",
+        "appValidationTimeout": "The sign-in was not confirmed in time. Start again.",
+        "sessionExpired": "The La Première Brique session expired. Please reconnect.",
+        "portfolioIncomplete": "La Première Brique's loans and schedule disagree. Your existing data was kept.",
+        "formatChanged": "The La Première Brique website format changed. Your existing data was kept.",
+        "invalidData": "La Première Brique returned inconsistent data. Your existing data was kept.",
+        "serverError": "Could not reach La Première Brique. Please try again."
       }
     },
     "louve": {

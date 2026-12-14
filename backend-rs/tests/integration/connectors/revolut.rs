@@ -31,6 +31,25 @@ async fn discover(
 }
 
 #[tokio::test]
+async fn explicit_forget_resets_only_the_callers_python_profile() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/session/{owner}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"cleared":true})))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    assert_eq!(
+        client.delete("/api/revolut/session").send().await.status,
+        204
+    );
+    sidecar.verify().await;
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn status_and_progress_without_a_session_are_disconnected_and_idle() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
