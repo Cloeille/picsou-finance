@@ -162,9 +162,10 @@ export function BpceSessionPanel({
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   // When the completion request was lost: the waiting card stays and the session is polled.
   const [lostCompletionAt, setLostCompletionAt] = useState<number | null>(null)
-  // The ids of the connections stored when the attempt started, null when the list was not read
-  // yet. A login always stores a new row (a replaced connection is deleted first, ids are never
-  // reused), so a row outside this set is this attempt's, whatever the other connections are.
+  // The ids of the connections stored when the attempt started, null before the first attempt. A
+  // login only starts once the list was read, and the set is never rebuilt from a later read. A
+  // login always stores a new row (a replaced connection is deleted first, ids are never reused),
+  // so a row outside this set is this attempt's, whatever the other connections are.
   const [knownConnectionIds, setKnownConnectionIds] = useState<ReadonlySet<number> | null>(null)
   // Synchronous guard: state updates are async, so a fast double click could
   // otherwise reach the bank twice.
@@ -259,6 +260,14 @@ export function BpceSessionPanel({
   const disconnectOne = useBpceClearSession(provider, api.clearSession)
   const requestingSync = sync.isPending || isSyncing
   const unsupportedCount = status.data?.unsupported.length ?? 0
+  // A login is told apart from the connections that were already there by the list read before it
+  // started. Without that read (status or list pending or failed) nothing may be sent to the bank.
+  const connectionsRead = Array.isArray(sessions.data)
+  const baselineMissing = status.data === undefined || (sessionsEnabled && !connectionsRead)
+  const connectionsError =
+    !visibleError && sessionsEnabled && !connectionsRead && sessions.isError
+      ? formatError(sessions.error)
+      : null
 
   // The aggregate stays FAILED while another connection is failed, so the login this attempt
   // stored also counts as synced once its own row is.
@@ -333,15 +342,13 @@ export function BpceSessionPanel({
   }
 
   const submit = async () => {
-    if (submitting.current) return
+    if (submitting.current || baselineMissing) return
     submitting.current = true
     authAttempt.current += 1
     firstSyncStarted.current = false
     setLostCompletionAt(null)
     setKnownConnectionIds(
-      sessionsEnabled && sessions.data === undefined
-        ? null
-        : new Set((sessions.data ?? []).flatMap((row) => (row.id == null ? [] : [row.id]))),
+      new Set((sessions.data ?? []).flatMap((row) => (row.id == null ? [] : [row.id]))),
     )
     setError(null)
     setAuthState("SUBMITTING")
@@ -454,6 +461,13 @@ export function BpceSessionPanel({
           code={visibleErrorCode}
           connectorId={canReportError ? SIDECAR_PROVIDER_TO_CONNECTOR_ID[provider] : undefined}
           onRetry={statusError && !error ? () => void status.refetch() : undefined}
+        />
+      )}
+      {connectionsError && (
+        <ConnectorErrorCard
+          message={connectionsError}
+          code={extractTypedErrorCode(sessions.error)}
+          onRetry={() => void sessions.refetch()}
         />
       )}
 
@@ -609,7 +623,7 @@ export function BpceSessionPanel({
                 )}
               </div>
               <ConnectorSubmit
-                busy={pending} disabled={incomplete} label={t(key("connect"))} busyLabel={t(key("connecting"))}
+                busy={pending} disabled={incomplete || baselineMissing} label={t(key("connect"))} busyLabel={t(key("connecting"))}
               />
             </CardContent>
           </Card>

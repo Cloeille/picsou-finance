@@ -1105,6 +1105,85 @@ describe('CaisseEpargneTab', () => {
       })
     })
 
+    describe('before the connection list is known', () => {
+      const KNOWN = { ...DISCONNECTED, id: 1, isActive: true, identifierHint: '123', syncStatus: 'SUCCESS', lastSyncCompletedAt: '2026-10-07T08:00:00Z' }
+      const aggregate = { ...KNOWN, id: undefined, remembered: false }
+
+      async function openAddForm() {
+        fireEvent.click(await screen.findByText('sync.caisseEpargne.addConnection'))
+        await typeIdentifier('87654321')
+        return screen.getByText('sync.caisseEpargne.connect').closest('button')!
+      }
+
+      it('does not start the login while the connection list is still being read', async () => {
+        apiGet.mockImplementation((url: string) =>
+          url.endsWith('/sessions') ? new Promise(() => {}) : Promise.resolve({ data: aggregate }),
+        )
+        renderTab()
+        const connect = await openAddForm()
+
+        expect(connect).toBeDisabled()
+        fireEvent.submit(connect.closest('form')!)
+        await act(async () => {})
+        expect(apiPost).not.toHaveBeenCalled()
+      })
+
+      it('offers a retry when the list could not be read, and starts the login only after it was', async () => {
+        let listing: 'failing' | 'working' = 'failing'
+        apiGet.mockImplementation((url: string) => {
+          if (!url.endsWith('/sessions')) return Promise.resolve({ data: aggregate })
+          return listing === 'failing'
+            ? Promise.reject(problem(503, 'UPSTREAM_UNAVAILABLE'))
+            : Promise.resolve({ data: [KNOWN] })
+        })
+        apiPost.mockResolvedValueOnce({ data: INITIATED })
+        renderTab()
+        const connect = await openAddForm()
+
+        const retry = await screen.findByText('common.retry')
+        expect(connect).toBeDisabled()
+        fireEvent.submit(connect.closest('form')!)
+        await act(async () => {})
+        expect(apiPost).not.toHaveBeenCalled()
+
+        listing = 'working'
+        fireEvent.click(retry)
+        await screen.findByText(/connectionLabel.*123/)
+        await waitFor(() => expect(connect).toBeEnabled())
+        fireEvent.click(connect)
+
+        await waitFor(() =>
+          expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/auth/initiate', { customerId: '87654321' }),
+        )
+      })
+
+      it('still recovers a lost completion when the list was read before the login started', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        let rows: unknown[] = [KNOWN]
+        apiGet.mockImplementation(async (url: string) => answer(url, aggregate, rows))
+        apiPost.mockImplementation(async (url: string) => {
+          if (url === '/caisse-epargne/auth/initiate') return { data: INITIATED }
+          if (url === '/caisse-epargne/auth/keypad') return { data: KEYPAD_DONE }
+          if (url === '/caisse-epargne/auth/complete') throw new Error('Network Error')
+          return { data: aggregate }
+        })
+        renderTab()
+        await screen.findByText(/connectionLabel.*123/)
+        fireEvent.click(screen.getByText('sync.caisseEpargne.addConnection'))
+        await signIn('87654321')
+        await screen.findByTestId('caisse-epargne-keypad-grid')
+        pressKeys(4, 0, 9, 9, 2, 7)
+        fireEvent.click(validateButton())
+        await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/auth/complete', { processId: 'p1' }, { timeout: 180_000 }))
+
+        rows = [KNOWN, { ...NEW_CONNECTION, syncStatus: 'IDLE' }]
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3_000)
+        })
+        await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/caisse-epargne/sync'))
+      })
+    })
+
     it('keeps the panel open and explains a failed first sync, without calling onConnected', async () => {
       const onConnected = vi.fn()
       apiPost
