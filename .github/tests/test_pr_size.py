@@ -1,8 +1,14 @@
 """The pull-request size nudge counts reviewable lines and speaks only above the budget."""
 
 import importlib.util
+import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("pr_size", ROOT / ".github/scripts/pr_size.py")
@@ -47,6 +53,86 @@ class PrSizeTest(unittest.TestCase):
         under = pr_size.render(pr_size.BUDGET, "o/r")
         self.assertIn("within the soft budget", under)
         self.assertTrue(under.startswith(pr_size.MARKER))
+
+
+class PrSizeWorkflowTest(unittest.TestCase):
+    def test_only_the_default_branch_handles_the_ci_request_with_write_access(self):
+        workflows = ROOT / ".github/workflows"
+        size = yaml.safe_load((workflows / "pr-size.yml").read_text())
+        ci = yaml.safe_load((workflows / "ci.yml").read_text())
+        # PyYAML reads an unquoted "on" as True.
+        self.assertEqual(size[True], {"workflow_run": {"workflows": [ci["name"]], "types": ["requested"]}})
+        self.assertTrue({"opened", "synchronize", "reopened", "ready_for_review"}
+                        <= set(ci[True]["pull_request"]["types"]))
+        job = size["jobs"]["size"]
+        self.assertIn("github.event.workflow_run.event == 'pull_request'", job["if"])
+        self.assertEqual(job["permissions"], {"contents": "read", "pull-requests": "write"})
+        checkout, comment = job["steps"]
+        self.assertRegex(checkout["uses"], r"^actions/checkout@[a-f0-9]{40}$")
+        self.assertNotIn("ref", checkout["with"])
+        self.assertNotIn("repository", checkout["with"])
+        self.assertFalse(checkout["with"]["persist-credentials"])
+        self.assertEqual(comment["run"], "python3 .github/scripts/pr_size.py")
+        self.assertTrue(all(step["continue-on-error"] for step in job["steps"]))
+
+    def setUp(self):
+        self.run_data = {
+            "event": "pull_request", "head_sha": "abc", "head_branch": "work/a&b",
+            "head_repository": {"id": 8, "owner": {"login": "contributor"}},
+            "pull_requests": [],
+        }
+        self.pull = {
+            "number": 42, "state": "open", "draft": False, "user": {"type": "User"},
+            "base": {"ref": "main"}, "head": {"repo": {"id": 8}, "ref": "work/a&b", "sha": "abc"},
+        }
+
+    def run_event(self, pulls, lines=601, existing=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "event.json"
+            path.write_text(json.dumps({"workflow_run": self.run_data}))
+            env = {"REPO": "o/r", "GITHUB_EVENT_PATH": str(path)}
+            with patch.dict(os.environ, env, clear=True), patch.object(pr_size, "gh") as gh:
+                gh.side_effect = [json.dumps(pulls), f"src/file.py\t{lines}\t0", existing, ""]
+                pr_size.main()
+                return [call.args for call in gh.call_args_list]
+
+    def test_fork_with_no_linked_number_posts_once_on_the_matching_pull(self):
+        calls = self.run_event([[], [self.pull]])
+        self.assertIn("head=contributor:work/a&b", calls[0])
+        self.assertIn("repos/o/r/pulls/42/files", calls[1])
+        self.assertIn("repos/o/r/issues/42/comments", calls[2])
+        self.assertIn("POST", calls[3])
+        self.assertIn("repos/o/r/issues/42/comments", calls[3])
+        self.assertIn(pr_size.MARKER, calls[3][-1])
+        self.assertEqual(len(calls), 4)
+
+    def test_release_pull_updates_the_existing_comment_when_it_shrinks(self):
+        self.run_data["pull_requests"] = [{"number": 42}]
+        self.pull["base"]["ref"] = "release/1.2"
+        calls = self.run_event([[self.pull]], lines=600, existing="101")
+        self.assertIn("PATCH", calls[-1])
+        self.assertIn("repos/o/r/issues/comments/101", calls[-1])
+        self.assertIn("within the soft budget", calls[-1][-1])
+        self.assertEqual(len(self.run_event([[self.pull]], lines=600)), 3)
+
+    def test_ineligible_or_stale_pull_never_reaches_the_comment_api(self):
+        head = self.pull["head"]
+        for change in (
+            {"draft": True}, {"user": {"type": "Bot"}}, {"state": "closed"},
+            {"base": {"ref": "develop"}}, {"head": {**head, "sha": "new"}},
+            {"head": {**head, "ref": "other"}}, {"head": {**head, "repo": {"id": 9}}},
+            {"head": {**head, "repo": None}},
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(len(self.run_event([[{**self.pull, **change}]])), 1)
+        self.run_data["pull_requests"] = [{"number": 77}]
+        self.assertEqual(len(self.run_event([[self.pull]])), 1)
+
+    def test_pushes_and_deleted_source_repositories_do_not_make_api_calls(self):
+        self.run_data["event"] = "push"
+        self.assertEqual(self.run_event([]), [])
+        self.run_data.update(event="pull_request", head_repository=None)
+        self.assertEqual(self.run_event([]), [])
 
 
 if __name__ == "__main__":
