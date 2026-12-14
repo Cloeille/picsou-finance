@@ -26,9 +26,9 @@ const NAME_MAX: usize = 255;
 const OPERATION: &str = "OPERATION";
 
 /// A line's identity: the product and the project key.
-type LineKey = (String, String);
+pub(super) type LineKey = (String, String);
 
-fn line_key(kind: Option<&str>, project: &str) -> LineKey {
+pub(super) fn line_key(kind: Option<&str>, project: &str) -> LineKey {
     (
         kind.unwrap_or(OPERATION).to_uppercase(),
         project_key(project),

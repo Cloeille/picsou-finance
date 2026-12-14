@@ -120,6 +120,35 @@ Cabas"). This applies to the loan and subscription account names and to the wall
 labels; a name made of emoji only shows "La Première Brique". External ids never depended on it:
 `project_key` drops emoji, and the transaction keys hash no label.
 
+Each import also stores every loan the portfolio export lists, finished ones included, in
+`crowdfunding_loan` (migration V173 / SQLite V20), on the loans account: product, project key, name,
+status, rate (the operation's annual rate or the rental's target yield), collection date, final
+maturity, amount invested, capital repaid, repaid and late; and its whole schedule, paid and
+scheduled, in `crowdfunding_instalment` (due and payment dates, gross amount, capital owed before,
+capital, interest, bonus, penalty, extension). A loan is a product and a project key, like its line:
+the sidecar's loans of one project add up (repaid once all are, the first collection date, the
+last maturity), and an instalment goes to the loan of its project and product, or nowhere when this
+read has no such loan. Two subscriptions to one project are one loan, but LPB schedules each on its own,
+so every rank comes once per subscription: the parts of a rank with the same due date, status,
+payment date and extension are added up into one stored instalment, and parts that differ (one paid,
+the other not) stay apart, so a half-paid rank still counts what was paid. LPB's "Statut" is only "Finalisée" or "Remboursée": a loan is repaid when it
+is "Remboursée", or when its capital is all back with nothing left scheduled (LPB marks it later),
+and a running loan is late when, on the day of the import, an instalment still scheduled is past
+due and the loan has gone into extension (an instalment marked "Prolongation : oui").
+`loans::is_late` is the one place that rule lives. It reproduces the list of late loans LPB shows,
+checked loan by loan on a live account (37 of 37): a past instalment alone is not late there (a loan
+whose interest is capitalised lists zero instalments it does not ask for), nor is an extension
+with nothing yet due. LPB's own status counter can differ from that list. A loan's instalments are rewritten at each import; a loan
+a later read no longer lists is kept with its paid instalments, not its scheduled ones (they would
+turn overdue unread). When the loans' details are refused on reading (a field missing, an unknown product,
+a negative or out-of-range amount), a warning is logged and the stored
+loans stay as they were: the lines, the wallet and the session are still written. A database error
+while storing the loans fails the import, as any other write does. A loan the read gives no schedule
+row for keeps its stored schedule, its late flag unless LPB now says it is repaid, and its sync time
+(the read side shows it stale); its repayment is then taken from LPB's status only. Nothing derived is stored: the capital still owed, the interest received and the gain are computed
+on read ([ADR](../decisions/2026-12-14-crowdfunding-loans.md)). With no loans account (nothing lent, or the
+member deleted it), nothing is stored.
+
 The wallet's successful operations become transactions on the wallet account, gross: the
 transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its
 amount and execution instant (in UTC, so the offset the sidecar writes does not matter), numbered
@@ -261,7 +290,9 @@ loan. One browser runs at a time.
 ### Key files
 
 - `backend-rs/src/connectors/premiere_brique/` — routes, sign-in, import strategy, account mapping;
-  `wallet.rs` turns the wallet operations into transactions
+  `wallet.rs` turns the wallet operations into transactions, `loans.rs` reads each loan and its schedule
+- `backend-rs/src/ledger/crowdfunding_loans.rs` — the loans and schedules, on
+  `backend-rs/migrations/V173__crowdfunding_loan.sql` / SQLite `V20__crowdfunding_loan.sql`
 - `backend-rs/migrations/V170__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V17__premiere_brique_sidecar_session.sql`
 - `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
 
@@ -320,9 +351,11 @@ loan. One browser runs at a time.
   lines and their cost, removal of the accounts per loan, a new subscription to a funded
   project, subscription becoming a loan,
   cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA,
-  wallet transactions written gross and once, withholdings as taxes
+  wallet transactions written gross and once, withholdings as taxes, every loan and its schedule
+  stored, a loan a later read omits keeping only its paid instalments, unreadable details holding up nothing
 - `backend-rs/src/connectors/premiere_brique/portfolio.rs` (unit) — one line per project and product,
   its cost, tickers
+- `backend-rs/src/connectors/premiere_brique/loans.rs` (unit) — one loan per project and product, its schedule
 - `backend-rs/src/connectors/premiere_brique/wallet.rs` (unit tests) — pairing withholdings with
   repayments, withholdings present or not, unsettled operations, the capital split
 - `frontend/src/demo/premiere-brique.test.ts` — demo-mode endpoints
