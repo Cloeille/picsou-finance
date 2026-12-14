@@ -1,8 +1,6 @@
 # Feature: Saxo sync (SaxoInvestor browser sidecar)
 
-> Last updated: 2026-12-09 (review of #877: strict pagination and position types, unreadable
-> currencies refused, lines reconciled with Saxo's own total, PEA from the subtype only, a wrong
-> code can be typed again, no debug screenshots)
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -23,7 +21,11 @@ itself reads from the OpenAPI. Decision:
    (`mfaType: "APP_PUSH"`). While the login form still shows, only its error counts
    (`INVALID_CREDENTIALS`): the form's own text (the app download badges) is never read as a
    second factor. Both outcomes share one deadline (80 s, under the backend's 90 s): a second
-   factor found later is not parked, so no browser is left waiting for an answer nobody reads. A
+   factor found later is not parked, so no browser is left waiting for an answer nobody reads, and
+   a direct sign-in keeps the last five seconds to capture its session. A login form too slow to
+   leave 25 s is `UPSTREAM_UNAVAILABLE` with nothing typed, so Saxo sends no useless code. Every
+   answer waits for the browser to close until four seconds past its budget at most; a slower one
+   closes on its own and keeps its slot. A
    pending second factor keeps its browser (and its slot, out of four) for ten minutes at most.
 3. `POST /api/saxo/auth/complete {processId, code?}`: the code is typed and submitted, or, for an
    app approval, the sidecar waits up to 120 s (every answer stays under the backend's 150 s).
@@ -31,8 +33,9 @@ itself reads from the OpenAPI. Decision:
    still shown `APP_VALIDATION_TIMEOUT`, and any other screen `UPSTREAM_FORMAT_CHANGED`. After a
    wrong code with the code field still shown, the attempt is parked again under the same
    `processId` (its ten minutes unchanged) and the panel (`otpRetryable`) stays on the code form;
-   the third wrong code disposes of it, before Saxo locks the login, and is answered
-   `AUTH_ATTEMPT_EXPIRED` so the panel goes back to the login form.
+   the third wrong code, or one with under 30 s left on the attempt, disposes of it and is
+   answered `AUTH_ATTEMPT_EXPIRED` so the panel goes back to the login form. The panel sends only
+   six-digit codes (`otpLength`).
 4. The session stored (encrypted, `sidecar_session`, bank `SAXO`) is Playwright's storage state
    plus the platform's sessionStorage; the first import is queued.
 
@@ -45,7 +48,8 @@ Saxo's gateway, else the relay, and only a 404 there moves on to the next one.
 
 ### Import
 
-`POST /api/saxo/sync`, Sync All and the daily run queue the job; the sidecar's `/accounts`:
+`POST /api/saxo/sync`, Sync All and the daily run queue the job; the sidecar's `/accounts`, given
+140 s in all (then `UPSTREAM_UNAVAILABLE`, the browser closed):
 
 1. opens `https://www.saxoinvestor.fr/investor/` with the stored state (sessionStorage restored
    once, on the top-level document, by an init script that runs before the platform's own) and
@@ -54,10 +58,11 @@ Saxo's gateway, else the relay, and only a 404 there moves on to the next one.
    `/port/v1/clients/me`, `/port/v1/accounts/me`, then per active EUR account
    `/port/v1/balances?ClientKey&AccountKey` and
    `/port/v1/positions?ClientKey&AccountKey&FieldGroups=PositionBase,PositionView,DisplayAndFormat&$top=500`;
-   a `__next` link under either known base and on the same collection is moved onto the
+   a `__next` link under either known base, on the same collection and `AccountKey`, is moved onto the
    platform's base, anything else is refused, 20 pages at most. Only an absent or `null` `__next`
    ends a list (any other non-link value is `UPSTREAM_FORMAT_CHANGED`), and when Saxo gives
-   `__count` the items read must match it (else `PORTFOLIO_INCOMPLETE`). An account row that is
+   `__count` on any page, the items read must match it and no page may give another one (else
+   `PORTFOLIO_INCOMPLETE`). A figure out of any plausible range (`1e1000000`) is `INVALID_DATA`. An account row that is
    not an object, or has no readable `Currency`, is `INVALID_DATA`: only rows Saxo marks inactive
    and rows in another currency are left out. A 401 is `SESSION_EXPIRED`; a 403 (Saxo's edge) is
    `UPSTREAM_UNAVAILABLE` and leaves the session alone;
@@ -70,12 +75,13 @@ Saxo's gateway, else the relay, and only a 404 there moves on to the next one.
    reportable nor a known margin product (CFDs, FX, futures, options), such as a warrant
    (`PORTFOLIO_INCOMPLETE`). The balance must be in EUR (`Currency`), and its
    `NonMarginPositionsValue`, Saxo's own total of those lines, is sent as
-   `providerPositionsValueEur`.
+   `providerPositionsValueEur` (missing from Saxo's answer: `PORTFOLIO_INCOMPLETE`).
 
 The backend (`connectors/saxo/sync.rs`) checks the snapshot again (complete, no duplicate,
-supported type), reconciles the lines with Saxo's own total (`providerPositionsValueEur`, else
-`PORTFOLIO_INCOMPLETE`) and the balance with cash plus lines (else `INVALID_DATA`), merges lots of
-one ticker (each lot's cost kept, so the invested amount survives a merge) and writes through
+supported type). A snapshot without Saxo's own total (`providerPositionsValueEur`) is
+`INVALID_DATA`; one whose lines do not add up to it is `PORTFOLIO_INCOMPLETE`; a balance that is
+not cash plus lines is `INVALID_DATA`. It then merges lots of one ticker (each lot's cost kept, and
+the average derived from it when Saxo gives none) and writes through
 `sidecar::portfolio::write`: account `saxo_<AccountKey>` (`PEA` when Saxo's `AccountSubType` is
 `Pea` or `PEA_PME`, never from the member's nickname; `COMPTE_TITRES` otherwise), holdings
 replaced wholesale with Saxo's EUR value, P&L and today's price date, then today's snapshot. A
@@ -88,7 +94,7 @@ deleted account is not brought back.
 - `backend-rs/src/connectors/saxo/` — `/api/saxo/*`, queued sync, validation, write
 - `frontend/src/components/sync/SaxoPanel.tsx` — the shared `SidecarSessionPanel`, app approval and
   code retry on
-- `backend-rs/migrations/V167__saxo_sidecar_session.sql`, SQLite `V14__saxo_sidecar_session.sql` —
+- `backend-rs/migrations/V171__saxo_sidecar_session.sql`, SQLite `V18__saxo_sidecar_session.sql` —
   `SAXO` in the `sidecar_session` CHECKs (the SQLite rebuild keeps `skipped_accounts`)
 
 ## Technical choices
@@ -130,7 +136,8 @@ deleted account is not brought back.
   with and without a second factor, app approval, refusals, expired session, rate limits, isolation
 - `connectors::saxo::sync` unit tests — snapshot validation, reconciliation with Saxo's total, lot
   merging and the cost of a lot known only by its P&L
-- `frontend/src/components/sync/SaxoPanel.test.tsx` — the code form kept after a wrong code;
+- `frontend/src/components/sync/SaxoPanel.test.tsx` — the code form kept after a wrong code, six
+  digits only;
   `SyncAllModal.test.tsx` — a session whose first sync failed stays listed
 
 ## Links

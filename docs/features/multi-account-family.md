@@ -1,6 +1,6 @@
 # Feature: Multi-account family system
 
-> Last updated: 2026-11-06 (password-less members, activation with SSO, group-managed admins)
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -49,6 +49,13 @@ It is deliberately **not** called on the `mfaRequired` branch — no session exi
 `HistoryService.buildHistory / buildIntradayHistory / buildPnl` validate that **every** requested account belongs to the caller's member via a shared `assertOwnership(accounts, memberId)` helper. A `null` memberId is treated as a programming error (`IllegalArgumentException`) rather than a "skip validation" signal — closing a latent path that previously returned accounts unscoped. Foreign accounts raise `ResourceNotFoundException` (404, not 403, so existence isn't leaked).
 
 ### Sharing system
+
+The family dashboard reads both sharing levels at once for a single other
+member and skips private resources. For several owners it fetches shared
+accounts and goals in two queries.
+Each manual grant must match both resource and owner, including explicitly selected
+hidden accounts. Sharing all accounts excludes hidden ones. Valuations use the
+owner’s share, and a wallet offsets only its own listed pockets.
 
 Members choose what to share via `SharingSettings` per resource type (`ACCOUNT`, `GOAL`):
 

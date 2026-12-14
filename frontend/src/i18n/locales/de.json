@@ -34,7 +34,13 @@
     "skipToContent": "Skip to main content",
     "category": "Category",
     "notFound": "Eintrag nicht gefunden.",
-    "actionsFor": "Aktionen für {{name}}"
+    "actionsFor": "Aktionen für {{name}}",
+    "fileSize": {
+      "B": "{{value}} B",
+      "KB": "{{value}} KB",
+      "MB": "{{value}} MB",
+      "GB": "{{value}} GB"
+    }
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -870,6 +876,16 @@
     "value": "Wert"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Folgt dem Kurs von",
+      "placeholder": "ISIN oder Ticker, z. B. FR0000120073",
+      "help": "Für eine Position ohne eigenen Kurs (Treueprämien-Aktien, nicht notierte Fondsklasse) in einem synchronisierten PEA oder Wertpapierdepot: Sie übernimmt den Kurs dieses Wertpapiers im Verhältnis 1:1, und der Verlauf des Kontos wird neu berechnet.",
+      "save": "Speichern",
+      "loadError": "Der verfolgte Kurs konnte nicht geladen werden.",
+      "retry": "Erneut versuchen",
+      "clear": "Entfernen",
+      "error": "Speichern nicht möglich: ISIN oder Ticker prüfen."
+    },
     "totalValue": "Gesamtwert",
     "deleteTitle": "Position löschen",
     "deleteConfirm": "„{{name}}“ aus diesem Konto löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
@@ -1066,7 +1082,7 @@
     "trConnected": "Trade Republic verbunden!",
     "desc": {
       "banks": "Verbinde deine Banken per OAuth",
-      "exchanges": "Binance, Meria, OKX",
+      "exchanges": "Binance, Kraken, Meria, OKX",
       "wallets": "Bitcoin, Ethereum, BNB, Solana...",
       "tr": "Trade Republic",
       "bourso": "Girokonten, Sparkonten, PEA und Wertpapierdepots bei BoursoBank",
@@ -1083,6 +1099,7 @@
       "corum": "CORUM-SCPI und CORUM-Life-Lebensversicherung: Anteile, Bewertung und Umsätze",
       "sofidy": "Sofidy-SCPI-Anteile zum Rücknahmepreis",
       "saxo": "Saxo-Konten über SaxoInvestor: Barbestand und Positionen, nur lesend",
+      "premiereBrique": "Immobilien-Crowdlending bei La Première Brique: Darlehen, Projekte in der Finanzierung und Geldbörse",
       "louve": "Über Louve Invest gekaufte SCPI-Anteile, nur lesend, zum Rücknahmepreis",
       "yomoni": "Suravenir-Lebensversicherung mit Vermögensverwaltung und Fondspositionen",
       "property": "Haus, Wohnung, Grundstück…",
@@ -1224,7 +1241,7 @@
         "openPositions": "Wählen Sie im Abschnitt Open Positions die Option Summary und mindestens diese Felder aus: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price und Level Of Detail.",
         "accountInformation": "Aktivieren Sie im Abschnitt Account Information die Felder Account ID, Currency und Date Opened (Beginn des Transaktionsverlaufs). Die Basiswährung des Kontos muss der Euro sein.",
         "trades": "Um auch den Transaktionsverlauf zu importieren, fügen Sie den Abschnitt Trades mit der Option Execution hinzu und aktivieren Sie mindestens: Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash und Level Of Detail. Ohne ihn werden nur die aktuellen Positionen synchronisiert.",
-        "cashReport": "Um das Barguthaben des Kontos einzubeziehen, fügen Sie den Abschnitt Cash Report mit der Option Base Currency Summary und mindestens Currency und Ending Cash hinzu. Ohne ihn zählt das Konto nur seine Positionen.",
+        "cashReport": "Um das Barguthaben des Kontos einzubeziehen, fügen Sie den Abschnitt Cash Report mit den Optionen Base Currency Summary und Breakout by Day sowie mindestens Currency, From Date, To Date und Ending Cash hinzu. Mit Breakout by Day zählt der Verlauf das Barguthaben jedes Tages. Ohne den Abschnitt zählt das Konto nur seine Positionen.",
         "delivery": "Wählen Sie unten auf der Seite das Format XML und den Zeitraum Last Business Day, ohne tageweise Aufteilung (Breakout by Day auf No). Speichern Sie und notieren Sie die in der Liste angezeigte Kennung der Abfrage (Query ID).",
         "token": "Aktivieren Sie auf derselben Seite unter Flex Web Service Configuration den Dienst und generieren Sie ein Token. Standardmäßig läuft es bei IBKR nach 6 Stunden ab: Wählen Sie unter Expires After eine lange Gültigkeit (bis zu einem Jahr), damit die tägliche Synchronisierung weiter funktioniert, und generieren Sie vor Ablauf ein neues. Fügen Sie dann das Token und die Flex-Abfrage-ID in das Picsou-Formular ein."
       }
@@ -1367,7 +1384,7 @@
       "evmHint": "Eine Adresse, alle EVM-Chains — Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Base und Avalanche."
     },
     "visibility": {
-      "title": "Konten",
+      "title": "Alle aktuellen Konten",
       "description": "Wähle, welche Konten in der App angezeigt werden. Ein ausgeblendetes Konto wird weiterhin normal synchronisiert — es wird nur aus der Anzeige entfernt.",
       "manualGroup": "Manuell"
     },
@@ -1941,13 +1958,23 @@
         "invalidCode": "Falscher SMS-Code. Bitte prüfen Sie ihn und geben Sie ihn erneut ein."
       }
     },
+    "remoteView": {
+      "screen": "Remote-Browser",
+      "input": "Tastatureingabe",
+      "placeholder": "Hier tippen, um zu schreiben",
+      "scrollUp": "Nach oben scrollen",
+      "scrollDown": "Nach unten scrollen",
+      "backspace": "Rücktaste",
+      "tab": "Tabulator",
+      "enter": "Eingabe",
+      "hint": "Du holst deinen Code in einer anderen App? Komm hierher zurück, die Anmeldung wartet.",
+      "connecting": "Verbindung zum Remote-Bildschirm wird hergestellt…",
+      "reconnecting": "Verbindung unterbrochen. Neuer Versuch gleich…"
+    },
     "amex": {
       "title": "American Express",
       "login": "Benutzer-ID",
       "password": "Passwort",
-      "otpMethod": "Code erhalten per",
-      "otpMethodSms": "SMS",
-      "otpMethodEmail": "E-Mail",
       "otpCode": "Einmalcode",
       "otpPrompt": "Geben Sie den von American Express gesendeten Code ein.",
       "connect": "Verbinden",
@@ -1976,6 +2003,7 @@
       "recoverHistory": "Verfügbaren Verlauf abrufen",
       "recoveringHistory": "Verlauf wird abgerufen…",
       "webview": {
+        "remoteWaiting": "Melde dich im Browser unten an.",
         "hint": "Melde dich direkt im offiziellen American Express Portal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
         "connect": "Bei American Express anmelden",
         "reconnect": "American Express erneut verbinden",
@@ -2135,6 +2163,38 @@
         "serverError": "Saxo ist nicht erreichbar. Bitte versuchen Sie es erneut.",
         "sessionExpired": "Die Saxo-Sitzung ist abgelaufen. Bitte verbinden Sie sich erneut.",
         "tooManyAttempts": "Zu viele Versuche. Bitte warten Sie, bevor Sie es erneut versuchen."
+      }
+    },
+    "premiereBrique": {
+      "title": "La Première Brique",
+      "login": "E-Mail-Adresse",
+      "password": "Passwort",
+      "otpCode": "Sicherheitscode",
+      "otpPrompt": "La Première Brique verlangt keinen Code.",
+      "appValidationPrompt": "La Première Brique verlangt keine Bestätigung.",
+      "appValidationHint": "Diese Seite aktualisiert sich von selbst.",
+      "connect": "Verbinden",
+      "connecting": "Anmeldung läuft…",
+      "validate": "Bestätigen",
+      "validating": "Wird bestätigt…",
+      "sync": "Synchronisieren",
+      "queued": "Synchronisierung vorgemerkt…",
+      "syncing": "Synchronisierung läuft…",
+      "syncSuccess": "La-Première-Brique-Synchronisierung abgeschlossen.",
+      "clearSession": "Trennen",
+      "noSession": "Keine aktive Sitzung",
+      "sessionActive": "Sitzung aktiv",
+      "scope": "Synchronisiert Ihre Darlehen bei La Première Brique (ausstehendes Kapital, ein Konto pro Darlehen), Ihre Zeichnungen für Projekte in der Finanzierungsphase und das Guthaben Ihrer Geldbörse. Ein mit Google, Apple oder LinkedIn eröffnetes Konto braucht zuerst ein Passwort: Legen Sie es über „Mot de passe oublié“ auf der Website von La Première Brique fest.",
+      "errors": {
+        "tooManyAttempts": "Zu viele Versuche. Bitte warten.",
+        "invalidCredentials": "Falsche E-Mail-Adresse oder falsches Passwort für La Première Brique.",
+        "captchaBlocked": "Die Anti-Bot-Prüfung von La Première Brique hat den Zugriff blockiert (Anmeldung oder Lesen des Portfolios). Bitte später erneut versuchen.",
+        "appValidationTimeout": "Die Anmeldung wurde nicht rechtzeitig bestätigt. Bitte erneut beginnen.",
+        "sessionExpired": "Die Sitzung bei La Première Brique ist abgelaufen. Bitte erneut verbinden.",
+        "portfolioIncomplete": "Darlehen und Zahlungsplan von La Première Brique stimmen nicht überein. Ihre vorhandenen Daten wurden behalten.",
+        "formatChanged": "Das Format der Website von La Première Brique hat sich geändert. Ihre vorhandenen Daten wurden behalten.",
+        "invalidData": "La Première Brique hat inkonsistente Daten geliefert. Ihre vorhandenen Daten wurden behalten.",
+        "serverError": "La Première Brique ist nicht erreichbar. Bitte erneut versuchen."
       }
     },
     "louve": {
@@ -2494,7 +2554,24 @@
       "restoreError": "Dieses Konto konnte nicht wiederhergestellt werden. Bitte versuchen Sie es erneut."
     },
     "sessionsRevokeAllOthersTitle": "Andere Geräte abmelden",
-    "sessionsRevokeAllOthersDesc": "Alle anderen aktiven Sitzungen werden abgemeldet und müssen sich erneut anmelden."
+    "sessionsRevokeAllOthersDesc": "Alle anderen aktiven Sitzungen werden abgemeldet und müssen sich erneut anmelden.",
+    "archive": {
+      "cardTitle": "Instanz-Archiv",
+      "cardDescription": "Exportieren Sie alles dieser Installation in eine verschlüsselte Datei, um es in einer anderen Picsou-Installation (Docker oder Desktop-App) wiederherzustellen.",
+      "button": "Archiv exportieren",
+      "title": "Archiv exportieren",
+      "description": "Eine mit einer Passphrase verschlüsselte Datei: Daten, Einstellungen, Bankverbindungen und Verschlüsselungsschlüssel.",
+      "warning": "Diese Datei enthält den Schlüssel, der Ihre Bank-Zugangsdaten schützt. Bewahren Sie sie sicher auf. Verlieren Sie die Passphrase, kann niemand die Datei mehr öffnen, auch wir nicht: Sie lässt sich nicht wiederherstellen.",
+      "passphraseLabel": "Passphrase des Archivs",
+      "passphraseHint": "Mindestens 12 Zeichen. Sie wird beim Import abgefragt.",
+      "passphraseTooShort": "Die Passphrase hat mindestens 12 Zeichen.",
+      "confirmationLabel": "Passphrase bestätigen",
+      "mismatch": "Die beiden Passphrasen stimmen nicht überein.",
+      "download": "Archiv herunterladen",
+      "needsLock": "Diese Sitzung wird ohne Passwort geöffnet. Haben Sie nie eines festgelegt, schließen Sie dieses Fenster, aktivieren Sie die Passwortsperre in der Karte Desktop-Sicherheit oben und versuchen Sie es erneut.",
+      "rateLimited": "Zu viele Archiv-Exporte. Versuchen Sie es später erneut.",
+      "unavailable": "Diese Installation kann kein Archiv erzeugen."
+    }
   },
   "accessKeys": {
     "sectionTitle": "Zugriffsschlüssel & MCP",
@@ -3041,7 +3118,7 @@
         },
         "crypto": {
           "title": "Krypto-Exchanges",
-          "description": "Verfolge Binance, Meria und OKX mit schreibgeschützten API-Keys, die verschlüsselt gespeichert werden."
+          "description": "Verfolge Binance, Kraken, Meria und OKX mit schreibgeschützten API-Keys, die verschlüsselt gespeichert werden."
         },
         "revolut": {
           "title": "Revolut",
@@ -3194,7 +3271,7 @@
     },
     "crypto": {
       "title": "Verschlüssele deine Exchange-API-Keys",
-      "body": "Deine Exchange-API-Keys (Binance, Meria, OKX) werden verschlüsselt gespeichert. Picsou kann den Verschlüsselungsschlüssel für dich generieren: Er bleibt auf deiner Festplatte und wird nie übertragen.",
+      "body": "Deine Exchange-API-Keys (Binance, Kraken, Meria, OKX) werden verschlüsselt gespeichert. Picsou kann den Verschlüsselungsschlüssel für dich generieren: Er bleibt auf deiner Festplatte und wird nie übertragen.",
       "generateCta": "Schlüssel für mich generieren",
       "generating": "Wird generiert...",
       "existed": "Dein Verschlüsselungsschlüssel existiert bereits auf der Festplatte, nichts zu tun.",
@@ -3242,6 +3319,77 @@
       "tip": "Picsou speichert nur eine verschlüsselte Sitzung. Dein Passwort wird niemals gespeichert.",
       "cta": "BNP Paribas aktivieren",
       "skip": "BNP Paribas überspringen"
+    },
+    "archive": {
+      "entry": "Ich nutze Picsou bereits",
+      "title": "Meine Picsou-Daten wiederherstellen",
+      "description": "Wählen Sie ein verschlüsseltes Archiv aus einer anderen Picsou-Installation und geben Sie dessen Passphrase ein.",
+      "willRestore": "Ihre Daten, Einstellungen und Bankverbindungen werden wiederhergestellt.",
+      "willSignIn": "Anschließend melden Sie sich mit dem Konto an, das Sie zuvor genutzt haben.",
+      "willRestart": "Der Server startet neu, um das Archiv anzuwenden. Das dauert einen Moment.",
+      "willRestartDesktop": "Die App startet neu, um das Archiv anzuwenden: Das Fenster schließt sich und öffnet sich von selbst wieder.",
+      "fileLabel": "Archiv",
+      "noFile": "Keine Datei ausgewählt",
+      "chooseFile": "Datei auswählen",
+      "changeFile": "Ändern",
+      "passphraseLabel": "Passphrase",
+      "passphraseHint": "Die beim Export eingegebene, mindestens 12 Zeichen.",
+      "passphraseTooShort": "Die Passphrase hat mindestens 12 Zeichen.",
+      "submit": "Archiv importieren",
+      "uploading": {
+        "title": "Archiv wird hochgeladen",
+        "progress": "{{percent}} % hochgeladen. Lassen Sie dieses Fenster geöffnet.",
+        "verifying": "Archiv hochgeladen. Prüfung läuft..."
+      },
+      "restarting": {
+        "title": "Import läuft",
+        "body": "Picsou startet neu, um das Archiv anzuwenden. Diese Seite aktualisiert sich selbst, lassen Sie sie geöffnet.",
+        "bodyDesktop": "Picsou startet neu, um das Archiv anzuwenden. Das Fenster kann sich schließen und von selbst wieder öffnen.",
+        "applying": "Archiv wird angewendet...",
+        "waiting": "Der Server startet neu, wir warten auf seine Antwort..."
+      },
+      "done": {
+        "title": "Ihre Daten sind wieder da",
+        "summary": "{{rows}} Zeilen aus {{tables}} Tabellen wurden wiederhergestellt.",
+        "restored": "Ihr Archiv wurde wiederhergestellt.",
+        "next": "Melden Sie sich mit dem Konto an, das Sie zuvor genutzt haben.",
+        "cta": "Zur Anmeldung"
+      },
+      "failed": {
+        "title": "Der Import ist fehlgeschlagen",
+        "untouched": "Keine Ihrer aktuellen Daten wurde verändert."
+      },
+      "timeout": {
+        "title": "Der Server antwortet noch nicht",
+        "body": "Der Neustart dauert länger als erwartet. Prüfen Sie, ob der Picsou-Container läuft, und prüfen Sie dann erneut.",
+        "bodyDesktop": "Der Neustart dauert länger als erwartet. Bleibt das Fenster leer, schließen und öffnen Sie Picsou neu und prüfen Sie dann erneut.",
+        "cta": "Erneut prüfen"
+      },
+      "errors": {
+        "PASSPHRASE_REQUIRED": "Geben Sie die Passphrase des Archivs ein.",
+        "PASSPHRASE_TOO_SHORT": "Die Passphrase hat mindestens 12 Zeichen.",
+        "WRONG_PASSPHRASE": "Die Passphrase ist falsch oder das Archiv ist beschädigt. Prüfen Sie die beim Export eingegebene Passphrase.",
+        "NOT_AN_ARCHIVE": "Diese Datei ist kein Picsou-Archiv. Wählen Sie eine .picsou-archive-Datei.",
+        "CORRUPT_ARCHIVE": "Das Archiv ist beschädigt oder unvollständig. Exportieren Sie es erneut aus der ursprünglichen Installation.",
+        "VERIFICATION_FAILED": "Das Archiv hat die Integritätsprüfung nicht bestanden. Exportieren Sie es erneut aus der ursprünglichen Installation.",
+        "ARCHIVE_TOO_NEW": "Dieses Archiv stammt aus einer neueren Picsou-Version. Aktualisieren Sie Picsou und versuchen Sie es erneut.",
+        "KEY_OVERRIDDEN": "Der Verschlüsselungsschlüssel dieser Installation ist durch ihre Konfiguration (CRYPTO_ENCRYPTION_KEY) vorgegeben und weicht vom Schlüssel des Archivs ab. Entfernen Sie ihn aus der Konfiguration, um zu importieren.",
+        "IMPORT_UNAVAILABLE": "Diese Installation kann kein Archiv empfangen: Es ist kein Datenordner vorhanden.",
+        "IMPORT_ALREADY_STAGED": "Ein Archiv wird bereits angewendet. Warten Sie den Neustart ab.",
+        "IMPORT_IN_PROGRESS": "Ein anderes Archiv wird gerade geprüft. Versuchen Sie es gleich erneut.",
+        "SETUP_ALREADY_STARTED": "Auf dieser Installation existiert bereits ein Konto: Ein Archiv kann nur in eine leere Installation importiert werden.",
+        "TARGET_NOT_EMPTY": "Diese Installation enthält bereits Daten, die der Import überschrieben hätte. Ihre Daten sind unverändert.",
+        "ARCHIVE_TOO_LARGE": "Das Archiv ist größer, als dieser Server oder sein Proxy akzeptiert.",
+        "UPLOAD_TIMEOUT": "Das Hochladen hat zu lange gedauert und wurde abgebrochen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+        "UPLOAD_MALFORMED": "Der Upload konnte nicht gelesen werden. Wählen Sie die Datei erneut aus und versuchen Sie es noch einmal.",
+        "ARCHIVE_PART_MISSING": "Im Upload fehlt die Archivdatei. Wählen Sie eine .picsou-archive-Datei.",
+        "PASSPHRASE_INVALID": "Die Passphrase enthält Zeichen, die nicht gesendet werden können. Verwenden Sie einfachen Text.",
+        "ARCHIVE_FAILED": "Der Import wurde nicht abgeschlossen. Ihre aktuellen Daten sind unverändert, Sie können es erneut versuchen.",
+        "rateLimited": "Zu viele Versuche. Warten Sie eine Minute und versuchen Sie es erneut.",
+        "setupComplete": "Diese Installation ist bereits eingerichtet: Hier kann kein Archiv mehr importiert werden.",
+        "forbidden": "Dieses Fenster darf kein Archiv importieren. Starten Sie die App neu.",
+        "interrupted": "Die Verbindung wurde während des Uploads unterbrochen. Prüfen Sie Ihr Netzwerk und versuchen Sie es erneut."
+      }
     }
   },
   "import": {
@@ -3701,12 +3849,15 @@
       "colAmount": "Amount",
       "transactionsCount_one": "{{count}} transaction",
       "transactionsCount_other": "{{count}} transactions",
+      "includeTransfers": "Sparen und Überweisungen",
       "node": {
         "hub": "Budget",
         "incomeOther": "Other income",
         "uncategorized": "Uncategorized",
         "moreExpenses": "Other spending",
         "unspent": "Nicht ausgegeben",
+        "addedToBalance": "Zum Kontostand",
+        "addedToBalanceHint": "Enthält Beträge aus Entnahmen oder Überweisungen.",
         "shortfall": "Vom Kontostand",
         "savingsAccount": "Sparen · {{name}}",
         "investmentAccount": "Anlage · {{name}}",
@@ -3768,6 +3919,7 @@
       "category": "Category",
       "noCategory": "No category",
       "formHint": "Manually add a recurring payment.",
+      "amountHint": "Ausgaben als negative und Einnahmen als positive Beträge eingeben.",
       "variable": "Variable amount",
       "autoConfirmedConfident": "Automatisch bestätigt · {{percent}} Sicherheit",
       "priceFromTo": "{{from}} → {{to}}",

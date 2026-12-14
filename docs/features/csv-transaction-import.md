@@ -1,6 +1,6 @@
 # Feature: CSV transaction import (trades and bank/card statements)
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -85,6 +85,10 @@ map rows ─► drop lines already held ─► autoCategorize ─► insert(is_m
   `Description`, `Amount`, …). A detected debit or credit column clears the amount guess.
 
 ### Duplicate lines
+
+The import reads just the three comparison fields for this account and range.
+It checks the entire statement before writing accepted rows in order, in batches
+inside the same transaction as the balance update.
 
 Statements are exported monthly over overlapping ranges. Before saving, every mapped line is
 compared with the account's transactions over the file's date range on **date + amount + label**

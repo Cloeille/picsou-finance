@@ -86,7 +86,7 @@ test.describe('Phone layout (360px)', () => {
 
   test('sync providers sit on one swipeable row', async ({ page }) => {
     await open(page, '/sync')
-    await expect(page.getByRole('tab', { name: 'Comptes' })).toBeAttached()
+    await expect(page.getByRole('tab', { name: 'Tous les comptes actuels' })).toBeAttached()
     const tops = await page.getByRole('tab').evaluateAll((tabs) =>
       new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top))).size,
     )
@@ -115,9 +115,9 @@ test.describe('Phone layout (360px)', () => {
     await expect(page.getByRole('tabpanel')).not.toBeEmpty()
   })
 
-  test('a deep link to the last sync tab shows that tab', async ({ page }) => {
+  test('a deep link to the accounts sync tab shows that tab', async ({ page }) => {
     await open(page, '/sync?tab=visibility')
-    const tab = page.getByRole('tab', { name: 'Comptes' })
+    const tab = page.getByRole('tab', { name: 'Tous les comptes actuels' })
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await expect(tab).toBeInViewport({ ratio: 1 })
   })
@@ -125,7 +125,7 @@ test.describe('Phone layout (360px)', () => {
   test('a deep-linked sync tab stays in view when the phone turns upright', async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 })
     await open(page, '/sync?tab=visibility')
-    const tab = page.getByRole('tab', { name: 'Comptes' })
+    const tab = page.getByRole('tab', { name: 'Tous les comptes actuels' })
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(tab).toBeInViewport({ ratio: 1 })
@@ -133,7 +133,7 @@ test.describe('Phone layout (360px)', () => {
 
   test('selecting a half-hidden sync tab brings it fully into view', async ({ page }) => {
     await open(page, '/sync')
-    await expect(page.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: 'Banques', exact: true })).toHaveAttribute('aria-selected', 'true')
     const tabs = page.getByRole('tab')
     const strip = page.getByRole('tablist').locator('xpath=..')
     // Swipe so the first tab whose middle is past the right edge shows only its first half there.
@@ -146,9 +146,11 @@ test.describe('Phone layout (360px)', () => {
     }), stripRight)
     const hidden = (await tabs.nth(i).boundingBox())!
     const shift = Math.round(hidden.x + hidden.width / 2 - stripRight)
+    // The default Banks tab is no longer first, so the strip may already be scrolled.
+    const startScroll = await strip.evaluate((s) => s.scrollLeft)
     await strip.hover()
     await page.mouse.wheel(shift, 0)
-    await expect.poll(() => strip.evaluate((s) => s.scrollLeft)).toBe(shift)
+    await expect.poll(() => strip.evaluate((s) => s.scrollLeft)).toBe(startScroll + shift)
     const box = (await tabs.nth(i).boundingBox())!
     // A real pointer press on the visible half: Playwright's click() would scroll the tab into view itself.
     await page.mouse.click(box.x + 8, box.y + box.height / 2)
@@ -176,7 +178,7 @@ test.describe('Phone layout (360px)', () => {
   const STRIP_ITEMS = [
     ['/accounts', 'button', 'Actions et fonds'],
     ['/budget/review', 'link', /À catégoriser/],
-    ['/sync?tab=visibility', 'tab', 'Comptes'],
+    ['/sync?tab=visibility', 'tab', 'Tous les comptes actuels'],
   ] as const
   for (const [path, role, name] of STRIP_ITEMS) {
     test(`the focus ring of a ${role} in the ${path} strip is not cut`, async ({ page }) => {

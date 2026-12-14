@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use async_trait::async_trait;
 use axum::extract::State;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -239,13 +239,17 @@ pub async fn update_real_estate(
         account.current_balance = cost_basis;
         accounts::update(&mut tx, &account, now).await?;
     }
-    save_real_estate(&mut tx, &m).await?;
+    save_real_estate(&mut tx, &m, now).await?;
     let valued = last_valued_at(&mut tx, id).await?;
     tx.commit().await?;
     Ok(axum::Json(RealEstateMetadataResponse::from_row(&m, valued)))
 }
 
-async fn save_real_estate(db: impl DbExec<'_>, m: &RealEstateMetadata) -> sqlx::Result<()> {
+async fn save_real_estate(
+    db: impl DbExec<'_>,
+    m: &RealEstateMetadata,
+    at: DateTime<Utc>,
+) -> sqlx::Result<()> {
     db::query(
         "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, purchase_date, agency_fees, \
          notary_fees, works_cost, property_type, category, description, address, postal_code, city, country, \
@@ -254,7 +258,7 @@ async fn save_real_estate(db: impl DbExec<'_>, m: &RealEstateMetadata) -> sqlx::
          parking_count, has_garden, has_terrace, has_balcony, energy_class, valuation_mode, rental_income, \
          created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
          $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, \
-         NOW(), NOW()) ON CONFLICT (account_id) DO UPDATE SET purchase_price = EXCLUDED.purchase_price, \
+         $38, $38) ON CONFLICT (account_id) DO UPDATE SET purchase_price = EXCLUDED.purchase_price, \
          purchase_date = EXCLUDED.purchase_date, agency_fees = EXCLUDED.agency_fees, \
          notary_fees = EXCLUDED.notary_fees, works_cost = EXCLUDED.works_cost, \
          property_type = EXCLUDED.property_type, category = EXCLUDED.category, \
@@ -269,7 +273,7 @@ async fn save_real_estate(db: impl DbExec<'_>, m: &RealEstateMetadata) -> sqlx::
          garage_count = EXCLUDED.garage_count, parking_count = EXCLUDED.parking_count, \
          has_garden = EXCLUDED.has_garden, has_terrace = EXCLUDED.has_terrace, \
          has_balcony = EXCLUDED.has_balcony, energy_class = EXCLUDED.energy_class, \
-         valuation_mode = EXCLUDED.valuation_mode, rental_income = EXCLUDED.rental_income, updated_at = NOW()",
+         valuation_mode = EXCLUDED.valuation_mode, rental_income = EXCLUDED.rental_income, updated_at = EXCLUDED.updated_at",
     )
     .bind(m.account_id)
     .bind(m.member_id)
@@ -308,6 +312,7 @@ async fn save_real_estate(db: impl DbExec<'_>, m: &RealEstateMetadata) -> sqlx::
     .bind(&m.energy_class)
     .bind(m.valuation_mode)
     .bind(m.rental_income)
+    .bind(at)
     .execute(db)
     .await?;
     Ok(())
@@ -378,11 +383,11 @@ pub async fn update_debt(
     db::query(
         "INSERT INTO debt (account_id, member_id, linked_account_id, borrowed_amount, interest_rate, \
          monthly_payment, lender_name, start_date, end_date, insurance_monthly, file_fees, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW()) ON CONFLICT (account_id) DO UPDATE SET \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) ON CONFLICT (account_id) DO UPDATE SET \
          linked_account_id = EXCLUDED.linked_account_id, borrowed_amount = EXCLUDED.borrowed_amount, \
          interest_rate = EXCLUDED.interest_rate, monthly_payment = EXCLUDED.monthly_payment, \
          lender_name = EXCLUDED.lender_name, start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date, \
-         insurance_monthly = EXCLUDED.insurance_monthly, file_fees = EXCLUDED.file_fees, updated_at = NOW()",
+         insurance_monthly = EXCLUDED.insurance_monthly, file_fees = EXCLUDED.file_fees, updated_at = EXCLUDED.updated_at",
     )
     .bind(debt.account_id)
     .bind(debt.member_id)
@@ -395,6 +400,7 @@ pub async fn update_debt(
     .bind(debt.end_date)
     .bind(debt.insurance_monthly)
     .bind(debt.file_fees)
+    .bind(state.clock.now())
     .execute(&mut tx)
     .await?;
     tx.commit().await?;
@@ -559,18 +565,20 @@ async fn tombstone(
     member_id: i64,
     provider: &str,
     code: Option<&str>,
+    at: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     let Some(code) = code.filter(|c| !c.trim().is_empty()) else {
         return Ok(());
     };
     db::query(
         "INSERT INTO scpi_provider_fund (member_id, provider, fund_code, ignored, created_at, updated_at) \
-         VALUES ($1, $2, $3, TRUE, NOW(), NOW()) ON CONFLICT (member_id, provider, fund_code) \
-         DO UPDATE SET ignored = TRUE, updated_at = NOW()",
+         VALUES ($1, $2, $3, TRUE, $4, $4) ON CONFLICT (member_id, provider, fund_code) \
+         DO UPDATE SET ignored = TRUE, updated_at = EXCLUDED.updated_at",
     )
     .bind(member_id)
     .bind(provider)
     .bind(code)
+    .bind(at)
     .execute(db)
     .await?;
     Ok(())
@@ -581,17 +589,19 @@ async fn clear_tombstone(
     member_id: i64,
     provider: &str,
     code: &str,
+    at: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     if code.trim().is_empty() {
         return Ok(());
     }
     db::query(
-        "UPDATE scpi_provider_fund SET ignored = FALSE, updated_at = NOW() \
+        "UPDATE scpi_provider_fund SET ignored = FALSE, updated_at = $4 \
          WHERE member_id = $1 AND provider = $2 AND fund_code = $3 AND ignored",
     )
     .bind(member_id)
     .bind(provider)
     .bind(code)
+    .bind(at)
     .execute(db)
     .await?;
     Ok(())
@@ -602,24 +612,41 @@ pub async fn detach_scpi_funds(
     conn: &mut DbHandle<'_>,
     account_id: i64,
     member_id: i64,
+    at: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     let Some(p) = scpi_position_of(&mut *conn, account_id, member_id).await? else {
         return Ok(());
     };
-    tombstone(&mut *conn, member_id, "CORUM", p.corum_fund_code.as_deref()).await?;
+    tombstone(
+        &mut *conn,
+        member_id,
+        "CORUM",
+        p.corum_fund_code.as_deref(),
+        at,
+    )
+    .await?;
     tombstone(
         &mut *conn,
         member_id,
         "SOFIDY",
         p.sofidy_fund_code.as_deref(),
+        at,
     )
     .await?;
-    tombstone(&mut *conn, member_id, "LOUVE", p.louve_fund_code.as_deref()).await?;
+    tombstone(
+        &mut *conn,
+        member_id,
+        "LOUVE",
+        p.louve_fund_code.as_deref(),
+        at,
+    )
+    .await?;
     db::query(
         "UPDATE scpi_position SET corum_fund_code = NULL, sofidy_fund_code = NULL, louve_fund_code = NULL, \
-         updated_at = NOW() WHERE id = $1",
+         updated_at = $2 WHERE id = $1",
     )
     .bind(p.id)
+    .bind(at)
     .execute(conn)
     .await?;
     Ok(())
@@ -631,14 +658,15 @@ async fn relink(
     provider: &str,
     previous: Option<&str>,
     next: Option<&str>,
+    at: DateTime<Utc>,
 ) -> sqlx::Result<()> {
     if let Some(prev) = previous
         && Some(prev) != next
     {
-        tombstone(&mut *conn, member_id, provider, Some(prev)).await?;
+        tombstone(&mut *conn, member_id, provider, Some(prev), at).await?;
     }
     if let Some(next) = next {
-        clear_tombstone(conn, member_id, provider, next).await?;
+        clear_tombstone(conn, member_id, provider, next, at).await?;
     }
     Ok(())
 }
@@ -650,6 +678,7 @@ pub async fn update_scpi(
     ValidJson(req): ValidJson<ScpiPositionRequest>,
 ) -> AppResult<axum::Json<ScpiPositionResponse>> {
     let member_id = auth.member_id;
+    let now = state.clock.now();
     let mut tx = state.db.begin().await?;
     let mut account = super::scale::fixed(accounts::get_or_throw(&mut tx, id, member_id).await?);
     if account.account_type != AccountType::Scpi {
@@ -693,6 +722,7 @@ pub async fn update_scpi(
                 provider,
                 slot.as_deref(),
                 next.as_deref(),
+                now,
             )
             .await?;
             *slot = next;
@@ -722,19 +752,19 @@ pub async fn update_scpi(
             account.cash_balance = Some(Decimal::ZERO);
         }
     }
-    save_scpi(&mut tx, &p).await?;
-    accounts::update(&mut tx, &account, state.clock.now()).await?;
+    save_scpi(&mut tx, &p, now).await?;
+    accounts::update(&mut tx, &account, now).await?;
     tx.commit().await?;
     Ok(axum::Json(ScpiPositionResponse::from_position(&p, value)))
 }
 
-async fn save_scpi(db: impl DbExec<'_>, p: &ScpiPosition) -> sqlx::Result<()> {
+async fn save_scpi(db: impl DbExec<'_>, p: &ScpiPosition, at: DateTime<Utc>) -> sqlx::Result<()> {
     db::query(
         "INSERT INTO scpi_position (account_id, member_id, isin, management_company, share_count, \
          subscription_price_eur, withdrawal_price_eur, dividend_policy, jouissance_date, valuation_status, \
          corum_fund_code, sofidy_fund_code, louve_fund_code, annual_distribution_per_share_eur, \
          distribution_frequency, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
-         $13, $14, $15, NOW(), NOW()) ON CONFLICT (account_id) DO UPDATE SET isin = EXCLUDED.isin, \
+         $13, $14, $15, $16, $16) ON CONFLICT (account_id) DO UPDATE SET isin = EXCLUDED.isin, \
          management_company = EXCLUDED.management_company, share_count = EXCLUDED.share_count, \
          subscription_price_eur = EXCLUDED.subscription_price_eur, \
          withdrawal_price_eur = EXCLUDED.withdrawal_price_eur, dividend_policy = EXCLUDED.dividend_policy, \
@@ -742,7 +772,7 @@ async fn save_scpi(db: impl DbExec<'_>, p: &ScpiPosition) -> sqlx::Result<()> {
          corum_fund_code = EXCLUDED.corum_fund_code, sofidy_fund_code = EXCLUDED.sofidy_fund_code, \
          louve_fund_code = EXCLUDED.louve_fund_code, \
          annual_distribution_per_share_eur = EXCLUDED.annual_distribution_per_share_eur, \
-         distribution_frequency = EXCLUDED.distribution_frequency, updated_at = NOW()",
+         distribution_frequency = EXCLUDED.distribution_frequency, updated_at = EXCLUDED.updated_at",
     )
     .bind(p.account_id)
     .bind(p.member_id)
@@ -759,6 +789,7 @@ async fn save_scpi(db: impl DbExec<'_>, p: &ScpiPosition) -> sqlx::Result<()> {
     .bind(&p.louve_fund_code)
     .bind(p.annual_distribution_per_share_eur)
     .bind(&p.distribution_frequency)
+    .bind(at)
     .execute(db)
     .await?;
     Ok(())

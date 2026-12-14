@@ -2,7 +2,7 @@
 //! BoursoBank, Revolut). Keys are "prefix:sourceId" (or a synthetic content key); a legacy
 //! row of the same content is kept as it is, its category included, instead of a new row.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::db::DbHandle;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use super::bank_import::{collapse_whitespace, sha256_hex};
 use super::categorize::{self, CategorizationContext, TRANSFER_SLUG};
 use super::decimal::{HALF_UP, set_scale};
-use super::model::{Account, CategoryKind, NewTransaction, Transaction};
+use super::model::{Account, CategoryKind, NewTransaction};
 use super::sidecar::SidecarTransaction;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
@@ -75,41 +75,50 @@ pub async fn import(
             snapshot_ids.insert(bounded_external_id(id));
         }
     }
-    let existing = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
+    let existing = transactions::synced_for_import(&mut *conn, account.id, None).await?;
     let mut known_keys: HashSet<String> = HashSet::new();
-    let mut legacy_rows: Vec<&Transaction> = Vec::new();
-    for row in &existing {
+    let mut legacy: HashMap<_, usize> = HashMap::new();
+    for row in existing {
         add_if_present(&mut known_keys, row.external_id.as_deref());
         add_if_present(&mut known_keys, row.external_transaction_id.as_deref());
-        if !row
+        // Reserve exact matches before consuming any content matches, even if the exact
+        // match appears later in the incoming batch.
+        if row
             .external_transaction_id
             .as_deref()
             .is_some_and(is_sidecar_key)
-        {
-            legacy_rows.push(row);
-        }
-    }
-    let mut consumed_legacy: HashSet<usize> = legacy_rows
-        .iter()
-        .enumerate()
-        .filter(|(_, legacy)| {
-            legacy
+            || row
                 .external_id
                 .as_ref()
                 .is_some_and(|id| snapshot_ids.contains(id))
-                || legacy
-                    .external_transaction_id
-                    .as_ref()
-                    .is_some_and(|id| snapshot_ids.contains(id))
-        })
-        .map(|(i, _)| i)
-        .collect();
+            || row
+                .external_transaction_id
+                .as_ref()
+                .is_some_and(|id| snapshot_ids.contains(id))
+        {
+            continue;
+        }
+        let key = (
+            row.date,
+            normalize_amount(row.amount),
+            normalize_description(Some(&row.description)),
+        );
+        *legacy.entry(key).or_default() += 1;
+    }
 
+    let mut occurrences = HashMap::new();
     let mut batch_keys = HashSet::new();
+    let mut pending = Vec::new();
     let mut inserted = 0;
-    for (index, data) in rows.iter().enumerate() {
+    for data in rows {
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
+        };
+        // Number every complete id-less row *before* filtering currencies. A skipped row
+        // still occupied a slot in the persisted synthetic keys of earlier versions.
+        let source_key = match clean_id(data.external_id.as_deref()) {
+            Some(id) => id.to_owned(),
+            None => synthetic_key(date, amount, data.description.as_deref(), &mut occurrences),
         };
         // The budget ledger is EUR-only: a foreign exchange leg listed on an EUR pocket would
         // inflate every flow view (#251).
@@ -117,12 +126,7 @@ pub async fn import(
         if currency != EUR {
             continue;
         }
-        let source_id = clean_id(data.external_id.as_deref());
-        let source_key = match source_id {
-            Some(id) => id.to_owned(),
-            None => synthetic_key(data, rows, index),
-        };
-        let external_id = bounded_external_id(source_id.unwrap_or(&source_key));
+        let external_id = bounded_external_id(&source_key);
         let mut stored_key = format!("{provider_key_prefix}:{source_key}");
         if stored_key.encode_utf16().count() > KEY_LIMIT {
             stored_key = format!("{provider_key_prefix}:{}", sha256_hex(&source_key));
@@ -133,11 +137,18 @@ pub async fn import(
         {
             continue;
         }
-        if let Some(overlap) =
-            find_legacy_overlap(&legacy_rows, &consumed_legacy, date, amount, data)
-        {
-            consumed_legacy.insert(overlap);
-            continue;
+        if !legacy.is_empty() {
+            let key = (
+                date,
+                normalize_amount(amount),
+                normalize_description(data.description.as_deref()),
+            );
+            if let Some(count) = legacy.get_mut(&key)
+                && *count > 0
+            {
+                *count -= 1;
+                continue;
+            }
         }
         let mut row = NewTransaction::new(
             account.id,
@@ -162,29 +173,17 @@ pub async fn import(
         {
             row.category_id = Some(transfer.id);
         }
-        transactions::insert(&mut *conn, &row, now).await?;
+        pending.push(row);
+        inserted += 1;
+        if pending.len() == transactions::INSERT_BATCH_SIZE {
+            transactions::insert_batch(conn, &pending, now).await?;
+            pending.clear();
+        }
         known_keys.insert(external_id);
         known_keys.insert(stored_key);
-        inserted += 1;
     }
+    transactions::insert_batch(conn, &pending, now).await?;
     Ok(inserted)
-}
-
-fn find_legacy_overlap(
-    legacy_rows: &[&Transaction],
-    consumed: &HashSet<usize>,
-    date: NaiveDate,
-    amount: Decimal,
-    incoming: &SidecarTransaction,
-) -> Option<usize> {
-    let description = normalize_description(incoming.description.as_deref());
-    let amount = normalize_amount(amount);
-    legacy_rows.iter().enumerate().position(|(i, old)| {
-        !consumed.contains(&i)
-            && old.date == date
-            && normalize_amount(old.amount) == amount
-            && normalize_description(Some(&old.description)) == description
-    })
 }
 
 fn currency_of(data: Option<&SidecarTransaction>, account: &Account) -> String {
@@ -232,23 +231,19 @@ fn add_if_present(target: &mut HashSet<String>, key: Option<&str>) {
 
 /// A content key for a row without an id, numbered by how many identical id-less rows precede
 /// it in the batch, so two real identical payments stay two rows.
-fn synthetic_key(row: &SidecarTransaction, batch: &[SidecarTransaction], index: usize) -> String {
-    let (Some(date), Some(amount)) = (row.date, row.amount) else {
-        return String::new();
-    };
+fn synthetic_key(
+    date: NaiveDate,
+    amount: Decimal,
+    description: Option<&str>,
+    occurrences: &mut HashMap<(NaiveDate, Decimal, String), usize>,
+) -> String {
     let amount = normalize_amount(amount);
-    let description = normalize_description(row.description.as_deref());
+    let description = normalize_description(description);
     let fingerprint = sha256_hex(&format!("{date}|{}|{description}", amount.normalize()));
-    let occurrence = batch[..index]
-        .iter()
-        .filter(|other| {
-            clean_id(other.external_id.as_deref()).is_none()
-                && other.date == Some(date)
-                && other.amount.is_some_and(|a| normalize_amount(a) == amount)
-                && normalize_description(other.description.as_deref()) == description
-        })
-        .count();
-    format!("missing:{fingerprint}:{occurrence}")
+    let occurrence = occurrences.entry((date, amount, description)).or_default();
+    let key = format!("missing:{fingerprint}:{occurrence}");
+    *occurrence += 1;
+    key
 }
 
 #[cfg(test)]

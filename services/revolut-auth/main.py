@@ -524,35 +524,37 @@ async def _fetch_transactions(page, device_id, pocket_id,
 
 def _classify_internal_transfers(accounts: List[Dict[str, Any]]) -> None:
     """Classify only transfer legs with a deterministic, cross-pocket mirror."""
+    # Keep full legs only for transfers. A card payment with the same id invalidates
+    # a mirror even when it appears before either transfer.
     by_transaction_id: Dict[str, List[tuple]] = {}
+    other_ids = set()
     for account in accounts:
         account_id = account.get("externalId")
         currency = account.get("currency")
         for transaction in account.get("transactions", []):
             transaction_id = transaction.get("externalId")
-            if transaction_id:
-                by_transaction_id.setdefault(transaction_id, []).append(
-                    (account_id, currency, transaction)
-                )
+            source_type = transaction.pop("_sourceType", None)
+            if not transaction_id:
+                continue
+            if source_type != "TRANSFER":
+                other_ids.add(transaction_id)
+                continue
+            by_transaction_id.setdefault(transaction_id, []).append(
+                (account_id, currency, transaction)
+            )
 
-    for entries in by_transaction_id.values():
-        if len(entries) != 2:
+    for transaction_id, entries in by_transaction_id.items():
+        if len(entries) != 2 or transaction_id in other_ids:
             continue
         (account_a, currency_a, transaction_a), (account_b, currency_b, transaction_b) = entries
         amount_a = transaction_a.get("amount")
         amount_b = transaction_b.get("amount")
         if (account_a != account_b and currency_a == currency_b
                 and transaction_a.get("date") == transaction_b.get("date")
-                and transaction_a.get("_sourceType") == "TRANSFER"
-                and transaction_b.get("_sourceType") == "TRANSFER"
                 and isinstance(amount_a, (int, float)) and amount_a != 0
                 and isinstance(amount_b, (int, float)) and amount_a == -amount_b):
             transaction_a["kind"] = "TRANSFER"
             transaction_b["kind"] = "TRANSFER"
-
-    for account in accounts:
-        for transaction in account.get("transactions", []):
-            transaction.pop("_sourceType", None)
 
 
 def _with_wallet_parents(accounts: List[Dict[str, Any]], wallet_currencies: Dict[str, str],

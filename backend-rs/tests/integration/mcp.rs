@@ -62,6 +62,13 @@ async fn admin_ids(app: &TestApp) -> (i64, i64) {
         .expect("admin user")
 }
 
+fn assert_private_event_stream(response: &reqwest::Response) {
+    let headers = response.headers();
+    assert_eq!(headers["x-accel-buffering"], "no");
+    let cache = headers["cache-control"].to_str().unwrap();
+    assert!(cache.split(',').any(|s| s.trim() == "no-store"), "{cache}");
+}
+
 /// Helper for driving Streamable HTTP sessions cleanly.
 struct StreamableClient {
     http: reqwest::Client,
@@ -147,6 +154,9 @@ impl StreamableClient {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_owned();
+        if content_type.starts_with("text/event-stream") {
+            assert_private_event_stream(&resp);
+        }
         let text = resp.text().await.expect("body text");
         (status, content_type, text)
     }
@@ -738,6 +748,7 @@ async fn streamable_http_get_sse_receives_keep_alive_ping_and_closes_on_delete()
         .await
         .unwrap();
     assert_eq!(sse_resp.status(), StatusCode::OK);
+    assert_private_event_stream(&sse_resp);
     let mut stream = sse_resp.bytes_stream();
 
     let mut seen = String::new();
@@ -834,6 +845,7 @@ async fn sse_transport_drives_full_handshake_tool_call_and_keep_alive_pings() {
             .await
             .unwrap();
         assert_eq!(sse.status(), StatusCode::OK);
+        assert_private_event_stream(&sse);
         let mut stream = sse.bytes_stream();
         let mut buf = String::new();
 
@@ -1708,7 +1720,7 @@ async fn goal_and_insight_tools_lifecycle() {
         .await;
     assert!(nw.is_array());
     let pnl = mcp
-        .call_tool_json(12, "get_profit_and_loss", json!({}))
+        .call_tool_json(12, "get_profit_and_loss", json!({ "accountIds": [acc_id] }))
         .await;
     assert_eq!(
         pnl["total"]
@@ -1729,6 +1741,91 @@ async fn goal_and_insight_tools_lifecycle() {
         .call_tool_ok(15, "get_price", json!({ "ticker": "AAPL" }))
         .await;
     assert_eq!(aapl, "185.5");
+}
+
+#[tokio::test]
+async fn profit_and_loss_defaults_to_the_accounts_that_hold_positions() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("pnl-alice", "pass12345678").await;
+    let livret: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Livret A', 'LIVRET_A', 'EUR', 5000, true, '#111111') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let pea: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'PEA', 'PEA', 'EUR', 0, true, '#222222') RETURNING id",
+    )
+    .bind(mid)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in) VALUES ($1, 'REG', 2, 40)",
+    )
+    .bind(pea)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    picsou::db::query(
+        "INSERT INTO price_snapshot (ticker, date, price_eur) VALUES ('REG', $1, 60)",
+    )
+    .bind(NaiveDate::from_ymd_opt(2026, 1, 15).unwrap())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app.create_access_key(uid, &["dashboard:read"]).await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let dec = |v: &Value| v.to_string().parse::<rust_decimal::Decimal>().unwrap();
+
+    let default = mcp
+        .call_tool_json(2, "get_profit_and_loss", json!({}))
+        .await;
+    assert_eq!(dec(&default["total"]), rust_decimal::Decimal::from(120));
+    assert_eq!(dec(&default["invested"]), rust_decimal::Decimal::from(80));
+    assert_eq!(dec(&default["pnl"]), rust_decimal::Decimal::from(40));
+
+    let explicit = mcp
+        .call_tool_json(3, "get_profit_and_loss", json!({ "accountIds": [livret] }))
+        .await;
+    assert_eq!(dec(&explicit["total"]), rust_decimal::Decimal::from(5000));
+}
+
+#[tokio::test]
+async fn profit_and_loss_is_zero_by_default_when_no_account_holds_positions() {
+    let app = TestApp::builder()
+        .with_admin()
+        .env("MCP_PROTOCOL", "STREAMABLE")
+        .spawn()
+        .await;
+    let (uid, mid) = app.create_member("pnl-bob", "pass12345678").await;
+    picsou::db::query(
+        "INSERT INTO account (member_id, name, type, currency, current_balance, is_manual, color) \
+         VALUES ($1, 'Livret A', 'LIVRET_A', 'EUR', 5000, true, '#111111')",
+    )
+    .bind(mid)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = app.create_access_key(uid, &["dashboard:read"]).await;
+    let (mcp, _) = StreamableClient::connect(&app, &key, "2025-11-25").await;
+    let dec = |v: &Value| v.to_string().parse::<rust_decimal::Decimal>().unwrap();
+
+    let default = mcp
+        .call_tool_json(2, "get_profit_and_loss", json!({}))
+        .await;
+    assert_eq!(dec(&default["total"]), rust_decimal::Decimal::ZERO);
+    assert_eq!(dec(&default["invested"]), rust_decimal::Decimal::ZERO);
+    assert_eq!(dec(&default["pnl"]), rust_decimal::Decimal::ZERO);
+    assert!(default.get("pnlPercent").is_none(), "{default}");
+    assert!(default.get("excludedAccountIds").is_none(), "{default}");
 }
 
 #[tokio::test]

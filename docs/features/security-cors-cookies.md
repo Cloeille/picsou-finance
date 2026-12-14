@@ -1,16 +1,24 @@
 # Feature: CORS & Cookie Security
 
-> Last updated: 2026-11-06 (SSO chain, session re-validation, IdP logout, handshake session and `reauth_proof`; Tomcat is the edge, nginx removed)
+> Last updated: 2026-12-13 (security headers on early responses)
 
 ## Context
 
 Picsou authenticates with HttpOnly JWT cookies. The CORS configuration controls which browser
 origins may make credentialed requests to the API. Getting it wrong either blocks legitimate
 clients or produces confusing silent failures. The standard deployment serves the SPA **and** the
-API from the **same origin** (Spring Boot serves the static build and the API), so normal
+API from the **same origin** (the Rust backend serves both), so normal
 login/setup traffic is same-origin and must never be subject to CORS at all.
 
 ## How it works
+
+### Response headers
+
+The router in `backend-rs/src/http/mod.rs` resolves the request origin before it applies
+security headers. Desktop rejections, oversized anonymous requests, and CORS responses
+receive the same protections as responses from handlers. HSTS still requires both HTTPS
+and an enabled setting. A preflight keeps its own `Access-Control-Max-Age`, and the router
+preserves explicit cache policies and the stricter CSP on logos.
 
 ### CORS — dynamic, fail-closed
 

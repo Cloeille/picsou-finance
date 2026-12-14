@@ -1011,9 +1011,6 @@ export interface SecurityInsight {
  * there is no codegen between them, so adding an exchange means editing both sides in the same
  * change. The credential flags and region codes mirror the adapter's requirements.
  * `CryptoExchangeSyncService` returns 400 for missing or unexpected credentials.
- *
- * KRAKEN is listed but has no backend adapter yet: picking it returns 422 "This exchange isn't
- * supported yet."
  */
 export const SUPPORTED_EXCHANGES = [
   { type: 'BINANCE', requiresApiSecret: true, requiresApiPassphrase: false, regions: [] as readonly string[] },
@@ -1633,6 +1630,21 @@ export type NatixisErrorCode =
 /** Natixis always asks for a code, typed from an SMS, a voice call or an e-mail. */
 export type NatixisAuthInitResponse = SidecarAuthInitResponse<'SMS' | 'VOICE' | 'EMAIL'>
 
+/** La Première Brique: one sign-in call, no second factor; the answer is the session status. */
+export type PremiereBriqueSessionStatus = SidecarSessionStatusOf<PremiereBriqueErrorCode>
+
+export type PremiereBriqueErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'SESSION_EXPIRED'
+  | 'CAPTCHA_BLOCKED'
+  | 'RATE_LIMITED'
+  | 'INVALID_SESSION_STATE'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
 export type CmesSessionStatus = SidecarSessionStatusOf<CmesErrorCode>
 
 export type CmesErrorCode =
@@ -1698,14 +1710,11 @@ export type AmexErrorCode =
   | 'INVALID_DATA'
   | 'INTERNAL_ERROR'
 
-export type AmexOtpMethod = 'sms' | 'email'
-
-/** `mfaType` is always `OTP` when a one-time code was sent (SMS or e-mail). */
-export type AmexAuthInitResponse = SidecarAuthInitResponse
-
 export interface AmexWebviewStartResponse {
   processId: string
   status: 'WAITING_LOGIN'
+  /** True when the login runs in a remote browser to show in the panel (Docker), absent on Desktop. */
+  remoteView?: boolean
 }
 
 export interface AmexWebviewStatusResponse {
@@ -2677,6 +2686,14 @@ export interface HoldingClassificationRequest {
   wealthTier: WealthTier | null
   sectorKey: string | null
   countryKey: string | null
+}
+
+/** The price a line follows when it has none of its own (#1034); no target: its own price. */
+export interface PriceAliasResponse {
+  ticker: string
+  target?: string | null
+  /** Whether the caller may change it: the account's owner. */
+  editable: boolean
 }
 
 export interface HoldingClassificationResponse {

@@ -216,6 +216,10 @@ pub enum SidecarBank {
     /// Natixis always asks for a second factor (SMS, voice call or e-mail code), so no stored
     /// password can log in again unattended: an expired session waits for the saver to reconnect.
     Natixis,
+    /// La Première Brique: e-mail and password with a reCAPTCHA v3 token, no second factor. The
+    /// session is the browser's cookies, rewritten on every read; nothing re-signs in on its own,
+    /// so an expired session waits for the member and a refused reCAPTCHA is never retried.
+    PremiereBrique,
     /// SaxoInvestor: identifier and password, then a code (SMS or authenticator) or an approval in
     /// the Saxo app. The session is the web platform's browser state; no password or code is stored.
     Saxo,
@@ -243,6 +247,7 @@ impl SidecarBank {
         SidecarBank::Corum,
         SidecarBank::Fortuneo,
         SidecarBank::Natixis,
+        SidecarBank::PremiereBrique,
         SidecarBank::Saxo,
         SidecarBank::Sofidy,
         SidecarBank::TradeRepublic,
@@ -264,6 +269,7 @@ impl SidecarBank {
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "FORTUNEO",
             SidecarBank::Natixis => "NATIXIS",
+            SidecarBank::PremiereBrique => "PREMIERE_BRIQUE",
             SidecarBank::Saxo => "SAXO",
             SidecarBank::Sofidy => "SOFIDY",
             SidecarBank::TradeRepublic => "TRADE_REPUBLIC",
@@ -286,6 +292,7 @@ impl SidecarBank {
             SidecarBank::Corum => "CORUM",
             SidecarBank::Fortuneo => "Fortuneo",
             SidecarBank::Natixis => "Natixis Interépargne",
+            SidecarBank::PremiereBrique => "La Première Brique",
             SidecarBank::Saxo => "Saxo",
             SidecarBank::Sofidy => "Sofidy",
             SidecarBank::TradeRepublic => "Trade Republic",
@@ -308,6 +315,7 @@ impl SidecarBank {
             SidecarBank::Corum => "corum-auth",
             SidecarBank::Fortuneo => "fortuneo-auth",
             SidecarBank::Natixis => "natixis-auth",
+            SidecarBank::PremiereBrique => "premiere-brique-auth",
             SidecarBank::Saxo => "saxo-auth",
             SidecarBank::Sofidy => "sofidy-auth",
             SidecarBank::TradeRepublic => "tr-auth",
@@ -815,6 +823,42 @@ impl SidecarBank {
                     "Natixis Interépargne is temporarily unavailable",
                 ),
             ],
+            SidecarBank::PremiereBrique => &[
+                (
+                    InvalidCredentials,
+                    "La Première Brique rejected the e-mail or the password",
+                ),
+                (SessionExpired, "The La Première Brique session expired"),
+                (
+                    CaptchaBlocked,
+                    "La Première Brique's reCAPTCHA refused the sign-in, try again later",
+                ),
+                (
+                    RateLimited,
+                    "La Première Brique is rate-limiting requests, try again later",
+                ),
+                (
+                    InvalidSessionState,
+                    "The stored La Première Brique session is unusable",
+                ),
+                (
+                    PortfolioIncomplete,
+                    "La Première Brique's loans and schedule disagree",
+                ),
+                (
+                    UpstreamFormatChanged,
+                    "The La Première Brique website format changed",
+                ),
+                (
+                    UpstreamUnavailable,
+                    "La Première Brique is temporarily unavailable",
+                ),
+                (InvalidData, "La Première Brique returned invalid loan data"),
+                (
+                    InternalError,
+                    "La Première Brique is temporarily unavailable",
+                ),
+            ],
             SidecarBank::Saxo => &[
                 (InvalidCredentials, "Saxo rejected the credentials"),
                 (InvalidOtp, "Saxo rejected the verification code"),
@@ -986,7 +1030,9 @@ impl SourceSyncResult {
             "bourso" | "cmes" | "cic" | "corum" | "natixis" | "lbp" | "bnp" => {
                 matches!(code, Some("SESSION_EXPIRED" | "INVALID_CREDENTIALS"))
             }
-            "louve" => matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE")),
+            "louve" | "premiere-brique" => {
+                matches!(code, Some("SESSION_EXPIRED" | "INVALID_SESSION_STATE"))
+            }
             "bourse-direct" | "amundi" | "fortuneo" | "saxo" | "amex" | "simplefin" | "wise" => {
                 code == Some("SESSION_EXPIRED")
             }

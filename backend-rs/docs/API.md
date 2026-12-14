@@ -51,7 +51,7 @@ by the role they play in a portfolio.
 
 ### ExchangeType
 
-`BINANCE` · `KRAKEN` · `MERIA`
+`BINANCE` · `KRAKEN` · `MERIA` · `OKX`
 
 ### FinaryMappingAction
 
@@ -1778,7 +1778,7 @@ rate limiting returns `429`.
 |-------|------|-------------|
 | `type` | `ExchangeType` | `BINANCE` · `KRAKEN` · `MERIA` · `OKX` |
 | `apiKey` | `string` | Exchange API key (required, max 200 chars) |
-| `apiSecret` | `string?` | Exchange API secret (max 300 chars). **Required** for `BINANCE` and `OKX`. Omit for `MERIA`, which authenticates with a single read-only API key. |
+| `apiSecret` | `string?` | Exchange API secret (max 300 chars). **Required** for `BINANCE`, `KRAKEN` and `OKX`. Omit for `MERIA`, which authenticates with a single read-only API key. |
 | `apiPassphrase` | `string?` | Exchange API passphrase (max 200 characters and 347 UTF-8 bytes). **Required** for `OKX`. Omit for other exchanges. |
 | `region` | `string?` | Region code (max 20 characters), trimmed and upper-cased. **Required** for `OKX`: `GLOBAL`, `EEA` or `US`, the entity where the API key was created. Omit for other exchanges. |
 
@@ -1789,7 +1789,7 @@ rate limiting returns `429`.
 | Status | When |
 |--------|------|
 | `400` | Blank API key, missing required secret or passphrase, unexpected secret or passphrase, a passphrase beyond the UTF-8 byte limit, or a missing, unknown or unexpected region. When the adapter declares regions, region errors list the allowed codes. |
-| `422` | Request validation failure (`errors` map), an unsupported exchange (`KRAKEN`), a failed connection test, or a failed immediate sync. For OKX, the response `code` is `OKX_REGION_MISMATCH` for error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn. |
+| `422` | Request validation failure (`errors` map), a failed connection test, or a failed immediate sync. For OKX, the response `code` is `OKX_REGION_MISMATCH` for error `50119`, `OKX_NEGATIVE_BALANCE` for a negative trading balance (a liability), or `OKX_STAKING_RECEIPT_IN_EARN` for BETH or OKSOL held in Earn. |
 
 ---
 
@@ -2549,6 +2549,63 @@ Wise failures), 429
 - **Auth:** Required
 
 **Response `204`.** The token is removed; imported jars and their history are kept.
+
+---
+
+### 16e. La Première Brique — `/api/premiere-brique`
+
+One session per member, kept by the `premiere-brique-auth` sidecar (Camoufox) as the browser's
+cookies, encrypted. Signing in is one call with the LPB e-mail and password; no password is
+stored, and nothing signs in again on its own (LPB's form carries a reCAPTCHA). An import writes
+one `CROWDFUNDING` account per loan still owing capital, one per subscription to a project still
+collecting, and the wallet as a `CHECKING` account. See
+[`docs/features/la-premiere-brique.md`](../../docs/features/la-premiere-brique.md).
+
+#### `POST /api/premiere-brique/auth`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 3 / 15 min
+
+**Request body:**
+```json
+{ "email": "LPB e-mail (required, 3 to 254 characters)", "password": "LPB password (required, at most 200 characters)" }
+```
+
+**Response `200` — `SessionStatusResponse`:** the new session, its first import queued
+(`syncStatus: "QUEUED"`).
+
+**Errors:** 422 (blank or oversized field; also `INVALID_CREDENTIALS`, and `CAPTCHA_BLOCKED`:
+LPB's reCAPTCHA refused the sign-in; try again later), 429, 502
+
+---
+
+#### `POST /api/premiere-brique/sync`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — the shared sync budget
+
+**Response `202` — `SessionStatusResponse`:** the import queued. The scheduled sync queues the
+same import with the stored session.
+
+---
+
+#### `GET /api/premiere-brique/status`
+
+- **Auth:** Required
+
+**Response `200` — `SessionStatusResponse`:** `isActive`, `syncStatus`, `lastSyncStartedAt`,
+`lastSyncCompletedAt` and `lastSyncError` (one of `INVALID_CREDENTIALS`, `SESSION_EXPIRED`,
+`CAPTCHA_BLOCKED`, `RATE_LIMITED`, `INVALID_SESSION_STATE`, `PORTFOLIO_INCOMPLETE`,
+`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`, `INVALID_DATA`, `INTERNAL_ERROR`).
+`SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the session: sign in again.
+
+---
+
+#### `DELETE /api/premiere-brique/session`
+
+- **Auth:** Required
+
+**Response `204`:** the session is forgotten in Picsou; LPB's own session is not signed out.
 
 ---
 

@@ -12,7 +12,7 @@ use rust_decimal::Decimal;
 use super::decimal::{HALF_UP, divide};
 use super::model::{Account, BalanceSnapshot, SnapshotSource};
 use super::prices::PriceRead;
-use super::snapshots::{self, NewSnapshot};
+use super::snapshots;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
 use crate::error::{AppError, AppResult};
@@ -233,28 +233,46 @@ pub async fn reconstruct_snapshots_from_db(
     today: NaiveDate,
     now: DateTime<Utc>,
 ) -> AppResult<usize> {
-    let ledger = transactions::find_by_account_newest_first(&mut *conn, account.id).await?;
+    let ledger = crate::db::query_as::<(NaiveDate, Decimal, String)>(
+        "SELECT date, amount, native_currency FROM \"transaction\" \
+         WHERE account_id = $1 ORDER BY date DESC, id DESC",
+    )
+    .bind(account.id)
+    .fetch_all(&mut *conn)
+    .await?;
     let current = to_eur_or_fail(prices, account.current_balance, &account.currency).await?;
     let stored = snapshots::find_by_account(&mut *conn, account.id).await?;
     let mut ledger_eur = Vec::with_capacity(ledger.len());
-    for tx in &ledger {
-        ledger_eur.push((
-            tx.date,
-            to_eur_or_fail(prices, tx.amount, &tx.native_currency).await?,
-        ));
+    for (date, amount, currency) in ledger {
+        ledger_eur.push((date, to_eur_or_fail(prices, amount, &currency).await?));
     }
 
     let plan = plan_reconstruction(current, &ledger_eur, &stored, today);
-    for id in &plan.delete_ids {
-        snapshots::delete(&mut *conn, *id).await?;
+    if !plan.delete_ids.is_empty() {
+        crate::db::query("DELETE FROM balance_snapshot WHERE account_id = $1 AND id = ANY($2) AND source = 'DERIVED'")
+            .bind(account.id)
+            .bind(&plan.delete_ids)
+            .execute(&mut *conn)
+            .await?;
     }
-    for (date, balance) in &plan.inserts {
-        snapshots::insert(
-            &mut *conn,
-            &NewSnapshot::derived(account.id, *date, *balance, *balance),
-            now,
-        )
-        .await?;
+    // Preserve the planner's order and the enclosing transaction. No FX lookup happens
+    // between removing the old derived rows and writing the replacement history.
+    for days in plan.inserts.chunks(100) {
+        let sql = format!(
+            "INSERT INTO balance_snapshot (account_id,date,balance,invested_amount,created_at,source) VALUES {}",
+            crate::db::values_list(days.len(), 6),
+        );
+        let mut query = crate::db::query(&sql);
+        for &(date, balance) in days {
+            query = query
+                .bind(account.id)
+                .bind(date)
+                .bind(balance)
+                .bind(balance)
+                .bind(now)
+                .bind(SnapshotSource::Derived);
+        }
+        query.execute(&mut *conn).await?;
     }
     Ok(plan.inserts.len())
 }

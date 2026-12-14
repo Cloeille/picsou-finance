@@ -7,13 +7,13 @@ no workflow file.
   sidecars.py --publish        docker.yml's build matrix: the app image, the demo frontend, then every sidecar
   sidecars.py --select         ci.yml: writes `jobs` (the path filters that matched, $CHANGES,
                                without `sidecar` when no sidecar leg is left) and `matrix`
-                               (one leg per affected sidecar and runner architecture) to
+                               (affected services grouped by base and native architecture) to
                                $GITHUB_OUTPUT. $ALL is 'true' when the path filter did not
                                run; $FILES lists the paths the `sidecar` filter matched.
                                $DRAFT is 'true' on a draft pull request, which drops the
                                DRAFT_SKIPPED jobs and the sidecar matrix.
   sidecars.py --desktop        the desktop app's runtime pins, read from the Docker files
-                               (Java, PostgreSQL major, Python, Playwright) and the sidecar list
+                               (PostgreSQL major, Python, Playwright) and the sidecar list
                                with a `desktop` flag. Nothing is copied, so nothing drifts.
 """
 
@@ -62,25 +62,43 @@ def publish_matrix(repository):
 # Camoufox ships its own Firefox build per architecture: those sidecars also run on
 # a native ARM64 runner, which QEMU cannot stand in for.
 RUNNERS = {"x86_64": "ubuntu-latest", "aarch64": "ubuntu-24.04-arm"}
+# Bound the work on a single runner, including when a failed job is retried.
+BATCH_SIZE = 4
 
 
 def select(every, files):
-    """The CI matrix legs for the sidecars a change can affect: those whose folder
-    changed, or all of them when the change is elsewhere (services/base, .github)."""
+    """Filter before grouping so a single connector edit never pulls in its neighbours."""
     folder = re.compile(r"services/([^/]+-auth)/.+")
     matches = [folder.fullmatch(path) for path in files]
     changed = None if every or not all(matches) else {match.group(1) for match in matches}
+    groups = {}
+    for sidecar in inventory():
+        service, base = sidecar["service"], sidecar["base"]
+        if changed is not None and service not in changed:
+            continue
+        # CI joins service names with spaces and passes each one to make and Docker.
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*-auth", service):
+            sys.exit(f"invalid sidecar name: {service!r}")
+        for arch in RUNNERS:
+            if arch == "x86_64" or base == "camoufox":
+                groups.setdefault((base, arch), []).append(service)
     return [
-        {**sidecar, "arch": arch, "runner": runner}
-        for sidecar in inventory()
-        if changed is None or sidecar["service"] in changed
-        for arch, runner in RUNNERS.items()
-        if arch == "x86_64" or sidecar["base"] == "camoufox"
+        {"base": base, "arch": arch, "runner": RUNNERS[arch], "services": services[i:i + BATCH_SIZE]}
+        for (base, arch), services in groups.items()
+        for i in range(0, len(services), BATCH_SIZE)
     ]
 
 
 # Camoufox sidecars need a headful browser (Xvfb in Docker): not in the desktop app v1.
 DESKTOP_EXCLUDED_BASES = {"camoufox"}
+# amex-auth is on the python base but needs Firefox, Xvnc and POSIX process groups. The desktop app
+# serves AMEX natively through its WebView bridge (`webview_bank::PROVIDED_SERVICES`), so it never
+# bundles or runs this sidecar, and the macOS and Windows runs skip it.
+DESKTOP_EXCLUDED_SERVICES = {"amex-auth"}
+
+
+def desktop_served(sidecar):
+    return sidecar["base"] not in DESKTOP_EXCLUDED_BASES and sidecar["service"] not in DESKTOP_EXCLUDED_SERVICES
 
 
 def _pin(path, pattern):
@@ -97,7 +115,7 @@ def desktop_manifest():
         "python": _pin("services/base/Dockerfile", r"(?m)^FROM python:(\d+\.\d+)-\S+ AS python$"),
         "playwright": _pin("services/base/requirements-chromium.txt", r"(?m)^playwright==(\S+)$"),
         "sidecars": [
-            {"service": s["service"], "base": s["base"], "desktop": s["base"] not in DESKTOP_EXCLUDED_BASES}
+            {"service": s["service"], "base": s["base"], "desktop": desktop_served(s)}
             for s in inventory()
         ],
     }

@@ -59,13 +59,16 @@ jobs:
       actions: read
     strategy:
       fail-fast: false
+      # Rust is first in the selector and dominates full scans. Run the
+      # shorter analyses alongside it. Keep non-Rust selections parallel.
+      max-parallel: ${{ contains(needs.select.outputs.matrix, '"rust"') && 2 || 3 }}
       matrix:
         include: ${{ fromJSON(needs.select.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -82,6 +85,6 @@ jobs:
               # Integration tests seed fixed fake passwords and keys; scanning them only
               # yields hard-coded-credential false positives.
               - 'backend-rs/tests/**'
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}

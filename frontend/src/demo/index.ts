@@ -235,6 +235,20 @@ handlers.set(key('POST', '/analysis/security-profiles/refresh'), () => ({
   alreadyRunning: false,
 }))
 
+// Price aliases (#1034): kept in memory like the classifications, until reload.
+const demoPriceAliases = new Map<string, string>()
+handlers.set(key('GET', '/accounts/:id/holdings/:ticker/price-alias'), (_config, { ticker }) => ({
+  ticker: ticker.toUpperCase(),
+  target: demoPriceAliases.get(ticker.toUpperCase()) ?? null,
+  editable: true,
+}))
+handlers.set(key('PUT', '/accounts/:id/holdings/:ticker/price-alias'), (config, { ticker }) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const target = typeof body.target === 'string' ? body.target.trim().toUpperCase() : ''
+  if (target) demoPriceAliases.set(ticker.toUpperCase(), target)
+  else demoPriceAliases.delete(ticker.toUpperCase())
+  return { ticker: ticker.toUpperCase(), target: target || null, editable: true }
+})
 handlers.set(key('GET', '/accounts/:id/holdings/:ticker/classification'), (_config, { ticker }) => {
   const saved = demoClassifications.get(ticker.toUpperCase())
   return {
@@ -1838,6 +1852,23 @@ handlers.set(key('POST', '/amex/webview/cancel/:processId'), () => ({
 }))
 handlers.set(key('GET', '/corum/status'), () => demoIdleSidecar)
 handlers.set(key('GET', '/sofidy/status'), () => demoIdleSidecar)
+// La Première Brique — one sign-in call, no second factor: Connect ends on an active session.
+let demoPremiereBriqueStatus: Record<string, unknown> = demoIdleSidecar
+const activateDemoPremiereBrique = () => {
+  const now = new Date().toISOString()
+  demoPremiereBriqueStatus = {
+    ...demoIdleSidecar, isActive: true, syncStatus: 'SUCCESS', lastSyncStartedAt: now, lastSyncCompletedAt: now,
+  }
+  return demoPremiereBriqueStatus
+}
+handlers.set(key('GET', '/premiere-brique/status'), () => demoPremiereBriqueStatus)
+handlers.set(key('POST', '/premiere-brique/auth'), activateDemoPremiereBrique)
+handlers.set(key('POST', '/premiere-brique/sync'), () =>
+  (demoPremiereBriqueStatus.isActive ? activateDemoPremiereBrique() : demoPremiereBriqueStatus))
+handlers.set(key('DELETE', '/premiere-brique/session'), () => {
+  demoPremiereBriqueStatus = demoIdleSidecar
+  return null
+})
 handlers.set(key('GET', '/louve/status'), () => ({ connected: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/degiro/status'), () => ({ isActive: false, status: null, lastSyncedAt: null }))
 handlers.set(key('GET', '/finary/status'), () => ({

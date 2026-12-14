@@ -343,9 +343,21 @@ pub async fn quick_start(
         None,
     )
     .await?;
-    settings::upsert(&mut tx, settings::SETUP_STATE, "COMPLETE").await?;
+    settings::upsert(
+        &mut tx,
+        settings::SETUP_STATE,
+        "COMPLETE",
+        state.clock.now(),
+    )
+    .await?;
     categorize::ensure_seeded_on(&mut tx.as_handle(), user.member_id, state.clock.now()).await?;
-    settings::upsert(&mut tx, settings::DESKTOP_LOCK_ENABLED, "false").await?;
+    settings::upsert(
+        &mut tx,
+        settings::DESKTOP_LOCK_ENABLED,
+        "false",
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     tracing::info!("setup.admin.created role=ADMIN");
     setup::mark_complete_cached(&state);
@@ -517,11 +529,12 @@ pub async fn update_lock(
             ));
         }
         user.token_version = crate::db::query_scalar(
-            "UPDATE app_user SET password_hash = $1, token_version = token_version + 1, updated_at = now() \
+            "UPDATE app_user SET password_hash = $1, token_version = token_version + 1, updated_at = $3 \
              WHERE id = $2 RETURNING token_version",
         )
         .bind(&hash)
         .bind(user.id)
+        .bind(state.clock.now())
         .fetch_one(&mut tx)
         .await?;
         crate::db::query(
@@ -531,7 +544,13 @@ pub async fn update_lock(
         .bind(user.id)
         .execute(&mut tx)
         .await?;
-        settings::upsert(&mut tx, settings::DESKTOP_LOCK_ENABLED, "true").await?;
+        settings::upsert(
+            &mut tx,
+            settings::DESKTOP_LOCK_ENABLED,
+            "true",
+            state.clock.now(),
+        )
+        .await?;
         tx.commit().await?;
 
         audit::record(
@@ -581,7 +600,13 @@ pub async fn update_lock(
             "Disable two-factor authentication before turning off Desktop password lock.",
         ));
     }
-    settings::upsert(&mut tx, settings::DESKTOP_LOCK_ENABLED, "false").await?;
+    settings::upsert(
+        &mut tx,
+        settings::DESKTOP_LOCK_ENABLED,
+        "false",
+        state.clock.now(),
+    )
+    .await?;
     tx.commit().await?;
     audit::record(
         &state,

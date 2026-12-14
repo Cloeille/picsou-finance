@@ -24,8 +24,15 @@ export function AppLayout() {
         className="flex min-w-0 flex-1 flex-col overflow-hidden pb-[calc(5rem+env(safe-area-inset-bottom))] outline-none md:pb-0">
         <DegradedModeBanner />
         {/* Mobile: main stops where the fixed bottom nav starts (64px bar + bottom-4 + safe area);
-            the p-4 gutter matches the nav's inset-x-4 and keeps the last card off its edge. */}
-        <div className="flex flex-1 flex-col overflow-auto p-4 md:px-6 md:py-[var(--main-content-pad-y)] lg:px-8">
+            the p-4 gutter matches the nav's inset-x-4 and keeps the last card off its edge.
+            This is the only element that scrolls the page. `relative` makes it the containing
+            block of absolutely positioned content (sr-only labels and tables): without it they
+            are placed against the window and, below the fold, stretch the document, which then
+            scrolls too (e2e/app-shell-scroll.spec.ts). tabIndex={-1} lets a click on the content
+            focus this element rather than <main>, which does not scroll, so the arrow, Page and
+            space keys scroll the page: with no scrollbar drawn, they are the keyboard's only way. */}
+        <div tabIndex={-1}
+          className="relative flex flex-1 flex-col overflow-auto p-4 outline-none md:px-6 md:py-[var(--main-content-pad-y)] lg:px-8">
           <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col">
             <DesktopUpdateBanner />
             <Outlet />

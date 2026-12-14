@@ -141,7 +141,7 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
 
     let sources: Vec<&str> = results.iter().map(|r| r.source.as_str()).collect();
     assert_eq!(sources, CANONICAL_ORDER);
-    assert_eq!(results.len(), 25);
+    assert_eq!(results.len(), 26);
 
     // Revolut precedes Enable Banking; Saxo is last; DEGIRO is skipped without calling its hook.
     assert_eq!(results[0].source, "revolut");
@@ -150,8 +150,8 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
     assert_eq!(results[16].source, "degiro");
     assert_eq!(results[16].status, SyncStatus::Skipped);
     assert_eq!(results[16].message, "Unattended DEGIRO sync is disabled");
-    assert_eq!(results[23].source, "louve");
-    assert_eq!(results[24].source, "saxo");
+    assert_eq!(results[24].source, "louve");
+    assert_eq!(results[25].source, "saxo");
 
     assert!(
         !sidecars.calls().contains(&"degiro"),
@@ -173,6 +173,7 @@ async fn resync_scheduled_runs_canonical_order_and_skips_degiro() {
             "natixis",
             "lbp",
             "bnp",
+            "premiere-brique",
             "saxo",
         ]
     );
@@ -226,7 +227,7 @@ async fn resync_for_user_includes_degiro_and_filters_in_canonical_order() {
     let mid = member_id(&app).await;
 
     let full = member_sync::resync_for_user(&app.state, mid, None).await;
-    assert_eq!(full.len(), 25);
+    assert_eq!(full.len(), 26);
     let degiro = full.iter().find(|r| r.source == "degiro").unwrap();
     assert_eq!(degiro.status, SyncStatus::Synced);
     assert!(sidecars.calls().contains(&"degiro"));

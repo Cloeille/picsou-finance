@@ -166,6 +166,39 @@ fn external_ids(rows: &[Transaction]) -> Vec<&str> {
 }
 
 #[tokio::test]
+async fn skipped_currencies_keep_their_slot_in_idless_keys_on_replay() {
+    let f = Fixture::new().await;
+    let account = f.account().await;
+    let ctx = f.context().await;
+    let mut other = sidecar(None, "Coffee", "-3.50", None, None);
+    other.currency = Some("USD".to_owned());
+    let payment = sidecar(None, "Coffee", "-3.5", None, None);
+    let batch = [other, payment.clone(), payment];
+    assert_eq!(
+        f.import(&account, &batch, &ctx, SidecarProvider::Bnp).await,
+        2
+    );
+    assert_eq!(
+        f.import(&account, &batch, &ctx, SidecarProvider::Bnp).await,
+        0
+    );
+    let rows = f.rows(&account).await;
+    let mut suffixes: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            r.external_transaction_id
+                .as_deref()
+                .unwrap()
+                .rsplit(':')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    suffixes.sort();
+    assert_eq!(suffixes, ["1", "2"]);
+}
+
+#[tokio::test]
 async fn resync_with_stable_provider_id_imports_only_once() {
     let f = Fixture::new().await;
     let account = f.account().await;

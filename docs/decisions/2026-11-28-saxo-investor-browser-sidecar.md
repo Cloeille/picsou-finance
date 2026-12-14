@@ -25,7 +25,7 @@ carry no Authorization header.
    `/initiate` types the identifier and password, `/complete` takes the six-digit code (or no code
    for an app approval, waited for up to 120 s), `/accounts` reads the portfolio. The identifier,
    password and code are never stored; the session is Playwright's storage state plus the
-   platform's sessionStorage, encrypted by the backend in `sidecar_session` (bank `SAXO`, V167).
+   platform's sessionStorage, encrypted by the backend in `sidecar_session` (bank `SAXO`, V171).
 2. **The sign-in signal is the platform's traffic, not its screens**: a successful OpenAPI call
    that carries a bearer, or any successful portfolio (`/port/`) call, under one of the two known
    bases. It gives the base and the Authorization header the data calls repeat.
@@ -47,8 +47,8 @@ carry no Authorization header.
    figure alone.
 6. **The backend side is a Bourse Direct-shaped connector**: `/api/saxo/*`, the shared login
    `flow`, a `SyncTemplate` queued import, strict all-or-nothing validation, then
-   `sidecar::portfolio::write` (`saxo_<AccountKey>`, `COMPTE_TITRES`, or `PEA` when Saxo names the
-   account so).
+   `sidecar::portfolio::write` (`saxo_<AccountKey>`, `COMPTE_TITRES`, or `PEA` when its
+   `AccountSubType` is a PEA or PEA-PME; the account's name is never read).
 
 ## Alternatives considered
 
@@ -91,8 +91,8 @@ the shape Saxo documents.
 ## Consequences
 
 - `services/saxo-auth` (Chromium), the `saxo` Compose profile in both stacks, `SAXO_AUTH_URL` in
-  `sidecars.tsv` (dev port 8018), the Helm value, the admin instance status.
-- V167 (PostgreSQL) and SQLite V14 (table rebuild, `skipped_accounts` kept) add `SAXO` to the `sidecar_session` CHECKs.
+  `sidecars.tsv` (dev port 8020), the Helm value, the admin instance status.
+- V171 (PostgreSQL) and SQLite V18 (table rebuild from the V17 shape) add `SAXO` to the `sidecar_session` CHECKs.
 - `SidecarBank::Saxo`, the `saxo` source in the member sync and MCP broker tools, the Saxo tab,
   Add Account entry and Sync All row.
 

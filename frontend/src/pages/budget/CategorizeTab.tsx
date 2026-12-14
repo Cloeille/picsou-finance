@@ -173,7 +173,6 @@ const InboxRow = memo(function InboxRow({
 }: InboxRowProps) {
   const { t } = useTranslation()
   const categorize = useCategorize()
-  const qc = useQueryClient()
 
   const [categoryId, setCategoryId] = useState<string>('')
 
@@ -196,7 +195,6 @@ const InboxRow = memo(function InboxRow({
       {
         onSuccess: () => {
           onClearRulePayload(tx.id)
-          void qc.invalidateQueries({ queryKey: ['budget', 'rules'] })
         },
       }
     )
