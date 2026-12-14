@@ -2621,3 +2621,384 @@ async fn loan_details_that_cannot_be_read_hold_up_nothing_else() {
         "{\"cookies\":[\"refreshed\"]}"
     );
 }
+
+#[tokio::test]
+async fn every_loan_is_stored_with_its_schedule_and_read_through_its_account() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let loans: Value = client
+        .get(&format!("/api/accounts/{id}/loans"))
+        .send()
+        .await
+        .json();
+    assert_eq!(loans.as_array().map(Vec::len), Some(2), "{loans}");
+    let (alpha, beta) = (&loans[0], &loans[1]);
+    let figure = |loan: &Value, field: &str| loan[field].as_f64();
+    assert_eq!(alpha["name"], "Projet Alpha");
+    assert_eq!(alpha["provider"], "PREMIERE_BRIQUE");
+    assert_eq!(alpha["collectedOn"], "2025-01-10");
+    assert_eq!(
+        [
+            "ratePercent",
+            "investedEur",
+            "capitalRepaidEur",
+            "remainingEur",
+            "interestEur",
+            "gainEur",
+            "gainPercent"
+        ]
+        .map(|f| figure(alpha, f)),
+        // 50 of interest and a bonus of 5, which counts as interest.
+        [10.5, 1000.0, 400.0, 600.0, 55.0, 55.0, 5.5].map(Some),
+        "{alpha}"
+    );
+    assert_eq!(alpha["bonusEur"].as_f64(), Some(5.0));
+    // The January instalment is past due and unpaid; a running loan has realized nothing yet.
+    assert_eq!(
+        (&alpha["state"], &beta["state"]),
+        (&json!("LATE"), &json!("FINISHED"))
+    );
+    assert_eq!(alpha["late"], true);
+    assert_eq!(alpha["nextDueOn"], "2026-01-01");
+    // Late since its unpaid January instalment, the one overdue.
+    assert_eq!(alpha["lateSince"], "2026-01-01");
+    assert_eq!(alpha["overdueCount"], 1);
+    assert!(loans[1].get("lateSince").is_none(), "{}", loans[1]);
+    // The ticker is the one of the loan's line in the account: the link is exact.
+    let line = lines(&app).await;
+    assert_eq!(line.len(), 1, "{line:?}");
+    assert_eq!(alpha["ticker"], line[0].0.as_str());
+    assert!(
+        loans[1].get("ticker").is_none(),
+        "a repaid loan has no line"
+    );
+    assert!(alpha.get("realizedEur").is_none(), "{alpha}");
+    // Finished: 500 back + 63 of interest (a penalty of 3 included) − 500 lent.
+    assert_eq!(beta["repaid"], true);
+    assert_eq!(
+        [
+            "remainingEur",
+            "interestEur",
+            "penaltyEur",
+            "realizedEur",
+            "gainEur"
+        ]
+        .map(|f| figure(beta, f)),
+        [0.0, 63.0, 3.0, 63.0, 63.0].map(Some),
+        "{beta}"
+    );
+
+    let detail: Value = client
+        .get(&format!("/api/accounts/{id}/loans/{}", alpha["id"]))
+        .send()
+        .await
+        .json();
+    let schedule = detail["instalments"].as_array().unwrap();
+    assert_eq!(schedule.len(), 4, "{detail}");
+    assert_eq!(schedule[0]["paidOn"], "2025-11-01");
+    assert_eq!(
+        (
+            schedule[0]["interestEur"].as_f64(),
+            schedule[0]["bonusEur"].as_f64()
+        ),
+        (Some(55.0), Some(5.0)),
+        "an instalment's interest includes its bonus"
+    );
+    assert_eq!(schedule[1]["overdue"], true);
+    assert_eq!(detail["gainEur"].as_f64(), Some(55.0));
+
+    // Within 12 months: the overdue January one and June's; June 2027 is too far.
+    let upcoming: Value = client
+        .get(&format!("/api/accounts/{id}/instalments/upcoming"))
+        .send()
+        .await
+        .json();
+    let due: Vec<(&str, bool)> = upcoming
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["dueOn"].as_str().unwrap(), i["overdue"] == true))
+        .collect();
+    assert_eq!(
+        due,
+        [("2026-01-01", true), ("2026-06-01", false)],
+        "{upcoming}"
+    );
+    let wider = client
+        .get(&format!(
+            "/api/accounts/{id}/instalments/upcoming?months=24"
+        ))
+        .send()
+        .await;
+    assert_eq!(wider.json().as_array().map(Vec::len), Some(3));
+    for months in ["0", "121", "-1", "abc"] {
+        let refused = client
+            .get(&format!(
+                "/api/accounts/{id}/instalments/upcoming?months={months}"
+            ))
+            .send()
+            .await;
+        assert_eq!(refused.status, 400, "months={months}");
+        assert!(refused.json()["detail"].is_string(), "months={months}");
+    }
+
+    // Another member reads none of it.
+    let (other, _) = super::support::member(&app, "other-member").await;
+    for path in [
+        format!("/api/accounts/{id}/loans"),
+        format!("/api/accounts/{id}/loans/{}", alpha["id"]),
+        format!("/api/accounts/{id}/instalments/upcoming"),
+    ] {
+        assert_eq!(other.get(&path).send().await.status, 404, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_loan_a_later_read_omits_is_neither_late_nor_due() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    // A later import.
+    app.clock.advance(std::time::Duration::from_secs(60));
+    answer(&sidecar, "/portfolio", only_beta()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let loans: Value = client
+        .get(&format!("/api/accounts/{id}/loans"))
+        .send()
+        .await
+        .json();
+    assert_eq!(loans.as_array().map(Vec::len), Some(2), "{loans}");
+    let alpha = &loans[0];
+    assert_eq!(alpha["name"], "Projet Alpha");
+    assert_eq!(alpha["interestEur"].as_f64(), Some(55.0));
+    // Its scheduled instalments went, so none turns overdue unread.
+    assert_eq!(alpha["late"], false, "{alpha}");
+    assert!(alpha.get("nextDueOn").is_none(), "{alpha}");
+    // Not in the last export: stale, but still keyed to its line for the screen to check.
+    assert_eq!(
+        (&alpha["stale"], &loans[1]["stale"]),
+        (&json!(true), &json!(false))
+    );
+    assert!(alpha["ticker"].is_string(), "{alpha}");
+    let upcoming: Value = client
+        .get(&format!("/api/accounts/{id}/instalments/upcoming"))
+        .send()
+        .await
+        .json();
+    assert_eq!(upcoming, json!([]));
+}
+
+#[tokio::test]
+async fn past_zero_instalments_of_a_loan_not_in_extension_are_not_due() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Interest capitalised: the schedule lists zero instalments LPB does not ask for, some
+    // already past, and the loan never went into extension.
+    let mut body = snapshot(
+        vec![loan("L1", "Projet Delta", "1000", "1000")],
+        "0",
+        Some(vec![]),
+    );
+    body["instalments"] = json!([
+        instalment("Projet Delta", 1, false, "2025-11-01", ["0", "0", "0", "0"]),
+        instalment("Projet Delta", 2, false, "2026-01-01", ["0", "0", "0", "0"]),
+        instalment(
+            "Projet Delta",
+            3,
+            false,
+            "2026-06-01",
+            ["1000", "120", "0", "0"]
+        ),
+    ]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let loans: Value = client
+        .get(&format!("/api/accounts/{id}/loans"))
+        .send()
+        .await
+        .json();
+    assert_eq!(loans[0]["late"], false, "{loans}");
+    assert_eq!(loans[0]["nextDueOn"], "2026-06-01");
+    let detail: Value = client
+        .get(&format!("/api/accounts/{id}/loans/{}", loans[0]["id"]))
+        .send()
+        .await
+        .json();
+    assert!(
+        detail["instalments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["overdue"] == false),
+        "{detail}"
+    );
+    let upcoming: Value = client
+        .get(&format!("/api/accounts/{id}/instalments/upcoming"))
+        .send()
+        .await
+        .json();
+    let due: Vec<&str> = upcoming
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["dueOn"].as_str().unwrap())
+        .collect();
+    assert_eq!(due, ["2026-06-01"], "{upcoming}");
+}
+
+#[tokio::test]
+async fn a_late_loan_with_only_zero_instalments_due_owes_nothing_yet() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Interest capitalised, then an extension: LPB lists the loan as late, but asks for nothing yet.
+    let mut body = snapshot(
+        vec![loan("L1", "Projet Delta", "1000", "1000")],
+        "0",
+        Some(vec![]),
+    );
+    body["instalments"] = json!([
+        instalment("Projet Delta", 1, false, "2025-11-01", ["0", "0", "0", "0"]),
+        instalment("Projet Delta", 2, false, "2025-12-01", ["0", "0", "0", "0"]),
+        instalment(
+            "Projet Delta",
+            3,
+            false,
+            "2026-06-01",
+            ["1000", "120", "0", "0"]
+        ),
+    ]);
+    body["instalments"][1]["extended"] = json!(true);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let loans: Value = client
+        .get(&format!("/api/accounts/{id}/loans"))
+        .send()
+        .await
+        .json();
+    let delta = &loans[0];
+    assert_eq!(delta["late"], true, "{delta}");
+    assert_eq!(delta["overdueCount"], 0);
+    assert_eq!(
+        delta["lateSince"], "2025-12-01",
+        "its first instalment in extension"
+    );
+    let upcoming: Value = client
+        .get(&format!("/api/accounts/{id}/instalments/upcoming"))
+        .send()
+        .await
+        .json();
+    let due: Vec<&str> = upcoming
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["dueOn"].as_str().unwrap())
+        .collect();
+    assert_eq!(due, ["2026-06-01"], "{upcoming}");
+}
+
+#[tokio::test]
+async fn a_loan_a_platform_reports_without_a_schedule_reads_with_its_gaps() {
+    // Another platform may give no status, rate, maturity nor schedule: none is required.
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let now = app.state.clock.now();
+    let draft = NewAccount::new(member_id, "Crowdfunding", AccountType::Crowdfunding);
+    let account = accounts::insert(&app.state.db, &draft, now).await.unwrap();
+    picsou::db::query(
+        "INSERT INTO crowdfunding_loan (account_id, provider, product, project_key, name, \
+         invested_eur, capital_repaid_eur, repaid, late, last_synced_at) \
+         VALUES ($1, 'PREMIERE_BRIQUE', 'RENTAL', 'property-42', 'Immeuble', $2, $3, $4, $4, $5)",
+    )
+    .bind(account.id)
+    .bind(d("500"))
+    .bind(Decimal::ZERO)
+    .bind(false)
+    .bind(now)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let loans: Value = client
+        .get(&format!("/api/accounts/{}/loans", account.id))
+        .send()
+        .await
+        .json();
+    let loan = &loans[0];
+    for absent in [
+        "status",
+        "ratePercent",
+        "maturityOn",
+        "lateSince",
+        "nextDueOn",
+    ] {
+        assert!(loan.get(absent).is_none(), "{absent}: {loan}");
+    }
+    assert_eq!(
+        (loan["overdueCount"].as_u64(), loan["remainingEur"].as_f64()),
+        (Some(0), Some(500.0))
+    );
+    let detail: Value = client
+        .get(&format!(
+            "/api/accounts/{}/loans/{}",
+            account.id, loan["id"]
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(detail["instalments"], json!([]));
+}
+
+#[tokio::test]
+async fn an_import_that_skips_the_loans_details_leaves_them_stale_with_their_tickers() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    answer(&sidecar, "/portfolio", two_loans()).await;
+    sync(&app, &client).await;
+    sidecar.reset().await;
+    app.clock.advance(std::time::Duration::from_secs(60));
+    // The lines are written again; the loans' details cannot be read this time.
+    let mut body = two_loans();
+    body["loans"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("capitalRepaidEur");
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+    let id = account(&app, LOANS).await.unwrap().0;
+    let loans: Value = client
+        .get(&format!("/api/accounts/{id}/loans"))
+        .send()
+        .await
+        .json();
+    assert!(
+        loans.as_array().unwrap().iter().all(|l| l["stale"] == true),
+        "{loans}"
+    );
+    // Alpha's line is still in the account: its ticker says which one.
+    let line = lines(&app).await;
+    assert_eq!(loans[0]["ticker"], line[0].0.as_str());
+}

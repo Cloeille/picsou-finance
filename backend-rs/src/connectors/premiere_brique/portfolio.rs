@@ -40,7 +40,7 @@ fn digest(value: &str) -> String {
 }
 
 /// `LPB-OPERATION-<hash of the project key>`: the same project keeps the same line.
-fn loan_ticker((kind, key): &LineKey) -> String {
+pub(super) fn loan_ticker((kind, key): &LineKey) -> String {
     format!("{TICKER_PREFIX}{kind}-{}", digest(key))
 }
 

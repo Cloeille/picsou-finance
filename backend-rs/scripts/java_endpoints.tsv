@@ -21,8 +21,11 @@ GET	/api/accounts/{id}/holdings/{ticker}/classification	AccountController	holdin
 PUT	/api/accounts/{id}/holdings/{ticker}/classification	AccountController	classifyHolding
 GET	/api/accounts/{id}/holdings/{ticker}/price-alias	AccountController	priceAlias
 PUT	/api/accounts/{id}/holdings/{ticker}/price-alias	AccountController	setPriceAlias
+GET	/api/accounts/{id}/instalments/upcoming	CrowdfundingLoanController	upcoming
 GET	/api/accounts/{id}/institution-logo	InstitutionLogoController	logo
 GET	/api/accounts/{id}/loan-summary	AccountController	getLoanSummary
+GET	/api/accounts/{id}/loans	CrowdfundingLoanController	list
+GET	/api/accounts/{id}/loans/{loanId}	CrowdfundingLoanController	detail
 GET	/api/accounts/{id}/ownership	AccountController	getOwnership
 PUT	/api/accounts/{id}/ownership	AccountController	updateOwnership
 GET	/api/accounts/{id}/peer-loan	PeerLoanController	get
