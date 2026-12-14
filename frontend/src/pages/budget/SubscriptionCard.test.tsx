@@ -152,4 +152,32 @@ describe('SubscriptionCard', () => {
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     )
   })
+
+  it('refuses to save while the date field shows text that is not a date', () => {
+    // getLocale() reads <html lang>; day-first is how the field's users type dates.
+    document.documentElement.lang = 'fr'
+    render(<SubscriptionCard series={series({ status: 'CONFIRMED' })} />)
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'common.actionsFor:Netflix' }),
+      { button: 0, ctrlKey: false },
+    )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
+
+    const due = screen.getByLabelText('budget.recurring.nextDue')
+    const save = screen.getByRole('button', { name: 'common.save' })
+    // 31 February never parses, so the field keeps the old ISO date: saving would store
+    // 2026-12-01 while the screen shows another date.
+    fireEvent.change(due, { target: { value: '31/02/2027' } })
+    expect(save).toBeDisabled()
+    fireEvent.click(save)
+    expect(mocks.updateMutate).not.toHaveBeenCalled()
+
+    fireEvent.change(due, { target: { value: '28/02/2027' } })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    expect(mocks.updateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ nextDueDate: '2027-02-28' }) }),
+      expect.anything(),
+    )
+  })
 })

@@ -311,10 +311,13 @@ export function useRecurringCalendar(horizonDays = 60) {
   })
 }
 
+// The activity feed is computed from the current series (label, amount, status), so every
+// series mutation can change it: an edit renames or reprices an entry, a delete or ignore
+// removes one. Refresh it with the list and the calendar, as detect and undo already do.
 function useRecurringMutation<TArgs>(fn: (args: TArgs) => Promise<unknown>) {
   return useInvalidatingMutation({
     mutationFn: fn,
-    invalidates: [['budget', 'recurring'], ['budget', 'calendar']],
+    invalidates: [['budget', 'recurring'], ['budget', 'calendar'], ['budget', 'activity']],
   })
 }
 

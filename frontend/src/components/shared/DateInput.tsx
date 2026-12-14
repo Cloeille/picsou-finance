@@ -10,6 +10,12 @@ interface DateInputProps {
   value: string
   /** Emits an ISO `yyyy-MM-dd` string, or `''` when cleared. */
   onChange: (iso: string) => void
+  /**
+   * Told whether the typed text is a usable value (a real date, or empty) after each keystroke.
+   * `onChange` stays silent on text that does not parse, so `value` keeps the last good date;
+   * a form that saves `value` needs this to refuse saving while the field shows something else.
+   */
+  onValidityChange?: (valid: boolean) => void
   id?: string
   min?: string
   required?: boolean
@@ -73,6 +79,7 @@ function formatDateTyping(raw: string, prev: string, sep: string): string {
 export function DateInput({
   value,
   onChange,
+  onValidityChange,
   id,
   min,
   required,
@@ -125,6 +132,7 @@ export function DateInput({
     if (next.trim() === '') {
       setLastEmitted('')
       onChange('')
+      onValidityChange?.(true)
       return
     }
     const iso = parseDate(next, getLocale(), dateFormat)
@@ -132,6 +140,7 @@ export function DateInput({
       setLastEmitted(iso)
       onChange(iso)
     }
+    onValidityChange?.(iso !== null)
   }
 
   // Settle the text into the canonical display once the user leaves the field. The resync above

@@ -163,4 +163,19 @@ describe('DateInput', () => {
     fireEvent.change(input, { target: { value: '1' } })
     expect(input.value).toBe('1')
   })
+
+  // onChange stays silent on text that does not parse, so a form can only tell "unchanged" from
+  // "invalid" through this callback.
+  it('reports whether the typed text is a usable date', () => {
+    const onValidityChange = vi.fn()
+    render(<DateInput value="2026-12-01" onChange={() => {}} onValidityChange={onValidityChange} />)
+    const input = field()
+
+    fireEvent.change(input, { target: { value: '31/02/2027' } })
+    expect(onValidityChange).toHaveBeenLastCalledWith(false)
+    fireEvent.change(input, { target: { value: '28/02/2027' } })
+    expect(onValidityChange).toHaveBeenLastCalledWith(true)
+    fireEvent.change(input, { target: { value: '' } })
+    expect(onValidityChange).toHaveBeenLastCalledWith(true)
+  })
 })

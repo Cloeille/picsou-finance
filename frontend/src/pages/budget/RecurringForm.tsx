@@ -42,6 +42,9 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
   const [amount, setAmount] = useState(editing ? String(editing.expectedAmount) : '')
   const [cadence, setCadence] = useState<RecurringCadence>(editing?.cadence ?? 'MONTHLY')
   const [nextDueDate, setNextDueDate] = useState(editing?.nextDueDate ?? '')
+  // False while the date field shows text that is not a date (31/02/2027): nextDueDate still
+  // holds the last good date then, and saving would quietly keep it.
+  const [dueDateValid, setDueDateValid] = useState(true)
   const [categoryId, setCategoryId] = useState<number | ''>(editing?.categoryId ?? '')
 
   const parsedAmount = parseAmount(amount)
@@ -52,8 +55,10 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
     (c) => !c.archived || (editing != null && c.id === editing.categoryId),
   )
 
+  const canSave = label.trim() !== '' && amountValid && dueDateValid
+
   function submit() {
-    if (label.trim() === '' || !amountValid) return
+    if (!canSave) return
     // Every field is sent, empty ones as undefined: the backend PUT clears what is left out,
     // which is how an edit removes a counterparty, a due date or a category.
     const data = {
@@ -108,7 +113,8 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
           <div className="grid grid-cols-2 items-end gap-4">
             <div className="space-y-2">
               <Label htmlFor="rec-due">{t('budget.recurring.nextDue')}</Label>
-              <DateInput id="rec-due" value={nextDueDate} onChange={setNextDueDate} />
+              <DateInput id="rec-due" value={nextDueDate} onChange={setNextDueDate}
+                onValidityChange={setDueDateValid} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="rec-cat">{t('budget.recurring.category')}</Label>
@@ -134,7 +140,7 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
             {t('common.cancel')}
           </Button>
           <Button onClick={submit}
-            disabled={mutation.isPending || label.trim() === '' || !amountValid}>
+            disabled={mutation.isPending || !canSave}>
             {mutation.isPending ? t('common.loading') : t('common.save')}
           </Button>
         </DialogFooter>
