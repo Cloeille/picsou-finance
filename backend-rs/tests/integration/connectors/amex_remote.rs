@@ -1316,3 +1316,118 @@ async fn manual_login_completion_takes_the_member_lock_before_the_session() {
     assert_eq!(done.status, 200, "{}", done.text());
     settle(&app).await;
 }
+
+async fn forgetting_profile(sidecar: &MockServer) -> Arc<Mutex<Vec<std::time::Instant>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&asked);
+    Mock::given(method("POST"))
+        .and(path("/remote/forget"))
+        .respond_with(move |_: &wiremock::Request| {
+            log.lock().unwrap().push(std::time::Instant::now());
+            ResponseTemplate::new(204)
+        })
+        .mount(sidecar)
+        .await;
+    asked
+}
+
+async fn wait_for_post(sidecar: &MockServer, wanted: &str) {
+    for _ in 0..100 {
+        if paths(sidecar, "POST").await.iter().any(|p| p == wanted) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the sidecar never received {wanted}");
+}
+
+/// A disconnect forgets the member's profile on the sidecar. An automatic relogin whose start is
+/// still in flight would create that profile after the forget, and type the credentials into it.
+/// The disconnect therefore waits for the start to be answered, so the forget reaches the
+/// sidecar after the attempt exists and cancels it.
+#[tokio::test]
+async fn a_disconnect_waits_for_an_automatic_relogin_start_before_forgetting_the_profile() {
+    let start_delay = std::time::Duration::from_millis(1500);
+    let sidecar = MockServer::start().await;
+    expiring_accounts(&sidecar).await;
+    let start_asked = Arc::new(Mutex::new(None));
+    let log = Arc::clone(&start_asked);
+    Mock::given(method("POST"))
+        .and(path("/remote/relogin"))
+        .respond_with(move |_: &wiremock::Request| {
+            *log.lock().unwrap() = Some(std::time::Instant::now());
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "processId": "relogin-1", "status": "WAITING_LOGIN" }))
+                .set_delay(start_delay)
+        })
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/remote/status/relogin-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "CANCELLED" })))
+        .mount(&sidecar)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/remote/cancel/relogin-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "cancelled": true })))
+        .mount(&sidecar)
+        .await;
+    let forgotten = forgetting_profile(&sidecar).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    assert_eq!(client.post("/api/amex/sync").send().await.status, 202);
+    wait_for_post(&sidecar, "/remote/relogin").await;
+
+    let cleared = client.delete("/api/amex/session").send().await;
+    assert_eq!(cleared.status, 204, "{}", cleared.text());
+    settle(&app).await;
+
+    let start_asked = start_asked.lock().unwrap().expect("start requested");
+    let forget_asked = *forgotten
+        .lock()
+        .unwrap()
+        .first()
+        .expect("profile forgotten");
+    assert!(
+        forget_asked >= start_asked + start_delay,
+        "the forget reached the sidecar {:?} after the start, before it was answered",
+        forget_asked.duration_since(start_asked)
+    );
+    assert!(session_of(&app, BANK, member_id).await.is_none());
+}
+
+/// A disconnect that lands while the sync is still reading with the expired session leaves the
+/// sync nothing to log in with: no relogin is sent, so no profile is created after the forget.
+#[tokio::test]
+async fn a_disconnect_during_the_read_sends_no_automatic_relogin() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .set_body_json(json!({ "detail": "SESSION_EXPIRED" }))
+                .set_delay(std::time::Duration::from_millis(1500)),
+        )
+        .mount(&sidecar)
+        .await;
+    relogin_attempt(&sidecar, json!({ "status": "DONE", "sessionState": "new" })).await;
+    let forgotten = forgetting_profile(&sidecar).await;
+    let app = docker_app(&sidecar.uri()).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "old").await;
+    assert_eq!(enable(&client).await.status, 200);
+    assert_eq!(client.post("/api/amex/sync").send().await.status, 202);
+    wait_for_post(&sidecar, "/accounts").await;
+
+    let cleared = client.delete("/api/amex/session").send().await;
+    assert_eq!(cleared.status, 204, "{}", cleared.text());
+    settle(&app).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+
+    let posts = paths(&sidecar, "POST").await;
+    assert!(!posts.iter().any(|p| p == "/remote/relogin"), "{posts:?}");
+    assert_eq!(forgotten.lock().unwrap().len(), 1);
+    assert!(session_of(&app, BANK, member_id).await.is_none());
+}

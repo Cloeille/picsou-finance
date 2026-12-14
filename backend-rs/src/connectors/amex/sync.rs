@@ -108,6 +108,10 @@ struct WebviewMaps {
 struct WebviewLogins {
     maps: Mutex<WebviewMaps>,
     write: tokio::sync::Mutex<()>,
+    /// Held while an automatic relogin is started on the sidecar, and by a disconnect around its
+    /// profile deletion: the deletion cannot slip between the relogin's last look at the session
+    /// and the sidecar receiving the start, which would recreate the profile it just removed.
+    relogin_start: tokio::sync::Mutex<()>,
 }
 
 impl WebviewLogins {
@@ -453,6 +457,14 @@ async fn relogin_and_fetch(
         clear_stored_credentials(state, job.session_id, job.member_id, &encrypted).await?;
         return Err(expired.into());
     };
+    // A disconnect deletes the session row, then forgets the member's profile under this lock. The
+    // start is therefore sent only while the row exists, and a disconnect that lands during the
+    // request deletes the profile the start created instead of leaving it, with the login typed.
+    let logins = webview_logins(state);
+    let start_guard = logins.relogin_start.lock().await;
+    if running_credentials(state, job).await?.is_none() {
+        return Err(expired.into());
+    }
     if !state
         .limits
         .try_consume(&policies::AMEX_RELOGIN, &job.member_id.to_string())
@@ -470,6 +482,7 @@ async fn relogin_and_fetch(
         )
         .await;
     drop((login, password));
+    drop(start_guard);
     let process_id = match started {
         Ok(started) => started.process_id.filter(|id| clean(Some(id)).is_some()),
         Err(e) => {
@@ -743,7 +756,10 @@ pub async fn clear_session(state: &AppState, member_id: i64) -> AppResult<bool> 
     for process_id in cancelled_webviews {
         cancel_bridge_webview(state, &process_id).await;
     }
-    forget_remote_profile(state, member_id).await;
+    {
+        let _no_start_in_flight = logins.relogin_start.lock().await;
+        forget_remote_profile(state, member_id).await;
+    }
     Ok(removed)
 }
 
