@@ -110,6 +110,7 @@
 | 2026-12-14 | [Shared controls for direct bank connectors](./decisions/2026-12-14-connector-controls.md) | Active |
 | 2026-12-14 | [Share the scheduled import path for bank connectors](./decisions/2026-12-14-scheduled-sidecars.md) | Active |
 | 2026-12-14 | [Keep a Natixis renewal when plan collection fails](./decisions/2026-12-14-natixis-renewal.md) | Active |
+| 2026-12-14 | [Revolut login through a remote Firefox the member drives, without Camoufox](./decisions/2026-12-14-revolut-remote-browser-login.md) | Proposed |
 | 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | Active |
 
 ## Feature notes
