@@ -46,9 +46,7 @@ fn single_sse_response(payload: &JsonRpcResponse) -> Response {
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/event-stream;charset=UTF-8"),
     );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-    response
+    with_sse_headers(response)
 }
 
 fn accepts_sse(headers: &HeaderMap) -> bool {
@@ -173,7 +171,11 @@ where
 
 fn with_sse_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    // Both session events and single tool results can carry private member data.
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-store"),
+    );
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
     response
 }

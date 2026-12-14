@@ -845,3 +845,72 @@ async fn start_webview_racing_a_disconnect_cancels_the_opened_bank_window() {
     assert_eq!(client.delete("/api/bnp/session").send().await.status, 200);
     sidecar.verify().await;
 }
+
+#[tokio::test]
+async fn verified_cookie_renewal_survives_failed_collection_for_both_brands() {
+    for (brand, domain) in [
+        ("bnp", "mabanque.bnpparibas"),
+        ("hellobank", "www.hellobank.fr"),
+    ] {
+        super::support::check_cookie_renewal(BANK, URL, "/accounts", Some(brand), domain).await;
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_snapshot_keeps_the_renewal_for_the_next_daily_import() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let (_, other) = member(&app, "another").await;
+    store_session(&app, BANK, owner, "original").await;
+    store_session(&app, BANK, other, "unrelated").await;
+    let scheduler = &app.state.jobs.catch_up;
+    scheduler.tick(Some(&app.state)).await;
+    settle(&app).await;
+
+    answer(
+        &sidecar,
+        "/accounts",
+        json!({
+            "brand":"hellobank", "accounts":[], "sessionState":"replacement"
+        }),
+    )
+    .await;
+    let failed = sync(&app, &client).await;
+    assert_eq!(failed["lastSyncError"], "PORTFOLIO_INCOMPLETE");
+    assert_eq!(failed["isActive"], true);
+    assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
+    let unchanged = session_of(&app, BANK, other).await.unwrap();
+    assert_eq!(
+        app.state.crypto.decrypt(&unchanged.session_state).unwrap(),
+        "unrelated"
+    );
+    let stored = session_of(&app, BANK, owner).await.unwrap();
+    assert_ne!(stored.session_state, "replacement");
+
+    // Only the replacement works on the following day. A fresh login, or a
+    // request on behalf of the other member, must not satisfy this mock.
+    sidecar.reset().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/accounts"))
+        .and(wiremock::matchers::body_json(json!({"sessionState":"replacement"})))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "brand":"hellobank", "accounts":[acct("new1", "CURRENT_ACCOUNT", "Compte", "45", None, None, vec![])]
+        })))
+        .mount(&sidecar).await;
+    app.clock.advance(Duration::from_secs(24 * 60 * 60));
+    scheduler.tick(Some(&app.state)).await;
+    settle(&app).await;
+    assert_eq!(
+        status(&app.login_admin().await).await["syncStatus"],
+        "SUCCESS"
+    );
+    let calls = sidecar.received_requests().await.unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|r| r.url.path() == "/accounts"));
+    let imported: Vec<i64> = picsou::db::query_scalar("SELECT member_id FROM account")
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(imported, vec![owner]);
+}

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { useQueryClient } from '@tanstack/react-query'
 import { Receipt } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -37,7 +36,6 @@ function endOfMonth(d: Date) {
 
 export function BudgetTransactionsPage() {
   const { t } = useTranslation()
-  const qc = useQueryClient()
   const navigate = useNavigate()
 
   const [from, setFrom] = useState(() => startOfMonth(new Date()))
@@ -57,15 +55,7 @@ export function BudgetTransactionsPage() {
   const logoUrlFor = useMerchantLogoUrl()
 
   function handleCategorize(txId: number, catId: number) {
-    categorizeMutation.mutate(
-      { id: txId, data: { categoryId: catId, createRule: false } },
-      {
-        onSuccess: () => {
-          qc.invalidateQueries({ queryKey: ['budget'] })
-          refetch()
-        },
-      },
-    )
+    categorizeMutation.mutate({ id: txId, data: { categoryId: catId, createRule: false } })
   }
 
   return (

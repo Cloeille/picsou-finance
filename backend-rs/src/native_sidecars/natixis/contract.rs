@@ -69,6 +69,8 @@ pub(crate) struct CancelRequest {
     pub process_id: String,
 }
 
+pub(super) const MAX_SESSION_LENGTH: usize = 10_000;
+
 #[derive(Debug, Clone)]
 pub(crate) struct PositionsRequest {
     pub session_state: String,
@@ -242,7 +244,8 @@ impl PositionsRequest {
         if !check_no_extra_fields(&map, &["sessionState"]) {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
         }
-        let Some(session_state) = extract_bounded_str(&map, "sessionState", 2, 10_000) else {
+        let Some(session_state) = extract_bounded_str(&map, "sessionState", 2, MAX_SESSION_LENGTH)
+        else {
             return Err(NativeError::new(StatusCode::BAD_REQUEST, "INVALID_DATA"));
         };
         Ok(Self { session_state })

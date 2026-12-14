@@ -8,11 +8,12 @@ PYTHON   ?= $(if $(shell command -v python3 2>/dev/null),python3,python)
 
 .PHONY: help changelog dev db dev-backend dev-frontend format deps test test-backend lint-backend unit-backend integration-backend \
         test-frontend lint-frontend unit-frontend test-e2e test-sidecars test-sidecar-base test-sidecar test-repo build desktop release \
-        new-migration
+        new-migration new-connector
 
 help:
 	@echo "make dev                       PostgreSQL in Docker, backend on :8080, Vite on :5173"
 	@echo "make format                    Prettier on the frontend sources"
+	@echo "make new-connector NAME=x      generate an offline savings connector starter in connector-starters/"
 	@echo "make new-migration NAME=x      scaffold the next PostgreSQL + SQLite migration (REMOTE=origin, or REMOTE=upstream from a fork; DRY_RUN=1, NO_FETCH=1)"
 	@echo "make test                      backend, frontend (unit and e2e), every sidecar"
 	@echo "make test-backend [TEST=name]  backend: fmt, clippy, tests (PostgreSQL 16 on 127.0.0.1:55432, trust), then on SQLite"
@@ -84,6 +85,10 @@ format: | frontend/node_modules
 deps frontend/node_modules:
 	cd frontend && bun install --frozen-lockfile
 
+# Make exports command-line variables. Read NAME in Python so it never becomes shell code.
+new-connector:
+	$(PYTHON) docs/templates/connector/new.py
+
 # --- migrations --------------------------------------------------------------
 
 # Scaffolds the next free PostgreSQL V<n>__<name>.sql and SQLite V<m>__<name>.sql (counting
@@ -133,10 +138,13 @@ unit-frontend: | frontend/node_modules
 test-repo:
 	$(PYTHON) -m unittest discover -s .github/tests $(if $(TEST),-k $(TEST))
 
-# PLAYWRIGHT_DEPS=--with-deps also installs Chromium's system libraries through apt. CI no
-# longer sets it: it installs them only when a headless launch probe fails.
+# PLAYWRIGHT_DEPS=--with-deps also installs Chromium's system libraries through apt.
+# CI already installed and probed the headless shell. A second install pulls full Chromium.
 test-e2e: | frontend/node_modules
-	cd frontend && bunx playwright install $(PLAYWRIGHT_DEPS) chromium && VITE_DEMO_MODE=true bun run test:e2e
+ifneq ($(PLAYWRIGHT_READY),1)
+	cd frontend && bunx playwright install $(PLAYWRIGHT_DEPS) chromium
+endif
+	cd frontend && VITE_DEMO_MODE=true bun run test:e2e
 
 test-sidecars: test-sidecar-base
 	for sidecar in $(SIDECARS); do $(MAKE) --no-print-directory test-sidecar SIDECAR=$$sidecar || exit 1; done

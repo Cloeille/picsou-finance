@@ -3,6 +3,7 @@
 
 pub mod base_url;
 pub mod client;
+pub(crate) mod cookie_renewal;
 pub mod error;
 pub mod flow;
 pub mod jobs;
@@ -10,6 +11,7 @@ pub mod keypad;
 pub mod pending;
 pub mod plans;
 pub mod portfolio;
+pub mod savings;
 pub mod session;
 pub mod template;
 pub mod web;
@@ -17,5 +19,5 @@ pub mod web;
 pub use client::{CallError, RawResponse, SidecarClient, SidecarHttp};
 pub use error::{JobError, JobResult, SyncError};
 pub use session::{NewSession, SidecarSession, SidecarSyncStatus};
-pub use template::{SessionView, SyncJob, SyncStrategy, SyncTemplate};
+pub use template::{SyncJob, SyncStrategy, SyncTemplate};
 pub use web::{AuthInitResponse, SessionStatusResponse, SidecarInitiate, SidecarSessionState};

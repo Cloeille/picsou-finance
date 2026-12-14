@@ -19,8 +19,9 @@ export function ArchiveExportCard() {
   const demoMode = useAppStore((s) => s.demoMode)
   const [searchParams] = useSearchParams()
   // Back from the IdP re-authentication: reopen on the passphrase form, already confirmed.
-  const [resumed] = useState(() => searchParams.get('resume') === 'archive')
-  const [open, setOpen] = useState(resumed)
+  const [dialog, setDialog] = useState<'closed' | 'open' | 'resumed'>(() =>
+    searchParams.get('resume') === 'archive' ? 'resumed' : 'closed',
+  )
 
   if (!isAdmin || demoMode) return null
 
@@ -31,11 +32,15 @@ export function ArchiveExportCard() {
         <CardDescription className="text-sm">{t('settings.archive.cardDescription')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <Button variant="outline" size="sm" onClick={() => setDialog('open')}>
           <DownloadSimple className="size-4" aria-hidden="true" />
           {t('settings.archive.button')}
         </Button>
-        <ExportArchiveDialog open={open} onOpenChange={setOpen} resumed={resumed} />
+        <ExportArchiveDialog
+          open={dialog !== 'closed'}
+          onOpenChange={open => setDialog(open ? 'open' : 'closed')}
+          resumed={dialog === 'resumed'}
+        />
       </CardContent>
     </Card>
   )

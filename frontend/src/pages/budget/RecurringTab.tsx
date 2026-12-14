@@ -1,147 +1,25 @@
 import { useMemo, useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useTranslation } from 'react-i18next'
 import { CalendarCheck, Plus, ArrowsClockwise, Repeat } from '@phosphor-icons/react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { NumericInput } from '@/components/shared/NumericInput'
-import { DateInput } from '@/components/shared/DateInput'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
-  useCategories,
-  useCreateRecurring,
   useDetectRecurring,
   useRecurring,
   useRecurringCalendar,
 } from '@/features/budget/hooks'
 import { signedAmountClass } from '@/lib/money'
-import { formatApiError } from '@/lib/errors'
 import { useMoney } from '@/hooks/use-money'
-import { cn, formatNumber, getLocale, parseAmount, capitalizeFirst } from '@/lib/utils'
+import { cn, formatNumber, getLocale, capitalizeFirst } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
-import type { RecurringCadence } from '@/types/api'
-import { CADENCE_LABEL_KEY } from './budget-meta'
 import { SubscriptionCard } from './SubscriptionCard'
+import { RecurringForm } from './RecurringForm'
 import { ActivityFeed } from './ActivityFeed'
 import { recurringSummary } from './recurring-summary'
-
-const CADENCES: RecurringCadence[] = ['WEEKLY', 'BIWEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY']
-
-function RecurringForm({ open, onOpenChange }: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const { t } = useTranslation()
-  const { data: categories } = useCategories()
-  const createRecurring = useCreateRecurring()
-
-  const [label, setLabel] = useState('')
-  const [counterparty, setCounterparty] = useState('')
-  const [amount, setAmount] = useState('')
-  const [cadence, setCadence] = useState<RecurringCadence>('MONTHLY')
-  const [nextDueDate, setNextDueDate] = useState('')
-  const [categoryId, setCategoryId] = useState<number | ''>('')
-
-  const parsedAmount = parseAmount(amount)
-  const amountValid = amount.trim() !== '' && Number.isFinite(parsedAmount) && parsedAmount !== 0
-
-  function submit() {
-    if (label.trim() === '' || !amountValid) return
-    createRecurring.mutate({
-      label: label.trim(),
-      counterparty: counterparty.trim() || undefined,
-      expectedAmount: parsedAmount,
-      cadence,
-      nextDueDate: nextDueDate || undefined,
-      categoryId: categoryId === '' ? undefined : Number(categoryId),
-    }, { onSuccess: () => onOpenChange(false) })
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{t('budget.recurring.add')}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="rec-label">{t('budget.recurring.label')}</Label>
-            <Input id="rec-label" value={label} onChange={(e) => setLabel(e.target.value)}
-              placeholder="Netflix" />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="rec-cp">{t('budget.recurring.counterparty')}</Label>
-            <Input id="rec-cp" value={counterparty} onChange={(e) => setCounterparty(e.target.value)}
-              placeholder="NETFLIX.COM" />
-          </div>
-          <div className="grid grid-cols-2 items-end gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="rec-amount">{t('budget.recurring.amount')}</Label>
-              <NumericInput id="rec-amount" inputMode="text" value={amount}
-                aria-describedby="rec-amount-hint"
-                onChange={(e) => setAmount(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="rec-cadence">{t('budget.recurring.cadence')}</Label>
-              <NativeSelect id="rec-cadence" value={cadence}
-                onChange={(e) => setCadence(e.target.value as RecurringCadence)}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm">
-                {CADENCES.map((c) => (
-                  <option key={c} value={c}>{t(CADENCE_LABEL_KEY[c])}</option>
-                ))}
-              </NativeSelect>
-            </div>
-          </div>
-          <p id="rec-amount-hint" className="-mt-2 text-sm text-muted-foreground">{t('budget.recurring.amountHint')}</p>
-          <div className="grid grid-cols-2 items-end gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="rec-due">{t('budget.recurring.nextDue')}</Label>
-              <DateInput id="rec-due" value={nextDueDate} onChange={setNextDueDate} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="rec-cat">{t('budget.recurring.category')}</Label>
-              <NativeSelect id="rec-cat" value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm">
-                <option value="">{t('budget.recurring.noCategory')}</option>
-                {(categories ?? []).filter((c) => !c.archived).map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </NativeSelect>
-            </div>
-          </div>
-          {createRecurring.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {formatApiError(createRecurring.error, t, 'common.error')}
-            </p>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}
-            disabled={createRecurring.isPending}>
-            {t('common.cancel')}
-          </Button>
-          <Button onClick={submit}
-            disabled={createRecurring.isPending || label.trim() === '' || !amountValid}>
-            {createRecurring.isPending ? t('common.loading') : t('common.save')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
 
 /** Group upcoming occurrences by `yyyy-MM` for a compact agenda. */
 function useGroupedCalendar(horizonDays: number) {

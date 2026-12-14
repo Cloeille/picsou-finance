@@ -1,6 +1,6 @@
 # Feature: Encrypted archive to move between Docker and desktop
 
-> Last updated: 2026-12-10
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -286,6 +286,11 @@ anyway (401 on an account that is not the one autologin signs in), the password 
 the dialog points to the "Desktop security" lock card to set one first. The file is downloaded as a
 blob under the name of `Content-Disposition` (`picsou-<date>.picsou-archive`); a refusal arrives as
 a blob too, so `exportApi.downloadArchive` reads its JSON back to expose the `code`.
+
+Each opening gets a fresh form, even when it interrupts the previous close animation. The
+passphrase, confirmation, password and TOTP belong to that form. Only the opening on return
+from the identity provider starts confirmed. A previous download can finish in the background
+without closing the new form.
 
 ### Key files
 

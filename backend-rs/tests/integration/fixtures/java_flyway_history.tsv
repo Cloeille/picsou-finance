@@ -161,4 +161,8 @@
 161	165	ibkr trade history	SQL	V165__ibkr_trade_history.sql	-198952618	t
 162	166	yomoni connection	SQL	V166__yomoni_connection.sql	1440888989	t
 163	167	price alias	SQL	V167__price_alias.sql	1897999820	t
-164	168	amex stored credentials	SQL	V168__amex_stored_credentials.sql	1649572439	t
+164	168	trade republic trades as transfer	SQL	V168__trade_republic_trades_as_transfer.sql	-375425909	t
+165	169	ibkr cash history	SQL	V169__ibkr_cash_history.sql	775244890	t
+166	170	premiere brique sidecar session	SQL	V170__premiere_brique_sidecar_session.sql	1709428253	t
+167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
+168	172	amex stored credentials	SQL	V172__amex_stored_credentials.sql	1649572439	t

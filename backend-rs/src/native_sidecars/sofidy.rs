@@ -114,11 +114,14 @@ impl NativeSofidy {
             if keep_body && let Some(data) = form {
                 req = req.form(data);
             }
-            let resp = req.send().await.map_err(|_| {
+            let resp = req.send().await.map_err(|err| {
                 tracing::warn!("Sofidy upstream HTTP call failed");
-                NativeSidecarError::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE")
+                NativeSidecarError::request_failed(&err)
             })?;
             let status = resp.status();
+            if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+                return Err(NativeSidecarError::unavailable(status, resp.headers()));
+            }
             if status.is_redirection()
                 && let Some(loc_val) = resp.headers().get(http::header::LOCATION)
             {
@@ -182,12 +185,6 @@ impl NativeSofidy {
         let (status, text) = self
             .send_same_origin(client, Method::POST, path, Some(data))
             .await?;
-        if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(NativeSidecarError::new(
-                StatusCode::BAD_GATEWAY,
-                "UPSTREAM_UNAVAILABLE",
-            ));
-        }
         if status != StatusCode::OK {
             tracing::warn!(
                 "Sofidy request refused (path={}; status={})",
@@ -365,12 +362,6 @@ impl NativeSofidy {
             return Err(NativeSidecarError::new(
                 StatusCode::UNAUTHORIZED,
                 "SESSION_EXPIRED",
-            ));
-        }
-        if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-            return Err(NativeSidecarError::new(
-                StatusCode::BAD_GATEWAY,
-                "UPSTREAM_UNAVAILABLE",
             ));
         }
         if status != StatusCode::OK {

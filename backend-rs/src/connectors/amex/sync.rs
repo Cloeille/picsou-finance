@@ -16,25 +16,25 @@ use serde_json::{Map, Value, json};
 
 use super::history::{self, PreparedTransaction};
 use crate::AppState;
+use crate::connectors::sidecar::cookie_renewal::account_renewal;
 use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
 use crate::connectors::sidecar::{
-    CallError, JobResult, SessionStatusResponse, SidecarClient, SidecarHttp, SidecarSession,
-    SidecarSyncStatus, SyncError, SyncJob, SyncStrategy, SyncTemplate,
+    CallError, JobError, JobResult, SessionStatusResponse, SidecarClient, SidecarHttp,
+    SidecarSession, SyncError, SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
 use crate::http::rate_limit::policies;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::members;
 use crate::ledger::model::AccountType;
-use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult, SyncStatus};
+use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sync_values::{clean, limit};
 use crate::ledger::valuation::{self, SnapshotContext};
 use crate::native_sidecars::is_native_url;
 
 const BANK: SidecarBank = SidecarBank::Amex;
 const PROVIDER: &str = "American Express";
-const SOURCE: &str = "amex";
 const EXTERNAL_ID_PREFIX: &str = "amex_";
 const ACCOUNTS_TIMEOUT: Duration = Duration::from_secs(90);
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(4 * 90);
@@ -322,13 +322,14 @@ impl SyncStrategy for Strategy {
     /// Reads the accounts; a session the sidecar reports expired is logged in again once, with the
     /// member's stored login, when they opted in.
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Vec<PreparedAccount>> {
-        match fetch_accounts(state, &job.plain_state, job.history).await {
-            Ok(prepared) => Ok(prepared),
-            Err(e) if template().code_of(&e) == SidecarErrorCode::SessionExpired => {
+        match fetch_accounts(state, job, &job.plain_state).await {
+            Err(JobError::Sync(e))
+                if template().code_of(&e) == SidecarErrorCode::SessionExpired =>
+            {
                 // One relogin per run, never a loop: the second read's failure ends the run.
                 relogin_and_fetch(state, job, e).await
             }
-            Err(e) => Err(e.into()),
+            other => other,
         }
     }
 
@@ -348,7 +349,7 @@ impl SyncStrategy for Strategy {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
         for data in prepared {
-            upsert_account(state, conn, data, job.member_id, synced_at, job.history).await?;
+            upsert_account(state, conn, data, job.member_id, synced_at, job.history()).await?;
         }
         Ok(())
     }
@@ -358,17 +359,19 @@ impl SyncStrategy for Strategy {
     }
 }
 
+/// One read of the accounts with `plain_state` (the job's session, or the one a relogin just
+/// returned). A renewed session the sidecar hands back is stored on the running row.
 async fn fetch_accounts(
     state: &AppState,
+    job: &SyncJob,
     plain_state: &str,
-    history: bool,
-) -> Result<Vec<PreparedAccount>, SyncError> {
+) -> JobResult<Vec<PreparedAccount>> {
     let mut body = Map::new();
     body.insert("sessionState".into(), Value::String(plain_state.to_owned()));
-    if history {
+    if job.history() {
         body.insert("history".into(), Value::Bool(true));
     }
-    let (timeout, message) = if history {
+    let (timeout, message) = if job.history() {
         (
             HISTORY_TIMEOUT,
             "Could not recover Amex transaction history",
@@ -376,17 +379,29 @@ async fn fetch_accounts(
     } else {
         (ACCOUNTS_TIMEOUT, "Could not fetch Amex accounts")
     };
-    let fetched: Vec<Option<AccountData>> = client(state)
-        .post_for_list(
-            "/accounts",
-            &Value::Object(body),
-            timeout,
-            message,
-            SidecarErrorCode::InvalidData,
-            "Amex returned no account",
-        )
+    let body = Value::Object(body);
+    let mut payload: Value = job
+        .read_snapshot(state, || async {
+            client(state)
+                .post("/accounts", &body, timeout, message, None)
+                .await
+        })
         .await?;
-    prepare_accounts(fetched)
+    // The original list contract is still used when no cookies changed.
+    // Never repeat a read with the old session once a renewal arrived.
+    let malformed = || error(SidecarErrorCode::UpstreamUnavailable, message);
+    if payload.is_object() {
+        let (plain, failure) = account_renewal(BANK, plain_state, &payload)
+            .filter(|_| payload.as_object().is_some_and(|object| object.len() == 2))
+            .ok_or_else(malformed)?;
+        template().save_renewal(state, job, plain).await?;
+        if let Some(code) = failure {
+            return Err(error(code, message).into());
+        }
+        payload = payload["accounts"].take();
+    }
+    let fetched = serde_json::from_value(payload).map_err(|_| malformed())?;
+    Ok(prepare_accounts(fetched)?)
 }
 
 /// What the sidecar said about a relogin attempt.
@@ -476,7 +491,7 @@ async fn relogin_and_fetch(
                 "Amex re-logged in with stored credentials (member={})",
                 job.member_id
             );
-            Ok(fetch_accounts(state, &new_state, job.history).await?)
+            fetch_accounts(state, job, &new_state).await
         }
         Relogin::Failed(Some(SidecarErrorCode::InvalidCredentials)) => {
             tracing::warn!(
@@ -1087,80 +1102,8 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
     template().recover_interrupted(state).await
 }
 
-/// The daily scheduler's entry (track T8): queues an import when the session can run, and reads
-/// the queued status back.
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    let outcome = async {
-        let status = get_status(state, member_id).await?;
-        if !status.is_active {
-            return Ok(match status.last_sync_error {
-                Some(SidecarErrorCode::SessionExpired) => {
-                    result(SyncStatus::NeedsReauth, "SESSION_EXPIRED")
-                }
-                Some(code) => result(SyncStatus::Failed, code.as_str()),
-                None => result(SyncStatus::SkippedNotConnected, "No active session"),
-            });
-        }
-        let queued = queue_sync(state, member_id).await?;
-        Ok::<_, AppError>(match queued.sync_status {
-            SidecarSyncStatus::Queued | SidecarSyncStatus::Running => {
-                result(SyncStatus::Queued, "")
-            }
-            SidecarSyncStatus::Success => result(SyncStatus::Synced, ""),
-            _ if queued.last_sync_error == Some(SidecarErrorCode::SessionExpired) => {
-                result(SyncStatus::NeedsReauth, "SESSION_EXPIRED")
-            }
-            SidecarSyncStatus::Failed => result(
-                SyncStatus::Failed,
-                queued.last_sync_error.map_or("Sync failed", |c| c.as_str()),
-            ),
-            SidecarSyncStatus::Idle => result(SyncStatus::Skipped, "Sync already complete"),
-        })
-    }
-    .await;
-    match outcome {
-        Ok(outcome) => outcome,
-        Err(AppError::NotFound(_)) => {
-            tracing::debug!(
-                "Member disappeared before scheduled American Express sync (member={member_id})"
-            );
-            result(SyncStatus::SkippedNotConnected, "Member not found")
-        }
-        Err(AppError::Internal(detail)) if detail.starts_with("database") => {
-            tracing::error!(
-                "Database error during scheduled American Express sync (member={member_id})"
-            );
-            result(SyncStatus::Failed, "Database error")
-        }
-        Err(AppError::Coded { code, detail, .. }) => {
-            tracing::warn!(
-                "Could not queue scheduled American Express sync (member={member_id}; code={code})"
-            );
-            SourceSyncResult::from_sync_exception(SOURCE, Some(&code), Some(&detail))
-        }
-        Err(AppError::Status { status, detail })
-            if status == http::StatusCode::UNPROCESSABLE_ENTITY =>
-        {
-            tracing::warn!(
-                "Could not queue scheduled American Express sync (member={member_id}; code=UPSTREAM_UNAVAILABLE)"
-            );
-            SourceSyncResult::from_sync_exception(SOURCE, None, Some(&detail))
-        }
-        Err(e) => {
-            tracing::error!(
-                "Unexpected scheduled American Express sync failure (member={member_id}): {e}"
-            );
-            result(SyncStatus::Failed, "Unexpected sync error")
-        }
-    }
-}
-
-fn result(status: SyncStatus, message: &str) -> SourceSyncResult {
-    SourceSyncResult {
-        source: SOURCE.to_owned(),
-        status,
-        message: message.to_owned(),
-    }
+    template().resync_reporting(state, member_id).await
 }
 
 fn invalid(message: &str) -> SyncError {

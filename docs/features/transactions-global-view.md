@@ -1,5 +1,7 @@
 # Global Transaction View & Transaction Component
 
+> Last updated: 2026-12-13
+
 ## Summary
 
 Three related improvements shipped together:
@@ -39,6 +41,10 @@ Content: merchant avatar + name, raw description, amount (+ native currency if d
 
 ### `TransactionsList` (refactored)
 
+The input updates immediately while React reuses the rendered day groups until
+the deferred filter changes. Search still checks the displayed label, raw text
+and merchant separately. All matches stay mounted for keyboard and browser search.
+
 Refactored to use `TransactionRow` + `TransactionDetailSheet`. Removes the inline category picker that was previously embedded. Retains: date grouping, search bar, Card wrapper. When the card is shown with no rows (an account without transactions, or a search that matches nothing) it renders an `EmptyState` instead of a blank body.
 
 ## Fix — CategoryDetailPage
@@ -63,6 +69,10 @@ not even with an `accountId` filter: they belong on the account page, which read
 ## Frontend — Hook
 
 `useTransactions({ from, to, accountId?, categoryId? })` in `features/budget/hooks.ts`. React Query key includes all four params. Enabled only when `from` and `to` are set.
+
+After a successful categorization, `useCategorize` refreshes active budget, dashboard and
+account transaction queries. The global list, category detail, inbox and account page rely
+on this shared refresh. Calling `refetch` again from a page restarts the same request.
 
 ## Page — `/budget/transactions`
 

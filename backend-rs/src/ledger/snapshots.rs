@@ -147,6 +147,38 @@ pub struct SnapshotPoint {
     pub invested_amount: Decimal,
 }
 
+/// One index lookup per authorized insurer account, even for long histories.
+pub async fn latest_before<'e>(
+    db: impl DbExec<'e>,
+    ids: &[i64],
+    from: NaiveDate,
+) -> sqlx::Result<Vec<SnapshotPoint>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let [id] = ids {
+        // One contract needs only a direct lookup in the (account_id, date) index.
+        return crate::db::query_as(
+            "SELECT account_id, date, balance, invested_amount FROM balance_snapshot \
+             WHERE account_id = $1 AND date < $2 ORDER BY date DESC LIMIT 1",
+        )
+        .bind(*id)
+        .bind(from)
+        .fetch_all(db)
+        .await;
+    }
+    crate::db::query_as(
+        "SELECT s.account_id, s.date, s.balance, s.invested_amount FROM account a \
+         JOIN balance_snapshot s ON s.id = (SELECT b.id FROM balance_snapshot b \
+         WHERE b.account_id = a.id AND b.date < $2 ORDER BY b.date DESC LIMIT 1) \
+         WHERE a.id = ANY($1)",
+    )
+    .bind(ids)
+    .bind(from)
+    .fetch_all(db)
+    .await
+}
+
 /// Every row dated from on, of the given accounts or of all, ordered by account then date.
 pub async fn forward_fill_data<'e>(
     db: impl DbExec<'e>,

@@ -889,6 +889,16 @@
     "value": "Valeur"
   },
   "holdings": {
+    "priceAlias": {
+      "label": "Suit le cours de",
+      "placeholder": "ISIN ou ticker, par exemple FR0000120073",
+      "help": "Pour une ligne sans cours propre (actions avec prime de fidélité, part de fonds non cotée) d'un PEA ou compte-titres synchronisé : elle prend le cours de ce titre, à 1 pour 1, et l'historique du compte est recalculé.",
+      "save": "Enregistrer",
+      "loadError": "Impossible de charger le cours suivi.",
+      "retry": "Réessayer",
+      "clear": "Retirer",
+      "error": "Impossible d'enregistrer : vérifiez l'ISIN ou le ticker."
+    },
     "totalValue": "Valeur totale",
     "deleteTitle": "Supprimer la position",
     "deleteConfirm": "Supprimer « {{name}} » de ce compte ? Cette action est irréversible.",
@@ -1219,6 +1229,9 @@
     "recurring": {
       "detect": "Détecter",
       "add": "Ajouter",
+      "edit": "Modifier le paiement récurrent",
+      "showAmount": "Afficher le montant",
+      "hideAmount": "Masquer le montant",
       "subtitle": "Abonnements et prélèvements récurrents.",
       "series": "Abonnements et récurrents",
       "upcoming": "Prochaines échéances",
@@ -1411,6 +1424,7 @@
       "amex": "Suivez le solde et les opérations de votre carte American Express.",
       "corum": "Suivez vos parts de SCPI et votre assurance-vie CORUM Life.",
       "sofidy": "Suivez vos parts de SCPI Sofidy et leur valeur de retrait.",
+      "premiereBrique": "Crowdfunding immobilier La Première Brique : prêts, projets en collecte et porte-monnaie",
       "louve": "Suivez, en lecture seule, vos parts de SCPI achetées via Louve Invest et leur valeur de retrait.",
       "yomoni": "Assurance-vie Suravenir en gestion pilotée, avec le détail des supports",
       "property": "Estimez et suivez vos biens immobiliers (maison, appartement ou terrain).",
@@ -1429,6 +1443,21 @@
     }
   },
   "sync": {
+    "failure": {
+      "statusUnavailable": "Impossible de vérifier la connexion. Réessayez pour actualiser son état.",
+      "code": "Code technique",
+      "lastAttempt": "Dernière tentative",
+      "rateLimited": "Trop de tentatives. Patientez avant de réessayer.",
+      "credentials": "La banque a refusé les identifiants. Vérifiez-les sur son site avant de réessayer.",
+      "actionRequired": "La banque attend une action de votre part. Connectez-vous sur son site, suivez ses instructions puis réessayez.",
+      "reconnect": "La session est inactive. Reconnectez-vous pour reprendre la synchronisation.",
+      "unavailable": "Le service de la banque est indisponible. Réessayez plus tard.",
+      "incomplete": "La banque a renvoyé un portefeuille incomplet. Vérifiez vos placements sur son site puis réessayez.",
+      "formatChanged": "Le format des données a changé. Signalez le problème depuis l’onglet du connecteur.",
+      "invalidData": "La banque a renvoyé des données incohérentes. Réessayez plus tard et signalez le problème s’il persiste.",
+      "internal": "Picsou n’a pas pu terminer l’import. Réessayez et signalez le problème s’il persiste.",
+      "unknown": "La synchronisation a échoué sans cause connue. Réessayez et signalez le problème s’il persiste."
+    },
     "title": "Synchronisation",
     "reportProblem": {
       "action": "Signaler ce problème",
@@ -1594,7 +1623,7 @@
         "openPositions": "Dans la section Open Positions, choisissez l'option Summary et cochez au moins ces champs : Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Quantity, Mark Price, Cost Basis Price et Level Of Detail.",
         "accountInformation": "Dans la section Account Information, cochez Account ID, Currency et Date Opened (point de départ de l'historique des opérations). La devise de base du compte doit être l'euro.",
         "trades": "Pour importer aussi l'historique des opérations, ajoutez la section Trades avec l'option Execution et cochez au moins : Account ID, Symbol, Description, ISIN, Asset Class, Currency, FX Rate To Base, Trade ID, Orig Trade ID, Trade Date, Buy/Sell, Quantity, Trade Price, IB Commission, IB Commission Currency, Net Cash et Level Of Detail. Sans elle, seules les positions actuelles sont synchronisées.",
-        "cashReport": "Pour inclure les liquidités du compte, ajoutez la section Cash Report avec l'option Base Currency Summary et au moins Currency et Ending Cash. Sans elle, le compte ne vaut que ses positions.",
+        "cashReport": "Pour inclure les liquidités du compte, ajoutez la section Cash Report avec les options Base Currency Summary et Breakout by Day, et au moins Currency, From Date, To Date et Ending Cash. Breakout by Day permet à l'historique de compter les liquidités de chaque jour. Sans la section, le compte ne vaut que ses positions.",
         "delivery": "En bas de la page, choisissez le format XML et la période Last Business Day, sans découpage par jour (Breakout by Day sur No). Enregistrez, puis notez l'identifiant de la requête (Query ID) affiché dans la liste.",
         "token": "Sur la même page, dans Flex Web Service Configuration, activez le service et générez un jeton. Par défaut, IBKR le fait expirer au bout de 6 heures : dans Expires After, choisissez une durée longue (jusqu'à un an) pour que la synchronisation quotidienne continue de fonctionner, et générez-en un nouveau avant son expiration. Collez ensuite le jeton et l'ID de la requête Flex dans le formulaire de Picsou."
       }
@@ -1897,6 +1926,7 @@
       "syncAll": "Tout synchroniser",
       "syncing": "Synchronisation...",
       "noConnections": "Aucune connexion de synchronisation active",
+      "lastSuccess": "Dernière synchronisation réussie",
       "lastSync": "Dernière synchronisation",
       "openFinary": "Ouvrir la page Finary pour synchroniser",
       "openRevolut": "Ouvrir la page Revolut pour se connecter",
@@ -1971,7 +2001,7 @@
       "disconnectConfirmAction": "Supprimer la session conservée",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise à la demande vos comptes courants, Livret A, LDDS, PEL, LEP, PER (avec ses supports lorsque le détail de l'assureur est disponible), assurance vie, prêts personnels et cartes Caisse d'Epargne. Seuls la session et votre identifiant sont conservés, chiffrés ; jamais votre mot de passe. Les contrats que Picsou ne sait pas importer sont listés mais jamais créés.",
+      "scope": "Synchronise vos comptes courants, Livret A, LDDS, PEL, LEP, PER (avec ses supports lorsque le détail de l'assureur est disponible), assurance vie, prêts personnels et cartes Caisse d'Epargne. Picsou synchronise ces comptes aux horaires prévus tant que la session est valide. Si elle expire, reconnectez-vous. Picsou chiffre la session et votre identifiant et ne conserve jamais votre mot de passe. Les contrats que Picsou ne sait pas importer sont listés mais jamais créés.",
       "notice": {
         "neverStored": "Picsou ne voit et ne conserve jamais votre mot de passe. Vous le saisissez vous-même sur le clavier de la banque ; seules les positions des touches sont envoyées, une seule fois.",
         "noRetry": "Picsou ne réessaie jamais une connexion. En cas d'échec, rien n'est renvoyé tant que vous ne validez pas le formulaire vous-même.",
@@ -2026,7 +2056,7 @@
       "disconnectConfirmAction": "Supprimer la session conservée",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise à la demande vos comptes courants, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, comptes à terme, parts sociales, PER et prêts personnels et immobiliers Banque Populaire. Seuls la session et votre identifiant sont conservés, chiffrés ; jamais votre mot de passe. Les contrats que Picsou ne sait pas importer sont listés mais jamais créés.",
+      "scope": "Synchronise vos comptes courants, Livret A, Livret Jeune, LDDS, Compte sur Livret, PEL, LEP, comptes à terme, parts sociales, PER et prêts personnels et immobiliers Banque Populaire. Picsou synchronise ces comptes aux horaires prévus tant que la session est valide. Si elle expire, reconnectez-vous. Picsou chiffre la session et votre identifiant et ne conserve jamais votre mot de passe. Les contrats que Picsou ne sait pas importer sont listés mais jamais créés.",
       "notice": {
         "neverStored": "Picsou ne voit et ne conserve jamais votre mot de passe. Vous le saisissez vous-même sur le clavier de la banque ; seules les positions des touches sont envoyées, une seule fois.",
         "noRetry": "Picsou ne réessaie jamais une connexion. En cas d'échec, rien n'est renvoyé tant que vous ne validez pas le formulaire vous-même.",
@@ -2080,7 +2110,7 @@
       "disconnectConfirmAction": "Supprimer la session conservée",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise à la demande votre compte courant et vos livrets (Livret A, LDDS, LEP, Compte sur livret) à La Banque Postale. Seule la session est conservée, chiffrée.",
+      "scope": "Picsou synchronise votre compte courant et vos livrets (Livret A, LDDS, LEP, Compte sur livret) à La Banque Postale à la demande et aux horaires prévus, tant que la session reste valide. Si elle expire, reconnectez-vous et validez dans l’application de la banque.",
       "notice": {
         "neverStored": "Picsou ne voit et ne conserve jamais votre mot de passe. Vous cliquez vos 6 chiffres vous-même sur le clavier mélangé de la banque ; seules les positions des touches sont envoyées, une seule fois.",
         "noRetry": "Picsou ne réessaie jamais une connexion. En cas d'échec, rien n'est renvoyé tant que vous ne validez pas le formulaire vous-même.",
@@ -2120,11 +2150,13 @@
     },
     "degiro": {
       "title": "DEGIRO",
+      "scope": "Picsou actualise votre portefeuille aux horaires prévus tant que la session est valide. Si DEGIRO y met fin avant la prochaine synchronisation, reconnectez-vous.",
       "username": "Identifiant",
       "password": "Mot de passe",
       "totpCode": "Code d'authentification",
       "connect": "Connecter",
       "sync": "Synchroniser",
+      "syncing": "Synchronisation en cours…",
       "clearSession": "Déconnecter",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
@@ -2370,7 +2402,7 @@
       "clearSession": "Déconnecter",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise les parts de SCPI de votre espace associé Sofidy, au prix de retrait. Un fonds sans compte en reçoit un, ou est rattaché au compte SCPI du même nom.",
+      "scope": "Aux horaires prévus, Picsou actualise vos parts de SCPI Sofidy au prix de retrait si la session est encore valide. Si elle expire, reconnectez-vous avec le code reçu par e-mail. Pour un fonds sans compte, Picsou cherche un compte SCPI du même nom ou en crée un.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
         "invalidCredentials": "Code associé ou mot de passe Sofidy invalide.",
@@ -2386,6 +2418,38 @@
         "formatChanged": "Le format du site Sofidy a changé. Vos données existantes ont été conservées.",
         "invalidData": "Sofidy a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
         "serverError": "Impossible de joindre Sofidy. Veuillez réessayer."
+      }
+    },
+    "premiereBrique": {
+      "title": "La Première Brique",
+      "login": "Adresse e-mail",
+      "password": "Mot de passe",
+      "otpCode": "Code de sécurité",
+      "otpPrompt": "La Première Brique ne demande aucun code.",
+      "appValidationPrompt": "La Première Brique ne demande aucune validation.",
+      "appValidationHint": "Cette page se met à jour toute seule.",
+      "connect": "Se connecter",
+      "connecting": "Connexion en cours…",
+      "validate": "Valider",
+      "validating": "Validation…",
+      "sync": "Synchroniser",
+      "queued": "Synchronisation en attente…",
+      "syncing": "Synchronisation en cours…",
+      "syncSuccess": "Synchronisation La Première Brique terminée.",
+      "clearSession": "Déconnecter",
+      "noSession": "Aucune session active",
+      "sessionActive": "Session active",
+      "scope": "Synchronise vos prêts La Première Brique (capital restant dû, un compte par prêt), vos souscriptions à des projets encore en collecte et le solde de votre porte-monnaie. Un compte ouvert avec Google, Apple ou LinkedIn demande d'abord un mot de passe : créez-le avec « Mot de passe oublié » sur le site de La Première Brique.",
+      "errors": {
+        "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
+        "invalidCredentials": "Adresse e-mail ou mot de passe La Première Brique incorrect.",
+        "captchaBlocked": "La vérification anti-robot de La Première Brique a bloqué l'accès (connexion ou lecture du portefeuille). Réessayez plus tard.",
+        "appValidationTimeout": "La connexion n'a pas été confirmée à temps. Recommencez.",
+        "sessionExpired": "La session La Première Brique a expiré. Veuillez vous reconnecter.",
+        "portfolioIncomplete": "Les prêts et l'échéancier de La Première Brique ne concordent pas. Vos données existantes ont été conservées.",
+        "formatChanged": "Le format du site La Première Brique a changé. Vos données existantes ont été conservées.",
+        "invalidData": "La Première Brique a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
+        "serverError": "Impossible de joindre La Première Brique. Veuillez réessayer."
       }
     },
     "louve": {
