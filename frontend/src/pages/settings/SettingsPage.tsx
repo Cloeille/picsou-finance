@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore, type DateFormat } from '@/stores/app-store'
 import { useDesktopUpdateBridge, useDesktopUpdateStore } from '@/stores/desktop-update-store'
+import { useWebInstallStore } from '@/stores/web-install-store'
 import { useLogout } from '@/features/auth/hooks'
 import { AlertBanner } from '@/components/shared/AlertBanner'
 import { PageHeader } from '@/components/shared/PageHeader'
@@ -54,6 +55,7 @@ import { ProfileSection } from './sections/ProfileSection'
 import { SyncSettingsSection } from './sections/SyncSettingsSection'
 import { ConnectedAppsSection } from './sections/ConnectedAppsSection'
 import { DeletedAccountsSection } from './sections/DeletedAccountsSection'
+import { InstallPicsouButton } from './InstallPicsouButton'
 
 // ---------------------------------------------------------------------------
 // Toggle group button (theme / language)
@@ -220,6 +222,7 @@ export function SettingsPage() {
   const isAdmin = user?.role === 'ADMIN'
   const showAdmin = isAdmin && isAdvancedMode
   const showLogout = !desktopMode || desktopLockEnabled
+  const installed = useWebInstallStore((s) => s.offer === 'installed')
   useDesktopUpdateBridge()
   const desktopUpdate = useDesktopUpdateStore()
   const showDesktopUpdates = desktopUpdate.enabled
@@ -364,7 +367,10 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('settings.title')} />
+      <PageHeader
+        title={t('settings.title')}
+        actions={!desktopMode && !installed && <InstallPicsouButton />}
+      />
 
       <div
         role="tablist"

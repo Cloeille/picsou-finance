@@ -2334,6 +2334,37 @@
     "disconnectSessionConfirm": "Diese Sitzung trennen? Bereits importierte Konten bleiben erhalten, werden aber nicht mehr automatisch aktualisiert."
   },
   "settings": {
+    "install": {
+      "action": "Picsou installieren",
+      "mobile": "Öffne Picsou direkt vom Home-Bildschirm.",
+      "desktop": "Öffne Picsou in einem eigenen Fenster.",
+      "https": "Öffne Picsou über eine HTTPS-Adresse mit einem Zertifikat, dem dieses Gerät vertraut. Versuche es dann erneut.",
+      "ios": [
+        "Tippe in Safari auf <strong>Teilen</strong>.",
+        "Wähle <strong>Zum Home-Bildschirm</strong>.",
+        "Aktiviere <strong>Als Web-App öffnen</strong>, falls verfügbar, und tippe auf <strong>Hinzufügen</strong>."
+      ],
+      "android": [
+        "Öffne in Chrome das Menü <strong>Mehr</strong>.",
+        "Tippe auf <strong>Installieren und Verknüpfung erstellen</strong> oder <strong>Zum Startbildschirm hinzufügen</strong>.",
+        "Wähle <strong>Installieren</strong> und bestätige."
+      ],
+      "edge": [
+        "Öffne diese Seite in <strong>Microsoft Edge</strong>.",
+        "Klicke in der Adressleiste auf das Installationssymbol. Alternativ wählst du im Edge-Menü <strong>Weitere Tools</strong> und dann <strong>Apps</strong>.",
+        "Wähle <strong>Installieren</strong> und bestätige."
+      ],
+      "chrome": [
+        "Öffne in Chrome das Menü <strong>Mehr</strong>.",
+        "Wähle <strong>Streamen, speichern und teilen</strong> und dann <strong>Seite als App installieren</strong>.",
+        "Bestätige mit <strong>Installieren</strong>."
+      ],
+      "mac": [
+        "Öffne diese Seite in <strong>Safari</strong>.",
+        "Wähle im Menü <strong>Ablage</strong> den Eintrag <strong>Zum Dock hinzufügen</strong>.",
+        "Klicke auf <strong>Hinzufügen</strong>."
+      ]
+    },
     "title": "Einstellungen",
     "appearance": "Darstellung",
     "language": "Sprache",

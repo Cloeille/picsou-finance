@@ -2659,6 +2659,37 @@
     "disconnectSessionConfirm": "Déconnecter cette session ? Les comptes déjà importés sont conservés, mais ne seront plus mis à jour automatiquement."
   },
   "settings": {
+    "install": {
+      "action": "Installer Picsou",
+      "mobile": "Retrouvez Picsou sur votre écran d’accueil.",
+      "desktop": "Ouvrez Picsou dans sa propre fenêtre.",
+      "https": "Ouvrez Picsou à une adresse HTTPS avec un certificat reconnu par cet appareil, puis réessayez.",
+      "ios": [
+        "Dans Safari, touchez <strong>Partager</strong>.",
+        "Choisissez <strong>Sur l’écran d’accueil</strong>.",
+        "Activez <strong>Ouvrir comme app web</strong> si l’option apparaît, puis touchez <strong>Ajouter</strong>."
+      ],
+      "android": [
+        "Dans Chrome, ouvrez le menu <strong>Plus</strong>.",
+        "Touchez <strong>Installer et créer un raccourci</strong> ou <strong>Ajouter à l’écran d’accueil</strong>.",
+        "Choisissez <strong>Installer</strong> et confirmez."
+      ],
+      "edge": [
+        "Ouvrez cette page dans <strong>Microsoft Edge</strong>.",
+        "Cliquez sur l’icône d’installation dans la barre d’adresse. Vous pouvez aussi ouvrir <strong>Autres outils</strong>, puis <strong>Applications</strong> dans le menu Edge.",
+        "Sélectionnez <strong>Installer</strong> et confirmez."
+      ],
+      "chrome": [
+        "Dans Chrome, ouvrez le menu <strong>Plus</strong>.",
+        "Sélectionnez <strong>Caster, enregistrer et partager</strong>, puis <strong>Installer la page en tant qu’appli</strong>.",
+        "Confirmez avec <strong>Installer</strong>."
+      ],
+      "mac": [
+        "Ouvrez cette page dans <strong>Safari</strong>.",
+        "Dans le menu <strong>Fichier</strong>, choisissez <strong>Ajouter au Dock</strong>.",
+        "Cliquez sur <strong>Ajouter</strong>."
+      ]
+    },
     "title": "Paramètres",
     "appearance": "Apparence",
     "language": "Langue",

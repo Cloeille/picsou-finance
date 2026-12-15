@@ -2659,6 +2659,37 @@
     "disconnectSessionConfirm": "Disconnect this session? Already imported accounts are kept, but will no longer update automatically."
   },
   "settings": {
+    "install": {
+      "action": "Install Picsou",
+      "mobile": "Launch Picsou from your home screen.",
+      "desktop": "Open Picsou in its own window.",
+      "https": "Open Picsou at an HTTPS address with a certificate this device trusts, then try again.",
+      "ios": [
+        "In Safari, tap <strong>Share</strong>.",
+        "Choose <strong>Add to Home Screen</strong>.",
+        "Turn on <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>."
+      ],
+      "android": [
+        "In Chrome, open the <strong>More</strong> menu.",
+        "Tap <strong>Install and create shortcut</strong> or <strong>Add to Home screen</strong>.",
+        "Choose <strong>Install</strong> and confirm."
+      ],
+      "edge": [
+        "Open this page in <strong>Microsoft Edge</strong>.",
+        "Click the install icon in the address bar. You can also open <strong>More tools</strong>, then <strong>Apps</strong> in the Edge menu.",
+        "Select <strong>Install</strong> and confirm."
+      ],
+      "chrome": [
+        "In Chrome, open the <strong>More</strong> menu.",
+        "Choose <strong>Cast, save, and share</strong>, then <strong>Install page as app</strong>.",
+        "Select <strong>Install</strong> to confirm."
+      ],
+      "mac": [
+        "Open this page in <strong>Safari</strong>.",
+        "In the <strong>File</strong> menu, choose <strong>Add to Dock</strong>.",
+        "Click <strong>Add</strong>."
+      ]
+    },
     "title": "Settings",
     "appearance": "Appearance",
     "language": "Language",
