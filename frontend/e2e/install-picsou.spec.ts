@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { setupLocale } from './helpers'
 
-const install = (page: Page) => page.getByRole('button', { name: 'Installer Picsou' })
-const guide = (page: Page) => page.getByRole('dialog', { name: 'Installer Picsou' })
+// The sidebar's What's New button can quote the action before Settings finishes loading.
+const install = (page: Page) => page.getByRole('button', { name: 'Installer Picsou', exact: true })
+const guide = (page: Page) => page.getByRole('dialog', { name: 'Installer Picsou', exact: true })
 
 test.beforeEach(async ({ page }) => {
   await setupLocale(page)

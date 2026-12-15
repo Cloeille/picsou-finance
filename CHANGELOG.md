@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.13] — 2026-12-15
+
+### Added
+
+- **Install Picsou from Settings.** Open your instance over HTTPS and select **Install Picsou**
+  in the web app. If your browser offers an installation prompt, you can confirm it directly.
+  Otherwise, Picsou shows the steps for your device, including iPhone, iPad and Windows (#1304).
+
 ## [1.3.12] — 2026-12-14
 
 **Upgrading a self-hosted instance?** Update the app and your enabled bank connectors
