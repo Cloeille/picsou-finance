@@ -1,6 +1,6 @@
 # Feature: Crédit Mutuel / CIC Épargne Salariale sync
 
-> Last updated: 2026-11-25
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -141,8 +141,10 @@ Without the saver number, two CMES logins of one member (one replacing the other
 share a label also share their ids: the second login's plan takes over the first one's account.
 The session table allows one CMES login per member, so this only happens on a change of login.
 
-A plan that a complete fetch no longer lists (closed or transferred) is closed at zero: balance
-0, holdings removed, a zero snapshot for the day. It is not soft-deleted, since a soft-deleted
+Imported accounts are found by their `cmes_` external id, since the member can edit the provider.
+A plan that a complete fetch no longer lists (closed or transferred) is closed at zero, unless the
+member converted its account to a manual one: balance 0, holdings removed, a zero snapshot for the
+day. It is not soft-deleted, since a soft-deleted
 account reads as removed by the user and is never imported again; a plan that reappears is
 updated normally. Only complete fetches get there: an empty list or a plan flagged incomplete
 fails the sync first.

@@ -150,6 +150,24 @@ fn resolve(account: &Account, links: &ScpiLinks) -> Option<ConnectionRef> {
     None
 }
 
+/// Whether the provider is the only record of the synced account's bank: BNP Paribas and Hello
+/// bank!, like CIC and Crédit Mutuel, share a connector and its id prefix, and a sync closes only
+/// the accounts of the bank it read. An account already under another label may take the bank's
+/// name back.
+pub(super) fn provider_names_the_bank(account: &Account) -> bool {
+    !account.is_manual
+        && matches!(
+            account.provider.as_deref(),
+            Some(
+                providers::BNP | providers::HELLO_BANK | providers::CIC | providers::CREDIT_MUTUEL
+            )
+        )
+        && account
+            .external_account_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("bnp_") || id.starts_with("cic_"))
+}
+
 async fn has_other_live_account(
     conn: &mut DbHandle<'_>,
     connection: &ConnectionRef,

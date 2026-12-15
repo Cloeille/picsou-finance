@@ -31,6 +31,7 @@ const BANK: SidecarBank = SidecarBank::PremiereBrique;
 pub const PROVIDER: &str = "La Première Brique";
 // Every account this connector writes has an external id starting with "premiere_brique_", which
 // is how `accounts::connection` traces an account back to its connection.
+const EXTERNAL_ID_PREFIX: &str = "premiere_brique_";
 const LOAN_PREFIX: &str = "premiere_brique_loan_";
 const PENDING_PREFIX: &str = "premiere_brique_pending_";
 const WALLET_ID: &str = "premiere_brique_wallet";
@@ -401,11 +402,15 @@ impl SyncStrategy for Strategy {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
         let mut imported: HashMap<String, Account> =
-            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, PROVIDER)
-                .await?
-                .into_iter()
-                .filter_map(|a| a.external_account_id.clone().map(|id| (id, a)))
-                .collect();
+            accounts::find_all_by_member_and_external_id_prefix(
+                &mut *conn,
+                job.member_id,
+                EXTERNAL_ID_PREFIX,
+            )
+            .await?
+            .into_iter()
+            .filter_map(|a| a.external_account_id.clone().map(|id| (id, a)))
+            .collect();
         adopt_collected_subscriptions(conn, snapshot, &mut imported, synced_at).await?;
         let ids: HashSet<String> = imported.keys().cloned().collect();
         let written = lines(snapshot, &ids);
@@ -425,7 +430,11 @@ impl SyncStrategy for Strategy {
             let unknown = external_id.starts_with(PENDING_PREFIX)
                 && known_subscriptions(snapshot).is_none()
                 && !with_loan.contains(&project_key(&account.name));
-            if unlisted && !unknown && account.current_balance != Decimal::ZERO {
+            if unlisted
+                && !unknown
+                && !account.is_manual
+                && account.current_balance != Decimal::ZERO
+            {
                 close(state, conn, account, synced_at).await?;
             }
         }

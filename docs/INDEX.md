@@ -144,15 +144,15 @@
 | Optional AI transaction categorization | 2026-06-26 | [ai-categorization.md](./features/ai-categorization.md) |
 | Dashboard — Liabilities separated from performance | 2026-11-26 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
 | Dashboard — Liabilities card (repayment progress) | 2026-06-28 | [dashboard-liabilities-card.md](./features/dashboard-liabilities-card.md) |
-| Trade Republic | 2026-12-13 | [trade-republic.md](./features/trade-republic.md) |
+| Trade Republic | 2026-12-15 | [trade-republic.md](./features/trade-republic.md) |
 | Bourse Direct | 2026-07-21 | [bourse-direct.md](./features/bourse-direct.md) |
 | Fortuneo — PEA/CTO positions, cash accounts, transactions | 2026-12-14 | [fortuneo.md](./features/fortuneo.md) |
 | Interactive Brokers (IBKR) sync | 2026-07-19 | [ibkr-sync.md](./features/ibkr-sync.md) |
 | DEGIRO sync | 2026-12-14 | [degiro-sync.md](./features/degiro-sync.md) |
 | Amundi Épargne Salariale sync | 2026-08-09 | [amundi-epargne-salariale.md](./features/amundi-epargne-salariale.md) |
-| Crédit Mutuel / CIC Épargne Salariale sync | 2026-10-24 | [cmes-epargne-salariale.md](./features/cmes-epargne-salariale.md) |
-| Natixis Interépargne sync | 2026-12-14 | [natixis-interepargne.md](./features/natixis-interepargne.md) |
-| CIC and Crédit Mutuel online-banking sync (livrets) | 2026-12-03 | [cic-banking.md](./features/cic-banking.md) |
+| Crédit Mutuel / CIC Épargne Salariale sync | 2026-12-15 | [cmes-epargne-salariale.md](./features/cmes-epargne-salariale.md) |
+| Natixis Interépargne sync | 2026-12-15 | [natixis-interepargne.md](./features/natixis-interepargne.md) |
+| CIC and Crédit Mutuel online-banking sync (livrets) | 2026-12-15 | [cic-banking.md](./features/cic-banking.md) |
 | American Express France credit-card sidecar | 2026-12-14 | [amex-sidecar.md](./features/amex-sidecar.md) |
 | Trade Republic — Holdings deduplication | 2026-05-18 | [trade-republic-holding-deduplication.md](./features/trade-republic-holding-deduplication.md) |
 | ISIN → Ticker conversion | 2026-08-10 | [ISIN_TO_TICKER_CONVERSION.md](./features/ISIN_TO_TICKER_CONVERSION.md) |
@@ -183,10 +183,10 @@
 | Banque Populaire sync (shared BPCE code, region + keypad + Sécur'Pass login, scheduled imports) | 2026-12-14 | [banque-populaire.md](./features/banque-populaire.md) |
 | Accounts overview (PnL & cash balance charts + summary card + filters + card anatomy + sortable positions) | 2026-11-29 | [accounts-overview.md](./features/accounts-overview.md) |
 | Savings livrets (classification + projected interest) | 2026-06-28 | [savings-livrets.md](./features/savings-livrets.md) |
-| Logos on account cards (catalog-resolved, bundled, wallet picker, property kind) | 2026-11-05 | [bank-logos.md](./features/bank-logos.md) |
+| Logos on account cards (catalog-resolved, bundled, wallet picker, property kind) | 2026-12-15 | [bank-logos.md](./features/bank-logos.md) |
 | Logos beside holding tickers (crypto: batched CoinGecko lookup; shares/ETFs: Yahoo quote page, stored in PostgreSQL) | 2026-11-05 | [holding-logos.md](./features/holding-logos.md) |
-| La Banque Postale sync (sidecar replacing Enable Banking) | 2026-12-14 | [la-banque-postale.md](./features/la-banque-postale.md) |
-| BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-12-14 | [bnp-paribas.md](./features/bnp-paribas.md) |
+| La Banque Postale sync (sidecar replacing Enable Banking) | 2026-12-15 | [la-banque-postale.md](./features/la-banque-postale.md) |
+| BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-12-15 | [bnp-paribas.md](./features/bnp-paribas.md) |
 | Add Account modal (unified sync + manual) | 2026-11-28 | [add-account-modal.md](./features/add-account-modal.md) |
 | Account visibility (hidden accounts, `/sync` “All current accounts” tab) | 2026-07-15 | [account-visibility.md](./features/account-visibility.md) |
 | Restore soft-deleted accounts | 2026-11-29 | [account-restore.md](./features/account-restore.md) |
@@ -212,7 +212,7 @@
 | CORUM Life (assurance-vie) sync | 2026-11-05 | [corum-life.md](./features/corum-life.md) |
 | Yomoni assurance-vie | 2026-12-14 | [yomoni.md](./features/yomoni.md) |
 | Bricks.co sidecar (`bricks-auth`, Camoufox) | 2026-12-02 | [bricks.md](./features/bricks.md) |
-| La Première Brique connector and sidecar (`premiere-brique-auth`, Camoufox) | 2026-12-14 | [la-premiere-brique.md](./features/la-premiere-brique.md) |
+| La Première Brique connector and sidecar (`premiere-brique-auth`, Camoufox) | 2026-12-15 | [la-premiere-brique.md](./features/la-premiere-brique.md) |
 | Precious metals (gold bullion and coins) | 2026-11-06 | [precious-metals.md](./features/precious-metals.md) |
 | Ownership shares | 2026-08-10 | [account-ownership-shares.md](./features/account-ownership-shares.md) |
 | 2FA (TOTP) and Remember Me | 2026-11-04 | [mfa-and-remember-me.md](./features/mfa-and-remember-me.md) |

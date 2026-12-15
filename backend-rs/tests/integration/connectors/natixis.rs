@@ -7,7 +7,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, n, session_of, settle, store_session,
+    admin, answer, app_with_sidecar, balances, count, d, n, seed_relabelled, session_of, settle,
+    store_session,
 };
 
 const URL: &str = "NATIXIS_AUTH_URL";
@@ -753,5 +754,42 @@ async fn last_successful_sync_is_independent_of_attempts_and_token_renewals() {
             .json()
             .get("lastSuccessfulSyncAt")
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_unlisted_plan_closes_at_zero_whatever_its_provider_label() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/positions", positions(json!([]))).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (_, member_id) = admin(&app).await;
+    seed_relabelled(
+        &app,
+        member_id,
+        "natixis_gone",
+        "PERCO",
+        "EMPLOYEE_SAVINGS",
+        false,
+    )
+    .await;
+    seed_relabelled(
+        &app,
+        member_id,
+        "natixis_kept_by_hand",
+        "Prêt",
+        "PEER_LOAN",
+        true,
+    )
+    .await;
+
+    login(&app, &sidecar).await;
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("natixis_gone".into(), d("0")),
+            ("natixis_kept_by_hand".into(), d("50")),
+            ("natixis_pee".into(), d("100")),
+        ]
     );
 }

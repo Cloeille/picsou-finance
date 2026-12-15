@@ -461,10 +461,10 @@ impl SyncStrategy for Strategy {
         prepared: &Prepared,
         synced_at: DateTime<Utc>,
     ) -> JobResult<()> {
-        let imported = accounts::find_all_by_member_and_provider_for_update(
+        let imported = accounts::find_all_by_member_and_external_id_prefix_for_update(
             &mut *conn,
             job.member_id,
-            PROVIDER,
+            EXTERNAL_ID_PREFIX,
         )
         .await?;
         if members::find_by_id(&mut *conn, job.member_id)
@@ -503,8 +503,8 @@ impl SyncStrategy for Strategy {
             let Some(external_id) = account.external_account_id.as_deref() else {
                 continue;
             };
-            if !external_id.starts_with(EXTERNAL_ID_PREFIX)
-                || listed.contains(external_id)
+            if listed.contains(external_id)
+                || account.is_manual
                 || account.current_balance.is_zero()
             {
                 continue;
