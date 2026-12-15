@@ -297,18 +297,20 @@ pub fn transactions(
         let mut kind = hint(op);
         if op.kind == "REPAYMENT" {
             let capital_key = format!("{key}:capital");
+            let rank = (
+                project_key(op.project.as_deref().unwrap_or_default()),
+                op.instalment_number,
+            );
+            let alone = repayments_at.get(&rank) == Some(&1);
+            // Taken even for a repayment already stored, so its line serves no other one.
+            let taken = schedule.take_capital(op, alone);
             if stored.contains(&capital_key) {
                 // Split by an earlier read: what was written stands, whatever the schedule says
                 // now, and nothing is added on top of it.
                 continue;
             }
             let stored_whole = stored.contains(key);
-            let rank = (
-                project_key(op.project.as_deref().unwrap_or_default()),
-                op.instalment_number,
-            );
-            let alone = repayments_at.get(&rank) == Some(&1);
-            let capital = schedule.take_capital(op, alone).filter(|_| !stored_whole);
+            let capital = taken.filter(|_| !stored_whole);
             match capital {
                 Some(capital) => {
                     // An interest-only instalment has no capital line: it is all interest.
@@ -783,5 +785,24 @@ mod tests {
         let before = keys(&[twin("En cours", false), ok.clone()]);
         let after = keys(&[twin("Échec", false), ok]);
         assert_eq!(before[1], after[1]);
+    }
+
+    #[test]
+    fn a_repayment_stored_split_still_uses_up_its_line() {
+        let ops = [
+            ranked("rep1", 7, "22.43"),
+            WalletOperation {
+                executed_at: DateTime::parse_from_rfc3339("2026-12-24T08:35:26+01:00").unwrap(),
+                ..ranked("rep2", 7, "22.43")
+            },
+        ];
+        let stored: HashSet<String> = [format!("{}:capital", keys(&ops)[0])].into();
+        let rows = transactions(&ops, &[line(7, "22.43", "21.73")], &stored);
+        // The line went to rep1: rep2 is written whole, a move from the loan.
+        assert_eq!(
+            ids_and_amounts(&rows, &ops),
+            [("rep2".into(), "22.43".into())]
+        );
+        assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
     }
 }

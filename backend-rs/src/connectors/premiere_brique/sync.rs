@@ -174,10 +174,13 @@ pub struct Snapshot {
     pub loans: Vec<Loan>,
     pub loans_total_eur: Option<Decimal>,
     /// The schedule, paid instalments included: it splits a repayment into capital and interest.
-    #[serde(default)]
-    pub instalments: Vec<Instalment>,
+    /// None when absent or unreadable: the wallet operations are then not imported, the rest is.
+    #[serde(default, deserialize_with = "lenient")]
+    pub instalments: Option<Vec<Instalment>>,
     pub wallet_eur: Option<Decimal>,
-    /// Every wallet operation since the account opened; None when the wallet export failed.
+    /// Every wallet operation since the account opened; None when the wallet export failed, or
+    /// when an operation could not be read (the loans and balances are still written).
+    #[serde(default, deserialize_with = "lenient")]
     pub wallet_operations: Option<Vec<WalletOperation>>,
     /// None when the sidecar could not read the wallet export: the loans and the wallet balance
     /// are still written, the pending subscriptions are left as they were.
@@ -204,6 +207,27 @@ pub struct Loan {
 pub struct PendingSubscription {
     pub project: String,
     pub amount_eur: Decimal,
+}
+
+/// A field only the wallet import reads: one that does not parse leaves that import out, not the
+/// whole read. Only the kind of error is logged, never the values (labels, amounts).
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|v| match serde_json::from_value(v) {
+        Ok(parsed) => Some(parsed),
+        Err(e) => {
+            tracing::warn!(
+                "La Première Brique sent a wallet field that could not be read ({:?}): the wallet \
+                 operations are not imported",
+                e.classify()
+            );
+            None
+        }
+    }))
 }
 
 /// A project name as a key both exports agree on: lower case, letters and digits only. The
@@ -475,11 +499,25 @@ async fn import_wallet_operations(
 ) -> JobResult<()> {
     let Some(operations) = known_operations(snapshot) else {
         if snapshot.wallet_operations.is_some() {
-            tracing::warn!(
-                "La Première Brique wallet operations do not add up to the balance: \
-                 none imported (member={member_id})"
-            );
+            match snapshot.wallet_reconciled {
+                Some(false) => tracing::warn!(
+                    "La Première Brique wallet operations do not add up to the balance: \
+                     none imported (member={member_id})"
+                ),
+                _ => tracing::warn!(
+                    "La Première Brique sent no reconciliation of the wallet operations: \
+                     none imported (member={member_id})"
+                ),
+            }
         }
+        return Ok(());
+    };
+    let Some(instalments) = snapshot.instalments.as_deref() else {
+        // Without the schedule every repayment would be stored whole, and never split later.
+        tracing::warn!(
+            "La Première Brique sent no readable schedule: no wallet operation imported \
+             (member={member_id})"
+        );
         return Ok(());
     };
     // A soft-deleted wallet was not written back: its operations are not either.
@@ -502,7 +540,7 @@ async fn import_wallet_operations(
             .filter(|t| t.account_id == account.id)
             .map(|t| t.external_id)
             .collect();
-    let rows = wallet::transactions(operations, &snapshot.instalments, &stored);
+    let rows = wallet::transactions(operations, instalments, &stored);
     let knowledge_base = state.ledger.knowledge_base_on(&mut *conn).await?;
     let context = categorize::load_context_on(&mut *conn, knowledge_base, member_id, now).await?;
     let inserted = sidecar_import::import(

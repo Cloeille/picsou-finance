@@ -838,3 +838,31 @@ async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_t
         d("0")
     );
 }
+
+#[tokio::test]
+async fn an_unreadable_wallet_operation_leaves_the_wallet_import_out_not_the_read() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut body = snapshot(
+        vec![loan("L1", "Projet Alpha", "1000", "750")],
+        "100",
+        Some(vec![]),
+    );
+    let mut broken = operation("top-up", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00");
+    // No offset: not a time the import can place.
+    broken["executedAt"] = json!("2026-12-01T10:00:00");
+    body["walletOperations"] = json!([broken]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        account(&app, "premiere_brique_loan_L1").await.unwrap().3,
+        d("750")
+    );
+    assert_eq!(
+        account(&app, "premiere_brique_wallet").await.unwrap().3,
+        d("100")
+    );
+    assert!(wallet_transactions(&app).await.is_empty());
+}

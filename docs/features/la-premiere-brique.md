@@ -57,7 +57,8 @@ labels; a name made of emoji only shows "La Première Brique". External ids neve
 
 The wallet's successful operations become transactions on the wallet account, gross: the
 transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its amount
-and execution time, numbered when several operations that have not failed share both, so an
+and execution time, numbered among the successful operations that share both (failed and pending
+ones are numbered apart), so an
 operation already stored is not written again. The key leaves out the label and the kind the
 sidecar reads from it, unlike the sidecar's `operationId`: a label LPB rewords (a project renamed,
 an emoji added) does not make the whole history new again.
