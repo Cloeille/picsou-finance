@@ -14,7 +14,7 @@ use super::categorize::{
     self, CAPITAL_INCOME_SLUG, CategorizationContext, TAX_SLUG, TRANSFER_SLUG,
 };
 use super::decimal::{HALF_UP, set_scale};
-use super::model::{Account, CategoryKind, NewTransaction};
+use super::model::{Account, CategoryKind, NewTransaction, TransactionType};
 use super::sidecar::SidecarTransaction;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
@@ -169,6 +169,17 @@ pub async fn import(
         categorize::auto_categorize(&mut row, ctx);
         if let Some(hinted) = hinted_category(provider, data.kind.as_deref(), ctx) {
             row.category_id = Some(hinted);
+        }
+        // A tax LPB withholds is a fee, not a cash leg: transfer pairing, which only retypes
+        // deposits and withdrawals, never turns it into a transfer (its category stays). The
+        // expense views still count it.
+        if provider == SidecarProvider::PremiereBrique
+            && data
+                .kind
+                .as_deref()
+                .is_some_and(|k| k.eq_ignore_ascii_case("TAX"))
+        {
+            row.tx_type = Some(TransactionType::Fee);
         }
         // A move to or from an LPB loan has no other side to pair with (the loan's account holds
         // no transactions): kept out of transfer pairing, which skips budget-neutral rows.

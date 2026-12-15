@@ -2,8 +2,8 @@
 //! each repayment written as lines of their own.
 //!
 //! Every successful operation is one transaction, so the transactions add up to the wallet. Its
-//! key hashes the kind, amount and execution time (numbered when several operations share all
-//! three), not the label: a label LPB rewords (a project renamed, an emoji added) does not make
+//! key hashes the amount and execution time, numbered when several operations share both (see
+//! `keys`), not the label: a label LPB rewords (a project renamed, an emoji added) does not make
 //! the history new again.
 //!
 //! Most of a repayment is the member's own capital coming back from the loan. A repayment takes
@@ -110,12 +110,19 @@ impl Schedule {
     /// line of its project and rank for exactly its amount, or, when that line is the only one
     /// there and `alone` (no other repayment of that project and rank, as for one paid in two
     /// parts), within a rounding gap of it.
-    fn take_capital(&mut self, repayment: &WalletOperation, alone: bool) -> Option<Decimal> {
+    /// `reserved`: the repayment was stored split by an earlier read, so it keeps the line it took
+    /// then, by rounding included, whatever the schedule or the other repayments look like now.
+    fn take_capital(
+        &mut self,
+        repayment: &WalletOperation,
+        alone: bool,
+        reserved: bool,
+    ) -> Option<Decimal> {
         let key = (
             project_key(repayment.project.as_deref()?),
             repayment.instalment_number?,
         );
-        let only_line = alone && self.lines_at.get(&key) == Some(&1);
+        let only_line = reserved || (alone && self.lines_at.get(&key) == Some(&1));
         let lines = self.usable.get_mut(&key)?;
         let amount = repayment.amount_eur;
         let at = lines.iter().position(|(a, _)| *a == amount).or_else(|| {
@@ -152,29 +159,39 @@ fn failed(op: &WalletOperation) -> bool {
 }
 
 /// Each operation's key, in `operations`' order: the amount and execution time, numbered when
-/// several successful operations share both. Neither the label nor the kind the sidecar reads
-/// from it: a reworded label changes no key. A failed or pending operation is numbered apart, so
-/// it never shifts the number of a successful one, whatever it turns into.
+/// several operations share both, whatever their status, in an order that does not depend on it
+/// nor on the export's: the kind, the project, the instalment rank, then the sidecar's id. A
+/// pending operation that succeeds or fails therefore moves no number. The label is not hashed:
+/// a reworded one changes no key (at most, it could reorder operations sharing an amount and a
+/// second).
 pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    operations
-        .iter()
-        .map(|op| {
-            let mut content = format!(
-                "{}|{}",
-                op.amount_eur.normalize(),
-                op.executed_at.to_rfc3339()
-            );
-            if failed(op) {
-                content.push_str("|failed");
-            } else if !op.succeeded {
-                content.push_str("|pending");
-            }
-            let occurrence = seen.entry(content.clone()).or_default();
-            *occurrence += 1;
-            sha256_hex(&format!("{content}|{occurrence}"))[..24].to_owned()
-        })
-        .collect()
+    let content = |op: &WalletOperation| {
+        format!(
+            "{}|{}",
+            op.amount_eur.normalize(),
+            op.executed_at.to_rfc3339()
+        )
+    };
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, op) in operations.iter().enumerate() {
+        groups.entry(content(op)).or_default().push(index);
+    }
+    let mut keys = vec![String::new(); operations.len()];
+    for (content, mut members) in groups {
+        members.sort_by_cached_key(|&i| {
+            let op = &operations[i];
+            (
+                op.kind.clone(),
+                project_key(op.project.as_deref().unwrap_or_default()),
+                op.instalment_number,
+                op.operation_id.clone(),
+            )
+        });
+        for (number, index) in members.into_iter().enumerate() {
+            keys[index] = sha256_hex(&format!("{content}|{}", number + 1))[..24].to_owned();
+        }
+    }
+    keys
 }
 
 /// The sidecar import's category hint: a move to or from the bank (`TRANSFER`) or a loan
@@ -280,7 +297,8 @@ pub fn transactions(
     let live: Vec<&WalletOperation> = keyed.iter().map(|(op, _)| *op).collect();
     let repayment_of = pair_withholdings(&live);
     let mut repayments_at: HashMap<(String, Option<u32>), usize> = HashMap::new();
-    for op in live.iter().filter(|o| o.kind == "REPAYMENT" && o.succeeded) {
+    // Pending ones count too: a second part still pending is a second part.
+    for op in live.iter().filter(|o| o.kind == "REPAYMENT") {
         let rank = (
             project_key(op.project.as_deref().unwrap_or_default()),
             op.instalment_number,
@@ -302,8 +320,9 @@ pub fn transactions(
                 op.instalment_number,
             );
             let alone = repayments_at.get(&rank) == Some(&1);
-            // Taken even for a repayment already stored, so its line serves no other one.
-            let taken = schedule.take_capital(op, alone);
+            // Taken even for a repayment already stored, so its line serves no other one; one
+            // stored split took it before, rounding included, whatever `alone` says now.
+            let taken = schedule.take_capital(op, alone, stored.contains(&capital_key));
             if stored.contains(&capital_key) {
                 // Split by an earlier read: what was written stands, whatever the schedule says
                 // now, and nothing is added on top of it.
@@ -783,8 +802,13 @@ mod tests {
         };
         let ok = op("second", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00");
         let before = keys(&[twin("En cours", false), ok.clone()]);
-        let after = keys(&[twin("Échec", false), ok]);
+        let after = keys(&[twin("Échec", false), ok.clone()]);
         assert_eq!(before[1], after[1]);
+        // Nor when it succeeds, nor when LPB lists the two in another order.
+        let succeeded = keys(&[twin("Réussi", true), ok.clone()]);
+        let reordered = keys(&[ok, twin("Réussi", true)]);
+        assert_eq!(before[1], succeeded[1]);
+        assert_eq!(before[1], reordered[0]);
     }
 
     #[test]
@@ -803,6 +827,47 @@ mod tests {
             ids_and_amounts(&rows, &ops),
             [("rep2".into(), "22.43".into())]
         );
+        assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
+    }
+
+    #[test]
+    fn a_stored_rounded_split_keeps_its_line_when_a_second_repayment_appears() {
+        let first = ranked("rep1", 9, "25.72");
+        let second = WalletOperation {
+            executed_at: DateTime::parse_from_rfc3339("2026-12-24T08:35:26+01:00").unwrap(),
+            ..ranked("rep2", 9, "25.75")
+        };
+        let ops = [first, second];
+        // rep1 took the only line of rank 9 by rounding, when it was alone there.
+        let stored: HashSet<String> = [format!("{}:capital", keys(&ops)[0])].into();
+        let rows = transactions(&ops, &[line(9, "25.75", "24.00")], &stored);
+        // rep2, for the line's exact amount, finds it taken: written whole, not split again.
+        assert_eq!(
+            ids_and_amounts(&rows, &ops),
+            [("rep2".into(), "25.75".into())]
+        );
+        assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
+        // Even once the schedule lists a second line at that rank.
+        let two = [line(9, "25.75", "24.00"), line(9, "30.00", "28.00")];
+        let rows = transactions(&ops, &two, &stored);
+        assert_eq!(
+            ids_and_amounts(&rows, &ops),
+            [("rep2".into(), "25.75".into())]
+        );
+    }
+
+    #[test]
+    fn a_pending_second_part_keeps_the_first_from_rounding() {
+        let parts = [
+            ranked("rep", 9, "25.72"),
+            WalletOperation {
+                succeeded: false,
+                status: "En cours".to_owned(),
+                ..ranked("rest", 9, "0.03")
+            },
+        ];
+        let rows = transactions(&parts, &[line(9, "25.75", "24.00")], &none());
+        assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
     }
 }

@@ -696,6 +696,20 @@ async fn wallet_operations_become_gross_transactions_and_taxes_once() {
         .unwrap();
         assert_eq!(budget_neutral, neutral, "{description}");
     }
+    // A tax is a fee, so transfer pairing never retypes it; interest stays a plain credit.
+    for (description, tx_type) in [
+        ("CSG_CRDS csg · REPAYMENT repayment", Some("FEE")),
+        ("INCOME_TAX ir · REPAYMENT repayment", Some("FEE")),
+        ("REPAYMENT repayment", None),
+    ] {
+        let stored: Option<String> =
+            picsou::db::query_scalar("SELECT tx_type FROM transaction WHERE description = $1")
+                .bind(description)
+                .fetch_one(&app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(stored.as_deref(), tx_type, "{description}");
+    }
     // What LPB withholds on a repayment is a tax.
     for withheld in [
         "CSG_CRDS csg · REPAYMENT repayment",
@@ -788,11 +802,10 @@ async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_t
     answer(&sidecar, "/portfolio", body.clone()).await;
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     assert_eq!(wallet_transactions(&app).await.len(), 2);
-    // The loan's account shows its name without emoji, nor the dingbat digit the project key keeps:
-    // the shown name and the key differ, which is why accounts are matched by external id.
+    // The loan's account shows its name without emoji; the dingbat digit stays.
     assert_eq!(
         account(&app, "premiere_brique_loan_L9").await.unwrap().1,
-        "Lot"
+        "Lot ❶"
     );
     // The twin failed, the schedule now says interest only.
     sidecar.reset().await;
@@ -812,7 +825,8 @@ async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_t
             ("REPAYMENT rep (capital)".to_owned(), d("10.00")),
         ]
     );
-    // A subscription account of that project left over from earlier, under the name shown.
+    // A subscription account of that project left over from earlier, under another name (the
+    // member renamed it): only its external id ties it to the project.
     picsou::db::query(
         "INSERT INTO account (name, type, currency, current_balance, is_manual, member_id, \
          provider, external_account_id) \

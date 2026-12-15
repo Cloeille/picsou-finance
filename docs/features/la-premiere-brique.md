@@ -50,21 +50,26 @@ loans' names do not); its external id replaces the spaces with hyphens (`Le Sapi
 
 Names are shown without LPB's emoji (`display_name`, public in the module for the next LPB
 changes): emoji, pictographs and what only shapes them (variation selectors, joiners, skin tones,
-keycaps) go, spaces close up, letters, digits, accents and punctuation stay ("Le Cabas 🎄" → "Le
+keycaps) go, spaces close up, letters, digits (enclosed ones such as ❶ or 🅐 included, so two
+projects stay two names), accents and punctuation stay ("Le Cabas 🎄" → "Le
 Cabas"). This applies to the loan and subscription account names and to the wallet's transaction
 labels; a name made of emoji only shows "La Première Brique". External ids never depended on it:
 `project_key` drops emoji, and the transaction keys hash no label.
 
 The wallet's successful operations become transactions on the wallet account, gross: the
 transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its amount
-and execution time, numbered among the successful operations that share both (failed and pending
-ones are numbered apart), so an
-operation already stored is not written again. The key leaves out the label and the kind the
-sidecar reads from it, unlike the sidecar's `operationId`: a label LPB rewords (a project renamed,
-an emoji added) does not make the whole history new again.
+and execution time, numbered when several operations share both, whatever their status, in an
+order that depends neither on it nor on the export's (kind, project, instalment rank, then the
+sidecar's id): an operation already stored is not written again, and a pending one that succeeds
+or fails moves no number. The key leaves out the label, unlike the sidecar's `operationId`: a
+label LPB rewords (a project renamed, an emoji added) does not make the whole history new again
+(at most it could reorder operations sharing an amount and a second).
 
 LPB credits a repayment gross, then debits the CSG / CRDS and the income-tax advance (12.8 %) as
-operations of their own; each is a transaction of its own, in the taxes category (`impots`). Only the withholdings in the export are written, no rate
+operations of their own; each is a transaction of its own, in the taxes category (`impots`), typed
+as a fee so transfer pairing never retypes it (the expense views still count it; interest has no
+such type outside the shared pairing code and stays pairable, like any connector's income). Only
+the withholdings in the export are written, no rate
 is ever computed: a non-resident has none, a member exempted from the income-tax advance has no
 income-tax line, and neither is an error.
 
