@@ -154,13 +154,15 @@ struct Fingerprint {
     date: NaiveDate,
     amount: String,
     description: String,
+    currency: String,
 }
 
-/// The rows of fetched not stored yet. A stable bank id plus content matches one stored row
-/// one-for-one; then the same stable id, date and amount when one description extends the other
-/// (see [`re_describes`]); the rest overlaps by content only with rows that carry no stable id
-/// (legacy and sidecar rows, and positional references, see [`is_positional_reference`]), each
-/// stored row consuming at most one incoming row.
+/// The rows of fetched not stored yet. A stable bank id plus content (date, amount, description
+/// and effective currency) matches one stored row one-for-one; then the same stable id, date,
+/// amount and currency when one description extends the other (see [`re_describes`]); the rest
+/// overlaps by content only with rows that carry no stable id (legacy and sidecar rows, and
+/// positional references, see [`is_positional_reference`]), each stored row consuming at most one
+/// incoming row.
 async fn select_new<'e>(
     db: impl DbExec<'e>,
     account: &Account,
@@ -189,8 +191,10 @@ fn select_against(
     let mut consumed_existing = vec![false; existing.len()];
     let mut consumed_fetched = vec![false; fetched.len()];
     let mut by_stable: HashMap<(String, Fingerprint), VecDeque<usize>> = HashMap::new();
-    let mut by_stable_date_amount: HashMap<(String, NaiveDate, String), Vec<(usize, String)>> =
-        HashMap::new();
+    let mut by_stable_date_amount: HashMap<
+        (String, NaiveDate, String, String),
+        Vec<(usize, String)>,
+    > = HashMap::new();
     let mut by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
     let mut overlap_by_fingerprint: HashMap<Fingerprint, VecDeque<usize>> = HashMap::new();
 
@@ -206,15 +210,24 @@ fn select_against(
         {
             stable_ids.insert(bounded_external_transaction_id(id));
         }
-        let fingerprint =
-            content_fingerprint(stored.date, stored.amount, Some(&stored.description));
+        let fingerprint = content_fingerprint(
+            stored.date,
+            stored.amount,
+            Some(&stored.description),
+            &normalized_currency(&stored.native_currency),
+        );
         for id in &stable_ids {
             by_stable
                 .entry((id.clone(), fingerprint.clone()))
                 .or_default()
                 .push_back(index);
             by_stable_date_amount
-                .entry((id.clone(), fingerprint.date, fingerprint.amount.clone()))
+                .entry((
+                    id.clone(),
+                    fingerprint.date,
+                    fingerprint.amount.clone(),
+                    fingerprint.currency.clone(),
+                ))
                 .or_default()
                 .push((index, fingerprint.description.clone()));
         }
@@ -237,9 +250,10 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
+        let currency = normalized_currency(currency_of(data, account));
         let key = (
             bounded_external_transaction_id(external_id),
-            content_fingerprint(date, amount, data.description.as_deref()),
+            content_fingerprint(date, amount, data.description.as_deref(), &currency),
         );
         if let Some(stored) = consume_next(by_stable.get_mut(&key), &consumed_existing) {
             consumed_existing[stored] = true;
@@ -257,12 +271,14 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
-        let fingerprint = content_fingerprint(date, amount, data.description.as_deref());
+        let currency = normalized_currency(currency_of(data, account));
+        let fingerprint = content_fingerprint(date, amount, data.description.as_deref(), &currency);
         let incoming = fingerprint.description;
         let key = (
             bounded_external_transaction_id(external_id),
             fingerprint.date,
             fingerprint.amount,
+            fingerprint.currency,
         );
         let stored = by_stable_date_amount.get(&key).and_then(|candidates| {
             candidates.iter().find(|(stored, description)| {
@@ -282,7 +298,8 @@ fn select_against(
         let (Some(date), Some(amount)) = (data.date, data.amount) else {
             continue;
         };
-        let fingerprint = content_fingerprint(date, amount, data.description.as_deref());
+        let currency = normalized_currency(currency_of(data, account));
+        let fingerprint = content_fingerprint(date, amount, data.description.as_deref(), &currency);
         // A positional reference identifies nothing: such a row overlaps like one without an id.
         let candidates =
             if clean_external_id(data.external_id.as_deref()).is_none_or(is_positional_reference) {
@@ -320,7 +337,10 @@ fn select_against(
         );
         row.category = data.category.as_deref().map(|c| clip(c, CATEGORY_MAX));
         row.native_currency = currency_of(data, account).to_owned();
-        row.external_transaction_id = Some(dedup_key(data));
+        row.external_transaction_id = Some(dedup_key_for(
+            data,
+            &normalized_currency(&row.native_currency),
+        ));
         row.budget_neutral = account.account_type.is_investment();
         to_insert.push(row);
     }
@@ -393,12 +413,18 @@ fn bounded_text(text: &str) -> String {
     text.chars().take(TEXT_LIMIT).collect()
 }
 
-fn content_fingerprint(date: NaiveDate, amount: Decimal, description: Option<&str>) -> Fingerprint {
+fn content_fingerprint(
+    date: NaiveDate,
+    amount: Decimal,
+    description: Option<&str>,
+    currency: &str,
+) -> Fingerprint {
     let bounded = bounded_text(description.unwrap_or_default());
     Fingerprint {
         date,
         amount: canonical_amount(amount),
         description: collapse_whitespace(java_trim(&bounded)).to_lowercase(),
+        currency: currency.to_owned(),
     }
 }
 
@@ -422,11 +448,16 @@ pub(crate) fn collapse_whitespace(value: &str) -> String {
 
 /// The stored dedup key: the bank's id (hashed past 128 characters), else a content fingerprint.
 pub fn dedup_key(data: &TransactionData) -> String {
+    let currency = normalized_currency(data.currency.as_deref().unwrap_or(DEFAULT_CURRENCY));
+    dedup_key_for(data, &currency)
+}
+
+fn dedup_key_for(data: &TransactionData, currency: &str) -> String {
     if let Some(id) = clean_external_id(data.external_id.as_deref()) {
         return bounded_external_transaction_id(id);
     }
     let canonical = format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}",
         data.date
             .map(|d| d.to_string())
             .unwrap_or_else(|| "null".to_owned()),
@@ -434,7 +465,8 @@ pub fn dedup_key(data: &TransactionData) -> String {
         data.description
             .as_deref()
             .map(java_trim)
-            .unwrap_or_default()
+            .unwrap_or_default(),
+        currency
     );
     format!("{FINGERPRINT_PREFIX}{}", sha256_hex(&canonical))
 }
@@ -471,6 +503,15 @@ fn currency_of<'a>(data: &'a TransactionData, account: &'a Account) -> &'a str {
         return &account.currency;
     }
     DEFAULT_CURRENCY
+}
+
+fn normalized_currency(currency: &str) -> String {
+    let currency = java_trim(currency);
+    if java_is_blank(currency) {
+        DEFAULT_CURRENCY.to_owned()
+    } else {
+        currency.to_uppercase()
+    }
 }
 
 #[cfg(test)]

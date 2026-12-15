@@ -177,7 +177,9 @@ fn row(id: &str, description: Option<&str>) -> TransactionData {
 }
 
 fn stored_row(account: &Account, on: NaiveDate, description: &str, value: &str) -> NewTransaction {
-    NewTransaction::new(account.id, on, description, dec(value))
+    let mut tx = NewTransaction::new(account.id, on, description, dec(value));
+    tx.native_currency = account.currency.clone();
+    tx
 }
 
 fn eb_stored(
@@ -509,6 +511,60 @@ async fn import_for_keeps_each_row_in_the_currency_the_bank_reported() {
             "{account_currency}/{transaction_currency:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn import_for_matches_content_in_the_same_currency_when_currencies_differ() {
+    let f = Fixture::new().await;
+    for id in [None, Some("eb-currency")] {
+        let account = f.eb_account().await;
+        let usd = tx_data(id, date(), Some(DESCRIPTION), amount(), Some("USD"));
+        assert_eq!(f.import_for(&account, &[usd.clone()]).await, 1);
+        let eur = tx_data(id, date(), Some(DESCRIPTION), amount(), Some("EUR"));
+        assert_eq!(f.import_for(&account, &[eur, usd]).await, 1);
+
+        let mut currencies: Vec<String> = f
+            .rows(&account)
+            .await
+            .into_iter()
+            .map(|r| r.native_currency)
+            .collect();
+        currencies.sort();
+        assert_eq!(currencies, ["EUR", "USD"], "{id:?}");
+    }
+}
+
+#[tokio::test]
+async fn import_for_does_not_match_a_re_described_row_in_another_currency() {
+    let f = Fixture::new().await;
+    let account = f.eb_account().await;
+    let long = "PRLV SEPA MERCHANT 1111111111111/MERCHANT 1111111111111 RUM XXXXXXXX";
+    let short = "PRLV SEPA MERCHANT";
+    let usd = tx_data(
+        Some("eb-currency"),
+        date(),
+        Some(long),
+        amount(),
+        Some("USD"),
+    );
+    assert_eq!(f.import_for(&account, &[usd]).await, 1);
+
+    let eur = tx_data(
+        Some("eb-currency"),
+        date(),
+        Some(short),
+        amount(),
+        Some("EUR"),
+    );
+    assert_eq!(f.import_for(&account, &[eur]).await, 1);
+    let mut currencies: Vec<String> = f
+        .rows(&account)
+        .await
+        .into_iter()
+        .map(|r| r.native_currency)
+        .collect();
+    currencies.sort();
+    assert_eq!(currencies, ["EUR", "USD"]);
 }
 
 #[tokio::test]

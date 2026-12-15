@@ -123,6 +123,7 @@ pub(super) fn fold(
         let mut generated_names = Vec::new();
         let mut since: Option<NaiveDate> = None;
         let mut rows = Vec::new();
+        let mut fallbacks: Vec<Option<String>> = Vec::new();
         let mut any_asked = false;
         for (index, (d, statement, a)) in members.iter().enumerate() {
             if statement.debit_date > today {
@@ -154,8 +155,8 @@ pub(super) fn fold(
                 let mut claimed = vec![false; earlier];
                 for row in &a.rows {
                     let mut row = row.clone();
-                    if index > 0 && row.currency.as_deref().is_none_or(|c| c.trim().is_empty()) {
-                        row.currency = Some(currency.clone());
+                    if row.currency.as_deref().is_some_and(|c| c.trim().is_empty()) {
+                        row.currency = None;
                     }
                     let copy = (0..earlier).find(|&i| {
                         let r: &TransactionData = &rows[i];
@@ -165,7 +166,8 @@ pub(super) fn fold(
                             && r.date == row.date
                             && r.amount == row.amount
                             && r.description == row.description
-                            // A row with no currency of its own takes its account's.
+                            // A row with no currency of its own takes its account's, so it
+                            // matches a copy the bank reported in any currency.
                             && (r.currency.is_none()
                                 || row.currency.is_none()
                                 || r.currency == row.currency)
@@ -176,17 +178,25 @@ pub(super) fn fold(
                             // The bank named the operation's currency in one statement and not
                             // the other: the copy kept takes what it reported, rather than the
                             // account's currency at import.
-                            if rows[i]
-                                .currency
-                                .as_deref()
-                                .is_none_or(|c| c.trim().is_empty())
-                            {
+                            if rows[i].currency.is_none() {
                                 rows[i].currency.clone_from(&row.currency);
                             }
                         }
-                        None => rows.push(row),
+                        None => {
+                            rows.push(row);
+                            fallbacks.push((index > 0).then(|| currency.clone()));
+                        }
                     }
                 }
+            }
+        }
+        // A currency-less operation of an older statement takes that statement's currency; one of
+        // the latest statement (the folded account) stays currency-less and takes the account's at
+        // import. Applied after matching so an older fallback never overrides a reported currency
+        // or a newer copy's account currency.
+        for (row, fallback) in rows.iter_mut().zip(fallbacks) {
+            if row.currency.is_none() {
+                row.currency = fallback;
             }
         }
         let (latest, latest_statement, _) = &members[0];
