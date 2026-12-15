@@ -80,7 +80,7 @@ async fn scpi_links(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<ScpiLin
 }
 
 /// The external-id prefixes of the syncs that own one connection per member.
-const SINGLETON_PREFIXES: [(&str, ConnectionKind); 15] = [
+const SINGLETON_PREFIXES: [(&str, ConnectionKind); 16] = [
     ("amundi_", ConnectionKind::Amundi),
     ("cmes_", ConnectionKind::Cmes),
     ("cic_", ConnectionKind::Cic),
@@ -96,6 +96,7 @@ const SINGLETON_PREFIXES: [(&str, ConnectionKind); 15] = [
     ("lbp_", ConnectionKind::Lbp),
     ("bnp_", ConnectionKind::Bnp),
     ("bricks_", ConnectionKind::Bricks),
+    ("premiere_brique_", ConnectionKind::PremiereBrique),
 ];
 
 fn singleton(kind: ConnectionKind) -> Option<ConnectionRef> {
@@ -209,6 +210,7 @@ async fn label(
         K::Lbp => "La Banque Postale".to_owned(),
         K::Bnp => "BNP Paribas".to_owned(),
         K::Bricks => "Bricks".to_owned(),
+        K::PremiereBrique => "La Première Brique".to_owned(),
         K::Ibkr => "Interactive Brokers".to_owned(),
         K::Simplefin => "SimpleFIN".to_owned(),
         K::Yomoni => "Yomoni".to_owned(),
@@ -389,7 +391,7 @@ pub(crate) async fn soft_delete(
 ) -> AppResult<()> {
     // The fund-code unique indexes do not exclude soft-deleted rows, and a sync would recreate
     // the account of a fund it has not seen: detach and tombstone the funds.
-    detach_scpi_funds(&mut *conn, account.id, member_id).await?;
+    detach_scpi_funds(&mut *conn, account.id, member_id, now).await?;
     // ON DELETE SET NULL never fires on a soft delete.
     db::query("UPDATE debt SET linked_account_id = NULL WHERE linked_account_id = $1")
         .bind(account.id)

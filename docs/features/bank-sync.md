@@ -1,6 +1,6 @@
 # Feature: Bank Sync
 
-> Last updated: 2026-11-26 (explain restricted-mode empty authorized Enable Banking sessions with `ENABLE_BANKING_NO_ACCOUNTS`)
+> Last updated: 2026-12-14
 
 > **Status (1.3.0).** Enable Banking is the only provider. The Powens adapter of
 > the Java backend was experimental and untested, and was not carried over to the
@@ -19,7 +19,13 @@ Both providers implement the `BankConnectorPort` interface: `initiateConnection`
 
 ### Transaction ingestion (1.1.0)
 
-Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content; the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. Rows are persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
+The Rust importers read only the fields used for matching and insert rows in
+batches of at most 32. For sidecars, exact provider ids take precedence over a
+legacy content match. A match consumes one stored occurrence. A complete row
+without an id still takes its slot in the synthetic sequence when the currency
+filter skips it, keeping previously stored keys stable.
+
+Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date and amount when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. Rows are persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
 
 `BankTransactionImportService` also stores SimpleFIN's transactions, which arrive with the
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
@@ -339,6 +345,159 @@ Every public method of `EnableBankingBankConnector` maps **all** provider failur
 
 `SchedulerService.dailyBankSync()` calls `retry_failed_reporting(memberId)` (after `resync_all_reporting`) for every member. It finds all retryable FAILED requisitions — excluding those with `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'`, since an authorized session that shares no accounts cannot succeed on retry until the member acts in the Enable Banking Control Panel (or re-consents) and reconnects — and calls `retry_sync()` for each. If accounts are now populated, the requisition transitions to LINKED (clearing `error_code`) and accounts are upserted. If a previously pending session is now `AUTHORIZED` with zero accounts, `retry_sync()` persists `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'` so background retries stop from that point on. Enable Banking sessions are valid for the consent length asked at `/auth` (`valid_until`), so there is ample time for banks that take hours to asynchronously populate accounts while still pending (observed: Boursorama ~4 h+). An already-`LINKED` requisition keeps `LINKED` on a transient empty resync.
 
+### Direct connector controls
+
+The [shared controls](../decisions/2026-12-14-connector-controls.md) cover identifiers,
+passwords, phone numbers, one-time codes, submit buttons, sync and disconnect.
+Numeric inputs keep leading zeroes. A bank can still require a virtual keypad,
+a masked code, an app approval or a browser window. The provider owns those steps.
+
+In **Sync all**, a queued request stays busy until the job finishes. A failed
+first import stays visible even if it created no accounts. For a failed sidecar
+job, the completion time is the last attempt. The row explains what happened
+and what to do. **Technical code** reveals only an allowlisted code. A rejected
+session needs a new login and is skipped by the batch. A temporary outage leaves
+a live session available for retry. If the first status check fails for an
+existing account, Retry reads the status again without submitting credentials
+or starting an import. This UI does not schedule imports or replay credentials.
+
+#### Last successful import
+
+The 16 connectors with a job status share two timestamps. A job that commits
+the accounts sets `lastSuccessfulSyncAt` in the same transaction. Queueing
+another job clears `lastSyncCompletedAt`, which records the end of that
+attempt whether it succeeds or fails. Renewing a token can change
+`lastValidatedAt` without updating either import timestamp.
+
+**Sync all** shows the last known success while a job runs. After a failure
+it shows the time of the failed attempt separately. With an older server,
+only a `SUCCESS` result can establish a date from the completion time.
+MCP reports the successful import as `lastSync` for the same sessions.
+
+PostgreSQL V171 and SQLite V18 initialise the new column on
+`sidecar_session` and `lbp_session` only for rows that still show `SUCCESS`.
+An earlier success is unknown if a later failure already replaced it.
+A disconnected or replaced session takes its own history with it.
+
+#### Starting an employee savings connector
+
+Run `make new-connector NAME=example-savings` from the repository root.
+Use lowercase words separated by hyphens. The generator rejects Rust
+keywords such as `self` because the name also identifies a Rust module.
+It writes a new directory under `connector-starters/` and refuses to replace
+an existing draft. Read its `README.md` before moving files. The generator
+leaves the service list, bank registry, database and scheduler untouched.
+
+The [starter](../templates/connector/README.md.in) uses the shared Python
+app and its authentication tests, a six-digit SMS challenge, a Rust
+`SavingsImport` and the React `SidecarSessionPanel`. Its sample bank exists
+only in the adapter tests. Run those tests offline before implementing
+the provider. The generated Rust and React tests exercise the sync and
+sign-in paths once the bank is registered.
+
+`SavingsImport` accepts a nonempty list of complete employee savings plans
+in EUR. It checks each plan against its positions and writes the accounts
+and holdings in the job transaction. A new draft disables automatic retries.
+A portal that rotates sessions during a read or exposes a different product
+needs its own `SyncStrategy`. Keep the shared controls, error contract and
+session lifecycle. See [the registration steps](../conventions/frontend.md#adding-a-browser-sidecar-provider).
+
+#### Registering a connector for background sync
+
+Use the [shared import path](../decisions/2026-12-14-scheduled-sidecars.md).
+Define the source id and session-ending errors on `SidecarBank`. Register the
+handler in `ConnectorSidecars` and add a supported source to `CANONICAL_ORDER`.
+Use `template().resync_reporting(state, member_id)` for a standard stored session.
+The [scheduler](scheduler-catch-up.md) and MCP status reader use that order.
+Check the source's behaviour with an active, pending and expired session before
+enabling background imports.
+
+Caisse d'Épargne, Banque Populaire and DEGIRO can import with an active session
+even though a new login requires the member. Their daily job never submits
+credentials or requests approval. The next slot may fall after session expiry.
+See [scheduled imports](scheduler-catch-up.md#direct-bank-connectors).
+
+#### Recovering a snapshot after a brief outage
+
+During member sync, `job.read_snapshot(state, || ...)` can repeat a read once
+after five seconds. Wrap only the first read with an existing session. Keep
+credential submission, challenges, token renewal and writes outside the
+closure. The [shared import decision](../decisions/2026-12-14-scheduled-sidecars.md)
+lists the eligible transport errors. The public error code alone is ambiguous.
+
+Python adapters use `picsou_sidecar.upstream_unavailable` with the original
+status and the presence of `Retry-After`, or the connection exception. Native
+adapters use `NativeSidecarError::unavailable` or `request_failed`. Keep the
+delay unknown when a browser hides response headers. A rate limit, unknown
+delay or unmarked error response cannot trigger the extra read.
+
+Amex, Amundi, Bourse Direct, BoursoBank, CIC, CMES, CORUM, Fortuneo and
+Sofidy opt in. BNP, Bricks, Natixis, Première Brique and Trade Republic can renew or
+open a session during a fetch. They keep a single attempt in the template.
+La Banque Postale and Revolut have separate sync paths. Enable Banking keeps
+its own policy.
+
+When adding a connector, include it in the request-count test in
+`backend-rs/tests/integration/connectors/sidecar.rs`. Check that a failed
+renewal never sends the credentials twice.
+
+#### Keeping a replacement session when an import fails
+
+BNP Paribas (including Hello bank!), Natixis and La Première Brique use
+`SyncTemplate::read_rotating_snapshot`. A successful JSON response can
+contain a new `sessionState`. The template encrypts a nonblank string and
+commits it before decoding the portfolio. A rejected balance or a failed
+database write can then roll back the financial import without losing the
+replacement. The job still reports the import failure. HTTP failures, error
+envelopes and missing or unusable replacements leave the stored state alone.
+
+Natixis can also [return a renewed session when plan collection fails](../decisions/2026-12-14-natixis-renewal.md).
+American Express, BNP Paribas, Hello bank!, La Banque Postale and La Première Brique can report the same outcome
+after a successful signed-in check, bank page or balance read. The response must contain
+exactly a validated replacement and a recognised `collectionError`. Natixis
+checks the employee and device. The cookie adapters can update only existing
+cookie values and expiry dates within the same scope. The job reports the
+error without importing a portfolio. Yomoni commits a rotated token directly
+against the member's connection revision before requesting the portfolio.
+
+BoursoBank, CIC, CMES and CORUM also use `SyncTemplate::save_renewal` after
+their existing authorised sign-in flow. The write requires the same member,
+bank and active running session. If stale recovery has already queued the
+next attempt, the previous worker cannot fail that attempt. Neither path
+retries a login, stores new credentials or prolongs a revoked session.
+
+#### BPCE session renewal
+
+Caisse d’Épargne and Banque Populaire share `bpce.accounts.AccountRead`.
+A cached bearer must cover the 100-second import budget. With 100 seconds
+or less left, the reader requests a fresh one using the saved session.
+A data call that rejects the bearer allows one retry. A refused bank sign-in
+ends the attempt immediately. The access token stays in memory.
+
+A successful token exchange may replace existing cookie values. The reader
+uses the latest values for subsequent requests in the same import. The
+backend verifies the bank domain, cookie names, paths and unchanged login
+parameters before saving the session encrypted. If collection then fails,
+only `sessionState` and `collectionError` come back. The next sync can reuse
+the new cookies without treating the failed import as an empty portfolio.
+
+The bearer expiry gives no deadline for the underlying bank session. No
+request runs between imports to keep the session open. Overnight acceptance
+still needs testing with each bank.
+
+#### Checking a connector with your own account
+
+1. On your own instance, check the fields in Add account and the bank's tab.
+   Use the normal login flow once. Keep all codes and credentials private.
+2. Check that the first import finishes, that the accounts appear only once
+   and that a manual sync updates the existing accounts. A queued job is still pending.
+3. For a connector included in your daily schedule, check Sync all after the next
+   run before trying a manual sync. If the bank asks for approval, complete it
+   yourself. Do not trigger failed logins to test a limit.
+4. If reporting a problem, use the built-in report preview. Share only the
+   connector slug, technical code, app version and runtime. Keep logs, screenshots,
+   session data, holdings and identifiers out of issues and fixtures.
+
 ### Reporting a broken bank connector
 
 When a sidecar connector (`SidecarSessionPanel`, `BpceSessionPanel`, `BoursoPanel`, `FortuneoPanel`, `LbpPanel`, `BnpPanel`, `DegiroPanel`, `TradeRepublicTab`/`TradeRepublicLogin`, `RevolutTab`/`RevolutWizard`) or Enable Banking (`BankSyncTab`, `BankWizard`) displays a connector/server sync failure (excluding local client-side validation or CSV import errors), a **Report this problem** action (`ReportConnectorIssueButton`) lets the user file a GitHub issue with one click and no telemetry server.
@@ -449,6 +608,35 @@ still carries the statement's generated name. Statements that left the list befo
 them. The unpublished running outstanding of the current month is not counted: the card owes only
 the published statements still to be debited.
 
+### Deferred-debit cards published as one resource
+
+Other ASPSPs publish a deferred-debit card as one `CARD` resource (observed at Boursorama) and
+book every operation, pending (`OTHR`) ones too, on its statement's debit date, so the operations
+of one booking date are one statement (`entries::fetched`; `avis-` authorisations, without a
+booking date, are in none). For a euro card stored as `DEFERRED_DEBIT` and not published statement
+by statement, a statement is settled (`statements::settled_of`) when the answer also holds an
+operation booked on a future date, its debit date is before today (on the day the forecast still
+shows the payment to come), its operations are all `BOOK` in euros, so all imported, and they were
+bought (`transaction_date`) on at least two days, the last at least five before the debit
+(Boursorama: six). A bank booking each purchase on its day, or a weekend on Monday, has none.
+
+- **Settlement tagging** as above, for each settled statement in the answer.
+- **Payment due = the latest settled statement whose debit was found**, uncategorised or tagged
+  `virement-interne` (untagged without that category), shown as the last statement. A statement
+  cut short (an operation in another currency or without an amount) is not settled, and an answer
+  whose paging stopped early (page cap, empty page) has none;
+  a debit the member put in another category is no settlement; the stored due is never replaced
+  by an older statement.
+- **Transactions are asked 40 days further back** than the usual window, never before a first
+  sync's 90 days: the latest row is a debit date, and Boursorama reads `date_from` as the purchase
+  date, so the usual window would cut the statement debited on that date short.
+
+Known gaps: only booked operations are imported, dated by their booking date, so the card shows
+nothing between two statements and a statement's purchases are dated on its debit date. An
+operation the bank moves to the next statement after it was imported leaves the first untagged
+(due unchanged) and counts twice once booked again. Without a current account in the same
+connection, or for a statement bought on a single day, there is no payment due.
+
 An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
 each one both on the card and on the current account (observed: 177 of 178 rows). The current
 account's line is the one counted, so every sync leaves the card's synced rows out of the budget
@@ -488,9 +676,12 @@ Known gaps (#664 follow-ups):
 - **A card whose consent expired, or taken over by hand (#560),** keeps the flags its last sync
   set. A card read from a shared balance list has no nature and stays `CHECKING`: its rows count
   until a later sync recognises it.
-- **Deferred-debit cards** have no `paymentDueAmount` / `paymentDueDate`, no link to their current
-  account and no settlement tagging: Enable Banking says neither which account a card is debited
-  from nor when (#668). The balance of such a card is its `XPCD` balance (the real-time amount still owed). Cards published statement by statement are the exception for the payment due, the settlement tagging and the balance (see above): their balance is the sum of the statements still to be debited (`OTHR`); they are still not linked to a current account, and their settlement is found by amount among the requisition's current accounts.
+- **Deferred-debit cards** have no link to their current account: Enable Banking does not say
+  which account a card is debited from (#668). Their payment due and settlement tagging come from
+  their statements (see the two sections above), and a settlement is found by amount among the
+  requisition's current accounts. The balance of a card published as one resource is its `XPCD`
+  balance (the real-time amount still owed); a card published statement by statement owes the sum
+  of the statements still to be debited (`OTHR`).
 - **A card never stores or matches an IBAN**: a card may carry its current account's IBAN, and
   matching on it would turn that account into the card, while storing it would leave two accounts
   sharing `(iban, currency)` and break the current account's own uid-rotation fallback. An IBAN

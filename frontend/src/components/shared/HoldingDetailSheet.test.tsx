@@ -2,11 +2,21 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
 import type { PortfolioLine } from '@/features/accounts/hooks'
 import type { HoldingResponse } from '@/types/api'
 import { POSITIVE_AMOUNT_CLASS } from '@/lib/money'
+
+// A fixed day: these tests must not change result with the calendar.
+const NOW = new Date('2026-06-15T10:00:00')
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const { priceHistory, priceIntraday, isMobileMock } = vi.hoisted(() => ({
   priceHistory: vi.fn(),
@@ -49,6 +59,10 @@ vi.mock('@/components/shared/HoldingInsightSection', () => ({
   HoldingInsightSection: () => null,
 }))
 
+vi.mock('@/components/shared/HoldingPriceAliasField', () => ({
+  HoldingPriceAliasField: () => <div data-testid="price-alias-field" />,
+}))
+
 vi.mock('@/pages/analysis/HoldingClassificationModal', () => ({
   HoldingClassificationModal: () => null,
 }))
@@ -72,7 +86,7 @@ const { HoldingDetailSheet } = await import('./HoldingDetailSheet')
 const { holdingToPortfolioLine } = await import('@/features/accounts/hooks')
 
 function recentDate(daysAgo: number): string {
-  const date = new Date(Date.now() - daysAgo * 86_400_000)
+  const date = new Date(NOW.getTime() - daysAgo * 86_400_000)
   return date.toISOString().slice(0, 10)
 }
 
@@ -124,6 +138,15 @@ describe('HoldingDetailSheet', () => {
       { date: recentDate(1), priceEur: 4.41 },
     ])
     priceIntraday.mockResolvedValue([])
+  })
+
+  it('offers the price alias only on PEA and securities lines, whose history follows it', async () => {
+    const pea = renderSheet(makeLine())
+    expect(await screen.findByTestId('price-alias-field')).toBeInTheDocument()
+    pea.unmount()
+    renderSheet(makeLine({ accountType: 'CRYPTO' }))
+    await waitFor(() => document.querySelector('[data-slot="sheet-content"]'))
+    expect(screen.queryByTestId('price-alias-field')).toBeNull()
   })
 
   it('opens as a right-side large drawer on desktop and bottom sheet on mobile', async () => {

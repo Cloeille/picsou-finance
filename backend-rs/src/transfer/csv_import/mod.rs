@@ -402,12 +402,15 @@ async fn import_cash(
     let mut tx = state.db.begin().await?;
     let mut to_save = match range {
         Some((from, to)) => {
-            let held: Vec<_> =
-                transactions::find_by_accounts_between(&mut tx, &[account.id], from, to)
-                    .await?
-                    .into_iter()
-                    .map(|t| (t.date, t.amount, t.description))
-                    .collect();
+            let held = crate::db::query_as::<(NaiveDate, Decimal, String)>(
+                "SELECT date, amount, description FROM \"transaction\" \
+                 WHERE account_id = $1 AND date BETWEEN $2 AND $3 ORDER BY date, id",
+            )
+            .bind(account.id)
+            .bind(from)
+            .bind(to)
+            .fetch_all(&mut tx)
+            .await?;
             ledger_lines::without_held(mapped, &held)
         }
         None => mapped,
@@ -417,8 +420,8 @@ async fn import_cash(
         let now = state.clock.now();
         for row in &mut to_save {
             categorize::auto_categorize(row, &context);
-            transactions::insert(&mut tx, row, now).await?;
         }
+        transactions::insert_batch(&mut tx.as_handle(), &to_save, now).await?;
         let ctx = ManualEntryContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),

@@ -86,10 +86,12 @@ pub mod policies {
         CORUM_RELOGIN = "corumReloginBuckets": [5 / 15];
         LOUVE_AUTH = "louveAuthBuckets": [10 / 15];
         SOFIDY_AUTH = "sofidyAuthBuckets": [5 / 15];
+        PREMIERE_BRIQUE_AUTH = "premiereBriqueAuthBuckets": [3 / 15];
         GEOCODE = "geocodeBuckets": [60 / 1];
         FORTUNEO_AUTH = "fortuneoAuthBuckets": [5 / 15];
-        AMEX_AUTH = "amexAuthBuckets": [5 / 15];
         AMEX_WEBVIEW = "amexWebviewBuckets": [10 / 15];
+        // The view socket reconnects by itself (5 s, doubling): a login needs a handful, a flood is refused.
+        AMEX_WEBVIEW_VIEW = "amexWebviewViewBuckets": [30 / 15];
         IBKR_SYNC = "ibkrSyncBuckets": [6 / 1];
         SIMPLEFIN_REQUEST = "simplefinRequestBuckets": [6 / 1];
         YOMONI_REQUEST = "yomoniRequestBuckets": [6 / 1];
@@ -265,12 +267,16 @@ impl RateLimiter {
 mod tests {
     use std::sync::Arc;
 
+    use chrono::TimeZone;
+
     use super::*;
     use crate::clock::FixedClock;
 
     #[test]
     fn refills_the_whole_budget_each_period() {
-        let fixed = Arc::new(FixedClock::new(Utc::now()));
+        let fixed = Arc::new(FixedClock::new(
+            Utc.with_ymd_and_hms(2026, 1, 15, 10, 0, 0).unwrap(),
+        ));
         let limiter = RateLimiter::new(AppClock::new(fixed.clone(), chrono_tz::UTC));
         for _ in 0..5 {
             assert!(limiter.try_consume(&policies::LOGIN, "1.2.3.4"));

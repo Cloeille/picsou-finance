@@ -1,7 +1,7 @@
 import os
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -237,6 +237,23 @@ class ContractTest(unittest.TestCase):
         key_patch.start()
         self.addCleanup(key_patch.stop)
         self.client = TestClient(app, headers={"X-Picsou-Sidecar-Key": "test-key"})
+
+    def test_a_gateway_outage_can_be_retried_unless_the_bank_asks_us_to_wait(self):
+        session = _encode_session({"cookies": []}, "synthetic")
+        context = AsyncMock()
+        failed = context.request.get.return_value
+        failed.ok = False
+        failed.status = 503
+        with (
+            patch("main.async_playwright") as driver,
+            patch("main._new_browser", return_value=(None, context, TokenCollector())),
+        ):
+            driver.return_value.start = AsyncMock()
+            for headers in ({}, {"retry-after": "120"}):
+                failed.headers = headers
+                response = self.client.post("/positions", json={"sessionState": session})
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual("X-Picsou-Upstream-Transient" in response.headers, not headers)
 
     def test_an_unknown_attempt_reports_an_expired_authentication(self):
         response = self.client.post("/complete", json={"processId": "gone"})

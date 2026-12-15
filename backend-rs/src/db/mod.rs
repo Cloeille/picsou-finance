@@ -4,6 +4,8 @@
 pub mod archive;
 mod archive_pg;
 pub mod args;
+#[cfg(test)]
+mod clock_guard;
 pub mod flyway;
 pub mod query;
 pub mod release_cli;
@@ -24,6 +26,26 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use crate::config::{Config, DatabaseConfig, Datasource, SqliteTarget};
 use crate::db::sqlite::error::sqlite_err_to_sqlx;
 use crate::db::sqlite::{SqliteConn, SqliteDb, SqliteHandle, SqliteTx};
+
+/// Numbered placeholders for a multi-row VALUES clause. Data is always bound separately.
+pub(crate) fn values_list(rows: usize, columns: usize) -> String {
+    use std::fmt::Write;
+    let mut sql = String::new();
+    for row in 0..rows {
+        if row > 0 {
+            sql.push(',');
+        }
+        sql.push('(');
+        for col in 1..=columns {
+            if col > 1 {
+                sql.push(',');
+            }
+            write!(sql, "${}", row * columns + col).unwrap();
+        }
+        sql.push(')');
+    }
+    sql
+}
 
 /// Dual-engine database handle supporting both PostgreSQL and embedded SQLite transparently.
 #[derive(Clone, Debug)]

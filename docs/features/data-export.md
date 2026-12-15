@@ -1,6 +1,6 @@
 # Feature: GDPR-friendly data export (JSON + CSV)
 
-> Last updated: 2026-11-04 (re-authentication with the `reauth_proof` cookie, accounts without a password)
+> Last updated: 2026-12-13
 > Status: ✅ Implemented
 
 ## Context
@@ -12,6 +12,8 @@ The export is **self-only**: a user exports their own data plus resources shared
 ## Goals
 
 - Each authenticated user can download an export of their own data from `Settings → Security & Privacy`.
+- Each opening starts with empty credentials and the balance history option off. Finishing an
+  earlier download leaves a newly opened form alone.
 - Export is delivered as a single `picsou-export-<username>-YYYYMMDD-HHmmss.zip` (UTC timestamp; any username character outside `[A-Za-z0-9._-]` becomes `_` so the quoted header value stays valid) containing both a hierarchical `data.json` and a flat `csv/` directory (one file per entity).
 - Export contains every domain field tied to the user, with explicit exclusion of secrets (passwords, MFA secrets, recovery codes, encrypted bank-session credentials, persistent-session tokens, requisition tokens).
 - A toggle lets the user opt in to including their `BalanceSnapshot` history (off by default — keeps the ZIP small for the common case).

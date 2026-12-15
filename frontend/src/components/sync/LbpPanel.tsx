@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
-  Warning,
   Bank,
-  SignOut,
   ArrowsClockwise,
   DeviceMobile,
 } from '@phosphor-icons/react'
@@ -10,7 +8,7 @@ import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
+import { ConnectorField, ConnectorSessionActions, ConnectorSubmit } from "./ConnectorControls"
 import { Label } from "@/components/ui/label"
 import {
   Dialog,
@@ -21,7 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
-import { ReportConnectorIssueButton } from "@/components/sync/ReportConnectorIssueButton"
+import { ConnectorErrorCard } from "./ConnectorDiagnostic"
 import { lbpApi } from "@/features/sync/api"
 import {
   useProviderClear,
@@ -29,9 +27,8 @@ import {
   useProviderStatus,
   useProviderSync,
 } from "@/features/sync/hooks"
-import { useConnectorError } from "@/features/sync/use-connector-error"
 import { extractTypedErrorCode } from "@/lib/connector-report"
-import { getErrorCode, getErrorDetail, getErrorStatus } from "@/lib/errors"
+import { useSidecarErrors, formatCountdown, isLostRequest } from "@/features/sync/sidecar-errors"
 import { useAppStore } from "@/stores/app-store"
 
 /**
@@ -84,59 +81,6 @@ const LOST_COMPLETION_POLL_MS = 3_000
  */
 const LOST_COMPLETION_READ_TIMEOUT_MS = 10_000
 
-/**
- * The completion request got no answer from the backend: iOS drops it while Safari sits
- * in the background, which is exactly when the user approves in the bank's app
- * on the same phone. The backend carries on and stores the session regardless.
- */
-function isLostRequest(value: unknown) {
-  const httpStatus = getErrorStatus(value)
-  return httpStatus === undefined || httpStatus === 502 || httpStatus === 504
-}
-
-const KNOWN_CODES = new Set([
-  "INVALID_CREDENTIALS",
-  "KEYPAD_CHANGED",
-  "KEYPAD_EXPIRED",
-  "INVALID_POSITIONS",
-  "APP_VALIDATION_TIMEOUT",
-  "AUTH_ATTEMPT_EXPIRED",
-  "SESSION_EXPIRED",
-  "UPSTREAM_UNAVAILABLE",
-  "UPSTREAM_FORMAT_CHANGED",
-  "INVALID_SESSION_STATE",
-  "INTERNAL_ERROR",
-])
-
-/** The code is in `code` when the backend sends one, else in the problem `detail`. */
-function errorCodeOf(error: unknown): string | undefined {
-  const code = getErrorCode(error)
-  if (code && KNOWN_CODES.has(code)) return code
-  const detail = getErrorDetail(error)
-  return detail && KNOWN_CODES.has(detail) ? detail : undefined
-}
-
-/** Whole seconds of a `Retry-After` header, from a plain object or AxiosHeaders. */
-function retryAfterSeconds(error: unknown): number | null {
-  const headers = (error as { response?: { headers?: unknown } })?.response?.headers as
-    | { get?: (name: string) => unknown; [key: string]: unknown }
-    | undefined
-  if (!headers) return null
-  const raw =
-    typeof headers.get === "function"
-      ? headers.get("retry-after")
-      : (headers["retry-after"] ?? headers["Retry-After"])
-  const seconds = Number(raw)
-  return Number.isFinite(seconds) && seconds > 0 ? seconds : null
-}
-
-function formatCountdown(totalSeconds: number): string {
-  const safe = Math.max(0, totalSeconds)
-  const minutes = Math.floor(safe / 60)
-  const seconds = safe % 60
-  return `${minutes}:${String(seconds).padStart(2, "0")}`
-}
-
 interface LbpPanelProps {
   onConnected?: () => void
 }
@@ -154,7 +98,6 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
   const [positions, setPositions] = useState<number[]>([])
   const [keypadSecondsLeft, setKeypadSecondsLeft] = useState(0)
   const [keypadDeadlineAt, setKeypadDeadlineAt] = useState<number | null>(null)
-  const { error, errorCode, reportable, setError, setLocalError } = useConnectorError()
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   // When the completion request was lost: the waiting card stays and the session is polled.
@@ -183,65 +126,10 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
   const customerIdValue = customerId ?? savedIdentifier ?? ""
   const rememberValue = rememberIdentifier ?? savedIdentifier !== null
 
-  const messageForCode = useCallback((value: string | null | undefined) => {
-    switch (value) {
-      case "INVALID_CREDENTIALS":
-        return t("sync.lbp.errors.invalidCredentials")
-      case "KEYPAD_CHANGED":
-        return t("sync.lbp.errors.keypadChanged")
-      case "KEYPAD_EXPIRED":
-        return t("sync.lbp.errors.keypadExpired")
-      case "INVALID_POSITIONS":
-        return t("sync.lbp.errors.invalidPositions")
-      case "APP_VALIDATION_TIMEOUT":
-        return t("sync.lbp.errors.appValidationTimeout")
-      case "AUTH_ATTEMPT_EXPIRED":
-        return t("sync.lbp.errors.authAttemptExpired")
-      case "SESSION_EXPIRED":
-        return t("sync.lbp.errors.sessionExpired")
-      case "UPSTREAM_FORMAT_CHANGED":
-        return t("sync.lbp.errors.formatChanged")
-      case "INVALID_SESSION_STATE":
-        return t("sync.lbp.errors.invalidSessionState")
-      case "UPSTREAM_UNAVAILABLE":
-      case "INTERNAL_ERROR":
-        return t("sync.lbp.errors.serverError")
-      default:
-        return null
-    }
-  }, [t])
-
-  // Never shows a raw backend message: the bank's own detail can carry
-  // internals, and an unknown failure gets the generic text.
-  const formatError = useCallback((value: unknown) => {
-    if (getErrorStatus(value) === 429) {
-      const seconds = retryAfterSeconds(value)
-      return seconds
-        ? t("sync.lbp.errors.rateLimitedRetryAfter", {
-            minutes: Math.ceil(seconds / 60),
-          })
-        : t("sync.lbp.errors.rateLimited")
-    }
-    return (
-      messageForCode(errorCodeOf(value)) ?? t("sync.lbp.errors.serverError")
-    )
-  }, [messageForCode, t])
-
-  // A 429 on the sync itself means the bank throttles imports, not sign-ins:
-  // it gets its own copy so the user does not retry the whole login.
-  const formatSyncError = useCallback((value: unknown) => {
-    if (getErrorStatus(value) === 429) {
-      const seconds = retryAfterSeconds(value)
-      return seconds
-        ? t("sync.lbp.errors.tooManySyncsRetryAfter", {
-            minutes: Math.ceil(seconds / 60),
-          })
-        : t("sync.lbp.errors.tooManySyncs")
-    }
-    return (
-      messageForCode(errorCodeOf(value)) ?? t("sync.lbp.errors.serverError")
-    )
-  }, [messageForCode, t])
+  const {
+    error, setError, setLocalError, formatSyncError, formatError,
+    statusError, visibleError, visibleErrorCode, canReportError,
+  } = useSidecarErrors("sync.lbp", status)
 
   const startFirstSync = useCallback(() => {
     if (firstSyncStarted.current) return
@@ -324,21 +212,6 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
     startFirstSync,
   ])
 
-  const backgroundError =
-    syncStatus === "FAILED"
-      ? (messageForCode(status.data?.lastSyncError) ??
-        t("sync.lbp.errors.serverError"))
-      : null
-  const statusError = status.isError ? formatError(status.error) : null
-  const visibleError = error ?? backgroundError ?? statusError
-  const canReportError = error ? reportable : Boolean(backgroundError || statusError)
-  const visibleErrorCode = error
-    ? errorCode
-    : backgroundError
-      ? (status.data?.lastSyncError ?? null)
-      : statusError
-        ? extractTypedErrorCode(status.error)
-        : null
 
   useEffect(() => {
     if (syncStatus !== "SUCCESS" || !notifyConnectedOnSuccess.current) return
@@ -415,7 +288,7 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
 
   const submit = async () => {
     if (submitting.current) return
-    if (customerIdValue.length < MIN_IDENTIFIER || customerIdValue.length > MAX_IDENTIFIER) {
+    if (customerIdValue.length < MIN_IDENTIFIER || customerIdValue.length > MAX_IDENTIFIER || !/^\d+$/.test(customerIdValue)) {
       setLocalError(t("sync.lbp.errors.invalidIdentifier"))
       setAuthState("ERROR")
       return
@@ -536,47 +409,28 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
       </Card>
 
       {visibleError && (
-        <Card size="sm" className="border-destructive/30">
-          <CardContent className="flex flex-wrap items-center gap-3">
-            <Warning className="size-5 shrink-0 text-destructive" />
-            <p className="min-w-0 flex-1 text-sm text-destructive">{visibleError}</p>
-            {canReportError && <ReportConnectorIssueButton connectorId="lbp" errorCode={visibleErrorCode} />}
-            {statusError && !error && (
-              <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
-                {t("common.retry")}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={visibleError}
+          code={visibleErrorCode}
+          connectorId={canReportError ? "lbp" : undefined}
+          onRetry={statusError && !error ? () => void status.refetch() : undefined}
+        />
       )}
 
       {(connected || savedIdentifier !== null) && (
         <>
-          <div className="flex flex-wrap gap-3">
-            {connected && (
-              <Button
-                onClick={() => {
-                  setError(null)
-                  sync.mutate(undefined, {
-                    onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
-                  })
-                }}
-                disabled={requestingSync}
-              >
-                <ArrowsClockwise className={requestingSync ? "animate-spin" : undefined} />
-                {requestingSync ? t("sync.lbp.syncing") : t("sync.lbp.sync")}
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => setConfirmingDisconnect(true)}
-              disabled={logout.isPending}
-            >
-              <SignOut aria-hidden="true" />
-              {t("sync.lbp.clearSession")}
-            </Button>
-          </div>
+          <ConnectorSessionActions
+            translationPrefix="sync.lbp"
+            syncing={requestingSync}
+            disconnecting={logout.isPending}
+            onSync={connected ? () => {
+              setError(null)
+              sync.mutate(undefined, {
+                onError: (value) => setError(formatSyncError(value), extractTypedErrorCode(value)),
+              })
+            } : undefined}
+            onDisconnect={() => setConfirmingDisconnect(true)}
+          />
 
           {connected && (status.data?.unsupported.length ?? 0) > 0 && (
             <Card size="sm">
@@ -603,6 +457,8 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
 
       {showForm && (
         <form
+          // submit() checks the identifier and shows the bank's translated length limits.
+          noValidate
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault()
@@ -611,22 +467,10 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
         >
           <Card size="sm">
             <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="lbp-customer-id">
-                  <Bank className="mr-1 inline-block size-4" />
-                  {t("sync.lbp.customerId")}
-                </Label>
-                <Input
-                  id="lbp-customer-id"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  minLength={MIN_IDENTIFIER}
-                  maxLength={MAX_IDENTIFIER}
-                  value={customerIdValue}
-                  onChange={(event) => setCustomerId(event.target.value.replace(/\D/g, ""))}
-                  required
-                />
-              </div>
+              <ConnectorField
+                id="lbp-customer-id" kind="text" format="digits" icon={Bank} label={t("sync.lbp.customerId")}
+                minLength={MIN_IDENTIFIER} maxLength={MAX_IDENTIFIER} value={customerIdValue} onChange={setCustomerId}
+              />
               <div className="flex items-start gap-2">
                 <input
                   id="lbp-remember-identifier"
@@ -644,10 +488,9 @@ export function LbpPanel({ onConnected }: LbpPanelProps = {}) {
                   </p>
                 </div>
               </div>
-              <Button type="submit" disabled={pending}>
-                {pending && <ArrowsClockwise className="animate-spin" />}
-                {pending ? t("sync.lbp.connecting") : t("sync.lbp.connect")}
-              </Button>
+              <ConnectorSubmit
+                busy={pending} label={t("sync.lbp.connect")} busyLabel={t("sync.lbp.connecting")}
+              />
             </CardContent>
           </Card>
         </form>

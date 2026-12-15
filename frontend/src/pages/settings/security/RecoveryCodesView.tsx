@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Copy, Check, DownloadSimple } from '@phosphor-icons/react'
@@ -23,10 +23,15 @@ export function RecoveryCodesView({
   const [copied, setCopied] = useState(false)
   const [acknowledged, setAcknowledged] = useState(false)
 
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
   const handleCopy = async () => {
     await navigator.clipboard.writeText(codes.join('\n'))
     setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
   }
 
   const handleDownload = () => {

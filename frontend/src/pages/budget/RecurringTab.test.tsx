@@ -26,6 +26,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: [] }),
   useCreateRecurring: () => recurringMocks.createState,
+  useUpdateRecurring: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useDetectRecurring: () => ({ mutate: vi.fn(), isPending: false }),
   useRecurring: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
   useRecurringCalendar: () => ({
@@ -84,4 +85,23 @@ it('blocks invalid recurring amounts and displays create mutation errors', () =>
   fireEvent.change(amountInput, { target: { value: '-13,49' } })
   expect(save).toBeEnabled()
   expect(screen.getByRole('alert')).toBeInTheDocument()
+})
+
+it('tells the user that expenses are negative and income positive, without an example amount', () => {
+  render(<RecurringTab />)
+  fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.add' }))
+
+  const amountInput = screen.getByLabelText('budget.recurring.amount')
+  expect(amountInput).toHaveAccessibleDescription('budget.recurring.amountHint')
+  expect(amountInput).not.toHaveAttribute('placeholder')
+})
+
+it('lets the next-due and category cells shrink so the two-column row does not overlap on narrow screens', () => {
+  render(<RecurringTab />)
+  fireEvent.click(screen.getByRole('button', { name: 'budget.recurring.add' }))
+
+  // A grid cell's default min-width is its content's; a native date input on iOS is wider than half
+  // the dialog, so without min-w-0 the Next due cell pushes into the Category cell.
+  expect(document.getElementById('rec-due')?.parentElement).toHaveClass('min-w-0')
+  expect(document.getElementById('rec-cat')?.parentElement).toHaveClass('min-w-0')
 })

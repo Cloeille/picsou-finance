@@ -472,3 +472,139 @@ async fn merged_legs_sum_their_own_provider_values_and_unpriced_legs_stay_none()
         );
     }
 }
+
+async fn connected(sidecar: &MockServer) -> (picsou::testing::TestApp, i64) {
+    answer(
+        sidecar,
+        "/initiate",
+        json!({"processId": "p", "totpRequired": false, "sessionBlob": "blob"}),
+    )
+    .await;
+    answer(sidecar, "/portfolio", portfolio()).await;
+    let app = app_with_sidecar(URL, sidecar).await;
+    let (client, owner) = admin(&app).await;
+    let response = client
+        .post("/api/degiro/auth/initiate")
+        .json(&json!({"username":"u","password":"p"}))
+        .send()
+        .await;
+    assert_eq!(response.status, 200);
+    sidecar.reset().await;
+    (app, owner)
+}
+
+#[tokio::test]
+async fn daily_sync_reuses_only_the_portfolio_session_and_stops_after_expiry() {
+    use super::support::next_daily_sync;
+
+    let sidecar = MockServer::start().await;
+    let (app, owner) = connected(&sidecar).await;
+    app.state.jobs.catch_up.tick(Some(&app.state)).await;
+    assert!(sidecar.received_requests().await.unwrap().is_empty());
+    let status_path = "/api/degiro/status";
+    let initial = app.login_admin().await.get(status_path).send().await.json();
+    fail(&sidecar, "/portfolio", 503, json!({})).await;
+    next_daily_sync(&app).await;
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+    assert_eq!(
+        app.login_admin().await.get(status_path).send().await.json(),
+        initial
+    );
+
+    sidecar.reset().await;
+    answer(
+        &sidecar,
+        "/portfolio",
+        json!({"cashEur": 42,"positions":[]}),
+    )
+    .await;
+    next_daily_sync(&app).await;
+    let calls = sidecar.received_requests().await.unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].url.path(), "/portfolio");
+    assert_eq!(
+        calls[0].body_json::<serde_json::Value>().unwrap(),
+        json!({"sessionBlob":"blob"})
+    );
+    let success = app.login_admin().await.get(status_path).send().await.json();
+    assert_ne!(success["lastSyncedAt"], initial["lastSyncedAt"]);
+
+    sidecar.reset().await;
+    fail(&sidecar, "/portfolio", 401, json!({})).await;
+    next_daily_sync(&app).await;
+    next_daily_sync(&app).await;
+    let expired = app.login_admin().await.get(status_path).send().await.json();
+    assert_eq!(expired["status"], "REAUTH_REQUIRED");
+    assert_eq!(expired["lastSyncedAt"], success["lastSyncedAt"]);
+    assert_eq!(sidecar.received_requests().await.unwrap().len(), 1);
+    let balances: Vec<(i64, Decimal)> =
+        picsou::db::query_as("SELECT member_id, current_balance FROM account")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(balances, vec![(owner, d("42"))]);
+}
+
+#[tokio::test]
+async fn an_old_portfolio_response_cannot_expire_or_overwrite_a_new_login() {
+    use picsou::ledger::sidecar::SyncStatus;
+    use std::time::Duration;
+    use wiremock::matchers::{body_json, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    for code in [401, 200] {
+        let sidecar = MockServer::start().await;
+        let (app, owner) = connected(&sidecar).await;
+        let client = app.login_admin().await;
+        let in_flight = std::sync::Arc::new(tokio::sync::Notify::new());
+        let signal = in_flight.clone();
+        Mock::given(path("/portfolio"))
+            .and(body_json(json!({"sessionBlob":"blob"})))
+            .respond_with(move |_: &wiremock::Request| {
+                signal.notify_one();
+                ResponseTemplate::new(code)
+                    .set_body_json(portfolio())
+                    .set_delay(Duration::from_millis(500))
+            })
+            .mount(&sidecar)
+            .await;
+        answer(
+            &sidecar,
+            "/initiate",
+            json!({"processId": "p", "totpRequired": false, "sessionBlob": "replacement"}),
+        )
+        .await;
+        Mock::given(path("/portfolio"))
+            .and(body_json(json!({"sessionBlob":"replacement"})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"cashEur": 25,"positions":[]})),
+            )
+            .mount(&sidecar)
+            .await;
+        let (results, ()) = tokio::join!(
+            picsou::sync::member_sync::resync_scheduled(&app.state, owner),
+            async {
+                tokio::time::timeout(Duration::from_secs(5), in_flight.notified())
+                    .await
+                    .unwrap();
+                let response = client
+                    .post("/api/degiro/auth/initiate")
+                    .json(&json!({"username":"u","password":"p"}))
+                    .send()
+                    .await;
+                assert_eq!(response.status, 200);
+            }
+        );
+        let status = client.get("/api/degiro/status").send().await.json();
+        assert_eq!(status["status"], "ACTIVE", "stale {code}");
+        let balance: Decimal =
+            picsou::db::query_scalar("SELECT current_balance FROM account WHERE member_id = $1")
+                .bind(owner)
+                .fetch_one(&app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(balance, d("25"), "stale {code}");
+        let report = results.iter().find(|r| r.source == "degiro").unwrap();
+        assert_eq!(report.status, SyncStatus::Skipped, "stale {code}");
+    }
+}

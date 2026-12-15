@@ -152,18 +152,22 @@ impl SyncStrategy for Strategy {
     type Prepared = Vec<PreparedAccount>;
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Vec<PreparedAccount>> {
-        let fetched: Vec<Option<AccountData>> = client(state)
-            .post_for_list(
-                "/accounts",
-                &json!({ "sessionState": job.plain_state }),
-                PORTFOLIO_TIMEOUT,
-                "Could not fetch Fortuneo portfolio",
-                SidecarErrorCode::PortfolioIncomplete,
-                "Fortuneo returned no complete portfolio accounts",
-            )
+        let fetched: Vec<Option<AccountData>> = job
+            .read_snapshot(state, || async {
+                client(state)
+                    .post_for_list(
+                        "/accounts",
+                        &json!({ "sessionState": job.plain_state }),
+                        PORTFOLIO_TIMEOUT,
+                        "Could not fetch Fortuneo portfolio",
+                        SidecarErrorCode::PortfolioIncomplete,
+                        "Fortuneo returned no complete portfolio accounts",
+                    )
+                    .await
+            })
             .await?;
         let prepared = prepare_accounts(state, fetched).await?;
-        backfill_prices(state, &prepared).await;
+        backfill_prices(state, &prepared, job.member_id).await;
         Ok(prepared)
     }
 
@@ -255,14 +259,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry (track T8).
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(
-            member_id,
-            "fortuneo",
-            get_status(state, member_id),
-            || async { queue_sync(state, member_id).await.map(|_| ()) },
-        )
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 fn invalid(message: &str) -> SyncError {
@@ -556,7 +553,7 @@ fn invested_amount(
 /// A year of daily prices for every instrument the import holds or traded, sold-out lines
 /// included, so the reconstruction has something to value its days with. Outside any
 /// transaction, and never fatal: the prices draw the history, they are not the import.
-async fn backfill_prices(state: &AppState, prepared: &[PreparedAccount]) {
+async fn backfill_prices(state: &AppState, prepared: &[PreparedAccount], member_id: i64) {
     let mut tickers = BTreeSet::new();
     let mut add = |ticker: Option<&str>| {
         if let Some(ticker) = ticker.filter(|t| !t.trim().is_empty()) {
@@ -570,6 +567,17 @@ async fn backfill_prices(state: &AppState, prepared: &[PreparedAccount]) {
         for tx in &account.transactions {
             add(tx.ticker.as_deref());
         }
+    }
+    // A line that follows another instrument's price (#1034) needs that instrument's history.
+    match crate::accounts::price_alias::aliases_of(&state.db, member_id).await {
+        Ok(aliases) => {
+            let targets: Vec<String> = tickers
+                .iter()
+                .filter_map(|t| aliases.get(&t.to_uppercase()).cloned())
+                .collect();
+            tickers.extend(targets);
+        }
+        Err(e) => tracing::warn!("Fortuneo price aliases unavailable for the backfill: {e}"),
     }
     if tickers.is_empty() {
         return;

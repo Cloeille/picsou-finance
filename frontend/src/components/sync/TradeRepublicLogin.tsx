@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { ConnectorField, ConnectorSubmit } from './ConnectorControls'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp'
-import { Warning, CircleNotch, Lock, ShieldCheck, DeviceMobile } from '@phosphor-icons/react'
+import { ShieldCheck, DeviceMobile } from '@phosphor-icons/react'
 import { useInitiateTrAuth, useCompleteTrAuth, useReconnectTrAuth } from '@/features/sync/hooks'
 import { useConnectorError } from '@/features/sync/use-connector-error'
-import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
+import { ConnectorErrorCard } from './ConnectorDiagnostic'
 import { TrAppConfirmation } from '@/components/sync/TrAppConfirmation'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatTrAuthError, isTrAttemptOverError, isTrInvalidSessionStateError } from '@/lib/errors'
@@ -143,40 +143,17 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
       <p className="font-mono text-sm" data-testid="tr-masked-phone">{maskedPhone}</p>
     </div>
   ) : (
-    <div className="space-y-2">
-      <Label htmlFor="tr-phone">
-        <DeviceMobile className="size-4 inline-block mr-1" />
-        {t('sync.tr.phone')}
-      </Label>
-      <Input
-        id="tr-phone"
-        type="tel"
-        value={phone}
-        onChange={(e) => setPhone(e.target.value)}
-        required
-        placeholder="+49..."
-        autoFocus={modal}
-      />
-    </div>
+    <ConnectorField
+      id="tr-phone" kind="phone" label={t('sync.tr.phone')} placeholder="+49..."
+      value={phone} onChange={setPhone} autoFocus={modal}
+    />
   )
 
   const pinField = (
-    <div className="space-y-2">
-      <Label htmlFor="tr-pin">
-        {modal ? <ShieldCheck className="size-4 inline-block mr-1" /> : <Lock className="size-4 inline-block mr-1" />}
-        {t('sync.tr.pin')}
-      </Label>
-      <Input
-        id="tr-pin"
-        type="password"
-        value={pin}
-        onChange={(e) => setPin(e.target.value)}
-        maxLength={TR_PIN_MAX_LENGTH}
-        autoComplete="current-password"
-        required
-        autoFocus={modal && reconnecting}
-      />
-    </div>
+    <ConnectorField
+      id="tr-pin" kind="password" label={t('sync.tr.pin')} maxLength={TR_PIN_MAX_LENGTH}
+      value={pin} onChange={setPin} autoFocus={modal && reconnecting}
+    />
   )
 
   const tanField = modal ? (
@@ -201,41 +178,20 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
       </InputOTP>
     </div>
   ) : (
-    <div className="space-y-2">
-      <Label htmlFor="tr-tan">
-        <ShieldCheck className="size-4 inline-block mr-1" />
-        {authenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
-      </Label>
-      {authenticator && <p className="text-sm text-muted-foreground">{t('sync.tr.authenticatorPrompt')}</p>}
-      <Input
-        id="tr-tan"
-        value={tan}
-        onChange={(e) => setTan(e.target.value.replace(/\D/g, '').slice(0, codeLength))}
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        maxLength={codeLength}
-        required
-        autoFocus
-      />
-    </div>
+    <ConnectorField
+      id="tr-tan" kind="otp" label={authenticator ? t('sync.tr.authenticatorCode') : t('sync.tr.tan')}
+      minLength={codeLength} maxLength={codeLength} value={tan} onChange={setTan} autoFocus
+      hint={authenticator ? t('sync.tr.authenticatorPrompt') : undefined}
+    />
   )
 
   const initiatePending = initiateMutation.isPending || reconnectMutation.isPending
-  const initiateSubmit = (
-    <Button type="submit" disabled={initiatePending} className="w-full">
-      {modal && initiatePending && <CircleNotch className="size-4 animate-spin" />}
-      {t('sync.tr.connect')}
-    </Button>
-  )
+  const initiateSubmit = <ConnectorSubmit busy={initiatePending} label={t('sync.tr.connect')} layout="full" />
   const tanSubmit = (
-    <Button
-      type="submit"
-      disabled={completeMutation.isPending || tan.length !== codeLength}
-      className="w-full"
-    >
-      {modal && completeMutation.isPending && <CircleNotch className="size-4 animate-spin" />}
-      {t('sync.tr.connect')}
-    </Button>
+    <ConnectorSubmit
+      busy={completeMutation.isPending} disabled={tan.length !== codeLength}
+      label={t('sync.tr.connect')} layout="full"
+    />
   )
 
   const anotherNumber = reconnecting && (
@@ -254,35 +210,9 @@ export function TradeRepublicLogin({ onConnected, variant, maskedPhone = null }:
     </Button>
   )
 
-  const errorBanner = errorMsg && (modal ? (
-    <div className="flex flex-col gap-3 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
-      <span className="leading-6">{errorMsg}</span>
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <ReportConnectorIssueButton connectorId="trade-republic" errorCode={errorCode} />
-        <Button
-          variant="ghost"
-          size="sm"
-          className="px-4 text-sm text-destructive hover:bg-destructive/10 hover:text-destructive"
-          onClick={dismissError}
-        >
-          {t('sync.banks.retry')}
-        </Button>
-      </div>
-    </div>
-  ) : (
-    <Card size="sm" className="border-destructive/30">
-      <CardContent>
-        <div className="flex flex-wrap items-center gap-3">
-          <Warning className="size-5 text-destructive shrink-0" />
-          <p className="min-w-0 text-sm text-destructive flex-1">{errorMsg}</p>
-          <ReportConnectorIssueButton connectorId="trade-republic" errorCode={errorCode} />
-          <Button size="sm" variant="outline" onClick={dismissError}>
-            {t('sync.banks.retry')}
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  ))
+  const errorBanner = errorMsg && (
+    <ConnectorErrorCard message={errorMsg} code={errorCode} connectorId="trade-republic" onRetry={dismissError} />
+  )
 
   const form = authState === 'AWAITING_APP' ? (
     modal ? (

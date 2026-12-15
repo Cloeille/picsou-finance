@@ -484,14 +484,18 @@ pub fn with_wallet_parents(
 /// Classifies only deterministic cross-pocket mirror transfer legs (exact opposite amounts,
 /// same currency, same date, distinct accounts, both marked `TRANSFER` by Revolut).
 pub fn classify_internal_transfers(accounts: &mut [RevolutAccountPayload]) {
-    let mut by_tx_id: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+    // Borrow only potential mirror ids. Count all legs for those ids, including card
+    // payments: a third leg must disqualify an otherwise valid pair.
+    let mut by_tx_id: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+    for tx in accounts.iter().flat_map(|acc| &acc.transactions) {
+        if tx.source_type.as_deref() == Some("TRANSFER") && !tx.external_id.is_empty() {
+            by_tx_id.entry(&tx.external_id).or_default();
+        }
+    }
     for (ai, acc) in accounts.iter().enumerate() {
         for (ti, tx) in acc.transactions.iter().enumerate() {
-            if !tx.external_id.is_empty() {
-                by_tx_id
-                    .entry(tx.external_id.clone())
-                    .or_default()
-                    .push((ai, ti));
+            if let Some(entries) = by_tx_id.get_mut(tx.external_id.as_str()) {
+                entries.push((ai, ti));
             }
         }
     }
@@ -897,6 +901,16 @@ mod tests {
                 }],
             },
         ];
+
+        let mut ambiguous = accounts.clone();
+        let mut card = accounts[0].transactions[0].clone();
+        card.source_type = Some("CARD_PAYMENT".to_owned());
+        ambiguous[0].transactions.insert(0, card);
+        classify_internal_transfers(&mut ambiguous);
+        assert!(ambiguous
+            .iter()
+            .flat_map(|account| &account.transactions)
+            .all(|tx| tx.kind.is_none() && tx.source_type.is_none()));
 
         classify_internal_transfers(&mut accounts);
         assert_eq!(

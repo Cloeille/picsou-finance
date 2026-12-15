@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-12-03
+> Last updated: 2026-12-14
 
 ## Context
 
@@ -41,6 +41,10 @@ authentication, scopes, curated tools, and member isolation. See
 [the dual-transport decision](../decisions/2026-12-02-mcp-auto-dual-transport.md).
 
 ### Security properties
+
+Both transports send `Cache-Control: no-cache, no-store` on event streams, including a
+single tool result sent as an SSE response to a POST. This keeps session identifiers and
+financial results out of HTTP caches. `X-Accel-Buffering: no` allows immediate delivery.
 
 Three security properties are guaranteed structurally (not by per-call checks):
 
@@ -168,6 +172,13 @@ by `delete_account`.
 | `goals:write` | `create_goal`, `update_goal`, `delete_goal`, `set_goal_month_contribution` |
 | `sync:trigger` | `trigger_full_sync`, `trigger_bank_sync`, `trigger_broker_sync`, `trigger_crypto_exchange_sync`, `trigger_crypto_wallet_sync` |
 
+`get_profit_and_loss` takes an optional `accountIds` list. Omitted or empty, it covers the key
+owner's accounts that hold positions, as the dashboard's P&L does, so cash accounts no longer turn
+`total` into the net worth. When no account holds a position, `total`, `invested` and `pnl` are all
+`0`. An explicit `accountIds` list is used as given. An insurer contract (PER, assurance vie) whose
+cost basis is unknown is left out of `invested` and `pnl` and listed in `excludedAccountIds`, so the
+other accounts keep their P&L. With nothing else to measure, `invested` and `pnl` are absent.
+
 `upsert_holding` creates or updates one line of an account by ticker. Its optional
 `averageBuyIn` is the per-unit cost basis in EUR that the P&L is computed from, the value the
 holdings form sends to `PUT /api/accounts/{id}/holdings/{ticker}`. Omitted, an existing line keeps
@@ -275,6 +286,19 @@ sessions/credentials as the documented side effect of deleting a connection's la
   daily budget. The store is in-memory, like the other limiters, so a restart
   clears it — it stops an agent loop, it is not a durable PSD2 counter. Trade Republic has no
   last-sync column, so its status line says `lastSync=none`.
+- **Sofidy participates in full and broker sync.** It only reads positions with an active
+  session. The status tool lists typed bank connectors in member sync order.
+- **Status reflects the last recorded result.** `get_sync_status` does not decrypt
+  sessions or ask a bank whether they are valid. It can still show `CONNECTED`
+  until a sync detects and records an expired Sofidy session or an unreadable
+  BNP or La Banque Postale session. It then reports `NEEDS_REAUTH`.
+- **Full sync includes Caisse d'Épargne, Banque Populaire and DEGIRO.** It
+  uses the same active sessions as the daily job. The bank and broker tools
+  keep their existing source lists. Check `get_sync_status` after a queued import.
+- **A queued import can still be recovering.** Full and broker sync use the
+  [shared retry policy](bank-sync.md#recovering-a-snapshot-after-a-brief-outage).
+  An eligible read can run a second time within the same job. Check
+  `get_sync_status` for the outcome.
 - **American Express participates in the same pipeline.** Its existing scheduled refresh and
   broker-tool refresh are preserved through `MemberSyncService`, immediately after Fortuneo and
   before IBKR. Full sync includes it once; `get_sync_status` exposes its queue/failure state and
@@ -282,8 +306,8 @@ sessions/credentials as the documented side effect of deleting a connection's la
 - **Triggers only reuse existing connections.** When their session has expired,
   BoursoBank, Crédit Mutuel / CIC Épargne Salariale, CIC, and CORUM (only when the member ticked
   "remember my credentials") log in again with their stored credentials (`reauthenticateAndFetch`).
-  `corum`, `lbp` and `bnp` are part of `trigger_broker_sync`. La Banque Postale and
-  BNP Paribas / Hello bank! store no credentials, so an expired session reads as
+  `corum`, `lbp`, `bnp` and `bricks` are part of `trigger_broker_sync`. La Banque Postale,
+  BNP Paribas / Hello bank! and Bricks store no credentials, so an expired session reads as
   `NEEDS_REAUTH` and is renewed on its Sync-page tab. No source completes a new second factor: one that asks for it reads
   as `NEEDS_REAUTH`.
 - **SimpleFIN is a bank source.** `MemberSyncService` runs it right after IBKR. Full sync includes
@@ -302,8 +326,8 @@ sessions/credentials as the documented side effect of deleting a connection's la
   the user to reconnect; `NEEDS_REAUTH` is reserved for authentication/session-expiry codes.
 - **Inactive browser sessions preserve their stored failure reason.** BoursoBank, Bourse Direct,
   Amundi, Crédit Mutuel / CIC Épargne Salariale (`cmes`), CIC (`cic`), CORUM (`corum`), La Banque
-  Postale (`lbp`), Natixis Interépargne (`natixis`), BNP Paribas / Hello bank! (`bnp`), and Fortuneo report `NEEDS_REAUTH` for
-  `SESSION_EXPIRED` (also `INVALID_CREDENTIALS` for BoursoBank, `cmes`, `cic`, `corum`, `lbp`, `natixis`, and `bnp`; the
+  Postale (`lbp`), Natixis Interépargne (`natixis`), BNP Paribas / Hello bank! (`bnp`), Bricks (`bricks`), and Fortuneo report `NEEDS_REAUTH` for
+  `SESSION_EXPIRED` (also `INVALID_CREDENTIALS` for BoursoBank, `cmes`, `cic`, `corum`, `lbp`, `natixis`, `bnp`, and `bricks`, and `INVALID_SESSION_STATE` for `bricks`; the
   credential-storing ones clear a rejected password), `FAILED` for another stored error, and `SKIPPED_NOT_CONNECTED` only when no error is
   recorded. Database failures and sync exceptions retain their throwable in server logs; raw
   database messages are never returned in their MCP summary.

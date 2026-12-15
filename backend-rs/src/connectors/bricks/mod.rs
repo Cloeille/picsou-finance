@@ -53,11 +53,13 @@ const AUTH_RATE_LIMITED: &str =
     "Too many Bricks authentication attempts. Please wait before retrying.";
 const SYNC_RATE_LIMITED: &str =
     "Too many Bricks synchronization requests. Please wait before retrying.";
-/// Every sidecar call launches Camoufox first; reading the portfolio takes one call per contract.
-const COMPLETE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Each limit outlasts the sidecar's own: giving up first would lose a session whose e-mailed code
+/// is spent, or leave a parked browser nobody can finish. Two page calls of 25 s, then the close.
+const COMPLETE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Camoufox starts first, then one call per contract.
 const PORTFOLIO_TIMEOUT: Duration = Duration::from_secs(150);
 const LOGIN: Login = Login {
-    timeout: Duration::from_secs(90),
+    timeout: Duration::from_secs(120),
     initiate_message: "Could not initiate Bricks authentication",
     complete_message: "Could not complete Bricks authentication",
     no_session: "Bricks did not return a session",
@@ -196,14 +198,7 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> sqlx::Result<u64> {
 
 /// The daily scheduler's entry.
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    template()
-        .resync_reporting(
-            member_id,
-            "bricks",
-            get_status(state, member_id),
-            || async { queue_sync(state, member_id).await.map(|_| ()) },
-        )
-        .await
+    template().resync_reporting(state, member_id).await
 }
 
 // --- the sidecar's portfolio ---------------------------------------------------------

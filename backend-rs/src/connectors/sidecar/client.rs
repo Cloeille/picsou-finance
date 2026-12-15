@@ -12,7 +12,10 @@ use serde::de::DeserializeOwned;
 use super::error::SyncError;
 use crate::AppState;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
-use crate::native_sidecars::{NativeSidecar, is_native_url};
+use crate::native_sidecars::{NativeSidecar, is_native_url, transient_gateway};
+
+/// Positive evidence from the adapter. Older adapters omit this header.
+const TRANSIENT_HEADER: &str = "x-picsou-upstream-transient";
 
 /// Carries the shared secret; named, not Authorization, so no proxy strips or caches on it.
 pub const API_KEY_HEADER: &str = "X-Picsou-Sidecar-Key";
@@ -117,9 +120,15 @@ impl SidecarHttp {
             let outcome = tokio::time::timeout(timeout, handler.call(method, path, payload))
                 .await
                 .map_err(|_| CallError::Timeout)?;
+            let mut headers = HeaderMap::new();
             let (status, json_body) = match outcome {
                 Ok(value) => (StatusCode::OK, value),
-                Err(err) => (err.status, err.to_json_body()),
+                Err(err) => {
+                    if err.transient {
+                        headers.insert(TRANSIENT_HEADER, http::HeaderValue::from_static("1"));
+                    }
+                    (err.status, err.to_json_body())
+                }
             };
             let bytes =
                 serde_json::to_vec(&json_body).map_err(|e| CallError::Transport(e.to_string()))?;
@@ -130,7 +139,7 @@ impl SidecarHttp {
             }
             return Ok(RawResponse {
                 status,
-                headers: HeaderMap::new(),
+                headers,
                 body: Bytes::from(bytes),
             });
         }
@@ -281,6 +290,24 @@ impl SidecarClient {
         message: &str,
         response: &RawResponse,
     ) -> Result<Option<T>, SyncError> {
+        let Some(value) = self.decode_json(message, response)? else {
+            return Ok(None);
+        };
+        serde_json::from_value(value).map(Some).map_err(|e| {
+            tracing::error!(
+                "{message}: could not decode the {} sidecar answer: {e}",
+                self.bank.label()
+            );
+            self.coded(SidecarErrorCode::UpstreamUnavailable, message)
+        })
+    }
+
+    /// A rotating read needs its session before decoding the financial fields.
+    pub(super) fn decode_json(
+        &self,
+        message: &str,
+        response: &RawResponse,
+    ) -> Result<Option<serde_json::Value>, SyncError> {
         if response.body.iter().all(u8::is_ascii_whitespace) {
             return Ok(None);
         }
@@ -294,13 +321,7 @@ impl SidecarClient {
         if value.is_null() {
             return Ok(None);
         }
-        serde_json::from_value(value).map(Some).map_err(|e| {
-            tracing::error!(
-                "{message}: could not decode the {} sidecar answer: {e}",
-                self.bank.label()
-            );
-            self.coded(SidecarErrorCode::UpstreamUnavailable, message)
-        })
+        Ok(Some(value))
     }
 
     /// mapError for a request that got no answer.
@@ -319,7 +340,10 @@ impl SidecarClient {
             }
             CallError::Unreachable => {
                 tracing::warn!("{message}: sidecar is unreachable");
-                self.coded(SidecarErrorCode::UpstreamUnavailable, message)
+                let mut error = self.coded(SidecarErrorCode::UpstreamUnavailable, message);
+                // A missing in-process handler is a configuration error.
+                error.transient = !self.http.native_configured;
+                error
             }
             CallError::Transport(detail) => {
                 tracing::error!("{message}: {detail}");
@@ -335,8 +359,20 @@ impl SidecarClient {
         response: &RawResponse,
         auth_failure: Option<SidecarErrorCode>,
     ) -> SyncError {
+        // A 502 also carries permanent errors such as PORTFOLIO_INCOMPLETE.
+        // An unknown detail must never become retryable through the generic fallback.
+        let gateway_outage = transient_gateway(response.status, &response.headers);
         if let Some(code) = self.response_code(response) {
-            return self.declared(code, message);
+            let mut error = self.declared(code, message);
+            // Some sidecars translate a bank's 429 or refusal to a 502 with
+            // this very detail. Only the adapter saw the original response.
+            error.transient = gateway_outage
+                && code == SidecarErrorCode::UpstreamUnavailable
+                && response
+                    .headers
+                    .get(TRANSIENT_HEADER)
+                    .is_some_and(|v| v == "1");
+            return error;
         }
         if response.status == StatusCode::UNAUTHORIZED
             && let Some(code) = auth_failure
@@ -352,7 +388,9 @@ impl SidecarClient {
                 self.bank.label(),
                 response.status.as_u16()
             );
-            return self.declared(SidecarErrorCode::UpstreamUnavailable, message);
+            let mut error = self.declared(SidecarErrorCode::UpstreamUnavailable, message);
+            error.transient = gateway_outage && response.body.iter().all(u8::is_ascii_whitespace);
+            return error;
         }
         tracing::error!("{message} (status {})", response.status.as_u16());
         self.coded(SidecarErrorCode::UpstreamUnavailable, message)

@@ -4,6 +4,7 @@
 mod support;
 
 mod amex;
+mod amex_remote;
 mod amundi;
 mod banque_populaire;
 mod bnp;
@@ -18,6 +19,7 @@ mod degiro;
 mod fortuneo;
 mod lbp;
 mod natixis;
+mod premiere_brique;
 mod revolut;
 mod sidecar;
 mod sofidy;

@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useId, useMemo, useState } from 'react'
+import { Fragment, Suspense, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useSearchParams } from 'react-router'
 import { MagnifyingGlass, X } from '@phosphor-icons/react'
@@ -43,6 +43,7 @@ const CicTab = lazyWithRetry(() => import('./CicTab').then((m) => ({ default: m.
 const AmexTab = lazyWithRetry(() => import('./AmexTab').then((m) => ({ default: m.AmexTab })))
 const CorumTab = lazyWithRetry(() => import('./CorumTab').then((m) => ({ default: m.CorumTab })))
 const SofidyTab = lazyWithRetry(() => import('./SofidyTab').then((m) => ({ default: m.SofidyTab })))
+const PremiereBriqueTab = lazyWithRetry(() => import('./PremiereBriqueTab').then((m) => ({ default: m.PremiereBriqueTab })))
 const LouveTab = lazyWithRetry(() => import('./LouveTab').then((m) => ({ default: m.LouveTab })))
 const BoursoTab = lazyWithRetry(() => import('./BoursoTab').then((m) => ({ default: m.BoursoTab })))
 const CaisseEpargneTab = lazyWithRetry(() => import('./CaisseEpargneTab').then((m) => ({ default: m.CaisseEpargneTab })))
@@ -95,10 +96,13 @@ export function SyncPage() {
 
   const filtered = useMemo(() => {
     return CONNECTOR_CATALOG.filter((c) => {
-      if (category !== 'all' && c.syncCategory !== category) return false
+      if (category !== 'all' && !c.pinned && c.syncCategory !== category) return false
       return matchesConnectorSearch(c, query, t)
     })
   }, [category, query, t])
+  // Pinned entries lead the catalog, so `filtered` already is the visual order `useTablist` must follow.
+  const pinnedCount = filtered.filter((c) => c.pinned).length
+  const spacerAfterId = pinnedCount > 0 && filtered.length > pinnedCount ? filtered[pinnedCount - 1].id : null
   const panelId = useId()
   const filteredIds = useMemo<string[]>(() => filtered.map((c) => c.id), [filtered])
   const mobileTablist = useTablist({ ids: filteredIds, activeId: tab, onChange: setTab, panelId })
@@ -140,6 +144,7 @@ export function SyncPage() {
       case 'amex': return <AmexTab />
       case 'corum': return <CorumTab />
       case 'sofidy': return <SofidyTab />
+      case 'premiere-brique': return <PremiereBriqueTab />
       case 'louve': return <LouveTab />
       case 'actual': return <ActualBudgetTab />
       case 'finary': return <FinaryTab />
@@ -213,22 +218,24 @@ export function SyncPage() {
             {filtered.map(({ id, labelKey, icon: Icon }, index) => {
               const active = tab === id
               return (
-                <button
-                  key={id}
-                  role="tab"
-                  type="button"
-                  {...mobileTablist.getTabProps(id, index)}
-                  className={cn(
-                    'inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-colors',
-                    active
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border/60 bg-card text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <Icon className="size-4 shrink-0" />
-                  <span>{t(labelKey)}</span>
-                  {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
-                </button>
+                <Fragment key={id}>
+                  <button
+                    role="tab"
+                    type="button"
+                    {...mobileTablist.getTabProps(id, index)}
+                    className={cn(
+                      'inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-colors',
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border/60 bg-card text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    <span>{t(labelKey)}</span>
+                    {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
+                  </button>
+                  {id === spacerAfterId && <div aria-hidden="true" className="mx-0.5 w-px self-stretch bg-border/60" />}
+                </Fragment>
               )
             })}
           </div>
@@ -247,22 +254,24 @@ export function SyncPage() {
             filtered.map(({ id, labelKey, icon: Icon }, index) => {
               const active = tab === id
               return (
-                <button
-                  key={id}
-                  role="tab"
-                  type="button"
-                  {...desktopTablist.getTabProps(id, index)}
-                  className={cn(
-                    'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
-                    active
-                      ? 'bg-muted font-semibold text-foreground'
-                      : 'font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                  )}
-                >
-                  <Icon className={cn('size-4 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')} />
-                  <span className="truncate">{t(labelKey)}</span>
-                  {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
-                </button>
+                <Fragment key={id}>
+                  <button
+                    role="tab"
+                    type="button"
+                    {...desktopTablist.getTabProps(id, index)}
+                    className={cn(
+                      'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
+                      active
+                        ? 'bg-muted font-semibold text-foreground'
+                        : 'font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                    )}
+                  >
+                    <Icon className={cn('size-4 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')} />
+                    <span className="truncate">{t(labelKey)}</span>
+                    {desktopUnavailable(id) && <Badge variant="secondary" className="ml-1">{t('desktop.unavailable')}</Badge>}
+                  </button>
+                  {id === spacerAfterId && <div aria-hidden="true" className="my-1 border-t border-border/60" />}
+                </Fragment>
               )
             })
           ) : (

@@ -1,7 +1,8 @@
 //! Crypto exchanges: CryptoExchangeController, CryptoExchangeSyncService and the exchange
-//! adapters (Binance, Meria, OKX; KRAKEN is listed though it has no adapter).
+//! adapters (Binance, Kraken, Meria, OKX).
 
 mod binance;
+mod kraken;
 mod meria;
 pub mod model;
 mod okx;
@@ -19,6 +20,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 pub use binance::sign as binance_signature;
+pub use kraken::sign as kraken_signature;
 pub use service::{
     SuppliedCredentials, add_exchange, get_positions, get_status, remove_exchange,
     resync_all_reporting, sync,

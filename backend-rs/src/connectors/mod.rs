@@ -17,6 +17,7 @@ pub mod degiro;
 pub mod fortuneo;
 pub mod lbp;
 pub mod natixis;
+pub mod premiere_brique;
 pub mod revolut;
 pub mod seams;
 pub mod sidecar;
@@ -52,6 +53,7 @@ pub fn register(routes: &mut Routes) {
     fortuneo::register(routes);
     lbp::register(routes);
     natixis::register(routes);
+    premiere_brique::register(routes);
     revolut::register(routes);
     sofidy::register(routes);
     trade_republic::register(routes);
@@ -171,6 +173,9 @@ pub async fn recover_interrupted_syncs(state: &AppState) -> anyhow::Result<()> {
     sofidy::recover_interrupted_syncs(state)
         .await
         .map_err(|e| recovery_failed("sofidy", e))?;
+    premiere_brique::recover_interrupted_syncs(state)
+        .await
+        .map_err(|e| recovery_failed("premiere_brique", e))?;
     Ok(())
 }
 

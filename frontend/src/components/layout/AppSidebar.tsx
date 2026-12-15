@@ -222,8 +222,10 @@ export function AppSidebar() {
   }
 
   return (
+    // In a window shorter than its items (about 680px), the sidebar scrolls on its own rather than
+    // spilling out and scrolling the document. px-2.5 leaves room for the 6px focus ring.
     <nav
-      className="hidden h-[calc(100vh-2rem)] w-64 shrink-0 flex-col rounded-xl bg-background px-2.5 py-[var(--sidebar-pad-y)] [--sidebar-pad-y:0.875rem] md:flex"
+      className="hidden h-[calc(100vh-2rem)] w-64 shrink-0 flex-col overflow-y-auto rounded-xl bg-background px-2.5 py-[var(--sidebar-pad-y)] [--sidebar-pad-y:0.875rem] md:flex"
     >
       <div className="mb-[var(--page-header-gap)] flex h-[calc(var(--page-header-height)+var(--main-content-pad-y)-var(--sidebar-pad-y))] items-start px-3">
         <PicsouWordmark className="h-[27px]" />
