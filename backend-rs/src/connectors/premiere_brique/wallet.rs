@@ -178,12 +178,23 @@ pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
     }
     let mut keys = vec![String::new(); operations.len()];
     for (content, mut members) in groups {
+        // Within twins of one kind, project and rank, the successful ones first: they hold the
+        // numbers 1..k whatever the export's order, so one more success only adds k + 1 (twins
+        // that alike are interchangeable). The sidecar's id, which numbers twins in the export's
+        // order, only breaks ties between twins of one status.
         members.sort_by_cached_key(|&i| {
             let op = &operations[i];
             (
                 op.kind.clone(),
                 project_key(op.project.as_deref().unwrap_or_default()),
                 op.instalment_number,
+                if op.succeeded {
+                    0
+                } else if failed(op) {
+                    2
+                } else {
+                    1
+                },
                 op.operation_id.clone(),
             )
         });
@@ -305,6 +316,28 @@ pub fn transactions(
         );
         *repayments_at.entry(rank).or_default() += 1;
     }
+    let rank_of = |op: &WalletOperation| {
+        (
+            project_key(op.project.as_deref().unwrap_or_default()),
+            op.instalment_number,
+        )
+    };
+    // First, every repayment already stored takes back the line it took then (a stored split
+    // keeps it, rounding included), before a new repayment of the same rank can claim it.
+    let mut settled: HashSet<usize> = HashSet::new();
+    for (index, (op, key)) in keyed.iter().enumerate() {
+        let capital_key = format!("{key}:capital");
+        if op.succeeded
+            && op.kind == "REPAYMENT"
+            && (stored.contains(key) || stored.contains(&capital_key))
+        {
+            // Reserved whatever `alone` says now: stored split, or stored interest only (no
+            // capital line to tell it from one stored whole, so both keep what they match).
+            let alone = repayments_at.get(&rank_of(op)) == Some(&1);
+            schedule.take_capital(op, alone, true);
+            settled.insert(index);
+        }
+    }
     let mut rows = Vec::new();
     for (index, (op, key)) in keyed.iter().enumerate() {
         if !op.succeeded {
@@ -315,21 +348,19 @@ pub fn transactions(
         let mut kind = hint(op);
         if op.kind == "REPAYMENT" {
             let capital_key = format!("{key}:capital");
-            let rank = (
-                project_key(op.project.as_deref().unwrap_or_default()),
-                op.instalment_number,
-            );
-            let alone = repayments_at.get(&rank) == Some(&1);
-            // Taken even for a repayment already stored, so its line serves no other one; one
-            // stored split took it before, rounding included, whatever `alone` says now.
-            let taken = schedule.take_capital(op, alone, stored.contains(&capital_key));
             if stored.contains(&capital_key) {
                 // Split by an earlier read: what was written stands, whatever the schedule says
                 // now, and nothing is added on top of it.
                 continue;
             }
-            let stored_whole = stored.contains(key);
-            let capital = taken.filter(|_| !stored_whole);
+            // A repayment already stored took its line in the first pass; it is written whole
+            // (and skipped as stored).
+            let capital = if settled.contains(&index) {
+                None
+            } else {
+                let alone = repayments_at.get(&rank_of(op)) == Some(&1);
+                schedule.take_capital(op, alone, false)
+            };
             match capital {
                 Some(capital) => {
                     // An interest-only instalment has no capital line: it is all interest.
@@ -793,22 +824,95 @@ mod tests {
         );
     }
 
+    /// The keys of the successful operations among `ops`.
+    fn successful_keys(ops: &[WalletOperation]) -> HashSet<String> {
+        ops.iter()
+            .zip(keys(ops))
+            .filter(|(o, _)| o.succeeded)
+            .map(|(_, k)| k)
+            .collect()
+    }
+
     #[test]
-    fn a_pending_twin_that_fails_later_shifts_no_key() {
+    fn a_pending_twin_that_fails_or_succeeds_shifts_no_stored_key() {
         let twin = |status: &str, succeeded: bool| WalletOperation {
             succeeded,
             status: status.to_owned(),
             ..op("first", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00")
         };
         let ok = op("second", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00");
-        let before = keys(&[twin("En cours", false), ok.clone()]);
-        let after = keys(&[twin("Échec", false), ok.clone()]);
-        assert_eq!(before[1], after[1]);
-        // Nor when it succeeds, nor when LPB lists the two in another order.
-        let succeeded = keys(&[twin("Réussi", true), ok.clone()]);
-        let reordered = keys(&[ok, twin("Réussi", true)]);
-        assert_eq!(before[1], succeeded[1]);
-        assert_eq!(before[1], reordered[0]);
+        for pending_first in [true, false] {
+            let order = |a: WalletOperation, b: WalletOperation| {
+                if pending_first {
+                    vec![a, b]
+                } else {
+                    vec![b, a]
+                }
+            };
+            let before = successful_keys(&order(twin("En cours", false), ok.clone()));
+            assert_eq!(before.len(), 1);
+            // It fails: the stored key stays, nothing new.
+            let failed = successful_keys(&order(twin("Échec", false), ok.clone()));
+            assert_eq!(failed, before);
+            // It succeeds, listed either way: the stored key stays, exactly one is new.
+            for succeeded_first in [true, false] {
+                let ops = if succeeded_first {
+                    vec![twin("Réussi", true), ok.clone()]
+                } else {
+                    vec![ok.clone(), twin("Réussi", true)]
+                };
+                let after = successful_keys(&ops);
+                assert!(after.is_superset(&before));
+                assert_eq!(after.len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn twins_of_two_projects_keep_their_keys_when_one_succeeds_later() {
+        let of = |id: &str, project: &str, succeeded: bool| WalletOperation {
+            project: Some(project.to_owned()),
+            instalment_number: Some(3),
+            succeeded,
+            status: if succeeded { "Réussi" } else { "En cours" }.to_owned(),
+            ..op(id, "REPAYMENT", "10.00", "2026-11-24T08:35:26+01:00")
+        };
+        let before = keys(&[of("a", "Projet A", false), of("b", "Projet B", true)]);
+        let after = keys(&[of("b", "Projet B", true), of("a", "Projet A", true)]);
+        assert_eq!(before[1], after[0]);
+    }
+
+    #[test]
+    fn a_stored_split_keeps_its_line_from_an_earlier_repayment_that_succeeds_later() {
+        let r2 = |succeeded: bool| WalletOperation {
+            succeeded,
+            status: if succeeded { "Réussi" } else { "En cours" }.to_owned(),
+            ..WalletOperation {
+                executed_at: DateTime::parse_from_rfc3339("2026-11-23T08:00:00+01:00").unwrap(),
+                ..ranked("r2", 7, "22.43")
+            }
+        };
+        let r1 = ranked("r1", 7, "22.43");
+        let schedule = [line(7, "22.43", "21.73")];
+        // First read: r2 pending, r1 takes the only line and is stored split.
+        let first = [r2(false), r1.clone()];
+        let rows = transactions(&first, &schedule, &none());
+        assert_eq!(
+            ids_and_amounts(&rows, &first),
+            [
+                ("r1:capital".into(), "21.73".into()),
+                ("r1".into(), "0.70".into())
+            ]
+        );
+        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        // r2 succeeds and comes first in time: r1 keeps its line, r2 is written whole.
+        let second = [r2(true), r1];
+        let rows = transactions(&second, &schedule, &stored);
+        let new: Vec<_> = ids_and_amounts(&rows, &second)
+            .into_iter()
+            .filter(|(id, _)| id.starts_with("r2"))
+            .collect();
+        assert_eq!(new, [("r2".into(), "22.43".into())]);
     }
 
     #[test]
@@ -869,5 +973,32 @@ mod tests {
         let rows = transactions(&parts, &[line(9, "25.75", "24.00")], &none());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
+    }
+
+    #[test]
+    fn a_stored_interest_only_rounding_keeps_its_line() {
+        let first = WalletOperation {
+            executed_at: DateTime::parse_from_rfc3339("2026-11-24T08:35:26+01:00").unwrap(),
+            ..ranked("rep1", 4, "9.98")
+        };
+        let second = WalletOperation {
+            executed_at: DateTime::parse_from_rfc3339("2026-12-24T08:35:26+01:00").unwrap(),
+            ..ranked("rep2", 4, "9.99")
+        };
+        let schedule = [line(4, "9.99", "0")];
+        // rep1 alone, 1 cent off an interest-only line: all interest, stored under its key only.
+        let alone = [first.clone()];
+        let rows = transactions(&alone, &schedule, &none());
+        assert_eq!(rows[0].kind.as_deref(), Some("INCOME"));
+        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        // rep2 for the line's exact amount: the line is rep1's, so rep2 is written whole.
+        let ops = [first, second];
+        let rows = transactions(&ops, &schedule, &stored);
+        let new: Vec<_> = lines(&rows, &ops)
+            .into_iter()
+            .filter(|(id, ..)| id == "rep2")
+            .map(|(id, amount, _, kind)| (id, amount, kind))
+            .collect();
+        assert_eq!(new, [("rep2".into(), "9.99".into(), Some("LOAN".into()))]);
     }
 }
