@@ -1,6 +1,6 @@
 //! The La Première Brique login, the queued import and how its answer becomes accounts.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -30,7 +30,7 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sidecar_import::{self, SidecarProvider};
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
-use crate::ledger::{access, holdings, members, providers};
+use crate::ledger::{holdings, members, providers};
 
 use super::portfolio;
 
@@ -573,43 +573,16 @@ async fn write_loans(
     Ok(saved.filter(|_| existing.is_none()))
 }
 
-/// The loans account takes over what the member set on the accounts per loan it replaces, when
-/// they all agree: who owns which share (a household splitting LPB keeps its split) and whether
-/// it is hidden. Only on the import that creates it.
+/// The loans account stays hidden when every account per loan it replaces was: the member had
+/// chosen not to see LPB. Only on the import that creates it. (A crowdfunding account takes no
+/// ownership shares, so there are none to carry over.)
 async fn inherit_settings(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     mut account: Account,
     retired: &[Account],
 ) -> JobResult<()> {
-    if retired.is_empty() {
-        return Ok(());
-    }
-    let ids: Vec<i64> = retired.iter().map(|a| a.id).collect();
-    let mut splits: HashMap<i64, BTreeSet<(i64, Decimal)>> =
-        ids.iter().map(|id| (*id, BTreeSet::new())).collect();
-    for row in access::ownerships_of_accounts(&mut *conn, &ids).await? {
-        if let Some(split) = splits.get_mut(&row.account_id) {
-            split.insert((row.member_id, row.share_percent.normalize()));
-        }
-    }
-    let mut distinct = splits.into_values().collect::<HashSet<_>>().into_iter();
-    if let (Some(split), None) = (distinct.next(), distinct.next()) {
-        let now = state.clock.now();
-        for (member_id, share) in split {
-            crate::db::query(
-                "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $4)",
-            )
-            .bind(account.id)
-            .bind(member_id)
-            .bind(share)
-            .bind(now)
-            .execute(&mut *conn)
-            .await?;
-        }
-    }
-    if retired.iter().all(|a| a.hidden) {
+    if !retired.is_empty() && retired.iter().all(|a| a.hidden) {
         account.hidden = true;
         accounts::update(&mut *conn, &account, state.clock.now()).await?;
     }

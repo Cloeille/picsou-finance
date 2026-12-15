@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use wiremock::MockServer;
 
 use super::support::{
-    admin, answer, app_with_sidecar, balances, d, fail, member, n, seed_relabelled, session_of,
-    settle, store_session,
+    admin, answer, app_with_sidecar, balances, d, fail, n, seed_relabelled, session_of, settle,
+    store_session,
 };
 
 const URL: &str = "PREMIERE_BRIQUE_AUTH_URL";
@@ -272,11 +272,10 @@ async fn the_accounts_per_loan_an_earlier_import_wrote_are_removed() {
 }
 
 #[tokio::test]
-async fn the_loans_account_keeps_the_split_and_hiding_of_the_accounts_it_replaces() {
+async fn the_loans_account_stays_hidden_when_the_accounts_it_replaces_were() {
     let sidecar = MockServer::start().await;
     let app = app_with_sidecar(URL, &sidecar).await;
     let (client, member_id) = admin(&app).await;
-    let (_, partner) = member(&app, "partner").await;
     store_session(&app, BANK, member_id, "state-1").await;
     let now = app.state.clock.now();
     for external_id in ["premiere_brique_loan_L1", "premiere_brique_loan_L2"] {
@@ -293,19 +292,6 @@ async fn the_loans_account_keeps_the_split_and_hiding_of_the_accounts_it_replace
             .execute(&app.state.db)
             .await
             .unwrap();
-        for (owner, share) in [(member_id, "60"), (partner, "40")] {
-            picsou::db::query(
-                "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $4)",
-            )
-            .bind(id)
-            .bind(owner)
-            .bind(d(share))
-            .bind(now)
-            .execute(&app.state.db)
-            .await
-            .unwrap();
-        }
     }
     answer(
         &sidecar,
@@ -320,15 +306,6 @@ async fn the_loans_account_keeps_the_split_and_hiding_of_the_accounts_it_replace
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
 
     let id = account(&app, LOANS).await.unwrap().0;
-    let split: Vec<(i64, Decimal)> = picsou::db::query_as(
-        "SELECT member_id, share_percent FROM account_ownership WHERE account_id = $1 \
-         ORDER BY share_percent DESC",
-    )
-    .bind(id)
-    .fetch_all(&app.state.db)
-    .await
-    .unwrap();
-    assert_eq!(split, vec![(member_id, d("60")), (partner, d("40"))]);
     let hidden: bool = picsou::db::query_scalar("SELECT hidden FROM account WHERE id = $1")
         .bind(id)
         .fetch_one(&app.state.db)

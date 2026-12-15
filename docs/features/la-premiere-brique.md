@@ -68,8 +68,8 @@ single spaces only (the wallet's labels carry emoji the loans' names do not).
 
 Imports before the single account wrote one account per loan (`premiere_brique_loan_<loanId>`) and
 per subscription (`premiere_brique_pending_<project key>`). The import that creates the loans
-account gives it their ownership split and hiding when they all agree, then soft-deletes them, as
-a member's own deletion does; their history does not carry over to the loans account, and one
+account keeps it hidden when they all were, then soft-deletes them, as a member's own deletion
+does; their history does not carry over to the loans account, and one
 restored is removed again at the next import. A loan whose account the member had deleted comes
 back as a line. On that first import, a subscription account is carried over as a line when the
 read cannot be trusted with the subscriptions. Loans are not imported as transactions.
