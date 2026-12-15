@@ -168,9 +168,9 @@ Text inputs, text buttons, tabs, dropdown menus, segmented controls, and pill fi
 - Height: `h-10`
 - Horizontal padding: `px-4` for buttons, `px-3.5` for inputs/selects (tab triggers are `h-8` inside their `min-h-10` list)
 - Font size: `text-sm`
-- Shape: **follow the shadcn theme radius, all derived from `--radius` in `index.css`.** Buttons and inputs are `rounded-lg`; tab triggers and menu items are `rounded-md`; tab lists are `rounded-lg`; dropdown and select popovers are `rounded-xl`. Never hardcode `rounded-full`, `rounded-xl`, or `rounded-2xl` on a text control or its container — a pill button next to `rounded-lg` cards reads as a foreign design system. `rounded-full` is reserved for avatars, switches, badges, and status dots; larger radii (`rounded-xl`/`rounded-2xl`/`rounded-4xl`) belong to cards and large surfaces only.
+- Shape: **follow the shadcn theme radius, all derived from `--radius` in `index.css`.** Buttons and inputs are `rounded-lg`; tab triggers and menu items are `rounded-md`; tab lists are `rounded-lg`; dropdown and select popovers are `rounded-xl`. A pill button next to `rounded-lg` cards reads as a foreign design system, so `design-guardrails.test.ts` refuses a radius override on a control primitive. The code-copy and settings rows below are display containers, not controls, and use `rounded-xl`. `rounded-full` is reserved for avatars, switches, badges, and status dots; larger radii (`rounded-xl`/`rounded-2xl`/`rounded-4xl`) belong to cards and large surfaces only.
 
-Avoid local `h-6`, `h-7`, `h-8`, `h-9`, `text-xs`, or narrow `px-2` overrides for text controls, and never re-pill a control with a `rounded-full` className that overrides the shadcn `Button`/`Tabs` primitive. OTP slots should follow the same readable `h-10` control rhythm unless a dense, space-constrained surface has a documented reason to shrink them. Reserve smaller sizing for pure icon buttons, badges, dense table data, chart labels, and non-interactive metadata.
+Avoid local `h-6`, `h-7`, `h-8`, `h-9`, `text-xs`, or narrow `px-2` overrides for text controls. OTP slots should follow the same readable `h-10` control rhythm unless a dense, space-constrained surface has a documented reason to shrink them. Reserve smaller sizing for pure icon buttons, badges, dense table data, chart labels, and non-interactive metadata.
 
 On phones (below `sm`), nothing may be wider than the card that holds it; `e2e/mobile-layout.spec.ts` checks the main pages at 360px. A segmented control stretches to the full width with equal items (`flex-1 basis-0 px-4`), with its label above it, until its card is wide enough for the desktop row. Key that switch to the card's width with a container query (`@container` + `@xl:flex-none @xl:px-8`, as on the Settings page), not to the viewport: from 768px the sidebar takes a third of the screen. A card header with toggles or buttons uses `flex-wrap` so they drop under the title. A tab or filter strip that does not fit stays on one row inside `ScrollStrip` (`components/shared/ScrollStrip.tsx`), which fades the edge that hides more items and scrolls the active one (`aria-selected`, `aria-current` or `aria-pressed`) into view. Pass it the live selection as `activeKey` (control the `Tabs` value; a `defaultValue` never changes), and do not strip its built-in `-m-1 p-1`: that is the room the 4px focus ring needs inside the overflow. The strip re-reveals the active item when it changes width, but not after a swipe when only its content grows. Titles wrap (`line-clamp-2`) rather than `truncate` when the name is what the user came to read.
 
@@ -201,7 +201,7 @@ No scrollbar is ever drawn: `index.css` hides them all, and `layout-guardrails.t
 
 #### Color tokens — always semantic, never raw palette
 
-All theme color tokens are defined in the `@theme` block of `frontend/src/index.css`. **Never use raw palette classes** (`text-gray-*`, `bg-gray-*`, etc.) — they bypass the theme tokens and do not adapt to dark mode.
+All theme color tokens are defined in the `@theme` block of `frontend/src/index.css`. `design-guardrails.test.ts` refuses raw neutral palette classes (`text-gray-*`, `bg-slate-*`, etc.): they bypass the theme tokens and do not adapt to dark mode.
 
 **Exception:** intentional green/red status colors are fine as semantic signals (sync status, gain/loss). Always include dark-mode variants. Amber, yellow, orange, violet and purple are refused by `design-guardrails.test.ts` outside its allowlist.
 
@@ -258,11 +258,8 @@ e2e specs (which need a browser) and fail. Keep unit tests under `src/`, e2e und
 - **Never create API functions in components** — all API calls go in `features/*/api.ts`.
 - **Never create hooks outside `features/`** — domain hooks live in `features/*/hooks.ts`. Only generic UI hooks (like `use-mobile`) go in `hooks/`.
 - **Never use Redux, Context, or global state for server data** — TanStack Query only.
-- **Never edit files in `components/ui/`** — these are shadcn/ui generated. Customize via theme tokens or the shadcn CLI. In particular, never inflate a primitive's radius away from the shadcn scale (e.g. `rounded-lg`→`rounded-full` on `Button`, `rounded-lg`→`rounded-2xl` on `DropdownMenu`).
+- **Never edit files in `components/ui/`** — these are shadcn/ui generated. Customize via theme tokens or the shadcn CLI.
 - **Never use icon libraries other than `@phosphor-icons/react`.**
 - **Never hardcode user-visible strings** — always use `useTranslation()`.
 - Tailwind only: `style-guardrails.test.ts` refuses CSS modules, CSS-in-JS and constant style objects; `style` is for values computed at render.
-- **Never call `Math.random()`/`Date.now()` in render** — lazy `useState(() => …)` initializer (React Compiler `purity`).
-- **Never seed/reset form state in a `useEffect(…, [open])`** — use the key-remount + lazy-init pattern (`set-state-in-effect`).
-- **Never use RHF `watch('x')`** — use `useWatch({ control, name: 'x' })` (`incompatible-library`).
 - **Never silence a React Compiler rule with an undocumented `eslint-disable`** — only `ConnectionGuard`'s fetch-on-mount carries a commented one. `bun run lint` must stay at zero.

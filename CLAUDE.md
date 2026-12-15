@@ -4,7 +4,7 @@ Self-hosted personal-finance dashboard: Rust backend (`backend-rs/`), React fron
 Python bank sidecars (`services/`), Tauri desktop shell (`desktop/`), Helm chart (`charts/picsou`).
 
 `make help` lists one target per task, run from the repository root. Lints, the type checker and
-the guard tests (`frontend/src/conventions.test.ts`, `frontend/src/design-guardrails.test.ts`,
+the guard tests (`frontend/src/*-guardrails.test.ts`,
 `.github/tests/test_repo_conventions.py` through `make test-repo`,
 `backend-rs/tests/integration/foundation/`) enforce the mechanical rules. This file holds only what they cannot check.
 
