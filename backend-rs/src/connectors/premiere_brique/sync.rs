@@ -434,10 +434,12 @@ impl SyncStrategy for Strategy {
             upsert(state, conn, line, job.member_id, synced_at).await?;
         }
         let listed: HashSet<&str> = written.iter().map(|l| l.external_id.as_str()).collect();
+        // Compared by external id, never by the account's name: the name is shown without emoji
+        // (`display_name`), which drops some characters the project key keeps.
         let with_loan: HashSet<String> = snapshot
             .loans
             .iter()
-            .map(|l| project_key(&l.name))
+            .map(|l| pending_external_id(&l.name))
             .collect();
         for (external_id, account) in imported {
             let unlisted = !listed.contains(external_id.as_str());
@@ -445,7 +447,7 @@ impl SyncStrategy for Strategy {
             // has a loan by now.
             let unknown = external_id.starts_with(PENDING_PREFIX)
                 && known_subscriptions(snapshot).is_none()
-                && !with_loan.contains(&project_key(&account.name));
+                && !with_loan.contains(&external_id);
             if unlisted && !unknown && account.current_balance != Decimal::ZERO {
                 close(state, conn, account, synced_at).await?;
             }

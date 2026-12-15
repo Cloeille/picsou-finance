@@ -751,3 +751,90 @@ async fn wallet_operations_become_gross_transactions_and_taxes_once() {
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     assert_eq!(wallet_transactions(&app).await.len(), 9);
 }
+
+#[tokio::test]
+async fn a_settled_split_a_failing_twin_and_a_stale_subscription_write_nothing_twice() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-10T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut pending_twin = operation("twin", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00");
+    pending_twin["succeeded"] = json!(false);
+    pending_twin["status"] = json!("En cours");
+    let mut repayment = operation("rep", "REPAYMENT", "10.00", "2026-12-06T05:47:00+01:00");
+    repayment["project"] = json!("Lot ❶ 🏗️");
+    repayment["instalmentNumber"] = json!(2);
+    let instalment = |capital: &str| {
+        json!([{
+            "project": "Lot ❶", "kind": "OPERATION", "number": 2, "status": "Payée",
+            "paid": true, "dueOn": "2026-12-06", "paidOn": "2026-12-06", "amountEur": n("10.00"),
+            "capitalOwedBeforeEur": n("10.00"), "interestEur": n("0"), "capitalEur": n(capital),
+            "bonusEur": n("0"), "penaltyEur": n("0"), "extended": false
+        }])
+    };
+    let mut body = snapshot(
+        vec![loan("L9", "Lot ❶ 🏗️", "300", "290")],
+        "110",
+        Some(vec![]),
+    );
+    body["walletOperations"] = json!([
+        pending_twin.clone(),
+        operation("top-up", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00"),
+        repayment.clone(),
+    ]);
+    // All capital: only the capital line is written.
+    body["instalments"] = instalment("10.00");
+    answer(&sidecar, "/portfolio", body.clone()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(wallet_transactions(&app).await.len(), 2);
+    // The loan's account shows its name without emoji, nor the dingbat digit the project key keeps:
+    // the shown name and the key differ, which is why accounts are matched by external id.
+    assert_eq!(
+        account(&app, "premiere_brique_loan_L9").await.unwrap().1,
+        "Lot"
+    );
+    // The twin failed, the schedule now says interest only.
+    sidecar.reset().await;
+    pending_twin["status"] = json!("Échec");
+    body["walletOperations"] = json!([
+        pending_twin,
+        operation("top-up", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00"),
+        repayment,
+    ]);
+    body["instalments"] = instalment("0");
+    answer(&sidecar, "/portfolio", body.clone()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        wallet_transactions(&app).await,
+        [
+            ("TOP_UP top-up".to_owned(), d("100.00")),
+            ("REPAYMENT rep (capital)".to_owned(), d("10.00")),
+        ]
+    );
+    // A subscription account of that project left over from earlier, under the name shown.
+    picsou::db::query(
+        "INSERT INTO account (name, type, currency, current_balance, is_manual, member_id, \
+         provider, external_account_id) \
+         VALUES ('Lot', 'CROWDFUNDING', 'EUR', 300, false, $1, 'La Première Brique', \
+         'premiere_brique_pending_lot-❶')",
+    )
+    .bind(member_id)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    // Without the wallet export, the project's loan still says the subscription is over.
+    sidecar.reset().await;
+    let mut unread = snapshot(vec![loan("L9", "Lot ❶ 🏗️", "300", "290")], "110", None);
+    unread["instalments"] = instalment("0");
+    answer(&sidecar, "/portfolio", unread).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        account(&app, "premiere_brique_pending_lot-❶")
+            .await
+            .unwrap()
+            .3,
+        d("0")
+    );
+}

@@ -152,9 +152,9 @@ fn failed(op: &WalletOperation) -> bool {
 }
 
 /// Each operation's key, in `operations`' order: the amount and execution time, numbered when
-/// several operations that have not failed share both. Neither the label nor the kind the sidecar
-/// reads from it: a reworded label changes no key. A failed operation is numbered apart, so it
-/// never shifts the number of a successful one.
+/// several successful operations share both. Neither the label nor the kind the sidecar reads
+/// from it: a reworded label changes no key. A failed or pending operation is numbered apart, so
+/// it never shifts the number of a successful one, whatever it turns into.
 pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     operations
@@ -167,6 +167,8 @@ pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
             );
             if failed(op) {
                 content.push_str("|failed");
+            } else if !op.succeeded {
+                content.push_str("|pending");
             }
             let occurrence = seen.entry(content.clone()).or_default();
             *occurrence += 1;
@@ -216,6 +218,15 @@ fn pair_withholdings(live: &[&WalletOperation]) -> HashMap<usize, usize> {
     let mut repayment_of: HashMap<usize, usize> = HashMap::new();
     // (repayment, withholding kind) already paired: each repayment takes one of each kind.
     let mut taken: HashSet<(usize, &str)> = HashSet::new();
+    let mut same_instant: HashMap<(&str, DateTime<FixedOffset>), usize> = HashMap::new();
+    for w in live
+        .iter()
+        .filter(|w| w.succeeded && is_withholding(&w.kind))
+    {
+        *same_instant
+            .entry((w.kind.as_str(), w.executed_at))
+            .or_default() += 1;
+    }
     for (index, op) in live.iter().enumerate() {
         if !is_withholding(&op.kind) || !op.succeeded {
             continue;
@@ -236,12 +247,13 @@ fn pair_withholdings(live: &[&WalletOperation]) -> HashMap<usize, usize> {
         let Some(repayment) = same_day().find(|&i| open(i)) else {
             continue;
         };
-        // Two repayments at the same instant, both waiting for this kind: which one it belongs
-        // to is not known, so it names neither.
+        // Two repayments at the same instant, both waiting for this kind, or two withholdings of
+        // this kind at this instant: which belongs to which is not known, so it names none.
         let tied = same_day()
             .filter(|&i| open(i) && live[i].executed_at == live[repayment].executed_at)
             .count()
-            > 1;
+            > 1
+            || same_instant.get(&(op.kind.as_str(), op.executed_at)) > Some(&1);
         if !tied {
             repayment_of.insert(index, repayment);
             taken.insert((repayment, op.kind.as_str()));
@@ -734,5 +746,42 @@ mod tests {
             ..decorated[0].clone()
         }];
         assert_eq!(keys(&decorated), keys(&plain));
+    }
+
+    #[test]
+    fn two_withholdings_of_one_kind_at_one_instant_name_no_repayment() {
+        let ops = [
+            op("repA", "REPAYMENT", "5.00", "2026-10-05T05:46:00+02:00"),
+            op("repB", "REPAYMENT", "9.00", "2026-10-05T05:47:00+02:00"),
+            op("csgA", "CSG_CRDS", "-0.55", "2026-10-05T05:47:01+02:00"),
+            op("csgB", "CSG_CRDS", "-0.90", "2026-10-05T05:47:01+02:00"),
+            op("irB", "INCOME_TAX", "-0.60", "2026-10-05T05:47:01+02:00"),
+        ];
+        let described: Vec<String> = lines(&transactions(&ops, &[], &none()), &ops)
+            .into_iter()
+            .filter(|(id, ..)| !id.starts_with("rep"))
+            .map(|(_, _, d, _)| d)
+            .collect();
+        assert_eq!(
+            described,
+            [
+                "CSG_CRDS csgA",
+                "CSG_CRDS csgB",
+                "INCOME_TAX irB · REPAYMENT repB"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pending_twin_that_fails_later_shifts_no_key() {
+        let twin = |status: &str, succeeded: bool| WalletOperation {
+            succeeded,
+            status: status.to_owned(),
+            ..op("first", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00")
+        };
+        let ok = op("second", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00");
+        let before = keys(&[twin("En cours", false), ok.clone()]);
+        let after = keys(&[twin("Échec", false), ok]);
+        assert_eq!(before[1], after[1]);
     }
 }
