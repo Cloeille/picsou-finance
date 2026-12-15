@@ -2334,6 +2334,37 @@
     "disconnectSessionConfirm": "¿Desconectar esta sesión? Las cuentas ya importadas se conservan, pero dejarán de actualizarse automáticamente."
   },
   "settings": {
+    "install": {
+      "action": "Instalar Picsou",
+      "mobile": "Abre Picsou desde tu pantalla de inicio.",
+      "desktop": "Abre Picsou en su propia ventana.",
+      "https": "Abre Picsou con una dirección HTTPS cuyo certificado sea de confianza para este dispositivo y vuelve a intentarlo.",
+      "ios": [
+        "En Safari, toca <strong>Compartir</strong>.",
+        "Elige <strong>Añadir a pantalla de inicio</strong>.",
+        "Activa <strong>Abrir como app web</strong> si aparece la opción y toca <strong>Añadir</strong>."
+      ],
+      "android": [
+        "En Chrome, abre el menú <strong>Más</strong>.",
+        "Toca <strong>Instalar y crear acceso directo</strong> o <strong>Añadir a pantalla de inicio</strong>.",
+        "Elige <strong>Instalar</strong> y confirma."
+      ],
+      "edge": [
+        "Abre esta página en <strong>Microsoft Edge</strong>.",
+        "Haz clic en el icono de instalación de la barra de direcciones. También puedes abrir <strong>Más herramientas</strong> y luego <strong>Aplicaciones</strong> en el menú de Edge.",
+        "Elige <strong>Instalar</strong> y confirma."
+      ],
+      "chrome": [
+        "En Chrome, abre el menú <strong>Más</strong>.",
+        "Elige <strong>Enviar, guardar y compartir</strong> y luego <strong>Instalar página como aplicación</strong>.",
+        "Confirma con <strong>Instalar</strong>."
+      ],
+      "mac": [
+        "Abre esta página en <strong>Safari</strong>.",
+        "En el menú <strong>Archivo</strong>, elige <strong>Añadir al Dock</strong>.",
+        "Haz clic en <strong>Añadir</strong>."
+      ]
+    },
     "title": "Ajustes",
     "appearance": "Apariencia",
     "language": "Idioma",

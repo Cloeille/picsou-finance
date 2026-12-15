@@ -1,6 +1,6 @@
 # Feature: Navigation (Sidebar + Mobile Bottom Nav)
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -64,6 +64,21 @@ area and once with a 34 px bottom inset set through Chromium's `Emulation.setSaf
 - Same icon styling as the sidebar: `size-10 rounded-lg bg-muted text-muted-foreground`
 - Active state: `ring-1 ring-border` + foreground icon color
 - Safe area padding for iOS notch: `env(safe-area-inset-bottom)`
+
+### Install Picsou from Settings
+
+The web version shows **Install Picsou** in the Settings header on every tab. The action
+stays out of the desktop app and standalone web app. It disappears when the browser reports
+a successful installation. A separate browser tab may still show it after a reload.
+
+`main.tsx` starts listening before the first render because the browser may offer installation
+before the user visits Settings. `web-install-store.ts` holds the single-use prompt in memory
+until the user clicks. Dismissing it leaves the action available without opening another dialog.
+If the prompt expires or the browser offers none, `InstallPicsouButton.tsx` shows instructions
+for Safari, Edge, or Chrome. An insecure context shows the HTTPS requirement instead.
+
+The [installation guide](../../README.md#install-the-web-app-on-iphone-or-windows) covers server
+access. The installed web app still connects to that server.
 
 ### Active state (shared pattern)
 
@@ -140,6 +155,8 @@ the keyboard's way down a page.
 
 ## Tests
 
+- `frontend/e2e/install-picsou.spec.ts` checks the device guides, HTTPS requirement, and browser
+  events. `SettingsPage.test.tsx` checks that the desktop app omits the action.
 - `frontend/src/app/lazy-pages.test.tsx` covers the first render after prefetch, cold navigation,
   returning to a page, cancellation, shared imports and recovery after a failed preload.
 - `frontend/src/components/layout/AppSidebar.test.tsx` covers the admin switcher, query disabling for non-admins, managed-profile filtering, Query invalidation on profile switch, and, for both sidebar styles, the Sync entry (navigates to `/sync`, `aria-current` on that route) and the menu's opening side.
