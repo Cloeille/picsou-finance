@@ -209,7 +209,8 @@ title as a length, form ids and field names and types, a few element ids. Names 
   - Closing is per provider, so reconnecting under the other brand leaves the first brand's accounts at
     their last balance. Delete them by hand.
   - An account given another provider before edits kept it, and no longer listed, is not found. Set its
-    provider back to the bank's name and the next complete sync closes it.
+    provider back to the bank's name and the next complete sync closes it. One labelled with the other
+    bank's name cannot be set back: delete it by hand.
 
 ## Operating it
 

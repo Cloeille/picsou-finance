@@ -159,7 +159,8 @@ login says which site it is for.
   other site by an earlier connection are left as they were. The provider is the only record
   of an account's site, so editing a synced `cic_` account keeps it, unless the edit converts the
   account to an SCPI or a peer loan. An unlisted account relabelled before that rule is closed once
-  its provider is set back to the site's name. A manual account is never closed.
+  its provider is set back to the site's name; one labelled with the other site's name cannot be set
+  back, and is deleted by hand. A manual account is never closed.
 - **Going back to an older version**: a version that predates this ignores the stored `bank` and
   would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
   connected to Crédit Mutuel disconnects before the downgrade.
