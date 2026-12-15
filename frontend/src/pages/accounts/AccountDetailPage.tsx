@@ -17,6 +17,8 @@ import { HoldingClassificationModal } from '@/pages/analysis/HoldingClassificati
 import { PositionsByProduct } from '@/components/shared/PositionsByProduct'
 import { RealizedPnlSection } from '@/components/shared/RealizedPnlSection'
 import { CrowdfundingLoansSection } from '@/components/crowdfunding/CrowdfundingLoansSection'
+import { LoanInterestChange } from '@/components/crowdfunding/LoanInterestChange'
+import { LoanRepaymentsView } from '@/components/crowdfunding/LoanRepaymentsView'
 import { isCollectingLine, loanForLine } from '@/components/crowdfunding/platform-line'
 import { TransactionsList } from '@/components/shared/TransactionsList'
 import { AddTransactionModal } from '@/components/shared/AddTransactionModal'
@@ -572,9 +574,18 @@ export function AccountDetailPage() {
           footnote={'footnote' in summary ? summary.footnote : undefined}
           showsCurve={summary.showsCurve}
           now={now}
-          // Its value moves with the money lent, not with a gain: no "since the start" change.
-          // Decided on the type, not on the loans read: never shown while they load nor when it fails.
-          renderChange={isCrowdfunding ? () => null : undefined}
+          // Its value moves with the money lent, not with a gain: what its loans earned instead, and
+          // nothing while they load or when they cannot be read, decided on the type.
+          renderChange={isCrowdfunding
+            ? (loans.length > 0 ? (period) => <LoanInterestChange accountId={accountId} period={period} now={now} /> : () => null)
+            : undefined}
+          // A loan account's value barely moves (a loan is worth the capital it still owes): beside
+          // its curve, what its loans paid back each month, over the same period.
+          secondView={showLoans && loans.length > 0 ? {
+            label: t('crowdfunding.history.repayments'),
+            curveLabel: t('portfolio.value'),
+            render: (period) => <LoanRepaymentsView accountId={accountId} period={period} now={now} />,
+          } : undefined}
         />
       ) : null}
 

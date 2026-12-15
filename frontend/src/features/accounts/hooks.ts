@@ -834,6 +834,17 @@ export function useUpcomingInstalments(accountId: number, months: number, enable
   })
 }
 
+/** What a crowdfunding account's loans paid back, month by month: the months with a payment only. */
+export function useLoanRepayments(accountId: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans', 'repayments'],
+    queryFn: () => accountsApi.loanRepayments(accountId),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    retry: false,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
 /**
  * The loans of several crowdfunding accounts, one request per account on the same cache as
  * `useCrowdfundingLoans`, by account id. An account still loading or that failed is absent.

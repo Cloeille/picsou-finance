@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach, type MockInstance } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import type { Account, CrowdfundingLoan, HoldingResponse } from '@/types/api'
 
 // Regression for #231: the holdings card and the realized P&L section were each rendered
@@ -79,6 +79,12 @@ vi.mock('@/components/crowdfunding/CrowdfundingLoansSection', () => ({
   CrowdfundingLoansSection: ({ collecting = [] }: { collecting?: { ticker: string }[] }) => (
     <div data-testid="crowdfunding-loans">{collecting.map(line => line.ticker).join(',')}</div>
   ),
+}))
+vi.mock('@/components/crowdfunding/LoanInterestChange', () => ({
+  LoanInterestChange: ({ period }: { period: string }) => <div data-testid="loan-interest">{period}</div>,
+}))
+vi.mock('@/components/crowdfunding/LoanRepaymentsView', () => ({
+  LoanRepaymentsView: ({ period }: { period: string }) => <div data-testid="loan-repayments">{period}</div>,
 }))
 vi.mock('@/components/shared/ImportTransactionsModal', () => ({ ImportTransactionsModal: () => null }))
 vi.mock('@/components/shared/AddTransactionModal', () => ({ AddTransactionModal: () => null }))
@@ -212,6 +218,11 @@ describe('AccountDetailPage holdings (#231)', () => {
     expect(screen.queryByTestId('realized-pnl')).not.toBeInTheDocument()
     // The generic performance reads zero on a loan: it gives way to the loans' own gain.
     expect(screen.queryByText('holdings.capitalInvested')).not.toBeInTheDocument()
+    // The summary card offers what the loans paid back beside its value, on its own period.
+    fireEvent.click(screen.getByRole('radio', { name: 'crowdfunding.history.repayments' }))
+    expect(screen.getByTestId('loan-repayments')).toHaveTextContent('1Y')
+    // In place of the change since the start, which counted the money lent as a gain: the interest.
+    expect(screen.getByTestId('loan-interest')).toHaveTextContent('1Y')
   })
 
   it('keeps listing the lines no loan stands for, under the loans', () => {
@@ -265,6 +276,8 @@ describe('AccountDetailPage holdings (#231)', () => {
     render(<AccountDetailPage />)
 
     expect(screen.getByText('holdings.capitalInvested')).toBeInTheDocument()
+    // No loans, no repayments to offer: the summary card is any account's.
+    expect(screen.queryByRole('radio', { name: 'crowdfunding.history.repayments' })).not.toBeInTheDocument()
     expect(screen.getByTestId('holdings-table')).toBeInTheDocument()
     expect(screen.queryByTestId('crowdfunding-loans')).not.toBeInTheDocument()
   })

@@ -25,6 +25,7 @@ GET	/api/accounts/{id}/instalments/upcoming	CrowdfundingLoanController	upcoming
 GET	/api/accounts/{id}/institution-logo	InstitutionLogoController	logo
 GET	/api/accounts/{id}/loan-summary	AccountController	getLoanSummary
 GET	/api/accounts/{id}/loans	CrowdfundingLoanController	list
+GET	/api/accounts/{id}/loans/repayments	CrowdfundingLoanController	repayments
 GET	/api/accounts/{id}/loans/{loanId}	CrowdfundingLoanController	detail
 GET	/api/accounts/{id}/ownership	AccountController	getOwnership
 PUT	/api/accounts/{id}/ownership	AccountController	updateOwnership

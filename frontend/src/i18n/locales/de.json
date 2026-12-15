@@ -3877,7 +3877,8 @@
       "extended": "Verlängerung",
       "ofWhichBonus": "davon Bonus",
       "ofWhichPenalty": "davon Verzugszinsen",
-      "capitalized": "Kapitalisierte Zinsen"
+      "capitalized": "Kapitalisierte Zinsen",
+      "charts": "Diagramme des Darlehens"
     },
     "product": {
       "OPERATION": "Projekt",
@@ -3894,7 +3895,17 @@
       "scheduled": "Anstehend"
     },
     "otherLines": "Weitere Positionen",
-    "staleSince": "Stand {{date}}"
+    "staleSince": "Stand {{date}}",
+    "history": {
+      "repayments": "Rückzahlungen",
+      "capital": "Getilgtes Kapital",
+      "gain": "Bruttoerträge",
+      "total": "gesamt",
+      "none": "Noch keine Rückzahlung",
+      "emptySince": "Keine Rückzahlung im Zeitraum · zuletzt im {{month}}",
+      "error": "Die Rückzahlungen konnten nicht gelesen werden.",
+      "interestSince": "Zinsen seit {{month}}"
+    }
   },
   "property": {
     "kind": {

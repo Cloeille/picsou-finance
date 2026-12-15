@@ -3877,7 +3877,8 @@
       "extended": "Prórroga",
       "ofWhichBonus": "incl. bonificación",
       "ofWhichPenalty": "incl. penalización",
-      "capitalized": "Intereses capitalizados"
+      "capitalized": "Intereses capitalizados",
+      "charts": "Gráficos del préstamo"
     },
     "product": {
       "OPERATION": "Operación",
@@ -3894,7 +3895,17 @@
       "scheduled": "Próximo"
     },
     "otherLines": "Otras líneas",
-    "staleSince": "datos del {{date}}"
+    "staleSince": "datos del {{date}}",
+    "history": {
+      "repayments": "Reembolsos",
+      "capital": "Capital devuelto",
+      "gain": "Ganancias brutas",
+      "total": "total",
+      "none": "Ningún reembolso por ahora",
+      "emptySince": "Ningún reembolso en el periodo · el último en {{month}}",
+      "error": "No se pudieron leer los reembolsos.",
+      "interestSince": "de intereses desde {{month}}"
+    }
   },
   "property": {
     "kind": {

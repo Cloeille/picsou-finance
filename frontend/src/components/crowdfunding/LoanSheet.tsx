@@ -17,6 +17,8 @@ import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
 import type { CrowdfundingInstalment } from '@/types/api'
 import { capitalCurve, curveForRange, type LoanRange } from './loan-capital'
+import { RepaymentsChart } from './RepaymentsChart'
+import { lastPaidMonth, loanRepaymentMonths, repaymentSeries } from './repayment-series'
 import { LOAN_STATE_KEY, isCapitalizedInterest, knownAmount, loanLogoUrl, loanRate, loanState, platformName } from './loan-display'
 
 /** The account's periods but the day; a loan's sheet opens on its whole life (most last under two years). */
@@ -60,12 +62,18 @@ export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) 
     }))
     : []
   const [range, setRange] = useState<LoanRange>('ALL')
-  // The sheet stays mounted from one loan to the next: each opens on its whole life.
+  // Unchosen, a loan that has paid something opens on its repayments, one that has not on what it owes.
+  const [chosenView, setChartView] = useState<'repayments' | 'owed' | null>(null)
+  // The sheet stays mounted from one loan to the next: each opens on its whole life and its own view.
   const [chartLoanId, setChartLoanId] = useState(loanId)
   if (loanId !== chartLoanId) {
     setChartLoanId(loanId)
     setRange('ALL')
+    setChartView(null)
   }
+  // What the loan paid back each month, from its paid instalments, over its whole life.
+  const repaidMonths = current ? loanRepaymentMonths(current.instalments, today) : []
+  const chartView = chosenView ?? (lastPaidMonth(repaidMonths) ? 'repayments' : 'owed')
   const points = curveForRange(history, range, toDate(today)).map(point => ({ t: toDate(point.date).getTime(), total: point.total }))
   // A repaid loan made its realized amount (a loss after a default), as the finished loans say;
   // a running one, so far, its interest. A repaid loan without a realized amount is unknown, not
@@ -120,8 +128,18 @@ export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) 
 
           {current.late && <div><Badge variant="error" label={t('crowdfunding.late')} /></div>}
 
-          {history.length >= 2 && (
+          {(history.length >= 2 || repaidMonths.length > 0) && (
             <div className="flex flex-col gap-4">
+              {/* The account card's toggle: what the loan paid back, or what it still owes. */}
+              <SegmentedControl
+                label={t('crowdfunding.sheet.charts')}
+                value={chartView}
+                onChange={(v) => setChartView(v as 'repayments' | 'owed')}
+                layout="fill"
+              >
+                <SegmentedControlItem value="repayments" label={t('crowdfunding.history.repayments')} />
+                <SegmentedControlItem value="owed" label={t('crowdfunding.sheet.capitalCurve')} />
+              </SegmentedControl>
               <SegmentedControl
                 label={t('dashboard.period')}
                 value={range}
@@ -133,7 +151,12 @@ export function LoanSheet({ accountId, loanId, open, onClose }: LoanSheetProps) 
                   <SegmentedControlItem key={r} value={r} label={rangeLabel(r)} className={isPhone ? 'flex-auto' : undefined} />
                 ))}
               </SegmentedControl>
-              {points.length < 2 ? (
+              {chartView === 'repayments' ? (
+                <RepaymentsChart
+                  bars={repaymentSeries(repaidMonths, range, toDate(today))}
+                  lastPaidMonth={lastPaidMonth(repaidMonths)}
+                />
+              ) : points.length < 2 ? (
                 <div className="flex h-[220px] items-center justify-center">
                   <Text color="secondary">{t('dashboard.noHistoryForRange')}</Text>
                 </div>
