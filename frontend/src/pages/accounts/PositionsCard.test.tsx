@@ -20,6 +20,12 @@ vi.mock('@/features/accounts/hooks', () => ({
   usePortfolio: vi.fn(),
   useCrowdfundingLoansByAccount: (ids: number[]) => new Map(ids.includes(20)
     ? [[20, [{ id: 501, ticker: 'LPB-OPERATION-3F9A2C', repaid: false, gainPercent: 8.3 }]]] : []),
+  useCrowdfundingLoans: (accountId: number, enabled: boolean) =>
+    ({ data: enabled && accountId === 20 ? [{ id: 501, ticker: 'LPB-OPERATION-3F9A2C', repaid: false }] : [], isLoading: false }),
+}))
+vi.mock('@/components/crowdfunding/LoanSheet', () => ({
+  LoanSheet: ({ loanId, open }: { loanId: number | null; open: boolean }) =>
+    open && loanId != null ? <div data-testid="loan-sheet">{loanId}</div> : null,
 }))
 vi.mock('@/hooks/use-money', () => ({
   useMoney: () => ({ amount: (value: number) => `amount(${value})`, quantity: (value: string) => value }),
@@ -199,6 +205,31 @@ describe('PositionsCard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Air Liquide/ }))
     expect(screen.getByTestId('holding-sheet')).toHaveTextContent('AI.PA')
+  })
+
+  it("opens a platform's loan on its loan's sheet, as its account's positions do", () => {
+    const loanLine: PortfolioLine = {
+      ...holding, id: '20-LPB', name: 'Résidence des Tilleuls', ticker: 'LPB-OPERATION-3F9A2C',
+      accountId: 20, accountName: 'La Première Brique (prêts)', accountType: 'CROWDFUNDING',
+    }
+    const subscription: PortfolioLine = { ...loanLine, id: '20-SUB', name: 'Les Jardins', ticker: 'LPB-SUB-77' }
+    setPortfolio([loanLine, subscription])
+    render(<PositionsCard accountIds={ids(20)} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Résidence des Tilleuls/ }))
+    expect(screen.getByTestId('loan-sheet')).toHaveTextContent('501')
+    expect(screen.queryByTestId('holding-sheet')).not.toBeInTheDocument()
+  })
+
+  it('opens the position sheet for a subscription no loan carries yet', () => {
+    setPortfolio([{
+      ...holding, id: '20-SUB', name: 'Les Jardins', ticker: 'LPB-SUB-77',
+      accountId: 20, accountName: 'La Première Brique (prêts)', accountType: 'CROWDFUNDING',
+    }])
+    render(<PositionsCard accountIds={ids(20)} />)
+    fireEvent.click(screen.getByRole('button', { name: /Les Jardins/ }))
+    expect(screen.getByTestId('holding-sheet')).toHaveTextContent('LPB-SUB-77')
+    expect(screen.queryByTestId('loan-sheet')).not.toBeInTheDocument()
   })
 
   it("flags a price that is not today's with its date, and says nothing of a live one", () => {

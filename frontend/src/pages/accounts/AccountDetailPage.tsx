@@ -609,7 +609,7 @@ export function AccountDetailPage() {
           the key a sort chosen on one portfolio would silently carry over to the next. The prefix
           keeps it distinct from the realized P&L section's key: both are siblings here. */}
       {showLoans && (loans.length > 0 ? (
-        <CrowdfundingLoansSection key={`loans-${accountId}`} loans={loans} collecting={collecting} lineTickers={lineTickers} />
+        <CrowdfundingLoansSection key={`loans-${accountId}`} accountId={accountId} loans={loans} collecting={collecting} lineTickers={lineTickers} />
       ) : (
         <Card padding={5}>
           <Skeleton height={128} />

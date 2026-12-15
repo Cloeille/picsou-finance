@@ -61,7 +61,9 @@ import {
 } from './data/budget'
 import { mockUpcomingDividends } from './data/dividends'
 import type { CashflowPeriod, CategorizeRequest, GoalMonthEntry, RulePreviewRequest, Transaction } from '@/types/api'
-import { DEMO_CROWDFUNDING_ACCOUNT_ID, demoCrowdfundingLoans } from './data/crowdfunding'
+import {
+  DEMO_CROWDFUNDING_ACCOUNT_ID, demoCrowdfundingLoan, demoCrowdfundingLoans, demoUpcomingInstalments,
+} from './data/crowdfunding'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
 import { DEMO_MFA_QR_URI, DEMO_MFA_SECRET, demoRecoveryCodes } from './data/mfa'
@@ -514,10 +516,14 @@ handlers.set(key('GET', '/accounts/:id/positions'), () => [])
 const isCrowdfundingAccount = (id: string) => Number(id) === DEMO_CROWDFUNDING_ACCOUNT_ID
 handlers.set(key('GET', '/accounts/:id/loans'), (_config, { id }) =>
   isCrowdfundingAccount(id) ? demoCrowdfundingLoans() : [])
-handlers.set(key('GET', '/accounts/:id/loans/:loanId'), () => {
-  throw new Error('Loan not found')
+// A loan is found by its id alone: the demo has one loans account, and its ids are its own.
+handlers.set(key('GET', '/accounts/:id/loans/:loanId'), (_config, { loanId }) => {
+  const loan = demoCrowdfundingLoan(Number(loanId))
+  if (!loan) throw new Error('Loan not found')
+  return loan
 })
-handlers.set(key('GET', '/accounts/:id/instalments/upcoming'), () => [])
+handlers.set(key('GET', '/accounts/:id/instalments/upcoming'), (config, { id }) =>
+  isCrowdfundingAccount(id) ? demoUpcomingInstalments(Number(config.params?.months ?? 12)) : [])
 
 // Peer loans: accounts 16 and 17 carry the configured fixtures. The demo keeps a mutable
 // copy so Save, a repayment, Simulate and close behave like the API instead of falling

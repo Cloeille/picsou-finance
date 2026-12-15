@@ -12,6 +12,17 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
+vi.mock('./UpcomingInstalmentsCard', () => ({
+  UpcomingInstalmentsCard: ({ onSelectLoan }: { onSelectLoan: (id: number) => void }) => (
+    <button type="button" onClick={() => onSelectLoan(7)}>upcoming</button>
+  ),
+}))
+vi.mock('./LoanSheet', () => ({
+  LoanSheet: ({ loanId, open }: { loanId: number | null; open: boolean }) => (
+    <div data-testid="loan-sheet">{open ? loanId : 'closed'}</div>
+  ),
+}))
+
 function loan(partial: Partial<CrowdfundingLoan>): CrowdfundingLoan {
   return {
     id: 1, provider: 'PREMIERE_BRIQUE', product: 'OPERATION', name: 'Projet Alpha', status: 'Finalisée',
@@ -29,7 +40,7 @@ const table = () => within(screen.getByRole('table'))
 
 describe('CrowdfundingLoansSection', () => {
   it('lists a running loan with its rate, its amounts and its gain', () => {
-    render(<CrowdfundingLoansSection loans={[loan({})]} />)
+    render(<CrowdfundingLoansSection accountId={3} loans={[loan({})]} />)
 
     const row = within(table().getByText('Projet Alpha').closest('tr')!)
     // Our state, never the platform's raw status.
@@ -45,7 +56,7 @@ describe('CrowdfundingLoansSection', () => {
   })
 
   it('flags a late loan on its row and counts the late loans in the header', () => {
-    render(<CrowdfundingLoansSection loans={[loan({ late: true }), loan({ id: 2, name: 'Projet Beta' })]} />)
+    render(<CrowdfundingLoansSection accountId={3} loans={[loan({ late: true }), loan({ id: 2, name: 'Projet Beta' })]} />)
 
     expect(screen.getByText('crowdfunding.lateCount:1')).toBeInTheDocument()
     expect(within(table().getByText('Projet Alpha').closest('tr')!).getByText('crowdfunding.state.LATE')).toBeInTheDocument()
@@ -53,7 +64,7 @@ describe('CrowdfundingLoansSection', () => {
   })
 
   it('puts the biggest outstanding capital first', () => {
-    render(<CrowdfundingLoansSection loans={[
+    render(<CrowdfundingLoansSection accountId={3} loans={[
       loan({ id: 1, name: 'Petit', remainingEur: 100 }),
       loan({ id: 2, name: 'Gros', remainingEur: 900 }),
     ]} />)
@@ -64,7 +75,7 @@ describe('CrowdfundingLoansSection', () => {
   })
 
   it('sorts a loan with no known rate last, whichever way the rate column points', () => {
-    render(<CrowdfundingLoansSection loans={[
+    render(<CrowdfundingLoansSection accountId={3} loans={[
       loan({ id: 1, name: 'Sans taux', ratePercent: undefined }),
       loan({ id: 2, name: 'Taux connu', ratePercent: 9.75 }),
     ]} />)
@@ -78,7 +89,7 @@ describe('CrowdfundingLoansSection', () => {
   })
 
   it('moves a repaid loan to the finished card and totals what the finished loans made', () => {
-    const { container } = render(<CrowdfundingLoansSection loans={[
+    const { container } = render(<CrowdfundingLoansSection accountId={3} loans={[
       loan({}),
       repaid({ id: 2, name: 'Projet Rendu', interestEur: 120, realizedEur: 120 }),
       repaid({ id: 3, name: 'Projet Tardif', interestEur: 30, realizedEur: 30 }),
@@ -94,7 +105,7 @@ describe('CrowdfundingLoansSection', () => {
   })
 
   it('shows a loss in red when a finished loan gave back less than was invested', () => {
-    render(<CrowdfundingLoansSection loans={[
+    render(<CrowdfundingLoansSection accountId={3} loans={[
       repaid({ capitalRepaidEur: 600, interestEur: 50, realizedEur: -350 }),
     ]} />)
 
@@ -104,24 +115,24 @@ describe('CrowdfundingLoansSection', () => {
   })
 
   it('writes the gross-of-tax note once, whichever cards are shown', () => {
-    const { unmount } = render(<CrowdfundingLoansSection loans={[loan({}), repaid({ id: 2 })]} />)
+    const { unmount } = render(<CrowdfundingLoansSection accountId={3} loans={[loan({}), repaid({ id: 2 })]} />)
     expect(screen.getAllByText('crowdfunding.grossNote')).toHaveLength(1)
     unmount()
 
-    render(<CrowdfundingLoansSection loans={[repaid({ id: 2 })]} />)
+    render(<CrowdfundingLoansSection accountId={3} loans={[repaid({ id: 2 })]} />)
     expect(screen.getAllByText('crowdfunding.grossNote')).toHaveLength(1)
     expect(screen.queryByText('crowdfunding.positions.title')).not.toBeInTheDocument()
   })
 
   it('shows a loan from a platform without status or rate: our state, and a dash for the rate', () => {
-    render(<CrowdfundingLoansSection loans={[loan({ status: undefined, ratePercent: undefined, nextDueOn: undefined })]} />)
+    render(<CrowdfundingLoansSection accountId={3} loans={[loan({ status: undefined, ratePercent: undefined, nextDueOn: undefined })]} />)
     const row = within(table().getByText('Projet Alpha').closest('tr')!)
     expect(row.getByText('crowdfunding.state.ONGOING')).toBeInTheDocument()
     expect(row.getAllByText('\u2014')).toHaveLength(1)
   })
 
   it('lists a subscription in collection among the positions, with what was put in and dashes', () => {
-    render(<CrowdfundingLoansSection loans={[loan({})]}
+    render(<CrowdfundingLoansSection accountId={3} loans={[loan({})]}
       collecting={[{ ticker: 'LPB-SUB-77', name: 'Le Cabas', valueEur: 250 }]} />)
     const row = table().getByText('Le Cabas').closest('tr')!
     expect(within(row).getByText('crowdfunding.state.COLLECTING')).toBeInTheDocument()
@@ -129,10 +140,12 @@ describe('CrowdfundingLoansSection', () => {
     // Rate, repaid, outstanding, interest, gain, gain %: nothing yet.
     expect(within(row).getAllByText('\u2014')).toHaveLength(6)
     expect(within(row).queryByText(/LPB-SUB/)).not.toBeInTheDocument()
+    // No loan to open yet.
+    expect(row).not.toHaveAttribute('tabindex')
   })
 
   it("lists a running loan only when the account holds its line", () => {
-    render(<CrowdfundingLoansSection lineTickers={new Set(['LPB-OPERATION-1'])} loans={[
+    render(<CrowdfundingLoansSection accountId={3} lineTickers={new Set(['LPB-OPERATION-1'])} loans={[
       loan({ id: 1 }),
       loan({ id: 2, name: 'Projet Disparu', late: true }),
     ]} />)
@@ -143,7 +156,7 @@ describe('CrowdfundingLoansSection', () => {
 
   it('keeps every loan after an import without details, marked with the date of its data', () => {
     // The lines are current, the details lag behind: nothing is left out.
-    render(<CrowdfundingLoansSection lineTickers={new Set(['LPB-OPERATION-1', 'LPB-OPERATION-2'])} loans={[
+    render(<CrowdfundingLoansSection accountId={3} lineTickers={new Set(['LPB-OPERATION-1', 'LPB-OPERATION-2'])} loans={[
       loan({ id: 1, stale: true, lastSyncedAt: '2026-12-01T10:00:00Z' }),
       loan({ id: 2, name: 'Projet Beta', stale: true, lastSyncedAt: '2026-12-01T10:00:00Z' }),
     ]} />)
@@ -153,13 +166,13 @@ describe('CrowdfundingLoansSection', () => {
   })
 
   it('lists every running loan before the lines are read', () => {
-    render(<CrowdfundingLoansSection loans={[loan({ id: 1, ticker: undefined }), loan({ id: 2, name: 'Projet Beta' })]} />)
+    render(<CrowdfundingLoansSection accountId={3} loans={[loan({ id: 1, ticker: undefined }), loan({ id: 2, name: 'Projet Beta' })]} />)
     expect(table().getByText('Projet Alpha')).toBeInTheDocument()
     expect(table().getByText('Projet Beta')).toBeInTheDocument()
   })
 
   it('shows a dash for a finished loan without a realized amount, and leaves it out of the total', () => {
-    render(<CrowdfundingLoansSection loans={[
+    render(<CrowdfundingLoansSection accountId={3} loans={[
       repaid({ id: 2, name: 'Projet Rendu', realizedEur: 120 }),
       repaid({ id: 3, name: 'Projet Inconnu', realizedEur: undefined }),
     ]} />)
@@ -169,7 +182,30 @@ describe('CrowdfundingLoansSection', () => {
   })
 
   it('renders nothing without loans', () => {
-    const { container } = render(<CrowdfundingLoansSection loans={[]} />)
+    const { container } = render(<CrowdfundingLoansSection accountId={3} loans={[]} />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('opens the loan sheet from a position, a finished loan or an instalment', () => {
+    render(<CrowdfundingLoansSection accountId={3} loans={[loan({}), repaid({ id: 2, name: 'Projet Rendu' })]} />)
+    expect(screen.getByTestId('loan-sheet')).toHaveTextContent('closed')
+
+    // The name is a button for a keyboard and a screen reader; the whole row for a pointer.
+    fireEvent.click(within(screen.getAllByRole('table')[0]).getByRole('button', { name: 'Projet Alpha' }))
+    expect(screen.getByTestId('loan-sheet')).toHaveTextContent('1')
+
+    fireEvent.click(within(screen.getAllByRole('table')[1]).getByRole('button', { name: 'Projet Rendu' }))
+    expect(screen.getByTestId('loan-sheet')).toHaveTextContent('2')
+
+    fireEvent.click(within(screen.getAllByRole('table')[0]).getByText('crowdfunding.state.ONGOING').closest('tr')!)
+    expect(screen.getByTestId('loan-sheet')).toHaveTextContent('1')
+
+    fireEvent.click(screen.getByText('upcoming'))
+    expect(screen.getByTestId('loan-sheet')).toHaveTextContent('7')
+  })
+
+  it('shows no upcoming instalments once every loan is repaid', () => {
+    render(<CrowdfundingLoansSection accountId={3} loans={[repaid({})]} />)
+    expect(screen.queryByText('upcoming')).not.toBeInTheDocument()
   })
 })

@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
+import { useMemo, type HTMLAttributes } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
-import { Table, pixel, type TableColumn } from '@astryxdesign/core/Table'
+import { Table, pixel, type TableColumn, type TablePlugin } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { TrendDown, TrendUp } from '@phosphor-icons/react'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
@@ -38,6 +38,7 @@ interface FinishedLoansCardProps {
   loans: CrowdfundingLoan[]
   /** Set when no card above already says the figures are gross. */
   showGrossNote?: boolean
+  onSelect: (loanId: number) => void
 }
 
 /**
@@ -45,7 +46,7 @@ interface FinishedLoansCardProps {
  * once a loan is repaid it leaves the positions, and its result would vanish with it. Renders
  * nothing until a loan is finished.
  */
-export function FinishedLoansCard({ loans, showGrossNote = false }: FinishedLoansCardProps) {
+export function FinishedLoansCard({ loans, showGrossNote = false, onSelect }: FinishedLoansCardProps) {
   const { t } = useTranslation()
   const [measure, tier] = useWidthTier<HTMLDivElement>()
   const wide = tier === 'wide'
@@ -53,7 +54,27 @@ export function FinishedLoansCard({ loans, showGrossNote = false }: FinishedLoan
   const { rows, sort, toggle } = useTableSort(loans, FINISHED_COLUMNS, { key: 'realized', direction: 'desc' })
   const tableRows = useMemo(() => rows.map(loan => ({ key: `loan-${loan.id}`, loan })), [rows])
   const ariaSort = useAriaSort<Row, FinishedSortKey>(sort, FINISHED_SORT_KEYS)
-  const plugins = useMemo(() => ({ ariaSort }), [ariaSort])
+  const plugins = useMemo(() => ({
+    ariaSort,
+    row: {
+      // A press anywhere on a loan's row opens its sheet, except on a button of its own (the name).
+      transformBodyRow: (props, row) => {
+        const loanId = row.loan.id
+        return loanId == null ? props : {
+          ...props,
+          htmlProps: {
+            ...props.htmlProps,
+            className: 'cursor-pointer',
+            onClick: (event) => {
+              const target = event.target as HTMLElement
+              if (!event.currentTarget.contains(target) || target.closest('button')) return
+              onSelect(loanId)
+            },
+          } satisfies HTMLAttributes<HTMLTableRowElement>,
+        }
+      },
+    } satisfies TablePlugin<Row>,
+  }), [ariaSort, onSelect])
 
   if (loans.length === 0) return null
 
@@ -70,7 +91,17 @@ export function FinishedLoansCard({ loans, showGrossNote = false }: FinishedLoan
       header: header('name', t('crowdfunding.project')),
       renderCell: ({ loan }) => (
         <>
-          <Text weight="medium" className="block break-words">{loan.name}</Text>
+{onSelect ? (
+                <button
+                  type="button"
+                  onClick={() => onSelect(loan.id)}
+                  className="cursor-pointer break-words rounded-sm text-start font-medium hover:underline"
+                >
+                  {loan.name}
+                </button>
+              ) : (
+                <Text weight="medium" className="block break-words">{loan.name}</Text>
+              )}
           {narrow && <Text type="supporting" color="secondary" className="block tabular-nums">{loanRate(loan)}</Text>}
         </>
       ),
@@ -132,6 +163,7 @@ export function FinishedLoansCard({ loans, showGrossNote = false }: FinishedLoan
           columns={columns}
           idKey="key"
           dividers="rows"
+          hasHover
           verticalAlign="middle"
           textOverflow="wrap"
           plugins={plugins}

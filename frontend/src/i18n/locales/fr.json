@@ -4287,11 +4287,62 @@
       "realized": "Réalisé",
       "total": "Total réalisé"
     },
+    "upcoming": {
+      "title": "Échéances à venir",
+      "error": "Impossible de lire les échéances.",
+      "interest": "intérêts",
+      "capital": "capital",
+      "showAll": "Tout afficher ({{total}})",
+      "showLess": "Réduire",
+      "showMore_one": "Voir la suivante",
+      "showMore_other": "Voir les {{count}} suivantes",
+      "lateLoans_one": "{{count}} prêt en retard",
+      "lateLoans_other": "{{count}} prêts en retard",
+      "unpaidSince_one": "{{count}} échéance impayée depuis {{since}}",
+      "unpaidSince_other": "{{count}} échéances impayées depuis {{since}}",
+      "lateSince": "En retard depuis {{since}}",
+      "late": "En retard",
+      "overMonths_one": "sur {{count}} mois",
+      "overMonths_other": "sur {{count}} mois",
+      "ofWhich": "dont",
+      "interestUnit": "d'intérêts",
+      "capitalUnit": "de capital",
+      "period": "Période",
+      "months_one": "{{count}} mois",
+      "months_other": "{{count}} mois",
+      "emptyMonths_one": "Aucune échéance dans le prochain mois",
+      "emptyMonths_other": "Aucune échéance dans les {{count}} prochains mois",
+      "widen_one": "Voir sur {{count}} mois",
+      "widen_other": "Voir sur {{count}} mois",
+      "extended": "Prolongée",
+      "dueOn": "Échéance"
+    },
+    "sheet": {
+      "title": "Prêt",
+      "collectedOn": "Collecte",
+      "maturityOn": "Échéance finale",
+      "capitalCurve": "Capital restant dû",
+      "schedule": "Échéancier",
+      "noSchedule": "Pas d'échéancier publié.",
+      "number": "nº {{number}}",
+      "extended": "Prolongation",
+      "ofWhichBonus": "dont bonus",
+      "ofWhichPenalty": "dont pénalités",
+      "capitalized": "Intérêts capitalisés"
+    },
+    "product": {
+      "OPERATION": "Opération",
+      "RENTAL": "Locatif"
+    },
     "state": {
       "COLLECTING": "En collecte",
       "ONGOING": "En cours",
       "LATE": "En retard",
       "FINISHED": "Terminé"
+    },
+    "instalment": {
+      "paid": "Payée",
+      "scheduled": "À venir"
     },
     "otherLines": "Autres lignes",
     "staleSince": "données du {{date}}"
