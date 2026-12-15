@@ -531,7 +531,7 @@ async fn import_wallet_operations(
         .iter()
         .zip(wallet::keys(operations))
         .filter(|(op, _)| op.kind == "REPAYMENT")
-        .flat_map(|(_, key)| [format!("{key}:capital"), key])
+        .flat_map(|(_, key)| [format!("{key}:capital"), format!("{key}:interest"), key])
         .collect();
     let stored: HashSet<String> =
         transactions::stored_external_ids(&mut *conn, member_id, &repayment_keys)

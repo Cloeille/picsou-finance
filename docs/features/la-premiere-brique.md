@@ -57,13 +57,16 @@ labels; a name made of emoji only shows "La Première Brique". External ids neve
 `project_key` drops emoji, and the transaction keys hash no label.
 
 The wallet's successful operations become transactions on the wallet account, gross: the
-transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its amount
-and execution time, numbered when several operations share both, whatever their status, in an
-order that depends neither on it nor on the export's (kind, project, instalment rank, then the
-sidecar's id): an operation already stored is not written again, and a pending one that succeeds
-or fails moves no number. The key leaves out the label, unlike the sidecar's `operationId`: a
-label LPB rewords (a project renamed, an emoji added) does not make the whole history new again
-(at most it could reorder operations sharing an amount and a second).
+transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its
+amount and execution instant (in UTC, so the offset the sidecar writes does not matter), numbered
+when several operations share both, in an order that does not depend on the export's (kind,
+project, instalment rank, the successful ones first, then the sidecar's id): an operation already
+stored is not written again, and a pending twin that succeeds or fails adds or removes nothing
+stored (identical twins may trade numbers, which changes nothing). A repayment written as
+interest only is keyed `<key>:interest`, so a later read tells it from one stored whole. The key
+leaves out the label, unlike the sidecar's `operationId`: a label LPB rewords (a project renamed,
+an emoji added) does not make the whole history new again (at most it could reorder operations
+sharing an amount and a second).
 
 LPB credits a repayment gross, then debits the CSG / CRDS and the income-tax advance (12.8 %) as
 operations of their own; each is a transaction of its own, in the taxes category (`impots`), typed

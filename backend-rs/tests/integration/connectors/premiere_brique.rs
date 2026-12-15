@@ -880,3 +880,32 @@ async fn an_unreadable_wallet_operation_leaves_the_wallet_import_out_not_the_rea
     );
     assert!(wallet_transactions(&app).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_twin_listed_the_other_way_round_with_swapped_ids_writes_nothing_twice() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    // Two identical top-ups (same label, amount and second): the sidecar numbers such twins in
+    // the export's order, so when LPB lists them the other way round their ids swap.
+    let twin = |id: &str, succeeded: bool| {
+        let mut op = operation(id, "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00");
+        op["label"] = json!("Crédit du compte");
+        op["succeeded"] = json!(succeeded);
+        op["status"] = json!(if succeeded { "Réussi" } else { "En cours" });
+        op
+    };
+    let mut body = snapshot(vec![], "100", Some(vec![]));
+    body["walletOperations"] = json!([twin("twin-1", true), twin("twin-2", false)]);
+    answer(&sidecar, "/portfolio", body.clone()).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(wallet_transactions(&app).await.len(), 1);
+
+    // The pending twin now listed first takes the first id; the successful one the second.
+    sidecar.reset().await;
+    body["walletOperations"] = json!([twin("twin-1", false), twin("twin-2", true)]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(wallet_transactions(&app).await.len(), 1);
+}

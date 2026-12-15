@@ -24,7 +24,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
@@ -158,18 +158,19 @@ fn failed(op: &WalletOperation) -> bool {
     status.starts_with("échec") || status.starts_with("echec")
 }
 
-/// Each operation's key, in `operations`' order: the amount and execution time, numbered when
-/// several operations share both, whatever their status, in an order that does not depend on it
-/// nor on the export's: the kind, the project, the instalment rank, then the sidecar's id. A
-/// pending operation that succeeds or fails therefore moves no number. The label is not hashed:
-/// a reworded one changes no key (at most, it could reorder operations sharing an amount and a
-/// second).
+/// Each operation's key, in `operations`' order: the amount and the execution instant (in UTC,
+/// so the offset the sidecar writes it with does not matter), numbered when several operations
+/// share both, in an order that does not depend on the export's: the kind, the project, the
+/// instalment rank, the successful ones first, then the sidecar's id. A stored successful
+/// operation keeps a number among 1..k; twins identical in all of these may trade numbers,
+/// which changes nothing since they are interchangeable. The label is not hashed: a reworded one
+/// changes no key (at most, it could reorder operations sharing an amount and a second).
 pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
     let content = |op: &WalletOperation| {
         format!(
             "{}|{}",
             op.amount_eur.normalize(),
-            op.executed_at.to_rfc3339()
+            op.executed_at.with_timezone(&Utc).to_rfc3339()
         )
     };
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
@@ -322,22 +323,32 @@ pub fn transactions(
             op.instalment_number,
         )
     };
-    // First, every repayment already stored takes back the line it took then (a stored split
-    // keeps it, rounding included), before a new repayment of the same rank can claim it.
+    // First, every repayment already stored that took a line (split: `<key>:capital`; interest
+    // only: `<key>:interest`) takes it back, rounding included, before a new repayment of the same
+    // rank can claim it. One stored whole (`<key>` alone) matched no line: it reserves none.
     let mut settled: HashSet<usize> = HashSet::new();
     for (index, (op, key)) in keyed.iter().enumerate() {
-        let capital_key = format!("{key}:capital");
-        if op.succeeded
-            && op.kind == "REPAYMENT"
-            && (stored.contains(key) || stored.contains(&capital_key))
-        {
-            // Reserved whatever `alone` says now: stored split, or stored interest only (no
-            // capital line to tell it from one stored whole, so both keep what they match).
-            let alone = repayments_at.get(&rank_of(op)) == Some(&1);
-            schedule.take_capital(op, alone, true);
+        if !op.succeeded || op.kind != "REPAYMENT" {
+            continue;
+        }
+        let allocated = stored.contains(&format!("{key}:capital"))
+            || stored.contains(&format!("{key}:interest"));
+        if allocated {
+            // Reserved: the line it took then, rounding included, whatever `alone` says now.
+            schedule.take_capital(op, false, true);
+        }
+        if allocated || stored.contains(key) {
             settled.insert(index);
         }
     }
+    // A withholding's label names the repayment it was taken on.
+    let description_of = |index: usize, label: &str| match repayment_of.get(&index) {
+        Some(&r) => format!(
+            "{label} · {}",
+            display_name_or(&live[r].label, super::sync::PROVIDER)
+        ),
+        None => label.to_owned(),
+    };
     let mut rows = Vec::new();
     for (index, (op, key)) in keyed.iter().enumerate() {
         if !op.succeeded {
@@ -348,13 +359,13 @@ pub fn transactions(
         let mut kind = hint(op);
         if op.kind == "REPAYMENT" {
             let capital_key = format!("{key}:capital");
-            if stored.contains(&capital_key) {
-                // Split by an earlier read: what was written stands, whatever the schedule says
-                // now, and nothing is added on top of it.
+            let interest_key = format!("{key}:interest");
+            if stored.contains(&capital_key) || stored.contains(&interest_key) {
+                // Allocated by an earlier read: what was written stands, whatever the schedule
+                // says now, and nothing is added on top of it.
                 continue;
             }
-            // A repayment already stored took its line in the first pass; it is written whole
-            // (and skipped as stored).
+            // A repayment already stored whole stays so (and is skipped as stored).
             let capital = if settled.contains(&index) {
                 None
             } else {
@@ -362,34 +373,42 @@ pub fn transactions(
                 schedule.take_capital(op, alone, false)
             };
             match capital {
+                Some(capital) if capital.is_zero() => {
+                    // An interest-only instalment: all interest, under its own key, which tells
+                    // it from a repayment stored whole and reserves its line on later reads.
+                    rows.push(row(
+                        interest_key,
+                        op,
+                        description_of(index, &label),
+                        amount,
+                        Some("INCOME"),
+                    ));
+                    continue;
+                }
                 Some(capital) => {
-                    // An interest-only instalment has no capital line: it is all interest.
-                    if !capital.is_zero() {
-                        rows.push(row(
-                            capital_key,
-                            op,
-                            format!("{label} (capital)"),
-                            capital,
-                            Some("LOAN"),
-                        ));
-                        amount -= capital;
-                        if amount.is_zero() {
-                            continue;
-                        }
+                    rows.push(row(
+                        capital_key,
+                        op,
+                        format!("{label} (capital)"),
+                        capital,
+                        Some("LOAN"),
+                    ));
+                    amount -= capital;
+                    if amount.is_zero() {
+                        continue;
                     }
                     kind = Some("INCOME");
                 }
                 None => kind = Some("LOAN"),
             }
         }
-        let description = match repayment_of.get(&index) {
-            Some(&r) => format!(
-                "{label} · {}",
-                display_name_or(&live[r].label, super::sync::PROVIDER)
-            ),
-            None => label.to_owned(),
-        };
-        rows.push(row(key.clone(), op, description, amount, kind));
+        rows.push(row(
+            key.clone(),
+            op,
+            description_of(index, &label),
+            amount,
+            kind,
+        ));
     }
     rows
 }
@@ -416,9 +435,12 @@ mod tests {
     /// Each row's key, named after its operation's test id (`rep`, `rep:capital`).
     fn name(row: &SidecarTransaction, ops: &[WalletOperation]) -> String {
         let key = row.external_id.clone().unwrap();
-        let (base, suffix) = match key.strip_suffix(":capital") {
-            Some(base) => (base.to_owned(), ":capital"),
-            None => (key, ""),
+        let (base, suffix) = if let Some(base) = key.strip_suffix(":capital") {
+            (base.to_owned(), ":capital")
+        } else if let Some(base) = key.strip_suffix(":interest") {
+            (base.to_owned(), ":interest")
+        } else {
+            (key, "")
         };
         let at = keys(ops).iter().position(|k| *k == base).unwrap();
         format!("{}{suffix}", ops[at].operation_id)
@@ -733,7 +755,7 @@ mod tests {
         assert_eq!(
             lines(&rows, &ops),
             [(
-                "rep".into(),
+                "rep:interest".into(),
                 "9.99".into(),
                 "REPAYMENT rep".into(),
                 Some("INCOME".into())
@@ -1000,5 +1022,45 @@ mod tests {
             .map(|(id, amount, _, kind)| (id, amount, kind))
             .collect();
         assert_eq!(new, [("rep2".into(), "9.99".into(), Some("LOAN".into()))]);
+    }
+
+    #[test]
+    fn a_repayment_stored_whole_reserves_no_line_for_the_next_one() {
+        let whole = ranked("w", 4, "9.98");
+        let exact = WalletOperation {
+            executed_at: DateTime::parse_from_rfc3339("2026-12-24T08:35:26+01:00").unwrap(),
+            ..ranked("n", 4, "9.99")
+        };
+        // Two lines at rank 4: no rounding, so w matches nothing and is stored whole.
+        let schedule = [line(4, "9.99", "0"), line(4, "20.00", "18.00")];
+        let first = [whole.clone()];
+        let rows = transactions(&first, &schedule, &none());
+        assert_eq!(
+            lines(&rows, &first)
+                .into_iter()
+                .map(|(id, _, _, kind)| (id, kind))
+                .collect::<Vec<_>>(),
+            [("w".into(), Some("LOAN".into()))]
+        );
+        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        // n, for the interest-only line's exact amount, takes it: w held none.
+        let ops = [whole, exact];
+        let rows = transactions(&ops, &schedule, &stored);
+        let new: Vec<_> = lines(&rows, &ops)
+            .into_iter()
+            .filter(|(id, ..)| id.starts_with('n'))
+            .map(|(id, amount, _, kind)| (id, amount, kind))
+            .collect();
+        assert_eq!(
+            new,
+            [("n:interest".into(), "9.99".into(), Some("INCOME".into()))]
+        );
+    }
+
+    #[test]
+    fn a_key_does_not_depend_on_the_offset_the_time_is_written_with() {
+        let paris = [op("a", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00")];
+        let utc = [op("a", "TOP_UP", "100.00", "2026-12-01T09:00:00Z")];
+        assert_eq!(keys(&paris), keys(&utc));
     }
 }
