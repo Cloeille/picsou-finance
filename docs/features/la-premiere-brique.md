@@ -48,23 +48,34 @@ the name lower-cased, letters, digits and single spaces only (the wallet's label
 loans' names do not); its external id replaces the spaces with hyphens (`Le Sapin` →
 `premiere_brique_pending_le-sapin`). Loans are not imported as transactions.
 
+Names are shown without LPB's emoji (`display_name`, public in the module for the next LPB
+changes): emoji, pictographs and what only shapes them (variation selectors, joiners, skin tones,
+keycaps) go, spaces close up, letters, digits, accents and punctuation stay ("Le Cabas 🎄" → "Le
+Cabas"). This applies to the loan and subscription account names and to the wallet's transaction
+labels; a name made of emoji only shows "La Première Brique". External ids never depended on it:
+`project_key` drops emoji, and the transaction keys hash no label.
+
 The wallet's successful operations become transactions on the wallet account, gross: the
-transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its kind,
-amount and execution time, numbered when several operations share all three, so an operation already
-stored is not written again. The key leaves the label out, unlike the sidecar's `operationId`: a
-label LPB rewords (a project renamed, an emoji added) does not make the whole history new again. LPB credits a repayment gross, then debits the
-CSG / CRDS and the income-tax advance (12.8 %) as operations of their own; each is a transaction of
-its own, in the taxes category (`impots`). Only the withholdings in the export are written, no rate
+transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its amount
+and execution time, numbered when several operations that have not failed share both, so an
+operation already stored is not written again. The key leaves out the label and the kind the
+sidecar reads from it, unlike the sidecar's `operationId`: a label LPB rewords (a project renamed,
+an emoji added) does not make the whole history new again.
+
+LPB credits a repayment gross, then debits the CSG / CRDS and the income-tax advance (12.8 %) as
+operations of their own; each is a transaction of its own, in the taxes category (`impots`). Only the withholdings in the export are written, no rate
 is ever computed: a non-resident has none, a member exempted from the income-tax advance has no
 income-tax line, and neither is an error.
 
 The withholdings name no project. They are tied to their repayment by time, only to say in their
-label which repayment they were taken on (`CSG/CRDS · Remboursement mensualité nº3 liée au projet …`):
+label which repayment they were taken on (`CSG/CRDS · Remboursement mensualité nº3 liée au
+projet …`):
 LPB writes them a second after it on a live account, at worst hours later, always the same day.
 Taken in time order, each goes to the latest repayment of the same Paris day that has none of its
 kind yet; one with no such repayment (past midnight, or a second one of its kind), or with two
-repayments of one instant to choose from, keeps LPB's label alone. Pairing counts every operation that has not failed ("Échec"), so one LPB settles later
-changes no label; only "Réussi" operations are written. Only "Réussi" and "Échec" have been seen on
+repayments of one instant to choose from, keeps LPB's label alone. Only operations that went
+through ("Réussi") are paired and written: a repayment still pending, which may yet fail, names no
+withholding. Only "Réussi" and "Échec" have been seen on
 a live account.
 
 Most of a repayment is the member's own capital coming back. A repayment takes the schedule's loan

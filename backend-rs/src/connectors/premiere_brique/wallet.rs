@@ -19,7 +19,7 @@
 //! goes to the latest repayment of the same Paris day that has none of its kind yet; one with no
 //! such repayment keeps LPB's label alone. Only the withholdings in the export are written: a
 //! non-resident has none, a member exempted from the income-tax advance has no income-tax line.
-//! Pairing counts every operation that has not failed, so one LPB settles later changes no label.
+//! Only operations that went through are paired: a pending repayment names no withholding.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -32,6 +32,7 @@ use crate::ledger::bank_import::sha256_hex;
 use crate::ledger::sidecar::SidecarTransaction;
 use unicode_normalization::UnicodeNormalization;
 
+use super::names::display_name_or;
 use super::sync::project_key;
 
 /// Moves between the member's bank and the wallet: the bank's side can pair with them.
@@ -107,13 +108,14 @@ impl Schedule {
 
     /// The capital of the repayment, taken from the schedule so no other repayment gets it: the
     /// line of its project and rank for exactly its amount, or, when that line is the only one
-    /// there, within a rounding gap of it.
-    fn take_capital(&mut self, repayment: &WalletOperation) -> Option<Decimal> {
+    /// there and `alone` (no other repayment of that project and rank, as for one paid in two
+    /// parts), within a rounding gap of it.
+    fn take_capital(&mut self, repayment: &WalletOperation, alone: bool) -> Option<Decimal> {
         let key = (
             project_key(repayment.project.as_deref()?),
             repayment.instalment_number?,
         );
-        let only_line = self.lines_at.get(&key) == Some(&1);
+        let only_line = alone && self.lines_at.get(&key) == Some(&1);
         let lines = self.usable.get_mut(&key)?;
         let amount = repayment.amount_eur;
         let at = lines.iter().position(|(a, _)| *a == amount).or_else(|| {
@@ -149,19 +151,23 @@ fn failed(op: &WalletOperation) -> bool {
     status.starts_with("échec") || status.starts_with("echec")
 }
 
-/// Each operation's key, in `operations`' order: the kind, amount and execution time, numbered
-/// when several operations share all three (only identical lines could swap numbers).
+/// Each operation's key, in `operations`' order: the amount and execution time, numbered when
+/// several operations that have not failed share both. Neither the label nor the kind the sidecar
+/// reads from it: a reworded label changes no key. A failed operation is numbered apart, so it
+/// never shifts the number of a successful one.
 pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     operations
         .iter()
         .map(|op| {
-            let content = format!(
-                "{}|{}|{}",
-                op.kind,
+            let mut content = format!(
+                "{}|{}",
                 op.amount_eur.normalize(),
                 op.executed_at.to_rfc3339()
             );
+            if failed(op) {
+                content.push_str("|failed");
+            }
             let occurrence = seen.entry(content.clone()).or_default();
             *occurrence += 1;
             sha256_hex(&format!("{content}|{occurrence}"))[..24].to_owned()
@@ -211,12 +217,17 @@ fn pair_withholdings(live: &[&WalletOperation]) -> HashMap<usize, usize> {
     // (repayment, withholding kind) already paired: each repayment takes one of each kind.
     let mut taken: HashSet<(usize, &str)> = HashSet::new();
     for (index, op) in live.iter().enumerate() {
-        if !is_withholding(&op.kind) {
+        if !is_withholding(&op.kind) || !op.succeeded {
             continue;
         }
         let day = op.executed_at.date_naive();
-        let open =
-            |i: usize| live[i].kind == "REPAYMENT" && !taken.contains(&(i, op.kind.as_str()));
+        // Only a repayment that went through: one still pending may yet fail, and the label,
+        // once written, is not rewritten.
+        let open = |i: usize| {
+            live[i].kind == "REPAYMENT"
+                && live[i].succeeded
+                && !taken.contains(&(i, op.kind.as_str()))
+        };
         let same_day = || {
             (0..index)
                 .rev()
@@ -256,23 +267,36 @@ pub fn transactions(
     keyed.sort_by(|a, b| chronological(&a.0, &b.0));
     let live: Vec<&WalletOperation> = keyed.iter().map(|(op, _)| *op).collect();
     let repayment_of = pair_withholdings(&live);
+    let mut repayments_at: HashMap<(String, Option<u32>), usize> = HashMap::new();
+    for op in live.iter().filter(|o| o.kind == "REPAYMENT" && o.succeeded) {
+        let rank = (
+            project_key(op.project.as_deref().unwrap_or_default()),
+            op.instalment_number,
+        );
+        *repayments_at.entry(rank).or_default() += 1;
+    }
     let mut rows = Vec::new();
     for (index, (op, key)) in keyed.iter().enumerate() {
         if !op.succeeded {
             continue;
         }
-        let label = op.label.trim();
+        let label = display_name_or(&op.label, super::sync::PROVIDER);
         let mut amount = op.amount_eur;
         let mut kind = hint(op);
         if op.kind == "REPAYMENT" {
             let capital_key = format!("{key}:capital");
-            let stored_whole = stored.contains(key) && !stored.contains(&capital_key);
-            let capital = schedule.take_capital(op).filter(|_| !stored_whole);
-            if capital.is_none() && stored.contains(&capital_key) {
-                // Split by an earlier read, the schedule no longer matching it: what was
-                // written stands, and nothing whole is added on top of it.
+            if stored.contains(&capital_key) {
+                // Split by an earlier read: what was written stands, whatever the schedule says
+                // now, and nothing is added on top of it.
                 continue;
             }
+            let stored_whole = stored.contains(key);
+            let rank = (
+                project_key(op.project.as_deref().unwrap_or_default()),
+                op.instalment_number,
+            );
+            let alone = repayments_at.get(&rank) == Some(&1);
+            let capital = schedule.take_capital(op, alone).filter(|_| !stored_whole);
             match capital {
                 Some(capital) => {
                     // An interest-only instalment has no capital line: it is all interest.
@@ -295,7 +319,10 @@ pub fn transactions(
             }
         }
         let description = match repayment_of.get(&index) {
-            Some(&r) => format!("{label} · {}", live[r].label.trim()),
+            Some(&r) => format!(
+                "{label} · {}",
+                display_name_or(&live[r].label, super::sync::PROVIDER)
+            ),
             None => label.to_owned(),
         };
         rows.push(row(key.clone(), op, description, amount, kind));
@@ -458,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_operation_is_skipped_and_an_unsettled_one_waits_without_moving_a_label() {
+    fn a_failed_operation_is_skipped_and_a_pending_repayment_names_no_withholding() {
         let pending = |o: WalletOperation| WalletOperation {
             succeeded: false,
             status: "En cours".to_owned(),
@@ -471,14 +498,15 @@ mod tests {
         };
         let rep = op("rep", "REPAYMENT", "10.00", "2026-09-17T10:00:00+02:00");
         let csg = op("csg", "CSG_CRDS", "-1.00", "2026-09-17T10:00:01+02:00");
-        // The repayment not settled yet: its withholding is written and already names it.
+        // The repayment not through yet (it may still fail): its withholding is written, naming
+        // no repayment.
         let early = [failed.clone(), pending(rep.clone()), csg.clone()];
         assert_eq!(
             lines(&transactions(&early, &[], &none()), &early),
             [(
                 "csg".into(),
                 "-1.00".into(),
-                "CSG_CRDS csg · REPAYMENT rep".into(),
+                "CSG_CRDS csg".into(),
                 Some("TAX".into())
             )]
         );
@@ -612,6 +640,8 @@ mod tests {
         }];
         let stored: HashSet<String> = [format!("{}:capital", keys(&ops)[0])].into();
         assert!(transactions(&ops, &[], &stored).is_empty());
+        // Nor when the schedule now says interest only: no interest line on top of the capital.
+        assert!(transactions(&ops, &[line(7, "10.00", "0")], &stored).is_empty());
     }
 
     fn ranked(id: &str, number: u32, amount: &str) -> WalletOperation {
@@ -669,6 +699,10 @@ mod tests {
             [("rep".into(), "25.72".into())]
         );
         assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
+        // Paid in two parts at that rank: the part within 5 cents does not take the line alone.
+        let parts = [ranked("rep", 9, "25.72"), ranked("rest", 9, "0.03")];
+        let rows = transactions(&parts, &[line(9, "25.75", "24.00")], &none());
+        assert!(rows.iter().all(|r| r.kind.as_deref() == Some("LOAN")));
         // A euro away is no rounding: an internal transfer, whole.
         let far = [ranked("rep", 9, "24.75")];
         let rows = transactions(&far, &[line(9, "25.75", "24.00")], &none());
@@ -677,5 +711,28 @@ mod tests {
             [("rep".into(), "24.75".into())]
         );
         assert_eq!(rows[0].kind.as_deref(), Some("LOAN"));
+    }
+
+    #[test]
+    fn labels_are_written_without_emoji_and_keys_do_not_depend_on_them() {
+        let decorated = [WalletOperation {
+            label: "Souscription au projet Le Cabas🎄".to_owned(),
+            ..op(
+                "sub",
+                "SUBSCRIPTION",
+                "-100.00",
+                "2026-12-05T08:45:20+01:00",
+            )
+        }];
+        let rows = transactions(&decorated, &[], &none());
+        assert_eq!(
+            rows[0].description.as_deref(),
+            Some("Souscription au projet Le Cabas")
+        );
+        let plain = [WalletOperation {
+            label: "Souscription au projet Le Cabas".to_owned(),
+            ..decorated[0].clone()
+        }];
+        assert_eq!(keys(&decorated), keys(&plain));
     }
 }

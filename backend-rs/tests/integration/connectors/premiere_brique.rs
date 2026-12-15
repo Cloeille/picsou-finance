@@ -117,9 +117,10 @@ async fn a_sign_in_stores_the_session_and_its_import_writes_every_account() {
     let collecting = account(&app, "premiere_brique_pending_résidence-sapin")
         .await
         .unwrap();
+    // Shown without LPB's emoji; the external id never depended on it.
     assert_eq!(
-        (collecting.2.as_str(), collecting.3),
-        ("CROWDFUNDING", d("250"))
+        (collecting.1.as_str(), collecting.2.as_str(), collecting.3),
+        ("Résidence Sapin", "CROWDFUNDING", d("250"))
     );
     let wallet = account(&app, "premiere_brique_wallet").await.unwrap();
     assert_eq!((wallet.2.as_str(), wallet.3), ("CHECKING", d("12.34")));

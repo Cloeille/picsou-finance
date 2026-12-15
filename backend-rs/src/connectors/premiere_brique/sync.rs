@@ -30,6 +30,7 @@ use crate::ledger::sidecar_import::{self, SidecarProvider};
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
 
+use super::names::display_name_or;
 use super::wallet::{self, Instalment, WalletOperation};
 
 const BANK: SidecarBank = SidecarBank::PremiereBrique;
@@ -318,7 +319,7 @@ fn lines(snapshot: &Snapshot, imported: &HashSet<String>) -> Vec<Line> {
         .iter()
         .map(|loan| Line {
             external_id: format!("{LOAN_PREFIX}{}", loan.loan_id),
-            name: loan.name.trim().to_owned(),
+            name: display_name_or(&loan.name, PROVIDER),
             account_type: AccountType::Crowdfunding,
             balance: loan.value_eur,
             invested: Some(loan.invested_eur),
@@ -348,7 +349,7 @@ fn lines(snapshot: &Snapshot, imported: &HashSet<String>) -> Vec<Line> {
             }
             None => subscriptions.push(Line {
                 external_id,
-                name: pending.project.trim().to_owned(),
+                name: display_name_or(&pending.project, PROVIDER),
                 account_type: AccountType::Crowdfunding,
                 balance: pending.amount_eur,
                 invested: Some(pending.amount_eur),
