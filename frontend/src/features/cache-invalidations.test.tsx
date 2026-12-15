@@ -4,7 +4,14 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ACCOUNT_VIEWS } from './sync/keys'
 import { useToggleAccountVisibility } from './accounts/hooks'
-import { useArchiveCategory, useCategorize, useRecategorize, useUpdateCategory } from './budget/hooks'
+import {
+  useArchiveCategory,
+  useCategorize,
+  useDeleteRecurring,
+  useRecategorize,
+  useUpdateCategory,
+  useUpdateRecurring,
+} from './budget/hooks'
 import { useCreateMember, useUpdateSharingSettings } from './family/hooks'
 import { useDeleteManualContribution, useSetMonthOverride } from './goals/hooks'
 import { useImportHomeBank } from './homebank/hooks'
@@ -16,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   recategorize: vi.fn().mockResolvedValue(undefined),
   updateCategory: vi.fn().mockResolvedValue(undefined),
   archiveCategory: vi.fn().mockResolvedValue(undefined),
+  updateRecurring: vi.fn().mockResolvedValue(undefined),
+  deleteRecurring: vi.fn().mockResolvedValue(undefined),
   setMonthOverride: vi.fn().mockResolvedValue(undefined),
   deleteManualContribution: vi.fn().mockResolvedValue(undefined),
   executeHomeBank: vi.fn().mockResolvedValue(undefined),
@@ -34,6 +43,8 @@ vi.mock('./budget/api', () => ({
     recategorize: mocks.recategorize,
     updateCategory: mocks.updateCategory,
     archiveCategory: mocks.archiveCategory,
+    updateRecurring: mocks.updateRecurring,
+    deleteRecurring: mocks.deleteRecurring,
   },
 }))
 vi.mock('./goals/api', () => ({
@@ -112,6 +123,18 @@ describe('cache invalidations across feature mutations', () => {
     expect(keys).toContainEqual(['peer-loans', 'open'])
     expect(keys).toContainEqual(['peer-loans', 'overview'])
     expect(keys).toContainEqual(['sync'])
+  })
+
+  it('recurring series mutations refresh the activity feed built from those series', async () => {
+    const { spy, wrapper } = createHarness()
+    const { result: update } = renderHook(() => useUpdateRecurring(), { wrapper })
+    await update.current.mutateAsync({ id: 3, data: { label: 'Gym', expectedAmount: -30, cadence: 'MONTHLY' } })
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'activity'])
+
+    spy.mockClear()
+    const { result: remove } = renderHook(() => useDeleteRecurring(), { wrapper })
+    await remove.current.mutateAsync(3)
+    expect(invalidatedKeys(spy)).toContainEqual(['budget', 'activity'])
   })
 
   it('goal month overrides and manual contributions refresh goal summary, list, and dashboard', async () => {

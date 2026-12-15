@@ -377,6 +377,49 @@ class HappyPathTest(SidecarTestCase):
         state = self.main.parse_session(response.json()["sessionState"])
         self.assertEqual(state["refreshToken"], "rotated-refresh-token")
 
+    def test_rotation_survives_a_failed_read_but_never_overrides_an_expiry(self):
+        session = self.login().json()["sessionState"]
+        self.fake.returned_refresh_token = "replacement"
+        for status, code in ((503, "UPSTREAM_UNAVAILABLE"), (429, "RATE_LIMITED"), (403, "UPSTREAM_FORMAT_CHANGED")):
+            with self.subTest(status=status):
+                self.fake.api_status = status
+                response = self.post("/positions", {"sessionState": session})
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertEqual(set(body), {"sessionState", "collectionError"})
+                self.assertEqual(body["collectionError"], code)
+                self.assertEqual(main.parse_session(body["sessionState"]),
+                                 {**main.parse_session(session), "refreshToken": "replacement"})
+        self.fake.api_status = 401
+        response = self.post("/positions", {"sessionState": session})
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"detail": "SESSION_EXPIRED"})
+
+    def test_rotation_survives_response_validation(self):
+        session = self.login().json()["sessionState"]
+        self.fake.returned_refresh_token = "replacement"
+        invalid = {"plans": [], "operationsFrom": {}, "operations": []}
+        with mock.patch.object(main, "collect_plans", return_value=invalid):
+            response = self.post("/positions", {"sessionState": session})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["collectionError"], "UPSTREAM_FORMAT_CHANGED")
+        self.assertNotIn("plans", response.json())
+        self.assertEqual(main.parse_session(response.json()["sessionState"])["refreshToken"], "replacement")
+
+    def test_rotated_session_survives_the_positions_deadline(self):
+        session = self.login().json()["sessionState"]
+        self.fake.returned_refresh_token = "replacement"
+
+        async def stalled_read(*args):
+            await asyncio.sleep(2)
+
+        with mock.patch.object(main, "POSITIONS_DEADLINE_SECONDS", 0.2), \
+                mock.patch.object(main, "collect_plans", stalled_read):
+            response = self.post("/positions", {"sessionState": session})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["collectionError"], "UPSTREAM_UNAVAILABLE")
+        self.assertEqual(main.parse_session(response.json()["sessionState"])["refreshToken"], "replacement")
+
     def test_voice_is_used_when_sms_is_not_offered(self):
         self.fake.strong_modes["items"] = [m for m in self.fake.strong_modes["items"] if m["id"] == "VOICE"]
         self.assertEqual(self.initiate().json()["mfaType"], "VOICE")
@@ -503,6 +546,12 @@ class ErrorCodeTest(SidecarTestCase):
         session = self.login().json()["sessionState"]
         self.fake.token_status = 400
         self.assertDetail(self.post("/positions", {"sessionState": session}), 401, "SESSION_EXPIRED")
+
+    def test_an_unusable_refresh_token_never_replaces_the_session(self):
+        session = self.login().json()["sessionState"]
+        for token in ("", "  ", "x" * 10_000):
+            self.fake.returned_refresh_token = token
+            self.assertDetail(self.post("/positions", {"sessionState": session}), 502, "UPSTREAM_FORMAT_CHANGED")
 
     def test_api_refuses_the_token(self):
         session = self.login().json()["sessionState"]
@@ -649,9 +698,13 @@ class LogHygieneTest(SidecarTestCase):
             with mock.patch.object(self.main, "collect_plans", side_effect=RuntimeError(REFRESH_TOKEN)):
                 self.fake.token_status = 200
                 self.post("/positions", {"sessionState": session})
+                self.fake.returned_refresh_token = "replacement-secret"
+                rotated = self.post("/positions", {"sessionState": session})
+                self.assertEqual(rotated.json()["collectionError"], "INTERNAL_ERROR")
 
         _, logged = self._capture_logs(run)
         self.assertTrue(logged, "the test captured no log at all")
+        self.assertNotIn("replacement-secret", logged)
         for value in self.SENSITIVE:
             with self.subTest(value=value):
                 self.assertNotIn(value, logged)

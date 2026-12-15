@@ -2,20 +2,8 @@
 
 ## The error type
 
-Every handler returns `AppResult<T>`. The error is one enum, `AppError`
-(`backend-rs/src/error.rs`), rendered as an RFC 7807 problem body:
-
-| Variant | Status | Detail |
-|---------|--------|--------|
-| `NotFound(detail)` | 404 | the message |
-| `BadRequest(detail)` | 400 | the message |
-| `BadCredentials` | 401 | `"Invalid credentials"` |
-| `Forbidden(detail)` | 403 | the message |
-| `Status { status, detail }` | any | the message |
-| `Coded { status, code, detail }` | any | the message, plus a stable `code` |
-| `Validation(errors)` | 422 | title `"Validation failed"`, the field map under `errors` |
-| `Problem(problem)` | any | a problem body a handler builds for a special case |
-| `Internal(message)` | 500 | `"An unexpected error occurred"`; the message is logged, never sent |
+Every handler returns `AppResult<T>`. `AppError` (`backend-rs/src/error.rs`) is the one error
+enum, rendered as an RFC 7807 problem body; the variants and their statuses are defined there.
 
 ## Rules
 
@@ -115,7 +103,7 @@ Don't:
   patterns. The helper uses `indexOf('{') + slice + JSON.parse` for that reason.
 
 Status-to-message mapping (as in `formatTrAuthError` in `lib/errors.ts` and
-`formatError` in `BoursoPanel.tsx`) must happen **before** the helper — only the unmapped tail
+`formatSidecarError` in `features/sync/sidecar-errors.ts`) must happen **before** the helper — only the unmapped tail
 should fall through. Those formatters read the status/detail through the typed
 `unknown`-safe accessors `getErrorStatus(err): number | undefined` and
 `getErrorDetail(err): string | undefined` (same file) — never an inline

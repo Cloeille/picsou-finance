@@ -12,12 +12,42 @@ import time
 import unittest
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from picsou_sidecar import KEY_ENV, KEY_HEADER, PendingStore, SafeFormatter, create_app, key_matches, otp_field_detail, proxy_from_env, safe
-from picsou_sidecar import contract
+from picsou_sidecar import contract, upstream_unavailable
+from picsou_sidecar.renewal import renewal_or_raise, renewed_cookies
+
+
+class RenewalTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_existing_first_party_values_and_expiry_can_change(self):
+        stored = {"name": "s", "domain": "bank.invalid", "path": "/", "value": "original", "secure": True}
+        other = dict(stored, domain="outside.invalid")
+        context = AsyncMock()
+        context.cookies.return_value = [
+            dict(other, value="changed"), dict(stored, name="new"), dict(stored, path="/elsewhere"),
+            dict(stored, value="renewed", expires=2000000000, secure=False),
+        ]
+        result = await renewed_cookies(context, [stored, other], in_scope=lambda c: c["domain"] == "bank.invalid")
+        self.assertEqual(result, [dict(stored, value="renewed", expires=2000000000), other])
+        self.assertEqual(stored["value"], "original")
+
+    async def test_missing_blank_or_unchanged_cookies_are_not_renewals(self):
+        cookie = {"name": "s", "domain": "bank.invalid", "value": "initial"}
+        context = AsyncMock()
+        for jar in ([], [cookie], [dict(cookie, value=" ")], [dict(cookie, expires=0)], [dict(cookie, path="/other")]):
+            context.cookies.return_value = jar
+            self.assertIsNone(await renewed_cookies(context, [cookie], in_scope=lambda _: True))
+
+    async def test_refusals_and_unknown_codes_never_return_a_session(self):
+        for status, code in [(401, "UPSTREAM_UNAVAILABLE"), (403, "UPSTREAM_FORMAT_CHANGED"),
+                             (502, "SESSION_EXPIRED"), (502, "UNKNOWN")]:
+            with self.assertRaises(HTTPException) as error:
+                renewal_or_raise("replacement", HTTPException(status_code=status, detail=code))
+            self.assertEqual(error.exception.detail, code)
 
 
 class Body(BaseModel):
@@ -37,6 +67,27 @@ def _app(**kwargs):
 
 class BareAppContractTest(contract.SidecarAuthContract):
     app = _app()
+
+
+class UpstreamFailureTest(unittest.TestCase):
+    def test_only_confirmed_outages_carry_the_transient_signal(self):
+        for cause, has_delay, transient in (
+            (httpx.ConnectError("offline"), None, True),
+            (httpx.ReadTimeout("timeout"), None, False),
+            (httpx.ConnectTimeout("timeout"), None, False),
+            (429, False, False),
+            (403, False, False),
+            (500, False, False),
+            (502, False, True),
+            (503, False, True),
+            (504, False, True),
+            (503, True, False),
+            (503, None, False),
+        ):
+            with self.subTest(cause=cause, has_delay=has_delay):
+                error = upstream_unavailable(cause, has_retry_after=has_delay)
+                self.assertEqual((error.status_code, error.detail), (502, "UPSTREAM_UNAVAILABLE"))
+                self.assertEqual(error.headers or {}, {"X-Picsou-Upstream-Transient": "1"} if transient else {})
 
 
 class KeyMatchesTest(unittest.TestCase):

@@ -1,6 +1,6 @@
 # Feature: Navigation (Sidebar + Mobile Bottom Nav)
 
-> Last updated: 2026-11-28
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -65,9 +65,61 @@ area and once with a 34 px bottom inset set through Chromium's `Emulation.setSaf
 - Active state: `ring-1 ring-border` + foreground icon color
 - Safe area padding for iOS notch: `env(safe-area-inset-bottom)`
 
+### Install Picsou from Settings
+
+The web version shows **Install Picsou** in the Settings header on every tab. The action
+stays out of the desktop app and standalone web app. It disappears when the browser reports
+a successful installation. A separate browser tab may still show it after a reload.
+
+`main.tsx` starts listening before the first render because the browser may offer installation
+before the user visits Settings. `web-install-store.ts` holds the single-use prompt in memory
+until the user clicks. After dismissal, another click opens the guide even if the browser offers
+a fresh prompt. Reloading the page allows a new prompt.
+If the prompt expires or the browser offers none, `InstallPicsouButton.tsx` shows instructions
+for Safari, Edge, or Chrome. An insecure context shows the HTTPS requirement instead.
+
+The [installation guide](../../README.md#install-the-web-app-on-iphone-or-windows) covers server
+access. The installed web app still connects to that server.
+
 ### Active state (shared pattern)
 
 On desktop (`AppSidebar`), the active nav item uses `border-border bg-muted` (with `Item` `variant="muted"`); on mobile (`MobileBottomNav`), it uses `ring-1 ring-border bg-muted`. In both, the icon switches from `text-muted-foreground` to `text-foreground`, and the Phosphor icon goes from `weight="regular"` to `weight="fill"`. Phosphor ships a drawn fill variant per glyph, so this is not the SVG `fill` that made Lucide icons look like blobs.
+
+### First visit to a page
+
+The dashboard and Budget routes share their JavaScript loaders with the sidebar, mobile bar
+and Budget tabs. Hover, focus or touch can prepare a page without mounting it or querying
+financial data. Save-Data skips these preloads. The dashboard keeps its existing boot preload.
+Other top-level routes keep their normal React.lazy transitions.
+
+`app/preloadable.tsx` shares one import per page. A prepared page renders on its first commit.
+On a direct visit, the page displays the delayed `RouteFallback` while the import resolves.
+This keeps a fast import from waiting for a Suspense retry before the page can request data.
+Budget can preload its layout and the selected tab together. The session, setup and admin
+guards still control mounting. Leaving a route while it loads allows its code to finish loading
+without mounting the abandoned page. A failed preload can be retried on the next visit.
+
+### Scrolling
+
+The app shell scrolls one element: the content column inside `<main>` (`AppLayout`). The document
+never scrolls, so the layout cannot slide under the sidebar. Three rules keep it that way:
+
+- **No scrollbar is drawn.** `frontend/src/index.css` sets `scrollbar-width: none` on every
+  element and hides `::-webkit-scrollbar` for older WebKit and WebView2. `overflow` is untouched,
+  so every area still scrolls with the wheel, the trackpad, the keyboard and touch, and nothing
+  reserves room for a bar: a page that scrolls has the same width as one that does not.
+- **The column is the containing block of its content** (`relative`). An absolutely positioned
+  element with no positioned ancestor (an `sr-only` label or table) is otherwise placed against the
+  window: below the fold it stretched the document, which grew a second scrollbar next to the
+  column's (Budget > Cashflow in the desktop app). A table also ignores `sr-only`'s 1px size, so
+  `CashflowSankey` wraps its screen-reader table in a `div.sr-only` (the table alone was 364px tall
+  in demo data).
+- **The sidebar scrolls on its own** (`overflow-y-auto`) when the window is shorter than its
+  items (about 680px), instead of spilling out and pushing the account menu off-screen.
+
+The column has `tabIndex={-1}`, so a click on the page focuses it rather than `<main>` (which
+does not scroll) and the arrow, Page and space keys scroll the page. With no bar to drag, they are
+the keyboard's way down a page.
 
 ### Key files
 
@@ -86,6 +138,7 @@ On desktop (`AppSidebar`), the active nav item uses `border-border bg-muted` (wi
 | Standalone `Avatar` instead of `ItemMedia` wrapper | Avoids nested box-in-box (avatar inside icon container) | Wrapping avatar in `ItemMedia` adds redundant sizing layer |
 | Separate `MobileBottomNav` component | Keeps mobile/desktop nav logic isolated; each can evolve independently | One component with responsive internals — harder to read and maintain |
 | 768px breakpoint (`md:`) | Consistent with existing `useIsMobile` hook and shadcn UI sidebar pattern | Custom breakpoint — would diverge from the rest of the codebase |
+| Hide every scrollbar in one unlayered rule in `index.css` | One place, and no utility class can bring a bar back; `layout-guardrails.test.ts` refuses scrollbar styling, `scrollbar-gutter` and the shadcn `ScrollArea` anywhere else | Thin themed bars (the previous 6px thumb), which macOS WebKit always draws once styled; `scrollbar-gutter: stable`, which keeps the room for a bar the user asked never to see |
 
 ## Gotchas / Pitfalls
 
@@ -103,8 +156,13 @@ On desktop (`AppSidebar`), the active nav item uses `border-border bg-muted` (wi
 
 ## Tests
 
+- `frontend/e2e/install-picsou.spec.ts` checks the device guides, HTTPS requirement, and browser
+  events. `SettingsPage.test.tsx` checks that the desktop app omits the action.
+- `frontend/src/app/lazy-pages.test.tsx` covers the first render after prefetch, cold navigation,
+  returning to a page, cancellation, shared imports and recovery after a failed preload.
 - `frontend/src/components/layout/AppSidebar.test.tsx` covers the admin switcher, query disabling for non-admins, managed-profile filtering, Query invalidation on profile switch, and, for both sidebar styles, the Sync entry (navigates to `/sync`, `aria-current` on that route) and the menu's opening side.
 - `frontend/src/components/layout/SidebarStylePromptModal.test.tsx` pins each style miniature to its variant: card height, member row placement, gear, Settings position, logo and privacy toggle, two-line rows.
+- `frontend/e2e/app-shell-scroll.spec.ts` checks, with Chromium drawing scrollbars (`--hide-scrollbars` dropped), that the document never scrolls and no element reserves room for a bar on four long pages at 1480×900, in a 1280×600 window (the sidebar scrolls and the account menu stays reachable) and on a phone; that the column still scrolls with the wheel and with Page Down after a click; and that a tab strip still scrolls sideways. `frontend/src/layout-guardrails.test.ts` checks the `index.css` rule and refuses scrollbar styling elsewhere.
 - Sidebar is also covered by E2E via Playwright (`make test-e2e`). `navigation.spec.ts` checks at 1440×900 that no nav subtitle is clipped in either style, in fr, en, de and es.
 
 ## Links

@@ -423,7 +423,7 @@ fn read_database(database: &Path) -> Result<ParsedBudget, Rejected> {
         connection.set_limit(
             rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH,
             MAX_VALUE_BYTES,
-        );
+        )?;
         connection.execute_batch("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;")?;
         let interrupt = connection.get_interrupt_handle();
         let (done, finished) = mpsc::channel::<()>();

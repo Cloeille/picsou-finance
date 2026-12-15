@@ -6,7 +6,7 @@ because the fixture was written from the same wrong assumption as the code.
 import asyncio
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -695,6 +695,15 @@ class _WedgedPage(_TimedOutPage):
 
 class ReadTimeoutTest(unittest.IsolatedAsyncioTestCase):
     """A stalled CORUM read must fail, so its browser slot comes back."""
+
+    async def test_only_a_confirmed_gateway_failure_allows_a_second_portfolio_read(self):
+        page = AsyncMock()
+        for status, delay, retry in [(503, False, True), (503, True, False), (429, False, False), (403, False, False)]:
+            with self.subTest(status=status, delay=delay):
+                page.evaluate.return_value = {"status": status, "hasRetryAfter": delay}
+                with self.assertRaises(HTTPException) as caught:
+                    await main._get_json(page, main.CONTRACT_PATH)
+                self.assertEqual(bool(caught.exception.headers), retry)
 
     async def test_the_in_page_fetch_is_aborted_after_the_read_timeout(self):
         page = _TimedOutPage()

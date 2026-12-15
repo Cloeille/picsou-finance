@@ -1,16 +1,54 @@
-# Feature: La Première Brique sidecar (`premiere-brique-auth`)
+# Feature: La Première Brique connector (`premiere-brique-auth`)
 
-> Last updated: 2026-12-05
+> Last updated: 2026-12-14
 
 ## Context
 
 La Première Brique (LPB) is a French real-estate crowdlending platform: members lend to property
 operations (and a few rental products) through many small loans, each repaid on its own schedule.
 It has no API for members, so a browser sidecar signs in as the member and downloads the two exports
-the web app offers: the portfolio (loans and instalments) and the wallet's operations. This note covers the sidecar only; the backend connector that writes
-`CROWDFUNDING` accounts from it comes in a later pull request (issue #1045).
+the web app offers: the portfolio (loans and instalments) and the wallet's operations. The backend
+connector turns that read into `CROWDFUNDING` and `CHECKING` accounts (issue #1045).
 
 ## How it works
+
+### Backend connector
+
+`/api/premiere-brique` (see `backend-rs/docs/API.md`): `POST /auth` with the e-mail and password
+signs in through the sidecar and stores the session (the browser's cookies, encrypted) in
+`sidecar_session` (bank `PREMIERE_BRIQUE`, migration V170 / SQLite V17), then queues the first
+import; `POST /sync`, `GET /status`, `DELETE /session`. No password is stored. The scheduled sync
+(`premiere-brique` in `member_sync`) reuses the session and never signs in: LPB's form carries a
+reCAPTCHA, so an expired session (`SESSION_EXPIRED`, `INVALID_SESSION_STATE`) ends it and waits for
+the member. A challenge during sign-in or the required investments export
+reports `CAPTCHA_BLOCKED`. A challenge during the optional wallet export
+leaves the portfolio partial, with `snapshotComplete=false`.
+
+Picsou saves the refreshed cookies in a separate transaction before decoding
+the portfolio. They survive a failed validation or a rollback of the account
+writes. A successful wallet read also lets the adapter retain changes to
+existing first-party cookies before the exports. If the required export fails,
+the adapter can return that renewal with the collection error. An expired
+session or an explicit challenge cannot issue a renewal-only response.
+The following accounts use the provider "La Première Brique".
+
+| Account | External id | Type | Balance |
+|---------|-------------|------|---------|
+| A loan still owing capital | `premiere_brique_loan_<loanId>` | `CROWDFUNDING` | capital still owed; the amount invested in `provider_invested_eur` |
+| A subscription to a project still collecting | `premiere_brique_pending_<project key>` | `CROWDFUNDING` | amount subscribed, net of cancellations |
+| The wallet | `premiere_brique_wallet` | `CHECKING` | LPB's wallet balance (net of the CSG / CRDS and income tax LPB withholds) |
+
+A loan repaid before its first import gets no account; one already imported is kept, at 0. When a
+project's collection closes, its subscription account takes the loan's external id, so the account
+and its history carry on. An account the snapshot no longer lists (a cancelled subscription) is
+kept at 0. When the sidecar could not read the wallet export, or the wallet's operations do not add
+up to its balance (`walletReconciled: false`), the subscription accounts with no loan yet are left
+as they were; a subscription whose project now has a loan is still adopted by it. The project key is
+the name lower-cased, letters, digits and single spaces only (the wallet's labels carry emoji the
+loans' names do not); its external id replaces the spaces with hyphens (`Le Sapin` →
+`premiere_brique_pending_le-sapin`). Loans and wallet operations are not imported as transactions yet.
+
+### Sidecar
 
 `app.lapremierebrique.fr` is server-rendered Rails (Devise sign-in, Hotwire Turbo) behind Cloudflare.
 Its sign-in form posts a reCAPTCHA v3 token (action `login`); with a low score LPB answers "La
@@ -70,8 +108,8 @@ first subscription time and the operations behind it. Names are matched without 
 wallet's labels carry emoji ("🎄") the loans' names do not. An emoji's variation selector (U+FE0F in
 "🏗️") goes with it, and accents are composed first, so a combining accent matches the letter. It is null when the wallet operations are.
 
-`snapshotComplete` is true only when both exports were read. If the browser dies after the loans are
-read, the session the read started with is returned unchanged rather than losing the loans.
+`snapshotComplete` is true only when both exports were read. If the browser closes after the loans
+are read, the adapter returns the wallet's verified cookies, or the original session if unchanged.
 
 The export carries no loan id: `loanId` is a hash of the product, the project name and the collection
 date (the member's own subscription date, set on every row), so it is stable from one export to the
@@ -79,6 +117,10 @@ next. Two subscriptions to one project on one day are one
 loan. One browser runs at a time.
 
 ### Key files
+
+- `backend-rs/src/connectors/premiere_brique/` — routes, sign-in, import strategy, account mapping
+- `backend-rs/migrations/V170__premiere_brique_sidecar_session.sql`, `backend-rs/src/db/sqlite/migrations/V17__premiere_brique_sidecar_session.sql`
+- `frontend/src/components/sync/PremiereBriquePanel.tsx` — the shared sidecar panel, no second factor
 
 - `services/premiere-brique-auth/main.py` — endpoints, browser plumbing, request guard, export socket
 - `services/premiere-brique-auth/export_parser.py` — loans, instalments, late detection, schedule check,
@@ -115,11 +157,23 @@ loan. One browser runs at a time.
 - The browser is launched with the outbound proxy (`proxy_from_env`): the export download runs in
   Playwright's driver, outside the page, and would not follow `HTTPS_PROXY` otherwise.
 - The cookie banner (Cookiebot) is not on the allowed hosts, so it never covers the form.
+- LPB's own script follows the pushed export URL to download the file, as a navigation Firefox does
+  not hand to the route handler. The request guard would close the browser on that off-list hop and
+  fail the export at random (whichever of the page and the sidecar's download came first). A plain
+  GET of the exact URL pushed over the page's socket is therefore logged, not an escape: the browser
+  goes nowhere the sidecar is not going itself. Every URL LPB pushes is registered, compared by
+  host, path and query (host case and an explicit `:443` aside), within the redirect cap; any other
+  off-list hop still closes it. The context refuses downloads, so the page's own copy of the file is
+  cancelled rather than saved in the container.
 - The app's scripts come from a CloudFront distribution: `*.cloudfront.net` is allowed for passive
   script, stylesheet and image loads only.
 - Picsou Desktop does not ship Camoufox sidecars, so `premiere-brique-auth` is Docker/Kubernetes only.
 
 ## Tests
+
+- `backend-rs/tests/integration/connectors/premiere_brique.rs` — sign-in, account mapping, subscription
+  becoming a loan, cancelled and unknown subscriptions, totals, expired session, refused reCAPTCHA
+- `frontend/src/demo/premiere-brique.test.ts` — demo-mode endpoints
 
 - `services/premiere-brique-auth/test_export_parser.py` — balances, late loans, schedule check, ids,
   `.xlsx` limits, wallet text, on synthetic workbooks (`xlsx_fixture.py`)

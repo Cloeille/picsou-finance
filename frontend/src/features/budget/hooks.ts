@@ -147,8 +147,8 @@ export function useCategorize() {
   return useInvalidatingMutation({
     mutationFn: ({ id, data }: { id: number; data: CategorizeRequest }) =>
       budgetApi.categorize(id, data),
-    // Categorizing a transaction moves money into envelopes/cashflow, may learn a rule,
-    // and updates the category badges shown in cached account transaction ledgers.
+    // This covers the rule list, budget totals and transaction badges on every page.
+    // A second invalidation in the caller would restart the active requests.
     onSuccess: () => {
       void invalidateAccountTransactions(queryClient)
     },
@@ -311,15 +311,23 @@ export function useRecurringCalendar(horizonDays = 60) {
   })
 }
 
+// The activity feed is computed from the current series (label, amount, status), so every
+// series mutation can change it: an edit renames or reprices an entry, a delete or ignore
+// removes one. Refresh it with the list and the calendar, as detect and undo already do.
 function useRecurringMutation<TArgs>(fn: (args: TArgs) => Promise<unknown>) {
   return useInvalidatingMutation({
     mutationFn: fn,
-    invalidates: [['budget', 'recurring'], ['budget', 'calendar']],
+    invalidates: [['budget', 'recurring'], ['budget', 'calendar'], ['budget', 'activity']],
   })
 }
 
 export function useCreateRecurring() {
   return useRecurringMutation((data: RecurringSeriesRequest) => budgetApi.createRecurring(data))
+}
+
+export function useUpdateRecurring() {
+  return useRecurringMutation(({ id, data }: { id: number; data: RecurringSeriesRequest }) =>
+    budgetApi.updateRecurring(id, data))
 }
 
 export function useConfirmRecurring() {

@@ -1522,6 +1522,14 @@ Called by the SPA's `/sync/callback` page after the bank redirects the browser t
 }
 ```
 
+Trade Republic and the other direct connectors with `syncStatus` report two
+different timestamps. `lastSyncCompletedAt` describes the latest finished
+attempt, including a failure. It clears when a new job is queued.
+`lastSuccessfulSyncAt` records the latest committed import on this session
+and survives a failed attempt, a token refresh or a restart. The server
+omits it until a success is known. A newly authenticated session starts
+without a success timestamp.
+
 ---
 
 #### `POST /api/tr/import`
@@ -1605,6 +1613,7 @@ job is not duplicated; its current status is returned.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-07-20T09:59:40Z",
   "lastSyncCompletedAt": "2026-07-20T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-07-20T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -1690,6 +1699,7 @@ submission failure transitions the persisted job to `FAILED`.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-08-24T09:59:40Z",
   "lastSyncCompletedAt": "2026-08-24T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-08-24T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -2197,6 +2207,7 @@ not duplicated; its current status is returned.
   "syncStatus": "SUCCESS",
   "lastSyncStartedAt": "2026-08-09T09:59:40Z",
   "lastSyncCompletedAt": "2026-08-09T10:00:00Z",
+  "lastSuccessfulSyncAt": "2026-08-09T10:00:00Z",
   "lastSyncError": null
 }
 ```
@@ -2488,6 +2499,63 @@ Wise failures), 429
 - **Auth:** Required
 
 **Response `204`.** The token is removed; imported jars and their history are kept.
+
+---
+
+### 16e. La Première Brique — `/api/premiere-brique`
+
+One session per member, kept by the `premiere-brique-auth` sidecar (Camoufox) as the browser's
+cookies, encrypted. Signing in is one call with the LPB e-mail and password; no password is
+stored, and nothing signs in again on its own (LPB's form carries a reCAPTCHA). An import writes
+one `CROWDFUNDING` account per loan still owing capital, one per subscription to a project still
+collecting, and the wallet as a `CHECKING` account. See
+[`docs/features/la-premiere-brique.md`](../../docs/features/la-premiere-brique.md).
+
+#### `POST /api/premiere-brique/auth`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — 3 / 15 min
+
+**Request body:**
+```json
+{ "email": "LPB e-mail (required, 3 to 254 characters)", "password": "LPB password (required, at most 200 characters)" }
+```
+
+**Response `200` — `SessionStatusResponse`:** the new session, its first import queued
+(`syncStatus: "QUEUED"`).
+
+**Errors:** 422 (blank or oversized field; also `INVALID_CREDENTIALS`, and `CAPTCHA_BLOCKED`:
+LPB's reCAPTCHA refused the sign-in; try again later), 429, 502
+
+---
+
+#### `POST /api/premiere-brique/sync`
+
+- **Auth:** Required
+- **Rate limit:** Per IP — the shared sync budget
+
+**Response `202` — `SessionStatusResponse`:** the import queued. The scheduled sync queues the
+same import with the stored session.
+
+---
+
+#### `GET /api/premiere-brique/status`
+
+- **Auth:** Required
+
+**Response `200` — `SessionStatusResponse`:** `isActive`, `syncStatus`, `lastSyncStartedAt`,
+`lastSyncCompletedAt` and `lastSyncError` (one of `INVALID_CREDENTIALS`, `SESSION_EXPIRED`,
+`CAPTCHA_BLOCKED`, `RATE_LIMITED`, `INVALID_SESSION_STATE`, `PORTFOLIO_INCOMPLETE`,
+`UPSTREAM_FORMAT_CHANGED`, `UPSTREAM_UNAVAILABLE`, `INVALID_DATA`, `INTERNAL_ERROR`).
+`SESSION_EXPIRED` and `INVALID_SESSION_STATE` end the session: sign in again.
+
+---
+
+#### `DELETE /api/premiere-brique/session`
+
+- **Auth:** Required
+
+**Response `204`:** the session is forgotten in Picsou; LPB's own session is not signed out.
 
 ---
 

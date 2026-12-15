@@ -32,7 +32,7 @@ use crate::http::rate_limit::policies;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::decimal::HALF_UP;
 use crate::ledger::holding_dedup::{HoldingAgg, vwap_merge};
-use crate::ledger::model::{AccountType, HoldingDraft, normalize_isin};
+use crate::ledger::model::{Account, AccountType, HoldingDraft, normalize_isin};
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::valuation::{self, SnapshotContext};
@@ -127,26 +127,41 @@ async fn find_session<'e>(
     .await
 }
 
-async fn set_status<'e>(
+enum ImportOutcome {
+    Success,
+    FirstImportFailed,
+    Expired,
+}
+
+// A member can reconnect or disconnect while the portfolio is in flight. The encrypted
+// blob changes at each login. Only the active session that started the read may finish it.
+async fn record_outcome<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
-    status: &str,
-    last_error: Option<&str>,
-    synced_at: Option<DateTime<Utc>>,
+    encrypted: &str,
+    outcome: ImportOutcome,
     now: DateTime<Utc>,
-) -> sqlx::Result<u64> {
+) -> sqlx::Result<bool> {
+    let (status, error, synced_at) = match outcome {
+        ImportOutcome::Success => ("ACTIVE", None, Some(now)),
+        ImportOutcome::FirstImportFailed => ("ACTIVE", Some("FIRST_IMPORT_FAILED"), None),
+        ImportOutcome::Expired => ("REAUTH_REQUIRED", Some("SESSION_EXPIRED"), None),
+    };
     Ok(db::query(
         "UPDATE degiro_session SET status = $2, last_error = $3, \
-         last_synced_at = COALESCE($4, last_synced_at), updated_at = $5 WHERE member_id = $1",
+         last_synced_at = COALESCE($4, last_synced_at), updated_at = $5 \
+         WHERE member_id = $1 AND session_blob = $6 AND status = 'ACTIVE'",
     )
     .bind(member_id)
     .bind(status)
-    .bind(last_error)
+    .bind(error)
     .bind(synced_at)
     .bind(now)
+    .bind(encrypted)
     .execute(db)
     .await?
-    .rows_affected())
+    .rows_affected()
+        == 1)
 }
 
 fn sidecar(state: &AppState) -> SidecarHttp {
@@ -287,9 +302,6 @@ async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The `last_error` code of a session whose login worked but whose first import failed.
-const FIRST_IMPORT_FAILED: &str = "FIRST_IMPORT_FAILED";
-
 pub async fn get_status(state: &AppState, member_id: i64) -> AppResult<SessionStatusResponse> {
     Ok(match find_session(&state.db, member_id).await? {
         None => SessionStatusResponse {
@@ -324,7 +336,7 @@ async fn store_session_and_sync(
              session_blob = EXCLUDED.session_blob, status = 'ACTIVE', last_error = NULL, updated_at = EXCLUDED.updated_at",
         )
         .bind(member_id)
-        .bind(encrypted)
+        .bind(&encrypted)
         .bind(now)
         .execute(&mut tx)
         .await?;
@@ -348,12 +360,11 @@ async fn store_session_and_sync(
                         );
                         // last_error holds a code (VARCHAR(40)), not the message: the answer
                         // carries the detail.
-                        set_status(
+                        record_outcome(
                             &state.db,
                             member_id,
-                            "ACTIVE",
-                            Some(FIRST_IMPORT_FAILED),
-                            None,
+                            &encrypted,
+                            ImportOutcome::FirstImportFailed,
                             state.clock.now(),
                         )
                         .await?;
@@ -361,34 +372,17 @@ async fn store_session_and_sync(
                     return Err(error);
                 }
             };
-            let mut tx = state.db.begin().await?;
-            if find_session(&mut tx, member_id).await?.is_some() {
-                upsert_account(state, &mut tx.as_handle(), &resolved, member_id).await?;
-                set_status(
-                    &mut tx,
-                    member_id,
-                    "ACTIVE",
-                    None,
-                    Some(state.clock.now()),
-                    state.clock.now(),
-                )
-                .await?;
-            }
-            tx.commit().await?;
+            commit_portfolio(state, member_id, &encrypted, &resolved).await?;
         }
         Err(Failure::SessionExpired) => {
-            tracing::warn!("DEGIRO session expired during the initial sync for member {member_id}");
-            let mut tx = state.db.begin().await?;
-            set_status(
-                &mut tx,
+            record_outcome(
+                &state.db,
                 member_id,
-                "REAUTH_REQUIRED",
-                Some("SESSION_EXPIRED"),
-                None,
+                &encrypted,
+                ImportOutcome::Expired,
                 state.clock.now(),
             )
             .await?;
-            tx.commit().await?;
         }
         Err(Failure::Sync(e)) => {
             tracing::warn!(
@@ -400,6 +394,66 @@ async fn store_session_and_sync(
     get_status(state, member_id).await
 }
 
+async fn commit_portfolio(
+    state: &AppState,
+    member_id: i64,
+    encrypted: &str,
+    resolved: &ResolvedPortfolio,
+) -> AppResult<Option<Account>> {
+    // Claim the same session row before writing holdings. Both changes roll back together.
+    let mut tx = state.db.begin().await?;
+    if !record_outcome(
+        &mut tx,
+        member_id,
+        encrypted,
+        ImportOutcome::Success,
+        state.clock.now(),
+    )
+    .await?
+    {
+        return Ok(None);
+    }
+    let account = upsert_account(state, &mut tx.as_handle(), resolved, member_id).await?;
+    tx.commit().await?;
+    Ok(Some(account))
+}
+
+enum Refresh {
+    Imported(Box<Account>),
+    Expired,
+    Superseded,
+}
+
+async fn refresh(state: &AppState, member_id: i64, stored: DegiroSession) -> AppResult<Refresh> {
+    let encrypted = &stored.session_blob;
+    let plain = state.crypto.decrypt(encrypted)?;
+    match fetch_portfolio(state, &plain).await {
+        Ok(data) => {
+            let resolved = resolve_portfolio(state, &data, member_id).await?;
+            match commit_portfolio(state, member_id, encrypted, &resolved).await? {
+                Some(account) => Ok(Refresh::Imported(Box::new(account))),
+                None => Ok(Refresh::Superseded),
+            }
+        }
+        Err(Failure::SessionExpired) => {
+            if record_outcome(
+                &state.db,
+                member_id,
+                encrypted,
+                ImportOutcome::Expired,
+                state.clock.now(),
+            )
+            .await?
+            {
+                Ok(Refresh::Expired)
+            } else {
+                Ok(Refresh::Superseded)
+            }
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub async fn sync(state: &AppState, member_id: i64) -> AppResult<Value> {
     let stored = find_session(&state.db, member_id).await?.ok_or_else(|| {
         SyncError::uncoded("No DEGIRO session. Please connect from the DEGIRO page.")
@@ -407,81 +461,45 @@ pub async fn sync(state: &AppState, member_id: i64) -> AppResult<Value> {
     if stored.status == "REAUTH_REQUIRED" {
         return Err(SyncError::uncoded(EXPIRED).into());
     }
-    let plain = state.crypto.decrypt(&stored.session_blob)?;
-    let data = match fetch_portfolio(state, &plain).await {
-        Ok(data) => data,
-        Err(Failure::SessionExpired) => {
-            tracing::warn!(
-                "DEGIRO session expired for member {member_id} — marking REAUTH_REQUIRED"
-            );
-            if set_status(
-                &state.db,
-                member_id,
-                "REAUTH_REQUIRED",
-                Some("SESSION_EXPIRED"),
-                None,
-                state.clock.now(),
-            )
-            .await?
-                == 0
-            {
-                tracing::error!(
-                    "Cannot mark DEGIRO session for member {member_id} as REAUTH_REQUIRED: row not found"
-                );
-            }
-            return Err(Failure::SessionExpired.into());
+    match refresh(state, member_id, stored).await? {
+        Refresh::Imported(account) => {
+            state
+                .connectors
+                .seams
+                .accounts
+                .to_response(state, &account)
+                .await
         }
-        Err(e) => return Err(e.into()),
-    };
-    let resolved = resolve_portfolio(state, &data, member_id).await?;
-    let mut tx = state.db.begin().await?;
-    let account = upsert_account(state, &mut tx.as_handle(), &resolved, member_id).await?;
-    set_status(
-        &mut tx,
-        member_id,
-        "ACTIVE",
-        None,
-        Some(state.clock.now()),
-        state.clock.now(),
-    )
-    .await?;
-    tx.commit().await?;
-    tracing::info!("DEGIRO sync complete for member {member_id}");
-    state
-        .connectors
-        .seams
-        .accounts
-        .to_response(state, &account)
-        .await
+        Refresh::Expired => Err(Failure::SessionExpired.into()),
+        Refresh::Superseded => {
+            Err(SyncError::uncoded("The DEGIRO session changed during sync.").into())
+        }
+    }
 }
 
-/// userSyncReporting, for the user-triggered sync of every source (track T8).
-pub async fn user_sync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
+/// Read the saved portfolio session once. Only an interactive login can replace it.
+pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
     let result = |status, message: &str| SourceSyncResult {
         source: "degiro".to_owned(),
         status,
         message: message.to_owned(),
     };
-    match find_session(&state.db, member_id).await {
+    let stored = match find_session(&state.db, member_id).await {
         Ok(None) => return result(SyncStatus::SkippedNotConnected, "No session"),
         Ok(Some(s)) if s.status == "REAUTH_REQUIRED" => {
-            return result(SyncStatus::NeedsReauth, "Reauth required");
+            return result(SyncStatus::NeedsReauth, "SESSION_EXPIRED");
         }
         Ok(Some(s)) if s.status != "ACTIVE" => {
             return result(SyncStatus::SkippedNotConnected, "Session not active");
         }
-        Ok(Some(_)) => {}
+        Ok(Some(s)) => s,
         Err(_) => return result(SyncStatus::Failed, "Unexpected sync error"),
-    }
-    match sync(state, member_id).await {
-        Ok(_) => result(SyncStatus::Synced, ""),
-        Err(AppError::Status { detail, .. }) if detail == EXPIRED => {
-            result(SyncStatus::NeedsReauth, "Reauthentication required")
-        }
-        Err(e) => {
-            tracing::error!("DEGIRO user sync failed for member {member_id}: {e}");
-            result(SyncStatus::Failed, "Unexpected sync error")
-        }
+    };
+    match refresh(state, member_id, stored).await {
+        Ok(Refresh::Imported(_)) => result(SyncStatus::Synced, ""),
+        Ok(Refresh::Expired) => result(SyncStatus::NeedsReauth, "SESSION_EXPIRED"),
+        Ok(Refresh::Superseded) => result(SyncStatus::Skipped, "Session changed during sync"),
+        Err(_) => result(SyncStatus::Failed, "Unexpected sync error"),
     }
 }
 

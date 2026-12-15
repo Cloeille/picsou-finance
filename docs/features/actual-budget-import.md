@@ -1,6 +1,6 @@
 # Feature: Actual Budget import
 
-> Last updated: 2026-11-24
+> Last updated: 2026-12-13
 
 ## Context
 
@@ -158,7 +158,7 @@ execute ─► validate mappings + sync plan ─► consume token ─► @Transa
 
 | Choice | Why | Rejected alternative |
 |--------|-----|----------------------|
-| `org.xerial:sqlite-jdbc` (Apache-2.0, version from the Spring Boot BOM) | The export is a SQLite file; the driver bundles native builds for glibc and musl (both Docker images) | Hand-parsing the SQLite file format |
+| `rusqlite` with bundled SQLite | The importer uses the same library as the database engine. SQLite 3.54.0 or later includes the WAL page size fix in [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html). | Hand-parsing the SQLite file format |
 | Split children, not the parent | Children carry the categories, sum to the parent, and Actual's own balances use non-parent rows | Importing the parent (loses the category breakdown) |
 | Both transfer legs imported, both `TRANSFER` | Each leg is a real movement of its own account; the kind keeps it out of income and spending | Importing one leg (the other account's balance would be wrong) |
 | Starting balance as `TRANSFER` | Actual files it under an income category; counting it as income would inflate the first month | Keeping Actual's category |

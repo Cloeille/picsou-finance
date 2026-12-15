@@ -11,7 +11,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::decimal::{HALF_UP, set_scale};
-use super::model::{Account, NewTransaction, Transaction};
+use super::model::{Account, NewTransaction};
 use super::sidecar_import::is_sidecar_key;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
@@ -137,9 +137,7 @@ async fn save_all(
     }
     // saveAll: all rows or none (a savepoint inside the caller's transaction).
     let mut batch = conn.begin().await?;
-    for row in rows {
-        transactions::insert(&mut batch, row, now).await?;
-    }
+    transactions::insert_batch(&mut batch.as_handle(), rows, now).await?;
     batch.commit().await?;
     tracing::info!(
         "Imported {} new transactions for account {} ({fetched} fetched since {since})",
@@ -178,14 +176,13 @@ async fn select_new<'e>(
         .min()
         .filter(|oldest| *oldest < window_start)
         .unwrap_or(window_start);
-    let existing =
-        transactions::find_synced_by_account(db, account.id, Some(comparison_from)).await?;
+    let existing = transactions::synced_for_import(db, account.id, Some(comparison_from)).await?;
     Ok(select_against(account, &existing, fetched))
 }
 
 fn select_against(
     account: &Account,
-    existing: &[Transaction],
+    existing: &[transactions::StoredMovement],
     fetched: &[TransactionData],
 ) -> Vec<NewTransaction> {
     let mut consumed_existing = vec![false; existing.len()];

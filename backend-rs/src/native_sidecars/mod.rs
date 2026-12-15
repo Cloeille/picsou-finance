@@ -13,6 +13,7 @@ pub mod cmes;
 pub mod common;
 pub mod degiro;
 pub mod euro_info;
+pub mod linxea;
 pub mod natixis;
 pub mod sofidy;
 
@@ -53,16 +54,40 @@ impl NativeResponse {
 pub struct NativeSidecarError {
     pub status: StatusCode,
     pub detail: String,
+    /// Kept separate from the public detail. A bank's 429 and 503 can both
+    /// become the same 502 when converted to the sidecar contract.
+    pub(crate) transient: bool,
 }
 
 pub type NativeError = NativeSidecarError;
+
+/// Apply the same exclusions at the bank and the sidecar HTTP boundaries.
+pub(crate) fn transient_gateway(status: StatusCode, headers: &http::HeaderMap) -> bool {
+    matches!(
+        status,
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
+    ) && !headers.contains_key(http::header::RETRY_AFTER)
+}
 
 impl NativeSidecarError {
     pub fn new(status: StatusCode, detail: impl Into<String>) -> Self {
         Self {
             status,
             detail: detail.into(),
+            transient: false,
         }
+    }
+
+    fn request_failed(error: &reqwest::Error) -> Self {
+        let mut failure = Self::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE");
+        failure.transient = error.is_connect() && !error.is_timeout();
+        failure
+    }
+
+    fn unavailable(status: StatusCode, headers: &http::HeaderMap) -> Self {
+        let mut failure = Self::new(StatusCode::BAD_GATEWAY, "UPSTREAM_UNAVAILABLE");
+        failure.transient = transient_gateway(status, headers);
+        failure
     }
 
     pub fn into_tuple(self) -> (StatusCode, String) {

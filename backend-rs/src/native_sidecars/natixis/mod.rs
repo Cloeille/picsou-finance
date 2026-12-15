@@ -112,7 +112,7 @@ pub fn api_path_allowed(path: &str) -> bool {
 
 /// Decoded Natixis session state envelope (`v = 1`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionState {
     pub v: i64,
     pub refresh_token: String,
@@ -128,6 +128,51 @@ pub fn serialize_session(refresh_token: &str, device_id: &str, employee_id: &str
         employee_id: employee_id.to_owned(),
     })
     .expect("SessionState serialization is infallible")
+}
+
+fn checked_session(
+    refresh_token: &str,
+    device_id: &str,
+    employee_id: &str,
+) -> Result<String, NatixisError> {
+    let state = serialize_session(refresh_token, device_id, employee_id);
+    if state.chars().count() > contract::MAX_SESSION_LENGTH {
+        return Err(NatixisError::format_changed(
+            "session exceeds the positions request limit",
+        ));
+    }
+    Ok(state)
+}
+
+/// A renewal without plans must describe the very same grant, with only its secret rotated.
+pub(crate) fn is_rotation(original: &str, replacement: &str) -> bool {
+    if replacement.chars().count() > contract::MAX_SESSION_LENGTH {
+        return false;
+    }
+    let (Ok(old), Ok(new)) = (
+        parse_session(original),
+        serde_json::from_str::<SessionState>(replacement),
+    ) else {
+        return false;
+    };
+    old.v == new.v
+        && old.device_id == new.device_id
+        && old.employee_id == new.employee_id
+        && !new.refresh_token.trim().is_empty()
+        && old.refresh_token != new.refresh_token
+}
+
+/// Only failures of the portfolio read can accompany a successful token grant.
+pub(crate) fn is_collection_error(code: &str) -> bool {
+    matches!(
+        code,
+        "UPSTREAM_UNAVAILABLE"
+            | "UPSTREAM_FORMAT_CHANGED"
+            | "PORTFOLIO_INCOMPLETE"
+            | "RATE_LIMITED"
+            | "INVALID_DATA"
+            | "INTERNAL_ERROR"
+    )
 }
 
 pub fn parse_session(raw: &str) -> Result<SessionState, NativeError> {
@@ -605,11 +650,11 @@ impl NativeNatixis {
                     Err(err) => return Err(err),
                 }
                 let finished = self.finish_login(&client, &state).await?;
-                Ok(serialize_session(
+                checked_session(
                     &finished.refresh_token,
                     &state.device_id,
                     &finished.employee_id,
-                ))
+                )
             })
             .await?;
 
@@ -632,10 +677,10 @@ impl NativeNatixis {
         let session = parse_session(&req.session_state)?;
         let client = self.new_http_client().map_err(NatixisError::into_native)?;
 
-        let payload = Self::run_with_deadline(
-            "positions",
-            self.inner.config.positions_deadline,
-            async {
+        // Keep the grant outside the timed future so a slow read cannot discard it.
+        let mut replacement = None;
+        let outcome =
+            Self::run_with_deadline("positions", self.inner.config.positions_deadline, async {
                 let tokens = self
                     .token_grant(
                         &client,
@@ -646,30 +691,22 @@ impl NativeNatixis {
                         "SESSION_EXPIRED",
                     )
                     .await?;
-                let collected = match self
+                let state = checked_session(
+                    &tokens.refresh_token,
+                    &session.device_id,
+                    &session.employee_id,
+                )?;
+                if tokens.refresh_token != session.refresh_token {
+                    replacement = Some(state.clone());
+                }
+                let collected = self
                     .collect_plans(&client, &tokens.access_token, &session.employee_id)
-                    .await
-                {
-                    Ok(read) => read,
-                    Err(err) => {
-                        if tokens.refresh_token != session.refresh_token {
-                            tracing::warn!(
-                                "Natixis rotated the refresh token and the read failed: the session will need a new code"
-                            );
-                        }
-                        return Err(err);
-                    }
-                };
+                    .await?;
                 for plan in &collected.plans {
                     if let Err(msg) = plan.validate() {
                         return Err(NatixisError::format_changed(msg));
                     }
                 }
-                let state = serialize_session(
-                    &tokens.refresh_token,
-                    &session.device_id,
-                    &session.employee_id,
-                );
                 let operations_complete = collected.operations.is_some();
                 Ok(PositionsResponse {
                     session_state: state,
@@ -678,13 +715,18 @@ impl NativeNatixis {
                     operations_from: collected.operations_from,
                     operations: collected.operations.unwrap_or_default(),
                 })
-            },
-        )
-        .await?;
+            })
+            .await;
 
-        Ok(NativeResponse::ok(
-            serde_json::to_value(payload).expect("PositionsResponse serializes"),
-        ))
+        match (outcome, replacement) {
+            (Ok(payload), _) => Ok(NativeResponse::ok(
+                serde_json::to_value(payload).expect("PositionsResponse serializes"),
+            )),
+            (Err(err), Some(state)) if is_collection_error(&err.detail) => Ok(NativeResponse::ok(
+                json!({ "sessionState": state, "collectionError": err.detail }),
+            )),
+            (Err(err), _) => Err(err),
+        }
     }
 
     // ─── Login ───────────────────────────────────────────────────────────────
@@ -1310,15 +1352,15 @@ impl NativeNatixis {
                 "token answer is not an object",
             ));
         };
-        let Some(access_token) = obj.get("access_token").and_then(Value::as_str) else {
-            return Err(NatixisError::format_changed("token answer lacks a token"));
-        };
-        let Some(refresh_token) = obj.get("refresh_token").and_then(Value::as_str) else {
-            return Err(NatixisError::format_changed("token answer lacks a token"));
+        let token = |key| {
+            obj.get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| NatixisError::format_changed("token answer lacks a token"))
         };
         Ok(Tokens {
-            access_token: access_token.to_owned(),
-            refresh_token: refresh_token.to_owned(),
+            access_token: token("access_token")?.to_owned(),
+            refresh_token: token("refresh_token")?.to_owned(),
         })
     }
 

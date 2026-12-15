@@ -192,6 +192,9 @@ class RequestContractTest(unittest.TestCase):
                 error = _portfolio_http_exception(upstream_status)
                 self.assertEqual(error.status_code, expected_status)
                 self.assertEqual(error.detail, expected_detail)
+                self.assertFalse(error.headers)
+                known = _portfolio_http_exception(upstream_status, has_retry_after=False)
+                self.assertEqual(bool(known.headers), upstream_status == 503)
 
 
 _PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy")
