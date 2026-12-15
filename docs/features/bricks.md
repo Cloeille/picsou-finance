@@ -108,7 +108,9 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
 - Amounts are integer cents; a refunded contract is worth 0 and the wallet is outside the portfolio
   total.
 - A contract missing from a complete answer drops to 0: Bricks lists refunded contracts, so one it
-  no longer lists (a resale, for example) is no longer held.
+  no longer lists (a resale, for example) is no longer held. Missing contracts are found by their
+  external id prefix, because the member can edit an account's provider. An account the member
+  converted to an SCPI or a peer loan is manual and is left alone.
 - Picsou Desktop does not ship Camoufox sidecars, so `bricks-auth` is Docker/Kubernetes only.
 
 ## Tests
@@ -118,5 +120,5 @@ contracts adding up to `contractsTotalEur`) and writes nothing when one fails. T
   status mapping
 - `services/bricks-auth/test_sidecar_auth.py` — shared sidecar-key contract
 - `backend-rs/src/connectors/bricks/mod.rs` (unit) — the backend's portfolio checks
-- `backend-rs/tests/integration/connectors/bricks.rs` — sync writes, refunded contracts, session
-  refresh and expiry, login mapping, against a stubbed sidecar
+- `backend-rs/tests/integration/connectors/bricks.rs` — sync writes, refunded and missing
+  contracts, session refresh and expiry, login mapping, against a stubbed sidecar

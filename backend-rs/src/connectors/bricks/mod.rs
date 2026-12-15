@@ -388,14 +388,18 @@ impl SyncStrategy for Strategy {
             .iter()
             .map(|c| c.external_id.as_str())
             .collect();
-        for gone in
-            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, PROVIDER).await?
+        for gone in accounts::find_all_by_member_and_external_id_prefix(
+            &mut *conn,
+            job.member_id,
+            CONTRACT_ID_PREFIX,
+        )
+        .await?
         {
             let Some(external_id) = gone.external_account_id.clone() else {
                 continue;
             };
-            if !external_id.starts_with(CONTRACT_ID_PREFIX) || listed.contains(external_id.as_str())
-            {
+            // A member who converted the account to an SCPI or a peer loan keeps it by hand now.
+            if gone.is_manual || listed.contains(external_id.as_str()) {
                 continue;
             }
             let name = gone.name.clone();

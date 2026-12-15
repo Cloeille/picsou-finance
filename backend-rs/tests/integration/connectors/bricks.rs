@@ -172,6 +172,97 @@ async fn a_contract_bricks_no_longer_lists_drops_to_zero() {
 }
 
 #[tokio::test]
+async fn a_relabelled_contract_bricks_no_longer_lists_drops_to_zero() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/portfolio"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(portfolio(
+            vec![contract("p-1", false, "100.00")],
+            "100.00",
+            "0",
+            "s1",
+        )))
+        .up_to_n_times(1)
+        .mount(&sidecar)
+        .await;
+    answer(&sidecar, "/portfolio", portfolio(vec![], "0.00", "0", "s2")).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+    let id: i64 = picsou::db::query_scalar(
+        "SELECT id FROM account WHERE external_account_id = 'bricks_property_p-1'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let renamed = client
+        .put(&format!("/api/accounts/{id}"))
+        .json(&json!({
+            "name": "Projet p-1", "type": "CROWDFUNDING", "provider": "Custom",
+            "currency": "EUR", "isManual": false
+        }))
+        .send()
+        .await;
+    assert_eq!(renamed.status, 200);
+    assert_eq!(renamed.json()["provider"], "Custom");
+
+    assert_eq!(client.post("/api/bricks/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            ("bricks_property_p-1".into(), "CROWDFUNDING".into(), d("0")),
+            ("bricks_wallet".into(), "CHECKING".into(), d("0")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn closing_missing_contracts_spares_manual_accounts_and_other_members() {
+    let sidecar = MockServer::start().await;
+    answer(&sidecar, "/portfolio", portfolio(vec![], "0.00", "0", "s1")).await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    let other_id = app.create_managed_member("Other").await;
+    for (member, external_id, manual) in [
+        (member_id, "bricks_property_converted", true),
+        (other_id, "bricks_property_other", false),
+    ] {
+        picsou::db::query(
+            "INSERT INTO account (member_id, name, type, provider, currency, current_balance, \
+             is_manual, color, external_account_id) \
+             VALUES ($1, 'Projet', 'CROWDFUNDING', 'Bricks', 'EUR', 70, $2, '#000000', $3)",
+        )
+        .bind(member)
+        .bind(manual)
+        .bind(external_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+
+    sync_stored(&app, &client, BANK, member_id, BASE).await;
+
+    assert_eq!(
+        balances(&app).await,
+        vec![
+            (
+                "bricks_property_converted".into(),
+                "CROWDFUNDING".into(),
+                d("70")
+            ),
+            (
+                "bricks_property_other".into(),
+                "CROWDFUNDING".into(),
+                d("70")
+            ),
+            ("bricks_wallet".into(), "CHECKING".into(), d("0")),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn contracts_that_miss_the_total_write_nothing() {
     let sidecar = MockServer::start().await;
     answer(
