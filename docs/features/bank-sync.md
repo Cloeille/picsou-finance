@@ -29,12 +29,13 @@ Since 1.1.0 the sync also ingests **transactions**, not just balances. After ups
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
 keeps each row in the currency the bank reported: a non-euro account imports its own rows, and the
 Budget converts them to euros when it totals (`budget::repo::amounts_in_eur`, see
-[budget.md](./budget.md)). A row the bank sends without a currency takes its account's, then
-`EUR`. It clips description and category to their column widths, skips an amount that does not fit
-`numeric(20,8)`, and hashes an external id longer than 128 characters into an `id:` key. The
-fingerprint covers the date, amount, description and effective native currency (the account's when
-the bank sends none) and rounds the amount to 8 decimals before hashing, so it matches the stored
-value.
+[budget.md](./budget.md)). A row the bank sends without a currency takes its account's as stored
+after the sync, or its own statement's when an older statement of a card published statement by
+statement lists it, then `EUR`. It clips description and category to their column widths, skips an
+amount that does not fit `numeric(20,8)`, and hashes an external id longer than 128 characters
+into an `id:` key. The fingerprint covers the date, amount, description and effective native
+currency (the account's when the bank sends none) and rounds the amount to 8 decimals before
+hashing, so it matches the stored value.
 Rows on an investment-typed account (PEA, compte-titres, brokerage...) are stored budget-neutral for
 both providers, so they stay out of budgets and cashflow; rows stored before an account was retyped
 keep their status.
@@ -621,7 +622,12 @@ the upsert:
   account's currency (the due is shown in the account's, and the bank sends no rate from a
   statement's). When that date is already past, the dashboard liabilities card and the account page
   call it the last statement ("Dernier relevé · Prélevé le …") rather than an amount due.
-- **Operations** of every statement are imported into the card account.
+- **Operations** of every statement are imported into the card account, each in the currency the
+  bank reports. A currency-less operation of an older statement takes that statement's currency, so
+  it is not re-denominated in the latest one's; one of the latest statement (the folded account)
+  takes the account's. When two statements list the same operation, the copy that stays keeps the
+  currency the other one reports (a currency-less copy matches a reported one); when neither
+  reports one, the copy that stays follows its own statement's rule.
 - **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
   over by hand), and once the statement's purchases are imported (its transactions answered this
   sync with at least one operation; tagging the debit while they are missing would drop both from
