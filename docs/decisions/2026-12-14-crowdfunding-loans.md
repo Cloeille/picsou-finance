@@ -39,7 +39,8 @@ interest received is interest + bonus + penalty, the gain equals it, and the rea
 a repaid loan is the capital repaid + that interest − the amount invested.
 
 The read API sits under the account, beside `/holdings` and `/realized-pnl`:
-`GET /api/accounts/{id}/loans`, `/loans/{loanId}` and `/instalments/upcoming`. A loan there carries its `state` and the `ticker` of its line, so the
+`GET /api/accounts/{id}/loans`, `/loans/{loanId}`, `/loans/repayments` (paid back by month) and
+`/instalments/upcoming`. A loan there carries its `state` and the `ticker` of its line, so the
 screen matches a loan to the account's holdings exactly, and `stale` when the last import did not
 write it.
 

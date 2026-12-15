@@ -162,6 +162,10 @@ Each loan the API lists also carries its `state` (`ONGOING`, `LATE` or `FINISHED
 loan sheet shows), the `ticker` of its line in the loans account while capital is still owed (a
 loan is in the account's positions when that ticker is among its holdings), and `stale` when its
 details are older than the account's last import (not in that export, or its details unread).
+`GET /api/accounts/{id}/loans/repayments` adds up the paid instalments by month of payment (of the
+due date when LPB gave no payment date), capital and gain (interest, bonus, penalty) apart, for the
+account page's repayments chart; only months with a payment appear, never one to come (a line paid
+ahead of a due date to come counts in the current month).
 
 The loans account's page shows these loans in place of the generic lines
 (`frontend/src/components/crowdfunding/`): the running ones in a positions table (project, our state
@@ -173,8 +177,14 @@ elsewhere; a line entered by hand stays in the holdings table under "Other lines
 make the account's value; a platform without lines, Bricks, shows every running loan); a loan whose
 details are older than the account's last import (`stale`) is kept and marked "data of <date>"; the
 account's summary leaves out the generic gain (a loan's cost equals its value, so it reads 0) and
-the change since the period's start, which counted the money lent as a gain, and keeps its value
-and its curve; the repaid ones in "Finished loans", with the total realized,
+the change since the period's start, which counted the money lent as a gain: in its place, what the
+loans earned over the period (the interest they paid, gross, over the months the period touches,
+"+X € in interest since <its first month>", whole months, never "over the period"); it keeps its value and its curve, beside which a toggle
+offers what the loans paid back each month (stacked bars: capital repaid, then gross gains; past
+months only, the months without a payment at 0, from `GET /api/accounts/{id}/loans/repayments`;
+over the card's own period, every month its window touches, so 1M on 3 January shows December too;
+a failed read says so, never "no repayment"); the summary card takes both as optional props, which
+no other account sets; the repaid ones in "Finished loans", with the total realized,
 negative after a default. Every figure is gross, said once on the page. The two tables are the
 holdings table's and the realized gains' (Astryx `Table`, sortable, their columns following their
 width: beside a sidebar what was invested, repaid and received goes, the gain saying what it made;

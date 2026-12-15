@@ -9,6 +9,11 @@ let loan: CrowdfundingLoanDetail | undefined
 
 vi.mock('@/features/accounts/hooks', () => ({ useCrowdfundingLoan: () => ({ data: loan, isError: false }) }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => true }))
+vi.mock('./RepaymentsChart', () => ({
+  RepaymentsChart: ({ bars }: { bars: { capital: number; gain: number }[] }) => (
+    <div data-testid="repayments-chart">{bars.filter(bar => bar.capital || bar.gain).length}</div>
+  ),
+}))
 vi.mock('@/components/shared/ValueChart', () => ({
   ValueChart: ({ points, stepped }: { points: { t: number; total: number }[]; stepped?: boolean }) => (
     <div
@@ -68,7 +73,8 @@ describe('LoanSheet', () => {
     expect(bonus).not.toHaveTextContent('crowdfunding.sheet.ofWhichPenalty')
     expect(bonus.parentElement).toHaveTextContent(/55\.00/)
     expect(bonus.parentElement).not.toHaveTextContent(/60\.00/)
-    // The holdings' chart, drawn as steps, the past only.
+    // The holdings' chart, drawn as steps, the past only, one tap away from the repayments.
+    fireEvent.click(screen.getByText('crowdfunding.sheet.capitalCurve'))
     const chart = screen.getByTestId('capital-chart')
     // Collection, the paid instalment, today.
     expect(chart).toHaveTextContent('3')
@@ -129,6 +135,7 @@ describe('LoanSheet', () => {
     for (const r of ['7D', '1M', '3M', '1Y', 'ALL']) expect(screen.getByText(`holdings.rangesShort.${r}`)).toBeInTheDocument()
     expect(screen.getByText('2026')).toBeInTheDocument()
     expect(screen.queryByText('holdings.rangesShort.24H')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('crowdfunding.sheet.capitalCurve'))
     // The whole life by default: from the collection.
     expect(points()[0]).toEqual({ date: '2025-01-10', total: 1000 })
 
@@ -149,6 +156,7 @@ describe('LoanSheet', () => {
   it("opens the next loan on its whole life, not the previous one's period", () => {
     loan = DETAIL
     const { rerender } = render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
+    fireEvent.click(screen.getByText('crowdfunding.sheet.capitalCurve'))
     fireEvent.click(screen.getByText('holdings.rangesShort.1Y'))
     expect(points()[0].date).toBe('2025-12-15')
 
@@ -181,6 +189,28 @@ describe('LoanSheet', () => {
     expect(row).toHaveTextContent(/108\.00/)
     expect(row).toHaveTextContent(/100\.00 crowdfunding\.upcoming\.capital/)
     expect(row).toHaveTextContent('\u2014 crowdfunding.upcoming.interest')
+  })
+
+  it('opens on what the loan paid back once a payment came, its capital owed one tap away', () => {
+    loan = DETAIL
+    render(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
+    // One month with a payment so far.
+    expect(screen.getByTestId('repayments-chart')).toHaveTextContent('1')
+    expect(screen.queryByTestId('capital-chart')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('crowdfunding.sheet.capitalCurve'))
+    expect(screen.getByTestId('capital-chart')).toBeInTheDocument()
+  })
+
+  it('opens a loan that has paid nothing yet on what it owes, and the next loan on its own view', () => {
+    loan = { ...DETAIL, id: 13, capitalRepaidEur: 0, remainingEur: 1000, instalments: [] }
+    const { rerender } = render(<LoanSheet accountId={3} loanId={13} open onClose={vi.fn()} />)
+    expect(screen.getByTestId('capital-chart')).toBeInTheDocument()
+    expect(screen.queryByTestId('repayments-chart')).not.toBeInTheDocument()
+
+    // Chosen on one loan, the view does not follow to the next: a paying loan opens on its repayments.
+    loan = DETAIL
+    rerender(<LoanSheet accountId={3} loanId={12} open onClose={vi.fn()} />)
+    expect(screen.getByTestId('repayments-chart')).toBeInTheDocument()
   })
 
   it('does not show a previous loan under the next one while it loads', () => {

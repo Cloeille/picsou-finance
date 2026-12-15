@@ -4,7 +4,7 @@ import { createDemoAdapter } from './index'
 import { DEMO_CROWDFUNDING_ACCOUNT_ID } from './data/crowdfunding'
 import { daysFromToday } from './data/dates'
 import type {
-  Account, CrowdfundingLoan, CrowdfundingLoanDetail, HoldingResponse, UpcomingCrowdfundingInstalment,
+  Account, CrowdfundingLoan, CrowdfundingLoanDetail, HoldingResponse, LoanRepaymentMonth, UpcomingCrowdfundingInstalment,
 } from '@/types/api'
 
 function get<T>(url: string, params?: Record<string, unknown>): Promise<T> {
@@ -43,6 +43,20 @@ describe('La Première Brique demo loans', () => {
     }
   })
 
+  it('adds up to what the loans report, month by month, over 18 to 24 months', async () => {
+    const [loans, months] = await Promise.all([
+      get<CrowdfundingLoan[]>(`/accounts/${id}/loans`),
+      get<LoanRepaymentMonth[]>(`/accounts/${id}/loans/repayments`),
+    ])
+    expect(total(months.map(m => m.capitalEur))).toBeCloseTo(total(loans.map(l => l.capitalRepaidEur)), 2)
+    expect(total(months.map(m => m.gainEur))).toBeCloseTo(total(loans.map(l => l.interestEur)), 2)
+    const [y0, m0] = months[0].month.split('-').map(Number)
+    const [y1, m1] = months[months.length - 1].month.split('-').map(Number)
+    const span = (y1 - y0) * 12 + (m1 - m0) + 1
+    expect(span).toBeGreaterThanOrEqual(18)
+    expect(span).toBeLessThanOrEqual(26)
+  })
+
   it('counts the loans at cost in the net worth: no gain on what they owe', async () => {
     const points = await get<{ total: number; invested: number; pnl: number }[]>('/history', { accountIds: String(id), months: 12 })
     expect(points.length).toBeGreaterThan(1)
@@ -54,6 +68,7 @@ describe('La Première Brique demo loans', () => {
 
   it('lists no loan on another account', async () => {
     expect(await get(`/accounts/2/loans`)).toEqual([])
+    expect(await get(`/accounts/2/loans/repayments`)).toEqual([])
   })
 
   it('opens each loan on the figures its list gives, and its whole schedule', async () => {

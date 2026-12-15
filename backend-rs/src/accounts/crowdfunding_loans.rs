@@ -29,6 +29,7 @@ const PERCENT_SCALE: u32 = 2;
 pub fn register(routes: &mut Routes) {
     routes
         .get("/api/accounts/{id}/loans", list)
+        .get("/api/accounts/{id}/loans/repayments", repayments)
         .get("/api/accounts/{id}/loans/{loanId}", detail)
         .get("/api/accounts/{id}/instalments/upcoming", upcoming);
 }
@@ -187,6 +188,52 @@ fn line_ticker(provider: Provider, product: Product, project_key: &str) -> Strin
     match provider {
         Provider::PremiereBrique => premiere_brique::line_ticker(product.as_str(), project_key),
     }
+}
+
+/// One month of repayments, for the account page's chart.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthRepayment {
+    /// `YYYY-MM`.
+    pub month: String,
+    /// The capital paid back that month.
+    #[serde(with = "crate::accounts::jdecimal")]
+    pub capital_eur: Decimal,
+    /// The interest, bonus and penalty paid that month, as `interestEur` counts them.
+    #[serde(with = "crate::accounts::jdecimal")]
+    pub gain_eur: Decimal,
+}
+
+/// The paid instalments added up by the month of their payment (of their due date when the
+/// platform gave no payment date), oldest first; a month without a payment has no entry, and a
+/// scheduled instalment never counts. A line already paid was paid by `today`: one dated later
+/// (paid ahead of a due date to come) counts this month, never in a month to come.
+fn by_month<'a>(
+    lines: impl Iterator<Item = &'a InstalmentRecord>,
+    today: NaiveDate,
+) -> Vec<MonthRepayment> {
+    let mut months: std::collections::BTreeMap<String, (Decimal, Decimal)> =
+        std::collections::BTreeMap::new();
+    for line in lines.filter(|line| line.paid) {
+        // A paid line the platform gave no payment date goes to its due month: it was paid, and
+        // the loan's interest counts it.
+        let Some(paid_on) = line.paid_on.or(line.due_on) else {
+            continue;
+        };
+        let month = months
+            .entry(paid_on.min(today).format("%Y-%m").to_string())
+            .or_default();
+        month.0 += line.capital_eur.unwrap_or_default();
+        month.1 += interest_of(line).unwrap_or_default();
+    }
+    months
+        .into_iter()
+        .map(|(month, (capital_eur, gain_eur))| MonthRepayment {
+            month,
+            capital_eur,
+            gain_eur,
+        })
+        .collect()
 }
 
 /// An instalment's interest, its bonus and late-payment penalty included: both count as interest.
@@ -388,6 +435,21 @@ async fn detail(
             .collect(),
         loan: with_import(summarize(loan, &schedule, today), latest),
     }))
+}
+
+/// What the account's loans paid back each past month: one entry per month with a payment.
+async fn repayments(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+) -> AppResult<axum::Json<Vec<MonthRepayment>>> {
+    // The owner's: a crowdfunding account takes no co-owner (ownership shares are refused on it).
+    let account = accounts::get_or_throw(&state.db, id, auth.member_id).await?;
+    let instalments = crowdfunding_loans::instalments(&state.db, account.id, None).await?;
+    Ok(axum::Json(by_month(
+        instalments.iter().map(|line| &line.instalment),
+        state.clock.today(),
+    )))
 }
 
 /// The instalments still to be paid (`is_coming`) due within `months` (12 by default), by due
@@ -639,5 +701,53 @@ mod tests {
             day("2026-12-14"),
         );
         assert_eq!(loan.realized_eur, None);
+    }
+
+    #[test]
+    fn repayments_add_up_by_month_of_payment_and_skip_months_without_one() {
+        let paid = |paid_on: &str, capital: &str, interest: &str, bonus: &str| InstalmentRecord {
+            status: "Payée".to_owned(),
+            paid: true,
+            paid_on: Some(day(paid_on)),
+            capital_eur: Some(d(capital)),
+            interest_eur: Some(d(interest)),
+            bonus_eur: Some(d(bonus)),
+            ..InstalmentRecord::default()
+        };
+        let schedule = [
+            paid("2026-03-31", "40", "4", "0"),
+            paid("2026-01-15", "100", "10", "2"),
+            paid("2026-01-02", "50", "5", "0"),
+            // Scheduled: never a repayment.
+            line(false, "2026-02-01", "9", "0", "0"),
+            // Paid with no payment date: counted in its due month.
+            InstalmentRecord {
+                paid_on: None,
+                due_on: Some(day("2026-03-01")),
+                ..paid("2026-03-31", "10", "1", "0")
+            },
+            // Paid ahead, with no payment date and a due date to come: counted this month.
+            InstalmentRecord {
+                paid_on: None,
+                due_on: Some(day("2027-02-01")),
+                ..paid("2026-03-31", "20", "2", "0")
+            },
+        ];
+        let months = by_month(schedule.iter(), day("2026-03-20"));
+        assert_eq!(
+            months,
+            [
+                MonthRepayment {
+                    month: "2026-01".to_owned(),
+                    capital_eur: d("150"),
+                    gain_eur: d("17"),
+                },
+                MonthRepayment {
+                    month: "2026-03".to_owned(),
+                    capital_eur: d("70"),
+                    gain_eur: d("7"),
+                },
+            ]
+        );
     }
 }

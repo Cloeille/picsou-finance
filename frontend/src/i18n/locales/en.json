@@ -4328,7 +4328,8 @@
       "extended": "Extension",
       "ofWhichBonus": "incl. bonus",
       "ofWhichPenalty": "incl. penalty",
-      "capitalized": "Capitalised interest"
+      "capitalized": "Capitalised interest",
+      "charts": "Loan charts"
     },
     "product": {
       "OPERATION": "Operation",
@@ -4345,7 +4346,17 @@
       "scheduled": "Upcoming"
     },
     "otherLines": "Other lines",
-    "staleSince": "data of {{date}}"
+    "staleSince": "data of {{date}}",
+    "history": {
+      "repayments": "Repayments",
+      "capital": "Capital repaid",
+      "gain": "Gross gains",
+      "total": "total",
+      "none": "No repayment yet",
+      "emptySince": "No repayment over the period · last in {{month}}",
+      "error": "Could not read the repayments.",
+      "interestSince": "in interest since {{month}}"
+    }
   },
   "property": {
     "kind": {

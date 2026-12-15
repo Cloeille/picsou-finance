@@ -2492,6 +2492,14 @@ export interface UpcomingCrowdfundingInstalment extends CrowdfundingInstalment {
   product: string
 }
 
+/** What an account's loans paid back in one month: capital, and gross gains (interest, bonus, penalty). */
+export interface LoanRepaymentMonth {
+  /** `YYYY-MM`; only the months with a payment are listed. */
+  month: string
+  capitalEur: number
+  gainEur: number
+}
+
 // --- Realized P&L (closed positions) ---
 
 export interface RealizedLot {
