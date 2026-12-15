@@ -19,7 +19,10 @@
 //! goes to the latest repayment of the same Paris day that has none of its kind yet; one with no
 //! such repayment keeps LPB's label alone. Only the withholdings in the export are written: a
 //! non-resident has none, a member exempted from the income-tax advance has no income-tax line.
-//! Only operations that went through are paired: a pending repayment names no withholding.
+//! Only operations that went through are paired: when the latest repayment of the day still
+//! waiting for a withholding is pending, or a pending one shares its instant, the withholding
+//! names none rather than risk the wrong one (a late withholding behind a pending repayment of
+//! another project then keeps LPB's label alone).
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -160,11 +163,16 @@ fn failed(op: &WalletOperation) -> bool {
 
 /// Each operation's key, in `operations`' order: the amount and the execution instant (in UTC,
 /// so the offset the sidecar writes it with does not matter), numbered when several operations
-/// share both, in an order that does not depend on the export's: the kind, the project, the
-/// instalment rank, the successful ones first, then the sidecar's id. A stored successful
-/// operation keeps a number among 1..k; twins identical in all of these may trade numbers,
-/// which changes nothing since they are interchangeable. The label is not hashed: a reworded one
-/// changes no key (at most, it could reorder operations sharing an amount and a second).
+/// share both, in an order that does not depend on the export's: the successful ones first, then
+/// the kind, the project, the instalment rank and the sidecar's id. Successful operations hold
+/// the numbers 1..k, so a pending or failed one, appearing or changing, never moves a stored
+/// key. Limit: when a pending one later succeeds, it may take the number of a stored twin of
+/// another kind or project (same amount and second). The gross amounts stay right, but the
+/// stored row keeps the other operation's label and category, and a split repayment's capital
+/// and interest may be written for the stored twin's schedule line instead of its own. Keeping
+/// each operation's number across reads would need a stored identity; LPB has shown no pending
+/// operation so far. The label is not hashed: a reworded one changes no key (at most, it could
+/// reorder operations sharing an amount and a second).
 pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
     let content = |op: &WalletOperation| {
         format!(
@@ -179,16 +187,13 @@ pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
     }
     let mut keys = vec![String::new(); operations.len()];
     for (content, mut members) in groups {
-        // Within twins of one kind, project and rank, the successful ones first: they hold the
-        // numbers 1..k whatever the export's order, so one more success only adds k + 1 (twins
-        // that alike are interchangeable). The sidecar's id, which numbers twins in the export's
-        // order, only breaks ties between twins of one status.
+        // The successful ones first, whatever their kind: they hold 1..k whatever the export's
+        // order or the operations still pending or failed, and one more success only adds a
+        // number. The sidecar's id, which numbers twins in the export's order, only breaks the
+        // last ties.
         members.sort_by_cached_key(|&i| {
             let op = &operations[i];
             (
-                op.kind.clone(),
-                project_key(op.project.as_deref().unwrap_or_default()),
-                op.instalment_number,
                 if op.succeeded {
                     0
                 } else if failed(op) {
@@ -196,6 +201,9 @@ pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
                 } else {
                     1
                 },
+                op.kind.clone(),
+                project_key(op.project.as_deref().unwrap_or_default()),
+                op.instalment_number,
                 op.operation_id.clone(),
             )
         });
@@ -261,25 +269,25 @@ fn pair_withholdings(live: &[&WalletOperation]) -> HashMap<usize, usize> {
             continue;
         }
         let day = op.executed_at.date_naive();
-        // Only a repayment that went through: one still pending may yet fail, and the label,
-        // once written, is not rewritten.
-        let open = |i: usize| {
-            live[i].kind == "REPAYMENT"
-                && live[i].succeeded
-                && !taken.contains(&(i, op.kind.as_str()))
-        };
+        // The latest repayment of the day still waiting for this kind. If it has not gone through
+        // yet, the withholding names none: that repayment may yet fail, a label once written is
+        // not rewritten, and an earlier repayment would be the wrong one.
+        let waiting =
+            |i: usize| live[i].kind == "REPAYMENT" && !taken.contains(&(i, op.kind.as_str()));
+        let open = |i: usize| waiting(i) && live[i].succeeded;
         let same_day = || {
             (0..index)
                 .rev()
                 .take_while(|&i| live[i].executed_at.date_naive() == day)
         };
-        let Some(repayment) = same_day().find(|&i| open(i)) else {
+        let Some(repayment) = same_day().find(|&i| waiting(i)).filter(|&i| open(i)) else {
             continue;
         };
         // Two repayments at the same instant, both waiting for this kind, or two withholdings of
         // this kind at this instant: which belongs to which is not known, so it names none.
+        // A pending one at that instant counts too, whatever the ids say.
         let tied = same_day()
-            .filter(|&i| open(i) && live[i].executed_at == live[repayment].executed_at)
+            .filter(|&i| waiting(i) && live[i].executed_at == live[repayment].executed_at)
             .count()
             > 1
             || same_instant.get(&(op.kind.as_str(), op.executed_at)) > Some(&1);
@@ -891,7 +899,7 @@ mod tests {
     }
 
     #[test]
-    fn twins_of_two_projects_keep_their_keys_when_one_succeeds_later() {
+    fn a_pending_twin_of_another_project_moves_no_stored_key() {
         let of = |id: &str, project: &str, succeeded: bool| WalletOperation {
             project: Some(project.to_owned()),
             instalment_number: Some(3),
@@ -899,9 +907,15 @@ mod tests {
             status: if succeeded { "Réussi" } else { "En cours" }.to_owned(),
             ..op(id, "REPAYMENT", "10.00", "2026-11-24T08:35:26+01:00")
         };
-        let before = keys(&[of("a", "Projet A", false), of("b", "Projet B", true)]);
-        let after = keys(&[of("b", "Projet B", true), of("a", "Projet A", true)]);
-        assert_eq!(before[1], after[0]);
+        // B is stored; A, of a project that sorts first, appears pending: B keeps its key.
+        let stored = successful_keys(&[of("b", "Projet B", true)]);
+        let with_pending =
+            successful_keys(&[of("a", "Projet A", false), of("b", "Projet B", true)]);
+        assert_eq!(with_pending, stored);
+        // A succeeds: B's key is still held (A and B may trade it, same amount), one is new.
+        let both = successful_keys(&[of("b", "Projet B", true), of("a", "Projet A", true)]);
+        assert!(both.is_superset(&stored));
+        assert_eq!(both.len(), 2);
     }
 
     #[test]
@@ -1062,5 +1076,58 @@ mod tests {
         let paris = [op("a", "TOP_UP", "100.00", "2026-12-01T10:00:00+01:00")];
         let utc = [op("a", "TOP_UP", "100.00", "2026-12-01T09:00:00Z")];
         assert_eq!(keys(&paris), keys(&utc));
+    }
+
+    #[test]
+    fn a_pending_operation_of_an_earlier_kind_moves_no_stored_key() {
+        let tax = op("ir", "INCOME_TAX", "-0.01", "2026-12-01T12:00:00+01:00");
+        let csg = |succeeded: bool| WalletOperation {
+            succeeded,
+            status: if succeeded { "Réussi" } else { "En cours" }.to_owned(),
+            ..op("csg", "CSG_CRDS", "-0.01", "2026-12-01T12:00:00+01:00")
+        };
+        let stored = successful_keys(std::slice::from_ref(&tax));
+        assert_eq!(successful_keys(&[csg(false), tax.clone()]), stored);
+        let both = successful_keys(&[csg(true), tax]);
+        assert!(both.is_superset(&stored));
+        assert_eq!(both.len(), 2);
+    }
+
+    #[test]
+    fn a_withholding_of_a_pending_repayment_names_no_earlier_one() {
+        let earlier = op("a", "REPAYMENT", "10.00", "2026-10-05T09:00:00+02:00");
+        let pending = WalletOperation {
+            succeeded: false,
+            status: "En cours".to_owned(),
+            ..op("b", "REPAYMENT", "12.00", "2026-10-05T15:00:00+02:00")
+        };
+        let ir = op("ir", "INCOME_TAX", "-0.60", "2026-10-05T15:00:01+02:00");
+        let ops = [earlier, pending, ir];
+        let described: Vec<String> = lines(&transactions(&ops, &[], &none()), &ops)
+            .into_iter()
+            .filter(|(id, ..)| id == "ir")
+            .map(|(_, _, d, _)| d)
+            .collect();
+        assert_eq!(described, ["INCOME_TAX ir"]);
+    }
+
+    #[test]
+    fn a_pending_repayment_at_the_same_instant_makes_it_a_tie_whatever_the_ids() {
+        let ok = |id: &str| op(id, "REPAYMENT", "10.00", "2026-10-05T15:00:00+02:00");
+        let pending = |id: &str| WalletOperation {
+            succeeded: false,
+            status: "En cours".to_owned(),
+            ..op(id, "REPAYMENT", "12.00", "2026-10-05T15:00:00+02:00")
+        };
+        let ir = op("ir", "INCOME_TAX", "-0.60", "2026-10-05T15:00:01+02:00");
+        for (s_id, p_id) in [("a", "b"), ("b", "a")] {
+            let ops = [ok(s_id), pending(p_id), ir.clone()];
+            let described: Vec<String> = lines(&transactions(&ops, &[], &none()), &ops)
+                .into_iter()
+                .filter(|(id, ..)| id == "ir")
+                .map(|(_, _, d, _)| d)
+                .collect();
+            assert_eq!(described, ["INCOME_TAX ir"], "ids {s_id}/{p_id}");
+        }
     }
 }

@@ -909,3 +909,83 @@ async fn a_twin_listed_the_other_way_round_with_swapped_ids_writes_nothing_twice
     assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
     assert_eq!(wallet_transactions(&app).await.len(), 1);
 }
+
+#[tokio::test]
+async fn a_pending_repayment_of_another_project_at_the_same_second_is_not_counted_twice() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let repayment = |id: &str, project: &str, succeeded: bool| {
+        let mut op = operation(id, "REPAYMENT", "10.00", "2026-11-24T08:35:26+01:00");
+        op["project"] = json!(project);
+        op["instalmentNumber"] = json!(3);
+        op["succeeded"] = json!(succeeded);
+        op["status"] = json!(if succeeded { "Réussi" } else { "En cours" });
+        op
+    };
+    let read = |operations: Vec<Value>, wallet: &str| {
+        let mut body = snapshot(vec![], wallet, Some(vec![]));
+        body["walletOperations"] = json!(operations);
+        body
+    };
+    let total = |rows: Vec<(String, Decimal)>| rows.into_iter().map(|(_, a)| a).sum::<Decimal>();
+
+    answer(
+        &sidecar,
+        "/portfolio",
+        read(vec![repayment("b", "Projet B", true)], "10"),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(total(wallet_transactions(&app).await), d("10.00"));
+
+    // A repayment of a project that sorts first, same amount and second, still pending.
+    sidecar.reset().await;
+    let pending = vec![
+        repayment("a", "Projet A", false),
+        repayment("b", "Projet B", true),
+    ];
+    answer(&sidecar, "/portfolio", read(pending, "10")).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(total(wallet_transactions(&app).await), d("10.00"));
+
+    // It goes through: one more transaction, the totals right.
+    sidecar.reset().await;
+    let done = vec![
+        repayment("a", "Projet A", true),
+        repayment("b", "Projet B", true),
+    ];
+    answer(&sidecar, "/portfolio", read(done, "20")).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let rows = wallet_transactions(&app).await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(total(rows), d("20.00"));
+}
+
+#[tokio::test]
+async fn a_withholding_after_a_pending_repayment_names_no_earlier_one() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut pending = operation("later", "REPAYMENT", "12.00", "2026-10-05T15:00:00+02:00");
+    pending["succeeded"] = json!(false);
+    pending["status"] = json!("En cours");
+    let mut body = snapshot(vec![], "9.40", Some(vec![]));
+    body["walletOperations"] = json!([
+        operation("earlier", "REPAYMENT", "10.00", "2026-10-05T09:00:00+02:00"),
+        pending,
+        operation("ir", "INCOME_TAX", "-0.60", "2026-10-05T15:00:01+02:00"),
+    ]);
+    answer(&sidecar, "/portfolio", body).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    // The tax keeps LPB's label: it was taken on the pending repayment, not the earlier one.
+    assert_eq!(
+        wallet_transactions(&app).await,
+        [
+            ("REPAYMENT earlier".to_owned(), d("10.00")),
+            ("INCOME_TAX ir".to_owned(), d("-0.60")),
+        ]
+    );
+}

@@ -59,10 +59,14 @@ labels; a name made of emoji only shows "La Première Brique". External ids neve
 The wallet's successful operations become transactions on the wallet account, gross: the
 transactions add up to the operations. Each is keyed (`premiere-brique:<key>`) by a hash of its
 amount and execution instant (in UTC, so the offset the sidecar writes does not matter), numbered
-when several operations share both, in an order that does not depend on the export's (kind,
-project, instalment rank, the successful ones first, then the sidecar's id): an operation already
-stored is not written again, and a pending twin that succeeds or fails adds or removes nothing
-stored (identical twins may trade numbers, which changes nothing). A repayment written as
+when several operations share both, in an order that does not depend on the export's (the
+successful ones first, then kind, project, instalment rank and the sidecar's id): an operation
+already stored is not written again, and a pending or failed one, appearing or changing, moves
+no stored key. When a pending one later succeeds, it may take the number of a stored twin of
+another kind or project (same amount and second): the gross amounts stay right, but the stored
+row keeps the other operation's label and category, and a split repayment's capital and interest
+may follow the other's schedule line. Keeping each number across reads would need a stored
+identity; no pending operation has been seen on a live account. A repayment written as
 interest only is keyed `<key>:interest`, so a later read tells it from one stored whole. The key
 leaves out the label, unlike the sidecar's `operationId`: a label LPB rewords (a project renamed,
 an emoji added) does not make the whole history new again (at most it could reorder operations
@@ -83,8 +87,10 @@ LPB writes them a second after it on a live account, at worst hours later, alway
 Taken in time order, each goes to the latest repayment of the same Paris day that has none of its
 kind yet; one with no such repayment (past midnight, or a second one of its kind), or with two
 repayments of one instant to choose from, keeps LPB's label alone. Only operations that went
-through ("Réussi") are paired and written: a repayment still pending, which may yet fail, names no
-withholding. Only "Réussi" and "Échec" have been seen on
+through ("Réussi") are paired and written: when the latest repayment of the day still waiting for
+a withholding is pending (it may yet fail), or a pending one shares its instant, the withholding
+names none, rather than an earlier repayment (a late withholding behind a pending repayment of
+another project then keeps LPB's label alone). Only "Réussi" and "Échec" have been seen on
 a live account.
 
 Most of a repayment is the member's own capital coming back. A repayment takes the schedule's loan
