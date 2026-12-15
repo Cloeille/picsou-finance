@@ -8,7 +8,9 @@ use picsou::db::AsDbHandle;
 use picsou::error::AppError;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{Account, AccountType, NewTransaction, TransactionType};
-use picsou::ledger::reconstruct::{self, reconstruct, reconstruct_member_accounts};
+use picsou::ledger::reconstruct::{
+    self, reconstruct, reconstruct_accounts, reconstruct_member_accounts,
+};
 use picsou::ledger::snapshots::{self, NewSnapshot};
 use picsou::ledger::transactions;
 use picsou::testing::TestApp;
@@ -3799,4 +3801,285 @@ async fn a_bonus_without_a_grant_row_is_not_backdated_to_the_first_trade() {
     for (date, value, _) in &history {
         assert_eq!(value, &d("100"), "{date}");
     }
+}
+
+#[tokio::test]
+async fn cash_opening_balance_guard_skips_an_inconsistent_account() {
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "Compte", AccountType::Checking, "EUR"),
+    )
+    .await;
+    // A stored snapshot before the first movement that the ledger cannot explain (9999 vs an
+    // implied opening of 90): the account is skipped, not written with shifted days.
+    anchor(&app, account.id, days_ago(3), "9999").await;
+    book_synced(&app, account.id, days_ago(2), "10", "EUR").await;
+    anchor(&app, account.id, today(), "100").await;
+
+    let created = reconstruct_member_accounts(&app.state, member)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        created, 0,
+        "the pre-first-movement snapshot does not reconcile"
+    );
+    assert_eq!(
+        snapshots_of(&app, account.id).await,
+        vec![
+            (days_ago(3).to_string(), d("9999"), d("9999")),
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn batch_insert_reconstructs_over_one_hundred_days_and_preserves_manual_snapshots() {
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "Long History", AccountType::Checking, "EUR"),
+    )
+    .await;
+    anchor(&app, account.id, today(), "500").await;
+
+    // 125 daily movements of +1 EUR (exceeds CHUNK_SIZE = 100 so multi-chunk batching runs).
+    for offset in 1..=125u64 {
+        book_synced(&app, account.id, days_ago(offset), "1", "EUR").await;
+    }
+    // Pre-existing MANUAL snapshot on day -60: exact EOD balance = 500 - 59 = 441, custom invested = 777.
+    let manual_day = days_ago(60);
+    let mut manual = NewSnapshot::derived(account.id, manual_day, d("441"), d("777"));
+    manual.source = picsou::ledger::model::SnapshotSource::Manual;
+    snapshots::insert(&app.state.db, &manual, now())
+        .await
+        .unwrap();
+
+    let created = reconstruct_accounts(&app.state, member, &[account.id])
+        .await
+        .unwrap();
+    assert_eq!(
+        created, 124,
+        "125 movement days minus 1 existing MANUAL day"
+    );
+
+    // Re-running is idempotent.
+    assert_eq!(
+        reconstruct_accounts(&app.state, member, &[account.id])
+            .await
+            .unwrap(),
+        0
+    );
+
+    let snaps = snapshots_of(&app, account.id).await;
+    assert_eq!(snaps.len(), 126, "125 movement days + today anchor");
+    // Oldest day (-125): 500 - 124 = 376.
+    assert_eq!(snaps[0], (days_ago(125).to_string(), d("376"), d("376")));
+    // MANUAL snapshot on day -60 preserved intact (source and invested_amount untouched).
+    let manual_row: (String, Decimal, Decimal) = picsou::db::query_as(
+        "SELECT source, balance, invested_amount FROM balance_snapshot \
+         WHERE account_id = $1 AND date = $2",
+    )
+    .bind(account.id)
+    .bind(manual_day)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(manual_row, ("MANUAL".to_owned(), d("441"), d("777")));
+}
+
+#[tokio::test]
+async fn enable_banking_rows_are_member_swept_and_sidecar_prefixes_are_not() {
+    let (app, member) = app().await;
+    // An Enable Banking account at an institution NAMED "Fortuneo": identified by its
+    // requisition, so the member sweep covers it even though the provider label says Fortuneo.
+    let req_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO requisition (requisition_id, institution_id, institution_name, status, member_id, created_at, updated_at)          VALUES ('r-42', 'FORTUNEO::FR', 'Fortuneo', 'LINKED', $1, now(), now()) RETURNING id",
+    )
+    .bind(member)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let mut eb = synced_account(member, "EB at Fortuneo", AccountType::Checking, "EUR");
+    eb.provider = Some("Fortuneo".to_owned());
+    eb.external_account_id = Some("opaque-bank-id-1".to_owned());
+    eb.requisition_id = Some(req_id);
+    let eb = insert_account(&app, &eb).await;
+    // A BNP sidecar account (bnp_ prefix, also covering Hello bank!): left to the BNP job sweep.
+    let mut sidecar = synced_account(member, "BNP", AccountType::Checking, "EUR");
+    sidecar.provider = Some("BNP Paribas".to_owned());
+    sidecar.external_account_id = Some("bnp_123".to_owned());
+    let sidecar = insert_account(&app, &sidecar).await;
+    for account in [&eb, &sidecar] {
+        anchor(&app, account.id, today(), "100").await;
+        book_synced(&app, account.id, days_ago(2), "-10", "EUR").await;
+    }
+
+    let created = reconstruct_member_accounts(&app.state, member)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        created, 1,
+        "only the Enable Banking account is member-swept"
+    );
+    assert_eq!(
+        snapshots_of(&app, eb.id).await,
+        vec![
+            (days_ago(2).to_string(), d("100"), d("100")), // movement day: eod includes the -10
+            (today().to_string(), d("100"), d("100")),
+        ]
+    );
+    assert_eq!(
+        snapshots_of(&app, sidecar.id).await.len(),
+        1,
+        "the bnp_-prefixed account keeps only its anchor"
+    );
+}
+
+#[tokio::test]
+async fn reconstruct_accounts_scopes_to_requested_ids_and_owner_only() {
+    let (app, alice) = app().await;
+    let (_, bob) = app.create_member("bob", "pw-bob-123").await;
+    let alice_target = insert_account(
+        &app,
+        &synced_account(alice, "Alice Fortuneo", AccountType::Checking, "EUR"),
+    )
+    .await;
+    let alice_other = insert_account(
+        &app,
+        &synced_account(alice, "Alice Other", AccountType::Checking, "EUR"),
+    )
+    .await;
+    let bob_shared = insert_account(
+        &app,
+        &synced_account(bob, "Bob Shared", AccountType::Checking, "EUR"),
+    )
+    .await;
+    // Share Bob's account 50/50 with Alice: Alice can read it, but Alice's sweep must never touch it.
+    for (member, pct) in [(bob, d("50")), (alice, d("50"))] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(bob_shared.id)
+        .bind(member)
+        .bind(pct)
+        .bind(now())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    for acc in [&alice_target, &alice_other, &bob_shared] {
+        anchor(&app, acc.id, today(), "100").await;
+        book_synced(&app, acc.id, days_ago(3), "-10", "EUR").await;
+    }
+
+    assert_eq!(
+        reconstruct_accounts(&app.state, alice, &[]).await.unwrap(),
+        0
+    );
+
+    let created = reconstruct_accounts(&app.state, alice, &[alice_target.id, bob_shared.id])
+        .await
+        .unwrap();
+
+    assert_eq!(created, 1);
+    assert_eq!(snapshots_of(&app, alice_target.id).await.len(), 2);
+    assert_eq!(
+        snapshots_of(&app, alice_other.id).await.len(),
+        1,
+        "unlisted account of the same member stays untouched"
+    );
+    assert_eq!(
+        snapshots_of(&app, bob_shared.id).await.len(),
+        1,
+        "shared account owned by another member stays untouched"
+    );
+}
+
+#[tokio::test]
+async fn waiting_sweep_sees_movements_committed_by_concurrent_member_lock_holder() {
+    let (app, member) = app().await;
+    let account = insert_account(
+        &app,
+        &synced_account(member, "Concurrent", AccountType::Checking, "EUR"),
+    )
+    .await;
+    // Pre-commit state: today anchor = 100, day -5 movement = +20.
+    // A stale read would reconstruct day -5 = 100 and omit day -2.
+    anchor(&app, account.id, today(), "100").await;
+    book_synced(&app, account.id, days_ago(5), "20", "EUR").await;
+
+    // Simulate a Fortuneo commit transaction holding the member row lock while writing
+    // a newly settled movement (day -2 = -30) and updating today's anchor to 120.
+    let mut writer_tx = app.state.db.begin().await.unwrap();
+    picsou::ledger::members::lock_or_throw(&mut writer_tx.as_handle(), member)
+        .await
+        .unwrap();
+    let mut new_tx = NewTransaction::new(account.id, days_ago(2), "LATE DEBIT", d("-30"));
+    new_tx.native_currency = "EUR".to_owned();
+    new_tx.is_manual = false;
+    transactions::insert(&mut writer_tx.as_handle(), &new_tx, now())
+        .await
+        .unwrap();
+    snapshots::upsert(
+        &mut writer_tx.as_handle(),
+        account.id,
+        d("120"),
+        d("120"),
+        today(),
+        now(),
+    )
+    .await
+    .unwrap();
+
+    // Launch the sweep while the writer still holds the member lock.
+    let state = app.state.clone();
+    let account_id = account.id;
+    let sweep_task =
+        tokio::spawn(async move { reconstruct_accounts(&state, member, &[account_id]).await });
+
+    if !app.state.db.is_sqlite() {
+        // Wait deterministically until the sweep is actively blocked on PostgreSQL's row lock.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let waiting: bool = picsou::db::query_scalar(
+                "SELECT EXISTS( \
+                    SELECT 1 FROM pg_locks l \
+                    JOIN pg_stat_activity a ON a.pid = l.pid \
+                    WHERE NOT l.granted AND a.datname = current_database() \
+                )",
+            )
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for sweep to block on family_member FOR UPDATE"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    } else {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    writer_tx.commit().await.unwrap();
+    let created = sweep_task.await.unwrap().unwrap();
+    assert_eq!(created, 2);
+    assert_eq!(
+        snapshots_of(&app, account.id).await,
+        vec![
+            // Day -5 EOD = 120 - (-30) = 150 (NOT stale 100).
+            (days_ago(5).to_string(), d("150"), d("150")),
+            // Day -2 EOD = 120.
+            (days_ago(2).to_string(), d("120"), d("120")),
+            (today().to_string(), d("120"), d("120")),
+        ],
+        "waiting sweep must observe the freshly committed movement and anchor after lock release"
+    );
 }
