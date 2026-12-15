@@ -23,7 +23,7 @@ Style with the semantic Tailwind utilities below (all token-backed); reach for r
 | Radius | `rounded-md` `rounded-lg` (scaled from `--radius`) |
 | Type | DM Sans Variable is the default typeface (`--font-sans`), and Libre Franklin Variable is used for headings (`--font-heading`). Use **`tabular-nums`** on every monetary/aligned figure. |
 
-Green/red for gains/losses are the one idiomatic raw-color exception: `text-emerald-500` (income/positive), `text-red-500` (spend/negative).
+Green/red for gains/losses are the one idiomatic status-color exception: `text-emerald-700 dark:text-emerald-400` (income/positive), `text-destructive` (spend/negative).
 
 Component variants (e.g. `Button` `variant="outline|secondary|ghost|destructive|link"` + `size`, `Badge` variants, `Item` `variant`) are enumerated in each component's `.d.ts` / `.prompt.md`.
 
@@ -45,7 +45,7 @@ import { TrendingUp } from "lucide-react"
   </CardHeader>
   <CardContent>
     <p className="text-2xl font-semibold tabular-nums">€12,450.00</p>
-    <p className="mt-1 flex items-center gap-1 text-xs text-emerald-500">
+    <p className="mt-1 flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
       <TrendingUp className="size-3" /> +€320 this month
     </p>
   </CardContent>
