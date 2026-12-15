@@ -350,8 +350,14 @@ Install it per device: Keychain Access (macOS), Settings → Security → Encryp
 (Android), `update-ca-certificates` (Linux), certmgr.msc (Windows). Firefox keeps its own store —
 Settings → Privacy & Security → Certificates.
 
-On iPhone, install the certificate from your own Caddy server, then follow
-[Apple's instructions to enable trust for that certificate](https://support.apple.com/en-us/102390).
+On iPhone, only trust the root certificate you exported from your own Caddy server.
+
+1. Transfer `picsou-root-ca.crt` to your iPhone, for example via AirDrop from your Mac.
+   Open the file and allow the profile download if prompted.
+2. Open **Settings**, tap **Profile Downloaded**, then tap **Install** and follow
+   [Apple's profile installation steps](https://support.apple.com/en-us/102400).
+3. In **Settings**, open **General**, then **About**, then **Certificate Trust Settings**.
+   [Enable full trust](https://support.apple.com/en-us/102390) for your Caddy root certificate.
 
 Only *your* devices need this. Enable Banking never fetches the callback URL; the redirect happens
 entirely inside the user's browser, so an internal CA is perfectly sufficient for bank sync.

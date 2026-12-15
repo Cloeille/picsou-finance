@@ -73,7 +73,8 @@ a successful installation. A separate browser tab may still show it after a relo
 
 `main.tsx` starts listening before the first render because the browser may offer installation
 before the user visits Settings. `web-install-store.ts` holds the single-use prompt in memory
-until the user clicks. Dismissing it leaves the action available without opening another dialog.
+until the user clicks. After dismissal, another click opens the guide even if the browser offers
+a fresh prompt. Reloading the page allows a new prompt.
 If the prompt expires or the browser offers none, `InstallPicsouButton.tsx` shows instructions
 for Safari, Edge, or Chrome. An insecure context shows the HTTPS requirement instead.
 

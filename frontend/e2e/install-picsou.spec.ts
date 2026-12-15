@@ -37,7 +37,7 @@ test('retains a one-shot browser prompt until Settings opens and respects dismis
   const settings = page.getByRole('link', { name: 'Paramètres' })
   await expect(settings).toBeVisible()
   // Playwright's private context cannot install apps. Simulate only the browser event.
-  await page.evaluate(() => {
+  const offerInstall = () => page.evaluate(() => {
     const offer = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
       prompt: async () => {
         sessionStorage.setItem('prompted', String(Number(sessionStorage.getItem('prompted')) + 1))
@@ -46,13 +46,16 @@ test('retains a one-shot browser prompt until Settings opens and respects dismis
     })
     window.dispatchEvent(offer)
   })
+  await offerInstall()
   await settings.click()
   await install(page).click()
   expect(await page.evaluate(() => sessionStorage.getItem('prompted'))).toBe('1')
   await expect(guide(page)).not.toBeVisible()
+  // Chromium can immediately offer another prompt. A second click must still reach the guide.
+  await offerInstall()
   await install(page).click()
-  await expect(guide(page)).toBeVisible()
   expect(await page.evaluate(() => sessionStorage.getItem('prompted'))).toBe('1')
+  await expect(guide(page)).toBeVisible()
 })
 
 test('falls back to the guide if the saved prompt expires', async ({ page }) => {

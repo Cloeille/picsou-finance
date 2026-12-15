@@ -6,7 +6,7 @@ interface InstallPrompt extends Event {
   prompt(): Promise<{ outcome: 'accepted' | 'dismissed' }>
 }
 
-type Offer = 'manual' | 'prompting' | 'installed' | InstallPrompt
+type Offer = 'manual' | 'prompting' | 'dismissed' | 'installed' | InstallPrompt
 export const useWebInstallStore = create<{ offer: Offer }>(() => ({ offer: 'manual' }))
 
 export function watchWebInstall() {
@@ -17,6 +17,10 @@ export function watchWebInstall() {
     const offer = event as InstallPrompt
     if (typeof offer.prompt !== 'function' || standalone.matches || ios.standalone) return
     event.preventDefault()
+    // Chromium can immediately re-offer after cancellation, even before prompt() resolves.
+    // Keep the manual steps reachable for the rest of this page visit.
+    const current = useWebInstallStore.getState().offer
+    if (current === 'prompting' || current === 'dismissed') return
     useWebInstallStore.setState({ offer })
   }
   const onDisplayChange = () => {
@@ -37,19 +41,21 @@ export function watchWebInstall() {
 export async function requestWebInstall() {
   const { getState, setState } = useWebInstallStore
   const { offer } = getState()
+  if (offer === 'dismissed') return 'manual'
   if (typeof offer === 'string') return offer
 
   // Consume before calling prompt() to prevent a double click from reusing the event.
   setState({ offer: 'prompting' })
   try {
     const { outcome } = await offer.prompt()
-    if (outcome === 'accepted') setState({ offer: 'installed' })
+    // A concurrent appinstalled event takes precedence over the prompt's result.
+    if (getState().offer === 'prompting') {
+      setState({ offer: outcome === 'accepted' ? 'installed' : 'dismissed' })
+    }
     return outcome
   } catch {
     // An expired prompt still leaves the browser's own install menu available.
-    return 'manual'
-  } finally {
-    // appinstalled or another offer can arrive while the browser dialog is open.
     if (getState().offer === 'prompting') setState({ offer: 'manual' })
+    return 'manual'
   }
 }

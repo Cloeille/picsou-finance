@@ -37,7 +37,7 @@ function InstallationGuide() {
     <DialogContent size="sm">
       <DialogHeader className="flex-row items-center gap-3">
         <img src="/apple-touch-icon.png" alt="" className="size-12 shrink-0 rounded-xl" />
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1">
           <DialogTitle>{t('settings.install.action')}</DialogTitle>
           <DialogDescription>{t(`settings.install.${description}`)}</DialogDescription>
         </div>
@@ -52,7 +52,7 @@ function InstallationGuide() {
               >
                 {step + 1}
               </span>
-              <span className="[&_strong]:font-semibold">
+              <span className="min-w-0 [&_strong]:font-semibold">
                 <Trans i18nKey={`settings.install.${guide}.${step}`} />
               </span>
             </li>
