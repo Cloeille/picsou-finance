@@ -1,9 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useState, type HTMLAttributes } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
-import { Table, pixel, proportional, type TableColumn } from '@astryxdesign/core/Table'
+import { Table, pixel, proportional, type TableColumn, type TablePlugin } from '@astryxdesign/core/Table'
 import { Text } from '@astryxdesign/core/Text'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
@@ -14,6 +14,8 @@ import { signedAmountClass } from '@/lib/money'
 import { cn, formatPercent, localeFromLanguage, toDate } from '@/lib/utils'
 import type { CrowdfundingLoan } from '@/types/api'
 import { FinishedLoansCard } from './FinishedLoansCard'
+import { LoanSheet } from './LoanSheet'
+import { UpcomingInstalmentsCard } from './UpcomingInstalmentsCard'
 import { LOAN_STATE_KEY, isPosition, loanLogoUrl, loanRate, loanState, platformName, type LoanState } from './loan-display'
 import { providerLogoUrl } from '@/lib/provider-logos'
 
@@ -84,6 +86,7 @@ const FIGURE_MIN = 60
 const NAME_MIN = 120
 
 interface CrowdfundingLoansSectionProps {
+  accountId: number
   /** Every loan of the account, running and finished. */
   loans: CrowdfundingLoan[]
   /** The account's subscriptions still in collection, shown among the positions. */
@@ -98,23 +101,31 @@ interface CrowdfundingLoansSectionProps {
  * and no quantity, and its gain is the interest it paid, which a cost-against-value line reads
  * as zero. Running loans come first, the repaid ones in their own card with what they made.
  */
-export function CrowdfundingLoansSection({ loans, collecting = [], lineTickers }: CrowdfundingLoansSectionProps) {
+export function CrowdfundingLoansSection({ accountId, loans, collecting = [], lineTickers }: CrowdfundingLoansSectionProps) {
+  const [selected, setSelected] = useState<number | null>(null)
+  const [sheetOpen, setSheetOpen] = useState(false)
   if (loans.length === 0) return null
+  const select = (loanId: number) => {
+    setSelected(loanId)
+    setSheetOpen(true)
+  }
   // A running loan is a position when the account holds its line: the lines make the value.
   const running = loans.filter(loan => isPosition(loan, lineTickers))
   const finished = loans.filter(loan => loan.repaid)
   return (
     <>
       {running.length + collecting.length > 0 && (
-        <RunningLoansCard rows={[...running.map(loanRow), ...collecting.map(collectingRow)]} />
+        <RunningLoansCard rows={[...running.map(loanRow), ...collecting.map(collectingRow)]} onSelect={select} />
       )}
+      {running.length > 0 && <UpcomingInstalmentsCard accountId={accountId} loans={running} onSelectLoan={select} />}
       {/* Every figure is gross: the note is written once, on the first card shown. */}
-      <FinishedLoansCard loans={finished} showGrossNote={running.length + collecting.length === 0} />
+      <FinishedLoansCard loans={finished} showGrossNote={running.length + collecting.length === 0} onSelect={select} />
+      <LoanSheet accountId={accountId} loanId={selected} open={sheetOpen} onClose={() => setSheetOpen(false)} />
     </>
   )
 }
 
-function RunningLoansCard({ rows: positions }: { rows: PositionRow[] }) {
+function RunningLoansCard({ rows: positions, onSelect }: { rows: PositionRow[]; onSelect: (loanId: number) => void }) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const dayMonth = (iso: string) => toDate(iso).toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })
@@ -124,7 +135,27 @@ function RunningLoansCard({ rows: positions }: { rows: PositionRow[] }) {
   // The capital still out is what the account is worth, so the biggest exposure comes first.
   const { rows, sort, toggle } = useTableSort(positions, POSITION_COLUMNS, { key: 'remaining', direction: 'desc' })
   const ariaSort = useAriaSort<PositionRow, LoanSortKey>(sort, POSITION_SORT_KEYS)
-  const plugins = useMemo(() => ({ ariaSort }), [ariaSort])
+  const plugins = useMemo(() => ({
+    ariaSort,
+    row: {
+      // A press anywhere on a loan's row opens its sheet, except on a button of its own (the name).
+      transformBodyRow: (props, row) => {
+        const loanId = row.loan?.id
+        return loanId == null ? props : {
+          ...props,
+          htmlProps: {
+            ...props.htmlProps,
+            className: 'cursor-pointer',
+            onClick: (event) => {
+              const target = event.target as HTMLElement
+              if (!event.currentTarget.contains(target) || target.closest('button')) return
+              onSelect(loanId)
+            },
+          } satisfies HTMLAttributes<HTMLTableRowElement>,
+        }
+      },
+    } satisfies TablePlugin<PositionRow>,
+  }), [ariaSort, onSelect])
   const lateCount = positions.filter(row => row.state === 'LATE').length
   const amount = (value: number | null) =>
     value != null ? <span className="whitespace-nowrap"><CurrencyDisplay value={value} /></span> : '\u2014'
@@ -162,7 +193,17 @@ function RunningLoansCard({ rows: positions }: { rows: PositionRow[] }) {
               name={row.name}
             />
             <div className="min-w-0">
-              <Text weight="medium" className="block break-words">{row.name}</Text>
+              {loan ? (
+                <button
+                  type="button"
+                  onClick={() => onSelect(loan.id)}
+                  className="cursor-pointer break-words rounded-sm text-start font-medium hover:underline"
+                >
+                  {row.name}
+                </button>
+              ) : (
+                <Text weight="medium" className="block break-words">{row.name}</Text>
+              )}
               {narrow && <span className="mt-0.5 block">{stateOf(row)}</span>}
               {/* Never left out: its details are older than the last import, its line is current. */}
               {sub.length > 0 && <Text type="supporting" color="secondary" className="block tabular-nums">{sub.join(' · ')}</Text>}
@@ -248,6 +289,7 @@ function RunningLoansCard({ rows: positions }: { rows: PositionRow[] }) {
           columns={columns}
           idKey="key"
           dividers="rows"
+          hasHover
           verticalAlign="middle"
           textOverflow="wrap"
           plugins={plugins}

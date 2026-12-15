@@ -4287,11 +4287,62 @@
       "realized": "Realized",
       "total": "Total realized"
     },
+    "upcoming": {
+      "title": "Upcoming instalments",
+      "error": "The instalments could not be read.",
+      "interest": "interest",
+      "capital": "capital",
+      "showAll": "Show all ({{total}})",
+      "showLess": "Show less",
+      "showMore_one": "Show the next one",
+      "showMore_other": "Show the next {{count}}",
+      "lateLoans_one": "{{count}} loan late",
+      "lateLoans_other": "{{count}} loans late",
+      "unpaidSince_one": "{{count}} instalment unpaid since {{since}}",
+      "unpaidSince_other": "{{count}} instalments unpaid since {{since}}",
+      "lateSince": "Late since {{since}}",
+      "late": "Late",
+      "overMonths_one": "over {{count}} month",
+      "overMonths_other": "over {{count}} months",
+      "ofWhich": "of which",
+      "interestUnit": "interest",
+      "capitalUnit": "capital",
+      "period": "Period",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months",
+      "emptyMonths_one": "No instalment in the next month",
+      "emptyMonths_other": "No instalment in the next {{count}} months",
+      "widen_one": "Show {{count}} month",
+      "widen_other": "Show {{count}} months",
+      "extended": "Extended",
+      "dueOn": "Due"
+    },
+    "sheet": {
+      "title": "Loan",
+      "collectedOn": "Funded",
+      "maturityOn": "Final maturity",
+      "capitalCurve": "Outstanding capital",
+      "schedule": "Schedule",
+      "noSchedule": "No schedule published.",
+      "number": "No. {{number}}",
+      "extended": "Extension",
+      "ofWhichBonus": "incl. bonus",
+      "ofWhichPenalty": "incl. penalty",
+      "capitalized": "Capitalised interest"
+    },
+    "product": {
+      "OPERATION": "Operation",
+      "RENTAL": "Rental"
+    },
     "state": {
       "COLLECTING": "Collecting",
       "ONGOING": "Running",
       "LATE": "Late",
       "FINISHED": "Finished"
+    },
+    "instalment": {
+      "paid": "Paid",
+      "scheduled": "Upcoming"
     },
     "otherLines": "Other lines",
     "staleSince": "data of {{date}}"

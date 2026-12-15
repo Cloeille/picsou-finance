@@ -17,7 +17,8 @@ import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
 import { HoldingLogo } from '@/components/shared/HoldingLogo'
 import { ASSET_GROUP_OF } from '@/features/accounts/asset-groups'
 import { GROUP_ICON } from './AccountRow'
-import { isPlatformLoanLine, linePlatformName, loanForLine } from '@/components/crowdfunding/platform-line'
+import { PlatformLoanSheet } from '@/components/crowdfunding/PlatformLoanSheet'
+import { isCollectingLine, isPlatformLoanLine, linePlatformName, loanForLine } from '@/components/crowdfunding/platform-line'
 import { bundledHoldingLogoUrl } from '@/lib/provider-logos'
 
 /** Past a phone screen of rows, a search earns its place; below it, it is one more control. */
@@ -144,7 +145,17 @@ export function PositionsCard({ accountIds }: PositionsCardProps) {
           {t('common.noResults')}
         </Text>
       )}
-      {selected && <HoldingDetailSheet line={selected} onClose={() => setSelected(null)} />}
+      {/* A platform's loan opens its loan's sheet, as from its account's positions; a subscription
+          still in collection, which no loan carries yet, the position's. */}
+      {selected && (isPlatformLoanLine(selected) && !isCollectingLine(selected) ? (
+        <PlatformLoanSheet
+          line={selected}
+          onClose={() => setSelected(null)}
+          fallback={<HoldingDetailSheet line={selected} onClose={() => setSelected(null)} />}
+        />
+      ) : (
+        <HoldingDetailSheet line={selected} onClose={() => setSelected(null)} />
+      ))}
     </Card>
   )
 }

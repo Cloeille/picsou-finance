@@ -812,6 +812,28 @@ export function useCrowdfundingLoans(accountId: number, enabled = true) {
   })
 }
 
+/** One loan of a crowdfunding account with its whole schedule; idle until a loan is chosen. */
+export function useCrowdfundingLoan(accountId: number, loanId: number | null) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'loans', loanId],
+    queryFn: () => accountsApi.crowdfundingLoan(accountId, loanId as number),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    // As the loans list: a failed read says so at once rather than after three retries.
+    retry: false,
+    enabled: isValidAccountId(accountId) && loanId != null,
+  })
+}
+
+/** The instalments of a crowdfunding account due within `months`, the late loans' overdue ones included. */
+export function useUpcomingInstalments(accountId: number, months: number, enabled = true) {
+  return useQuery({
+    queryKey: ['accounts', accountId, 'instalments', 'upcoming', months],
+    queryFn: () => accountsApi.upcomingInstalments(accountId, months),
+    staleTime: QUERY_STALE_TIMES.accountDetail,
+    enabled: enabled && isValidAccountId(accountId),
+  })
+}
+
 /**
  * The loans of several crowdfunding accounts, one request per account on the same cache as
  * `useCrowdfundingLoans`, by account id. An account still loading or that failed is absent.
