@@ -3,5 +3,6 @@
   project still owing capital and per subscription still raising money, valued at the capital
   still owed and costing the same, so capital already repaid no longer shows as a loss. The
   interest the loans pay is in the wallet's transactions. The wallet stays its own current
-  account. The next sync removes the accounts per loan created by earlier versions; their history
-  does not carry over to the new account.
+  account. The next sync moves the accounts per loan created by earlier versions into the new
+  account: their history (the net-worth curve stays the same on every past day) and the goals
+  they counted in, then deletes them.

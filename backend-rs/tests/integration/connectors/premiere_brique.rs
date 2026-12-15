@@ -314,6 +314,172 @@ async fn the_loans_account_stays_hidden_when_the_accounts_it_replaces_were() {
     assert!(hidden);
 }
 
+/// Day → net worth of every past day of the dashboard's curve and of `/history` over `ids`.
+async fn past_curves(
+    client: &Client,
+    ids: &[i64],
+    today: &str,
+) -> (Vec<(String, f64)>, Vec<(String, f64)>) {
+    let past = |points: &Value| -> Vec<(String, f64)> {
+        points
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["date"].as_str().unwrap() < today)
+            .map(|p| {
+                (
+                    p["date"].as_str().unwrap().to_owned(),
+                    p["total"].as_f64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let dashboard: Value = client.get("/api/dashboard").send().await.json();
+    let ids = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    let history: Value = client
+        .get(&format!("/api/history?accountIds={ids}&months=1"))
+        .send()
+        .await
+        .json();
+    (past(&dashboard["netWorthHistory"]), past(&history))
+}
+
+#[tokio::test]
+async fn the_migration_keeps_the_past_curve_and_the_goals_and_leaves_nothing_to_restore() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    app.clock.set("2026-12-16T11:00:00Z".parse().unwrap());
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let now = app.state.clock.now();
+    // A loan imported on the 13th, repaid in part on the 15th; a subscription seen on the 14th.
+    let mut old = Vec::new();
+    for (external_id, name, points) in [
+        (
+            "premiere_brique_loan_L1",
+            "Projet Alpha",
+            // Read again this morning, before the migration: that day is the sync's, never copied.
+            vec![
+                ("2026-12-13", "1000"),
+                ("2026-12-15", "900"),
+                ("2026-12-16", "950"),
+            ],
+        ),
+        (
+            "premiere_brique_pending_le-sapin",
+            "Le Sapin",
+            vec![("2026-12-14", "300")],
+        ),
+    ] {
+        let mut draft = NewAccount::new(member_id, name, AccountType::Crowdfunding);
+        draft.provider = Some("La Première Brique".to_owned());
+        draft.external_account_id = Some(external_id.to_owned());
+        draft.is_manual = false;
+        draft.current_balance = d(points.last().unwrap().1);
+        let id = accounts::insert(&app.state.db, &draft, now)
+            .await
+            .unwrap()
+            .id;
+        for (date, balance) in points {
+            picsou::db::query(
+                "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) \
+                 VALUES ($1, $2, $3, $3, $4, 'DERIVED')",
+            )
+            .bind(id)
+            .bind(date.parse::<chrono::NaiveDate>().unwrap())
+            .bind(d(balance))
+            .bind(now)
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+        }
+        old.push(id);
+    }
+    let goal = client
+        .post("/api/goals")
+        .json(&json!({
+            "name": "Apport", "type": "SAVINGS_TARGET", "targetAmount": 10000,
+            "deadline": "2027-01-31", "accountIds": [old[0]]
+        }))
+        .send()
+        .await;
+    assert_eq!(goal.status, 201, "{}", goal.text());
+    let goal_id = goal.json()["id"].as_i64().unwrap();
+    let before = past_curves(&client, &old, "2026-12-16").await;
+    assert!(
+        before
+            .0
+            .iter()
+            .any(|(day, total)| day == "2026-12-15" && *total == 1200.0)
+    );
+
+    answer(
+        &sidecar,
+        "/portfolio",
+        snapshot(
+            vec![loan("L1", "Projet Alpha", "1000", "900")],
+            "0",
+            Some(vec![pending("Le Sapin", "300")]),
+        ),
+    )
+    .await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let loans = account(&app, LOANS).await.unwrap().0;
+    // The copy stops at yesterday: today's point is the one the sync wrote from its lines.
+    let today_point: Decimal = picsou::db::query_scalar(
+        "SELECT balance FROM balance_snapshot WHERE account_id = $1 AND date = $2",
+    )
+    .bind(loans)
+    .bind("2026-12-16".parse::<chrono::NaiveDate>().unwrap())
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(today_point, d("1200"));
+    // Every past day the same, each counted once; today, the loans account alone.
+    assert_eq!(past_curves(&client, &[loans], "2026-12-16").await, before);
+    let today: Value = client.get("/api/dashboard").send().await.json();
+    assert_eq!(today["totalNetWorth"].as_f64(), Some(1200.0));
+    // The goal counts the loans account; the old accounts are gone, not in the bin.
+    let linked: Vec<i64> =
+        picsou::db::query_scalar("SELECT account_id FROM goal_account WHERE goal_id = $1")
+            .bind(goal_id)
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(linked, vec![loans]);
+    // Matched in Rust: in SQL, `_` would also match the loans account's own id.
+    let ids: Vec<String> = picsou::db::query_scalar(
+        "SELECT external_account_id FROM account WHERE external_account_id IS NOT NULL",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert!(
+        !ids.iter().any(|id| id.starts_with("premiere_brique_loan_")
+            || id.starts_with("premiere_brique_pending_")),
+        "{ids:?}"
+    );
+    let deleted: Value = client.get("/api/accounts/deleted").send().await.json();
+    assert_eq!(deleted.as_array().map(Vec::len), Some(0), "{deleted}");
+
+    // A second import changes nothing.
+    let points: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
+            .bind(loans)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(past_curves(&client, &[loans], "2026-12-16").await, before);
+    let again: i64 =
+        picsou::db::query_scalar("SELECT COUNT(*) FROM balance_snapshot WHERE account_id = $1")
+            .bind(loans)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(again, points);
+}
+
 #[tokio::test]
 async fn a_subscription_whose_collection_closed_becomes_its_loan() {
     let sidecar = MockServer::start().await;

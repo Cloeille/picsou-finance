@@ -6,14 +6,13 @@ use std::time::Duration;
 
 use crate::db::DbHandle;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::json;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::AppState;
-use crate::accounts::connection::soft_delete;
 use crate::connectors::sidecar::portfolio::{self as portfolio_write, PortfolioAccount};
 use crate::connectors::sidecar::session;
 use crate::connectors::sidecar::template::error;
@@ -30,7 +29,7 @@ use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
 use crate::ledger::sidecar_import::{self, SidecarProvider};
 use crate::ledger::transactions;
 use crate::ledger::valuation::{self, SnapshotContext};
-use crate::ledger::{holdings, members, providers};
+use crate::ledger::{holdings, members, providers, snapshots};
 
 use super::portfolio;
 
@@ -46,6 +45,8 @@ const PORTFOLIO_NAME: &str = "La Première Brique (prêts)";
 /// next import removes them.
 const RETIRED_PREFIXES: [&str; 2] = ["premiere_brique_loan_", RETIRED_PENDING_PREFIX];
 const RETIRED_PENDING_PREFIX: &str = "premiere_brique_pending_";
+/// Before any La Première Brique account: where the history of the accounts per loan is read from.
+const HISTORY_START: NaiveDate = NaiveDate::from_ymd_opt(2000, 1, 1).expect("a valid date");
 const WALLET_ID: &str = "premiere_brique_wallet";
 const WALLET_NAME: &str = "La Première Brique";
 const COLOR: &str = "#c2410c";
@@ -419,7 +420,7 @@ impl SyncStrategy for Strategy {
         if let Some(account) = created {
             inherit_settings(state, conn, account, &retired).await?;
         }
-        retire_accounts_per_loan(state, conn, job.member_id, &retired).await?;
+        migrate_accounts_per_loan(state, conn, job.member_id, &retired).await?;
         import_wallet_operations(state, conn, snapshot, job.member_id).await
     }
 
@@ -551,7 +552,11 @@ async fn write_loans(
         &stored,
         synced_at,
     );
-    if drafts.is_empty() && existing.is_none() {
+    // The accounts per loan still to migrate need a loans account to take their history over.
+    if drafts.is_empty()
+        && existing.is_none()
+        && retired_accounts(conn, member_id).await?.is_empty()
+    {
         // Nothing lent and nothing collecting: no account at 0 in the member's list.
         return Ok(None);
     }
@@ -603,30 +608,109 @@ async fn retired_accounts(conn: &mut DbHandle<'_>, member_id: i64) -> JobResult<
         .collect())
 }
 
-/// Soft-deletes the accounts per loan and per subscription earlier imports wrote: their lines
-/// are in the single account now. Each goes the way a member's own deletion does.
-async fn retire_accounts_per_loan(
+/// The accounts per loan and per subscription earlier imports wrote, migrated into the loans
+/// account: their history first, so the net-worth curve stays the same on every past day, then
+/// the goals they counted in, then they are deleted for good (no restore that would count them
+/// next to the loans account). One point a day, from their first point to yesterday: each day is
+/// the sum of every old account's latest value on or before it, as `/history` carries values
+/// forward, with the amount invested equal to the value, as the loans account writes it. A day
+/// already written is kept. The copy is checked on yesterday; if it does not hold, the import
+/// fails and nothing changes, rather than count LPB twice or lose its past.
+async fn migrate_accounts_per_loan(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     member_id: i64,
     retired: &[Account],
 ) -> JobResult<()> {
-    for account in retired {
-        soft_delete(
-            &mut *conn,
-            account,
-            member_id,
-            state.clock.now(),
-            state.clock.zone(),
-        )
-        .await?;
+    if retired.is_empty() {
+        return Ok(());
     }
-    if !retired.is_empty() {
+    let Some(loans) =
+        accounts::find_by_external_id_and_member(&mut *conn, PORTFOLIO_ID, member_id).await?
+    else {
+        // The member deleted the loans account: nothing to migrate into, the old ones stay.
         tracing::info!(
-            "La Première Brique removed {} accounts per loan (member={member_id})",
+            "La Première Brique kept {} accounts per loan: no loans account (member={member_id})",
             retired.len()
         );
+        return Ok(());
+    };
+    let ids: Vec<i64> = retired.iter().map(|a| a.id).collect();
+    let yesterday = state.clock.today() - chrono::Days::new(1);
+    let mut rows = snapshots::forward_fill_data(&mut *conn, HISTORY_START, Some(&ids))
+        .await?
+        .into_iter()
+        .filter(|r| r.date <= yesterday)
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|r| r.date);
+    let now = state.clock.now();
+    let mut copied: Option<Decimal> = None;
+    if let Some(first) = rows.first().map(|r| r.date) {
+        let mut latest: HashMap<i64, Decimal> = HashMap::new();
+        let mut pending = rows.iter().peekable();
+        let mut day = first;
+        while day <= yesterday {
+            while let Some(row) = pending.next_if(|r| r.date <= day) {
+                latest.insert(row.account_id, row.balance);
+            }
+            let value: Decimal = latest.values().copied().sum();
+            snapshots::insert_if_absent(
+                &mut *conn,
+                &snapshots::NewSnapshot::derived(loans.id, day, value, value),
+                now,
+            )
+            .await?;
+            copied = Some(value);
+            day = day + chrono::Days::new(1);
+        }
     }
+    if let Some(expected) = copied {
+        let stored = snapshots::find_latest_on_or_before(&mut *conn, loans.id, yesterday, None)
+            .await?
+            .filter(|s| s.date == yesterday)
+            .map(|s| s.balance);
+        if stored != Some(expected) {
+            tracing::warn!(
+                "La Première Brique could not carry the accounts per loan over: the loans account \
+                 holds {stored:?} yesterday, the old accounts {expected} (member={member_id})"
+            );
+            return Err(error(
+                SidecarErrorCode::InvalidData,
+                "The La Première Brique history could not be carried over to the loans account",
+            )
+            .into());
+        }
+    }
+    // The goals that counted an old account count the loans account.
+    let goals: Vec<i64> = crate::db::query_scalar(
+        "SELECT DISTINCT goal_id FROM goal_account WHERE account_id = ANY($1) ORDER BY goal_id",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for goal_id in &goals {
+        crate::db::query(
+            "INSERT INTO goal_account (goal_id, account_id) VALUES ($1, $2) \
+             ON CONFLICT (goal_id, account_id) DO NOTHING",
+        )
+        .bind(goal_id)
+        .bind(loans.id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    for account in retired {
+        crate::db::query("DELETE FROM account WHERE id = $1 AND member_id = $2")
+            .bind(account.id)
+            .bind(member_id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    tracing::info!(
+        "La Première Brique migrated {} accounts per loan into the loans account \
+         (member={member_id}; goals={})",
+        retired.len(),
+        goals.len()
+    );
     Ok(())
 }
 

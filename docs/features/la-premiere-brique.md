@@ -67,12 +67,28 @@ their project has a loan by now. The project key is the name lower-cased, letter
 single spaces only (the wallet's labels carry emoji the loans' names do not).
 
 Imports before the single account wrote one account per loan (`premiere_brique_loan_<loanId>`) and
-per subscription (`premiere_brique_pending_<project key>`). The import that creates the loans
-account keeps it hidden when they all were, then soft-deletes them, as a member's own deletion
-does; their history does not carry over to the loans account, and one
-restored is removed again at the next import. A loan whose account the member had deleted comes
-back as a line. On that first import, a subscription account is carried over as a line when the
-read cannot be trusted with the subscriptions. Loans are not imported as transactions.
+per subscription (`premiere_brique_pending_<project key>`), found by external id whatever their
+provider label. The next import migrates them into the loans account, in the same transaction as
+the rest of the import (`migrate_accounts_per_loan`):
+
+1. their history: one `DERIVED` point a day (`insert_if_absent`, a day already written is kept), from
+   their first point to yesterday, each the sum of every old account's latest value on or before
+   that day (as `/history` carries values forward), the amount invested equal to the value. One
+   point a day because `/history` reads an account only from its first point inside the window it
+   shows (#1300). The net-worth curve is the same on every past day, and no day counts LPB twice;
+2. the copy is checked on yesterday: if the loans account does not hold the old accounts' sum
+   there, the import fails with `INVALID_DATA` and a warning, and nothing changes (neither copied
+   nor deleted), rather than lose LPB's past or count it twice;
+3. the goals that counted an old account count the loans account (`goal_account`);
+4. the loans account is hidden when they all were (a crowdfunding account takes no ownership
+   shares, so there are none to carry over);
+5. they are deleted for good (`DELETE`; every foreign key to `account` cascades or is set to null):
+   none is left in the bin, so none can be restored to count next to the loans account.
+
+A loan whose account the member had deleted comes back as a line. On that first import, a
+subscription account is carried over as a line when the read cannot be trusted with the
+subscriptions. When the member deleted the loans account itself, the old accounts are left as they
+are. Loans are not imported as transactions.
 
 Names are shown without LPB's emoji (`display_name`, public in the module for the next LPB
 changes): emoji, pictographs and what only shapes them (variation selectors, joiners, skin tones,
