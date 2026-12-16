@@ -989,3 +989,44 @@ async fn a_withholding_after_a_pending_repayment_names_no_earlier_one() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_gift_code_succeeding_at_an_interest_only_repayment_s_second_adds_only_itself() {
+    let sidecar = MockServer::start().await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session(&app, BANK, member_id, "state-1").await;
+    let mut repayment = operation("rep", "REPAYMENT", "9.99", "2026-11-24T08:35:26+01:00");
+    repayment["project"] = json!("Projet Alpha");
+    repayment["instalmentNumber"] = json!(5);
+    let gift = |succeeded: bool| {
+        let mut op = operation("gift", "GIFT_CODE", "9.99", "2026-11-24T08:35:26+01:00");
+        op["succeeded"] = json!(succeeded);
+        op["status"] = json!(if succeeded { "Réussi" } else { "En cours" });
+        op
+    };
+    let read = |gift_done: bool, wallet: &str| {
+        let mut body = snapshot(vec![], wallet, Some(vec![]));
+        body["walletOperations"] = json!([gift(gift_done), repayment.clone()]);
+        // An interest-only instalment: the repayment is written as `:interest` only.
+        body["instalments"] = json!([{
+            "project": "Projet Alpha", "kind": "OPERATION", "number": 5, "status": "Payée",
+            "paid": true, "dueOn": "2026-11-24", "paidOn": "2026-11-24", "amountEur": n("9.99"),
+            "capitalOwedBeforeEur": n("1000.00"), "interestEur": n("9.99"), "capitalEur": n("0"),
+            "bonusEur": n("0"), "penaltyEur": n("0"), "extended": false
+        }]);
+        body
+    };
+    let total = |rows: Vec<(String, Decimal)>| rows.into_iter().map(|(_, a)| a).sum::<Decimal>();
+
+    answer(&sidecar, "/portfolio", read(false, "9.99")).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    assert_eq!(total(wallet_transactions(&app).await), d("9.99"));
+
+    // The gift code goes through: only its own 9.99 is new.
+    sidecar.reset().await;
+    answer(&sidecar, "/portfolio", read(true, "19.98")).await;
+    assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+    let rows = wallet_transactions(&app).await;
+    assert_eq!(total(rows.clone()), d("19.98"), "{rows:?}");
+}

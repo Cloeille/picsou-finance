@@ -527,14 +527,14 @@ async fn import_wallet_operations(
         return Ok(());
     };
     let now = state.clock.now();
-    let repayment_keys: Vec<String> = operations
-        .iter()
-        .zip(wallet::keys(operations))
-        .filter(|(op, _)| op.kind == "REPAYMENT")
-        .flat_map(|(_, key)| [format!("{key}:capital"), format!("{key}:interest"), key])
+    // Every operation's three forms, in one query: a number written under any of them stays
+    // as written, whatever operation holds it now.
+    let candidate_keys: Vec<String> = wallet::keys(operations)
+        .into_iter()
+        .flat_map(|key| [format!("{key}:capital"), format!("{key}:interest"), key])
         .collect();
     let stored: HashSet<String> =
-        transactions::stored_external_ids(&mut *conn, member_id, &repayment_keys)
+        transactions::stored_external_ids(&mut *conn, member_id, &candidate_keys)
             .await?
             .into_iter()
             .filter(|t| t.account_id == account.id)

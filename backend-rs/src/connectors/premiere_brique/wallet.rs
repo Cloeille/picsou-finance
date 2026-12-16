@@ -166,12 +166,13 @@ fn failed(op: &WalletOperation) -> bool {
 /// share both, in an order that does not depend on the export's: the successful ones first, then
 /// the kind, the project, the instalment rank and the sidecar's id. Successful operations hold
 /// the numbers 1..k, so a pending or failed one, appearing or changing, never moves a stored
-/// key. Limit: when a pending one later succeeds, it may take the number of a stored twin of
-/// another kind or project (same amount and second). The gross amounts stay right, but the
-/// stored row keeps the other operation's label and category, and a split repayment's capital
-/// and interest may be written for the stored twin's schedule line instead of its own. Keeping
-/// each operation's number across reads would need a stored identity; LPB has shown no pending
-/// operation so far. The label is not hashed: a reworded one changes no key (at most, it could
+/// key. A number written under any of its forms (`#n`, `#n:capital`, `#n:interest`) is never
+/// written again, whatever operation holds it now, so the gross amounts are always right. Limit:
+/// a pending operation that later succeeds with the same amount and second as one already stored
+/// may take its number; the labels, categories and capital / interest split (so capital income)
+/// may then follow the other operation. LPB has shown no pending operation so far; hashing the
+/// kind, project and rank would settle it, at the price of a full re-import on a project rename.
+/// The label is not hashed: a reworded one changes no key (at most, it could
 /// reorder operations sharing an amount and a second).
 pub(super) fn keys(operations: &[WalletOperation]) -> Vec<String> {
     let content = |op: &WalletOperation| {
@@ -362,17 +363,18 @@ pub fn transactions(
         if !op.succeeded {
             continue;
         }
+        // A number already written, under any of its forms, stays as written, whatever operation
+        // holds it now: what is stored under one number always adds up to one amount (the
+        // operations sharing a number share an amount), so nothing is ever counted twice.
+        let capital_key = format!("{key}:capital");
+        let interest_key = format!("{key}:interest");
+        if stored.contains(&capital_key) || stored.contains(&interest_key) {
+            continue;
+        }
         let label = display_name_or(&op.label, super::sync::PROVIDER);
         let mut amount = op.amount_eur;
         let mut kind = hint(op);
         if op.kind == "REPAYMENT" {
-            let capital_key = format!("{key}:capital");
-            let interest_key = format!("{key}:interest");
-            if stored.contains(&capital_key) || stored.contains(&interest_key) {
-                // Allocated by an earlier read: what was written stands, whatever the schedule
-                // says now, and nothing is added on top of it.
-                continue;
-            }
             // A repayment already stored whole stays so (and is skipped as stored).
             let capital = if settled.contains(&index) {
                 None
@@ -1129,5 +1131,53 @@ mod tests {
                 .collect();
             assert_eq!(described, ["INCOME_TAX ir"], "ids {s_id}/{p_id}");
         }
+    }
+
+    #[test]
+    fn a_pending_twin_of_another_kind_taking_an_interest_only_number_adds_no_amount() {
+        let repayment = ranked("rep", 5, "9.99");
+        let gift = |succeeded: bool| WalletOperation {
+            succeeded,
+            status: if succeeded { "Réussi" } else { "En cours" }.to_owned(),
+            ..op("gift", "GIFT_CODE", "9.99", "2026-11-24T08:35:26+01:00")
+        };
+        let schedule = [line(5, "9.99", "0")];
+        // The repayment is stored as interest only while the gift code is pending.
+        let first = [gift(false), repayment.clone()];
+        let rows = transactions(&first, &schedule, &none());
+        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        let written: Decimal = rows.iter().filter_map(|r| r.amount).sum();
+        assert_eq!(written, Decimal::from_str("9.99").unwrap());
+        // The gift code goes through: only its own 9.99 may be new.
+        let second = [gift(true), repayment];
+        let new: Decimal = transactions(&second, &schedule, &stored)
+            .iter()
+            .filter(|r| !stored.contains(r.external_id.as_ref().unwrap()))
+            .filter_map(|r| r.amount)
+            .sum();
+        assert_eq!(new, Decimal::from_str("9.99").unwrap());
+    }
+
+    #[test]
+    fn a_pending_twin_of_another_kind_taking_a_capital_only_number_adds_no_amount() {
+        let repayment = ranked("rep", 6, "50.00");
+        let other = |succeeded: bool| WalletOperation {
+            succeeded,
+            status: if succeeded { "Réussi" } else { "En cours" }.to_owned(),
+            ..op("other", "OTHER", "50.00", "2026-11-24T08:35:26+01:00")
+        };
+        // All capital: the repayment is stored as `:capital` only.
+        let schedule = [line(6, "50.00", "50.00")];
+        let first = [other(false), repayment.clone()];
+        let rows = transactions(&first, &schedule, &none());
+        assert_eq!(rows.len(), 1);
+        let stored: HashSet<String> = rows.iter().filter_map(|r| r.external_id.clone()).collect();
+        let second = [other(true), repayment];
+        let new: Decimal = transactions(&second, &schedule, &stored)
+            .iter()
+            .filter(|r| !stored.contains(r.external_id.as_ref().unwrap()))
+            .filter_map(|r| r.amount)
+            .sum();
+        assert_eq!(new, Decimal::from_str("50.00").unwrap());
     }
 }
