@@ -229,9 +229,9 @@ describe('CategorizeTab — one gesture', () => {
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText('budget.categorize.ruleHint')).toBeInTheDocument()
     expect(mocks.usePreviewRule).toHaveBeenCalledWith('KEYWORDS_ALL', 'sncf voyageurs')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'budget.rule.matchAny' }))
-    expect(await within(dialog).findByText('Voyageurs du Monde')).toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'budget.rule.createRule' }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'budget.rule.matchAny' }))
+    expect(await within(dialog).findByRole('checkbox', { name: /Voyageurs du Monde/ })).toBeChecked()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'budget.rule.confirm' }))
 
     expect(mocks.categorizeMutate).toHaveBeenCalledWith(
       {
@@ -270,25 +270,37 @@ describe('CategorizeTab — one gesture', () => {
     expect(screen.getByText('budget.categorize.emptyHint')).toBeInTheDocument()
   })
 
-  it('offers a search only past a handful of rows, and listens to the window once for all rows', () => {
-    const addSpy = vi.spyOn(window, 'addEventListener')
-    try {
-      state.txs = [tx({ id: 1 }), tx({ id: 2 }), tx({ id: 3 })]
-      const { unmount } = renderTab()
-      expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
-      unmount()
+  it('offers a search only past a handful of rows', () => {
+    state.txs = [tx({ id: 1 }), tx({ id: 2 }), tx({ id: 3 })]
+    const { unmount } = renderTab()
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    unmount()
 
-      addSpy.mockClear()
-      state.txs = [1, 2, 3, 4, 5].map((id) => tx({ id, merchantLabel: `Shop ${id}` }))
-      renderTab()
-      expect(screen.getByRole('searchbox')).toBeInTheDocument()
-      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'shop 4' } })
-      expect(screen.getByText('Shop 4')).toBeInTheDocument()
-      expect(screen.queryByText('Shop 2')).not.toBeInTheDocument()
-      expect(addSpy.mock.calls.filter(([event]) => event === 'resize')).toHaveLength(1)
-    } finally {
-      addSpy.mockRestore()
-    }
+    state.txs = [1, 2, 3, 4, 5].map((id) => tx({ id, merchantLabel: `Shop ${id}` }))
+    renderTab()
+    expect(screen.getByRole('searchbox')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'shop 4' } })
+    expect(screen.getByText('Shop 4')).toBeInTheDocument()
+    expect(screen.queryByText('Shop 2')).not.toBeInTheDocument()
+  })
+
+  it('hands the focus to the first operation left once the rule dialog closes', async () => {
+    state.txs = [tx(), tx({ id: 9003, merchantLabel: 'Boulangerie', counterparty: 'BOULANGERIE' })]
+    mocks.usePreviewRule.mockReturnValue({ data: undefined, isPending: true, isFetching: false, isError: false })
+    renderTab()
+    await file('SNCF', 'Transport')
+    const [, options] = lastFiledNotice()
+
+    // The notice's button holds the focus when it opens the dialog, then leaves with the notice.
+    const notice = document.createElement('button')
+    document.body.append(notice)
+    notice.focus()
+    act(() => options.cancel.onClick())
+    notice.remove()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.cancel' }))
+
+    await waitFor(() => expect(document.activeElement?.closest('[data-tx]')).toHaveAttribute('data-tx', '9003'))
+    expect(document.activeElement).toHaveAttribute('aria-haspopup', 'listbox')
   })
 
   it('cleans raw English Trade Republic titles and strips UUIDs/IBANs in French', () => {

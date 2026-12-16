@@ -13,25 +13,11 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import type { SelectorOptionType } from '@astryxdesign/core/Selector'
 import { ArrowsClockwise, GearSix, MagnifyingGlass, SlidersHorizontal, Sparkle, Tray } from '@phosphor-icons/react'
 import { toast } from 'sonner'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
-import { RuleWordPicker } from '@/components/budget/RuleWordPicker'
+import { RuleDialog, type RulePayload } from '@/components/budget/RuleDialog'
 import {
   useBudgetSettings,
   useCategories,
@@ -48,16 +34,10 @@ import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { buildBackState } from '@/lib/back-navigation'
 import { localeFromLanguage } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
-import type { Category, RuleMatchType, UncategorizedTransaction } from '@/types/api'
+import type { Category, UncategorizedTransaction } from '@/types/api'
 import { BUDGET_SETTINGS_PATH } from './budget-nav'
 import { CategoryPicker } from './CategoryPicker'
 import { UNDO_TOAST_MS, categoryOptions, shortDay } from './operations'
-
-type RulePayload = {
-  pattern: string
-  matchType: RuleMatchType
-  applyToIds: number[]
-}
 
 /** The operation just filed, and where: what "Create a rule" in its notice is about. */
 type RuleTarget = { tx: UncategorizedTransaction; label: string; category: Category }
@@ -119,20 +99,6 @@ function formatTransactionDisplay(raw: string, lang: string): { title: string; d
 /** The bank's wording a row is read from, and the one a rule is built from. */
 function rawLabelOf(tx: UncategorizedTransaction): string {
   return tx.merchantLabel || tx.counterparty || tx.description
-}
-
-function useIsMobile() {
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
-  )
-  useEffect(() => {
-    function onResize() {
-      setIsMobile(window.innerWidth < 768)
-    }
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-  return isMobile
 }
 
 interface InboxRowProps {
@@ -206,7 +172,6 @@ export function CategorizeTab({ leading }: { leading?: ReactNode }) {
   const { mutateAsync: categorizeMany } = useCategorizeMany()
   const learnRule = useCategorize()
   const logoUrlFor = useMerchantLogoUrl()
-  const isMobile = useIsMobile()
   // No switch: configuring a provider is what makes the action available, and the job only runs
   // when the member picks it from this menu.
   const canRunAi = settings?.aiAvailable === true
@@ -329,15 +294,21 @@ export function CategorizeTab({ leading }: { leading?: ReactNode }) {
   }, [learnRule, ruleTarget, t])
 
   const closeRule = useCallback(() => setRuleTarget(null), [])
-  // The notice that opened the dialog is gone when it closes, so the focus would fall back to the
-  // page: it goes to the first operation still to classify instead.
-  const returnFocus = useCallback((event: Event) => {
-    event.preventDefault()
-    listRef.current?.querySelector<HTMLElement>('[aria-haspopup="listbox"]')?.focus()
-  }, [])
-  const onRuleOpenChange = useCallback((open: boolean) => {
-    if (!open) setRuleTarget(null)
-  }, [])
+  // The notice that opened the dialog is gone when it closes, so the focus the dialog hands back
+  // would fall to the page: it goes to the first operation still to classify instead. A frame
+  // later, once the dialog has given its own focus back.
+  const hadRule = useRef(false)
+  useEffect(() => {
+    const open = ruleTarget != null
+    const closed = hadRule.current && !open
+    hadRule.current = open
+    if (!closed) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return
+      listRef.current?.querySelector<HTMLElement>('[aria-haspopup="listbox"]')?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [ruleTarget])
 
   useEffect(() => {
     const running = aiStatus.data?.running
@@ -412,15 +383,10 @@ export function CategorizeTab({ leading }: { leading?: ReactNode }) {
   const showSearch = !isLoading && !isError && (txs?.length ?? 0) > 3
   const remaining = (txs ?? []).filter((tx) => !hidden.has(tx.id)).length
 
-  const rulePicker = ruleTarget && (
-    <RuleWordPicker
-      key={ruleTarget.tx.id}
-      label={rawLabelOf(ruleTarget.tx)}
-      onConfirm={confirmRule}
-      onClose={closeRule}
-    />
+  const ruleSource = useMemo(
+    () => ruleTarget && { id: ruleTarget.tx.id, label: rawLabelOf(ruleTarget.tx), category: ruleTarget.category.name },
+    [ruleTarget],
   )
-  const ruleHint = ruleTarget && t('budget.categorize.ruleHint', { category: ruleTarget.category.name })
 
   return (
     <div className="flex flex-col gap-4">
@@ -501,27 +467,7 @@ export function CategorizeTab({ leading }: { leading?: ReactNode }) {
         </Card>
       )}
 
-      {isMobile ? (
-        <Sheet open={ruleTarget != null} onOpenChange={onRuleOpenChange}>
-          <SheetContent side="bottom" className="max-h-[90dvh] overflow-x-hidden overflow-y-auto px-4 pt-4 pb-6" onCloseAutoFocus={returnFocus}>
-            <SheetHeader className="mb-4 p-0">
-              <SheetTitle>{t('budget.categorize.createRule')}</SheetTitle>
-              <SheetDescription>{ruleHint}</SheetDescription>
-            </SheetHeader>
-            {rulePicker}
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <Dialog open={ruleTarget != null} onOpenChange={onRuleOpenChange}>
-          <DialogContent className="sm:max-w-xl" onCloseAutoFocus={returnFocus}>
-            <DialogHeader>
-              <DialogTitle>{t('budget.categorize.createRule')}</DialogTitle>
-              <DialogDescription>{ruleHint}</DialogDescription>
-            </DialogHeader>
-            {rulePicker}
-          </DialogContent>
-        </Dialog>
-      )}
+      <RuleDialog source={ruleSource} isPending={learnRule.isPending} onConfirm={confirmRule} onClose={closeRule} />
     </div>
   )
 }

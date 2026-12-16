@@ -20,6 +20,8 @@ import type {
   RecurringActivity,
   RecurringOccurrence,
   RecurringSeries,
+  RuleMatchType,
+  RulePreviewResponse,
   SpendingByCategoryResponse,
   SpendingDetailResponse,
   Transaction,
@@ -487,6 +489,9 @@ function isTransfer(tx: Transaction): boolean {
 const categoryById = (id: number | null | undefined): Category | undefined =>
   id == null ? undefined : mockCategories.find((c) => c.id === id)
 
+/** The rows a member filed by hand in this session. */
+let manuallyFiled = new Set<number>()
+
 /**
  * Files a transaction under a category as `PUT /transactions/{id}/category` does: the ledger row
  * takes the category and leaves the review inbox, so every view that reads the ledger follows.
@@ -494,13 +499,42 @@ const categoryById = (id: number | null | undefined): Category | undefined =>
  * transaction or category changes nothing and returns false.
  */
 /** `null` puts the row back in the review inbox, as the real endpoint does to undo a choice. */
-export function categorizeDemoTransaction(id: number, categoryId: number | null): boolean {
+export function categorizeDemoTransaction(id: number, categoryId: number | null, byHand = true): boolean {
   const category = categoryId == null ? null : categoryById(categoryId)
   if (category === undefined || !mockLedger.some((tx) => tx.id === id)) return false
   mockLedger = mockLedger.map((tx) => (tx.id === id
     ? { ...tx, category: category?.name ?? null, categoryId: category?.id ?? null }
     : tx))
+  // As `category_manual` on the server: a member's own choice, which no rule moves; a row put
+  // back among the ones to classify, or filed by a rule, is fair game again.
+  manuallyFiled = new Set(manuallyFiled)
+  if (byHand && category) manuallyFiled.add(id)
+  else manuallyFiled.delete(id)
   return true
+}
+
+/**
+ * `POST /categorization-rules/preview` over the ledger: the rows whose label holds every word
+ * (`KEYWORDS_ALL`) or one of them (`KEYWORDS_ANY`), newest first and at most 200 listed, as the
+ * server does. Rows filed by hand are left out, since the rule would not move them.
+ */
+export function previewDemoRule(matchType: RuleMatchType, pattern: string): RulePreviewResponse {
+  const words = pattern.toLowerCase().split(/\s+/).filter(Boolean)
+  const matches = words.length === 0 ? [] : mockLedger.filter((tx) => {
+    if (manuallyFiled.has(tx.id)) return false
+    const text = `${tx.merchantLabel ?? ''} ${tx.description}`.toLowerCase()
+    return matchType === 'KEYWORDS_ANY' ? words.some((w) => text.includes(w)) : words.every((w) => text.includes(w))
+  })
+  return {
+    matchCount: matches.length,
+    transactions: matches.slice(0, 200).map((tx) => ({
+      id: tx.id,
+      date: tx.date,
+      label: tx.merchantLabel ?? tx.description,
+      amount: tx.amount,
+      currentCategoryName: tx.category ?? null,
+    })),
+  }
 }
 
 function ledgerIn(period: CashflowPeriod): Transaction[] {
