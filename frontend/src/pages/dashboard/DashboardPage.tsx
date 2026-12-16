@@ -1,6 +1,5 @@
 import { Suspense, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation } from 'react-router'
 import { Button as AstryxButton } from '@astryxdesign/core/Button'
 import { Card as AstryxCard } from '@astryxdesign/core/Card'
 import { Icon } from '@astryxdesign/core/Icon'
@@ -10,40 +9,21 @@ import { Text } from '@astryxdesign/core/Text'
 import { useDashboard } from '@/features/dashboard/hooks'
 import { useBankSyncStatus } from '@/features/sync/hooks'
 import { useUncategorized } from '@/features/budget/hooks'
-import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { DistributionPie } from '@/components/shared/DistributionPie'
 import { ErrorState } from '@/components/shared/ErrorState'
-import { HoldingsCard } from '@/components/shared/HoldingsCard'
-import { LiabilitiesCard } from '@/components/shared/LiabilitiesCard'
-import { RealEstateSummaryCard } from '@/components/property/RealEstateSummaryCard'
 import { lazyWithRetry } from '@/lib/chunk-reload'
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardAction,
-} from '@/components/ui/card'
-import {
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemFooter,
-  ItemGroup,
-} from '@/components/ui/item'
-import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
 import { ArrowsClockwise, Plus } from '@phosphor-icons/react'
+import { AllocationCard } from './AllocationCard'
 import { FavouriteAccounts } from './FavouriteAccounts'
+import { GoalsCard } from './GoalsCard'
 import { HOME_RANGES, pnlFromDate, type HomeRange } from './home-period'
 import { buildTodo } from './home-todo'
+import { LiabilitiesCard } from './LiabilitiesCard'
 import { MonthCard } from './MonthCard'
 import { TodoCard } from './TodoCard'
 import { WealthCard } from './WealthCard'
 import { EXCLUDED_FINANCIAL, type WealthMode } from './wealth-mode'
-import { buildBackState } from '@/lib/back-navigation'
-import { formatPercent, toLocalIsoDate } from '@/lib/utils'
+import { toLocalIsoDate } from '@/lib/utils'
 
 const AddAccountModal = lazyWithRetry(() =>
   import('@/components/shared/AddAccountModal').then((m) => ({ default: m.AddAccountModal })),
@@ -64,7 +44,6 @@ const SIDE_CELL =
 
 export function DashboardPage() {
   const { t } = useTranslation()
-  const location = useLocation()
   // One "today" for the page's life, so the period, the cards and their tests agree on it.
   const [now] = useState(() => new Date())
   const [showSyncModal, setShowSyncModal] = useState(false)
@@ -84,17 +63,13 @@ export function DashboardPage() {
     [data],
   )
 
-  // Distribution shown beside the hero: in financial mode it mirrors the same
-  // filter as the headline value and the history curve, so the donut never
-  // shows a category the figure excludes. Percentages are recomputed over the
-  // filtered total — the backend shares cover the whole portfolio.
+  // In financial mode the allocation mirrors the figure's filter, so it never shows a group the
+  // figure leaves out. Its shares are worked out over what remains.
   const displayDistribution = useMemo(() => {
     if (!data) return []
-    if (wealthMode !== 'financial') return data.distribution
-    const filtered = data.distribution.filter(d => !EXCLUDED_FINANCIAL.has(d.accountType))
-    const total = filtered.reduce((s, d) => s + d.balanceEur, 0)
-    if (total <= 0) return filtered.map(d => ({ ...d, percentage: 0 }))
-    return filtered.map(d => ({ ...d, percentage: (d.balanceEur / total) * 100 }))
+    return wealthMode === 'financial'
+      ? data.distribution.filter(d => !EXCLUDED_FINANCIAL.has(d.accountType))
+      : data.distribution
   }, [data, wealthMode])
 
   const syncLabel = t('dashboard.syncAccounts')
@@ -168,6 +143,11 @@ export function DashboardPage() {
     today: toLocalIsoDate(now),
   })
 
+  // The bottom row: allocation and goals always, debts when there are any. Three cards share
+  // the wide grid in thirds and two in halves; on two columns the debts take a row of their own.
+  const hasDebts = data.liabilities.length > 0
+  const bottomCell = hasDebts ? '@min-[65rem]:col-span-4' : '@min-[65rem]:col-span-6'
+
   return (
     <div className="@container space-y-6">
       {header}
@@ -207,97 +187,19 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <FavouriteAccounts holdingAccountIds={holdingAccountIds} pnlFromDate={pnlFromDate(range, now)} />
+      <FavouriteAccounts holdingAccountIds={holdingAccountIds} pnlFromDate={pnlFromDate(range, now)} range={range} />
 
-      <DistributionPie data={displayDistribution} />
-
-      {/* Property wealth: gross, mortgage debt and the equity between them. Renders nothing
-          when the member owns no visible property or SCPI. */}
-      {data.assets.some(d => d.accountType === 'REAL_ESTATE' || d.accountType === 'SCPI') && (
-        <RealEstateSummaryCard />
-      )}
-
-      {/* Goals section */}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('dashboard.goals')}</CardTitle>
-          {data.goalSummaries.length > 0 && (
-            <CardAction>
-              <Button variant="outline" size="sm" asChild>
-                <Link to="/goals">
-                  <Plus />
-                  {t('dashboard.newGoal')}
-                </Link>
-              </Button>
-            </CardAction>
-          )}
-        </CardHeader>
-        <CardContent>
-          {data.goalSummaries.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('dashboard.noGoals')}</p>
-          ) : (
-            <ItemGroup className="gap-3">
-              {/* Savings targets only — the backend already filters recurring plans out of
-                  goalSummaries, and this card is built entirely around a completion percentage. */}
-              {data.goalSummaries
-                .filter((g) => g.percentComplete != null && g.targetAmount != null)
-                .sort((a, b) => (b.percentComplete ?? 0) - (a.percentComplete ?? 0))
-                .slice(0, 3)
-                .map((goal) => (
-                <Link
-                  key={goal.id}
-                  to={`/goals/${goal.id}`}
-                  state={buildBackState(location)}
-                  className="block rounded-xl transition-colors hover:bg-muted/70"
-                >
-                  <Item
-                    variant="muted"
-                    className="flex-col items-stretch rounded-xl px-4 py-3 gap-4 cursor-pointer"
-                  >
-                    <ItemContent className="gap-3">
-                      <ItemDescription className="cn-font-heading text-sm font-semibold text-foreground">
-                        {goal.name}
-                      </ItemDescription>
-                      <CurrencyDisplay
-                        value={goal.currentTotal}
-                        className="text-3xl font-semibold tabular-nums"
-                      />
-                      <Progress value={goal.percentComplete ?? 0} />
-                    </ItemContent>
-                    <ItemFooter>
-                      <span className="text-sm text-muted-foreground">
-                        {formatPercent(goal.percentComplete ?? 0, { fractionDigits: 0 })} {t('dashboard.achieved')}
-                      </span>
-                      <CurrencyDisplay
-                        value={goal.targetAmount ?? 0}
-                        className="text-sm font-medium tabular-nums"
-                      />
-                    </ItemFooter>
-                  </Item>
-                </Link>
-              ))}
-              {data.goalSummaries.length > 3 && (
-                <Button variant="ghost" size="sm" className="w-full" asChild>
-                  <Link to="/goals">
-                    {t('dashboard.otherGoals', { count: data.goalSummaries.length - 3 })}
-                  </Link>
-                </Button>
-              )}
-            </ItemGroup>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Liabilities overview */}
-      {data.liabilities.length > 0 && (
-        <LiabilitiesCard
-          liabilities={data.liabilities}
-          totalMonthlyPayment={data.totalMonthlyPayment ?? null}
-        />
-      )}
-
-      {/* Holdings overview */}
-      <HoldingsCard />
+      {/* Real estate, SCPI and the list of positions left this page for Accounts, where the
+          properties and the investment accounts are listed. */}
+      <div className={TOP_GRID}>
+        <div className={bottomCell}><AllocationCard items={displayDistribution} /></div>
+        <div className={bottomCell}><GoalsCard goals={data.goalSummaries} /></div>
+        {hasDebts && (
+          <div className={`@2xl:col-span-2 ${bottomCell}`}>
+            <LiabilitiesCard liabilities={data.liabilities} />
+          </div>
+        )}
+      </div>
 
       {/* Sync all modal (mounted only while open or finishing an in-modal sync) */}
       {mountSyncModal && (

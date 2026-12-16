@@ -62,59 +62,39 @@ No `LoanAmortizationService.compute()` call — full schedule computation is too
 
 ### 3. Frontend — `LiabilitiesCard` component
 
-**File:** `frontend/src/components/shared/LiabilitiesCard.tsx`
+**File:** `frontend/src/pages/dashboard/LiabilitiesCard.tsx` (moved from `components/shared/`
+in the 2026-12 redesign: only the home page uses it)
 
-**Props:** `liabilities: DashboardLiability[]`, `totalMonthlyPayment?: number | null`
+**Props:** `liabilities: DashboardLiability[]`. The totals left the card: the wealth card's
+balance-sheet row shows what the member owes and repays each month.
 
-**Layout (shadcn `Card`):**
-```
-<Card>
-  <CardHeader>
-    <CardTitle>Liabilities</CardTitle>
-    <CardDescription>
-      Total: −X € · Y €/month   ← totalMonthlyPayment shown only if non-null
-    </CardDescription>
-  </CardHeader>
-  <CardContent>
-    <ItemGroup>
-      {liabilities.map(loan => <LoanRow loan={loan} />)}
-    </ItemGroup>
-  </CardContent>
-</Card>
-```
+**Layout (Astryx `Card` and `List`):** a title, then one row per debt, linked to its account,
+with the outstanding amount at the end in neutral ink (a mortgage being repaid is not an alarm).
 
 **Row detail, chosen by `accountType`:**
 - `CREDIT_CARD` → `CardStatement`:
   ```
-  [dot] Name                          −X €
-  Amount due 912,40 € · Due 5 November 2026
+  Name                                X €
+  Amount due 912,40 € · Debited on 5 November 2026
   ```
-  Each half renders only when known; with neither, the row is the name and balance alone.
+  Each half renders only when known; with neither, the row is the name and amount alone.
 - Anything else → `LoanProgress`.
 - Configured loan (`percentPaid != null`):
   ```
-  [dot] Name                          −X €
-  [====------] 32% · 1 050 €/month
+  Name                                X €
+  [====------]
+  32 % repaid · 1 050 € a month
   ```
-  - Progress bar: shadcn `<Progress value={percentPaid} />`
-  - Monthly + percent on the same row as the bar
+  - Progress bar: Astryx `ProgressBar`, its label naming the loan for screen readers
+  - The monthly payment only when the loan has one
 - Unconfigured loan:
   ```
-  [dot] Name                          −X €
-  ⓘ Parameters not configured
+  Name                                X €
+  Parameters not configured
   ```
-  - The `ⓘ` is a 13px circle with `border: 1px solid muted`, text `text-muted-foreground/40`, italic — not a button, not a link.
 
-**Placement in `DashboardPage.tsx`:**
-```tsx
-{data.liabilities.length > 0 && (
-  <LiabilitiesCard
-    liabilities={data.liabilities}
-    totalMonthlyPayment={data.totalMonthlyPayment ?? null}
-  />
-)}
-```
-Inserted between the Goals card and `<HoldingsCard />`.
+**Placement:** the bottom row of the home page, beside the allocation and goals cards, when
+`data.liabilities.length > 0` ([home-page.md](./home-page.md)).
 
 ### 4. TypeScript types
 
@@ -141,8 +121,8 @@ DashboardData arrives with enriched liabilities
 LiabilitiesCard renders if liabilities.length > 0
   └─ per entry:
        CREDIT_CARD          → amount due / due date when known, else nothing
-       percentPaid != null  → Progress + monthly
-       percentPaid == null  → balance + hint
+       percentPaid != null  → ProgressBar + share repaid + monthly
+       percentPaid == null  → amount + hint
 ```
 
 ## Key files
@@ -151,8 +131,8 @@ LiabilitiesCard renders if liabilities.length > 0
 |------|--------|
 | `frontend/src/i18n/locales/fr.json` | Rename key `netWorthChange` → `portfolioPerformance` |
 | `frontend/src/i18n/locales/en.json` | Same |
-| `frontend/src/pages/dashboard/DashboardPage.tsx` | Add `<LiabilitiesCard>` between Goals and Holdings |
-| `frontend/src/components/shared/LiabilitiesCard.tsx` | New component |
+| `frontend/src/pages/dashboard/DashboardPage.tsx` | Renders `<LiabilitiesCard>` in the bottom row |
+| `frontend/src/pages/dashboard/LiabilitiesCard.tsx` | The card |
 | `frontend/src/types/api.ts` | Extend `DashboardData` and liabilities entry |
 | `DashboardSummaryDto.java` | Add `totalMonthlyPayment`, extend liability DTO |
 | `backend-rs/src/accounts/dashboard.rs` | Fetch debts, enrich liability entries |

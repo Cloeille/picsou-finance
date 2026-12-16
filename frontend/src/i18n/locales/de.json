@@ -119,8 +119,6 @@
     "invested": "Investiertes Kapital",
     "marketsClosed": "Die Märkte sind geschlossen — keine Intraday-Daten verfügbar",
     "noHistoryForRange": "Kein Verlauf für diesen Zeitraum",
-    "distribution": "Verteilung",
-    "accountsLabel": "Konten",
     "ranges": {
       "24H": "24H",
       "7D": "7T",
@@ -130,11 +128,15 @@
       "1Y": "1J",
       "ALL": "Alle"
     },
-    "allocation": "Allokation",
+    "allocation": {
+      "title": "Aufteilung",
+      "helpLabel": "Was die Aufteilung zählt",
+      "help": "Dein Vermögen nach Kontoart, wie unter Konten, ohne Schulden und ohne Geld, das du verliehen hast. Im Modus Finanziell zählt sie dieselben Konten wie die Zahl.",
+      "empty": "Kein Vermögen in dieser Ansicht."
+    },
     "goals": "Ziele",
     "goalsDescription": "Aktive Sparziele",
     "noGoals": "Keine Ziele definiert",
-    "newGoal": "Neues Ziel",
     "achieved": "erreicht",
     "otherGoals_one": "{{count}} weiteres Ziel",
     "otherGoals_other": "{{count}} weitere Ziele",
@@ -144,16 +146,9 @@
     "allHoldings": "Alle",
     "shares": "Anteile",
     "totalLiabilities": "Summe der Verbindlichkeiten",
-    "evolution": {
-      "net": "Entwicklung des Nettovermögens",
-      "gross": "Entwicklung des Bruttovermögens",
-      "financial": "Entwicklung des Finanzvermögens"
-    },
     "portfolioPerformance": "portfolio performance",
     "favouriteAccounts": "Favorisierte Konten",
     "liabilities": "Verbindlichkeiten",
-    "monthlyPayment": "Monatliche Rate",
-    "perMonthSuffix": "/Monat",
     "loanParamsUnconfigured": "Parameter nicht konfiguriert",
     "amountDue": "Fälliger Betrag",
     "dueOn": "Fällig am {{date}}",
@@ -169,7 +164,6 @@
       "1Y": "Letzte 12 Monate",
       "ALL": "Gesamter Verlauf"
     },
-    "distributionTitle": "Kontoverteilung",
     "period": "Zeitraum",
     "periods": {
       "1M": "1M",
@@ -190,7 +184,7 @@
       "financial": "Finanziell"
     },
     "modeHelpLabel": "Was umfasst dieser Betrag?",
-    "modeHelp": "Netto: alles, was du besitzt, abzüglich deiner Schulden. Brutto: ohne die Schulden abzuziehen. Finanziell: das angelegte Geld, ohne Girokonten und Immobilien.",
+    "modeHelp": "Netto: alles, was du besitzt, abzüglich deiner Schulden. Brutto: ohne die Schulden abzuziehen. Finanziell: das angelegte Geld, SCPI inklusive, ohne Girokonten, Immobilien, Edelmetalle, verliehenes Geld und „Sonstiges“-Konten.",
     "owned": "Du besitzt",
     "owed": "Du schuldest",
     "repayments": "Kreditraten",
@@ -220,6 +214,18 @@
       "over": "Du hast in diesem Zyklus {{amount}} mehr ausgegeben als eingenommen.",
       "empty": "In diesem Zyklus gibt es noch keine Buchungen.",
       "error": "Das Budget dieses Monats konnte nicht geladen werden."
+    },
+    "goalsCard": {
+      "all": "Alle ansehen",
+      "onTrack": "Im Plan",
+      "late": "Im Rückstand",
+      "progressLabel": "Fortschritt von {{name}}",
+      "progress": "{{current}} von {{target}}"
+    },
+    "debts": {
+      "repaidLabel": "Tilgung von {{name}}",
+      "repaid": "{{share}} getilgt",
+      "repaidMonthly": "{{share}} getilgt · {{amount}} im Monat"
     }
   },
   "accounts": {

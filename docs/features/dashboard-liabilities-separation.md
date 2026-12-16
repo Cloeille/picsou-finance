@@ -44,20 +44,20 @@ data-model change — but the dashboard now separates four readings: **assets**,
   period, not a portfolio performance: the curve plots wealth. When there is
   debt, the card lists what the member owns, owes and repays each month
   ([home-page.md](./home-page.md)).
-- `NetWorthChart` (account pages) titles its card by mode
-  (`dashboard.evolution.net|gross|financial`). Its tooltip's performance row
-  reads the backend `pnl` field of each `NetWorthPoint` instead of recomputing
+- `NetWorthChart` (account pages): its tooltip's performance row reads the
+  backend `pnl` field of each `NetWorthPoint` instead of recomputing
   `total − invested` client-side, and displays only the signed, color-coded
   amount without a visible "Gain / Loss" label (keeping
   `dashboard.portfolioPerformance` as screen-reader-only text). Intraday points
   carry no `pnl` → the row is omitted on the 24H range.
-- `LiabilitiesCard` renders `data.liabilities` — each loan's name, outstanding
-  amount in red, and its **repayment progress**: a `percentPaid` bar plus the
-  monthly payment when the loan's `Debt` row supplies them, or an "unconfigured"
-  hint otherwise. A credit card shows its amount due and payment date instead,
-  when known. The header sums `totalMonthlyPayment`. Rendered when
-  `data.liabilities.length > 0`. Full card spec:
-  [dashboard-liabilities-card.md](./dashboard-liabilities-card.md).
+- `LiabilitiesCard` (home page) renders `data.liabilities` — each debt's name
+  and outstanding amount in neutral ink, linked to its account, and a loan's
+  **repayment progress**: a `percentPaid` bar with the share repaid and the
+  monthly payment when the loan's `Debt` row supplies them, or an
+  "unconfigured" hint otherwise. A credit card shows its amount due and payment
+  date instead, when known. The totals (owed, repaid each month) sit in the
+  wealth card's balance-sheet row. Rendered when `data.liabilities.length > 0`.
+  Full card spec: [dashboard-liabilities-card.md](./dashboard-liabilities-card.md).
 
 ### Key files
 
@@ -71,7 +71,7 @@ data-model change — but the dashboard now separates four readings: **assets**,
 - `frontend/src/pages/dashboard/WealthCard.tsx` — mode-dependent title, the
   owned / owed / repaid row; `DashboardPage.tsx` renders `LiabilitiesCard`
 - `frontend/src/components/shared/NetWorthChart.tsx` — tooltip reads row `pnl`
-- `frontend/src/components/shared/LiabilitiesCard.tsx` — liabilities list
+- `frontend/src/pages/dashboard/LiabilitiesCard.tsx` — liabilities list
 - `frontend/src/demo/data/dashboard.ts` — demo mock ships one loan and the demo
   credit card so demo mode exercises both row kinds
 

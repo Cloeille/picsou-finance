@@ -36,8 +36,11 @@ account included.
   negative for loans) in the reference currency and, for an account the dashboard marks
   `hasHoldings`, the PnL over the page's period (`pnlFromDate`: `/history/pnl` for that one
   account from the period's first day, live PnL for `ALL`, a loading skeleton while fetching, a
-  dash when unknown). No pinned account, no section; on fetch failure,
-  an error state with retry is shown.
+  dash when unknown), followed by the period's name ("over 12 months"). The amount is in
+  neutral ink, a loan's included: a debt being repaid is not an alarm, and the PnL keeps the
+  gain and loss colours. Each card is an Astryx `ClickableCard`, one to three columns by the
+  page's width. No pinned account, no section; on fetch failure, an error state with retry is
+  shown.
 
 ## Known limits
 

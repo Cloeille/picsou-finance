@@ -22,7 +22,7 @@ Those statements add no dates to the chart. Live valuations replace any point fo
 - In the default **net worth** mode for `1M`, `3M` and `1Y`, `WealthCard` filters `data.netWorthHistory` client-side (`pointsInRange`) and disables the separate `useHistory` query — eliminating a redundant `/api/history` round-trip on initial load and making range switches instant without unmounting the page.
 - `useHistory` is only enabled when the chart needs data outside that 12-month net-worth window: `ALL` (1200 months), or a filtered wealth mode (`gross` / `financial`). Both `useHistory` and `usePnl` preserve previous data across range changes for the same account set (`placeholderData`) so switching ranges never flashes a skeleton or bleeds another account's values.
 - The home page no longer offers 24 hours, 7 days or the year to date: on a household's wealth they show noise. `NetWorthChart` and its `TimeRangeSelector`, intraday included, stay on an account's own page.
-- `RealEstateSummaryCard` is gated to members who have at least one visible `REAL_ESTATE` or `SCPI` account, and `usePortfolio` reuses the shared `['accounts']` TanStack Query cache via `fetchQuery` instead of firing a duplicate `GET /api/accounts`.
+- `RealEstateSummaryCard` left the home page in the 2026-12 redesign: the Accounts page shows it under its Real estate filter, only when that filter lists an account. `usePortfolio` reuses the shared `['accounts']` TanStack Query cache via `fetchQuery` instead of firing a duplicate `GET /api/accounts`.
 
 ### Key files
 
@@ -50,11 +50,11 @@ User clicks "3 mois" → DashboardPage.setRange('3M')
   ↓
 The change, the curve and the pinned accounts' performance follow
   ↓
-Distribution and goals: unaffected by range (no range dependency).
-In financial wealth mode the distribution donut additionally mirrors the
+Allocation, goals and debts: unaffected by range (no range dependency).
+In financial wealth mode the allocation card additionally mirrors the
 figure's filter (checking, loans, real estate, physical precious metals, peer
-loans and OTHER excluded), so the donut never shows a category the figure
-excludes. A peer loan never reaches the donut (the backend keeps it out of
+loans and OTHER excluded), so the allocation never shows an account the figure
+excludes. A peer loan never reaches the allocation (the backend keeps it out of
 `distribution`); the figure and the curve read `assets`, where the same filter
 drops it.
 ```
@@ -79,12 +79,6 @@ fewer than two readings in the period, no change is shown and no curve is drawn.
 `total` only; `NetWorthChart`, used on account pages, still draws the dashed invested line and the
 signed performance row in its tooltip when `invested` is present.
 
-## Chart row layout
-
-`DistributionPie` keeps both tab panels inside the same bounded content area: the pie legend
-scrolls if needed, and the allocation treemap fills the available height, so the card does not
-grow when the user switches between "Distribution" and "Allocation".
-
 ## Technical choices
 
 | Choice | Why | Rejected alternative |
@@ -104,7 +98,7 @@ grow when the user switches between "Distribution" and "Allocation".
 
 ## Tests
 
-Covered by `frontend/src/pages/dashboard/DashboardPage.test.tsx` (range isolation, `netWorthHistory` reuse, the change over the period, `RealEstateSummaryCard` gating), `home-period.test.ts` (period starts in local time) and `frontend/src/features/accounts/hooks.test.tsx` (`usePortfolio` cache deduplication, `useHistory`/`usePnl` range-only `placeholderData`).
+Covered by `frontend/src/pages/dashboard/DashboardPage.test.tsx` (range isolation, `netWorthHistory` reuse, the change over the period, the allocation's financial filter), `home-period.test.ts` (period starts in local time) and `frontend/src/features/accounts/hooks.test.tsx` (`usePortfolio` cache deduplication, `useHistory`/`usePnl` range-only `placeholderData`).
 
 ## Links
 

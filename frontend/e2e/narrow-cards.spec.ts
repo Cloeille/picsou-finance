@@ -14,6 +14,12 @@ async function open(page: Page, path: string) {
   await page.waitForLoadState('networkidle')
 }
 
+/** The Accounts page filtered on real estate, where the property summary lives. */
+async function openRealEstate(page: Page) {
+  await open(page, '/accounts')
+  await page.getByRole('main').getByRole('button', { name: 'Immobilier', exact: true }).click()
+}
+
 async function expectWhole(text: Locator) {
   await expect(text).toBeVisible()
   const cut = await text.evaluate(
@@ -179,16 +185,23 @@ function ringStates(page: Page) {
 test.describe('Two-column cards at 768px', () => {
   test.use({ viewport: { width: 768, height: 1024 } })
 
-  for (const path of ['/', '/budget/envelopes']) {
-    test(`the donut on ${path} fits its card`, async ({ page }) => {
-      await open(page, path)
-      // Each page draws one donut; waiting for exactly one "ok" also fails when none renders.
-      await expect.poll(() => ringStates(page)).toEqual(['ok'])
-    })
-  }
+  test('the donut of the envelopes fits its card', async ({ page }) => {
+    await open(page, '/budget/envelopes')
+    // The page draws one donut; waiting for exactly one "ok" also fails when none renders.
+    await expect.poll(() => ringStates(page)).toEqual(['ok'])
+  })
+
+  test('the home allocation, goals and debts fit their cards', async ({ page }) => {
+    await open(page, '/')
+    const main = page.getByRole('main')
+    for (const name of ['Actions et fonds', 'Comptes courants', 'Apport immobilier', 'Prêt immobilier']) {
+      await expectWhole(main.getByText(name, { exact: true }))
+    }
+    await expectTextWhole(page, main.getByRole('heading', { name: 'Dettes', exact: true }))
+  })
 
   test('holding names keep their room beside the value', async ({ page }) => {
-    await open(page, '/')
+    await open(page, '/accounts')
     const name = page.getByRole('main').getByRole('listitem').getByText('iShares Core S&P 500', { exact: true })
     await name.scrollIntoViewIfNeeded()
     await expectTextWhole(page, name)
@@ -268,7 +281,7 @@ test.describe('Two-column cards at 1024px', () => {
   })
 
   test('the real-estate gain fits its card', async ({ page }) => {
-    await open(page, '/')
+    await openRealEstate(page)
     await expectTextWhole(page, page.getByRole('main').getByText('Plus-value', { exact: true }))
   })
 
@@ -282,7 +295,7 @@ test.describe('Phones at 360px', () => {
   test.use({ viewport: { width: 360, height: 800 } })
 
   test('the real-estate gain fits its card', async ({ page }) => {
-    await open(page, '/')
+    await openRealEstate(page)
     await expectTextWhole(page, page.getByRole('main').getByText('Plus-value', { exact: true }))
   })
 

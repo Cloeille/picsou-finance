@@ -6,10 +6,9 @@ import type { DashboardData, GoalProgress } from '@/types/api'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
 
-const distributionPieSpy = vi.hoisted(() => vi.fn())
+const allocationSpy = vi.hoisted(() => vi.fn())
 const wealthChartSpy = vi.hoisted(() => vi.fn())
 const favouritesSpy = vi.hoisted(() => vi.fn())
-const realEstateSummarySpy = vi.hoisted(() => vi.fn())
 const syncModalSpy = vi.hoisted(() => vi.fn())
 const addAccountModalSpy = vi.hoisted(() => vi.fn())
 
@@ -48,17 +47,9 @@ vi.mock('./FavouriteAccounts', () => ({
     return null
   },
 }))
-vi.mock('@/components/shared/DistributionPie', () => ({
-  DistributionPie: (props: unknown) => {
-    distributionPieSpy(props)
-    return null
-  },
-}))
-vi.mock('@/components/shared/HoldingsCard', () => ({ HoldingsCard: () => null }))
-vi.mock('@/components/shared/LiabilitiesCard', () => ({ LiabilitiesCard: () => null }))
-vi.mock('@/components/property/RealEstateSummaryCard', () => ({
-  RealEstateSummaryCard: () => {
-    realEstateSummarySpy()
+vi.mock('./AllocationCard', () => ({
+  AllocationCard: (props: unknown) => {
+    allocationSpy(props)
     return null
   },
 }))
@@ -159,7 +150,7 @@ beforeEach(() => {
   hooks.useBankSyncStatus.mockReturnValue({ data: [] })
   hooks.useUncategorized.mockReturnValue({ data: [] })
   hooks.useCashflow.mockReturnValue({ data: { income: 0, expense: 0, net: 0 }, isError: false })
-  for (const spy of [distributionPieSpy, wealthChartSpy, favouritesSpy, realEstateSummarySpy, syncModalSpy, addAccountModalSpy]) {
+  for (const spy of [allocationSpy, wealthChartSpy, favouritesSpy, syncModalSpy, addAccountModalSpy]) {
     spy.mockClear()
   }
 })
@@ -170,7 +161,7 @@ afterEach(() => {
 })
 
 describe('DashboardPage wealth modes', () => {
-  // The headline and the curve read `assets`, the donut reads `distribution`. The backend keeps
+  // The headline and the curve read `assets`, the allocation reads `distribution`. The backend keeps
   // a receivable out of `distribution`, so only `assets` carries the peer loan.
   const ACCOUNTS: DashboardData['assets'] = [
     { accountId: 1, name: 'Livret', color: '#1', balanceEur: 1000, percentage: 0, accountType: 'SAVINGS', hasHoldings: false },
@@ -206,14 +197,14 @@ describe('DashboardPage wealth modes', () => {
     expect(hooks.useHistory.mock.calls.at(-1)?.[0]).toEqual([1, 2, 3, 4, 5, 6, 7])
   })
 
-  it('shows in the donut only what the financial figure counts, in shares of that figure', () => {
+  it('gives the allocation only what the financial figure counts', () => {
     renderDashboard()
-    fireEvent.click(radio('dashboard.modes.financial'))
+    const all = allocationSpy.mock.calls.at(-1)?.[0] as { items: { accountId: number }[] }
+    expect(all.items.map((d) => d.accountId)).toEqual([1, 2, 3, 4, 5, 6])
 
-    const props = distributionPieSpy.mock.calls.at(-1)?.[0] as { data: { accountId: number; percentage: number }[] }
-    expect(props.data.map((d) => d.accountId)).toEqual([1, 4])
-    expect(props.data[0]?.percentage).toBeCloseTo(33.3, 1)
-    expect(props.data[1]?.percentage).toBeCloseTo(66.7, 1)
+    fireEvent.click(radio('dashboard.modes.financial'))
+    const financial = allocationSpy.mock.calls.at(-1)?.[0] as { items: { accountId: number }[] }
+    expect(financial.items.map((d) => d.accountId)).toEqual([1, 4])
   })
 
   it('draws an empty curve, not a loading one, when the mode counts no account', () => {
@@ -276,10 +267,10 @@ describe('DashboardPage period', () => {
 
   it('gives the favourite accounts the performance window of the period, in local time', () => {
     renderDashboard()
-    expect(favouritesSpy.mock.calls.at(-1)?.[0]).toMatchObject({ pnlFromDate: '2025-12-16' })
+    expect(favouritesSpy.mock.calls.at(-1)?.[0]).toMatchObject({ pnlFromDate: '2025-12-16', range: '1Y' })
 
     fireEvent.click(radio('dashboard.periods.3M'))
-    expect(favouritesSpy.mock.calls.at(-1)?.[0]).toMatchObject({ pnlFromDate: '2026-09-16' })
+    expect(favouritesSpy.mock.calls.at(-1)?.[0]).toMatchObject({ pnlFromDate: '2026-09-16', range: '3M' })
 
     fireEvent.click(radio('dashboard.periods.ALL'))
     expect((favouritesSpy.mock.calls.at(-1)?.[0] as { pnlFromDate?: string }).pnlFromDate).toBeUndefined()
@@ -349,6 +340,59 @@ describe('DashboardPage goals card', () => {
 
     expect(screen.getByText('Emergency fund').closest('a')).toHaveAttribute('href', '/goals/1')
   })
+
+  it('says whether a goal keeps pace, and claims nothing without a deadline', () => {
+    serve({
+      ...EMPTY,
+      goalSummaries: [
+        goal({ id: 1, name: 'On pace', percentComplete: 60 }),
+        goal({ id: 2, name: 'Falling behind', percentComplete: 50, isOnTrack: false }),
+        goal({ id: 3, name: 'Open-ended', percentComplete: 40, deadline: null }),
+      ],
+    })
+    renderDashboard()
+
+    // Anchored on the name: the to-do also links the goal that falls behind.
+    expect(screen.getByRole('link', { name: /^On pace/ })).toHaveTextContent('dashboard.goalsCard.onTrack')
+    expect(screen.getByRole('link', { name: /^Falling behind/ })).toHaveTextContent('dashboard.goalsCard.late')
+    const open = screen.getByRole('link', { name: /^Open-ended/ })
+    expect(open).not.toHaveTextContent('dashboard.goalsCard.onTrack')
+    expect(open).not.toHaveTextContent('dashboard.goalsCard.late')
+  })
+
+  it('shows the three goals closest to done and counts the others in its link', () => {
+    serve({
+      ...EMPTY,
+      goalSummaries: [10, 90, 50, 70, 30].map((pct, i) => goal({ id: i + 1, name: `Goal ${pct}`, percentComplete: pct })),
+    })
+    renderDashboard()
+
+    expect(screen.getAllByRole('link', { name: /^Goal / }).map(l => l.getAttribute('href')))
+      .toEqual(['/goals/2', '/goals/4', '/goals/3'])
+    expect(screen.getByRole('link', { name: 'dashboard.otherGoals 2' })).toHaveAttribute('href', '/goals')
+  })
+
+  it('offers to create a goal when there is none', () => {
+    renderDashboard()
+
+    expect(screen.getByText('dashboard.noGoals')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'goals.addGoal' })).toHaveAttribute('href', '/goals')
+  })
+})
+
+describe('DashboardPage debts card', () => {
+  it('appears only when there is a debt', () => {
+    renderDashboard()
+    expect(screen.queryByRole('heading', { name: 'dashboard.liabilities' })).not.toBeInTheDocument()
+
+    serve({
+      ...EMPTY,
+      liabilities: [{ accountId: 8, name: 'Prêt', color: '#1', balanceEur: 9000, percentage: 100, accountType: 'LOAN', hasHoldings: false }],
+    })
+    renderDashboard()
+    expect(screen.getByRole('heading', { name: 'dashboard.liabilities' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Prêt/ })).toHaveAttribute('href', '/accounts/8')
+  })
 })
 
 describe('DashboardPage loading and errors', () => {
@@ -395,23 +439,5 @@ describe('DashboardPage lazy modals', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'desktop.emptyDashboard.cta' }))
     expect(await screen.findByTestId('add-account-modal')).toHaveAttribute('data-open', 'true')
-  })
-})
-
-describe('DashboardPage property summary', () => {
-  it('mounts only when the member has a visible REAL_ESTATE or SCPI account', () => {
-    const { rerender } = renderDashboard()
-    expect(realEstateSummarySpy).not.toHaveBeenCalled()
-
-    serve({
-      ...EMPTY,
-      assets: [{ accountId: 2, name: 'SCPI', color: '#2', balanceEur: 5000, percentage: 0, accountType: 'SCPI', hasHoldings: true }],
-    })
-    rerender(
-      <MemoryRouter>
-        <DashboardPage />
-      </MemoryRouter>,
-    )
-    expect(realEstateSummarySpy).toHaveBeenCalled()
   })
 })
