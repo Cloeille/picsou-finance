@@ -97,6 +97,7 @@ pub(super) struct StoredMovement {
     pub description: String,
     pub external_id: Option<String>,
     pub external_transaction_id: Option<String>,
+    pub native_currency: String,
 }
 
 pub(super) async fn synced_for_import<'e>(
@@ -105,7 +106,8 @@ pub(super) async fn synced_for_import<'e>(
     from: Option<NaiveDate>,
 ) -> sqlx::Result<Vec<StoredMovement>> {
     crate::db::query_as(
-        "SELECT date, amount, description, external_id, external_transaction_id FROM \"transaction\" \
+        "SELECT date, amount, description, external_id, external_transaction_id, native_currency \
+         FROM \"transaction\" \
          WHERE account_id = $1 AND is_manual = false AND ($2::date IS NULL OR date >= $2) ORDER BY id",
     )
     .bind(account_id)

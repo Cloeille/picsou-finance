@@ -25,13 +25,18 @@ legacy content match. A match consumes one stored occurrence. A complete row
 without an id still takes its slot in the synthetic sequence when the currency
 filter skips it, keeping previously stored keys stable.
 
-Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date and amount when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. Rows are persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
+Since 1.1.0 the sync also ingests **transactions**, not just balances. After upserting balances, `SyncService` calls `BankConnectorPort.fetchTransactions(sessionId, externalAccountId, from)` for each Enable Banking account (`GET /accounts/{id}/transactions`, mapping creditor/debtor → `counterparty`, remittance → `description`). Transactions are deduplicated by `(account, externalId)` plus content, then by the same id, date, amount and effective currency when one description extends the other, as Boursorama re-sends a movement with its reference suffix added or removed (#1096); the rest overlaps by content (date, amount, description and effective currency), one for one, and asymmetrically: an incoming row without a usable id may match any stored row still unclaimed, while an incoming row with a stable id only matches a stored row without one. A positional reference, one that only says where the entry sits in the bank's answer, counts as no id (`bank_import::is_positional_reference`): La Banque Postale numbers each day's entries in the order of the current answer (`2026-11-30.1`), Caixa Geral sends `9__15` then `13__15` (#442), so the same movement comes back under another reference on the next sync. Banks with stable references are not affected: a new movement identical to a stored one with another stable id is always imported. Rows are persisted with `isManual=false`, then categorized by `CategorizationService.apply`. Ingestion is incremental on `lastSyncedAt`; the first attach pulls the maximum available window (≈90 days). This feeds the entire Budget module — see [budget.md](./budget.md).
 
 `BankTransactionImportService` also stores SimpleFIN's transactions, which arrive with the
 balances (`importProvided`); see [simplefin-sync.md](./simplefin-sync.md). For both providers it
-clips description and category to their column widths, skips an amount that does not fit
+keeps each row in the currency the bank reported: a non-euro account imports its own rows, and the
+Budget converts them to euros when it totals (`budget::repo::amounts_in_eur`, see
+[budget.md](./budget.md)). A row the bank sends without a currency takes its account's, then
+`EUR`. It clips description and category to their column widths, skips an amount that does not fit
 `numeric(20,8)`, and hashes an external id longer than 128 characters into an `id:` key. The
-fingerprint rounds the amount to 8 decimals before hashing, so it matches the stored value.
+fingerprint covers the date, amount, description and effective native currency (the account's when
+the bank sends none) and rounds the amount to 8 decimals before hashing, so it matches the stored
+value.
 Rows on an investment-typed account (PEA, compte-titres, brokerage...) are stored budget-neutral for
 both providers, so they stay out of budgets and cashflow; rows stored before an account was retyped
 keep their status.
@@ -579,17 +584,19 @@ the upsert:
 - **Balance = what is still to be debited**: the sum of the statements whose debit date is after
   today; a settled statement owes nothing. A pending statement without a readable balance leaves the
   stored balance as is.
-- **Payment due = the latest statement**: its amount and debit date. When that date is already past,
-  the dashboard liabilities card and the account page call it the last statement ("Dernier relevé ·
-  Prélevé le …") rather than an amount due.
+- **Payment due = the latest statement**: its amount and debit date, when that statement is in the
+  account's currency (the due is shown in the account's, and the bank sends no rate from a
+  statement's). When that date is already past, the dashboard liabilities card and the account page
+  call it the last statement ("Dernier relevé · Prélevé le …") rather than an amount due.
 - **Operations** of every statement are imported into the card account.
 - **Settlement tagging.** Only for a card written this sync (not one skipped as deleted or taken
   over by hand), and once the statement's purchases are imported (its transactions answered this
   sync with at least one operation; tagging the debit while they are missing would drop both from
   the budget). For each settled statement, the candidates are the debits of exactly the
-  statement's amount on a current account (`CHECKING`) of the same requisition, synced, not
-  already taken by another statement of the same pass, on the debit day or the nearest day
-  within three days of it (a weekend or holiday debit date is booked a day or two off). They must
+  statement's amount in the statement's currency on a current account (`CHECKING`) of the same
+  requisition, synced, not already taken by another statement of the same pass, on the debit day
+  or the nearest day within three days of it (a weekend or holiday debit date is booked a day or
+  two off). They must
   be one debit: a single operation, or copies of one (same account, label and bank reference);
   two debits that only share an amount, a day and a label are left alone. The candidates still
   uncategorised are then tagged with the `virement-interne` transfer category, as the BPCE
@@ -606,27 +613,32 @@ card key on the account would close both. The API reply of the sync that first l
 still carries the statement's generated name. Statements that left the list before this fold existed (already
 `ASPSP_ACCOUNT_NOT_ACCESSIBLE`) cannot be tied to their card and stay as they were; the user deletes
 them. The unpublished running outstanding of the current month is not counted: the card owes only
-the published statements still to be debited.
+the published statements still to be debited. A card whose statements are in a currency no current
+account of the connection holds cannot match its funding debit either: its operations and that debit
+both count until such a current account is linked.
 
 ### Deferred-debit cards published as one resource
 
 Other ASPSPs publish a deferred-debit card as one `CARD` resource (observed at Boursorama) and
 book every operation, pending (`OTHR`) ones too, on its statement's debit date, so the operations
 of one booking date are one statement (`entries::fetched`; `avis-` authorisations, without a
-booking date, are in none). For a euro card stored as `DEFERRED_DEBIT` and not published statement
-by statement, a statement is settled (`statements::settled_of`) when the answer also holds an
-operation booked on a future date, its debit date is before today (on the day the forecast still
-shows the payment to come), its operations are all `BOOK` in euros, so all imported, and they were
-bought (`transaction_date`) on at least two days, the last at least five before the debit
-(Boursorama: six). A bank booking each purchase on its day, or a weekend on Monday, has none.
+booking date, are in none). For a deferred-debit card stored as `DEFERRED_DEBIT` and not
+published statement by statement, a statement is settled (`statements::settled_of`) when the
+answer also holds an operation booked on a future date, its debit date is before today (on the
+day the forecast still shows the payment to come), its operations are all `BOOK` in one currency,
+so all imported, and they were bought (`transaction_date`) on at least two days, the last at least
+five before the debit (Boursorama: six). A bank booking each purchase on its day, or a weekend on
+Monday, has none.
 
 - **Settlement tagging** as above, for each settled statement in the answer.
 - **Payment due = the latest settled statement whose debit was found**, uncategorised or tagged
   `virement-interne` (untagged without that category), shown as the last statement. A statement
-  cut short (an operation in another currency or without an amount) is not settled, and an answer
-  whose paging stopped early (page cap, empty page) has none;
-  a debit the member put in another category is no settlement; the stored due is never replaced
-  by an older statement.
+  whose operations mix currencies, or one without an amount, cannot be summed into a debit and is
+  not settled, and an answer whose paging stopped early (page cap, empty page) has none; a debit
+  the member put in another category is no settlement; the stored due is never replaced by an
+  older statement. A statement in another currency than the card account's settles its debit but
+  is not its due: the due is shown in the account's currency, and the bank sends no rate from the
+  statement's.
 - **Transactions are asked 40 days further back** than the usual window, never before a first
   sync's 90 days: the latest row is a debit date, and Boursorama reads `date_from` as the purchase
   date, so the usual window would cut the statement debited on that date short.
@@ -635,7 +647,9 @@ Known gaps: only booked operations are imported, dated by their booking date, so
 nothing between two statements and a statement's purchases are dated on its debit date. An
 operation the bank moves to the next statement after it was imported leaves the first untagged
 (due unchanged) and counts twice once booked again. Without a current account in the same
-connection, or for a statement bought on a single day, there is no payment due.
+connection, or for a statement bought on a single day, there is no payment due. A statement in a
+currency no current account of the connection holds cannot match its funding debit either: its
+purchases and that debit both count until a current account in the statement's currency is linked.
 
 An immediate-debit card's purchases are each debited on its current account too: Boursorama lists
 each one both on the card and on the current account (observed: 177 of 178 rows). The current
