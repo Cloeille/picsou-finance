@@ -1,3 +1,6 @@
+// First import: index.css names the cascade layers, and the page ranks a layer where it first
+// sees its name. A module imported above it that brought its own stylesheet would rank first.
+import './index.css'
 import { i18nReady } from './i18n'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -11,7 +14,6 @@ import { installChunkReloadListener } from './lib/chunk-reload'
 import { watchWebInstall } from './stores/web-install-store'
 import { ErrorBoundary } from './components/shared/ErrorBoundary'
 import { ConnectionGuard } from './components/shared/ConnectionGuard'
-import './index.css'
 
 installChunkReloadListener()
 watchWebInstall()

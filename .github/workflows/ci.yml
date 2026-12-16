@@ -320,9 +320,10 @@ jobs:
       - name: Lint and typecheck
         if: matrix.task == 'lint'
         run: make lint-frontend
+      # The budget caps what the first page load fetches (frontend/scripts/bundle-budget.mjs).
       - name: Build production bundle
         if: matrix.task == 'lint'
-        run: cd frontend && bun run build
+        run: cd frontend && bun run build && bun run budget
       - name: Unit tests (shard ${{ matrix.shard }}/${{ matrix.total }})
         if: matrix.task != 'lint'
         run: make unit-frontend SHARD=${{ matrix.shard }}/${{ matrix.total }} VITEST_JSON=${{ runner.temp }}/vitest-${{ matrix.task }}.json
