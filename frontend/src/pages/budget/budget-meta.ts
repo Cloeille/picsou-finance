@@ -1,8 +1,4 @@
-import type {
-  AssetClass,
-  CategoryKind,
-  RecurringCadence,
-} from '@/types/api'
+import type { CategoryKind, RecurringCadence } from '@/types/api'
 
 /**
  * Static lookup tables for the Budget module — kept in a component-free file so
@@ -26,19 +22,4 @@ export const CADENCE_LABEL_KEY: Record<RecurringCadence, string> = {
   MONTHLY: 'budget.cadence.monthly',
   QUARTERLY: 'budget.cadence.quarterly',
   YEARLY: 'budget.cadence.yearly',
-}
-
-export const ASSET_CLASS_LABEL_KEY: Record<AssetClass, string> = {
-  CURRENT: 'budget.asset.current',
-  SAVINGS: 'budget.asset.savings',
-  INVESTMENT: 'budget.asset.investment',
-  OTHER: 'budget.asset.other',
-}
-
-/** Stable palette for asset-class slices (used by the allocation donut). */
-export const ASSET_CLASS_COLOR: Record<AssetClass, string> = {
-  CURRENT: '#0ea5e9',
-  SAVINGS: '#22c55e',
-  INVESTMENT: '#8b5cf6',
-  OTHER: '#94a3b8',
 }

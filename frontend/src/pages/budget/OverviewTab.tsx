@@ -135,8 +135,8 @@ function EnvelopesCard() {
 
   const status = (b: Budget) =>
     b.overBudget
-      ? t('budget.overview.envelopeOver', { amount: money.amount(Math.abs(b.remaining)) })
-      : t('budget.overview.envelopeLeft', { amount: money.amount(Math.max(b.remaining, 0)) })
+      ? t('budget.envelope.over', { amount: money.amount(Math.abs(b.remaining)) })
+      : t('budget.envelope.left', { amount: money.amount(Math.max(b.remaining, 0)) })
 
   let body: ReactNode
   if (budgetsQ.isError && !budgets) {

@@ -42,7 +42,9 @@
     },
     "undo": "Annuler",
     "onDate": "le {{date}}",
-    "moreActions": "Plus d'actions"
+    "moreActions": "Plus d'actions",
+    "showAmount": "Afficher le montant",
+    "hideAmount": "Masquer le montant"
   },
   "nav": {
     "dashboard": "Accueil",
@@ -1247,12 +1249,6 @@
       "label": "Période",
       "dates": "Dates"
     },
-    "asset": {
-      "current": "Comptes courants",
-      "savings": "Épargne",
-      "investment": "Investissement",
-      "other": "Autre"
-    },
     "outlook": {
       "title": "Reste à vivre",
       "titlePast": "Reste du cycle",
@@ -1280,8 +1276,6 @@
       "pastPeriodNote": "Les enveloppes et les prochaines échéances ne s'affichent que pour le cycle en cours.",
       "error": "Impossible de charger l'aperçu.",
       "staysInEnvelope": "Reste dans l'enveloppe",
-      "envelopeOver": "Dépassée de {{amount}}",
-      "envelopeLeft": "Reste {{amount}}",
       "envelopesError": "Les enveloppes n'ont pas pu être chargées.",
       "noEnvelopes": "Aucune enveloppe pour l'instant. Une enveloppe fixe un plafond de dépenses à une catégorie.",
       "envelopesSpent": "{{spent}} dépensés sur {{limit}} prévus ce cycle.",
@@ -1343,39 +1337,40 @@
       "error": "Impossible de charger le détail de la catégorie.",
       "notFound": "Catégorie introuvable."
     },
-    "allocation": {
-      "subtitle": "Répartition de votre épargne et de vos investissements.",
-      "stock": "Encours par classe d'actif",
-      "contributions": "Contributions de la période",
-      "totalContributed": "Total versé :",
-      "noStock": "Aucun encours à afficher.",
-      "noContributions": "Aucune contribution sur cette période.",
-      "noContributionsHint": "Les virements vers vos comptes d'épargne et d'investissement apparaîtront ici.",
-      "error": "Impossible de charger l'allocation."
-    },
     "envelope": {
       "add": "Nouvelle enveloppe",
-      "edit": "Modifier l'enveloppe",
-      "subtitle": "Un plafond mensuel par catégorie de dépense.",
+      "create": "Créer l'enveloppe",
+      "editTitle": "Modifier l'enveloppe {{name}}",
       "category": "Catégorie",
       "selectCategory": "Choisir une catégorie",
+      "categoryRequired": "Choisissez une catégorie.",
       "monthlyLimit": "Plafond mensuel",
-      "formHint": "Définissez le montant maximum à dépenser sur le cycle.",
+      "limitInvalid": "Indiquez un plafond supérieur à zéro.",
+      "inParent": "Comptée dans l'enveloppe {{name}}",
+      "childHasOne": "{{name}} a déjà son enveloppe",
       "includesSubcategories": "Sous-catégories incluses",
       "empty": "Aucune enveloppe",
-      "emptyHint": "Créez une enveloppe pour suivre vos dépenses par catégorie.",
-      "error": "Impossible de charger les enveloppes.",
-      "deleteTitle": "Supprimer l'enveloppe",
-      "remaining": "Il reste {{amount}} ({{percent}})",
-      "overspent": "Dépassement de {{amount}} ({{percent}})",
-      "deleteDescription": "Supprimer l'enveloppe « {{name}} » ? Les transactions sont conservées."
+      "emptyHint": "Une enveloppe fixe un plafond de dépenses à une catégorie pour le mois.",
+      "error": "Les enveloppes n'ont pas pu être chargées.",
+      "left": "Reste {{amount}}",
+      "over": "Dépassée de {{amount}}",
+      "spentOfLimit": "{{spent}} sur {{limit}}",
+      "daysLeft_one": "Dernier jour, le {{date}}.",
+      "daysLeft_other": "Encore {{count}} jours, jusqu'au {{date}}.",
+      "summary": "{{spent}} dépensés sur {{limit}} prévus.",
+      "deleted": "Enveloppe {{name}} supprimée"
+    },
+    "savings": {
+      "title": "Où va votre épargne",
+      "hint": "Ce que vous avez versé sur chacun de vos comptes d'épargne et de placement.",
+      "totalYtd": "{{amount}} versés depuis le début de l'année sur vos comptes d'épargne et de placement.",
+      "empty": "Rien n'a été versé sur vos comptes d'épargne ou de placement sur cette période.",
+      "error": "Votre épargne n'a pas pu être chargée."
     },
     "recurring": {
       "add": "Ajouter",
       "addTitle": "Ajouter un paiement récurrent",
       "edit": "Modifier le paiement récurrent",
-      "showAmount": "Afficher le montant",
-      "hideAmount": "Masquer le montant",
       "series": "Vos récurrents",
       "expenses": "Dépenses",
       "income": "Revenus",

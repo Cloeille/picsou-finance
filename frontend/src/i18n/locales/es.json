@@ -42,7 +42,9 @@
     },
     "undo": "Deshacer",
     "onDate": "el {{date}}",
-    "moreActions": "Más acciones"
+    "moreActions": "Más acciones",
+    "showAmount": "Mostrar importe",
+    "hideAmount": "Ocultar importe"
   },
   "nav": {
     "dashboard": "Inicio",
@@ -4013,12 +4015,6 @@
       "label": "Periodo",
       "dates": "Fechas"
     },
-    "asset": {
-      "current": "Checking",
-      "savings": "Savings",
-      "investment": "Investment",
-      "other": "Other"
-    },
     "outlook": {
       "title": "Disponible para gastar",
       "titlePast": "Sobrante del ciclo",
@@ -4046,8 +4042,6 @@
       "pastPeriodNote": "Los sobres y los próximos pagos solo se muestran para el ciclo en curso.",
       "error": "Couldn't load the overview.",
       "staysInEnvelope": "Permanece en la envoltura",
-      "envelopeOver": "Superado en {{amount}}",
-      "envelopeLeft": "Quedan {{amount}}",
       "envelopesError": "No se han podido cargar los sobres.",
       "noEnvelopes": "Aún no hay sobres. Un sobre fija un límite de gasto para una categoría.",
       "envelopesSpent": "{{spent}} gastados de {{limit}} previstos en este ciclo.",
@@ -4109,39 +4103,40 @@
       "error": "Could not load category detail.",
       "notFound": "Category not found."
     },
-    "allocation": {
-      "subtitle": "How your savings and investments break down.",
-      "stock": "Holdings by asset class",
-      "contributions": "Contributions this period",
-      "totalContributed": "Total contributed",
-      "noStock": "No holdings to show.",
-      "noContributions": "No contributions in this period.",
-      "noContributionsHint": "Transfers into your savings and investment accounts will show up here.",
-      "error": "Could not load allocation."
-    },
     "envelope": {
-      "add": "New envelope",
-      "edit": "Edit envelope",
-      "subtitle": "One monthly cap per expense category.",
-      "category": "Category",
-      "selectCategory": "Pick a category",
-      "monthlyLimit": "Monthly limit",
-      "formHint": "Set the maximum to spend over the cycle.",
-      "includesSubcategories": "Includes sub-categories",
-      "empty": "No envelopes",
-      "emptyHint": "Create an envelope to track spending by category.",
-      "error": "Could not load envelopes.",
-      "deleteTitle": "Delete envelope",
-      "remaining": "{{amount}} restantes · {{percent}}",
-      "overspent": "{{amount}} de exceso · {{percent}}",
-      "deleteDescription": "¿Eliminar el presupuesto «{{name}}»? Las transacciones se conservan."
+      "add": "Nuevo sobre",
+      "create": "Crear sobre",
+      "editTitle": "Editar el sobre {{name}}",
+      "category": "Categoría",
+      "selectCategory": "Elige una categoría",
+      "categoryRequired": "Elige una categoría.",
+      "monthlyLimit": "Límite mensual",
+      "limitInvalid": "Indica un límite mayor que cero.",
+      "inParent": "Incluida en el sobre {{name}}",
+      "childHasOne": "{{name}} ya tiene su sobre",
+      "includesSubcategories": "Subcategorías incluidas",
+      "empty": "Ningún sobre",
+      "emptyHint": "Un sobre pone un límite a lo que una categoría puede gastar en el mes.",
+      "error": "No se han podido cargar los sobres.",
+      "left": "Quedan {{amount}}",
+      "over": "Superado en {{amount}}",
+      "spentOfLimit": "{{spent}} de {{limit}}",
+      "daysLeft_one": "Último día, el {{date}}.",
+      "daysLeft_other": "Quedan {{count}} días, hasta el {{date}}.",
+      "summary": "{{spent}} gastados de {{limit}} previstos.",
+      "deleted": "Sobre {{name}} eliminado"
+    },
+    "savings": {
+      "title": "A dónde va tu ahorro",
+      "hint": "Lo que has ingresado en cada una de tus cuentas de ahorro e inversión.",
+      "totalYtd": "{{amount}} ingresados desde principios de año en tus cuentas de ahorro e inversión.",
+      "empty": "En este periodo no ha entrado nada en tus cuentas de ahorro o inversión.",
+      "error": "No se ha podido cargar tu ahorro."
     },
     "recurring": {
       "add": "Añadir",
       "addTitle": "Añadir un pago recurrente",
       "edit": "Editar pago recurrente",
-      "showAmount": "Mostrar importe",
-      "hideAmount": "Ocultar importe",
       "series": "Tus pagos recurrentes",
       "expenses": "Gastos",
       "income": "Ingresos",

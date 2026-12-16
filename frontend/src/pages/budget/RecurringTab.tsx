@@ -1,10 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
-import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { List, ListItem } from '@astryxdesign/core/List'
 import { MoreMenu } from '@astryxdesign/core/MoreMenu'
@@ -21,6 +20,7 @@ import { formatBankLabel } from '@/lib/bank-label'
 import { extractErrorMessage, formatApiError } from '@/lib/errors'
 import { formatLocalDate, formatNumber, getLocale, toLocalIsoDate } from '@/lib/utils'
 import type { RecurringOccurrence, RecurringSeries } from '@/types/api'
+import { CardHeader } from './CardHeader'
 import { RecurringForm } from './RecurringForm'
 import { RecurringRow, SuggestionRow } from './RecurringRow'
 import { recurringSummary } from './recurring-summary'
@@ -28,22 +28,6 @@ import { groupSeries } from './recurring-view'
 
 /** The upcoming list looks a month ahead: further out, it repeated every series three times. */
 const UPCOMING_DAYS = 30
-
-/**
- * A card's title row: the heading, and the card's own actions at its end. On a phone the actions
- * drop under the heading, still at the end, rather than break it over two lines.
- */
-function CardHeader({ title, hint, actions }: { title: string; hint?: string; actions?: ReactNode }) {
-  return (
-    <div className="mb-3 flex flex-col gap-1">
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <Heading level={2}>{title}</Heading>
-        {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
-      </div>
-      {hint && <Text type="supporting" color="secondary">{hint}</Text>}
-    </div>
-  )
-}
 
 /** A group's name, and what its followed series add up to over an average month. */
 function GroupHeader({ label, monthly }: { label: string; monthly: number }) {

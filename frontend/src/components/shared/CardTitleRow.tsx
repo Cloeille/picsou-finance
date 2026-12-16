@@ -13,7 +13,8 @@ export function CardLink({ label, href }: { label: string; href: string }) {
 
 /**
  * Title row of a card on the home page or the Budget's month, with an optional explanation and
- * link.
+ * link. When the two do not fit on one line (a phone, a long title beside a period choice), the
+ * action drops under the title, still at the end, rather than break the title over two lines.
  */
 export function CardTitleRow({ title, info, action }: {
   title: string
@@ -22,14 +23,14 @@ export function CardTitleRow({ title, info, action }: {
   action?: ReactNode
 }) {
   return (
-    <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
+    <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <div className="flex min-w-0 items-center gap-1.5">
         <Heading level={2}>{title}</Heading>
         {info && <InfoTip label={info.label} content={info.content} />}
       </div>
       {/* A ghost button keeps 12 px of padding around its label; pulling it out by as much
           lands its caret on the content edge, where the amounts and chevrons below end. */}
-      {action && <span className="-me-3 shrink-0">{action}</span>}
+      {action && <span className="ms-auto -me-3 shrink-0">{action}</span>}
     </div>
   )
 }

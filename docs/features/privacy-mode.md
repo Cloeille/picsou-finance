@@ -29,10 +29,6 @@ i18n locale ─────────────────────┘
 axes, hand-rolled tooltips, an amount interpolated into a translated sentence — call `useMoney()`
 themselves.
 
-The budget allocation donut's centre total also uses `money.compact()`, with at most one
-fraction digit. The amount and its currency form one centered label, so the locale owns symbol
-placement and the entire total responds immediately to the privacy toggle.
-
 ### Key files
 
 - `frontend/src/lib/money.ts` — the masks, `makeMoneyFormatter`, and the private currency format
@@ -119,8 +115,9 @@ Placeholders in the goal calendar *are* masked: they are display-only, unlike a 
   The axis and tooltip rules check each element, not the file: a file-level check let the
   cashflow axis print raw euros because it had no formatter at all. Its docstring states what it
   cannot catch
-- `AllocationTab.test.tsx` — the donut centre masks on toggle, restores when revealed, masks zero
-  on initial render, and follows app language changes without relying on a locale translation key
+- `RecurringForm.test.tsx`, `EnvelopeForm.test.tsx` — an edit dialog keeps the saved amount
+  masked and read-only while amounts are hidden; the eye beside the field reveals that amount
+  only, and the hidden flag stays on
 - `AppSidebar.test.tsx` — the eye flips the flag and its label, the choice is persisted, and the shortcut works anywhere but in a field and only with Alt+Shift
 
 ## Links

@@ -4,9 +4,9 @@ import { Button } from '@astryxdesign/core/Button'
 import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@astryxdesign/core/DropdownMenu'
 import { Icon } from '@astryxdesign/core/Icon'
 import { useBudgetSettings } from '@/features/budget/hooks'
-import { capitalizeFirst, getLocale } from '@/lib/utils'
+import { getLocale } from '@/lib/utils'
 import type { CashflowPeriod } from '@/types/api'
-import { pad2, addDays, yearOf, yearAnchor, cycleAnchor } from './period-navigator-helpers'
+import { pad2, addDays, yearOf, yearAnchor, cycleAnchor, monthLabel } from './period-navigator-helpers'
 
 /** Today as YYYY-MM-DD in local time. */
 function getTodayIso(): string {
@@ -38,17 +38,7 @@ export function PeriodNavigator({
 
   // ─── Label ─────────────────────────────────────────────────────────────────
   const label: string = (() => {
-    if (period === 'CYCLE') {
-      const [ey, em, ed] = effective.split('-').map(Number)
-      return capitalizeFirst(
-        new Intl.DateTimeFormat(locale, {
-          month: 'long',
-          year: 'numeric',
-          timeZone: 'UTC',
-        }).format(new Date(Date.UTC(ey, em - 1, ed))),
-        locale,
-      )
-    }
+    if (period === 'CYCLE') return monthLabel(effective, locale)
     return effective.slice(0, 4)
   })()
 
@@ -83,15 +73,7 @@ export function PeriodNavigator({
           const totalMonths = todayYear * 12 + (todayMonth - 1) - i
           const y = Math.floor(totalMonths / 12)
           const m = (totalMonths % 12) + 1
-          const itemLabel = capitalizeFirst(
-            new Intl.DateTimeFormat(locale, {
-              month: 'long',
-              year: 'numeric',
-              timeZone: 'UTC',
-            }).format(new Date(Date.UTC(y, m - 1, 1))),
-            locale,
-          )
-          return { key: `${y}-${pad2(m)}`, label: itemLabel, anchor: cycleAnchor(y, m, cycleStartDay) }
+          return { key: `${y}-${pad2(m)}`, label: monthLabel(`${y}-${pad2(m)}-01`, locale), anchor: cycleAnchor(y, m, cycleStartDay) }
         })
         .filter(({ anchor }) => anchor <= todayIso)
       : Array.from({ length: 6 }, (_, i) => {

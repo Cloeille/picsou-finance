@@ -1,19 +1,15 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@astryxdesign/core/Button'
 import type { DateInputEntryError } from '@astryxdesign/core/DateInput'
 import { Dialog } from '@astryxdesign/core/Dialog'
-import { Icon } from '@astryxdesign/core/Icon'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import type { ISODateString } from '@astryxdesign/core/utils'
-import { Eye, EyeSlash } from '@phosphor-icons/react'
 import { DateField } from '@/components/shared/DateField'
 import { DialogForm } from '@/components/shared/DialogForm'
-import { NumericField } from '@/components/shared/NumericInput'
+import { PrivateAmountField } from '@/components/shared/PrivateAmountField'
 import { useCategories, useCreateRecurring, useUpdateRecurring } from '@/features/budget/hooks'
-import { useMoney } from '@/hooks/use-money'
 import { formatApiError } from '@/lib/errors'
 import { editableAmount, localeFromLanguage, parseAmount } from '@/lib/utils'
 import type { RecurringCadence, RecurringSeries } from '@/types/api'
@@ -51,7 +47,6 @@ export function RecurringForm({ open, onOpenChange, editing = null }: RecurringF
 
 function SeriesFields({ editing, onOpenChange }: { editing: RecurringSeries | null; onOpenChange: (open: boolean) => void }) {
   const { t, i18n } = useTranslation()
-  const money = useMoney()
   const locale = localeFromLanguage(i18n?.resolvedLanguage ?? i18n?.language)
   const { data: categories } = useCategories()
   const createRecurring = useCreateRecurring()
@@ -66,11 +61,6 @@ function SeriesFields({ editing, onOpenChange }: { editing: RecurringSeries | nu
   const [label, setLabel] = useState(editing?.label ?? '')
   const [counterparty, setCounterparty] = useState(editing?.counterparty ?? '')
   const [amount, setAmount] = useState(editing ? editableAmount(Math.abs(editing.expectedAmount), locale) : '')
-  // With amounts hidden, the saved one stays out of the field until revealed; the rest of the
-  // series can be edited without it, and the PUT still carries it.
-  const [revealed, setRevealed] = useState(false)
-  const privateAmount = editing != null && money.hidden
-  const masked = privateAmount && !revealed
   const [cadence, setCadence] = useState<RecurringCadence>(editing?.cadence ?? 'MONTHLY')
   const [nextDueDate, setNextDueDate] = useState(editing?.nextDueDate ?? '')
   // Text in the date field that is not a date (31/02/2027): `nextDueDate` still holds the last
@@ -146,31 +136,13 @@ function SeriesFields({ editing, onOpenChange }: { editing: RecurringSeries | nu
         status={errorStatus(fieldErrors.label)}
       />
 
-      {/* The eye sits beside the field rather than in an InputGroup, whose label would be read twice. */}
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <NumericField
-            label={t('budget.recurring.amount')}
-            value={masked ? money.quantity(amount) : amount}
-            isReadOnly={masked}
-            onChange={(value) => { setAmount(value); clearError('amount') }}
-            status={errorStatus(fieldErrors.amount)}
-          />
-        </div>
-        {privateAmount && (
-          // Lined up with the box under the label: Astryx's label line (1rem) plus the field's gap
-          // (0.5rem), measured. Not items-end, which would follow an error shown under the box.
-          <span className="mt-6 flex">
-            <Button
-              label={t(masked ? 'budget.recurring.showAmount' : 'budget.recurring.hideAmount')}
-              icon={<Icon icon={masked ? Eye : EyeSlash} />}
-              isIconOnly
-              variant="secondary"
-              onClick={() => setRevealed((shown) => !shown)}
-            />
-          </span>
-        )}
-      </div>
+      <PrivateAmountField
+        label={t('budget.recurring.amount')}
+        value={amount}
+        onChange={(value) => { setAmount(value); clearError('amount') }}
+        status={errorStatus(fieldErrors.amount)}
+        isSaved={editing != null}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Selector

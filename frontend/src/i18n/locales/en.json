@@ -42,7 +42,9 @@
     },
     "undo": "Undo",
     "onDate": "on {{date}}",
-    "moreActions": "More actions"
+    "moreActions": "More actions",
+    "showAmount": "Show amount",
+    "hideAmount": "Hide amount"
   },
   "nav": {
     "dashboard": "Home",
@@ -1247,12 +1249,6 @@
       "label": "Period",
       "dates": "Dates"
     },
-    "asset": {
-      "current": "Checking",
-      "savings": "Savings",
-      "investment": "Investment",
-      "other": "Other"
-    },
     "outlook": {
       "title": "Left to spend",
       "titlePast": "Left at cycle end",
@@ -1280,8 +1276,6 @@
       "pastPeriodNote": "Envelopes and next dues are shown for the current cycle only.",
       "error": "Couldn't load the overview.",
       "staysInEnvelope": "Stays in the envelope",
-      "envelopeOver": "Over by {{amount}}",
-      "envelopeLeft": "{{amount}} left",
       "envelopesError": "The envelopes could not be loaded.",
       "noEnvelopes": "No envelopes yet. An envelope sets a spending limit for a category.",
       "envelopesSpent": "{{spent}} spent of {{limit}} planned this cycle.",
@@ -1343,39 +1337,40 @@
       "error": "Could not load category detail.",
       "notFound": "Category not found."
     },
-    "allocation": {
-      "subtitle": "How your savings and investments break down.",
-      "stock": "Holdings by asset class",
-      "contributions": "Contributions this period",
-      "totalContributed": "Total contributed",
-      "noStock": "No holdings to show.",
-      "noContributions": "No contributions in this period.",
-      "noContributionsHint": "Transfers into your savings and investment accounts will show up here.",
-      "error": "Could not load allocation."
-    },
     "envelope": {
       "add": "New envelope",
-      "edit": "Edit envelope",
-      "subtitle": "One monthly cap per expense category.",
+      "create": "Create envelope",
+      "editTitle": "Edit the {{name}} envelope",
       "category": "Category",
       "selectCategory": "Pick a category",
-      "monthlyLimit": "Monthly limit",
-      "formHint": "Set the maximum to spend over the cycle.",
+      "categoryRequired": "Choose a category.",
+      "monthlyLimit": "Monthly cap",
+      "limitInvalid": "Enter a cap above zero.",
+      "inParent": "Counted in the {{name}} envelope",
+      "childHasOne": "{{name}} already has its envelope",
       "includesSubcategories": "Includes sub-categories",
       "empty": "No envelopes",
-      "emptyHint": "Create an envelope to track spending by category.",
-      "error": "Could not load envelopes.",
-      "deleteTitle": "Delete envelope",
-      "remaining": "{{amount}} left · {{percent}}",
-      "overspent": "{{amount}} over · {{percent}}",
-      "deleteDescription": "Delete the \"{{name}}\" envelope? Transactions are kept."
+      "emptyHint": "An envelope caps what a category can spend in the month.",
+      "error": "The envelopes could not be loaded.",
+      "left": "{{amount}} left",
+      "over": "Over by {{amount}}",
+      "spentOfLimit": "{{spent}} of {{limit}}",
+      "daysLeft_one": "Last day, {{date}}.",
+      "daysLeft_other": "{{count}} days to go, until {{date}}.",
+      "summary": "{{spent}} spent of {{limit}} planned.",
+      "deleted": "{{name}} envelope deleted"
+    },
+    "savings": {
+      "title": "Where your savings go",
+      "hint": "What you paid into each of your savings and investment accounts.",
+      "totalYtd": "{{amount}} paid into your savings and investment accounts since the start of the year.",
+      "empty": "Nothing went into your savings or investment accounts in this period.",
+      "error": "Your savings could not be loaded."
     },
     "recurring": {
       "add": "Add",
       "addTitle": "Add a recurring payment",
       "edit": "Edit recurring payment",
-      "showAmount": "Show amount",
-      "hideAmount": "Hide amount",
       "series": "Your recurring payments",
       "expenses": "Expenses",
       "income": "Income",

@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Icon } from '@astryxdesign/core/Icon'
@@ -16,15 +15,17 @@ import { flowWithoutTransfers, hasTransferMovements } from '@/components/shared/
 import { useCashflowFlow, useSpendingByCategory } from '@/features/budget/hooks'
 import type { CashflowPeriod, CashflowFlowResponse, CategorySpend } from '@/types/api'
 import { PeriodToggle } from './budget-utils'
+import { SavingsCard } from './SavingsCard'
+import { ShareRow } from './ShareRow'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
 /**
- * Where the money goes, under the month's amount left: a ranked, tappable breakdown, then the flow
- * diagram, folded until the member opens it (Sankey where the card is wide enough, proportion bars
- * otherwise). Each real category drills into `/budget/spending/:categoryId`; the uncategorized
- * bucket has no drill target.
+ * Where the money goes, under the month's amount left: a ranked, tappable breakdown, what went into
+ * savings, then the flow diagram, folded until the member opens it (Sankey where the card is wide
+ * enough, proportion bars otherwise). Each real category drills into
+ * `/budget/spending/:categoryId`; the uncategorized bucket has no drill target.
  *
- * The period navigator above the amount left moves the shared anchor; this section only chooses
+ * The period navigator above the amount left moves the shared anchor; each card only chooses
  * between that cycle and the year to date up to it, so it never resets the anchor.
  */
 
@@ -63,62 +64,20 @@ function YearSummary({ flow }: { flow: CashflowFlowResponse }) {
 }
 
 /**
- * One category: its name, how many operations, the amount and a bar of its share of the period's
- * spending. One green for every category: the bars compare amounts, and the name already says
- * which category it is. The uncategorized bucket is grey, as a remainder rather than a category.
+ * One category and its share of the period's spending. The uncategorized bucket has no id, so it
+ * leads nowhere and its bar is grey, as a remainder rather than a category.
  */
 function BreakdownRow({ row, total }: { row: CategorySpend; total: number }) {
   const { t } = useTranslation()
-  const name = row.name ?? t('budget.flow.node.uncategorized')
-  const share = total > 0 ? row.amount / total : 0
-
-  const content = (
-    <div className="min-w-0 flex-1">
-      <div className="flex items-start justify-between gap-3">
-        {/* The count drops under the name when both do not fit (phones), so the name is never
-            the part that gets cut. */}
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <Text weight="medium" className="line-clamp-2 min-w-0 break-words">{name}</Text>
-          <Text type="supporting" color="secondary">
-            {t('budget.flow.transactionsCount', { count: row.count })}
-          </Text>
-        </span>
-        <Text weight="semibold" hasTabularNumbers>
-          <CurrencyDisplay value={row.amount} className="whitespace-nowrap" />
-        </Text>
-      </div>
-      <div aria-hidden="true" className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--color-border-emphasized)]">
-        <div
-          className="h-full rounded-full"
-          style={{
-            width: `${Math.max(share * 100, 2)}%`,
-            backgroundColor: row.categoryId == null ? 'var(--color-border-control)' : 'var(--color-accent)',
-          }}
-        />
-      </div>
-    </div>
-  )
-
-  // The uncategorized bucket has no id, so it isn't drillable — render it static, keeping the
-  // chevron's slot so its amount and bar line up with the rows above.
-  if (row.categoryId == null) {
-    return (
-      <div className="flex items-center gap-3 rounded-xl px-3 py-2.5">
-        {content}
-        {/* The width of the chevron Icon (20px) beside the other rows. */}
-        <span aria-hidden="true" className="size-5 shrink-0" />
-      </div>
-    )
-  }
-
   return (
-    <Link
-      to={`/budget/spending/${row.categoryId}`}
-      className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-[var(--color-overlay-hover)]"
-    >
-      {content}
-      <Icon icon="chevronRight" color="secondary" />
-    </Link>
+    <ShareRow
+      label={row.name ?? t('budget.flow.node.uncategorized')}
+      detail={t('budget.flow.transactionsCount', { count: row.count })}
+      amount={row.amount}
+      share={total > 0 ? row.amount / total : 0}
+      to={row.categoryId == null ? undefined : `/budget/spending/${row.categoryId}`}
+      isRemainder={row.categoryId == null}
+    />
   )
 }
 
@@ -267,6 +226,9 @@ export function SpendingSection() {
           </div>
         </Card>
       )}
+
+      {/* Between the two: the diagram that closes the section follows the money into savings too. */}
+      <SavingsCard />
 
       {!isLoading && !isError && flow.data && (
         <Card padding={5}>

@@ -42,7 +42,9 @@
     },
     "undo": "Rückgängig",
     "onDate": "am {{date}}",
-    "moreActions": "Weitere Aktionen"
+    "moreActions": "Weitere Aktionen",
+    "showAmount": "Betrag anzeigen",
+    "hideAmount": "Betrag ausblenden"
   },
   "nav": {
     "dashboard": "Start",
@@ -4013,12 +4015,6 @@
       "label": "Zeitraum",
       "dates": "Zeitraum"
     },
-    "asset": {
-      "current": "Checking",
-      "savings": "Savings",
-      "investment": "Investment",
-      "other": "Other"
-    },
     "outlook": {
       "title": "Frei verfügbar",
       "titlePast": "Am Zyklusende übrig",
@@ -4046,8 +4042,6 @@
       "pastPeriodNote": "Umschläge und nächste Zahlungen werden nur für den laufenden Zyklus angezeigt.",
       "error": "Couldn't load the overview.",
       "staysInEnvelope": "Bleibt im Mantel",
-      "envelopeOver": "Um {{amount}} überschritten",
-      "envelopeLeft": "Noch {{amount}}",
       "envelopesError": "Die Umschläge konnten nicht geladen werden.",
       "noEnvelopes": "Noch keine Umschläge. Ein Umschlag legt eine Ausgabengrenze für eine Kategorie fest.",
       "envelopesSpent": "{{spent}} von {{limit}} in diesem Zyklus ausgegeben.",
@@ -4109,39 +4103,40 @@
       "error": "Could not load category detail.",
       "notFound": "Category not found."
     },
-    "allocation": {
-      "subtitle": "How your savings and investments break down.",
-      "stock": "Holdings by asset class",
-      "contributions": "Contributions this period",
-      "totalContributed": "Total contributed",
-      "noStock": "No holdings to show.",
-      "noContributions": "No contributions in this period.",
-      "noContributionsHint": "Transfers into your savings and investment accounts will show up here.",
-      "error": "Could not load allocation."
-    },
     "envelope": {
-      "add": "New envelope",
-      "edit": "Edit envelope",
-      "subtitle": "One monthly cap per expense category.",
-      "category": "Category",
-      "selectCategory": "Pick a category",
-      "monthlyLimit": "Monthly limit",
-      "formHint": "Set the maximum to spend over the cycle.",
-      "includesSubcategories": "Includes sub-categories",
-      "empty": "No envelopes",
-      "emptyHint": "Create an envelope to track spending by category.",
-      "error": "Could not load envelopes.",
-      "deleteTitle": "Delete envelope",
-      "remaining": "{{amount}} übrig · {{percent}}",
-      "overspent": "{{amount}} überzogen · {{percent}}",
-      "deleteDescription": "Budget „{{name}}“ löschen? Die Transaktionen bleiben erhalten."
+      "add": "Neuer Umschlag",
+      "create": "Umschlag anlegen",
+      "editTitle": "Umschlag {{name}} bearbeiten",
+      "category": "Kategorie",
+      "selectCategory": "Kategorie wählen",
+      "categoryRequired": "Wähle eine Kategorie.",
+      "monthlyLimit": "Monatliches Limit",
+      "limitInvalid": "Gib ein Limit über null ein.",
+      "inParent": "Im Umschlag {{name}} enthalten",
+      "childHasOne": "{{name}} hat schon einen Umschlag",
+      "includesSubcategories": "Mit Unterkategorien",
+      "empty": "Keine Umschläge",
+      "emptyHint": "Ein Umschlag begrenzt, was eine Kategorie im Monat ausgeben darf.",
+      "error": "Die Umschläge konnten nicht geladen werden.",
+      "left": "Noch {{amount}}",
+      "over": "Um {{amount}} überschritten",
+      "spentOfLimit": "{{spent}} von {{limit}}",
+      "daysLeft_one": "Letzter Tag, {{date}}.",
+      "daysLeft_other": "Noch {{count}} Tage, bis {{date}}.",
+      "summary": "{{spent}} von geplanten {{limit}} ausgegeben.",
+      "deleted": "Umschlag {{name}} gelöscht"
+    },
+    "savings": {
+      "title": "Wohin dein Erspartes geht",
+      "hint": "Was du auf jedes deiner Spar- und Anlagekonten eingezahlt hast.",
+      "totalYtd": "{{amount}} seit Jahresbeginn auf deine Spar- und Anlagekonten eingezahlt.",
+      "empty": "In diesem Zeitraum ging nichts auf deine Spar- oder Anlagekonten.",
+      "error": "Dein Erspartes konnte nicht geladen werden."
     },
     "recurring": {
       "add": "Hinzufügen",
       "addTitle": "Wiederkehrende Zahlung hinzufügen",
       "edit": "Wiederkehrende Zahlung bearbeiten",
-      "showAmount": "Betrag anzeigen",
-      "hideAmount": "Betrag ausblenden",
       "series": "Deine wiederkehrenden Zahlungen",
       "expenses": "Ausgaben",
       "income": "Einnahmen",

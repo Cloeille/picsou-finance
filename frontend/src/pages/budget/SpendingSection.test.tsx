@@ -51,6 +51,9 @@ vi.mock('@/features/budget/hooks', () => ({
   useSpendingByCategory: hooks.useSpendingByCategory,
 }))
 
+// The savings card has its own tests; here it only has to sit between the two others.
+vi.mock('./SavingsCard', () => ({ SavingsCard: () => <section>budget.savings.title</section> }))
+
 vi.stubGlobal(
   'ResizeObserver',
   class {
@@ -249,12 +252,14 @@ describe('SpendingSection on the month tab', () => {
     setFlowData(NO_TRANSFERS_FLOW)
   })
 
-  it('lists where the money goes before the flow diagram', () => {
+  it('lists where the money goes, then where the savings go, before the flow diagram', () => {
     renderPage()
 
     const list = screen.getByText('Où part votre argent')
+    const savings = screen.getByText('budget.savings.title')
     const diagram = screen.getByText('Flux du cycle')
-    expect(list.compareDocumentPosition(diagram) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(list.compareDocumentPosition(savings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(savings.compareDocumentPosition(diagram) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // An empty month keeps the card, and with it the period choice.
     expect(screen.getByText('budget.flow.breakdownEmpty')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Année' })).toBeInTheDocument()
