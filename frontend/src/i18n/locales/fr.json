@@ -1145,15 +1145,12 @@
   },
   "budget": {
     "surtitle": "FINANCES",
-    "title": "Budget et trésorerie",
+    "title": "Budget",
     "tab": {
-      "overview": "Aperçu",
       "envelopes": "Enveloppes",
-      "cashflow": "Trésorerie",
       "recurring": "Récurrents",
-      "categorize": "À catégoriser",
-      "transactions": "Transactions",
-      "manage": "Gérer"
+      "transactions": "Opérations",
+      "thisMonth": "Ce mois-ci"
     },
     "a11y": {
       "edit": "Modifier {{name}}",
@@ -1179,7 +1176,8 @@
       "cycle": "Cycle",
       "ytd": "Année",
       "prev": "Période précédente",
-      "next": "Période suivante"
+      "next": "Période suivante",
+      "label": "Période"
     },
     "asset": {
       "current": "Comptes courants",
@@ -1199,8 +1197,8 @@
       "upcomingCount_other": "{{count}} échéances à venir",
       "investable": "Épargne et investissement",
       "contributedThisCycle": "{{amount}} versés ce cycle",
-      "toCategorize_one": "{{count}} transaction à catégoriser",
-      "toCategorize_other": "{{count}} transactions à catégoriser",
+      "toCategorize_one": "{{count}} opération à classer",
+      "toCategorize_other": "{{count}} opérations à classer",
       "topEnvelopes": "Enveloppes les plus sollicitées",
       "pastPeriodNote": "Les budgets d'enveloppes et les prochaines échéances reflètent toujours le cycle en cours.",
       "error": "Impossible de charger l'aperçu.",
@@ -1245,7 +1243,9 @@
         "transferOut": "Virements sortants",
         "transferIn": "Virements entrants",
         "withdrawalAccount": "Retrait · {{name}}"
-      }
+      },
+      "diagramYtd": "Flux de l'année",
+      "breakdownEmpty": "Aucune dépense sur cette période."
     },
     "detail": {
       "back": "Retour aux dépenses",
@@ -1435,7 +1435,7 @@
       "logoHint": "Récupère en ligne, via votre serveur Picsou, le logo des enseignes et des banques à la place des initiales. Désactivé par défaut.",
       "logoFetchLabel": "Afficher les logos en ligne",
       "aiTitle": "Catégorisation par intelligence artificielle",
-      "aiAvailableHint": "Lancez-la depuis « Automatiser » dans l'onglet À catégoriser. Elle ne traite que les opérations que vos règles n'ont pas reconnues.",
+      "aiAvailableHint": "Lancez-la depuis « Automatiser », sur les opérations à classer du Budget. Elle ne traite que les opérations que vos règles n'ont pas reconnues.",
       "aiMissingAdmin": "Aucune intelligence artificielle n'est configurée. Configurez-en une pour catégoriser les opérations restantes.",
       "aiMissingMember": "Aucune intelligence artificielle n'est configurée sur ce Picsou. L'administrateur peut en ajouter une.",
       "aiHint": "Laissez un modèle proposer une catégorie pour les opérations non reconnues par vos règles.",
@@ -1452,7 +1452,15 @@
       },
       "aiThresholdLabel": "Seuil de confiance",
       "aiThresholdHint": "En dessous de ce seuil, l'intelligence artificielle propose une suggestion sans l'appliquer.",
-      "error": "Impossible de charger les réglages."
+      "error": "Impossible de charger les réglages.",
+      "preferencesTitle": "Préférences du budget"
+    },
+    "transactions": {
+      "shown": "Opérations affichées",
+      "all": "Toutes",
+      "toReview": "À classer",
+      "toReviewCount_one": "{{count}} opération à classer",
+      "toReviewCount_other": "{{count}} opérations à classer"
     }
   },
   "addAccount": {
@@ -2933,7 +2941,8 @@
       "sync": "Synchronisation",
       "security": "Sécurité",
       "api": "API et applications",
-      "system": "Espace et système"
+      "system": "Espace et système",
+      "budget": "Budget"
     },
     "sync": {
       "connectionsDescription": "Ajouter une banque, un courtier ou un import, et reconnecter une connexion expirée.",

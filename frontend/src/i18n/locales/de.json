@@ -2608,7 +2608,8 @@
       "sync": "Synchronisierung",
       "security": "Sicherheit",
       "api": "API & Apps",
-      "system": "Bereich & System"
+      "system": "Bereich & System",
+      "budget": "Budget"
     },
     "sync": {
       "connectionsDescription": "Eine Bank, einen Broker oder einen Import hinzufügen und eine abgelaufene Verbindung erneuern.",
@@ -3848,15 +3849,12 @@
   },
   "budget": {
     "surtitle": "FINANCES",
-    "title": "Budget & Cashflow",
+    "title": "Budget",
     "tab": {
-      "overview": "Overview",
-      "envelopes": "Envelopes",
-      "cashflow": "Cashflow",
-      "recurring": "Recurring",
-      "categorize": "To categorize",
-      "transactions": "Transactions",
-      "manage": "Manage"
+      "envelopes": "Umschläge",
+      "recurring": "Wiederkehrend",
+      "transactions": "Buchungen",
+      "thisMonth": "Dieser Monat"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -3882,7 +3880,8 @@
       "cycle": "Cycle",
       "ytd": "Year",
       "prev": "Previous period",
-      "next": "Next period"
+      "next": "Next period",
+      "label": "Zeitraum"
     },
     "asset": {
       "current": "Checking",
@@ -3902,8 +3901,8 @@
       "upcomingCount_other": "{{count}} payments due",
       "investable": "Savings & invest.",
       "contributedThisCycle": "{{amount}} in diesem Zyklus eingezahlt",
-      "toCategorize_one": "{{count}} transaction to categorize",
-      "toCategorize_other": "{{count}} transactions to categorize",
+      "toCategorize_one": "{{count}} Buchung zu kategorisieren",
+      "toCategorize_other": "{{count}} Buchungen zu kategorisieren",
       "topEnvelopes": "Most-used envelopes",
       "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
       "error": "Couldn't load the overview.",
@@ -3921,8 +3920,8 @@
     },
     "flow": {
       "subtitle": "How your money moves.",
-      "diagram": "This cycle's flow",
-      "breakdown": "Where your money goes",
+      "diagram": "Fluss dieses Zyklus",
+      "breakdown": "Wohin dein Geld fließt",
       "inflows": "In",
       "outflows": "Einkommensverteilung",
       "empty": "No flow to show for this period.",
@@ -3948,7 +3947,9 @@
         "transferOut": "Ausgehende Überweisungen",
         "transferIn": "Eingehende Überweisungen",
         "withdrawalAccount": "Entnahme · {{name}}"
-      }
+      },
+      "diagramYtd": "Fluss seit Jahresbeginn",
+      "breakdownEmpty": "Keine Ausgaben in diesem Zeitraum."
     },
     "detail": {
       "back": "Back to spending",
@@ -4138,7 +4139,7 @@
       "logoHint": "Lädt Marken- und Banklogos online über deinen Picsou-Server anstelle von Monogrammen. Standardmäßig aus und rein optisch.",
       "logoFetchLabel": "Show online logos",
       "aiTitle": "AI categorization",
-      "aiAvailableHint": "Starten Sie sie über „Automatisieren“ im Tab Zu kategorisieren. Sie bearbeitet nur Umsätze, die Ihre Regeln nicht erkannt haben.",
+      "aiAvailableHint": "Starten Sie sie über „Automatisieren“ bei den zu kategorisierenden Buchungen im Budget. Sie bearbeitet nur Buchungen, die Ihre Regeln nicht erkannt haben.",
       "aiMissingAdmin": "Es ist keine KI konfiguriert. Konfigurieren Sie eine, um die übrigen Umsätze zu kategorisieren.",
       "aiMissingMember": "Auf diesem Picsou ist keine KI konfiguriert. Der Administrator kann eine hinzufügen.",
       "aiHint": "Let a model suggest categories for the merchants your rules and the brand list don't recognize. Off by default; it only runs on transactions left uncategorized.",
@@ -4155,7 +4156,15 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "Einstellungen konnten nicht geladen werden."
+      "error": "Einstellungen konnten nicht geladen werden.",
+      "preferencesTitle": "Budget-Einstellungen"
+    },
+    "transactions": {
+      "shown": "Angezeigte Buchungen",
+      "all": "Alle",
+      "toReview": "Zu kategorisieren",
+      "toReviewCount_one": "{{count}} Buchung zu kategorisieren",
+      "toReviewCount_other": "{{count}} Buchungen zu kategorisieren"
     }
   },
   "oauthConsent": {

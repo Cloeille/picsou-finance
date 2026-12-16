@@ -69,6 +69,7 @@ import { cn, formatDate, localeFromLanguage } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
 import { toast } from 'sonner'
 import type { Category, RuleMatchType, UncategorizedTransaction } from '@/types/api'
+import { BUDGET_SETTINGS_PATH } from './budget-nav'
 
 type RulePayload = {
   pattern: string
@@ -517,7 +518,7 @@ export function CategorizeTab() {
                   <span>{t('budget.categorize.recategorize')}</span>
                 </DropdownMenuItem>
 
-                <DropdownMenuItem onSelect={() => navigate('/budget/settings#rules')}>
+                <DropdownMenuItem onSelect={() => navigate(`${BUDGET_SETTINGS_PATH}#rules`)}>
                   <SlidersHorizontal className="size-4" aria-hidden="true" />
                   <span>{t('budget.categorize.manageRules')}</span>
                 </DropdownMenuItem>

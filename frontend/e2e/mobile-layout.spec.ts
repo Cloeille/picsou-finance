@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { login, setupLocale } from './helpers'
 
 // Issue #273: at phone widths, nothing may stick out of the screen or of the card that clips
@@ -101,9 +101,19 @@ test.describe('Phone layout (360px)', () => {
     expect(tops).toBe(1)
   })
 
+  // The strip is narrower than the window (the page gutter), so the window alone cannot tell.
+  const wholeInStrip = (tab: Locator) =>
+    tab.evaluate((el) => {
+      const strip = el.closest('.astryx-tab-strip')!.getBoundingClientRect()
+      const box = el.getBoundingClientRect()
+      return box.left >= strip.left - 0.5 && box.right <= strip.right + 0.5
+    })
+
   test('the active budget section is scrolled into view', async ({ page }) => {
-    await open(page, '/budget/review')
-    await expect(page.getByRole('link', { name: /À catégoriser/ })).toBeInViewport({ ratio: 1 })
+    await open(page, '/budget/envelopes')
+    const sections = page.getByRole('navigation', { name: 'Budget' })
+    await expect(sections.getByRole('link', { name: 'Enveloppes' })).toBeInViewport({ ratio: 1 })
+    expect(await wholeInStrip(sections.getByRole('link', { name: 'Enveloppes' }))).toBe(true)
   })
 
   test('a deep link to a connector opens its page, under its name', async ({ page }) => {
@@ -117,25 +127,21 @@ test.describe('Phone layout (360px)', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Comptes affichés' })).toBeInViewport()
   })
 
-  test('content loading late does not undo a swipe on the budget sections', async ({ page }) => {
-    await open(page, '/budget/review')
-    await expect(page.getByRole('link', { name: /À catégoriser/ })).toBeInViewport({ ratio: 1 })
-    const nav = page.getByRole('main').locator('nav')
-    const strip = nav.locator('xpath=..')
-    await strip.hover()
-    await page.mouse.wheel(-2000, 0)
-    await expect.poll(() => strip.evaluate((s) => s.scrollLeft)).toBe(0)
-    // Stands in for a late response widening a section, like the review-count badge arriving.
-    await nav.evaluate((n) => { n.querySelector('a')!.append(' (12)') })
+  // The count of operations to classify arrives after the strip first revealed the current
+  // section, and widens "Opérations": it used to push "Enveloppes" half out of the strip.
+  test('the count arriving late keeps the current budget section whole', async ({ page }) => {
+    await open(page, '/budget/envelopes')
+    const sections = page.getByRole('navigation', { name: 'Budget' })
+    await expect(sections.getByRole('link', { name: /^Opérations/ })).toContainText('3')
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-    expect(await strip.evaluate((s) => s.scrollLeft)).toBe(0)
+    expect(await wholeInStrip(sections.getByRole('link', { name: 'Enveloppes' }))).toBe(true)
   })
 
   // The global focus ring is drawn 4px outside the control (index.css), so a strip's overflow
   // must leave room for it above and below, or keyboard users lose sight of where they are.
   const STRIP_ITEMS = [
     ['/accounts', 'tab', 'Actions et fonds'],
-    ['/budget/review', 'link', /À catégoriser/],
+    ['/budget/transactions', 'link', /^Opérations/],
   ] as const
   for (const [path, role, name] of STRIP_ITEMS) {
     test(`the focus ring of a ${role} in the ${path} strip is not cut`, async ({ page }) => {
@@ -179,7 +185,7 @@ test.describe('Phone layout (360px)', () => {
       })
     }
 
-    await open(page, '/budget/settings')
+    await open(page, '/settings?tab=budget')
     for (const slot of ['switch', 'select-trigger'] as const) {
       const state = await readOutline(page.getByRole('main').locator(`[data-slot="${slot}"]:not([disabled])`).first())
       expect(state.focusVisible, `${slot} should match :focus-visible`).toBe(true)

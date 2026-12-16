@@ -1,16 +1,32 @@
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { NavLink, Outlet, useLocation } from 'react-router'
+import { Outlet, useLocation } from 'react-router'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Tab, TabList } from '@astryxdesign/core/TabList'
+import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden'
 import { PageHeader } from '@/components/shared/PageHeader'
-import { Badge } from '@/components/ui/badge'
-import { cn } from '@/lib/utils'
-import { prefetchRoute } from '@/app/route-prefetch'
 import { useUncategorized } from '@/features/budget/hooks'
-import { BUDGET_NAV } from './budget-nav'
+import { BUDGET_NAV, budgetPath, budgetSectionFor } from './budget-nav'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
 
 /**
- * Shell for the whole Budget section. Uses nested routes (`/budget`, `/budget/spending`, …)
- * so each surface is deep-linkable, lazily code-split and back-button friendly.
+ * Scrolls `strip` alone so `tab` shows whole inside its inline scroll padding, like Astryx's own
+ * reveal (not exported). `scrollIntoView` would also scroll the page up when the strip is out
+ * of sight.
+ */
+function revealInStrip(strip: HTMLElement, tab: HTMLElement) {
+  const stripBox = strip.getBoundingClientRect()
+  const box = tab.getBoundingClientRect()
+  const inset = parseFloat(getComputedStyle(strip).scrollPaddingLeft) || 0
+  const pastEnd = box.right - (stripBox.right - inset)
+  const pastStart = box.left - (stripBox.left + inset)
+  const delta = pastEnd > 0 ? pastEnd : pastStart < 0 ? pastStart : 0
+  if (delta !== 0) strip.scrollBy({ left: delta, behavior: 'instant' })
+}
+
+/**
+ * Shell for the whole Budget section. Uses nested routes (`/budget`, `/budget/transactions`, …)
+ * so each tab is deep-linkable, lazily code-split and back-button friendly.
  */
 export function BudgetLayout() {
   const { t } = useTranslation()
@@ -18,53 +34,54 @@ export function BudgetLayout() {
   const { data: uncategorized } = useUncategorized()
   const toReview = uncategorized?.length ?? 0
 
+  // On a phone the strip scrolls, and the TabList reveals the current tab once laid out. The
+  // count arrives later and widens "Operations", which pushed a tab after it out of the strip
+  // ("Envelopes" cut at 375 px). Reveal it again whenever the count's width can change.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const countWidth = toReview > 0 ? String(toReview).length : 0
+  const revealedForWidth = useRef(countWidth)
+  useLayoutEffect(() => {
+    if (revealedForWidth.current === countWidth) return
+    revealedForWidth.current = countWidth
+    const current = rootRef.current?.querySelector<HTMLElement>('nav a[aria-current]')
+    const strip = current?.closest<HTMLElement>('.astryx-tab-strip')
+    if (current && strip) revealInStrip(strip, current)
+  }, [countWidth])
+
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="flex flex-col gap-6">
       <PageHeader title={t('budget.title')} />
 
-      <nav
+      {/* A navigation strip, not a tablist: each tab is a link to its own address, which the
+          router changes, so `onChange` has nothing left to do. On a phone the strip scrolls
+          sideways and keeps the current tab in view. `outsetStart` puts the first label on the
+          title's line, its hover paint in the gutter; the page's plain div gives the gutter. */}
+      <TabList
+        value={budgetSectionFor(location.pathname)}
+        onChange={() => {}}
         aria-label={t('budget.title')}
-        className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
+        edge="outsetStart"
+        hasDivider
+        className="[--container-padding-inline-start:1rem]"
       >
-        {BUDGET_NAV.map(({ section, to, end, labelKey, badge }) => {
-          const prefetchPath = to ? `/budget/${to}` : '/budget'
-          return (
-            <NavLink
-              key={section}
-              to={to}
-              end={end}
-              onMouseEnter={() => prefetchRoute(prefetchPath)}
-              onFocus={() => prefetchRoute(prefetchPath)}
-              onTouchStart={() => prefetchRoute(prefetchPath)}
-              className={({ isActive }) =>
-                cn(
-                  'inline-flex h-8 flex-auto items-center justify-center gap-2 rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
-                  isActive
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )
-              }
-            >
-              {({ isActive }) => (
+        {BUDGET_NAV.map(({ section, to, labelKey, badge }) => (
+          <Tab
+            key={section}
+            value={section}
+            label={t(labelKey)}
+            href={budgetPath(to)}
+            endContent={
+              // The count alone would read "Operations 3": a screen reader hears what it counts.
+              badge && toReview > 0 ? (
                 <>
-                  <span>{t(labelKey)}</span>
-                  {badge && toReview > 0 && (
-                    <Badge
-                      variant={isActive ? 'secondary' : 'outline'}
-                      className={cn(
-                        'h-5 px-1.5 text-xs tabular-nums',
-                        isActive && 'border-transparent bg-primary-foreground/20 text-primary-foreground',
-                      )}
-                    >
-                      {toReview}
-                    </Badge>
-                  )}
+                  <Badge label={toReview} aria-hidden />
+                  <VisuallyHidden>{t('budget.transactions.toReviewCount', { count: toReview })}</VisuallyHidden>
                 </>
-              )}
-            </NavLink>
-          )
-        })}
-      </nav>
+              ) : undefined
+            }
+          />
+        ))}
+      </TabList>
 
       {/* Provider mounts outside the keyed div so the anchor survives tab switches.
           The keyed div still remounts per path (entrance animation, local page state reset)

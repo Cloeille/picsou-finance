@@ -7,6 +7,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { CheckCircle, CreditCard, Tag, Target, WarningCircle } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { formatDate } from '@/lib/utils'
+import { TO_REVIEW_PATH } from '@/pages/budget/budget-nav'
 import { HomeCardHeader } from './HomeSection'
 import type { TodoItem } from './home-todo'
 
@@ -65,7 +66,7 @@ export function TodoCard({ items, onFixBanks }: TodoCardProps) {
                 return (
                   <ListItem
                     key={item.key}
-                    href="/budget/review"
+                    href={TO_REVIEW_PATH}
                     startContent={<TodoIcon><Tag /></TodoIcon>}
                     label={<Text weight="medium">{t('dashboard.todo.review', { count: item.count })}</Text>}
                     description={line(t('dashboard.todo.reviewHint'))}

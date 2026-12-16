@@ -46,7 +46,7 @@ import { authApi } from '@/features/auth/api'
 import { APP_VERSION } from '@/lib/app-version'
 import { PICSOU_GITHUB_URL } from '@/lib/whats-new-latest'
 import { useInstanceStatus } from '@/features/admin/hooks'
-import { useBudgetSettings, useUpdateBudgetSettings } from '@/features/budget/hooks'
+import { ManageTab } from '@/pages/budget/ManageTab'
 import { SecuritySection } from './security/SecuritySection'
 import { DesktopLockCard } from './security/DesktopLockCard'
 import { ArchiveExportCard } from './security/ArchiveExportCard'
@@ -120,68 +120,9 @@ function SectionCard({
   )
 }
 
-type SettingsTab = 'appearance' | 'profile' | 'sync' | 'security' | 'api' | 'system'
+type SettingsTab = 'appearance' | 'profile' | 'sync' | 'security' | 'budget' | 'api' | 'system'
 
-function BrandLogosCard() {
-  const { t } = useTranslation()
-  const { data: budgetSettings, isError, refetch } = useBudgetSettings()
-  const updateBudgetSettings = useUpdateBudgetSettings()
-  const disabled = !budgetSettings || updateBudgetSettings.isPending
-
-  function handleLogoFetchChange(checked: boolean) {
-    if (!budgetSettings) return
-    updateBudgetSettings.mutate({
-      cycleStartDay: budgetSettings.cycleStartDay,
-      logoFetchEnabled: checked,
-      aiMode: budgetSettings.aiMode,
-      aiConfidenceThreshold: budgetSettings.aiConfidenceThreshold,
-    })
-  }
-
-  return (
-    <Card className="rounded-xl bg-card @[38rem]:col-span-2">
-      <CardContent className="flex items-center justify-between gap-4">
-        <div className="space-y-1">
-          <Label
-            htmlFor="appearance-brand-logos"
-            className={cn(
-              'text-base font-semibold leading-none',
-              disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer',
-            )}
-          >
-            {t('budget.settings.logoTitle')}
-          </Label>
-          <p id="appearance-brand-logos-hint" className="text-sm text-muted-foreground">
-            {t('budget.settings.logoHint')}
-          </p>
-          {isError && !budgetSettings && (
-            <div className="flex flex-wrap items-center gap-2 pt-1" role="alert">
-              <p className="text-sm text-destructive">{t('budget.settings.error')}</p>
-              <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
-                {t('common.retry')}
-              </Button>
-            </div>
-          )}
-          {updateBudgetSettings.isError && (
-            <p className="text-sm text-destructive" role="alert">
-              {t('common.error')}
-            </p>
-          )}
-        </div>
-        <Switch
-          id="appearance-brand-logos"
-          aria-describedby="appearance-brand-logos-hint"
-          className="shrink-0 dark:data-unchecked:bg-muted-foreground/50"
-          checked={budgetSettings?.logoFetchEnabled ?? false}
-          disabled={disabled}
-          onCheckedChange={handleLogoFetchChange}
-        />
-      </CardContent>
-    </Card>
-  )
-}
-
-const VALID_TABS: SettingsTab[] = ['appearance', 'profile', 'sync', 'security', 'api', 'system']
+const VALID_TABS: SettingsTab[] = ['appearance', 'profile', 'sync', 'security', 'budget', 'api', 'system']
 
 function resolveTab(params: URLSearchParams): SettingsTab {
   const raw = params.get('tab')
@@ -360,6 +301,7 @@ export function SettingsPage() {
     { id: 'profile', label: t('settings.tabs.profile') },
     { id: 'sync', label: t('settings.tabs.sync') },
     { id: 'security', label: t('settings.tabs.security') },
+    { id: 'budget', label: t('settings.tabs.budget') },
     ...(isAdvancedMode ? [{ id: 'api' as const, label: t('settings.tabs.api') }] : []),
     { id: 'system', label: t('settings.tabs.system') },
   ]
@@ -469,8 +411,6 @@ export function SettingsPage() {
               />
             </CardContent>
           </Card>
-
-          <BrandLogosCard />
 
           {desktopMode && (
             <Card className="rounded-xl bg-card @[38rem]:col-span-2">
@@ -662,6 +602,14 @@ export function SettingsPage() {
           >
             <ConnectedAppsSection />
           </SectionCard>
+        </div>
+      )}
+
+      {/* The budget's categories, rules, pay cycle, logos and automatic classification: they
+          were a seventh tab of the Budget, apart from every other setting. */}
+      {effectiveTab === 'budget' && (
+        <div {...tablist.getPanelProps('budget')}>
+          <ManageTab />
         </div>
       )}
 

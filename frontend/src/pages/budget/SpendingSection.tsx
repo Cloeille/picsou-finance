@@ -13,14 +13,16 @@ import { useCashflowFlow, useSpendingByCategory } from '@/features/budget/hooks'
 import type { CashflowPeriod, CategorySpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
 import { PeriodToggle } from './budget-utils'
-import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
 /**
- * `/budget/spending` — where the money goes. A flow diagram (Sankey where the card is
- * wide enough, proportion bars otherwise) sits above a ranked, tappable breakdown. Each real
- * category drills into `/budget/spending/:categoryId`; the uncategorized bucket has no drill
+ * Where the money goes, under the recap of the "This month" tab: a ranked, tappable breakdown,
+ * then the flow diagram (Sankey where the card is wide enough, proportion bars otherwise). Each
+ * real category drills into `/budget/spending/:categoryId`; the uncategorized bucket has no drill
  * target.
+ *
+ * The period navigator above the recap moves the shared anchor; this section only chooses
+ * between that cycle and the year to date up to it, so it never resets the anchor.
  */
 
 /** A compact income · expense · net line — the diagram already shows the shape visually. */
@@ -177,11 +179,11 @@ function ParentGroupRows({ group, total }: { group: ParentGroup; total: number }
   )
 }
 
-export function SpendingPage() {
+export function SpendingSection() {
   const { t } = useTranslation()
   const [period, setPeriod] = useState<CashflowPeriod>('CYCLE')
   const [includeTransfers, setIncludeTransfers] = useState(true)
-  const { anchor, setAnchor } = useBudgetPeriod()
+  const { anchor } = useBudgetPeriod()
   const flow = useCashflowFlow(period, anchor)
   const breakdown = useSpendingByCategory(period, anchor)
 
@@ -197,16 +199,6 @@ export function SpendingPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <PeriodNavigator
-          period={period}
-          from={flow.data?.from}
-          to={flow.data?.to}
-          onAnchorChange={setAnchor}
-        />
-        <PeriodToggle value={period} onChange={(p) => { setPeriod(p); setAnchor(undefined) }} />
-      </div>
-
       {isError && (
         <ErrorState
           message={t('budget.flow.error')}
@@ -219,16 +211,48 @@ export function SpendingPage() {
 
       {isLoading && !isError && (
         <>
-          <Skeleton className="h-[360px] w-full rounded-xl" />
           <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-[360px] w-full rounded-xl" />
         </>
+      )}
+
+      {!isLoading && !isError && breakdown.data && (
+        <Card>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 space-y-0">
+            <CardTitle className="text-base">{t('budget.flow.breakdown')}</CardTitle>
+            <PeriodToggle value={period} onChange={setPeriod} />
+          </CardHeader>
+          <CardContent className="space-y-0.5">
+            {breakdown.data.categories.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">{t('budget.flow.breakdownEmpty')}</p>
+            ) : (
+              buildDisplay(breakdown.data.categories).map((item) =>
+                item.kind === 'leaf' ? (
+                  <BreakdownRow
+                    key={item.row.categoryId ?? 'uncategorized'}
+                    row={item.row}
+                    total={breakdown.data.totalExpense}
+                  />
+                ) : (
+                  <ParentGroupRows
+                    key={`group-${item.group.parentId}`}
+                    group={item.group}
+                    total={breakdown.data.totalExpense}
+                  />
+                ),
+              )
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {!isLoading && !isError && flow.data && (
         <Card>
           <CardHeader className="gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <CardTitle className="text-base">{t('budget.flow.diagram')}</CardTitle>
+              <CardTitle className="text-base">
+                {t(period === 'YTD' ? 'budget.flow.diagramYtd' : 'budget.flow.diagram')}
+              </CardTitle>
               {showTransferToggle && (
                 <div className="flex items-center gap-2">
                   <label
@@ -253,31 +277,6 @@ export function SpendingPage() {
               <p className="py-8 text-center text-sm text-muted-foreground">{t('budget.flow.empty')}</p>
             ) : (
               <CashflowSankey flow={displayedFlow} />
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {!isLoading && !isError && breakdown.data && breakdown.data.categories.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">{t('budget.flow.breakdown')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-0.5">
-            {buildDisplay(breakdown.data.categories).map((item) =>
-              item.kind === 'leaf' ? (
-                <BreakdownRow
-                  key={item.row.categoryId ?? 'uncategorized'}
-                  row={item.row}
-                  total={breakdown.data.totalExpense}
-                />
-              ) : (
-                <ParentGroupRows
-                  key={`group-${item.group.parentId}`}
-                  group={item.group}
-                  total={breakdown.data.totalExpense}
-                />
-              ),
             )}
           </CardContent>
         </Card>
