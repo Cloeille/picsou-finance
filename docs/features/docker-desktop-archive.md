@@ -1,6 +1,6 @@
 # Feature: Encrypted archive to move between Docker and desktop
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -275,15 +275,15 @@ des données Picsou" / "I already use Picsou", under the primary action of the d
    check again. A `done` already read by another request (complete setup, no report) is still
    shown as done, using the counts of the 202.
 
-**Export (Settings, Security tab, administrators, not in demo).** `ArchiveExportCard` sits under the
-existing security card and opens `ExportArchiveDialog`: archive passphrase and its confirmation
+**Export (Settings, Space and system, administrators, not in demo).** The exports card
+(`DataExportCard`) lists it under the member's own export and opens `ExportArchiveDialog`: archive passphrase and its confirmation
 (at least 12 characters, must match), a note that the file holds the key protecting the bank
 credentials and that the passphrase cannot be recovered, then the proof of `ExportDataDialog`:
 password (or TOTP when 2FA is on), or `ReauthPanel` for a password-less account (the IdP round
 trip returns with `/settings?resume=archive`, which reopens the dialog confirmed). Desktop without
 the password lock asks for nothing: the window stands for the proof. If the server refuses it
 anyway (401 on an account that is not the one autologin signs in), the password field appears and
-the dialog points to the "Desktop security" lock card to set one first. The file is downloaded as a
+the dialog points to the app lock, in Settings, Security, to set one first. The file is downloaded as a
 blob under the name of `Content-Disposition` (`picsou-<date>.picsou-archive`); a refusal arrives as
 a blob too, so `exportApi.downloadArchive` reads its JSON back to expose the `code`.
 
@@ -299,7 +299,7 @@ without closing the new form.
 - `backend-rs/src/admin/archive.rs`: the export route
 - `frontend/src/features/setup/{api,archive-import,hooks}.ts`: the upload, the status polling and its outcome
 - `frontend/src/pages/setup/components/Import{ArchiveEntry,ArchiveDialog}.tsx`: the entry point and the dialog
-- `frontend/src/pages/settings/security/{ArchiveExportCard,ExportArchiveDialog}.tsx`: the export
+- `frontend/src/pages/settings/sections/DataExportCard.tsx`, `frontend/src/pages/settings/security/ExportArchiveDialog.tsx`: the export
 - `backend-rs/src/lib.rs`: `RestartSignal`, `Exit`, `start` applying a staged import
 - `backend-rs/src/main.rs`, `desktop/src-tauri/src/{supervisor,main}.rs`: the restart
 - `backend-rs/src/db/archive_pg.rs`: the load into PostgreSQL (SQLite value to bind, FK order,

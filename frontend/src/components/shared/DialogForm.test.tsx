@@ -52,4 +52,25 @@ describe('DialogLayout', () => {
     // Its close button speaks the member's language, not a fixed English word.
     expect(within(keypad).getByRole('button', { name: 'common.close' })).toBeInTheDocument()
   })
+
+  // A question its title and subtitle ask in full ("Turn off password sign-in?") goes straight to
+  // its buttons: an empty body would leave a padded gap between them.
+  it('draws no body for a question without content, and one as soon as an error comes', () => {
+    const { rerender } = render(
+      <Dialog isOpen onOpenChange={vi.fn()}>
+        <DialogLayout title="Turn off?" subtitle="You will sign in with Example ID only." footer={<button type="button">Turn off</button>} />
+      </Dialog>,
+    )
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.querySelector('[data-slot="dialog-body"]')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Turn off' })).toBeInTheDocument()
+
+    rerender(
+      <Dialog isOpen onOpenChange={vi.fn()}>
+        <DialogLayout title="Turn off?" error="Wrong password" footer={<button type="button">Turn off</button>} />
+      </Dialog>,
+    )
+    expect(dialog.querySelector('[data-slot="dialog-body"]')).not.toBeNull()
+    expect(within(dialog).getAllByText('Wrong password').length).toBeGreaterThan(0)
+  })
 })

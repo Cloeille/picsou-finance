@@ -58,7 +58,7 @@ vi.mock('@/pages/admin/AdminSettingsSection', () => ({
   AdminSettingsSection: ({ section }: { section: string }) => <div>admin section {section}</div>,
 }))
 vi.mock('./security/SecuritySection', () => ({ SecuritySection: () => <div>security settings</div> }))
-vi.mock('./security/ArchiveExportCard', () => ({ ArchiveExportCard: () => null }))
+vi.mock('./sections/DataExportCard', () => ({ DataExportCard: () => <div>data export</div> }))
 vi.mock('./security/DesktopLockCard', () => ({ DesktopLockCard: () => null }))
 vi.mock('./sections/AccessKeysSection', () => ({ AccessKeysSection: () => null }))
 vi.mock('./sections/ProfileSection', () => ({ ProfileSection: () => null }))
@@ -128,10 +128,17 @@ describe('SettingsPage', () => {
   })
 
   it('opens Security on a return from re-authentication, which it reads', () => {
-    renderSettings('/settings?resume=export')
+    renderSettings('/settings?resume=set-password')
 
     expect(sectionLink('settings.tabs.security')).toHaveAttribute('aria-current', 'page')
     expect(screen.getByText('security settings')).toBeInTheDocument()
+  })
+
+  it('opens Space and system on a return from the re-authentication of an export, where it resumes', () => {
+    renderSettings('/settings?resume=export')
+
+    expect(sectionLink('settings.tabs.system')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByText('data export')).toBeInTheDocument()
   })
 
   it('offers installation on the web but not in the desktop app', () => {

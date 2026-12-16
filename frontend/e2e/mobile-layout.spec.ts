@@ -48,6 +48,8 @@ const PAGES = [
   ['/settings', 'Diagnostics'],
   ['/settings?tab=appearance', 'Système'],
   ['/settings?tab=system', 'Comptes supprimés'],
+  // Two-factor and the devices, whose buttons go under their text one to a row.
+  ['/settings?tab=security', 'Appareils connectés'],
   // The situation's fields one to a row, and the sync times beside their remove buttons.
   ['/settings?tab=profile', 'Épargne et investissement'],
   ['/settings?tab=sync', 'Synchronisation bancaire quotidienne'],

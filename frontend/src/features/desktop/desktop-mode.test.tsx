@@ -300,7 +300,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     )
 
     expect(await screen.findByText('desktop.lock.mfaRequiresLock')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'settings.mfaEnable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'settings.mfaEnable' })).toHaveAttribute('aria-disabled', 'true')
 
     act(() => {
       useAppStore.setState({ desktopMode: true, desktopLockEnabled: true })
@@ -314,7 +314,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     )
 
     expect(screen.queryByText('desktop.lock.mfaRequiresLock')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'settings.mfaEnable' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'settings.mfaEnable' })).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('disables turning off Desktop password lock while 2FA is active and enables it once 2FA is off', async () => {
@@ -330,7 +330,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     )
 
     expect(await screen.findByText('desktop.lock.disableBlockedByMfa')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'desktop.lock.disableButton' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'desktop.lock.disableButton' })).toHaveAttribute('aria-disabled', 'true')
 
     view.unmount()
     getMfaStatus.mockResolvedValue({ enabled: false, remainingRecoveryCodes: 0 })
@@ -343,7 +343,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
 
     expect(await screen.findByText('desktop.lock.statusEnabled')).toBeInTheDocument()
     expect(screen.queryByText('desktop.lock.disableBlockedByMfa')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'desktop.lock.disableButton' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'desktop.lock.disableButton' })).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('maps 409 MFA_ACTIVE cleanly when disabling Desktop password lock fails server-side', async () => {

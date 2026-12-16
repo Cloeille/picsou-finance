@@ -1,6 +1,6 @@
 # Feature: SSO login (OIDC), alongside passwords
 
-> Last updated: 2026-11-06
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -59,7 +59,8 @@ Re-authentication (account without a password, e.g. before an export)
  ReauthPanel -> POST ... intent=reauth, redirect=/settings?resume=export
  -> IdP with prompt=login&max_age=0 -> callback -> identity linked to the signed-in user?
  -> auth_time >= start - 60 s? -> reauth_proof cookie -> /settings?resume=export
- -> SecuritySection reopens the export dialog, which the proof now authorizes
+ -> Settings opens Space and system, whose exports card reopens the export dialog,
+    which the proof now authorizes
 
 Linking (Settings -> Sign-in methods)
  reauth_proof first (password + TOTP, or an SSO reauth) -> POST ... intent=link

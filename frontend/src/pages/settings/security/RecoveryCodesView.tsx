@@ -1,20 +1,26 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { Copy, Check, DownloadSimple } from '@phosphor-icons/react'
+import { Button } from '@astryxdesign/core/Button'
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Check, Copy, DownloadSimple } from '@phosphor-icons/react'
+import { DialogActions, DialogLayout } from '@/components/shared/DialogForm'
 
 /**
- * Displays a fresh set of recovery codes once. Codes are unmasked, formatted
- * in a 2-column grid (responsive to single column on narrow screens), with
- * Copy-to-clipboard and Download-as-txt actions. The user must positively
- * confirm via {@code onSaved} before this view goes away — recovery codes
- * are shown ONCE and never recoverable.
+ * The last step of a dialog that issued recovery codes, shown once: the codes in clear, two
+ * columns from 640 px, with Copy and Download. No close button and no Cancel: the server has
+ * already replaced the previous codes, so the member positively says they kept these
+ * ({@code onSaved}) before the step goes away.
  */
 export function RecoveryCodesView({
+  title,
+  subtitle,
   codes,
   onSaved,
   saveLabel,
 }: {
+  title: ReactNode
+  subtitle?: ReactNode
   codes: string[]
   onSaved: () => void
   saveLabel: string
@@ -47,42 +53,57 @@ export function RecoveryCodesView({
   }
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg border bg-muted/30 p-3">
+    <DialogLayout
+      title={title}
+      subtitle={subtitle}
+      footer={
+        <DialogActions>
+          <Button
+            label={saveLabel}
+            variant="primary"
+            isDisabled={!acknowledged}
+            onClick={onSaved}
+            className="picsou-touch-hit"
+          />
+        </DialogActions>
+      }
+    >
+      {/* Two columns even on a phone: eight digits fit, and the ten codes leave the buttons and
+          the checkbox in view instead of below a scroll. */}
+      <ul className="grid grid-cols-2 gap-2">
         {codes.map(code => (
-          <code
-            key={code}
-            className="font-mono text-sm tracking-wider text-center py-1.5 px-2 rounded bg-background border"
-          >
-            {code}
-          </code>
+          <li key={code}>
+            <code className="block rounded-md border border-border bg-muted/40 px-2 py-1.5 text-center font-mono text-sm tracking-wider">
+              {code}
+            </code>
+          </li>
         ))}
-      </div>
+      </ul>
 
-      <div className="flex flex-col sm:flex-row gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={handleCopy} className="flex-1">
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-          {copied ? t('settings.mfaCopied') : t('settings.mfaCopy')}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={handleDownload} className="flex-1">
-          <DownloadSimple size={14} />
-          {t('settings.mfaDownload')}
-        </Button>
-      </div>
-
-      <label className="flex items-start gap-2 cursor-pointer">
-        <input
-          type="checkbox"
-          checked={acknowledged}
-          onChange={e => setAcknowledged(e.target.checked)}
-          className="mt-0.5 h-4 w-4 rounded"
+      <div className="grid grid-cols-2 gap-2 [&>*]:w-full">
+        <Button
+          label={copied ? t('settings.mfaCopied') : t('settings.mfaCopy')}
+          icon={<Icon icon={copied ? Check : Copy} />}
+          variant="secondary"
+          size="sm"
+          onClick={() => void handleCopy()}
+          className="picsou-touch-hit"
         />
-        <span className="text-sm">{t('settings.mfaEnrollStep4Confirm')}</span>
-      </label>
+        <Button
+          label={t('settings.mfaDownload')}
+          icon={<Icon icon={DownloadSimple} />}
+          variant="secondary"
+          size="sm"
+          onClick={handleDownload}
+          className="picsou-touch-hit"
+        />
+      </div>
 
-      <Button type="button" disabled={!acknowledged} onClick={onSaved} className="w-full">
-        {saveLabel}
-      </Button>
-    </div>
+      <CheckboxInput
+        label={t('settings.mfaEnrollStep4Confirm')}
+        value={acknowledged}
+        onChange={setAcknowledged}
+      />
+    </DialogLayout>
   )
 }

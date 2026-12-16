@@ -55,27 +55,41 @@ export interface SectionAccess {
   /** Advanced mode, which the web app is always in: the desktop app hides the jargon until asked. */
   isAdvancedMode: boolean
   isAdmin: boolean
+  /**
+   * The desktop app without its password lock. Its sign-in methods, two-factor and devices then
+   * have nothing to act on, so Security holds only the lock, an administrator's to set.
+   */
+  desktopUnlocked?: boolean
 }
 
-/** The sections this member may open: Applications and Administration wait for advanced mode. */
+/**
+ * The sections this member may open: Applications and Administration wait for advanced mode, and
+ * Security, on the desktop app without its lock, is left out for a member who could not set it.
+ */
 export function visibleSections(access: SectionAccess): SettingsSection[] {
   return SETTINGS_SECTIONS.filter((section) => {
     if (section.admin) return access.isAdmin && access.isAdvancedMode
     if (section.id === 'api') return access.isAdvancedMode
+    if (section.id === 'security') return !access.desktopUnlocked || access.isAdmin || access.isAdvancedMode
     return true
   })
 }
 
+/** The re-authentications an export asks for: they return to Space and system, where it is. */
+const EXPORT_RESUMES = new Set(['export', 'archive'])
+
 /**
  * The section an address asks for, if this member may open it; null when it names none, which a
  * phone shows as the list of sections and a wider screen as Appearance. A return from a sign-in
- * provider or from a re-authentication lands on Security, which reads its parameters.
+ * provider or from a re-authentication lands on the section that started it, which reads its
+ * parameters: Space and system for an export, Security otherwise.
  */
 export function requestedSection(params: URLSearchParams, access: SectionAccess): SettingsSectionId | null {
   const raw = params.get('tab')
   const visible = visibleSections(access)
   const found = visible.find((section) => section.id === raw)
   if (found) return found.id
+  if (EXPORT_RESUMES.has(params.get('resume') ?? '')) return 'system'
   if (params.has('resume') || params.has('sso') || params.has('ssoError')) return 'security'
   return null
 }

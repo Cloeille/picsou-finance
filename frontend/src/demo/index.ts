@@ -62,6 +62,7 @@ import { mockUpcomingDividends } from './data/dividends'
 import type { CashflowPeriod, CategorizeRequest, RulePreviewRequest, Transaction } from '@/types/api'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
+import { DEMO_MFA_QR_URI, DEMO_MFA_SECRET, demoRecoveryCodes } from './data/mfa'
 
 function randomDelay(): number {
   return 200 + Math.random() * 400
@@ -119,24 +120,11 @@ const demoUser = { username: 'demo', role: 'ADMIN', memberId: 1, displayName: 'D
 handlers.set(key('POST', '/auth/login'), () => demoUser)
 handlers.set(key('POST', '/auth/refresh'), () => demoUser)
 
-// Persistent sessions — demo shows one current desktop session
-handlers.set(key('GET', '/auth/sessions'), () => [
-  {
-    id: 1,
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-    ipPrefix: '192.168.1',
-    createdAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-    lastUsedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-    trustedFor2fa: true,
-    current: true,
-  },
-])
-handlers.set(key('DELETE', '/auth/sessions'), () => null)
+// Persistent sessions: served under "Settings — security" below.
 // SSO is never configured in the demo; the sign-in methods are password-only.
 handlers.set(key('GET', '/auth/sso'), () => ({ enabled: false, providerName: 'SSO' }))
 handlers.set(key('GET', '/auth/sign-in-methods'), () => ({
-  hasPassword: true, mfaEnabled: false, identities: [], ssoEnabled: false, providerName: 'SSO', adminGroupManaged: false,
+  hasPassword: true, mfaEnabled: demoMfa.enabled, identities: [], ssoEnabled: false, providerName: 'SSO', adminGroupManaged: false,
 }))
 
 // Access keys — demo shows one active key (read-only)
@@ -171,7 +159,6 @@ handlers.set(key('POST', '/access-keys'), (config) => {
 })
 for (const id of [1]) {
   handlers.set(key('DELETE', `/access-keys/${id}`), () => ({}))
-  handlers.set(key('DELETE', `/auth/sessions/${id}`), () => ({}))
 }
 
 // Family — the sidebar profile switcher fetches members on every authenticated
@@ -2154,24 +2141,65 @@ handlers.set(key('GET', '/desktop/lock'), () => ({ enabled: false }))
 handlers.set(key('PUT', '/desktop/lock'), () => ({ enabled: false }))
 
 // Finary - configured
-// Settings — security (2FA off in demo, one active session)
-handlers.set(key('GET', '/auth/mfa/status'), () => ({
+// Settings — security: 2FA starts off and can be walked through; one active session.
+// The state lives in memory and resets on reload, like the rest of the demo's changes.
+let demoMfa: { enabled: boolean; enrolledAt: string | null; remainingRecoveryCodes: number } = {
   enabled: false,
   enrolledAt: null,
   remainingRecoveryCodes: 0,
-}))
-handlers.set(key('GET', '/auth/sessions'), () => ([
+}
+// A new object at each change: TanStack Query keeps the old reference otherwise.
+handlers.set(key('GET', '/auth/mfa/status'), () => demoMfa)
+handlers.set(key('POST', '/auth/mfa/enroll/init'), () => ({ qrCodeDataUri: DEMO_MFA_QR_URI, secret: DEMO_MFA_SECRET }))
+handlers.set(key('POST', '/auth/mfa/enroll/verify'), () => {
+  const recoveryCodes = demoRecoveryCodes()
+  demoMfa = { enabled: true, enrolledAt: new Date().toISOString(), remainingRecoveryCodes: recoveryCodes.length }
+  return { recoveryCodes }
+})
+handlers.set(key('POST', '/auth/mfa/recovery-codes/regenerate'), () => {
+  const recoveryCodes = demoRecoveryCodes()
+  demoMfa = { ...demoMfa, remainingRecoveryCodes: recoveryCodes.length }
+  return { recoveryCodes }
+})
+handlers.set(key('POST', '/auth/mfa/disable'), () => {
+  demoMfa = { enabled: false, enrolledAt: null, remainingRecoveryCodes: 0 }
+  return null
+})
+// This computer and a phone kept signed in, so a visitor can sign the phone out. A new array at
+// each change: TanStack Query keeps the old reference otherwise.
+let demoSessions = [
   {
     id: 1,
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Demo Browser',
-    ipPrefix: '192.168.1.x',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+    // As the server sends it: the first three bytes and their dot; the list adds the "*".
+    ipPrefix: '192.168.1.',
     createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
     lastUsedAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 87 * 86_400_000).toISOString(),
     trustedFor2fa: false,
     current: true,
   },
-]))
+  {
+    id: 2,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+    ipPrefix: '192.168.1.',
+    createdAt: new Date(Date.now() - 12 * 86_400_000).toISOString(),
+    lastUsedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+    expiresAt: new Date(Date.now() + 78 * 86_400_000).toISOString(),
+    // Trust skips the code of two-factor authentication, which the demo starts without.
+    trustedFor2fa: false,
+    current: false,
+  },
+]
+handlers.set(key('GET', '/auth/sessions'), () => demoSessions)
+handlers.set(key('DELETE', '/auth/sessions/:id'), (_config, params) => {
+  demoSessions = demoSessions.filter(session => String(session.id) !== params.id)
+  return null
+})
+handlers.set(key('DELETE', '/auth/sessions'), () => {
+  demoSessions = demoSessions.filter(session => session.current)
+  return null
+})
 
 // Settings — access keys (MCP). One mutable array backs list/create/revoke so
 // the UI's refetch after a mutation actually reflects it (in-memory only,

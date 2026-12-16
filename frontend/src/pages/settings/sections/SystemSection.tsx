@@ -13,13 +13,14 @@ import { PICSOU_GITHUB_URL } from '@/lib/whats-new-latest'
 import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
 import { useDesktopUpdateBridge, useDesktopUpdateStore } from '@/stores/desktop-update-store'
+import { DataExportCard } from './DataExportCard'
 import { DeletedAccountsSection } from './DeletedAccountsSection'
 
 const GITHUB_REPOSITORY = PICSOU_GITHUB_URL.replace('https://github.com/', '')
 
 /**
  * The household and the instance: who shares this Picsou, the accounts deleted and still
- * restorable, and the version under way with its updates.
+ * restorable, what can be exported, and the version under way with its updates.
  */
 export function SystemSection() {
   const { t } = useTranslation()
@@ -42,6 +43,8 @@ export function SystemSection() {
         <CardHeader title={t('settings.deletedAccounts.title')} hint={t('settings.deletedAccounts.description')} />
         <DeletedAccountsSection />
       </Card>
+
+      <DataExportCard />
 
       <AboutCard />
     </div>

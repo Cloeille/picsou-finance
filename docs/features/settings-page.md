@@ -1,6 +1,6 @@
 # Feature: Settings page (a list of sections)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -29,7 +29,11 @@ The page measures its own width with `useWidthTier`, not the viewport's:
 
 `requestedSection` sends an address that names no section the member may open to the default:
 Appearance when wide, the list otherwise. A return from a sign-in provider or a re-authentication
-(`?resume=`, `?sso=`, `?ssoError=`) opens Security, whose cards read those parameters.
+(`?resume=`, `?sso=`, `?ssoError=`) opens Security, whose cards read those parameters, except the
+return of an export (`resume=export` or `resume=archive`), which opens Space and system, where the
+exports are. On the desktop app without its lock, Security holds nothing a member can use (no
+password, no sessions to sign out): it is left out of the list, unless the member is an
+administrator (the lock is set there) or advanced mode is on.
 
 `/admin` is kept as an address: `AdminPage` turns advanced mode on (a link there asked for the
 instance's settings), then redirects `?tab=members|integrations|ai|system` to the section each tab
@@ -50,11 +54,27 @@ Sections:
   account, then, for an administrator, the daily sync times, set here only, on a 24-hour clock
   whatever the browser's habit, in the server's time zone named as a person reads it ("Paris
   (Central European Time)", not `Europe/Paris`).
-- **Security**, **Applications**: their cards as before.
+- **Security** (`security/SecuritySection.tsx`): the sign-in methods when single sign-on is on
+  (`SignInMethodsCard.tsx`), two-factor authentication with one primary button, « Activer la double
+  authentification », and the devices kept signed in, each signed out from its own row
+  (`SessionsList.tsx`; « Déconnecter les autres appareils » appears only once two or more other
+  devices are listed, since one is its own row's button; dates follow the member's date format). On the desktop app, the administrator's app lock comes first
+  (`DesktopLockCard.tsx`). Each card's rows (`ActionRow.tsx`) stack their button under the text
+  below 34rem of card. Every dialog is an Astryx `Dialog` built from `DialogLayout`: confirmation of
+  the password (or the provider) first (`ReauthPanel.tsx`), then the action. While recovery codes
+  are on screen, the dialog has no close button and ignores Escape until the member ticks that they
+  saved them. A question its title and subtitle ask in full (turning off password sign-in) has no
+  body: `DialogLayout` leaves it out when it has no children and no error. The switches between a
+  code and a recovery code, and the show-passphrase toggles, are `FieldToggle` links that start on
+  the fields' left edge.
+- **Applications**: its cards as before.
 - **Budget**: the budget's preferences, rules and categories ([budget.md](./budget.md)).
 - **Space and system** (`SystemSection.tsx`): the household's sharing page, the deleted accounts
-  that can be restored ([account-restore.md](./account-restore.md)), and About: the version with
-  its update badges and buttons, the source code and the contributors.
+  that can be restored ([account-restore.md](./account-restore.md)), the exports
+  (`DataExportCard.tsx`: the member's data, and for an administrator outside demo mode the
+  instance archive; [data-export.md](./data-export.md),
+  [docker-desktop-archive.md](./docker-desktop-archive.md)), and About: the version with its update
+  badges and buttons, the source code and the contributors.
 - **Administration** (`pages/admin/AdminSettingsSection.tsx`, loaded apart): the blocks of the
   former Administration tabs ([admin-page.md](./admin-page.md)).
 
@@ -65,7 +85,13 @@ Sections:
 - `frontend/src/pages/settings/SettingsPage.tsx` — the two layouts, the header and its Back link
 - `frontend/src/pages/settings/SettingsNav.tsx` — the list, beside a section or as the page
 - `frontend/src/pages/settings/sections/AppearanceSection.tsx`, `AccountCard.tsx`,
-  `SystemSection.tsx`, `DeletedAccountsSection.tsx`
+  `SystemSection.tsx`, `DeletedAccountsSection.tsx`, `DataExportCard.tsx`
+- `frontend/src/pages/settings/security/` — Security's cards and dialogs; `settings-return.ts`
+  reads and clears the return parameters, `SecurityFields.tsx` holds the password and code fields
+  and `FieldToggle`
+- `frontend/src/demo/index.ts` and `demo/data/mfa.ts` — the demo's two-factor flow (a real QR code
+  for a sample secret, ten recovery codes) and its two devices, so every Security dialog can be
+  opened without a server
 - `frontend/src/pages/admin/AdminSettingsSection.tsx` — Administration's sections
 - `frontend/src/pages/admin/AdminPage.tsx` — the `/admin` redirect
 - `frontend/src/components/shared/CardHeader.tsx` — a card's title row, shared with the Budget
@@ -96,8 +122,16 @@ Sections:
 
 - jsdom has no layout: `useWidthTier` reads width 0 as `wide`, so unit tests see the two-column
   layout unless they mock the hook (`SettingsPage.test.tsx` does, for the phone tests).
-- The Security cards read `?resume=`, `?sso=` and `?ssoError=` and clean them: those addresses must
-  keep opening Security, or a re-authentication would land on Appearance and lose its action.
+- The Security cards and the exports card read `?resume=`, `?sso=` and `?ssoError=` and clean them:
+  those addresses must keep opening the section whose card resumes them, or a re-authentication
+  would land on Appearance and lose its action. `EXPORT_RESUMES` in `settings-sections.ts` and
+  `parseExportResume` in `DataExportCard.tsx` must name the same actions.
+- Astryx `Button` marks a disabled or loading button with `aria-disabled`, not `disabled`: tests
+  check that attribute, since `toBeDisabled()` fails and `toBeEnabled()` passes whatever the state.
+- Astryx fields keep live regions of their own, so a dialog holds several `role="alert"` regions:
+  tests find a message by its words, then its region.
+- `prettyUserAgent` tests iPhone and iPad before macOS: Safari on iOS says "like Mac OS X" in its
+  user agent, and Chrome, Edge and Firefox on iOS go by `CriOS`, `EdgiOS` and `FxiOS`.
 - A section the member may not open is not an error: the address falls back silently, which keeps
   old desktop links to `?tab=api` working before advanced mode is on.
 - Astryx `ListItem` sets `aria-current="true"` on a selected row; the nav passes `"page"` itself,
@@ -115,8 +149,14 @@ Sections:
 - `frontend/src/pages/admin/AdminSettingsSection.test.tsx` — each section's blocks, the desktop
   app's single member, the retry.
 - `frontend/src/pages/settings/sections/AppearanceSection.test.tsx` and `AccountCard.test.tsx`.
+- `frontend/src/pages/settings/sections/DataExportCard.test.tsx` — the export's proof in each case
+  (password, code, provider, desktop app), the return from the provider, an empty form at each
+  opening; `security/ExportArchiveDialog.test.tsx` for the archive.
+- `frontend/src/pages/settings/security/*.test.tsx` — the sign-in methods, the confirmation, the
+  dialogs that cannot be left while one-time codes are on screen, the returns of Security.
 - `frontend/e2e/mobile-layout.spec.ts` and `narrow-cards.spec.ts` — nothing cut on the list and on
-  the Appearance and Space and system pages at 360 and 768 px.
+  the Appearance, Security and Space and system pages at 360 and 768 px.
+- `frontend/src/components/shared/DialogForm.test.tsx` — a question without content has no body.
 
 ## Links
 

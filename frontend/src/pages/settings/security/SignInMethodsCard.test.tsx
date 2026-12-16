@@ -105,7 +105,7 @@ describe('SignInMethodsCard', () => {
     renderCard(methods)
 
     const turnOff = await screen.findByRole('button', { name: text('turnOff') })
-    expect(turnOff).toBeDisabled()
+    expect(turnOff).toHaveAttribute('aria-disabled', 'true')
     expect(turnOff).toHaveAttribute('aria-describedby', screen.getByText(text('turnOffHint')).id)
   })
 
@@ -123,7 +123,7 @@ describe('SignInMethodsCard', () => {
     expect(onAction).toHaveBeenCalledWith('set-password')
     expect(screen.queryByRole('button', { name: text('turnOff') })).not.toBeInTheDocument()
     const unlink = screen.getByRole('button', { name: text('unlink') })
-    expect(unlink).toBeDisabled()
+    expect(unlink).toHaveAttribute('aria-disabled', 'true')
     expect(unlink).toHaveAttribute('aria-describedby', screen.getByText(text('unlinkHint')).id)
   })
 
@@ -132,7 +132,7 @@ describe('SignInMethodsCard', () => {
 
     const buttons = await screen.findAllByRole('button', { name: text('unlink') })
     expect(buttons).toHaveLength(2)
-    buttons.forEach(button => expect(button).toBeEnabled())
+    buttons.forEach(button => expect(button).not.toHaveAttribute('aria-disabled', 'true'))
     expect(screen.queryByText(text('unlinkHint'))).not.toBeInTheDocument()
   })
 
@@ -140,8 +140,8 @@ describe('SignInMethodsCard', () => {
     renderCard({ hasPassword: false, identities: [USED, { ...USED, id: 2, email: 'alice@old.example', currentIssuer: false }] })
 
     const [current, previous] = await screen.findAllByRole('button', { name: text('unlink') })
-    expect(current).toBeDisabled()
-    expect(previous).toBeEnabled()
+    expect(current).toHaveAttribute('aria-disabled', 'true')
+    expect(previous).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('notes that admin rights follow the IdP group when the instance manages them there', async () => {

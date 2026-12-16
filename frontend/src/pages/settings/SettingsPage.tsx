@@ -22,7 +22,6 @@ import { ConnectedAppsSection } from './sections/ConnectedAppsSection'
 import { ProfileSection } from './sections/ProfileSection'
 import { SyncSettingsSection } from './sections/SyncSettingsSection'
 import { SystemSection } from './sections/SystemSection'
-import { ArchiveExportCard } from './security/ArchiveExportCard'
 import { DesktopLockCard } from './security/DesktopLockCard'
 import { SecuritySection } from './security/SecuritySection'
 
@@ -59,7 +58,8 @@ export function SettingsPage() {
   const [pageRef, tier] = useWidthTier<HTMLDivElement>()
   const wide = tier === 'wide'
 
-  const access = { isAdvancedMode, isAdmin }
+  const desktopLockEnabled = useAppStore((s) => s.desktopLockEnabled)
+  const access = { isAdvancedMode, isAdmin, desktopUnlocked: desktopMode && !desktopLockEnabled }
   const sections = visibleSections(access)
   const requested = requestedSection(searchParams, access)
   const shown: SettingsSectionId | null = requested ?? (wide ? 'appearance' : null)
@@ -123,18 +123,8 @@ function SectionContent({ section, label }: { section: SettingsSectionId; label:
       {section === 'security' && (
         <>
           {desktopMode && isAdmin && <DesktopLockCard />}
-          {!desktopMode || desktopLockEnabled || isAdvancedMode ? (
-            <SettingsCard title={t('settings.security')} hint={t('settings.securityDescription')}>
-              <SecuritySection />
-            </SettingsCard>
-          ) : (
-            // No lock: sign-in methods, two-factor and trusted devices have nothing to act on,
-            // but the member's data is still theirs to take out.
-            <SettingsCard title={t('settings.exportTitle')} hint={t('settings.exportShortDesc')}>
-              <SecuritySection exportOnly />
-            </SettingsCard>
-          )}
-          <ArchiveExportCard />
+          {/* No lock: sign-in methods, two-factor and trusted devices have nothing to act on. */}
+          {(!desktopMode || desktopLockEnabled || isAdvancedMode) && <SecuritySection />}
         </>
       )}
 

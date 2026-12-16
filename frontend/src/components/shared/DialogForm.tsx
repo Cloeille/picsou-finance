@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -22,7 +22,11 @@ export function DialogActions({ children }: { children: ReactNode }) {
 interface DialogLayoutProps {
   title: ReactNode
   subtitle?: ReactNode
-  onClose: () => void
+  /**
+   * Draws the close button. Left out while the dialog may not be closed: one-time codes on screen
+   * that the member has not yet said they kept.
+   */
+  onClose?: () => void
   /** The buttons, usually in `DialogActions`. None for a flow whose steps carry their own. */
   footer?: ReactNode
   /**
@@ -37,7 +41,8 @@ interface DialogLayoutProps {
    * the button that moved on is gone, and the focus would otherwise fall out of the dialog.
    */
   step?: string
-  children: ReactNode
+  /** None for a question its title and subtitle ask in full. */
+  children?: ReactNode
 }
 
 /**
@@ -46,6 +51,7 @@ interface DialogLayoutProps {
  */
 export function DialogLayout({ title, subtitle, onClose, footer, fill = false, error, step, children }: DialogLayoutProps) {
   const contentRef = useRef<HTMLDivElement>(null)
+  const hasBody = Children.toArray(children).length > 0 || Boolean(error)
   const shownStep = useRef(step)
   // The dialog element, for the Radix lists still drawn inside a dialog to open in it.
   const [dialogElement, setDialogElement] = useState<HTMLElement | null>(null)
@@ -64,17 +70,27 @@ export function DialogLayout({ title, subtitle, onClose, footer, fill = false, e
   return (
     <PortalContainerContext.Provider value={dialogElement}>
       <Layout
-        header={<DialogHeader title={title} subtitle={subtitle} onOpenChange={(open) => { if (!open) onClose() }} />}
-        content={
+        header={
+          <DialogHeader
+            title={title}
+            subtitle={subtitle}
+            onOpenChange={onClose ? (open) => { if (!open) onClose() } : undefined}
+          />
+        }
+        content={hasBody ? (
           <LayoutContent>
-            <div ref={contentRef} className={cn('flex min-w-0 flex-col gap-5', fill && 'h-full min-h-0')}>
+            <div ref={contentRef} data-slot="dialog-body" className={cn('flex min-w-0 flex-col gap-5', fill && 'h-full min-h-0')}>
               {children}
               {/* Under the content, where the eye goes after pressing the action; announced at once,
                   since the member waits for that outcome. */}
               {error && <Banner status="error" title={error} role="alert" />}
             </div>
           </LayoutContent>
-        }
+        ) : (
+          // A question alone (its title and subtitle say it all): no padded empty body between
+          // them and the buttons. The empty element keeps the dialog within reach of the ref.
+          <div ref={contentRef} />
+        )}
         footer={footer ? <LayoutFooter>{footer}</LayoutFooter> : undefined}
       />
     </PortalContainerContext.Provider>
