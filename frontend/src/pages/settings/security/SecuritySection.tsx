@@ -55,7 +55,7 @@ interface OpenDialog {
 }
 
 /**
- * Top-level "Security" panel rendered as the contents of the SectionCard in
+ * Top-level "Security" panel rendered as the contents of the Security card in
  * SettingsPage: sign-in methods, 2FA (password accounts only), the data
  * export and the persistent session list (Remember Me devices). Rows key
  * their layout to the card's width (container query) and stack when narrow.

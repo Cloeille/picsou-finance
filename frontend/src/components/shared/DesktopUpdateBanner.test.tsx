@@ -675,7 +675,8 @@ describe('SettingsPage System tab desktop updater', () => {
 
     // First click: checking -> up to date
     fireEvent.click(checkBtn)
-    expect(await screen.findByRole('button', { name: 'desktop.update.checking' })).toBeDisabled()
+    // Astryx holds a busy button with aria-disabled: a second press does nothing.
+    expect(await screen.findByRole('button', { name: 'desktop.update.checking' })).toHaveAttribute('aria-disabled', 'true')
 
     await act(async () => {
       resolveCheck({

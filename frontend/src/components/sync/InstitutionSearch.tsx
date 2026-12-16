@@ -15,6 +15,7 @@ import { extractErrorMessage, formatApiError, getErrorCode, getErrorDetail } fro
 import { useBankCountries, useSearchInstitutions } from '@/features/sync/hooks'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
+import { settingsPath } from '@/pages/settings/settings-sections'
 
 function isEnableBankingNotConfigured(err: unknown): boolean {
   if (getErrorCode(err) === 'ENABLE_BANKING_NOT_CONFIGURED') return true
@@ -109,7 +110,7 @@ export function InstitutionSearch({ onConnect, connecting, layout, initialQuery 
           role="alert"
           title={t(showAdminConfig ? 'sync.banks.notConfigured' : 'sync.banks.notConfiguredMember')}
           endContent={showAdminConfig ? (
-            <Button label={t('sync.banks.configureEnableBanking')} variant="secondary" size="sm" href="/admin?tab=integrations" />
+            <Button label={t('sync.banks.configureEnableBanking')} variant="secondary" size="sm" href={settingsPath('integrations')} />
           ) : undefined}
         />
       )}

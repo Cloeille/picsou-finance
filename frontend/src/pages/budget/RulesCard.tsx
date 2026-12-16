@@ -15,7 +15,7 @@ import { useBudgetSettings, useCreateRule, useDeleteRule, useRules } from '@/fea
 import { extractErrorMessage } from '@/lib/errors'
 import { getLocale, localeFromLanguage } from '@/lib/utils'
 import type { CategorizationRule } from '@/types/api'
-import { CardHeader } from './CardHeader'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { readablePattern } from './manage-view'
 import { UNDO_TOAST_MS } from './operations'
 import { RuleForm } from './RuleForm'

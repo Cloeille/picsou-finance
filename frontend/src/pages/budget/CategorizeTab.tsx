@@ -35,6 +35,7 @@ import { buildBackState } from '@/lib/back-navigation'
 import { localeFromLanguage } from '@/lib/utils'
 import { extractErrorMessage } from '@/lib/errors'
 import type { Category, UncategorizedTransaction } from '@/types/api'
+import { settingsPath } from '@/pages/settings/settings-sections'
 import { BUDGET_SETTINGS_PATH } from './budget-nav'
 import { CategoryPicker } from './CategoryPicker'
 import { UNDO_TOAST_MS, categoryOptions, shortDay } from './operations'
@@ -359,7 +360,7 @@ export function CategorizeTab({ leading }: { leading?: ReactNode }) {
           {
             label: canRunAi ? t('budget.categorize.aiSettings') : t('budget.categorize.configureAi'),
             icon: <Icon icon={GearSix} />,
-            onClick: () => navigate('/admin?tab=ai', { state: buildBackState(location) }),
+            onClick: () => navigate(settingsPath('ai'), { state: buildBackState(location) }),
           },
         ]
       : []),
@@ -372,7 +373,7 @@ export function CategorizeTab({ leading }: { leading?: ReactNode }) {
             icon: <Icon icon={GearSix} />,
             onClick: () => {
               setAdvancedMode(true)
-              navigate('/admin?tab=ai', { state: buildBackState(location) })
+              navigate(settingsPath('ai'), { state: buildBackState(location) })
             },
           },
         ]

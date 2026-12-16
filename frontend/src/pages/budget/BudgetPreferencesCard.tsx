@@ -19,7 +19,8 @@ import { formatDate, formatPercent, getLocale } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import type { AiCategorizationMode, BudgetSettingsRequest } from '@/types/api'
-import { CardHeader } from './CardHeader'
+import { CardHeader } from '@/components/shared/CardHeader'
+import { settingsPath } from '@/pages/settings/settings-sections'
 
 const AI_MODES: AiCategorizationMode[] = ['SUGGEST', 'AUTO_HIGH_CONFIDENCE', 'AUTO_ALL']
 // Up to the 28th, so the day exists in every month.
@@ -166,9 +167,9 @@ export function BudgetPreferencesCard() {
                 variant="secondary"
                 size="sm"
                 onClick={() => {
-                  // The AI tab of /admin is an advanced-mode surface.
+                  // The AI section of Settings is an advanced-mode surface.
                   if (!isAdvancedMode) setAdvancedMode(true)
-                  navigate('/admin?tab=ai', { state: buildBackState(location) })
+                  navigate(settingsPath('ai'), { state: buildBackState(location) })
                 }}
               />
             </div>

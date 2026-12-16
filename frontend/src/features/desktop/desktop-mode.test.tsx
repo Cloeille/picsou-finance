@@ -213,7 +213,7 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
     expect(screen.getByRole('menuitem', { name: 'settings.logout' })).toBeInTheDocument()
   })
 
-  it('toggles Advanced Mode in SettingsPage and reveals the hidden API tab', () => {
+  it('toggles Advanced Mode in SettingsPage and reveals the hidden Applications section', () => {
     useAuthStore.getState().login(LOCAL_ADMIN)
     useAppStore.setState({ desktopMode: true, desktopLockEnabled: false, advancedMode: false })
 
@@ -225,14 +225,14 @@ describe('Desktop Mode auto-login & Advanced Mode', () => {
       </QueryClientProvider>,
     )
 
-    expect(screen.queryByRole('tab', { name: 'settings.tabs.api' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'settings.tabs.api' })).not.toBeInTheDocument()
     const toggle = screen.getByRole('switch', { name: 'desktop.advancedMode.title' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle).not.toBeChecked()
 
     fireEvent.click(toggle)
 
     expect(useAppStore.getState().advancedMode).toBe(true)
-    expect(screen.getByRole('tab', { name: 'settings.tabs.api' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'settings.tabs.api' })).toBeInTheDocument()
   })
 
   it('enables and disables Desktop password lock from DesktopLockCard', async () => {

@@ -3,7 +3,7 @@ import { Heading } from '@astryxdesign/core/Heading'
 import { Text } from '@astryxdesign/core/Text'
 
 /**
- * A Budget card's title row: the heading, and the card's own actions at its end, with an optional
+ * A card's title row: the heading, and the card's own actions at its end, with an optional
  * line under them. On a phone the actions drop under the heading, still at the end, rather than
  * break it over two lines.
  */

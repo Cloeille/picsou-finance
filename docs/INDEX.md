@@ -129,14 +129,14 @@
 | Transaction hook for automations | 2026-12-03 | [transaction-hook.md](./features/transaction-hook.md) |
 | Budget + OAuth2 tools in MCP | 2026-07-06 | [mcp-budget-oauth2.md](./features/mcp-budget-oauth2.md) |
 | Remote-MCP OAuth (claude.ai connector) | 2026-11-30 | [mcp-oauth-remote.md](./features/mcp-oauth-remote.md) |
-| Internationalization (FR/EN/DE/ES) | 2026-11-03 | [i18n.md](./features/i18n.md) |
+| Internationalization (FR/EN/DE/ES) | 2026-12-16 | [i18n.md](./features/i18n.md) |
 | German and Spanish strings awaiting translation | 2026-11-03 | [i18n-untranslated.md](./features/i18n-untranslated.md) |
 | Frontend utilities (lib/utils.ts) | 2026-11-01 | [frontend-utils.md](./features/frontend-utils.md) |
 | Demo mode | 2026-12-13 | [demo-mode.md](./features/demo-mode.md) |
 | Account list display order and collapse (Tout tab) | 2026-11-18 | [account-list-display.md](./features/account-list-display.md) |
 | Home page: wealth, to do, this month, allocation, goals, debts | 2026-12-16 | [home-page.md](./features/home-page.md) |
 | Favourite accounts on the dashboard | 2026-12-16 | [dashboard-favourite-accounts.md](./features/dashboard-favourite-accounts.md) |
-| Theme (dark / light / system) + theme-adaptive rendering | 2026-10-31 | [theme-persistence.md](./features/theme-persistence.md) |
+| Theme (dark / light / system) + theme-adaptive rendering | 2026-12-16 | [theme-persistence.md](./features/theme-persistence.md) |
 | Dashboard — Time range isolation | 2026-12-16 | [dashboard-time-range-isolation.md](./features/dashboard-time-range-isolation.md) |
 | Bank sync | 2026-12-14 | [bank-sync.md](./features/bank-sync.md) |
 | SimpleFIN sync | 2026-10-04 | [simplefin-sync.md](./features/simplefin-sync.md) |
@@ -167,7 +167,7 @@
 | Tracked fund (an account that holds one fund) | 2026-11-25 | [tracked-fund.md](./features/tracked-fund.md) |
 | Wealth simulations (what-if scenarios) | 2026-12-01 | [wealth-simulations.md](./features/wealth-simulations.md) |
 | Recurring investment plans + wealth projection | 2026-08-19 | [goal-recurring-investment.md](./features/goal-recurring-investment.md) |
-| Member profile (age, TMI, income) | 2026-08-19 | [member-profile.md](./features/member-profile.md) |
+| Member profile (age, TMI, income) | 2026-12-16 | [member-profile.md](./features/member-profile.md) |
 | Savings goals | 2026-12-16 | [goals.md](./features/goals.md) |
 | Goals — Grid view (donuts) | 2026-06-02 | [goal-calendar-donut.md](./features/goal-calendar-donut.md) |
 | Price service | 2026-12-03 | [price-service.md](./features/price-service.md) |
@@ -191,18 +191,19 @@
 | BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-12-15 | [bnp-paribas.md](./features/bnp-paribas.md) |
 | Add Account modal (unified sync + manual) | 2026-11-28 | [add-account-modal.md](./features/add-account-modal.md) |
 | Account visibility (hidden accounts, `/sync` “All current accounts” tab) | 2026-07-15 | [account-visibility.md](./features/account-visibility.md) |
-| Restore soft-deleted accounts | 2026-11-29 | [account-restore.md](./features/account-restore.md) |
+| Restore soft-deleted accounts | 2026-12-16 | [account-restore.md](./features/account-restore.md) |
 | Docker deployment and migration-safe releases | 2026-12-14 | [docker-deployment.md](./features/docker-deployment.md) |
 | Production release backup, preflight, migration and rollback | 2026-10-08 | [release-deployment.md](./features/release-deployment.md) |
 | Kubernetes deployment (Helm chart) | 2026-11-30 | [helm-chart.md](./features/helm-chart.md) |
 | Navigation and web app installation | 2026-12-15 | [sidebar-navigation.md](./features/sidebar-navigation.md) |
 | UI control shape (shadcn theme radius) | 2026-08-10 | [ui-control-shape-system.md](./features/ui-control-shape-system.md) |
-| Privacy mode (hiding amounts for demos) | 2026-10-31 | [privacy-mode.md](./features/privacy-mode.md) |
-| Multi-account family system | 2026-12-13 | [multi-account-family.md](./features/multi-account-family.md) |
+| Privacy mode (hiding amounts for demos) | 2026-12-16 | [privacy-mode.md](./features/privacy-mode.md) |
+| Multi-account family system | 2026-12-16 | [multi-account-family.md](./features/multi-account-family.md) |
 | CORS & cookie security | 2026-11-04 | [security-cors-cookies.md](./features/security-cors-cookies.md) |
 | 24H Intraday net worth chart | 2026-04-18 | [intraday-chart.md](./features/intraday-chart.md) |
 | First-launch Setup Wizard | 2026-11-04 | [setup-wizard.md](./features/setup-wizard.md) |
-| Admin page (instance settings) | 2026-05-29 | [admin-page.md](./features/admin-page.md) |
+| Settings page (a list of sections, Administration included) | 2026-12-16 | [settings-page.md](./features/settings-page.md) |
+| Admin page (instance settings) | 2026-12-16 | [admin-page.md](./features/admin-page.md) |
 | Admin instance-status alert (sidecar health, update available) | 2026-10-31 | [admin-instance-status.md](./features/admin-instance-status.md) |
 | Admin recovery (lost-admin console reset) | 2026-11-04 | [admin-recovery.md](./features/admin-recovery.md) |
 | Frontend error display (`extractErrorMessage`) | 2026-12-14 | [frontend-error-display.md](./features/frontend-error-display.md) |

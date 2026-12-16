@@ -2939,12 +2939,10 @@
     "dateFormatLocale": "Localized",
     "dateFormatIso": "DD-MM-YYYY",
     "account": "Account",
-    "accountDescription": "Manage your account",
     "username": "Username",
     "logout": "Sign out",
     "logoutError": "Logout failed. Please try again.",
     "about": "About",
-    "aboutDescription": "Application information",
     "contributors": {
       "profile": "{{name}}'s GitHub profile, opens in a new tab",
       "link": "Contributors",
@@ -2965,10 +2963,7 @@
         "removed": "Removed"
       }
     },
-    "application": "Application",
     "version": "Version",
-    "adminSection": "Administration",
-    "adminDescription": "Manage Picsou instance settings",
     "adminButton": "Open administration",
     "family": "Family",
     "familyDescription": "Manage members and sharing settings",
@@ -3024,13 +3019,9 @@
     "sessionsLastUsed": "Last used",
     "sessionsRevoke": "Revoke",
     "sessionsRevokeAllOthers": "Sign out other devices",
-    "amounts": "Amounts",
-    "amountsVisible": "Visible",
-    "amountsHidden": "Hidden",
     "profile": {
-      "title": "Profile",
-      "description": "Your personal and tax context",
-      "hint": "This stays on your instance. It puts your portfolio in context, notably in exported data.",
+      "title": "Your situation",
+      "description": "Nothing is required and everything stays with you. Your age feeds the projections and your net income the savings rate of your goals; the rest goes along with your exported data.",
       "birthDate": "Date of birth",
       "currentAge": "{{age}} years old",
       "retirementAge": "Target retirement age",
@@ -3092,10 +3083,10 @@
     },
     "tabs": {
       "appearance": "Appearance",
-      "profile": "Profile & Account",
+      "profile": "Profile",
       "sync": "Sync",
       "security": "Security",
-      "api": "API & Apps",
+      "api": "Apps",
       "system": "Workspace & System",
       "budget": "Budget"
     },
@@ -3107,7 +3098,7 @@
     "profilePhoto": "Profile photo",
     "profilePhotoUpload": "Choose a photo",
     "profilePhotoChange": "Change photo",
-    "profilePhotoRemove": "Remove",
+    "profilePhotoRemove": "Remove photo",
     "profilePhotoInvalid": "Please select a valid image (PNG, JPG, or WebP).",
     "usernameTooShort": "Username must be at least 3 characters.",
     "usernameInvalidChars": "Use only letters, numbers, hyphens, or underscores.",
@@ -3115,13 +3106,11 @@
     "deletedAccounts": {
       "title": "Deleted accounts",
       "description": "Restore a deleted account with its balance history and transactions. Removed sync connections, loan links, and SCPI fund links must be set up again.",
-      "loading": "Loading deleted accounts...",
       "loadError": "Deleted accounts could not be loaded.",
       "empty": "No deleted accounts.",
       "manual": "Manual account",
       "deletedOn": "Deleted on {{date}}",
       "restore": "Restore",
-      "restoring": "Restoring...",
       "restored": "Account \"{{name}}\" restored.",
       "duplicateError": "Cannot restore this account: an active account with the same identifier or IBAN already exists.",
       "walletRemovedError": "The wallet behind this account was removed. Add the wallet again from the Sync page instead.",
@@ -3145,7 +3134,13 @@
       "needsLock": "This session opens without a password. If you never set one, close this window, turn on the password lock in the Desktop security card above, then try again.",
       "rateLimited": "Too many archive exports. Try again later.",
       "unavailable": "This installation cannot produce an archive."
-    }
+    },
+    "profilePhotoHint": "Kept on this device, beside your name.",
+    "usernameChanged": "Username changed",
+    "usernameEditTitle": "Change username",
+    "usernameHint": "The one you sign in with. At least 3 characters: letters, digits, dot, hyphen or underscore.",
+    "sourceCode": "Source code",
+    "profilePhotoRemoved": "Photo removed"
   },
   "accessKeys": {
     "sectionTitle": "Access keys & MCP",
@@ -3515,10 +3510,10 @@
       "later": "Later"
     },
     "tabs": {
-      "members": "Members & Security",
+      "members": "Members & Access",
       "integrations": "Banks & Integrations",
       "ai": "AI & Categorization",
-      "system": "Diagnostics & System"
+      "system": "Diagnostics"
     },
     "syncSchedule": {
       "title": "Daily bank sync",
@@ -4459,7 +4454,6 @@
   "whatsNew": {
     "title": "What's new",
     "subtitle": "Highlights from the latest Picsou releases.",
-    "starGithub": "Star on GitHub",
     "starShort": "Star on GitHub",
     "viewReleaseNotes": "View release notes",
     "fullChangelog": "All releases",

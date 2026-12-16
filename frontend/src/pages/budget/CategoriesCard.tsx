@@ -15,7 +15,7 @@ import { useArchiveCategory, useCategories, useUnarchiveCategory } from '@/featu
 import { extractErrorMessage } from '@/lib/errors'
 import type { Category } from '@/types/api'
 import { ColorDot } from './budget-utils'
-import { CardHeader } from './CardHeader'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { CategoryForm } from './CategoryForm'
 import { categoryTree, type CategoryBranch } from './manage-view'
 import { KIND_ORDER, KIND_TITLE, UNDO_TOAST_MS } from './operations'

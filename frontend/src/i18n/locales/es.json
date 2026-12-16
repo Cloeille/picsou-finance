@@ -2563,12 +2563,10 @@
     "dateFormatLocale": "Localizado",
     "dateFormatIso": "DD-MM-AAAA",
     "account": "Cuenta",
-    "accountDescription": "Gestiona tu cuenta",
     "username": "Nombre de usuario",
     "logout": "Cerrar sesión",
     "logoutError": "No se pudo cerrar la sesión. Inténtalo de nuevo.",
     "about": "Acerca de",
-    "aboutDescription": "Información de la aplicación",
     "contributors": {
       "profile": "Perfil de GitHub de {{name}}, se abre en una pestaña nueva",
       "link": "Colaboradores",
@@ -2589,10 +2587,7 @@
         "removed": "Eliminadas"
       }
     },
-    "application": "Aplicación",
     "version": "Versión",
-    "adminSection": "Administración",
-    "adminDescription": "Gestiona los ajustes de la instancia de Picsou",
     "adminButton": "Abrir administración",
     "family": "Familia",
     "familyDescription": "Gestionar los miembros y los ajustes de compartición",
@@ -2648,13 +2643,9 @@
     "sessionsLastUsed": "Último uso",
     "sessionsRevoke": "Revocar",
     "sessionsRevokeAllOthers": "Cerrar sesión en otros dispositivos",
-    "amounts": "Importes",
-    "amountsVisible": "Visibles",
-    "amountsHidden": "Ocultos",
     "profile": {
-      "title": "Perfil",
-      "description": "Tu contexto personal y fiscal",
-      "hint": "Esta información se queda en tu instancia. Sirve para situar tu cartera en contexto, sobre todo en los datos exportados.",
+      "title": "Tu situación",
+      "description": "Nada es obligatorio y todo se queda contigo. Tu edad alimenta las proyecciones y tus ingresos netos la tasa de ahorro de tus objetivos; el resto acompaña a tus datos exportados.",
       "birthDate": "Fecha de nacimiento",
       "currentAge": "{{age}} años",
       "retirementAge": "Edad de jubilación objetivo",
@@ -2716,10 +2707,10 @@
     },
     "tabs": {
       "appearance": "Apariencia",
-      "profile": "Perfil y Cuenta",
+      "profile": "Perfil",
       "sync": "Sincronización",
       "security": "Seguridad",
-      "api": "API y Apps",
+      "api": "Aplicaciones",
       "system": "Espacio y Sistema",
       "budget": "Presupuesto"
     },
@@ -2731,7 +2722,7 @@
     "profilePhoto": "Foto de perfil",
     "profilePhotoUpload": "Elegir una foto",
     "profilePhotoChange": "Cambiar foto",
-    "profilePhotoRemove": "Eliminar",
+    "profilePhotoRemove": "Quitar la foto",
     "profilePhotoInvalid": "Seleccione una imagen válida (PNG, JPG o WebP).",
     "usernameTooShort": "El nombre de usuario debe tener al menos 3 caracteres.",
     "usernameInvalidChars": "Usa solo letras, números, guiones o guiones bajos.",
@@ -2739,13 +2730,11 @@
     "deletedAccounts": {
       "title": "Cuentas eliminadas",
       "description": "Restaure una cuenta eliminada junto con su historial y transacciones. Las conexiones de sincronización, vínculos de préstamos y fondos SCPI eliminados deberán configurarse de nuevo.",
-      "loading": "Cargando cuentas eliminadas...",
       "loadError": "No se pudieron cargar las cuentas eliminadas.",
       "empty": "No hay cuentas eliminadas.",
       "manual": "Cuenta manual",
       "deletedOn": "Eliminada el {{date}}",
       "restore": "Restaurar",
-      "restoring": "Restaurando...",
       "restored": "Cuenta «{{name}}» restaurada.",
       "duplicateError": "No se puede restaurar esta cuenta: ya existe una cuenta activa con el mismo identificador o IBAN.",
       "walletRemovedError": "La wallet de esta cuenta se eliminó. Vuelve a añadir la wallet desde la página Sincronización.",
@@ -2769,7 +2758,13 @@
       "needsLock": "Esta sesión se abre sin contraseña. Si nunca definiste una, cierra esta ventana, activa el bloqueo por contraseña en la tarjeta Seguridad de escritorio de arriba y vuelve a intentarlo.",
       "rateLimited": "Demasiadas exportaciones de archivo. Inténtalo más tarde.",
       "unavailable": "Esta instalación no puede generar un archivo."
-    }
+    },
+    "profilePhotoHint": "Guardada en este dispositivo, junto a tu nombre.",
+    "usernameChanged": "Nombre de usuario cambiado",
+    "usernameEditTitle": "Cambiar el nombre de usuario",
+    "usernameHint": "El que usas para iniciar sesión. Al menos 3 caracteres: letras, números, punto, guion o guion bajo.",
+    "sourceCode": "Código fuente",
+    "profilePhotoRemoved": "Foto quitada"
   },
   "accessKeys": {
     "sectionTitle": "Claves de acceso y MCP",
@@ -3115,10 +3110,10 @@
       "later": "Más tarde"
     },
     "tabs": {
-      "members": "Miembros y Seguridad",
+      "members": "Miembros y Acceso",
       "integrations": "Bancos e Integraciones",
       "ai": "IA y Categorización",
-      "system": "Diagnóstico y Sistema"
+      "system": "Diagnóstico"
     },
     "syncSchedule": {
       "title": "Sincronización bancaria diaria",
@@ -4459,7 +4454,6 @@
   "whatsNew": {
     "title": "Novedades",
     "subtitle": "Resumen de las últimas mejoras de Picsou.",
-    "starGithub": "Star en GitHub",
     "starShort": "Star en GitHub",
     "viewReleaseNotes": "Ver notas de la versión",
     "fullChangelog": "Todas las versiones",

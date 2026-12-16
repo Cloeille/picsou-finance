@@ -1,6 +1,6 @@
 # Feature: Multi-account family system
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -258,7 +258,7 @@ Step 3 is critical: without it, the next request would fail because the old JWT 
 - `frontend/src/pages/settings/FamilySettingsPage.tsx` — member management + sharing config UI
 - `frontend/src/pages/family/FamilyDashboardPage.tsx` — shared overview
 - `frontend/src/pages/activation/ActivationPage.tsx` — activation flow for new members
-- `frontend/src/pages/settings/SettingsPage.tsx` — username edit inline (pencil → input → save)
+- `frontend/src/pages/settings/sections/AccountCard.tsx` — username change in a dialog, from Settings → Profile
 
 **Migrations:**
 - `V20__create_family_system.sql` — creates family_member, sharing_settings, shared_resource, goal_contributor tables; adds member_id to all owner tables

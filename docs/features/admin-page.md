@@ -1,6 +1,6 @@
 # Feature: Admin Page (instance settings)
 
-> Last updated: 2026-11-30 (preserve unsaved edits across `adminKeys.settings()` refetches)
+> Last updated: 2026-12-16 (the page became sections of Settings; `/admin` redirects)
 
 ## Context
 
@@ -65,9 +65,12 @@ Backend:
   line 186, `INTEGRATIONS` constant line 37).
 
 Frontend:
-- `frontend/src/pages/admin/AdminPage.tsx` — page shell, single
-  `useAdminSettings()` query, sections aligned with the main app column rather
-  than centered in a narrow wrapper.
+- `frontend/src/pages/admin/AdminSettingsSection.tsx` — Administration's four
+  sections of Settings (Members and access, Banks and integrations, AI and
+  categorisation, Diagnostics), one `useAdminSettings()` query; see
+  [settings-page.md](./settings-page.md).
+- `frontend/src/pages/admin/AdminPage.tsx` — `/admin` kept as an address: turns
+  advanced mode on, then redirects `?tab=` to the section each former tab became.
 - `frontend/src/pages/admin/sections/SecuritySection.tsx` — RHF +
   `useFieldArray` for CORS origins, `Controller` + `Switch` for the secure-cookie
   flag, Zod schema requires at least one origin.
@@ -95,27 +98,27 @@ Frontend:
 - `frontend/src/features/auth/guards.tsx` — appended `RequireAdmin`
   (`user.role !== 'ADMIN'` → `/error/403`).
 - `frontend/src/app/routes.tsx` — lazy route
-  `{ path: 'admin', element: <SuspensePage><RequireAdmin><AdminPage /></RequireAdmin></SuspensePage> }`.
+  `{ path: 'admin', element: <SuspensePage><RequireAdmin><AdminPage /></RequireAdmin></SuspensePage> }`,
+  now the redirect.
 - `frontend/src/components/layout/AppSidebar.tsx` — admin-only `DropdownMenuItem`
-  with the `Shield` icon, before Logout.
-- `frontend/src/pages/settings/SettingsPage.tsx` — admin-only "Admin" section
-  card after Family.
-- `frontend/src/i18n/locales/{fr,en}.json` — `admin.*` namespace + `nav.admin`,
-  `settings.adminSection*`.
+  with the `Shield` icon, before Logout, opening Settings → Members and access.
+- `frontend/src/pages/settings/settings-sections.ts` — Administration's sections
+  in the Settings list, for an administrator in advanced mode.
+- `frontend/src/i18n/locales/{fr,en,de,es}.json` — `admin.*` namespace + `nav.admin`.
 
 ### Flow
 
 ```
-User clicks "Admin" (sidebar dropdown OR Settings page card)
+User opens an Administration section (Settings list, or the account menu's "Admin")
     │
     ▼
-RequireAdmin guard (user.role === 'ADMIN' ?)  ── no ──► /error/403
-    │ yes
+visibleSections: role ADMIN and advanced mode ?  ── no ──► the address falls back
+    │ yes                                               (a direct API call answers 403)
     ▼
-AdminPage mounts → useAdminSettings() → GET /api/admin/settings
+AdminSettingsSection mounts → useAdminSettings() → GET /api/admin/settings
     │
     ▼
-Render { SecuritySection, EnableBankingSection, IntegrationsSection }
+Render the section's blocks (e.g. EnableBankingSection + SyncScheduleSection)
     │
     ▼
 On submit / toggle ──► PUT or PATCH ──► invalidate adminKeys.settings()
@@ -251,6 +254,9 @@ admin role only).
   unsaved edits across `settings` refetches, pristine forms sync external updates, saves
   reset dirty state only on success, and reloading CORS from env updates origins while
   preserving an unsaved `secureCookies` toggle.
+- `frontend/src/pages/admin/AdminSettingsSection.test.tsx` — each section's blocks, the desktop
+  app's single member, the retry; `frontend/src/pages/admin/AdminPage.test.tsx` — the `/admin`
+  redirect and the state it keeps.
 - Other admin sections: `make test-frontend` plus their own Vitest files where present.
 
 ## Links

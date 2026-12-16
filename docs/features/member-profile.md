@@ -1,6 +1,6 @@
 # Feature: Member profile (personal and fiscal context)
 
-> Last updated: 2026-08-19
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -124,7 +124,7 @@ only exists if the two are recorded apart.
 **Frontend**
 - `features/profile/{api,hooks}.ts` — `useMemberProfile`, `useSaveMemberProfile`, key `['me','profile']`
 - `pages/settings/sections/ProfileSection.tsx` — the form
-- `pages/settings/SettingsPage.tsx` — the `SectionCard` it sits in
+- `pages/settings/SettingsPage.tsx` — the card it sits in, in Settings → Profile, titled "Your situation" with what each figure feeds ([settings-page.md](./settings-page.md))
 - `demo/data/profile.ts`, `demo/index.ts` — the mock and its `GET`/`PUT` handlers
 
 ## Technical choices

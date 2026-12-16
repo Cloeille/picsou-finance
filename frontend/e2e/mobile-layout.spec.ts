@@ -44,7 +44,10 @@ async function open(page: Page, path: string) {
 
 // Each page with the label that used to be cut, waited for since demo data arrives late.
 const PAGES = [
-  ['/settings', 'Système'],
+  // On a phone Settings is its list of sections, then each section on a page of its own.
+  ['/settings', 'Diagnostics'],
+  ['/settings?tab=appearance', 'Système'],
+  ['/settings?tab=system', 'Comptes supprimés'],
   ['/settings/family', 'Sélectionner'],
   ['/analysis', 'Score de composition'],
   ['/accounts/2', 'Ajouter'],
@@ -86,9 +89,9 @@ test.describe('Phone layout (360px)', () => {
   })
 
   test('every language of the settings switch is on screen', async ({ page }) => {
-    await open(page, '/settings')
+    await open(page, '/settings?tab=appearance')
     for (const code of ['FR', 'EN', 'DE', 'ES']) {
-      await expect(page.getByRole('main').getByRole('button', { name: code, exact: true })).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole('main').getByRole('radio', { name: code, exact: true })).toBeInViewport({ ratio: 1 })
     }
   })
 

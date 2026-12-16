@@ -39,7 +39,6 @@ themselves.
 - `frontend/src/stores/app-store.ts` — `hideAmounts`, `toggleHideAmounts`, `setHideAmounts`
 - `frontend/src/components/layout/PrivacyToggle.tsx` — the eye button, placed by `AppSidebar` and `AppLayout`
 - `frontend/src/hooks/use-hide-amounts-shortcut.ts` — Alt+Shift+H (Option+Shift+H on a Mac), ignored while typing in a field
-- `frontend/src/pages/settings/SettingsPage.tsx` — the same switch among the display settings
 
 ## What is masked, and what is not
 

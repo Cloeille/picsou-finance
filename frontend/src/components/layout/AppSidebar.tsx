@@ -1,5 +1,5 @@
 import { useEffect, useMemo, type ComponentType, type SVGProps } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { Avatar } from '@astryxdesign/core/Avatar'
@@ -21,6 +21,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
 import { useProfileStore } from '@/stores/profile-store'
 import { PicsouWordmark } from '@/components/shared/PicsouWordmark'
+import { settingsPath } from '@/pages/settings/settings-sections'
 import { HOUSEHOLD_NAV_ITEMS, NAV_ITEMS, isNavActive, type NavEntry } from './sidebar-nav-items'
 import { PrivacyToggle } from './PrivacyToggle'
 import { SidebarWhatsNewCard } from './SidebarWhatsNewCard'
@@ -61,7 +62,6 @@ function NavRows({ items }: { items: readonly NavEntry[] }) {
  */
 function AccountMenu() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const user = useAuthStore((s) => s.user)
   const demoMode = useAppStore((s) => s.demoMode)
@@ -153,7 +153,7 @@ function AccountMenu() {
           session to end, and a member has no profile to switch or instance to administer. */}
       <DropdownMenuItem label={t('settings.tabs.profile')} icon={<Icon icon={UserCircle} />} href="/settings?tab=profile" />
       {showAdmin && (
-        <DropdownMenuItem label={t('nav.admin')} icon={<Icon icon={Shield} />} onClick={() => navigate('/admin')} />
+        <DropdownMenuItem label={t('nav.admin')} icon={<Icon icon={Shield} />} href={settingsPath('members')} />
       )}
       {showLogout && (
         <>

@@ -2563,12 +2563,10 @@
     "dateFormatLocale": "Lokalisiert",
     "dateFormatIso": "TT-MM-JJJJ",
     "account": "Konto",
-    "accountDescription": "Verwalte dein Konto",
     "username": "Benutzername",
     "logout": "Abmelden",
     "logoutError": "Abmeldung fehlgeschlagen. Bitte versuche es erneut.",
     "about": "Über",
-    "aboutDescription": "Informationen zur Anwendung",
     "contributors": {
       "profile": "GitHub-Profil von {{name}}, öffnet sich in einem neuen Tab",
       "link": "Mitwirkende",
@@ -2589,10 +2587,7 @@
         "removed": "Entfernt"
       }
     },
-    "application": "Anwendung",
     "version": "Version",
-    "adminSection": "Administration",
-    "adminDescription": "Verwalte die Einstellungen der Picsou-Instanz",
     "adminButton": "Administration öffnen",
     "family": "Familie",
     "familyDescription": "Mitglieder und Freigabeeinstellungen verwalten",
@@ -2648,13 +2643,9 @@
     "sessionsLastUsed": "Zuletzt verwendet",
     "sessionsRevoke": "Widerrufen",
     "sessionsRevokeAllOthers": "Andere Geräte abmelden",
-    "amounts": "Beträge",
-    "amountsVisible": "Sichtbar",
-    "amountsHidden": "Ausgeblendet",
     "profile": {
-      "title": "Profil",
-      "description": "Dein persönlicher und steuerlicher Kontext",
-      "hint": "Diese Angaben bleiben bei dir. Sie ordnen dein Portfolio ein, insbesondere in exportierten Daten.",
+      "title": "Deine Situation",
+      "description": "Nichts ist Pflicht, und alles bleibt bei dir. Dein Alter fließt in die Projektionen ein, dein Nettoeinkommen in die Sparquote deiner Ziele; der Rest begleitet deine exportierten Daten.",
       "birthDate": "Geburtsdatum",
       "currentAge": "{{age}} Jahre",
       "retirementAge": "Angestrebtes Rentenalter",
@@ -2716,10 +2707,10 @@
     },
     "tabs": {
       "appearance": "Darstellung",
-      "profile": "Profil & Konto",
+      "profile": "Profil",
       "sync": "Synchronisierung",
       "security": "Sicherheit",
-      "api": "API & Apps",
+      "api": "Apps",
       "system": "Bereich & System",
       "budget": "Budget"
     },
@@ -2731,7 +2722,7 @@
     "profilePhoto": "Profilbild",
     "profilePhotoUpload": "Foto auswählen",
     "profilePhotoChange": "Foto ändern",
-    "profilePhotoRemove": "Entfernen",
+    "profilePhotoRemove": "Foto entfernen",
     "profilePhotoInvalid": "Bitte wählen Sie ein gültiges Bild (PNG, JPG oder WebP).",
     "usernameTooShort": "Der Benutzername muss mindestens 3 Zeichen enthalten.",
     "usernameInvalidChars": "Verwende nur Buchstaben, Zahlen, Bindestriche oder Unterstriche.",
@@ -2739,13 +2730,11 @@
     "deletedAccounts": {
       "title": "Gelöschte Konten",
       "description": "Stellen Sie ein gelöschtes Konto samt Verlauf und Transaktionen wieder her. Entfernte Synchronisierungsverbindungen, Darlehens- und SCPI-Verknüpfungen müssen neu eingerichtet werden.",
-      "loading": "Gelöschte Konten werden geladen...",
       "loadError": "Gelöschte Konten konnten nicht geladen werden.",
       "empty": "Keine gelöschten Konten.",
       "manual": "Manuelles Konto",
       "deletedOn": "Gelöscht am {{date}}",
       "restore": "Wiederherstellen",
-      "restoring": "Wird wiederhergestellt...",
       "restored": "Konto „{{name}}“ wiederhergestellt.",
       "duplicateError": "Dieses Konto kann nicht wiederhergestellt werden: Ein aktives Konto mit derselben Kennung oder IBAN existiert bereits.",
       "walletRemovedError": "Die Wallet dieses Kontos wurde entfernt. Füge die Wallet stattdessen auf der Seite Synchronisierung erneut hinzu.",
@@ -2769,7 +2758,13 @@
       "needsLock": "Diese Sitzung wird ohne Passwort geöffnet. Haben Sie nie eines festgelegt, schließen Sie dieses Fenster, aktivieren Sie die Passwortsperre in der Karte Desktop-Sicherheit oben und versuchen Sie es erneut.",
       "rateLimited": "Zu viele Archiv-Exporte. Versuchen Sie es später erneut.",
       "unavailable": "Diese Installation kann kein Archiv erzeugen."
-    }
+    },
+    "profilePhotoHint": "Auf diesem Gerät gespeichert, neben deinem Namen.",
+    "usernameChanged": "Benutzername geändert",
+    "usernameEditTitle": "Benutzernamen ändern",
+    "usernameHint": "Der Name, mit dem du dich anmeldest. Mindestens 3 Zeichen: Buchstaben, Ziffern, Punkt, Bindestrich oder Unterstrich.",
+    "sourceCode": "Quellcode",
+    "profilePhotoRemoved": "Foto entfernt"
   },
   "accessKeys": {
     "sectionTitle": "Zugriffsschlüssel & MCP",
@@ -3115,10 +3110,10 @@
       "later": "Später"
     },
     "tabs": {
-      "members": "Mitglieder & Sicherheit",
+      "members": "Mitglieder & Zugriff",
       "integrations": "Banken & Integrationen",
       "ai": "KI & Kategorisierung",
-      "system": "Diagnose & System"
+      "system": "Diagnose"
     },
     "syncSchedule": {
       "title": "Tägliche Banksynchronisation",
@@ -4459,7 +4454,6 @@
   "whatsNew": {
     "title": "Neuigkeiten",
     "subtitle": "Überblick über die neuesten Verbesserungen in Picsou.",
-    "starGithub": "Star auf GitHub",
     "starShort": "Star auf GitHub",
     "viewReleaseNotes": "Versionshinweise ansehen",
     "fullChangelog": "Alle Versionen",
