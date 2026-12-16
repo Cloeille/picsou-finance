@@ -4,7 +4,8 @@ import { toast } from 'sonner'
 import { Step, Stepper } from '@astryxdesign/core/Stepper'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { MagnifyingGlass } from '@phosphor-icons/react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import { Dialog } from '@astryxdesign/core/Dialog'
+import { DialogLayout } from '@/components/shared/DialogForm'
 import {
   BackButton,
   BankWizard,
@@ -205,22 +206,17 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
 
   return (
     <>
-      <Dialog open={open && !defaultType} onOpenChange={onOpenChange}>
-        {/* sm:max-w-xl, not just max-w-xl: DialogContent's own `sm:max-w-sm` is a different
-            Tailwind variant, so tailwind-merge keeps it and an unprefixed max-w-xl silently has
-            no effect above 640px. One height for every step: a dialog sized to each would move
-            its title and its steps up and down the screen as the member goes through them. */}
-        <DialogContent
-          className="flex h-[min(640px,calc(100dvh-2rem))] max-w-xl flex-col gap-5 overflow-hidden sm:max-w-xl"
-          // The search takes focus where a keyboard is at hand. On a touch screen that focus
-          // opens the on-screen keyboard over half the list before the member has read it, so
-          // there the dialog itself takes focus and the keyboard waits for a tap on the search.
-          onOpenAutoFocus={(event) => {
-            if (!window.matchMedia('(pointer: coarse)').matches) return
-            event.preventDefault()
-            ;(event.currentTarget as HTMLElement | null)?.focus()
-          }}
-        >
+      {/* One height for every step: a dialog sized to each would move its title and its steps up
+          and down the screen as the member goes through them. */}
+      <Dialog
+        isOpen={open && !defaultType}
+        onOpenChange={onOpenChange}
+        width={576}
+        padding={6}
+        purpose="form"
+        className="h-[min(40rem,calc(100dvh-2rem))]"
+      >
+        {open && !defaultType && (
           <AddAccountSteps
             step={step}
             onStep={setStep}
@@ -238,7 +234,7 @@ export function AddAccountModal({ open, onOpenChange, defaultType, onCreated }: 
               setShowPropertyForm(true)
             }}
           />
-        </DialogContent>
+        )}
       </Dialog>
 
       {showPropertyForm && (
@@ -304,13 +300,13 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
         ? t('addAccount.chooseAccounts.title')
         : t(SOURCE_LABEL.get(step) ?? 'addAccount.title')
 
-  return (
-    <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription />
-      </DialogHeader>
+  // The search takes the focus where a keyboard is at hand. On a touch screen that focus would
+  // open the on-screen keyboard over half the list before the member has read it, so there the
+  // dialog's title takes it, as Astryx does by default, and the keyboard waits for a tap.
+  const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches)
 
+  return (
+    <DialogLayout title={title} onClose={onClose} step={step} fill>
       {/* Finary's import counts its own three steps; a second row of steps over it would not
           say which to follow. */}
       {step !== 'finary' && (
@@ -331,6 +327,7 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
             isLabelHidden
             placeholder={t('addAccount.searchPlaceholder')}
             startIcon={MagnifyingGlass}
+            hasAutoFocus={!coarsePointer}
             value={query}
             onChange={onQuery}
             hasClear
@@ -370,7 +367,7 @@ function AddAccountSteps({ step, onStep, query, onQuery, onClose, onManual, onPr
           )}
         </div>
       )}
-    </>
+    </DialogLayout>
   )
 }
 

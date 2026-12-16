@@ -1,9 +1,11 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
 import { DialogHeader } from '@astryxdesign/core/Dialog'
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout'
+import { PortalContainerContext } from '@/lib/portal-container'
+import { cn } from '@/lib/utils'
 
 /**
  * A dialog's actions: side by side at the end from 640 px; below, stacked at full width with the
@@ -21,8 +23,13 @@ interface DialogLayoutProps {
   title: ReactNode
   subtitle?: ReactNode
   onClose: () => void
-  /** The buttons, usually in `DialogActions`. */
-  footer: ReactNode
+  /** The buttons, usually in `DialogActions`. None for a flow whose steps carry their own. */
+  footer?: ReactNode
+  /**
+   * The content takes the dialog's whole height, for a list that scrolls under controls that
+   * stay in place; the dialog then needs a fixed height.
+   */
+  fill?: boolean
   /** What a failed action said, in words, under the content. */
   error?: string | null
   /**
@@ -37,31 +44,40 @@ interface DialogLayoutProps {
  * The inside of an Astryx `Dialog`: its title and close button, the content, which scrolls when it
  * is longer than the screen, and the actions, which stay in view.
  */
-export function DialogLayout({ title, subtitle, onClose, footer, error, step, children }: DialogLayoutProps) {
+export function DialogLayout({ title, subtitle, onClose, footer, fill = false, error, step, children }: DialogLayoutProps) {
   const contentRef = useRef<HTMLDivElement>(null)
   const shownStep = useRef(step)
+  // The dialog element, for the Radix lists still drawn inside a dialog to open in it.
+  const [dialogElement, setDialogElement] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => setDialogElement(contentRef.current?.closest('dialog') ?? null), [])
   useEffect(() => {
     if (step === shownStep.current) return
     shownStep.current = step
+    const dialog = contentRef.current?.closest('dialog')
+    // A step that puts the focus in a field of its own, a search, keeps it there.
+    const focused = dialog?.ownerDocument.activeElement
+    if (focused && focused !== dialog && dialog?.contains(focused)) return
     // Astryx draws the title as a focusable h2 (tabIndex -1), the one it focuses on opening.
-    contentRef.current?.closest('dialog')?.querySelector<HTMLElement>('h2[tabindex="-1"]')?.focus()
+    dialog?.querySelector<HTMLElement>('h2[tabindex="-1"]')?.focus()
   }, [step])
 
   return (
-    <Layout
-      header={<DialogHeader title={title} subtitle={subtitle} onOpenChange={(open) => { if (!open) onClose() }} />}
-      content={
-        <LayoutContent>
-          <div ref={contentRef} className="flex min-w-0 flex-col gap-5">
-            {children}
-            {/* Under the content, where the eye goes after pressing the action; announced at once,
-                since the member waits for that outcome. */}
-            {error && <Banner status="error" title={error} role="alert" />}
-          </div>
-        </LayoutContent>
-      }
-      footer={<LayoutFooter>{footer}</LayoutFooter>}
-    />
+    <PortalContainerContext.Provider value={dialogElement}>
+      <Layout
+        header={<DialogHeader title={title} subtitle={subtitle} onOpenChange={(open) => { if (!open) onClose() }} />}
+        content={
+          <LayoutContent>
+            <div ref={contentRef} className={cn('flex min-w-0 flex-col gap-5', fill && 'h-full min-h-0')}>
+              {children}
+              {/* Under the content, where the eye goes after pressing the action; announced at once,
+                  since the member waits for that outcome. */}
+              {error && <Banner status="error" title={error} role="alert" />}
+            </div>
+          </LayoutContent>
+        }
+        footer={footer ? <LayoutFooter>{footer}</LayoutFooter> : undefined}
+      />
+    </PortalContainerContext.Provider>
   )
 }
 

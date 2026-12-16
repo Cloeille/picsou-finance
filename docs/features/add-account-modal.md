@@ -88,13 +88,19 @@ says none came. A switch moves at once and moves back, with a toast, if the save
 
 ### Layout
 
-- **One height for every step** (`min(640px, 100dvh - 2rem)`). The list, a form and the accounts
-  step each scroll inside it, so the dialog does not jump between steps or while searching.
-- **The shell is still the Radix dialog.** The connector panels still use Radix popovers and
-  selects; inside Astryx's modal `<dialog>` (top layer) those would open behind it. The shell
-  moves to Astryx once the panels no longer use Radix.
-- **No search focus on a phone.** With a coarse pointer the dialog focuses itself instead of the
-  search field, so the on-screen keyboard does not cover the list on arrival.
+- **One height for every step** (`min(40rem, 100dvh - 2rem)`, which Astryx caps near three
+  quarters of a short screen). The list, a form and the accounts step each scroll inside it, so the
+  dialog does not jump between steps or while searching.
+- **An Astryx `Dialog`** (576 px, `purpose="form"`) around `DialogLayout` with `fill`, and no
+  footer: each step carries its own buttons. The connector panels still use Radix selects and
+  tooltips. Inside Astryx's modal `<dialog>`, which sits in the top layer and leaves the page
+  inert, a Radix portal into `<body>` would open behind it; `DialogLayout` hands its `<dialog>` to
+  them through `PortalContainerContext` (`lib/portal-container.ts`), so they open inside it.
+- **No search focus on a phone.** With a coarse pointer the title takes the focus, as Astryx does
+  by default, instead of the search field, so the on-screen keyboard does not cover the list on
+  arrival.
+- **A new step takes the focus to its title**, since the row that led there is gone, unless the
+  step put it in a field of its own: the bank search keeps it.
 - **On a phone the stepper folds** into three bars over the current step's name; the dialog adds
   the gap between the two that Astryx leaves out.
 
@@ -244,7 +250,8 @@ assurance-vie and carries an opening date.
 - `frontend/src/lib/utils.test.ts` — `formatCurrency` regression case: an invalid code does not throw
   and the raw code appears in the output (issue #9).
 - `frontend/src/features/sync/connector-catalog.test.ts` — locale parity for all catalog keys, search parity between SyncPage and AddAccountModal, case-insensitive `"ibkr"` and alias keyword matching, the dialog's groups and the order of "Other ways".
-- `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic, exchange, bank and Finary wizard cases; every panel connector goes to the Accounts step with only its new account, and Done closes; the switch's immediate move and its revert on failure; the wait for accounts still importing; the grouped list, descriptions on "Other ways" only, the European bank search row, the authorize screen before any link request, the stepper's step, reopening at the list, focus on open with a mouse and on a phone, the desktop app's unavailable rows; the manual entry keeps what was typed and says a refused creation in the form, and closes on a loan whose terms failed to save, with the toast that says where to enter them.
+- `frontend/src/components/shared/DialogForm.test.tsx` — a Radix list opened in an Astryx dialog is drawn inside the dialog element.
+- `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic, exchange, bank and Finary wizard cases; every panel connector goes to the Accounts step with only its new account, and Done closes; the switch's immediate move and its revert on failure; the wait for accounts still importing; the grouped list, descriptions on "Other ways" only, the European bank search row, the authorize screen before any link request, the stepper's step, reopening at the list, focus on open with a mouse and on a phone, kept in the bank search and on the title of a step without a field, the desktop app's unavailable rows; the manual entry keeps what was typed and says a refused creation in the form, and closes on a loan whose terms failed to save, with the toast that says where to enter them.
 - `frontend/src/components/shared/AccountForm.test.tsx` — the bank picked or typed, the types grouped by asset group, a Gulf currency, a card's amount owed, the insurer list, the manual and take-over cases, a balance typed with a comma, a negative balance, a missing or too-long name and a rate above 100 % each said on their field, and the error the caller passes shown in the open form.
 - `frontend/src/pages/accounts/AccountDetailPage.test.tsx` (`edit form`) — a refused edit is given to the open form, and forgotten once it closes.
 - `frontend/src/components/shared/AddAccountWizards.test.tsx` — the bank link is followed only when it is `https:`, and only after Continue; Back from the authorize screen returns to the search.

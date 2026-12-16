@@ -731,10 +731,23 @@ describe('AddAccountModal focus on open', () => {
     expect(screen.getByRole('searchbox')).toHaveFocus()
   })
 
-  it('focuses the dialog itself on a phone, so the keyboard does not cover the list', () => {
+  it('leaves the focus in the bank search the next step opens on', () => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.banks.title')
+    expect(screen.getByPlaceholderText('sync.banks.searchPlaceholder')).toHaveFocus()
+  })
+
+  it('moves the focus to the title of a step with no field of its own', () => {
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.amundi.title')
+    expect(screen.getByRole('heading', { name: 'sync.amundi.title' })).toHaveFocus()
+  })
+
+  it('focuses the title on a phone, so the keyboard does not cover the list', async () => {
     pointer('coarse')
     render(<AddAccountModal open onOpenChange={vi.fn()} />)
-    expect(screen.getByRole('dialog')).toHaveFocus()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'addAccount.title' })).toHaveFocus())
+    expect(screen.getByRole('searchbox')).not.toHaveFocus()
   })
 })
 
