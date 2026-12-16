@@ -61,9 +61,10 @@ export function GoalsCard({ goals }: { goals: readonly GoalProgress[] }) {
                     <span className="min-w-0">{goal.name}</span>
                     {state && (
                       <span className="flex shrink-0 items-center gap-1.5 self-center">
-                        {/* The visible word names the state; the dot only repeats it in colour. */}
+                        {/* The visible word names the state; the dot only repeats it in colour,
+                            red for a goal behind its pace: a delay is one of red's three uses. */}
                         <span aria-hidden className="flex">
-                          <StatusDot variant={state === 'onTrack' ? 'success' : 'warning'} label={t(`dashboard.goalsCard.${state}`)} />
+                          <StatusDot variant={state === 'onTrack' ? 'success' : 'error'} label={t(`dashboard.goalsCard.${state}`)} />
                         </span>
                         <Text type="supporting">{t(`dashboard.goalsCard.${state}`)}</Text>
                       </span>

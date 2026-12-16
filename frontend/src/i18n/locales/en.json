@@ -3548,15 +3548,16 @@
     "noConnectionDesktop": "Picsou is not responding",
     "noConnectionDesc": "Make sure the server is running and try again.",
     "noConnectionDescDesktop": "Picsou's local engine is not responding yet. Try again in a moment or restart the app.",
-    "degradedMode": "No connection to server. Some features may not work.",
-    "degradedModeDesktop": "Lost connection to the local Picsou engine. Some features may be unavailable.",
+    "degradedMode": "The server is not responding",
+    "degradedModeDesktop": "Picsou's local engine is not responding",
     "notFound": "The page you are looking for does not exist.",
     "backToDashboard": "Back to dashboard",
     "forbidden": "You do not have permission to access this page.",
     "serverError": "An unexpected error occurred on the server.",
     "crashTitle": "Something went wrong",
     "crashDesc": "An unexpected error occurred. Please reload the page.",
-    "reload": "Reload page"
+    "reload": "Reload page",
+    "degradedModeHint": "The figures shown may be out of date, and some actions will fail until the connection is back."
   },
   "family": {
     "dashboard": {

@@ -43,8 +43,9 @@ Below the grid:
   and money lent out; in financial mode it keeps the accounts the figure counts. A group whose
   sum is zero or negative (an overdrawn current account) is left out of the rows and the total.
 - **Goals** (`GoalsCard`): the three target goals closest to done, each with its bar, the amount
-  saved against the target and, only when the goal has a deadline, whether it keeps pace. The
-  header link counts the others.
+  saved against the target and, only when the goal has a deadline, whether it keeps pace: an
+  emerald dot for « Dans les temps », a red one for « En retard » (a delay is one of red's three
+  uses). The header link counts the others.
 - **Debts** (`LiabilitiesCard`), only when there is one: each debt's amount in neutral ink, a
   loan's repayment bar and monthly payment, a card's amount due and debit date
   ([dashboard-liabilities-card.md](./dashboard-liabilities-card.md)).
