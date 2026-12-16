@@ -1,20 +1,16 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { Button as AstryxButton } from '@astryxdesign/core/Button'
+import { Button } from '@astryxdesign/core/Button'
 import { Heading } from '@astryxdesign/core/Heading'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Text } from '@astryxdesign/core/Text'
-import { Button } from '@/components/ui/button'
-import { AlertBanner } from '@/components/shared/AlertBanner'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { TradeRepublicLogin } from '@/components/sync/TradeRepublicLogin'
 import { CryptoWalletForm } from '@/components/sync/CryptoWalletForm'
 import { CryptoExchangeForm } from '@/components/sync/CryptoExchangeForm'
 import { InstitutionSearch } from '@/components/sync/InstitutionSearch'
 import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
-import { ConnectorSection, ConnectorWaiting } from '@/components/sync/ConnectorControls'
+import { ConnectorNote, ConnectorSection, ConnectorStatus, ConnectorWaiting } from '@/components/sync/ConnectorControls'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { getErrorDetail, formatApiError } from '@/lib/errors'
 import { isHttpUrl } from '@/lib/utils'
@@ -27,9 +23,11 @@ import {
   useCheckFinaryTotp,
 } from '@/features/sync/hooks'
 import {
+  FinaryLoginForm,
   FinaryMappingStep,
   FinaryResultStep,
   FinaryStepIndicator,
+  FinaryTotpForm,
   FinaryUploadZone,
 } from '@/components/sync/FinaryImportSteps'
 import { useConnectorError } from '@/features/sync/use-connector-error'
@@ -45,12 +43,8 @@ import {
 } from '@/features/desktop/enable-banking'
 import { useAppStore } from '@/stores/app-store'
 import {
-  ArrowRight,
   ArrowLeft,
-  CircleNotch,
   CheckCircle,
-  Eye,
-  EyeSlash,
   ArrowsClockwise,
   Bank,
 } from '@phosphor-icons/react'
@@ -65,7 +59,7 @@ export function BackButton({ onClick }: { onClick: () => void }) {
   return (
     // Pulled left by its own inset, so the arrow lines up with the content under it.
     <div className="-ml-2 self-start">
-      <AstryxButton label={t('common.back')} variant="ghost" size="sm" icon={<Icon icon={ArrowLeft} />} onClick={onClick} />
+      <Button label={t('common.back')} variant="ghost" size="sm" icon={<Icon icon={ArrowLeft} />} onClick={onClick} />
     </div>
   )
 }
@@ -195,7 +189,7 @@ function AuthorizeBank({ name, pending, onContinue }: { name: string; pending: b
       <Text>{t('addAccount.authorize.redirect', { bank: name })}</Text>
       <Text type="supporting" color="secondary">{t('addAccount.authorize.scope')}</Text>
       <div className="mt-2 flex justify-end">
-        <AstryxButton
+        <Button
           label={t('addAccount.authorize.continue', { bank: name })}
           variant="primary"
           isLoading={pending}
@@ -327,7 +321,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
             title={webviewState === 'FETCHING' ? t('sync.revolut.webview.fetching') : t('sync.revolut.webview.waiting')}
             hint={webviewState === 'WAITING' ? t('sync.revolut.webview.waitingHint') : undefined}
             action={webviewState === 'WAITING' && (
-              <AstryxButton label={t('common.cancel')} variant="secondary" size="sm" onClick={cancelWebview} />
+              <Button label={t('common.cancel')} variant="secondary" size="sm" onClick={cancelWebview} />
             )}
           />
         )}
@@ -352,7 +346,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
           webviewSupported ? (
             <ConnectorSection>
               <Text color="secondary">{t('sync.revolut.webview.hint')}</Text>
-              <AstryxButton
+              <Button
                 label={webviewStarting ? t('sync.revolut.syncing') : t('sync.revolut.webview.connect')}
                 icon={<Icon icon={Bank} />}
                 variant="primary"
@@ -363,7 +357,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
               />
             </ConnectorSection>
           ) : remembered ? (
-            <AstryxButton
+            <Button
               label={busy ? t('sync.revolut.syncing') : t('sync.revolut.sync')}
               icon={<Icon icon={ArrowsClockwise} />}
               variant="primary"
@@ -392,7 +386,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
 
 export function FinaryWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   const { t } = useTranslation()
-  const { data: connectionStatus } = useFinaryConnectionStatus()
+  const { data: connectionStatus, isLoading: statusLoading } = useFinaryConnectionStatus()
   const loginMutation = useFinaryLogin()
   const checkTotpMutation = useCheckFinaryTotp()
 
@@ -403,153 +397,102 @@ export function FinaryWizard({ onDone, onBack }: { onDone: () => void; onBack: (
   })
   const { step, previewData, mappings, importResult, loading, error, totpRequired, totpCode } = wizard
 
-  // Login form state
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-
-  function handleLogin(e: React.FormEvent) {
-    e.preventDefault()
-    if (!email || !password) return
+  function handleLogin(credentials: { email: string; password: string }) {
     wizard.setLoading(true)
     wizard.setError(null)
-    loginMutation.mutate(
-      { email, password },
-      {
-        onSuccess: () => {
-          setEmail('')
-          setPassword('')
-          checkTotpMutation.mutate(undefined, {
-            onSuccess: ({ totpRequired }) => {
-              wizard.setLoading(false)
-              if (totpRequired) {
-                wizard.setTotpRequired(true)
-              } else {
-                wizard.previewApiSync()
-              }
-            },
-            onError: (err: unknown) => {
-              wizard.setLoading(false)
-              wizard.setError(getErrorDetail(err) || t('common.retry'))
-            },
-          })
-        },
-        onError: () => {
-          wizard.setLoading(false)
-        },
+    loginMutation.mutate(credentials, {
+      onSuccess: () => {
+        checkTotpMutation.mutate(undefined, {
+          onSuccess: ({ totpRequired }) => {
+            wizard.setLoading(false)
+            if (totpRequired) {
+              wizard.setTotpRequired(true)
+            } else {
+              wizard.previewApiSync()
+            }
+          },
+          onError: (err: unknown) => {
+            wizard.setLoading(false)
+            wizard.setError(getErrorDetail(err) || t('common.retry'))
+          },
+        })
       },
-    )
+      onError: () => {
+        wizard.setLoading(false)
+      },
+    })
   }
 
   return (
     <>
-      <BackButton onClick={onBack} />
+      {/* Past sign-in, the mapping step has its own Back to it: a second Back above, to the
+          list of institutions, would read the same and drop the preview. */}
+      {step === 1 && <BackButton onClick={onBack} />}
+      <div className="flex flex-col gap-4">
+        <FinaryStepIndicator step={step} variant="modal" />
 
-      <FinaryStepIndicator step={step} variant="modal" />
+        {error && <ConnectorErrorCard message={error} onRetry={() => wizard.setError(null)} />}
 
-      {/* Error banner */}
-      {error && (
-        <AlertBanner className="mb-4" onDismiss={() => wizard.setError(null)}>{error}</AlertBanner>
-      )}
+        {/* Signed in or not is only known once the status is in: the form drawn meanwhile would
+            flash before the sync button. */}
+        {step === 1 && statusLoading && <Text type="supporting" color="secondary">{t('common.loading')}</Text>}
 
-      {/* Step 1: Login form (not connected) OR Sync (connected) */}
-      {step === 1 && (
-        <div className="space-y-4">
-          {!isConnected ? (
-            /* Login form */
-            <form onSubmit={handleLogin} className="space-y-3">
-              <div className="space-y-1">
-                <Label htmlFor="finary-email">{t('sync.finary.email')}</Label>
-                <Input
-                  id="finary-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={t('sync.finary.emailPlaceholder')}
-                  required
-                  autoFocus
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="finary-password">{t('sync.finary.password')}</Label>
-                <div className="relative">
-                  <Input
-                    id="finary-password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    className="pr-10"
+        {step === 1 && !statusLoading && (
+          <ConnectorSection>
+            {!isConnected ? (
+              <FinaryLoginForm busy={loading} onLogin={handleLogin} autoFocus />
+            ) : (
+              <>
+                {/* The same head as the Finary page: a bare address would not say it is signed in. */}
+                <ConnectorStatus connected activeLabel={t('sync.finary.connected')}>
+                  {connectionStatus?.maskedEmail && <ConnectorNote>{connectionStatus.maskedEmail}</ConnectorNote>}
+                </ConnectorStatus>
+                {/* Once Finary asks for a code, Validate is the sync: one primary action. */}
+                {totpRequired ? (
+                  <FinaryTotpForm
+                    code={totpCode}
+                    busy={loading}
+                    onCodeChange={wizard.setTotpCode}
+                    onSubmit={wizard.syncWithTotp}
+                    autoFocus
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((p) => !p)}
-                    aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
-                    className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  >
-                    {showPassword ? <EyeSlash className="size-4" /> : <Eye className="size-4" />}
-                  </button>
-                </div>
-              </div>
-              <Button type="submit" disabled={loading || !email || !password} className="w-full" size="sm">
-                {loading && <CircleNotch className="size-3.5 animate-spin" />}
-                {t('sync.finary.login')}
-              </Button>
-            </form>
-          ) : (
-            /* Connected: Sync + TOTP */
-            <div className="space-y-3">
-              {connectionStatus?.maskedEmail && (
-                <p className="text-sm text-muted-foreground text-center">
-                  {connectionStatus.maskedEmail}
-                </p>
-              )}
-              <Button onClick={wizard.syncWithTotp} disabled={loading} className="w-full" size="sm">
-                {loading ? (
-                  <><CircleNotch className="size-3.5 animate-spin" />{t('sync.finary.syncing')}</>
                 ) : (
-                  <><ArrowsClockwise className="size-3.5" />{t('sync.finary.sync')}</>
+                  <Button
+                    label={loading ? t('sync.finary.syncing') : t('sync.finary.sync')}
+                    icon={<Icon icon={ArrowsClockwise} />}
+                    variant="primary"
+                    width="100%"
+                    isLoading={loading}
+                    onClick={wizard.syncWithTotp}
+                  />
                 )}
-              </Button>
+              </>
+            )}
 
-              {totpRequired && (
-                <div className="flex gap-2">
-                  <div className="flex-1">
-                    <Label htmlFor="finary-totp">{t('sync.finary.totp')}</Label>
-                    <Input id="finary-totp" value={totpCode} onChange={(e) => wizard.setTotpCode(e.target.value)} placeholder="000000" maxLength={6} className="mt-1" />
-                  </div>
-                  <Button className="mt-4" onClick={wizard.syncWithTotp} disabled={totpCode.length !== 6 || loading} size="sm">
-                    <ArrowRight className="size-3.5" />
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
+            <FinaryUploadZone onFile={wizard.uploadFile} disabled={loading} />
+          </ConnectorSection>
+        )}
 
-          <FinaryUploadZone variant="modal" onFile={wizard.uploadFile} disabled={loading} />
-        </div>
-      )}
+        {step === 2 && previewData && (
+          <FinaryMappingStep
+            variant="modal"
+            preview={previewData}
+            mappings={mappings}
+            loading={loading}
+            hasSkipAll={wizard.hasSkipAll}
+          hasIncomplete={wizard.hasIncomplete}
+            onBack={wizard.backToStart}
+            onImport={wizard.importMapped}
+            onActionChange={wizard.setMappingAction}
+            onTargetChange={(index, id) => wizard.updateMapping(index, { targetAccountId: id })}
+            onNewAccountField={wizard.updateNewAccountField}
+          />
+        )}
 
-      {/* Step 2: Account Mapping */}
-      {step === 2 && previewData && (
-        <FinaryMappingStep
-          variant="modal"
-          preview={previewData}
-          mappings={mappings}
-          loading={loading}
-          hasSkipAll={wizard.hasSkipAll}
-          onBack={wizard.backToStart}
-          onImport={wizard.importMapped}
-          onActionChange={wizard.setMappingAction}
-          onTargetChange={(index, id) => wizard.updateMapping(index, { targetAccountId: id })}
-          onNewAccountField={wizard.updateNewAccountField}
-        />
-      )}
-
-      {/* Step 3: Results */}
-      {step === 3 && importResult && (
-        <FinaryResultStep variant="modal" result={importResult} onDone={onDone} />
-      )}
+        {step === 3 && importResult && (
+          <FinaryResultStep variant="modal" result={importResult} onDone={onDone} />
+        )}
+      </div>
     </>
   )
 }

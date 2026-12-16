@@ -1,9 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { getSelectOptionValues } from '@/test/radix-select'
-import { chooseSelectorOption } from '@/test/astryx-selector'
+import { chooseSelectorOption, openSelector } from '@/test/astryx-selector'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/i18n/locales/en.json'
 import { makeMoneyFormatter } from '@/lib/money'
@@ -506,6 +505,23 @@ describe('AddAccountModal Finary wizard', () => {
     finaryStatus.current = { data: { connected: false } }
   })
 
+  it('keeps one Back while matching accounts: the step own, not the way out to institutions', () => {
+    syncWithPreview(preview(false))
+
+    expect(screen.getByRole('button', { name: 'sync.finary.back' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.back' })).not.toBeInTheDocument()
+  })
+
+  it('waits for the Finary status before drawing the sign-in, so it never flashes before Sync', () => {
+    finaryStatus.current = { data: undefined, isLoading: true } as never
+    render(<AddAccountModal open onOpenChange={vi.fn()} />)
+    pickSource('sync.finary.title')
+
+    expect(screen.getByText('common.loading')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/sync\.finary\.email/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'sync.finary.sync' })).not.toBeInTheDocument()
+  })
+
   it('executes an auto-mapped API sync through the API endpoint, not the XLSX import', () => {
     syncWithPreview(preview(true))
 
@@ -523,16 +539,20 @@ describe('AddAccountModal Finary wizard', () => {
     expect(screen.queryByText(enMoney.amount(1234.5, 'EUR'))).not.toBeInTheDocument()
   })
 
-  it('does not offer a Picsou account that another Finary row already maps onto', () => {
+  it('does not offer a Picsou account that another Finary row already maps onto', async () => {
     syncWithPreview(preview(false))
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'sync.finary.mapExisting' })[1])
+    fireEvent.click(screen.getAllByRole('radio', { name: 'sync.finary.mapExisting' })[1])
 
-    const [ledgerPicker, courantPicker] = screen.getAllByRole('combobox')
-    const offered = (select: HTMLElement) =>
-      getSelectOptionValues(select).filter(Boolean)
-    expect(offered(ledgerPicker)).toEqual(['10', '20'])
-    expect(offered(courantPicker)).toEqual(['20'])
+    const pickers = () => screen.getAllByRole('combobox', { name: /^sync\.finary\.target/ })
+    const offered = async (trigger: () => HTMLElement) => {
+      const list = await openSelector(trigger)
+      const names = within(list).getAllByRole('option').map((option) => option.textContent ?? '')
+      fireEvent.keyDown(list, { key: 'Escape' })
+      return names
+    }
+    expect(await offered(() => pickers()[0])).toEqual([expect.stringMatching(/^Ledger/), expect.stringMatching(/^Courant/)])
+    expect(await offered(() => pickers()[1])).toEqual([expect.stringMatching(/^Courant/)])
   })
 })
 

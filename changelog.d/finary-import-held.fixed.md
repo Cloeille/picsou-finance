@@ -1,0 +1,1 @@
+- The Finary import no longer lets you start an import the server would refuse: « Importer » waits until every matched account has a Picsou account and every new account a name, and says what is missing.

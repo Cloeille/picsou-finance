@@ -58,7 +58,7 @@ The modal and the `/sync` tabs render the same components, so a fix lands on bot
 | `features/sync/use-revolut-discovery.ts` + `components/sync/RevolutCredentialsForm.tsx` | `RevolutWizard` | `RevolutTab` |
 | `features/sync/use-finary-import.ts` + `components/sync/FinaryImportSteps.tsx` | `FinaryWizard` | `FinaryTab` |
 
-What stays per screen: the Accounts step after `onSuccess` (modal; Revolut keeps its own success screen, since it imports through `RevolutSelectionCard`), the Cancel button (tab), the error banner style, and the way a Finary session is opened and re-synced (the modal checks TOTP after login; the tab uses auto-sync and can delete the connection). Revolut also differs in what happens to a finished discovery: the tab persists everything found, the modal offers only accounts not yet imported through `RevolutSelectionCard`.
+What stays per screen: the Accounts step after `onSuccess` (modal; Revolut keeps its own success screen, since it imports through `RevolutSelectionCard`), the Cancel button (tab), and the way a Finary session is opened and re-synced (the modal checks TOTP after login; the tab uses auto-sync and can delete the connection). Revolut also differs in what happens to a finished discovery: the tab persists everything found, the modal offers only accounts not yet imported through `RevolutSelectionCard`.
 
 ### Flow
 
@@ -116,7 +116,7 @@ says none came. A switch moves at once and moves back, with a toast, if the save
 
 ### Error handling
 
-Each shared form owns its error state as a local `useState<string | null>` (the wallet and exchange forms, the bank wizard, Revolut). On mutation failure, the backend `detail` field is extracted (falling back to `err.message`, then a translated i18n key). Errors show in the connector error card (`ConnectorErrorCard`: the message, its code, a way to report it and Try again, which clears it), in the modal and on the Sync page alike, and are cleared on the next attempt. The wallet form reads the mutation's own error. Finary still shows a dismissible banner.
+Each shared form owns its error state as a local `useState<string | null>` (the wallet and exchange forms, the bank wizard, Revolut). On mutation failure, the backend `detail` field is extracted (falling back to `err.message`, then a translated i18n key). Errors show in the connector error card (`ConnectorErrorCard`: the message, its code, a way to report it and Try again, which clears it), in the modal and on the Sync page alike, and are cleared on the next attempt. The wallet form reads the mutation's own error. Finary uses the same card.
 
 The Trade Republic wizard follows the same state rules as the dedicated Sync
 page: initiation errors keep the phone/PIN form visible and clear any stale

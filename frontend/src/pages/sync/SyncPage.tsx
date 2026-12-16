@@ -67,7 +67,7 @@ const PANELS: Record<Exclude<SyncConnectorId, 'banks'>, LazyExoticComponent<Comp
  */
 const SIGN_IN_PANELS = new Set<SyncConnectorId>([
   'amex', 'amundi', 'banque-populaire', 'bnp', 'bourse-direct', 'bourso', 'caisse-epargne', 'cic', 'cmes',
-  'corum', 'degiro', 'fortuneo', 'ibkr', 'lbp', 'louve', 'natixis', 'premiere-brique', 'revolut', 'simplefin',
+  'corum', 'degiro', 'finary', 'fortuneo', 'ibkr', 'lbp', 'louve', 'natixis', 'premiere-brique', 'revolut', 'simplefin',
   'sofidy', 'tr', 'wise', 'yomoni',
 ])
 

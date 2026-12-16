@@ -38,17 +38,20 @@ interface ConnectorFieldProps {
   hint?: string
   placeholder?: string
   autoFocus?: boolean
+  /** A password shown in clear, for an eye button beside the field that the caller draws. */
+  revealed?: boolean
 }
 
 /** Numeric identifiers, PINs and OTPs are strings. A leading zero is significant. */
 export function ConnectorField({
   id, label, kind, icon, format, minLength, maxLength, value, onChange, required = true, disabled, hint,
-  placeholder, autoFocus,
+  placeholder, autoFocus, revealed = false,
 }: ConnectorFieldProps) {
   const digits = kind === 'otp' || format === 'digits'
   const { autoComplete, icon: defaultIcon } = FIELD_DEFAULTS[kind]
   const FieldIcon = icon ?? defaultIcon
-  const type = kind === 'password' || kind === 'token' ? 'password'
+  const secret = kind === 'password' || kind === 'token'
+  const type = secret ? (revealed ? 'text' : 'password')
     : kind === 'phone' ? 'tel' : kind === 'email' ? 'email' : 'text'
   // Astryx's field names no native constraint, but hands its other props to the <input>: the
   // browser still checks a form that does not opt out with noValidate, as it did before.
