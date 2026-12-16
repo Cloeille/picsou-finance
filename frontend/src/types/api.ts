@@ -1596,6 +1596,24 @@ export type AmundiErrorCode =
   | 'INVALID_DATA'
   | 'INTERNAL_ERROR'
 
+export type GroupamaEsSessionStatus = SidecarSessionStatusOf<GroupamaEsErrorCode>
+export type GroupamaEsAuthInitResponse = SidecarAuthInitResponse<'SMS'>
+
+export type GroupamaEsErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'INVALID_OTP'
+  | 'AUTH_ATTEMPT_EXPIRED'
+  | 'CAPTCHA_BLOCKED'
+  | 'ACTION_REQUIRED'
+  | 'MFA_TYPE_UNSUPPORTED'
+  | 'SESSION_EXPIRED'
+  | 'INVALID_SESSION_STATE'
+  | 'PORTFOLIO_INCOMPLETE'
+  | 'UPSTREAM_FORMAT_CHANGED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'INVALID_DATA'
+  | 'INTERNAL_ERROR'
+
 export type NatixisSessionStatus = SidecarSessionStatusOf<NatixisErrorCode>
 
 export type NatixisErrorCode =

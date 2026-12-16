@@ -1420,6 +1420,7 @@
       "finary": "Importez votre patrimoine et vos actifs depuis votre compte Finary.",
       "manual": "Créez et suivez un compte manuellement.",
       "amundi": "Synchronisez vos plans d'épargne salariale (PEE, PEG, PERCO et PER) chez Amundi.",
+      "groupamaEs": "Suivez le solde de votre PEE Groupama et la valeur de chaque fonds.",
       "natixis": "Synchronisez vos plans d'épargne salariale (PEE, PERCO et PER) chez Natixis Interépargne.",
       "amex": "Suivez le solde et les opérations de votre carte American Express.",
       "corum": "Suivez vos parts de SCPI et votre assurance-vie CORUM Life.",
@@ -2233,6 +2234,40 @@
         "formatChanged": "Le format du site Amundi a changé. Vos données existantes ont été conservées.",
         "invalidData": "Amundi a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
         "serverError": "Impossible de joindre Amundi. Veuillez réessayer."
+      }
+    },
+    "groupamaEs": {
+      "title": "Groupama Épargne Salariale",
+      "login": "Numéro de client",
+      "password": "Mot de passe",
+      "otpCode": "Code de confirmation",
+      "otpPrompt": "Saisissez le code de 4 à 8 chiffres envoyé par Groupama.",
+      "connect": "Se connecter",
+      "connecting": "Connexion en cours…",
+      "validate": "Valider le code",
+      "validating": "Validation en cours…",
+      "sync": "Synchroniser",
+      "queued": "Synchronisation en attente…",
+      "syncing": "Synchronisation en cours…",
+      "syncSuccess": "Plans d'épargne synchronisés.",
+      "clearSession": "Déconnecter",
+      "noSession": "Aucune session active",
+      "sessionActive": "Session active",
+      "scope": "Picsou consulte votre PEE et ses fonds en lecture seule. La synchronisation se fait aux horaires prévus tant que la session reste active. Picsou ne conserve pas votre mot de passe. À l’expiration de la session, reconnectez-vous.",
+      "errors": {
+        "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
+        "invalidCredentials": "Identifiants Groupama invalides.",
+        "captchaBlocked": "Groupama demande un captcha que Picsou ne peut pas résoudre. Réessayez plus tard.",
+        "invalidCode": "Code de vérification incorrect. Vérifiez-le et saisissez-le à nouveau.",
+        "authAttemptExpired": "La tentative d’authentification a expiré. Recommencez la connexion.",
+        "sessionExpired": "La session Groupama a expiré. Veuillez vous reconnecter.",
+        "portfolioIncomplete": "Groupama n’a pas renvoyé un PEE complet. Picsou a conservé vos données précédentes.",
+        "formatChanged": "Le format du site Groupama a changé. Vos données existantes ont été conservées.",
+        "invalidData": "Groupama a renvoyé des données incohérentes. Vos données existantes ont été conservées.",
+        "serverError": "Impossible de joindre Groupama. Veuillez réessayer.",
+        "actionRequired": "Connectez-vous à votre espace Groupama pour terminer les étapes demandées, puis réessayez.",
+        "mfaTypeUnsupported": "Picsou ne prend pas en charge cette méthode de confirmation. Vérifiez les options de connexion dans votre espace Groupama.",
+        "invalidSessionState": "Picsou ne peut plus utiliser cette session. Reconnectez-vous à Groupama."
       }
     },
     "natixis": {

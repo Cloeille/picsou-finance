@@ -152,6 +152,7 @@
 | DEGIRO sync | 2026-12-14 | [degiro-sync.md](./features/degiro-sync.md) |
 | Amundi Épargne Salariale sync | 2026-08-09 | [amundi-epargne-salariale.md](./features/amundi-epargne-salariale.md) |
 | Crédit Mutuel / CIC Épargne Salariale sync | 2026-10-24 | [cmes-epargne-salariale.md](./features/cmes-epargne-salariale.md) |
+| Groupama Épargne Salariale PEE sync | 2026-12-16 | [groupama-epargne-salariale.md](./features/groupama-epargne-salariale.md) |
 | Natixis Interépargne sync | 2026-12-14 | [natixis-interepargne.md](./features/natixis-interepargne.md) |
 | CIC and Crédit Mutuel online-banking sync (livrets) | 2026-12-03 | [cic-banking.md](./features/cic-banking.md) |
 | American Express France credit-card sidecar | 2026-12-14 | [amex-sidecar.md](./features/amex-sidecar.md) |

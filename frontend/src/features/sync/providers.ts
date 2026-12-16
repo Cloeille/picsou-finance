@@ -8,6 +8,7 @@ import {
   caisseEpargneApi,
   cicApi,
   cmesApi,
+  groupamaEsApi,
   natixisApi,
   premiereBriqueApi,
   corumApi,
@@ -198,6 +199,12 @@ export const sidecarProviders = {
     ...loginFlow(cmesApi),
   },
 
+  groupamaEs: {
+    queryKey: syncKeys.groupamaEs(),
+    refreshOnSuccess: PORTFOLIO_VIEWS,
+    ...loginFlow(groupamaEsApi),
+  },
+
   natixis: {
     queryKey: syncKeys.natixis(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
@@ -332,6 +339,7 @@ export const panelFields = {
   bourseDirect: { otp: [6, 6] },
   cic: { otp: [4, 8] },
   cmes: { otp: [4, 8] },
+  groupamaEs: { otp: [4, 8] },
   fortuneo: { otp: [6, 6] },
   natixis: { otp: [4, 12] },
   sofidy: { otp: [6, 6], loginDigits: 6 },

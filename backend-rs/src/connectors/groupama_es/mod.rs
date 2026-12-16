@@ -1,0 +1,257 @@
+//! Groupama Épargne Salariale. A challenge belongs to the member who started
+//! it. Only a completed browser session can be saved or used for a later sync.
+
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use axum::Json as AxumJson;
+use axum::extract::State;
+use axum::http::StatusCode;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use super::sidecar::flow::non_blank;
+use super::sidecar::pending::Pending;
+use super::sidecar::plans::PlanRules;
+use super::sidecar::savings::SavingsImport;
+use super::sidecar::template::error;
+use super::sidecar::web::consume;
+use super::sidecar::{
+    AuthInitResponse, SessionStatusResponse, SidecarClient, SidecarInitiate, SidecarSessionState,
+    SyncError, SyncTemplate,
+};
+use crate::AppState;
+use crate::auth::Auth;
+use crate::error::AppResult;
+use crate::http::client_ip::ClientIp;
+use crate::http::json::{Errors, Json, Validate};
+use crate::http::rate_limit::policies;
+use crate::ledger::providers::{GROUPAMA_ES, GROUPAMA_ES_FUND_CODE_PREFIX, GROUPAMA_ES_ID_PREFIX};
+use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode};
+use crate::routes::Routes;
+
+const BANK: SidecarBank = SidecarBank::GroupamaEs;
+const TIMEOUT: Duration = Duration::from_secs(120);
+const AUTH_LIMIT: &str = "Too many Groupama authentication attempts. Please wait before retrying.";
+const SYNC_LIMIT: &str = "Too many Groupama sync requests. Please wait before retrying.";
+const NO_SESSION: &str = "Groupama did not return a session";
+static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]{4,8}$").expect("regex"));
+
+pub fn register(routes: &mut Routes) {
+    routes
+        .post("/api/groupama-es/auth/initiate", initiate)
+        .post("/api/groupama-es/auth/complete", complete)
+        .post("/api/groupama-es/sync", sync_now)
+        .get("/api/groupama-es/status", status)
+        .delete("/api/groupama-es/session", clear);
+}
+
+pub(crate) fn template() -> SyncTemplate<SavingsImport> {
+    SavingsImport {
+        bank: BANK,
+        provider: GROUPAMA_ES,
+        color: "#3d7665",
+        timeout: TIMEOUT,
+        repeatable: false,
+        rules: PlanRules {
+            label: GROUPAMA_ES,
+            default_name: GROUPAMA_ES,
+            plan_word: "savings plan",
+            external_id_prefix: GROUPAMA_ES_ID_PREFIX,
+            fund_code_prefix: Some(GROUPAMA_ES_FUND_CODE_PREFIX),
+            drops_empty_merged_lines: true,
+            allows_no_plan: false,
+            hashes_label_fallback: true,
+        },
+    }
+    .template()
+}
+
+#[derive(Deserialize, Serialize)]
+struct Login {
+    login: Option<String>,
+    password: Option<String>,
+}
+
+impl Validate for Login {
+    fn validate(&self, e: &mut Errors) {
+        let (login, password) = (self.login.as_deref(), self.password.as_deref());
+        e.not_blank("login", login).size("login", login, 0, 100);
+        e.not_blank("password", password)
+            .size("password", password, 0, 100);
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Confirmation {
+    process_id: Option<String>,
+    code: Option<String>,
+}
+
+impl Validate for Confirmation {
+    fn validate(&self, e: &mut Errors) {
+        let id = self.process_id.as_deref();
+        e.not_blank("processId", id).size("processId", id, 0, 100);
+        e.not_blank("code", self.code.as_deref()).pattern_default(
+            "code",
+            self.code.as_deref(),
+            &CODE,
+            r"[0-9]{4,8}",
+        );
+    }
+}
+
+fn expired() -> SyncError {
+    error(
+        SidecarErrorCode::AuthAttemptExpired,
+        "The Groupama authentication attempt expired",
+    )
+}
+
+async fn initiate(
+    State(state): State<AppState>,
+    auth: Auth,
+    ip: ClientIp,
+    Json(login): Json<Login>,
+) -> AppResult<AxumJson<AuthInitResponse>> {
+    consume(&state, &policies::GROUPAMA_ES_AUTH, &ip, AUTH_LIMIT)?;
+    let member_id = auth.member_id;
+    let attempts = &state.connectors.groupama_es_logins;
+    let generation = attempts.generation(member_id);
+    let response: SidecarInitiate =
+        SidecarClient::new(&state, BANK, SidecarErrorCode::AuthAttemptExpired)
+            .post(
+                "/initiate",
+                &login,
+                TIMEOUT,
+                "Could not initiate Groupama authentication",
+                Some(SidecarErrorCode::InvalidCredentials),
+            )
+            .await?;
+    drop(login);
+
+    // Serialize only the local write with disconnect and last-account removal.
+    let _write = attempts.write_lock().await;
+    if attempts.generation(member_id) != generation {
+        return Err(expired().into());
+    }
+    let process_id = if response.mfa_required {
+        if response.mfa_type.as_deref() != Some("SMS") {
+            return Err(error(
+                SidecarErrorCode::MfaTypeUnsupported,
+                "Unsupported Groupama second factor",
+            )
+            .into());
+        }
+        let id = non_blank(response.process_id, "Groupama did not return a challenge")?;
+        if id.encode_utf16().count() > 100 || attempts.get(&id).is_some() {
+            return Err(error(SidecarErrorCode::InvalidData, "Invalid Groupama challenge").into());
+        }
+        attempts.forget_member(member_id);
+        attempts.put(
+            id.clone(),
+            Pending {
+                login: String::new(),
+                password: String::new(),
+                site: None,
+                expires_at: state.clock.now() + chrono::Duration::minutes(10),
+                member_id,
+                generation: attempts.generation(member_id),
+            },
+        );
+        Some(id)
+    } else {
+        let session = non_blank(response.session_state, NO_SESSION)?;
+        template()
+            .replace_and_queue(&state, member_id, session, false, |_| Ok(()))
+            .await?;
+        attempts.forget_member(member_id);
+        None
+    };
+    Ok(AxumJson(AuthInitResponse {
+        process_id,
+        mfa_required: response.mfa_required,
+        mfa_type: response.mfa_required.then(|| "SMS".to_owned()),
+    }))
+}
+
+async fn complete(
+    State(state): State<AppState>,
+    auth: Auth,
+    ip: ClientIp,
+    Json(request): Json<Confirmation>,
+) -> AppResult<AxumJson<SessionStatusResponse>> {
+    consume(&state, &policies::GROUPAMA_ES_COMPLETE, &ip, AUTH_LIMIT)?;
+    let member_id = auth.member_id;
+    let attempts = &state.connectors.groupama_es_logins;
+    let id = request.process_id.as_deref().unwrap_or_default();
+    let pending = {
+        let _write = attempts.write_lock().await;
+        let pending = attempts
+            .get(id)
+            .filter(|p| p.member_id == member_id && p.expires_at > state.clock.now())
+            .ok_or_else(expired)?;
+        attempts.remove(id);
+        pending
+    };
+    let result: Result<SidecarSessionState, _> =
+        SidecarClient::new(&state, BANK, SidecarErrorCode::AuthAttemptExpired)
+            .post(
+                "/complete",
+                &request,
+                TIMEOUT,
+                "Could not complete Groupama authentication",
+                Some(SidecarErrorCode::InvalidOtp),
+            )
+            .await;
+    let _write = attempts.write_lock().await;
+    if attempts.generation(member_id) != pending.generation
+        || pending.expires_at <= state.clock.now()
+    {
+        return Err(expired().into());
+    }
+    let response = result.inspect_err(|e| {
+        if e.code() == Some(SidecarErrorCode::InvalidOtp.as_str()) {
+            attempts.put(id.to_owned(), pending);
+        }
+    })?;
+    let session = non_blank(response.session_state, NO_SESSION)?;
+    let stored = template()
+        .replace_and_queue(&state, member_id, session, false, |_| Ok(()))
+        .await?;
+    attempts.forget_member(member_id);
+    Ok(AxumJson(SessionStatusResponse::of(&stored)))
+}
+
+async fn sync_now(
+    State(state): State<AppState>,
+    auth: Auth,
+    ip: ClientIp,
+) -> AppResult<(StatusCode, AxumJson<SessionStatusResponse>)> {
+    consume(&state, &policies::SYNC, &ip, SYNC_LIMIT)?;
+    let session = template().queue(&state, auth.member_id, false).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        AxumJson(SessionStatusResponse::of(&session)),
+    ))
+}
+
+async fn status(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> AppResult<AxumJson<SessionStatusResponse>> {
+    let session = template().find(&state, auth.member_id).await?;
+    Ok(AxumJson(session.as_ref().map_or_else(
+        SessionStatusResponse::inactive,
+        SessionStatusResponse::of,
+    )))
+}
+
+async fn clear(State(state): State<AppState>, auth: Auth) -> AppResult<StatusCode> {
+    let attempts = &state.connectors.groupama_es_logins;
+    let _write = attempts.write_lock().await;
+    attempts.forget_member(auth.member_id);
+    template().clear(&state, auth.member_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

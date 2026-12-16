@@ -164,6 +164,7 @@ const ProviderIcon: Record<SyncConnection['providerType'], React.ComponentType<{
   lbp: Bank,
   bnp: Bank,
   cmes: PiggyBank,
+  'groupama-es': PiggyBank,
   natixis: PiggyBank,
   cic: PiggyBank,
 }
@@ -370,6 +371,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
       reauth: louveStatus?.status === 'REAUTH_REQUIRED',
     },
     useSidecarRow('cmes', 'Crédit Mutuel / CIC Épargne Salariale', 'Crédit Mutuel Épargne Salariale'),
+    useSidecarRow('groupamaEs', 'Groupama Épargne Salariale'),
     useSidecarRow('natixis', 'Natixis Interépargne'),
     // Crédit Mutuel also names Enable Banking accounts. Only match CIC by name.
     useSidecarRow('cic', 'CIC / Crédit Mutuel (livrets)', 'CIC'),

@@ -1,6 +1,6 @@
 # Feature: Scheduler catch-up after a missed slot
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -30,7 +30,9 @@ order:
 ### Direct bank connectors
 
 The [shared import path](../decisions/2026-12-14-scheduled-sidecars.md) includes
-Sofidy, Caisse d'Épargne, Banque Populaire and DEGIRO. The two BPCE banks
+Sofidy, Caisse d'Épargne, Banque Populaire, DEGIRO and
+[Groupama Épargne Salariale](groupama-epargne-salariale.md). Groupama reads the
+PEE with its saved session and never replays credentials. The two BPCE banks
 queue an account import and DEGIRO reads the portfolio. Only an active
 session is eligible. A confirmed expiry stops these reads until the member
 signs in again. The optional startup job follows the same rules. A queued import finishes

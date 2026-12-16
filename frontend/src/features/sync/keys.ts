@@ -16,6 +16,7 @@ export const syncKeys = {
   degiro: () => [...syncKeys.all, 'degiro'] as const,
   amundi: () => [...syncKeys.all, 'amundi'] as const,
   cmes: () => [...syncKeys.all, 'cmes'] as const,
+  groupamaEs: () => [...syncKeys.all, 'groupama-es'] as const,
   natixis: () => [...syncKeys.all, 'natixis'] as const,
   premiereBrique: () => [...syncKeys.all, 'premiere-brique'] as const,
   cic: () => [...syncKeys.all, 'cic'] as const,

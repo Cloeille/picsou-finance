@@ -1,0 +1,1 @@
+- **Groupama Épargne Salariale.** Connect a PEE to track its balance and fund valuations in euros. Manual and scheduled syncs reuse the encrypted session until Groupama asks you to sign in again.

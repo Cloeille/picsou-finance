@@ -5,6 +5,7 @@ import type { QueryKey } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { accountsApi, realEstateApi } from './api'
 import type { AccountRequest, Account, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
+import { isGroupamaFund } from './employee-savings'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
 import { HOLDINGS_CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 
@@ -117,6 +118,7 @@ function isPricedByTicker(line: { accountType: Account['type']; ticker?: string 
     && !line.isin
     && line.ticker != null
     && line.ticker !== 'EUR'
+    && !isGroupamaFund(line.ticker)
 }
 
 const HOLDING_VALUE_FIELDS: readonly (keyof HoldingResponse)[] = [
@@ -876,7 +878,7 @@ export function useSecurityInsight(ticker: string | null, name: string | null, e
   return useQuery({
     queryKey: ['security-insight', ticker],
     queryFn: () => accountsApi.securityInsight(ticker!, name),
-    enabled: enabled && !!ticker,
+    enabled: enabled && !!ticker && !isGroupamaFund(ticker),
     staleTime: 24 * 60 * 60 * 1000,
   })
 }
@@ -892,7 +894,7 @@ export function usePriceHistory(ticker: string | null, months: number, range: st
       }
       return accountsApi.priceHistory(ticker!, months)
     },
-    enabled: !!ticker,
+    enabled: !!ticker && !isGroupamaFund(ticker),
     staleTime: 2 * 60 * 1000,
   })
 }

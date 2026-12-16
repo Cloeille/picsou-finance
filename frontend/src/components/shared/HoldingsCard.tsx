@@ -1,5 +1,6 @@
 import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { isGroupamaFund } from '@/features/accounts/employee-savings'
 import { useMoney } from '@/hooks/use-money'
 import { usePortfolio, type PortfolioLine } from '@/features/accounts/hooks'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
@@ -53,7 +54,8 @@ const HoldingsItem = memo(function HoldingsItem({
   const { t } = useTranslation()
   const displayName = line.nameKey ? t(line.nameKey) : line.name
   // The logo takes the ticker box's place, so the ticker moves into the description.
-  const logoTicker = !line.isCash && line.logoUrl ? line.ticker : null
+  const displayTicker = isGroupamaFund(line.ticker) ? null : line.ticker
+  const logoTicker = !line.isCash && line.logoUrl ? displayTicker : null
   const description = [
     logoTicker,
     line.quantity > 0 ? `${money.quantity(formatQuantity(line.quantity))} ${t('dashboard.shares')}` : null,
@@ -87,7 +89,7 @@ const HoldingsItem = memo(function HoldingsItem({
           />
         ) : (
           <div className="flex size-12 items-center justify-center rounded-lg border text-sm font-semibold">
-            {line.ticker ? line.ticker.slice(0, 4) : line.name.slice(0, 3).toUpperCase()}
+            {displayTicker ? displayTicker.slice(0, 4) : line.name.slice(0, 3).toUpperCase()}
           </div>
         )}
       </ItemMedia>

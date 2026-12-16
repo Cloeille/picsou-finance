@@ -56,6 +56,8 @@ import type {
   AmundiAuthInitResponse,
   CmesSessionStatus,
   CmesAuthInitResponse,
+  GroupamaEsSessionStatus,
+  GroupamaEsAuthInitResponse,
   NatixisSessionStatus,
   PremiereBriqueSessionStatus,
   NatixisAuthInitResponse,
@@ -483,7 +485,7 @@ export const degiroApi = {
 // --- Browser-sidecar providers sharing one HTTP contract ---
 
 /**
- * Bourse Direct, Amundi, CMES, Natixis and CIC expose the same five endpoints under their
+ * Bourse Direct, Amundi, CMES, Groupama ES, Natixis and CIC expose the same five endpoints under their
  * own prefix; a provider that deviates (BoursoBank, Amex, Sofidy...) keeps its
  * own object below. `code` is the SMS code, omitted for a mobile confirmation.
  */
@@ -518,6 +520,10 @@ export const amundiApi = sidecarApi<AmundiSessionStatus, AmundiAuthInitResponse>
 // --- Crédit Mutuel Épargne Salariale (CIC savers too) ---
 
 export const cmesApi = sidecarApi<CmesSessionStatus, CmesAuthInitResponse>('/cmes')
+
+// --- Groupama Épargne Salariale ---
+
+export const groupamaEsApi = sidecarApi<GroupamaEsSessionStatus, GroupamaEsAuthInitResponse>('/groupama-es')
 
 // --- Natixis Interépargne (the login is an e-mail, sent as `email`; the code arrives by SMS, e-mail or voice call) ---
 

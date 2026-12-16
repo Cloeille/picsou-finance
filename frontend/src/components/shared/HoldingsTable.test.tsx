@@ -82,6 +82,14 @@ function rowFor(ticker: string) {
 }
 
 describe('HoldingsTable sorting', () => {
+  it('distinguishes an unknown Groupama fund unit count from zero', () => {
+    render(<HoldingsTable holdings={[holding({ ticker: 'GES-FIXTURE', name: 'Fonds A', quantity: 0, currentValueEur: 30 })]} />)
+    const cells = rowFor('Fonds A').getAllByRole('cell')
+    expect(cells[0]).toHaveTextContent('\u2014')
+    expect(cells[2]).toHaveTextContent('\u2014')
+    expect(cells[5]).toHaveTextContent('30')
+  })
+
   it('opens on the largest position, without being asked', () => {
     render(<HoldingsTable holdings={HOLDINGS} />)
     expect(renderedTickers()).toEqual(['CW8', 'ESE', 'AAPL', 'ZZZ'])
