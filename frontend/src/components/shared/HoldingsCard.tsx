@@ -91,12 +91,19 @@ const HoldingsItem = memo(function HoldingsItem({
           </div>
         )}
       </ItemMedia>
+      {/* The account-type badge sits under the description on a list narrower than 30rem and
+          beside the value from there: in a 380px card the badge, its gap and the value took 207px
+          and left "iShares Core S&P 500" 80px, a word a line. Only one badge is displayed at a
+          time, and `hidden` keeps the other out of the accessibility tree. */}
       <ItemContent>
         <ItemTitle>{displayName}</ItemTitle>
         <ItemDescription className="text-sm">{description}</ItemDescription>
+        <Badge variant="outline" className="mt-1 @[30rem]:hidden">
+          {t(accountTypeLabelKey(line.accountType))}
+        </Badge>
       </ItemContent>
       <div className="flex shrink-0 items-center gap-6">
-        <Badge variant="outline">
+        <Badge variant="outline" className="hidden @[30rem]:inline-flex">
           {t(accountTypeLabelKey(line.accountType))}
         </Badge>
         <div className="flex flex-col items-end gap-0.5">
@@ -241,7 +248,7 @@ export function HoldingsCard() {
         </div>
       </CardHeader>
       <CardContent>
-        <ItemGroup>
+        <ItemGroup className="@container">
           {filtered.map(line => (
             <HoldingsItem
               key={line.id}

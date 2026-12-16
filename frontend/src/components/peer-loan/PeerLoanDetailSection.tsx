@@ -156,8 +156,11 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
       : formatLocalDate(data.lentAt, locale)
     : null
 
+  // Grids and rows below read the section's width (a container query), not the screen's: from
+  // 768px the sidebar takes 300px, and the viewport `sm:` row squeezed a repayment's date into
+  // 50px beside its amount and buttons.
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -178,7 +181,7 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 @[36rem]:grid-cols-4">
                 <Stat label={t('peerLoan.summary.lent')} value={<CurrencyDisplay value={data.principal} />} />
                 <Stat label={t('peerLoan.summary.remaining')} value={<CurrencyDisplay value={data.principalRemaining} />} />
                 <Stat
@@ -265,7 +268,7 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
           <CardContent className="space-y-3">
             {data.plannedMonthlyAmount != null && data.plannedMonths != null ? (
               <>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <div className="grid grid-cols-2 gap-3 @[30rem]:grid-cols-3 @[52rem]:grid-cols-5">
                   <Stat
                     label={t('peerLoan.fields.plannedMonthly')}
                     value={<CurrencyDisplay value={data.plannedMonthlyAmount} />}
@@ -338,7 +341,7 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
                 return (
                   <div
                     key={repayment.id}
-                    className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 @[32rem]:flex-row @[32rem]:items-center @[32rem]:justify-between"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -358,7 +361,7 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
                         </p>
                       )}
                     </div>
-                    <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
+                    <div className="flex shrink-0 items-center justify-between gap-2 @[32rem]:justify-end">
                       <CurrencyDisplay
                         value={repayment.kind === 'WRITE_OFF' ? -Math.abs(repayment.amount) : repayment.amount}
                         showSign

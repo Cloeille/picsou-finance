@@ -21,8 +21,10 @@ export function LoanCostSummaryTable({ summary }: LoanCostSummaryTableProps) {
       <CardHeader className="pb-3">
         <CardTitle className="text-base">{t('debt.summary')}</CardTitle>
       </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Three columns from 52rem of card, the room a label and a six-figure total need side by
+          side in each; at `md:` the columns were 120px and the totals ran over their labels. */}
+      <CardContent className="@container">
+        <div className="grid grid-cols-1 gap-4 @[52rem]:grid-cols-3">
           {/* Total cost */}
           <Column title={t('debt.totalCost')} total={summary.totalCost}>
             <Row label={t('debt.capital')} value={summary.totalCapitalCost} />
@@ -55,9 +57,9 @@ export function LoanCostSummaryTable({ summary }: LoanCostSummaryTableProps) {
 function Column({ title, total, children }: { title: string; total: number; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2 p-3 rounded-lg border bg-card/50">
-      <div className="flex items-center justify-between border-b pb-2 mb-1">
+      <div className="flex items-center justify-between gap-3 border-b pb-2 mb-1">
         <span className="text-xs text-muted-foreground">{title}</span>
-        <CurrencyDisplay value={total} className="text-base font-semibold" />
+        <CurrencyDisplay value={total} className="shrink-0 text-base font-semibold" />
       </div>
       <div className="flex flex-col gap-1.5">
         {children}
@@ -74,7 +76,7 @@ function Row({ label, value, format = 'currency', hidden = false }: {
 }) {
   if (hidden) return null
   return (
-    <div className="flex items-center justify-between text-xs">
+    <div className="flex items-center justify-between gap-3 text-xs">
       <span className="text-muted-foreground">{label}</span>
       {format === 'percent'
         ? <span className="tabular-nums font-medium">{formatPercent(value, { fractionDigits: 0 })}</span>

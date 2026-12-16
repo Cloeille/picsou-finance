@@ -23,8 +23,9 @@ export function LoanProgressCard({ summary }: LoanProgressCardProps) {
       <CardHeader className="pb-3">
         <CardTitle className="text-base">{t('debt.loanProgress')}</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* Three figures a row from 22rem of card: below, "Échéances restantes" met its neighbour. */}
+      <CardContent className="@container space-y-4">
+        <div className="grid grid-cols-1 gap-3 @[22rem]:grid-cols-3">
           <Stat label={t('debt.paidInstallments')} value={String(summary.paidInstallments)} />
           <Stat label={t('debt.remainingInstallments')} value={String(summary.remainingInstallments)} />
           <Stat label={t('debt.endDate')} value={endLabel} className="capitalize" />

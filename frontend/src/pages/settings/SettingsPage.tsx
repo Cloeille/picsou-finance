@@ -667,7 +667,9 @@ export function SettingsPage() {
 
       {effectiveTab === 'system' && (
         <div {...tablist.getPanelProps('system')} className="space-y-6">
-          <div className={cn('grid gap-4', showAdmin && 'sm:grid-cols-2')}>
+          {/* Side by side from 38rem of page, like the appearance cards: at 768px the viewport
+              `sm:` grid left each description 60px. */}
+          <div className={cn('grid gap-4', showAdmin && '@[38rem]:grid-cols-2')}>
             <button
               type="button"
               onClick={() => navigate('/settings/family')}
