@@ -422,3 +422,15 @@
   width: 0;
   height: 0;
 }
+
+/* A modal Astryx layer (dialog, drawer, bottom sheet) is a <dialog> drawn in the top layer,
+   outside its parent's flow, yet it stays that parent's child in the DOM. A `space-y-*`,
+   `space-x-*` or `divide-*` parent then hands it the margin or border meant for its siblings,
+   and utilities outrank Astryx's own rules: a dialog lost its vertical centring and sat at the
+   top of the screen. Here those two properties fall back to Astryx's values. */
+@layer utilities {
+  :where([class*="space-y-"], [class*="space-x-"], [class*="divide-"]) > dialog[class*="astryx-"] {
+    margin: revert-layer;
+    border: revert-layer;
+  }
+}

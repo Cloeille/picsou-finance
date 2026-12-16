@@ -16,6 +16,7 @@ export function DetailPanel({
   title,
   subtitle,
   footer,
+  width = 420,
   children,
 }: {
   isOpen: boolean
@@ -25,6 +26,8 @@ export function DetailPanel({
   subtitle?: ReactNode
   /** Actions on the row, along the bottom edge. */
   footer?: ReactNode
+  /** The drawer's width from 768 px: 420 for a few facts, more for a chart. */
+  width?: number
   children: ReactNode
 }) {
   const isPhone = useIsMobile()
@@ -41,7 +44,7 @@ export function DetailPanel({
       {layout}
     </BottomSheet>
   ) : (
-    <Drawer isOpen={isOpen} onOpenChange={onOpenChange} label={title} width={420} padding={6}>
+    <Drawer isOpen={isOpen} onOpenChange={onOpenChange} label={title} width={width} padding={6}>
       {layout}
     </Drawer>
   )

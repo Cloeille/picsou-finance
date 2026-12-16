@@ -119,7 +119,7 @@
     "invested": "Capital investi",
     "portfolioPerformance": "performance portefeuille",
     "favouriteAccounts": "Comptes favoris",
-    "marketsClosed": "Marchés fermés : aucune donnée intraday disponible",
+    "marketsClosed": "Marchés fermés : aucun cours sur les dernières 24 heures",
     "noHistoryForRange": "Aucun historique sur cette période",
     "ranges": {
       "24H": "24H",
@@ -945,7 +945,7 @@
   "holdings": {
     "priceAlias": {
       "label": "Suit le cours de",
-      "placeholder": "ISIN ou ticker, par exemple FR0000120073",
+      "placeholder": "ISIN ou ticker",
       "help": "Pour une ligne sans cours propre (actions avec prime de fidélité, part de fonds non cotée) d'un PEA ou compte-titres synchronisé : elle prend le cours de ce titre, à 1 pour 1, et l'historique du compte est recalculé.",
       "save": "Enregistrer",
       "loadError": "Impossible de charger le cours suivi.",
@@ -979,7 +979,7 @@
     "editTitle": "Modifier {{ticker}}",
     "perShare": "/ part",
     "insight": {
-      "title": "Insight",
+      "title": "Composition",
       "companies": "Entreprises",
       "countries": "Pays",
       "sectors": "Secteurs",
@@ -1038,7 +1038,36 @@
         "SG": "Singapour",
         "XU": "Non coté",
         "other": "Autres"
-      }
+      },
+      "view": "Présentation"
+    },
+    "chartShows": "Ce que montre la courbe",
+    "ranges": {
+      "24H": "24 h",
+      "7D": "7 j",
+      "1M": "1 mois",
+      "3M": "3 mois",
+      "1Y": "1 an",
+      "ALL": "Tout"
+    },
+    "periodChange": {
+      "24H": "sur 24 heures",
+      "7D": "sur 7 jours",
+      "1M": "sur 1 mois",
+      "3M": "sur 3 mois",
+      "YTD": "depuis le 1er janvier",
+      "1Y": "sur 12 mois",
+      "ALL": "depuis le début"
+    },
+    "advanced": "Avancé",
+    "kind": "Nature",
+    "rangesShort": {
+      "24H": "24H",
+      "7D": "7J",
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1A",
+      "ALL": "Tout"
     }
   },
   "positions": {

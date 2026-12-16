@@ -1,6 +1,6 @@
 # Feature: Price alias (a line follows another instrument's price)
 
-> Last updated: 2026-12-08 (issue #1034)
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -61,10 +61,12 @@ sync day.
   changes nothing. One savepoint per account; a failure is logged and leaves that account
   unchanged, the alias stays saved.
 
-- **UI.** On the holding detail sheet of a PEA or securities line, a "Follows the price of" field
-  (ISIN or ticker, one-to-one hint), in the four locales; read-only for a co-owner
-  (`editable: false`), locked while a save runs, with a retry when the alias cannot be loaded and
-  save errors shown as an alert. Demo mode keeps aliases in memory.
+- **UI.** On the holding detail panel of a PEA or securities line, behind its folded "Advanced"
+  section (few lines need it), a "Follows the price of" field (Astryx `TextInput`, ISIN or ticker,
+  one-to-one hint), in the four locales; read-only for a co-owner (`editable: false`), locked while
+  a save runs, with a retry when the alias cannot be loaded and a save error on the field itself
+  (marked invalid and described by the message, which Astryx announces). Demo mode keeps aliases
+  in memory.
 
 ## Out of scope
 
