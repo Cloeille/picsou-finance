@@ -1,4 +1,4 @@
-import { memo, useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { Badge } from '@astryxdesign/core/Badge'
@@ -9,7 +9,6 @@ import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
 import {
   Table,
-  TableSelectionToolbar,
   pixel,
   proportional,
   useTableSelection,
@@ -38,7 +37,7 @@ import {
 import { useWidthTier } from '@/hooks/use-width-tier'
 import { CASH_ACCOUNT_TYPES } from '@/lib/constants'
 import { extractErrorMessage } from '@/lib/errors'
-import { getCachedDateTimeFormat, localeFromLanguage } from '@/lib/utils'
+import { cn, getCachedDateTimeFormat, localeFromLanguage } from '@/lib/utils'
 import type { Category, Transaction } from '@/types/api'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 import { PeriodNavigator } from './PeriodNavigator'
@@ -71,6 +70,34 @@ const PAGE = 200
  * picked the wrong line has found the button; Sonner also holds it while the pointer is over it.
  */
 const UNDO_TOAST_MS = 10_000
+
+/** The nearest ancestor that scrolls: the app's content area, which a sticky line sticks to. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node
+  }
+  return null
+}
+
+/**
+ * Whether a sticky line has left its place, read from a marker where it rests: the line draws a
+ * rule under itself only then, over the rows that pass beneath it.
+ */
+function useStuck(active: boolean) {
+  const marker = useRef<HTMLDivElement>(null)
+  const [stuck, setStuck] = useState(false)
+  useEffect(() => {
+    const el = marker.current
+    if (!active || !el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      ([entry]) => setStuck(!entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0)),
+      { root: scrollParent(el) },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [active])
+  return [marker, active && stuck] as const
+}
 
 function todayIso(): string {
   const d = new Date()
@@ -194,9 +221,23 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
     ...selectionConfig,
     getRowLabel: (row) => operationLabel(row.tx, t),
   })
-  const plugins = useMemo(() => ({ selection }), [selection])
+  const plugins = useMemo(() => ({
+    selection: {
+      ...selection,
+      // Astryx sizes its tick column (36px) for no padding of its own, but as the first column in
+      // a card it takes the card's 20px: the tick then spilled 6px past the line the card's text
+      // starts on. 48px holds that padding, the 20px tick and the 8px every cell keeps at its end.
+      transformColumns: (columns: TableColumn<Row>[]) => {
+        const [ticks, ...rest] = selection.transformColumns?.(columns) ?? columns
+        return [{ ...ticks, width: pixel(48) }, ...rest]
+      },
+    },
+  }), [selection])
 
   const [measure, tier] = useWidthTier<HTMLDivElement>()
+  // The bulk line sticks while ticking rows far down a long list; the phone list has no ticks.
+  const ticking = selectionState.hasSelection && tier !== 'narrow'
+  const [marker, stuck] = useStuck(ticking)
   const showYear = range.from.slice(0, 4) !== range.to.slice(0, 4)
   const dayOf = useCallback((iso: string) => getCachedDateTimeFormat(locale, showYear ? 'op-day-y' : 'op-day', {
     day: 'numeric',
@@ -350,46 +391,61 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
 
       {ready && (
         <Card padding={tier === 'narrow' ? 4 : 5}>
-          <div ref={measure} className="flex flex-col gap-4">
-            {selectionState.hasSelection && tier !== 'narrow' ? (
-              // Sticky, so the bulk action stays in reach while ticking rows far down a long list.
-              // The toolbar bleeds 20px up into the card's padding: sticking 20px down puts its own
-              // top edge, not the content, at the top of the scroll area.
-              <div className="sticky top-5 z-10">
-              <TableSelectionToolbar
-                selection={selectionState}
-                label={t('budget.operations.bulkActions')}
-                renderSelectionLabel={(count) => (
-                  <span className="flex flex-wrap items-baseline gap-x-3">
-                    <span>{t('budget.operations.selected', { count })}</span>
-                    <Totals rows={ticked} net />
-                  </span>
+          <div ref={measure} className="relative flex flex-col gap-4">
+            {/* Where the line above the rows rests: once this leaves the scroll area, the line sticks. */}
+            <div ref={marker} aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px" />
+            {/* The line above the rows: what the rows shown add up to, or, once rows are ticked,
+                what those add up to and the action on them. One box of one height either way, so
+                ticking a row never moves the table, and inside the card's padding like the rest. */}
+            {shown.length > 0 && (
+              <div
+                className={cn(
+                  // The box bleeds to the card's edges and pads back, so it covers the rows (which
+                  // run edge to edge) once it sticks; -my-2 gives back its own block padding.
+                  '-my-2 py-2',
+                  tier === 'narrow' ? '-mx-4 px-4' : '-mx-5 px-5',
+                  // The card's own colour, which is not the surface colour in the dark theme.
+                  ticking && 'sticky top-0 z-10 bg-[var(--color-background-card)]',
+                  // A drawn rule, not a border: a border would push the rows down by its pixel.
+                  ticking && stuck && 'shadow-[0_1px_0_var(--color-border)]',
                 )}
-                clearLabel={t('budget.operations.clearSelection')}
-                startContent={(
-                  <Selector
-                    label={t('budget.operations.fileAs')}
-                    isLabelHidden
-                    placeholder={t('budget.operations.fileAs')}
-                    variant="secondary"
-                    size="sm"
-                    hasSearch
-                    searchPlaceholder={t('common.search')}
-                    emptySearchText={t('common.noResults')}
-                    presentation="adaptive"
-                    options={options}
-                    value={undefined}
-                    onChange={(id) => fileById(ticked, id)}
-                  />
+              >
+                {ticking ? (
+                  <div role="group" aria-label={t('budget.operations.bulkActions')} className="flex min-h-8 flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                    <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+                      {/* Spoken as the count changes: the ticks themselves say nothing of the total. */}
+                      <span aria-live="polite"><Text weight="medium">{t('budget.operations.selected', { count: ticked.length })}</Text></span>
+                      <Totals rows={ticked} net />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Selector
+                        label={t('budget.operations.fileAs')}
+                        isLabelHidden
+                        placeholder={t('budget.operations.fileAs')}
+                        variant="secondary"
+                        size="sm"
+                        hasSearch
+                        searchPlaceholder={t('common.search')}
+                        emptySearchText={t('common.noResults')}
+                        presentation="adaptive"
+                        options={options}
+                        value={undefined}
+                        onChange={(id) => fileById(ticked, id)}
+                      />
+                      <Button
+                        label={t('budget.operations.clearSelection')}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSelectedKeys(new Set())}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex min-h-8 flex-wrap items-center gap-x-6 gap-y-1">
+                    <Text weight="medium">{t('budget.operations.count', { count: shown.length })}</Text>
+                    <Totals rows={shown} />
+                  </div>
                 )}
-              />
-              </div>
-            ) : shown.length > 0 && (
-              // The selection toolbar bleeds into the card's top padding and ends 24px below it: the
-              // summary keeps that height, so ticking a row does not move the table.
-              <div className="flex min-h-6 flex-wrap items-center gap-x-6 gap-y-1">
-                <Text weight="medium">{t('budget.operations.count', { count: shown.length })}</Text>
-                <Totals rows={shown} />
               </div>
             )}
 
@@ -417,19 +473,19 @@ export function OperationsTab({ leading }: { leading?: ReactNode }) {
                 ))}
               </ul>
             ) : (
-              <div className="-mx-2">
-                <Table<Row>
-                  data={rows}
-                  columns={columns}
-                  idKey="key"
-                  density="compact"
-                  dividers="rows"
-                  hasHover
-                  verticalAlign="middle"
-                  textOverflow="wrap"
-                  plugins={plugins}
-                />
-              </div>
+              // The Table reaches the card's edges by itself and pads its first and last cells by
+              // the card's padding, so the ticks and the amounts line up with the line above.
+              <Table<Row>
+                data={rows}
+                columns={columns}
+                idKey="key"
+                density="compact"
+                dividers="rows"
+                hasHover
+                verticalAlign="middle"
+                textOverflow="wrap"
+                plugins={plugins}
+              />
             )}
 
             {shown.length > rows.length && (

@@ -199,7 +199,7 @@ describe('OperationsTab categories', () => {
     tick('Carrefour')
     tick('Netflix')
 
-    const toolbar = screen.getByRole('toolbar')
+    const toolbar = screen.getByRole('group', { name: 'budget.operations.bulkActions' })
     expect(within(toolbar).getByText('budget.operations.selected:2')).toBeInTheDocument()
     // The total of the ticked rows replaces the totals of the whole list.
     expect(within(toolbar).getByText('budget.operations.total')).toBeInTheDocument()
@@ -220,6 +220,19 @@ describe('OperationsTab categories', () => {
       { id: 1, categoryId: 4 },
       { id: 2, categoryId: null },
     ])
+  })
+
+  it('gives the line above the rows back to the totals once the ticks are cleared', () => {
+    renderTab()
+    const carrefour = screen.getAllByRole('row').find((tr) => tr.textContent?.includes('Carrefour')) as HTMLElement
+    fireEvent.click(within(carrefour).getByRole('checkbox'))
+    // The selection takes the totals' place rather than adding a band above them.
+    expect(screen.queryByText(/^budget\.operations\.count/)).not.toBeInTheDocument()
+
+    const bulk = screen.getByRole('group', { name: 'budget.operations.bulkActions' })
+    fireEvent.click(within(bulk).getByRole('button', { name: 'budget.operations.clearSelection' }))
+    expect(screen.queryByRole('group', { name: 'budget.operations.bulkActions' })).not.toBeInTheDocument()
+    expect(screen.getByText(/^budget\.operations\.count/)).toBeInTheDocument()
   })
 
   it('leaves a row alone when it already has the category chosen', async () => {

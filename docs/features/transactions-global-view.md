@@ -102,10 +102,16 @@ sheet on a phone (`presentation="adaptive"`).
 
 **Summary:** the card opens on the number of rows shown and what they add up to, money in and money
 out, one pair per currency (`currencyTotals`): an amount is in its row's `nativeCurrency`, and two
-currencies are never added together. With rows ticked, the Astryx `TableSelectionToolbar` takes
-its place, sticky at the top of the scroll area: the count, the net total of the ticked rows and a
-"Move to…" `Selector` that files them all. The summary keeps the toolbar's height, so ticking a row
-does not move the table.
+currencies are never added together. With rows ticked, the same line (a `group` named "Actions on
+the selection") shows the count, the net total of the ticked rows, a "Move to…" `Selector` that
+files them all and "Unselect all"; it then sticks to the top of the scroll area, in the card's
+colour, with a drawn rule under it once rows pass beneath. Both states keep one height and the
+card's padding, so ticking a row moves nothing. It is not Astryx's `TableSelectionToolbar`: that
+grey band bled into the card's padding and, sticky, overlapped the first row.
+
+The tick column is 48px instead of Astryx's 36px: as the first column of a card it takes the card's
+20px padding, and at 36px the 20px tick spilled 6px past the line the card's text starts on. Ticks
+and amounts now line up with that text, on both sides.
 
 **Rows:** an Astryx `Table` (dense, row dividers, selection) from 36rem up, by `useWidthTier`: a
 Date column on wide cards (the date joins the account under the name on medium ones), the operation

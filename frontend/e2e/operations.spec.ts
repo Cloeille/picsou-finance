@@ -34,9 +34,14 @@ test.describe('Operations', () => {
     await rows.filter({ hasText: 'Amazon' }).getByRole('checkbox').check()
     await rows.filter({ hasText: 'Netflix' }).getByRole('checkbox').check()
 
-    const toolbar = page.getByRole('toolbar')
-    await expect(toolbar).toContainText('2 sélectionnées')
-    await expect(toolbar).toContainText('-61,40')
+    const bulk = page.getByRole('group', { name: 'Actions sur la sélection' })
+    await expect(bulk).toContainText('2 sélectionnées')
+    await expect(bulk).toContainText('-61,40')
+
+    // The ticks and the amounts line up with the text of the card, as everywhere else.
+    const card = (await page.getByText(/^\d+ sélectionnées?$/).boundingBox())!
+    const tick = (await rows.filter({ hasText: 'Amazon' }).getByRole('checkbox').boundingBox())!
+    expect(Math.abs(tick.x - card.x)).toBeLessThanOrEqual(1)
   })
 })
 
