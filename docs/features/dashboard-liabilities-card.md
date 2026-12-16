@@ -1,6 +1,6 @@
 # Feature: Dashboard Liabilities Card
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -11,6 +11,10 @@ Additionally, there was no dedicated view of the user's debts on the dashboard. 
 This feature addresses both issues (GitHub issue #18):
 1. **Relabel** the hero card PnL indicator to "Portfolio performance"
 2. **Add a Liabilities card** to the dashboard with per-loan breakdown
+
+Since the 2026-12 redesign the home page no longer shows a portfolio performance under the net
+worth: the wealth card shows the change of the figure over the period, and the debt totals sit in
+its owned / owed / repaid row ([home-page.md](./home-page.md)). The Liabilities card is unchanged.
 
 ## Design decisions
 

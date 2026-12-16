@@ -112,13 +112,10 @@
   },
   "dashboard": {
     "title": "Start",
-    "netWorth": "Gesamtvermögen",
+    "netWorth": "Nettovermögen",
     "grossWorth": "Bruttovermögen",
     "financialWorth": "Finanzvermögen",
     "syncAccounts": "Konten synchronisieren",
-    "bankSyncFailed_one": "{{institution}} konnte nicht synchronisiert werden.",
-    "bankSyncFailed_other": "{{count}} Bankverbindungen konnten nicht synchronisiert werden.",
-    "fixConnections": "Verbindungen reparieren",
     "invested": "Investiertes Kapital",
     "marketsClosed": "Die Märkte sind geschlossen — keine Intraday-Daten verfügbar",
     "noHistoryForRange": "Kein Verlauf für diesen Zeitraum",
@@ -147,7 +144,6 @@
     "allHoldings": "Alle",
     "shares": "Anteile",
     "totalLiabilities": "Summe der Verbindlichkeiten",
-    "totalAssets": "Summe der Vermögenswerte",
     "evolution": {
       "net": "Entwicklung des Nettovermögens",
       "gross": "Entwicklung des Bruttovermögens",
@@ -173,7 +169,58 @@
       "1Y": "Letzte 12 Monate",
       "ALL": "Gesamter Verlauf"
     },
-    "distributionTitle": "Kontoverteilung"
+    "distributionTitle": "Kontoverteilung",
+    "period": "Zeitraum",
+    "periods": {
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1J",
+      "ALL": "Alles"
+    },
+    "periodChange": {
+      "1M": "in 1 Monat",
+      "3M": "in 3 Monaten",
+      "1Y": "in 12 Monaten",
+      "ALL": "seit Beginn"
+    },
+    "amountShown": "Angezeigter Betrag",
+    "modes": {
+      "net": "Netto",
+      "gross": "Brutto",
+      "financial": "Finanziell"
+    },
+    "modeHelpLabel": "Was umfasst dieser Betrag?",
+    "modeHelp": "Netto: alles, was du besitzt, abzüglich deiner Schulden. Brutto: ohne die Schulden abzuziehen. Finanziell: das angelegte Geld, ohne Girokonten und Immobilien.",
+    "owned": "Du besitzt",
+    "owed": "Du schuldest",
+    "repayments": "Kreditraten",
+    "perMonth": "{{amount}} pro Monat",
+    "todo": {
+      "title": "Zu erledigen",
+      "empty": "Nichts offen. Alles ist aktuell.",
+      "bank_one": "{{institution}} neu verbinden",
+      "bank_other": "{{count}} Banken neu verbinden",
+      "bankHint": "Die letzte Synchronisierung ist fehlgeschlagen",
+      "review_one": "{{count}} Buchung zu kategorisieren",
+      "review_other": "{{count}} Buchungen zu kategorisieren",
+      "reviewHint": "Damit dein Budget stimmt",
+      "card": "{{amount}} werden am {{date}} abgebucht",
+      "goal": "{{name}} gerät in Verzug",
+      "goalHint": "{{amount}} pro Monat, um den Termin zu halten",
+      "goalHintNoAmount": "Der Termin ist gefährdet"
+    },
+    "month": {
+      "title": "Diesen Monat",
+      "helpLabel": "Über diesen Monat",
+      "help": "Einnahmen und Ausgaben deines laufenden Budgetzyklus. Überweisungen zwischen deinen Konten zählen nicht mit.",
+      "in": "Eingegangen",
+      "out": "Ausgegeben",
+      "spentShare": "Bereits ausgegebener Anteil der Einnahmen",
+      "left": "Dir bleiben {{amount}} in diesem Zyklus.",
+      "over": "Du hast in diesem Zyklus {{amount}} mehr ausgegeben als eingenommen.",
+      "empty": "In diesem Zyklus gibt es noch keine Buchungen.",
+      "error": "Das Budget dieses Monats konnte nicht geladen werden."
+    }
   },
   "accounts": {
     "corumLifeOperation": {

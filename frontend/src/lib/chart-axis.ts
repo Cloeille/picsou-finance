@@ -119,3 +119,78 @@ export function yAxisWidth(
   const domain: [number, number] = max < 0 ? [min, max] : [Math.min(0, min), max]
   return ticksWidth(getNiceTickValues(domain, 5, true, 'adaptive'), format, tickMargin, tickSize)
 }
+
+/** Calendar step of a time axis: Mondays, first days of months, or New Year's Days. */
+export type CalendarUnit = 'week' | 'month' | 'year'
+
+/**
+ * Width a label of each unit takes at the charts' `text-xs`, gap to its neighbour included. A
+ * month is at most five glyphs ("févr.", "sept.", "März"), a year four figures, a week a day and
+ * a short month ("28 déc.", "Dec 28").
+ */
+const CALENDAR_LABEL_SLOT: Record<CalendarUnit, number> = { week: 60, month: 48, year: 48 }
+
+/** The unit that labels a span of `t0`..`t1` (epoch ms) without crowding or emptying the axis. */
+export function calendarUnit(t0: number, t1: number): CalendarUnit {
+  const days = (t1 - t0) / 86_400_000
+  if (days <= 45) return 'week'
+  // Past about eighteen months, a label per month no longer fits beside the menu.
+  return days > 540 ? 'year' : 'month'
+}
+
+/** Every boundary of `unit` between `t0` and `t1` inclusive, in local time. */
+function calendarBoundaries(t0: number, t1: number, unit: CalendarUnit): number[] {
+  const start = new Date(t0)
+  const next = (d: Date) =>
+    unit === 'year' ? new Date(d.getFullYear() + 1, 0, 1)
+      : unit === 'month' ? new Date(d.getFullYear(), d.getMonth() + 1, 1)
+        : new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)
+  let cur =
+    unit === 'year' ? new Date(start.getFullYear(), 0, 1)
+      : unit === 'month' ? new Date(start.getFullYear(), start.getMonth(), 1)
+        // The first Monday on or after t0: getDay() is 0 on Sunday.
+        : new Date(start.getFullYear(), start.getMonth(), start.getDate() + ((8 - start.getDay()) % 7))
+  const ticks: number[] = []
+  for (; cur.getTime() <= t1; cur = next(cur)) {
+    if (cur.getTime() >= t0) ticks.push(cur.getTime())
+  }
+  return ticks
+}
+
+/**
+ * X ticks of a time axis drawn `plotWidth` pixels wide over `t0`..`t1`: calendar boundaries
+ * rather than samples, since snapshots are irregular (monthly, then daily) and a label on the
+ * first sample of a month drifts by however late it was taken.
+ *
+ * A label is centred on its tick, so a boundary closer than half a label to either end of the
+ * plot is dropped: it would spill out of the card or into the Y labels. What is left is thinned
+ * to what the width holds, keeping the latest boundary, which matters most.
+ */
+export function calendarTicks(
+  t0: number,
+  t1: number,
+  plotWidth: number,
+  unit: CalendarUnit = calendarUnit(t0, t1),
+): number[] {
+  if (!(t1 > t0)) return []
+  const slot = CALENDAR_LABEL_SLOT[unit]
+  // Before the chart has measured itself, keep every boundary rather than guess.
+  const fits = (t: number) => {
+    if (plotWidth <= 0) return true
+    const x = ((t - t0) / (t1 - t0)) * plotWidth
+    return x >= slot / 2 - 8 && x <= plotWidth - slot / 2 + 8
+  }
+  const ticks = calendarBoundaries(t0, t1, unit).filter(fits)
+  const max = plotWidth > 0 ? Math.max(2, Math.floor(plotWidth / slot)) : ticks.length
+  const every = Math.ceil(ticks.length / max)
+  return every <= 1 ? ticks : ticks.filter((_, i) => (ticks.length - 1 - i) % every === 0)
+}
+
+/** Label of a tick from {@link calendarTicks}, in `locale`. */
+export function calendarTickLabel(t: number, unit: CalendarUnit, locale: string): string {
+  const d = new Date(t)
+  if (unit === 'year') return String(d.getFullYear())
+  const opts: Intl.DateTimeFormatOptions = unit === 'week' ? { day: 'numeric', month: 'short' } : { month: 'short' }
+  // The day and its month must not break apart in a narrow label.
+  return new Intl.DateTimeFormat(locale, opts).format(d).replace(' ', ' ')
+}

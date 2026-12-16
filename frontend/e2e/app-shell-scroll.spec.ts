@@ -58,7 +58,7 @@ const DESKTOP_PAGES = [
   // The cash-flow diagram's screen-reader table used to stretch the document by its full height.
   ['/budget/spending', async (page: Page) => { await expect(page.getByRole('main').locator('figure table')).toBeAttached() }],
   ['/budget/transactions', mainText('Transactions')],
-  ['/', mainText('Patrimoine total')],
+  ['/', mainText('Patrimoine net')],
   ['/accounts', mainText('Actions et fonds')],
 ] as const
 

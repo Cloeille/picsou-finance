@@ -112,13 +112,10 @@
   },
   "dashboard": {
     "title": "Inicio",
-    "netWorth": "Patrimonio neto total",
+    "netWorth": "Patrimonio neto",
     "grossWorth": "Patrimonio bruto",
     "financialWorth": "Activos financieros",
     "syncAccounts": "Sincronizar cuentas",
-    "bankSyncFailed_one": "{{institution}} no se ha podido sincronizar.",
-    "bankSyncFailed_other": "{{count}} conexiones bancarias no se han podido sincronizar.",
-    "fixConnections": "Corregir conexiones",
     "invested": "Capital invertido",
     "marketsClosed": "Mercados cerrados — sin datos intradía disponibles",
     "noHistoryForRange": "Sin historial para este periodo",
@@ -147,7 +144,6 @@
     "allHoldings": "Todo",
     "shares": "participaciones",
     "totalLiabilities": "Total de pasivos",
-    "totalAssets": "Total de activos",
     "evolution": {
       "net": "Evolución del patrimonio neto",
       "gross": "Evolución de los activos brutos",
@@ -173,7 +169,58 @@
       "1Y": "Últimos 12 meses",
       "ALL": "Todo el historial"
     },
-    "distributionTitle": "Distribución de cuentas"
+    "distributionTitle": "Distribución de cuentas",
+    "period": "Periodo",
+    "periods": {
+      "1M": "1M",
+      "3M": "3M",
+      "1Y": "1A",
+      "ALL": "Todo"
+    },
+    "periodChange": {
+      "1M": "en 1 mes",
+      "3M": "en 3 meses",
+      "1Y": "en 12 meses",
+      "ALL": "desde el inicio"
+    },
+    "amountShown": "Importe mostrado",
+    "modes": {
+      "net": "Neto",
+      "gross": "Bruto",
+      "financial": "Financiero"
+    },
+    "modeHelpLabel": "¿Qué incluye este importe?",
+    "modeHelp": "Neto: todo lo que tienes menos lo que debes. Bruto: sin restar las deudas. Financiero: el dinero invertido, sin cuentas corrientes ni inmuebles.",
+    "owned": "Tienes",
+    "owed": "Debes",
+    "repayments": "Cuotas de préstamos",
+    "perMonth": "{{amount}} al mes",
+    "todo": {
+      "title": "Pendiente",
+      "empty": "Nada pendiente. Todo está al día.",
+      "bank_one": "Volver a conectar {{institution}}",
+      "bank_other": "Volver a conectar {{count}} bancos",
+      "bankHint": "La última sincronización falló",
+      "review_one": "{{count}} movimiento por categorizar",
+      "review_other": "{{count}} movimientos por categorizar",
+      "reviewHint": "Para que tu presupuesto cuadre",
+      "card": "{{amount}} se cargarán el {{date}}",
+      "goal": "{{name}} se está retrasando",
+      "goalHint": "{{amount}} al mes para cumplir el plazo",
+      "goalHintNoAmount": "El plazo está en riesgo"
+    },
+    "month": {
+      "title": "Este mes",
+      "helpLabel": "Sobre este mes",
+      "help": "Ingresos y gastos de tu ciclo de presupuesto en curso. Las transferencias entre tus cuentas no cuentan.",
+      "in": "Ingresado",
+      "out": "Gastado",
+      "spentShare": "Parte de los ingresos ya gastada",
+      "left": "Te quedan {{amount}} en este ciclo.",
+      "over": "Has gastado {{amount}} más que tus ingresos en este ciclo.",
+      "empty": "Aún no hay movimientos en este ciclo.",
+      "error": "No se ha podido cargar el presupuesto de este mes."
+    }
   },
   "accounts": {
     "corumLifeOperation": {
