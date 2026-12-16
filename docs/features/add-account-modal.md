@@ -116,7 +116,7 @@ says none came. A switch moves at once and moves back, with a toast, if the save
 
 ### Error handling
 
-Each shared form owns its error state as a local `useState<string | null>` (the wallet and exchange forms, the bank wizard, Revolut). On mutation failure, the backend `detail` field is extracted (falling back to `err.message`, then a translated i18n key). In the modal, errors are shown in a dismissible red banner and cleared on the next attempt. On the Sync page the exchange form shows a plain banner and the wallet form reads the mutation's own error.
+Each shared form owns its error state as a local `useState<string | null>` (the wallet and exchange forms, the bank wizard, Revolut). On mutation failure, the backend `detail` field is extracted (falling back to `err.message`, then a translated i18n key). Errors show in the connector error card (`ConnectorErrorCard`: the message, its code, a way to report it and Try again, which clears it), in the modal and on the Sync page alike, and are cleared on the next attempt. The wallet form reads the mutation's own error. Finary still shows a dismissible banner.
 
 The Trade Republic wizard follows the same state rules as the dedicated Sync
 page: initiation errors keep the phone/PIN form visible and clear any stale

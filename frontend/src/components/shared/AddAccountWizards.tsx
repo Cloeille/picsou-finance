@@ -13,7 +13,8 @@ import { TradeRepublicLogin } from '@/components/sync/TradeRepublicLogin'
 import { CryptoWalletForm } from '@/components/sync/CryptoWalletForm'
 import { CryptoExchangeForm } from '@/components/sync/CryptoExchangeForm'
 import { InstitutionSearch } from '@/components/sync/InstitutionSearch'
-import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
+import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
+import { ConnectorSection, ConnectorWaiting } from '@/components/sync/ConnectorControls'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { getErrorDetail, formatApiError } from '@/lib/errors'
 import { isHttpUrl } from '@/lib/utils'
@@ -51,7 +52,7 @@ import {
   Eye,
   EyeSlash,
   ArrowsClockwise,
-  Warning,
+  Bank,
 } from '@phosphor-icons/react'
 
 
@@ -160,14 +161,9 @@ export function BankWizard({ initialQuery, institution, onInstitution, onDone, o
           onInstitution(null)
         }}
       />
-      <div className="space-y-4">
+      <div className="flex flex-col gap-4">
         {error && (
-          <AlertBanner
-            onDismiss={() => setError(null)}
-            action={<ReportConnectorIssueButton connectorId="enable-banking" errorCode={errorCode} />}
-          >
-            {error}
-          </AlertBanner>
+          <ConnectorErrorCard message={error} code={errorCode} connectorId="enable-banking" onRetry={() => setError(null)} />
         )}
         {institution && (
           <AuthorizeBank
@@ -264,7 +260,7 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
   // possibly stale cached progress from an earlier discovery elsewhere) from an actual result.
   const [resultReady, setResultReady] = useState(false)
 
-  const { data: status } = useRevolutStatus()
+  const { data: status, isLoading: statusLoading } = useRevolutStatus()
   const confirmSync = useConfirmRevolutSync()
 
   const { errorMsg, errorCode, setErrorMsg, isSyncing, progress, startPending, startDiscovery, attachDiscovery } = useRevolutDiscovery({
@@ -320,44 +316,23 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
   return (
     <>
       <BackButton onClick={onBack} />
-      <div className="space-y-4">
+      <div className="flex flex-col gap-4">
         {errorMsg && (
-          <AlertBanner
-            icon={<Warning className="size-4 shrink-0" />}
-            onDismiss={() => setErrorMsg(null)}
-            action={<ReportConnectorIssueButton connectorId="revolut" errorCode={errorCode} />}
-          >
-            {errorMsg}
-          </AlertBanner>
+          <ConnectorErrorCard message={errorMsg} code={errorCode} connectorId="revolut" onRetry={() => setErrorMsg(null)} />
         )}
 
+        {/* The desktop sign-in window is open: Revolut waits on the member, Picsou on Revolut. */}
         {webviewInProgress && (
-          <div className="flex items-center gap-3 rounded-lg bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
-            <CircleNotch className="size-4 animate-spin shrink-0" />
-            <div className="flex-1 space-y-0.5">
-              <p className="text-foreground">
-                {webviewState === 'FETCHING'
-                  ? t('sync.revolut.webview.fetching')
-                  : t('sync.revolut.webview.waiting')}
-              </p>
-              {webviewState === 'WAITING' && (
-                <p className="text-sm text-muted-foreground">{t('sync.revolut.webview.waitingHint')}</p>
-              )}
-            </div>
-            {webviewState === 'WAITING' && (
-              <Button type="button" variant="outline" size="sm" onClick={cancelWebview}>
-                {t('common.cancel')}
-              </Button>
+          <ConnectorWaiting
+            title={webviewState === 'FETCHING' ? t('sync.revolut.webview.fetching') : t('sync.revolut.webview.waiting')}
+            hint={webviewState === 'WAITING' ? t('sync.revolut.webview.waitingHint') : undefined}
+            action={webviewState === 'WAITING' && (
+              <AstryxButton label={t('common.cancel')} variant="secondary" size="sm" onClick={cancelWebview} />
             )}
-          </div>
+          />
         )}
 
-        {isSyncing && (
-          <div className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
-            <CircleNotch className="size-4 animate-spin shrink-0" />
-            {revolutPhaseLabel(t, progress.data)}
-          </div>
-        )}
+        {isSyncing && <ConnectorWaiting title={revolutPhaseLabel(t, progress.data)} />}
 
         {resultReady && newAccounts.length > 0 && (
           <RevolutSelectionCard
@@ -367,20 +342,35 @@ export function RevolutWizard({ onDone, onBack }: { onDone: () => void; onBack: 
           />
         )}
 
-        {!resultReady && !webviewInProgress && (
+        {/* Which way in (the desktop window, the remembered sign-in or the form) is only known
+            once the status is in: the form drawn meanwhile would flash before the button. */}
+        {!resultReady && !webviewInProgress && statusLoading && (
+          <Text type="supporting" color="secondary">{t('common.loading')}</Text>
+        )}
+
+        {!resultReady && !webviewInProgress && !statusLoading && (
           webviewSupported ? (
-            <div className="space-y-3">
-              <p className="text-sm text-muted-foreground">{t('sync.revolut.webview.hint')}</p>
-              <Button type="button" onClick={() => void startWebview()} disabled={busy} className="w-full">
-                {webviewStarting ? <CircleNotch className="size-4 animate-spin" /> : <ArrowsClockwise className="size-4" />}
-                {webviewStarting ? t('sync.revolut.syncing') : t('sync.revolut.webview.connect')}
-              </Button>
-            </div>
+            <ConnectorSection>
+              <Text color="secondary">{t('sync.revolut.webview.hint')}</Text>
+              <AstryxButton
+                label={webviewStarting ? t('sync.revolut.syncing') : t('sync.revolut.webview.connect')}
+                icon={<Icon icon={Bank} />}
+                variant="primary"
+                width="100%"
+                isLoading={webviewStarting}
+                isDisabled={busy}
+                onClick={() => void startWebview()}
+              />
+            </ConnectorSection>
           ) : remembered ? (
-            <Button onClick={handleQuickSync} disabled={busy} className="w-full">
-              {busy ? <CircleNotch className="size-4 animate-spin" /> : <ArrowsClockwise className="size-4" />}
-              {busy ? t('sync.revolut.syncing') : t('sync.revolut.sync')}
-            </Button>
+            <AstryxButton
+              label={busy ? t('sync.revolut.syncing') : t('sync.revolut.sync')}
+              icon={<Icon icon={ArrowsClockwise} />}
+              variant="primary"
+              width="100%"
+              isLoading={busy}
+              onClick={handleQuickSync}
+            />
           ) : (
             <RevolutCredentialsForm
               variant="modal"

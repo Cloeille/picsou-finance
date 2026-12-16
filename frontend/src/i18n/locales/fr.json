@@ -1763,7 +1763,8 @@
         "confirm": "Importer la sélection",
         "importing": "Import en cours…",
         "alreadyImported": "Déjà importé",
-        "transactions": "{{count}} transactions",
+        "transactions_one": "{{count}} opération",
+        "transactions_other": "{{count}} opérations",
         "allImported": "Tous vos comptes Revolut sont déjà importés."
       },
       "webview": {

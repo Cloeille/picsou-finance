@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Children, type ReactNode } from 'react'
 import {
   ArrowsClockwise, DeviceMobile, EnvelopeSimple, Key, Lock, ShieldCheck, SignOut, type Icon as PhosphorIcon,
 } from '@phosphor-icons/react'
@@ -178,6 +178,9 @@ export function ConnectorStatus({ connected, activeLabel, attention, scope, chil
   const state = attention
     ? { variant: attention.severity, label: attention.label }
     : connected ? { variant: 'success' as const, label: activeLabel } : null
+  // Nothing to say (no session, no scope, no sync line): no empty block, whose gap in the
+  // panel would open a blank band above the sign-in form.
+  if (!state && !scope && Children.toArray(children).length === 0) return null
   return (
     <div className="flex flex-col gap-1.5">
       {state && (
