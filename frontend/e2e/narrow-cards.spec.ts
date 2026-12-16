@@ -40,7 +40,7 @@ async function expectWhole(text: Locator) {
  * `line-clamp` still count, since the layout breaks them all the same.
  */
 function textProblems(page: Page) {
-  return page.locator('main').evaluate((main) => {
+  return page.getByRole('main').evaluate((main) => {
     type Box = { l: number; t: number; r: number; b: number }
     const shown = (el: Element) => {
       const box = el.getBoundingClientRect()
@@ -138,7 +138,8 @@ async function expectTextWhole(page: Page, anchor: Locator) {
  * arrived, so a page whose donut has not rendered yet returns no entry at all.
  */
 function ringStates(page: Page) {
-  return page.locator('main svg.recharts-surface').evaluateAll((charts) =>
+  // The main region by role: AppShell draws it as a `role="main"` element, not a <main> tag.
+  return page.getByRole('main').locator('svg.recharts-surface').evaluateAll((charts) =>
     charts.flatMap((chart) => {
       const slices = [...chart.querySelectorAll('.recharts-pie-sector path')]
       if (slices.length === 0) return []

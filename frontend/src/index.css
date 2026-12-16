@@ -133,9 +133,8 @@
     --slice-9: var(--color-lime-500);
     --slice-10: var(--color-orange-500);
     --radius: 0.625rem;
-    /* Shared desktop header geometry: keeps the first sidebar tab aligned with the first
-       card below PageHeader without JS or per-page offsets. */
-    --main-content-pad-y: 0.5rem;
+    /* Shared page header geometry: every header reserves the same height, so the first card
+       starts at the same place on every page and nothing jumps between them. */
     --page-header-height: 4rem;
     --page-header-gap: 1.5rem;
     --sidebar: oklch(0.985 0 0);
@@ -320,6 +319,23 @@
   @media (prefers-reduced-motion: reduce) {
     .picsou-hover-reveal {
       transition: none;
+    }
+  }
+}
+
+/* A menu row for the page on screen (Sync in the account menu) wears the side menu's selected
+   fill and weight: Astryx menu items have no selected state, and without it the menu would not
+   say where you are. Astryx's own rules sit in an earlier layer, so this one wins over them. */
+@layer components {
+  [role='menuitem'][aria-current='page'] {
+    background-color: var(--color-neutral);
+    font-weight: var(--font-weight-medium);
+  }
+
+  @media (forced-colors: active) {
+    [role='menuitem'][aria-current='page'] {
+      background-color: Highlight;
+      color: HighlightText;
     }
   }
 }

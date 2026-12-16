@@ -24,7 +24,6 @@
     "search": "Search",
     "noResults": "No results",
     "retry": "Retry",
-    "skipToContent": "Skip to main content",
     "back": "Back",
     "next": "Next",
     "close": "Close",
@@ -43,28 +42,27 @@
     }
   },
   "nav": {
-    "dashboard": "Dashboard",
-    "dashboard.desc": "Overview",
+    "dashboard": "Home",
     "accounts": "Accounts",
-    "accounts.desc": "Balances & transactions",
     "goals": "Goals",
-    "goals.desc": "Track your savings",
     "budget": "Budget",
-    "budget.desc": "Spending & cashflow",
     "sync": "Sync",
     "settings": "Settings",
-    "settings.desc": "Preferences & account",
     "family": "Family",
-    "family.desc": "Shared view",
     "account": "My account",
     "managedProfile": "Managed profile",
     "switchProfile": "Switch profile",
     "unknownProfile": "Unknown profile",
     "admin": "Administration",
     "analysis": "Analysis",
-    "analysis.desc": "Allocation & diversification",
     "hideAmounts": "Hide amounts",
-    "showAmounts": "Show amounts"
+    "showAmounts": "Show amounts",
+    "main": "Navigation",
+    "household": "Household",
+    "more": "More",
+    "tabBar": "Main navigation",
+    "privacyShortcut": "Alt+Shift+H",
+    "topBar": "Quick access"
   },
   "auth": {
     "login": "Sign in",
@@ -113,7 +111,7 @@
     }
   },
   "dashboard": {
-    "title": "Dashboard",
+    "title": "Home",
     "netWorth": "Total net worth",
     "grossWorth": "Gross worth",
     "financialWorth": "Financial assets",

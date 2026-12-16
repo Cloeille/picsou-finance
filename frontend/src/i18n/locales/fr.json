@@ -24,7 +24,6 @@
     "search": "Rechercher",
     "noResults": "Aucun résultat",
     "retry": "Réessayer",
-    "skipToContent": "Aller au contenu principal",
     "back": "Retour",
     "next": "Suivant",
     "close": "Fermer",
@@ -43,28 +42,27 @@
     }
   },
   "nav": {
-    "dashboard": "Tableau de bord",
-    "dashboard.desc": "Vue d'ensemble",
+    "dashboard": "Accueil",
     "accounts": "Comptes",
-    "accounts.desc": "Soldes et transactions",
     "goals": "Objectifs",
-    "goals.desc": "Suivi de vos épargnes",
     "budget": "Budget",
-    "budget.desc": "Dépenses et trésorerie",
     "sync": "Synchronisation",
     "settings": "Paramètres",
-    "settings.desc": "Préférences et compte",
     "family": "Famille",
-    "family.desc": "Vue partagée",
     "account": "Mon compte",
     "managedProfile": "Profil géré",
     "switchProfile": "Changer de profil",
     "unknownProfile": "Profil inconnu",
     "admin": "Administration",
     "analysis": "Analyse",
-    "analysis.desc": "Répartition et diversification",
     "hideAmounts": "Masquer les montants",
-    "showAmounts": "Afficher les montants"
+    "showAmounts": "Afficher les montants",
+    "main": "Navigation",
+    "household": "Foyer",
+    "more": "Plus",
+    "tabBar": "Navigation principale",
+    "privacyShortcut": "Alt+Maj+H",
+    "topBar": "Accès rapide"
   },
   "auth": {
     "login": "Connexion",
@@ -113,7 +111,7 @@
     }
   },
   "dashboard": {
-    "title": "Tableau de bord",
+    "title": "Accueil",
     "netWorth": "Patrimoine total",
     "grossWorth": "Patrimoine brut",
     "financialWorth": "Patrimoine financier",

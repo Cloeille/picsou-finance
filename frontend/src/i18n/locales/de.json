@@ -31,7 +31,6 @@
     "done": "Fertig",
     "labelColon": "{{label}}:",
     "errorTitle": "Error",
-    "skipToContent": "Skip to main content",
     "category": "Category",
     "notFound": "Eintrag nicht gefunden.",
     "actionsFor": "Aktionen für {{name}}",
@@ -43,28 +42,27 @@
     }
   },
   "nav": {
-    "dashboard": "Dashboard",
-    "dashboard.desc": "Überblick & Vermögen",
+    "dashboard": "Start",
     "accounts": "Konten",
-    "accounts.desc": "Salden & Transaktionen",
     "goals": "Ziele",
-    "goals.desc": "Verfolge deine Sparziele",
     "sync": "Sync",
     "settings": "Einstellungen",
-    "settings.desc": "Präferenzen & Konto",
     "family": "Familie",
-    "family.desc": "Geteilte Ansicht",
     "account": "Mein Konto",
     "managedProfile": "Verwaltetes Profil",
     "switchProfile": "Profil wechseln",
     "unknownProfile": "Unbekanntes Profil",
     "admin": "Administration",
     "analysis": "Analyse",
-    "analysis.desc": "Aufteilung & Diversifikation",
     "hideAmounts": "Beträge ausblenden",
     "showAmounts": "Beträge einblenden",
     "budget": "Budget",
-    "budget.desc": "Spending & cashflow"
+    "main": "Navigation",
+    "household": "Haushalt",
+    "more": "Mehr",
+    "tabBar": "Hauptnavigation",
+    "privacyShortcut": "Alt+Umschalt+H",
+    "topBar": "Schnellzugriff"
   },
   "auth": {
     "login": "Anmelden",
@@ -113,7 +111,7 @@
     }
   },
   "dashboard": {
-    "title": "Dashboard",
+    "title": "Start",
     "netWorth": "Gesamtvermögen",
     "grossWorth": "Bruttovermögen",
     "financialWorth": "Finanzvermögen",

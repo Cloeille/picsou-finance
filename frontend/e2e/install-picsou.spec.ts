@@ -35,7 +35,9 @@ for (const [device, userAgent, touchPoints, instruction] of [
 test('retains a one-shot browser prompt until Settings opens and respects dismissal', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  const settings = page.getByRole('link', { name: 'Paramètres' })
+  // On a phone, Settings sits in the menu that the tab bar's More button opens.
+  await page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('button', { name: 'Plus', exact: true }).click()
+  const settings = page.getByRole('dialog').getByRole('link', { name: 'Paramètres' })
   await expect(settings).toBeVisible()
   // Playwright's private context cannot install apps. Simulate only the browser event.
   const offerInstall = () => page.evaluate(() => {
