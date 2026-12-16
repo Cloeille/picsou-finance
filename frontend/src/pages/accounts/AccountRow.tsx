@@ -51,7 +51,9 @@ const TYPE_ICON: Partial<Record<AccountType, PhosphorIcon>> = {
  */
 function AccountMark({ account }: { account: Account }) {
   const institutionLogoUrl = useInstitutionLogoUrl()
-  const [failed, setFailed] = useState(false)
+  // The address that failed, not a flag: a flag would latch, and hide a logo that arrives later
+  // (a backfilled bank logo, a new logo key) behind the glyph for good.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const kind = account.type === 'REAL_ESTATE' ? (account.realEstate?.propertyKind ?? null) : null
   const src = kind
     ? null
@@ -60,10 +62,10 @@ function AccountMark({ account }: { account: Account }) {
       providerLogoUrl(account.provider) ??
       institutionLogoUrl(account))
 
-  if (src && !failed) {
+  if (src && src !== failedSrc) {
     return (
       <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-white">
-        <img src={src} alt="" className="size-full object-contain p-1" onError={() => setFailed(true)} />
+        <img src={src} alt="" className="size-full object-contain p-1" onError={() => setFailedSrc(src)} />
       </span>
     )
   }

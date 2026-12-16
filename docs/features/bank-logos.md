@@ -1,6 +1,6 @@
 # Feature: Logos on Account Cards
 
-> Last updated: 2026-11-06
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -121,6 +121,7 @@ Nothing is written to the database and no backend change was needed: an existing
 - `frontend/src/components/shared/BankPicker.tsx` — the bank field: free text that also searches the catalog
 - `backend-rs/migrations/V50__account_bank_logo.sql`
 - `frontend/src/components/shared/AccountCard.tsx` — `AccountAvatar` and `PropertyAvatar` sub-components
+- `frontend/src/pages/accounts/AccountRow.tsx` — `AccountMark`, the same order on the accounts list, with a neutral group glyph as the last resort
 - `frontend/src/components/shared/AddAccountModal.tsx` — `InstitutionLogo` (bank search list preview)
 - `frontend/src/components/ui/avatar.tsx` — shared Radix Avatar primitives
 - `backend-rs/migrations/V75__account_logo_key.sql` — `account.logo_key` + wallet backfill
