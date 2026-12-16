@@ -273,6 +273,7 @@
     "unrealisedGainHelp": "Cuánto valen sus inversiones por encima de lo que aportó desde el principio. Solo es suya cuando vende.",
     "holdings": "Posiciones",
     "transactions": "Transacciones",
+    "showMonth": "Ver {{month}}",
     "noTransactions": "No hay transacciones en esta cuenta.",
     "addTransaction": "Añadir transacción",
     "editTransaction": "Editar transacción",
@@ -299,8 +300,6 @@
     "priceAsOf": "Precio del {{date}} — el proveedor de precios no respondió",
     "syncStale": "Sincronizado {{time}}",
     "syncStaleTooltip": "Esta cuenta no se ha sincronizado recientemente. Inicia una sincronización o vuelve a conectar el proveedor.",
-    "history": "Historial",
-    "valueAndInvested": "Valor y capital invertido",
     "manual": "Manual",
     "takeOverHint": "Márcalo para llevar esta cuenta a mano cuando el banco ya no la actualiza. El último saldo importado pasa a ser el punto de partida y las transacciones que añadas después se suman a él. La sincronización ya no modificará esta cuenta.",
     "takeOverUnsupported": "Solo las cuentas de efectivo sincronizadas mediante Enable Banking pueden pasar a gestión manual.",
@@ -321,7 +320,9 @@
     "logoBlockchain": "Cartera blockchain",
     "logoLedger": "Ledger",
     "total": "Total",
-    "currentBalance": "Saldo actual",
+    "monthIncoming": "Entradas en {{month}}",
+    "monthOutgoing": "Salidas en {{month}}",
+    "inCurrency": "En {{currency}}",
     "currentDebt": "Deuda de tarjeta",
     "cardNature": {
       "label": "Tipo de tarjeta",
@@ -378,7 +379,9 @@
     "moveUp": "Subir",
     "moveDown": "Bajar",
     "collapseAccount": "Plegar cuenta",
-    "pinToDashboard": "Fijar en el panel",
+    "tabOverview": "Resumen",
+    "pinToDashboard": "Fijar en el inicio",
+    "unpinFromDashboard": "Quitar del inicio",
     "expandAccount": "Desplegar cuenta",
     "collapsedRecap_one": "{{count}} cuenta plegada",
     "collapsedRecap_other": "{{count}} cuentas plegadas",
@@ -397,7 +400,6 @@
       "success": "Exportación completada: {{filename}}",
       "empty": "Ninguna cuenta para exportar"
     },
-    "tabOverview": "Overview",
     "changeCategory": "Change category",
     "importCsvTR": "+ Add CSV (TR)",
     "importSuccess_one": "{{count}} transaction imported",
@@ -4160,7 +4162,8 @@
     "subAccountsCount_other": "{{count}} subcuentas"
   },
   "savings": {
-    "configSection": "Savings configuration",
+    "configSection": "Configuración de la cuenta de ahorro",
+    "rateTab": "Tipo e intereses",
     "product": "Product",
     "products": {
       "LIVRET_A": "Livret A",

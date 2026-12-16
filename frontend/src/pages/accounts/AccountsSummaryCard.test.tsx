@@ -74,6 +74,26 @@ describe('AccountsSummaryCard', () => {
     expect(change.className).not.toMatch(/emerald/)
   })
 
+  it("draws no curve, period or change for an account whose balance is a saw, and keeps its figures", () => {
+    render(
+      <AccountsSummaryCard
+        label="Solde"
+        value={2500}
+        history={history}
+        facts={[{ id: 'incoming', label: 'Entrées', value: '3 200' }]}
+        showsCurve={false}
+        now={now}
+      />,
+    )
+
+    expect(screen.getByText(shown(2500))).toBeInTheDocument()
+    expect(screen.queryByTestId('value-chart')).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('radio')).toHaveLength(0)
+    expect(screen.queryByText(/dashboard\.periodChange/)).not.toBeInTheDocument()
+    expect(screen.queryByText('dashboard.noHistoryForRange')).not.toBeInTheDocument()
+    expect(screen.getByText('Entrées')).toBeInTheDocument()
+  })
+
   it('claims no change and draws no curve with a single reading', () => {
     render(<AccountsSummaryCard label="Total" value={2500} history={[{ date: '2026-12-16', total: 2500 }]} now={now} />)
 

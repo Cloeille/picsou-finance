@@ -22,8 +22,8 @@ two rows on a phone. While arranging, the header holds a single primary "Done".
 
 The buttons sit beside the title only once the header itself is 40rem wide (a container query on
 `PageHeader`); below that they go under it. A viewport breakpoint put them beside the title from
-640px, and from 768px the sidebar leaves the content column about 420px: an account page's three
-buttons (pin, edit, more) then crushed its title to a letter a line.
+640px, and from 768px the sidebar leaves the content column about 420px: an account page's
+buttons then crushed its title to a letter a line.
 
 ### Account list
 
@@ -146,6 +146,44 @@ right:
 It replaces a page with two filters (category chips over a search), a column of 30 tabs beside the
 open panel, and on a phone a strip of tabs to swipe through. Generic "Banks" (Enable Banking) is
 now "European banks", so it no longer repeats its group's heading.
+
+### Account page
+
+`/accounts/:id` is laid out by what the account is, `accountTemplate(type)` in
+`account-template.ts`: cash (current accounts, livrets, crowdfunding, other), investment (every
+`HOLDING_ACCOUNT_TYPES` type), SCPI, card, property, loan and loan to a relative. One page for all
+of them called a house's value a "current balance", repeated it under three more labels, drew two
+curves of the same estimate and listed an empty ledger and monthly statements under it.
+
+- **Header.** The type and bank above the name; for an owner, "Edit" (an Astryx `Button`), then a
+  `MoreMenu`: "Pin to Home" or "Unpin from Home" (`usePinToDashboardItem`; a co-owner has it too,
+  as pinning is the viewer's own display), "Monthly snapshots" (not on a loan to a relative) and
+  "Delete", both the owner's. The pin was a star button of its own whose fill alone said its state.
+- **Summary card.** Cash, investment, SCPI and card accounts open on `AccountsSummaryCard`, the
+  Accounts page's card: the figure under its name, its curve over a period from the account's own
+  line of `GET /api/history` (1200 months, filtered by the period instead of fetched again), and
+  its facts (`account-facts.ts`). An investment account's are its gain and what went in, from the
+  same history, and its cash or euro fund; an SCPI has none, being its own basis; a card's are its
+  statement, due date, kind and miles, the date with its month abbreviated so two facts share a
+  phone's row. A converted account adds its balance in its own currency. The card's name, colour
+  dot and type badge are gone: the title already says them.
+- **No curve for a saw.** A current account's balance rises with each pay and falls through the
+  month, and a card's debt resets on each statement: `drawsBalanceCurve` leaves their curve, period
+  and change out, and a current account shows instead what came in and went out this month
+  (`monthFlows`), counted in the account's currency once its ledger holds a transaction.
+- **Own section first.** A property, a loan and a loan to a relative open on their own section,
+  which holds their figures and their one curve, without a ledger or statements.
+- **Order.** The summary, an assurance-vie's contract figures, the positions, the dividends, the
+  realised gains, then the ledger.
+- **Ledger.** `TransactionsList` with `singleAccount`: it opens on the latest month that has a
+  transaction, named above its first day, and "Show November 2026" adds the month before that has
+  one; a search looks through every month. Rows leave the account name off. A current account's
+  whole history ran past 8,000px.
+- **Livrets.** The ledger and the rate settings are two Astryx tabs, "Transactions" and "Rate and
+  interest" (`?tab=config`); under the first, the card leaves its own title to the tab.
+
+The month's "still to come" the audit asked for is not there yet: a recurring occurrence does not
+carry the account it will be paid from.
 
 ### Sorting the position tables
 
@@ -356,7 +394,11 @@ weighting and EUR conversion, and appends a live point.
 - `frontend/src/components/accounts/LifeContractSection.tsx` — an assurance-vie's contract figures on the detail page
 - `backend-rs/migrations/V91__account_opened_at.sql`
 - `frontend/src/pages/accounts/AccountsPage.tsx` — header, type tabs, summary, category cards and the grouped list
-- `frontend/src/pages/accounts/AccountsSummaryCard.tsx` — the selection's figure, change, curve and facts
+- `frontend/src/pages/accounts/AccountsSummaryCard.tsx` — the selection's figure, change, curve and facts; `showsCurve`
+- `frontend/src/pages/accounts/AccountDetailPage.tsx` — an account's page, laid out by its template
+- `frontend/src/pages/accounts/account-template.ts` — `accountTemplate`, `drawsBalanceCurve`, `monthFlows`
+- `frontend/src/pages/accounts/account-facts.ts` — an account page's facts: in its currency, the month's flows, an investment's, a card's
+- `frontend/src/components/accounts/usePinToDashboardItem.tsx` — the page menu's pin entry
 - `frontend/src/pages/accounts/summary-facts.ts` — the facts: the gain, the property position, the interest owed
 - `frontend/src/components/shared/ValueChart.tsx` — the one-amount curve shared with the home page
 - `frontend/src/lib/periods.ts` — the periods and their first day, shared with the home page
@@ -483,6 +525,14 @@ AccountsPage
   "Connections" item under every tab.
 - `frontend/e2e/sync.spec.ts`, `navigation.spec.ts`, `narrow-cards.spec.ts` — every connector
   listed, a page opened and left, the way in from Accounts, names whole at 360px.
+- `frontend/src/pages/accounts/AccountDetailPage.test.tsx` — Edit beside the title and the pin,
+  statements and delete in the menu, a co-owner left the pin only; an investment account's value
+  from its whole history with its gain beside what went in; a current account's month in and out
+  instead of a curve, none without a transaction, its ledger by month; a loan, a property and a
+  loan to a relative without a summary card or a ledger; the livret tabs from `?tab=`.
+  `account-template.test.ts` checks each type's template, the curves left out and the month's
+  sums; `account-facts.test.ts` each fact; `AccountsSummaryCard.test.tsx` a card without a curve;
+  `usePinToDashboardItem.test.tsx` the pin's label, call, error and wait.
 - `frontend/src/pages/accounts/summary-facts.test.ts` — what is owed and its share of buildings and
   shares together, the net value, both left out without a loan, a property without a purchase
   price left out of the gain, the rent and the note; the gain signed once; the interest owed.

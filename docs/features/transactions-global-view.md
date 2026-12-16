@@ -1,6 +1,6 @@
 # Global Transaction View & Transaction Component
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-16
 
 ## Summary
 
@@ -45,7 +45,9 @@ The input updates immediately while React reuses the rendered day groups until
 the deferred filter changes. Search still checks the displayed label, raw text
 and merchant separately. All matches stay mounted for keyboard and browser search.
 
-Refactored to use `TransactionRow` + `TransactionDetailSheet`. Removes the inline category picker that was previously embedded. Retains: date grouping, search bar, Card wrapper. When the card is shown with no rows (an account without transactions, or a search that matches nothing) it renders an `EmptyState` instead of a blank body.
+Refactored to use `TransactionRow` + `TransactionDetailSheet`. Removes the inline category picker that was previously embedded. Retains: date grouping, search bar, Card wrapper (Astryx `Card`, `Heading` and search `TextInput`). When the card is shown with no rows (an account without transactions, or a search that matches nothing) it renders an `EmptyState` instead of a blank body.
+
+On an account's own page it gets `singleAccount`: it opens on the latest month with a transaction, the month named once above its first day, and a "Show <month>" button adds the previous month that has one; a search still looks through every month. Its rows get `hideAccount`. `hidesTitle` leaves the card's title to a tab that already names it (a livret's).
 
 ## Fix — CategoryDetailPage
 
@@ -84,7 +86,7 @@ New page `BudgetTransactionsPage`.
 - Category select (all categories, optional filter)
 - Default: current month, all accounts, all categories
 
-**Results:** `TransactionsList` with `onCategorize` wired, or an `EmptyState` when the period has no transactions. In demo mode `GET /transactions` is served by `mockTransactionSearch` (`demo/data/budget.ts`), which filters the shared ledger like the repository query. The ledger covers every month since January, including salary, categorized spending, and the current cycle's review inbox. Date bounds are inclusive, account and category filters are exact, and results are sorted newest first. A category picked through the demo `PUT /transactions/:id/category` stays visible in transaction searches for the rest of the session. `TransactionRow` shows account name as a sub-text line (absent in per-account views, useful here to identify origin).
+**Results:** `TransactionsList` with `onCategorize` wired, or an `EmptyState` when the period has no transactions. In demo mode `GET /transactions` is served by `mockTransactionSearch` (`demo/data/budget.ts`), which filters the shared ledger like the repository query. The ledger covers every month since January, including salary, categorized spending, and the current cycle's review inbox. Date bounds are inclusive, account and category filters are exact, and results are sorted newest first. A category picked through the demo `PUT /transactions/:id/category` stays visible in transaction searches for the rest of the session. `TransactionRow` shows account name as a sub-text line (left off on an account's own page by `hideAccount`, useful here to identify origin). Its label wraps to two lines before it is cut.
 
 Every demo ledger row belongs to the main checking account. Its account view uses the same search, so it agrees with the global results and the spending breakdown. `categorizeDemoTransaction` replaces the ledger row, and the review inbox derives its rows from the updated ledger. Categorization therefore appears in both transaction views and budget summaries after a refetch, while previous responses stay unchanged.
 
