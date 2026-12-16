@@ -109,7 +109,7 @@ describe('translations', () => {
 
   it('addresses the French member as "vous" and names crypto platforms one way', async () => {
     const t = await translatorFor('fr')
-    expect(t('budget.settings.aiHint')).toMatch(/^Laissez un modèle /)
+    expect(t('budget.settings.aiAvailableHint')).toMatch(/^Lancez-la /)
     expect(t('setup.integrations.cards.crypto.title')).toBe(t('sync.exchanges.title'))
   })
 })

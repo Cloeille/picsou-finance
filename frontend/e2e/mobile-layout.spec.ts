@@ -171,7 +171,7 @@ test.describe('Phone layout (360px)', () => {
     })
   }
 
-  test('keyboard-focused Button, Switch, NativeSelect, and Input render the global focus outline', async ({ page }) => {
+  test('keyboard-focused Button, Switch, Selector, and Input show a focus ring', async ({ page }) => {
     const readOutline = async (locator: ReturnType<Page['locator']>) => {
       await expect(locator).toBeVisible()
       await locator.focus()
@@ -185,13 +185,38 @@ test.describe('Phone layout (360px)', () => {
       })
     }
 
+    // The Budget settings' Switch and Selector are Astryx's: the focus lands on a control that is
+    // invisible (the Switch's checkbox) or unringed (the Selector's button), and Astryx draws the
+    // ring on the element around it. That ring is what must show, held to the same 2px.
     await open(page, '/settings?tab=budget')
-    for (const slot of ['switch', 'select-trigger'] as const) {
-      const state = await readOutline(page.getByRole('main').locator(`[data-slot="${slot}"]:not([disabled])`).first())
-      expect(state.focusVisible, `${slot} should match :focus-visible`).toBe(true)
-      expect(state.outlineStyle, `${slot} outlineStyle`).not.toBe('none')
-      expect(state.outlineWidth, `${slot} outlineWidth`).toBeGreaterThanOrEqual(2)
-    }
+    const main = page.getByRole('main')
+    const toggle = main.getByRole('switch').first()
+    await toggle.focus()
+    const switchRing = await toggle.evaluate((el) => {
+      const track = getComputedStyle(el.parentElement!.querySelector('.astryx-switch')!)
+      return {
+        focusVisible: el.matches(':focus-visible'),
+        outlineStyle: track.outlineStyle,
+        outlineWidth: parseFloat(track.outlineWidth),
+      }
+    })
+    expect(switchRing.focusVisible, 'switch should match :focus-visible').toBe(true)
+    expect(switchRing.outlineStyle, 'switch track outlineStyle').not.toBe('none')
+    expect(switchRing.outlineWidth, 'switch track outlineWidth').toBeGreaterThanOrEqual(2)
+
+    const selector = main.getByRole('combobox').first()
+    await selector.focus()
+    // The frame's ring is an inset shadow that eases in over 125 ms.
+    await expect
+      .poll(() =>
+        selector.evaluate((el) => {
+          const frame = getComputedStyle(el.closest('.astryx-selector')!)
+          const spread = /0px 0px 0px (\d+(?:\.\d+)?)px inset/.exec(frame.boxShadow)
+          const visible = spread != null && !frame.boxShadow.startsWith('rgba(0, 0, 0, 0)')
+          return el.matches(':focus-visible') && visible ? parseFloat(spread[1]!) : 0
+        }),
+      )
+      .toBeGreaterThanOrEqual(2)
 
     // The page's own inputs are the bounds of a chosen range; the search is an Astryx field, which
     // draws its focus on its frame (see design-guardrails.test.ts).

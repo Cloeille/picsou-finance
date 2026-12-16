@@ -70,9 +70,13 @@ export function useArchiveCategory() {
 }
 
 export function useUnarchiveCategory() {
+  const queryClient = useQueryClient()
+  // The mirror of archiving, which Undo runs right after it: every view archiving refreshed has
+  // to show the category again.
   return useInvalidatingMutation({
     mutationFn: (id: number) => budgetApi.unarchiveCategory(id),
-    invalidates: [['budget', 'categories']],
+    onSuccess: () => invalidateAccountTransactions(queryClient),
+    invalidates: [ROOT],
     awaitRefresh: true,
   })
 }

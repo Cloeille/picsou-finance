@@ -106,7 +106,7 @@ over an `<Outlet/>` of nested routes (`app/routes.tsx`, tabs in `pages/budget/bu
 | Envelopes | `/budget/envelopes` | `EnvelopesPage` | The cycle under way, named by its month, then one row per envelope, the most used first (`EnvelopesTab`, see [Envelopes](#envelopes)); a parent envelope rolls up its whole subtree (M4) |
 
 The budget's own settings (pay cycle, logos, AI categorization, rules, categories: `ManageTab`) are
-the **Budget** section of Settings, `/settings?tab=budget`.
+the **Budget** section of Settings, `/settings?tab=budget`; see [Budget settings](#budget-settings).
 
 The seven tabs of 1.1.0 became these four in the 2026-12 redesign. Their old addresses redirect,
 keeping any `#anchor` (`app/KeepHashRedirect.tsx`), so bookmarks and the links in older release notes
@@ -175,6 +175,32 @@ navigator.
   again with its cap; its spending is read from the operations, so nothing is lost meanwhile.
 - The savings allocation that used to share this page has left it: its stock by asset class is on
   the home page and in Analysis, and its payments in moved to This month.
+
+### Budget settings
+
+`ManageTab` stacks three Astryx cards, each owning its queries and dialogs:
+
+- **Preferences** (`BudgetPreferencesCard`): the pay day, a menu of 1 to 28 beside a sentence that
+  names the budget month under way; the logos switch; the AI categorization, with how it behaves and,
+  for « apply when sure », its confidence threshold. Each change saves at once. One request carries
+  every setting, so the controls are held while it runs, and a failure comes back as a notice. Without
+  a configured AI, the card says who can set one up; an administrator gets the button to it.
+- **Rules** (`RulesCard`, `RuleForm`): one row per rule, its text, how it is recognised and its
+  category. A text the bank stored in capitals reads in sentence case (`readablePattern`); the edit
+  field keeps it as saved, since matching ignores case. The form offers « Bénéficiaire » and
+  « Mot-clé », each explained; a multi-word rule made from an operation keeps its own type when
+  edited. A rule pointing at an archived category still names it at the top of the menu
+  (`ruleCategoryChoices`). Deleting happens at once, with Undo in the notice, which creates the rule
+  again with its priority.
+- **Categories** (`CategoriesCard`, `CategoryForm`): one list per kind (expenses, income, savings
+  and transfers), each parent followed by its sub-categories, indented (`categoryTree`). Archiving
+  happens at once, with Undo; the notice says how many sub-categories went with it. The archived ones
+  are folded at the bottom, each with Restore. The form picks a name, a kind, a parent among the
+  roots of that kind (`parentOptions`) and a colour; the kind is locked once the category exists,
+  and the parent once it has sub-categories, each with its reason under the field.
+
+`#rules` scrolls to the rules card once preferences and rules have loaded, so the links of older
+release notes still land on it.
 
 ### Zero-config categorization
 
@@ -451,10 +477,10 @@ Categories nest **one level deep** — a parent with leaf children (e.g. *Logeme
 *Énergie*). Transactions **only ever attach to a leaf**; a parent is a pure grouping node. That
 single rule is what keeps every total honest.
 
-- **Settings** (`pages/budget/ManageTab.tsx`) — `CategoryForm` carries a *parent* `<select>` listing
-  same-kind root categories; the list renders children indented under their parent with a
-  *sub-category* badge. The selector is **disabled once a category already has children** (a parent
-  can't become a child), mirroring the server's two-level cap.
+- **Settings** (`pages/budget/CategoriesCard.tsx`, `CategoryForm.tsx`) — the form's *parent* menu
+  lists same-kind root categories; the list renders children indented under their parent. The menu
+  is **disabled once a category already has children** (a parent can't become a child), mirroring
+  the server's two-level cap.
 - **Structural invariants** (enforced in `CategoryService`, test-locked in `CategoryServiceTest`):
   a parent and its children **share the same `kind`**; a category **cannot become its own ancestor**,
   and a parent that has children cannot itself be re-parented (so there are never grandchildren);
@@ -622,7 +648,7 @@ shared with Recurring); `components/shared/PrivateAmountField.tsx`.
 
 **Sub-categories** (M4): `backend-rs/src/ledger/model.rs` (`parentId` self-FK), `CategoryService.java`
 (tree invariants, archive cascade), `CashflowFlowService` (leaf-based annotation + parent drill),
-`BudgetService` (rollup); frontend `pages/budget/{ManageTab,SpendingSection,CategoryDetailPage,EnvelopesTab}.tsx`.
+`BudgetService` (rollup); frontend `pages/budget/{CategoriesCard,SpendingSection,CategoryDetailPage,EnvelopesTab}.tsx`.
 
 **Opt-in logos** (M5): `MerchantLogoPort.java`, `DuckDuckGoLogoProvider.java`,
 `backend-rs/src/budget/logos.rs` (TTL cache), `backend-rs/src/budget/logos.rs`
@@ -636,7 +662,9 @@ shared with Recurring); `components/shared/PrivateAmountField.tsx`.
 state, price step) + `recurring-summary.ts` (monthly totals) + `budget-meta.ts` (cadence labels); `lib/bank-label.ts` (display-only label cleanup);
 `features/budget/{api,hooks}.ts` (TanStack Query, cascade invalidations rooted at `['budget']`);
 `components/shared/{MerchantAvatar,CashflowSankey,FlowBars,flow-utils}.ts(x)`;
-`pages/settings/SettingsPage.tsx` (the Budget section, hosting `ManageTab`);
+`pages/settings/SettingsPage.tsx` (the Budget section, hosting `ManageTab`) and its cards
+`pages/budget/{BudgetPreferencesCard,RulesCard,RuleForm,CategoriesCard,CategoryForm}.tsx` +
+`manage-view.ts` (readable rule text, the category tree, the menus' choices);
 `app/KeepHashRedirect.tsx` (the former tab addresses);
 `types/api.ts`; demo mocks in `demo/data/budget.ts` + `demo/index.ts`.
 
@@ -783,9 +811,13 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   only), `SavingsCard.test.tsx` (order, links, no total for the cycle, the year's total, empty and
   error), the Envelopes tab in `EnvelopesTab.test.tsx` (the month, order, overspent in red, delete
   and Undo), `EnvelopeForm.test.tsx` (missing fields, a zero cap, the categories refused, editing
-  the cap only, the masked cap) and `envelope-view.test.ts`, the role
+  the cap only, the masked cap) and `envelope-view.test.ts`, the Budget settings in
+  `ManageTab.test.tsx` (the month named beside the pay day, controls held while saving, the AI states,
+  rules in sentence case, delete and Undo, the archived category kept in the menu, the tree, archive
+  and Undo, the locked kind and parent) and `manage-view.test.ts`, the role
   colours in `flow-utils.test.ts`; in the browser,
-  `e2e/mobile-layout.spec.ts` keeps the current tab whole at 375px after the count arrives
+  `e2e/mobile-layout.spec.ts` keeps the current tab whole at 375px after the count arrives, and
+  checks the focus ring of the settings' Switch and Selector
 - **`BudgetSeedWriteOnReadPostgresTest`** — the one Testcontainers integration test (real Postgres
   16, self-skips without Docker): seeding/recategorizing from a read-only caller must escape via
   `REQUIRES_NEW`, a write-on-read trap H2 masks but Postgres rejects with SQLSTATE `25006`. See

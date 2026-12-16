@@ -7,6 +7,7 @@ import { useToggleAccountVisibility } from './accounts/hooks'
 import {
   useArchiveCategory,
   useCategorize,
+  useUnarchiveCategory,
   useDeleteRecurring,
   useRecategorize,
   useUpdateCategory,
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   recategorize: vi.fn().mockResolvedValue(undefined),
   updateCategory: vi.fn().mockResolvedValue(undefined),
   archiveCategory: vi.fn().mockResolvedValue(undefined),
+  unarchiveCategory: vi.fn().mockResolvedValue(undefined),
   updateRecurring: vi.fn().mockResolvedValue(undefined),
   deleteRecurring: vi.fn().mockResolvedValue(undefined),
   setMonthOverride: vi.fn().mockResolvedValue(undefined),
@@ -43,6 +45,7 @@ vi.mock('./budget/api', () => ({
     recategorize: mocks.recategorize,
     updateCategory: mocks.updateCategory,
     archiveCategory: mocks.archiveCategory,
+    unarchiveCategory: mocks.unarchiveCategory,
     updateRecurring: mocks.updateRecurring,
     deleteRecurring: mocks.deleteRecurring,
   },
@@ -187,6 +190,10 @@ describe('cache invalidations across feature mutations', () => {
 
     const { result: archiveCat } = renderHook(() => useArchiveCategory(), { wrapper })
     await checkInvalidatesTxOnly(() => archiveCat.current.mutateAsync(2))
+
+    // Undo after archiving: the ledgers showed the category archived and must show it back.
+    const { result: unarchiveCat } = renderHook(() => useUnarchiveCategory(), { wrapper })
+    await checkInvalidatesTxOnly(() => unarchiveCat.current.mutateAsync(2))
   })
 
   it('peer-loan mutations invalidate analysis, goals, and pnl', async () => {
