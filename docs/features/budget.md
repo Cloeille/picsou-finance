@@ -393,8 +393,9 @@ label and step size from them rather than recomputing on the client.
 
 - **Label** — rendered from response `from`/`to` ("May 2026", "2024").
 - **Prev / Next arrows** — step to the immediately preceding or following cycle (month) or year.
-- **Jump dropdown** — lists a fixed set of recent months (cycle mode) or years (year mode) for
-  direct navigation without repeated clicking.
+- **Jump menu** — the label is an Astryx `DropdownMenu` listing the last 24 months (cycle mode)
+  or 6 years (year mode) as radio rows, the period on screen checked, for direct navigation
+  without repeated clicking. A period older than the list checks no row.
 - **No future periods** — the Next arrow is disabled when the current anchor is at or past the
   current period; the user cannot navigate into the future.
 - **Cycle↔Year reset** — switching the Cycle / Year toggle resets the anchor to today so the

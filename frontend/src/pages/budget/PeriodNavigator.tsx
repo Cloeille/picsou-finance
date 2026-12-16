@@ -1,12 +1,8 @@
-import { CaretLeft, CaretRight, CaretDown } from '@phosphor-icons/react'
+import { CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from '@/components/ui/dropdown-menu'
+import { Button } from '@astryxdesign/core/Button'
+import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@astryxdesign/core/DropdownMenu'
+import { Icon } from '@astryxdesign/core/Icon'
 import { useBudgetSettings } from '@/features/budget/hooks'
 import { capitalizeFirst, getLocale } from '@/lib/utils'
 import type { CashflowPeriod } from '@/types/api'
@@ -103,45 +99,49 @@ export function PeriodNavigator({
           return { key: String(y), label: String(y), anchor: yearAnchor(y, currentYear, todayIso) }
         })
 
+  // The period on screen, as the menu keys it, so the menu shows which one it is.
+  const currentKey = period === 'CYCLE' ? effective.slice(0, 7) : effective.slice(0, 4)
+
   return (
     <div className="flex items-center gap-1">
-      {/* Prev */}
       <Button
+        label={t('budget.period.prev')}
+        icon={<Icon icon={CaretLeft} />}
         variant="ghost"
-        size="icon-lg"
-        aria-label={t('budget.period.prev')}
+        isIconOnly
         onClick={handlePrev}
-      >
-        <CaretLeft />
-      </Button>
+      />
 
-      {/* Jump dropdown — the label doubles as the trigger */}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="h-8 gap-1 px-2 text-sm font-medium">
-            {label}
-            <CaretDown className="size-3.5" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44 max-h-72 overflow-y-auto">
+      {/* The label doubles as the menu that jumps to another period. */}
+      <DropdownMenu
+        button={{ label, variant: 'ghost' }}
+        hasChevron
+        alignment="end"
+        menuWidth={176}
+        menuMaxHeight={288}
+      >
+        <DropdownMenuRadioGroup
+          label={t('budget.period.label')}
+          value={currentKey}
+          onChange={(key) => {
+            const item = jumpItems.find((candidate) => candidate.key === key)
+            if (item) onAnchorChange(item.anchor)
+          }}
+        >
           {jumpItems.map((item) => (
-            <DropdownMenuItem key={item.key} onSelect={() => onAnchorChange(item.anchor)}>
-              {item.label}
-            </DropdownMenuItem>
+            <DropdownMenuRadioItem key={item.key} value={item.key} label={item.label} />
           ))}
-        </DropdownMenuContent>
+        </DropdownMenuRadioGroup>
       </DropdownMenu>
 
-      {/* Next */}
       <Button
+        label={t('budget.period.next')}
+        icon={<Icon icon={CaretRight} />}
         variant="ghost"
-        size="icon-lg"
-        aria-label={t('budget.period.next')}
+        isIconOnly
         onClick={handleNext}
-        disabled={nextDisabled}
-      >
-        <CaretRight />
-      </Button>
+        isDisabled={nextDisabled}
+      />
     </div>
   )
 }

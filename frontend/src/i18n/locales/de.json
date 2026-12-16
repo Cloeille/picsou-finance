@@ -3965,10 +3965,10 @@
       "yearly": "Yearly"
     },
     "period": {
-      "cycle": "Cycle",
-      "ytd": "Year",
-      "prev": "Previous period",
-      "next": "Next period",
+      "cycle": "Zyklus",
+      "ytd": "Jahr",
+      "prev": "Vorheriger Zeitraum",
+      "next": "Nächster Zeitraum",
       "label": "Zeitraum",
       "dates": "Zeitraum"
     },
