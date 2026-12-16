@@ -306,8 +306,8 @@ offers it — so every retail bank behaves exactly as before — otherwise the
 bank's first declared type, passed through verbatim rather than coerced to
 `business`, so an unrecognised provider value can't turn into an `/auth` the API
 rejects. The resolved type is carried on `InstitutionData.psuType`, surfaced in
-both bank pickers (a **Pro** badge on the Connections page, a "Business accounts"
-line under the name in the Add account dialog), and echoed back on `/auth`. The mark is
+both bank pickers (a "Business accounts" line under the name, on the Connections page
+as in the Add account dialog), and echoed back on `/auth`. The mark is
 keyed on `business` exactly, not on "not `personal`": the pass-through above means
 an unrecognised value can reach the picker, and it is not evidence that the bank is
 a professional one — so it stays unmarked.
@@ -338,9 +338,20 @@ before. The same lookup gives the logo at `initiate` and the length at `reconnec
 1. **CREATED** -- `SyncService.initiateConnection()` calls the port and stores a `Requisition` with `authLink`.
 2. **LINKED** -- `SyncService.completeConnection()` exchanges the OAuth callback code, fetches balances, upserts at least one account, and marks the requisition as LINKED. Immediately after a successful exchange, `RequisitionLifecycleWriter` commits the `session_id` and clears the spent OAuth nonce in an independent `REQUIRES_NEW` transaction. A later fetch or account-upsert rollback therefore cannot restore the stale authorization id.
 3. **FAILED** -- If the code exchange, balance fetch, or account upsert fails, or if Enable Banking returns zero accounts after polling, the requisition is marked FAILED (preserving the session id when the code was already exchanged) so `retrySync()` can retry later. When the session is `AUTHORIZED` with zero accounts after the polling window (`SESSION_ATTEMPTS = 3`), on completion or on retry of a non-`LINKED` requisition, the requisition is instead marked `FAILED` with `error_code = 'ENABLE_BANKING_NO_ACCOUNTS'` (`V158__requisition_error_code.sql` / SQLite `V5__requisition_error_code.sql`), and the endpoint answers HTTP 422 with that typed error code. Automatic retries skip it until the user reconnects.
-4. **Reconnect** -- `POST /api/sync/{id}/reconnect` (`SyncService.reconnect()`) re-initiates the OAuth flow **on the existing requisition** for the cases a retry can never fix: a failed code exchange (the stored id is an authorization id, not a session), an expired/revoked PSD2 consent (up to 180 days, see below), or an `ENABLE_BANKING_NO_ACCOUNTS` connection after linking accounts in the Enable Banking Control Panel. Status returns to CREATED with a fresh `authLink` and `error_code` is cleared; accounts survive because `upsertAccount` matches on `externalAccountId`. **Refused for LINKED requisitions** — overwriting a working session id with an unconsumed authorization id would break scheduled syncs if the user abandons the new OAuth flow. Exposed in the UI as a "Reconnect to bank" button on FAILED and `ENABLE_BANKING_NO_ACCOUNTS` connections (`BankSyncTab` and `SyncAllModal`). Rate-limited like `/initiate` (it triggers an outbound EB `/auth` call), on its own `ip + endpoint` bucket — as is `/complete`, whose `exchangeCode` + `fetchBalances` also hit the provider.
+4. **Reconnect** -- `POST /api/sync/{id}/reconnect` (`SyncService.reconnect()`) re-initiates the OAuth flow **on the existing requisition** for the cases a retry can never fix: a failed code exchange (the stored id is an authorization id, not a session), an expired/revoked PSD2 consent (up to 180 days, see below), or an `ENABLE_BANKING_NO_ACCOUNTS` connection after linking accounts in the Enable Banking Control Panel. Status returns to CREATED with a fresh `authLink` and `error_code` is cleared; accounts survive because `upsertAccount` matches on `externalAccountId`. **Refused for LINKED requisitions** — overwriting a working session id with an unconsumed authorization id would break scheduled syncs if the user abandons the new OAuth flow. Exposed in the UI as a "Reconnect" button on FAILED, EXPIRED and `ENABLE_BANKING_NO_ACCOUNTS` connections (`BankSyncTab`, where an expired consent offers neither a retry nor a problem report, and `SyncAllModal`). Rate-limited like `/initiate` (it triggers an outbound EB `/auth` call), on its own `ip + endpoint` bucket — as is `/complete`, whose `exchangeCode` + `fetchBalances` also hit the provider.
 
 Every public method of `EnableBankingBankConnector` maps **all** provider failures (HTTP errors, timeouts, connection errors) to `SyncException`, keeping the external-error contract stable. `completeConnection()` additionally catches arbitrary runtime failures from account persistence, marks the requisition retryable through the independent lifecycle writer, and lets its main transaction roll back partial account/snapshot work.
+
+### The European banks page
+
+`BankSyncTab` shows the connected banks first, then "Add a bank" with the PSD2 note and the
+search. With no connection the search stands alone. Each connection row gives its state in words
+beside a dot (red only for a failure or a bank that shared no account, amber for an expired
+consent) and a quiet delete button that asks first. Under the name come the named actions the
+state allows: Retry and Reconnect for a failure, Reconnect for an expired consent or a bank that
+shared nothing, and the problem report for the two failures. Coming back from the bank shows a
+waiting card; a failed return, a failed connection start or a failed retry shows one error card
+whose Retry clears it.
 
 ### Automatic retry of FAILED sessions
 
@@ -781,13 +792,16 @@ after polling, Picsou marks the requisition with `error_code = 'ENABLE_BANKING_N
 stops background retries, explains the likely cause in `BankSyncTab` and `SyncAllModal` (with a
 direct Reconnect action and typed error code for the broken-connector report button), and reminds
 members of per-bank linking in `InstitutionSearch` and Admin → Integrations → Enable Banking.
+`BankSyncTab` gives the restricted-mode explanation to an administrator in advanced mode, who set
+Enable Banking up; anyone else reads what to do: reconnect and tick the accounts on the bank's
+screen.
 The setup test checks application credentials and connectivity. It does not create a bank
 connection or import accounts into Picsou.
 
 Two pitfalls cost real users a lot of time during 1.0.0 testing — both are surfaced in the wizard now (`EBStep1Explain`, `EBStep2Credentials`):
 
 - **PRODUCTION vs SANDBOX**: The Enable Banking developer dashboard defaults to SANDBOX, which only exposes fictitious test banks. A user who creates a SANDBOX application will reach the bank picker, see a list of unfamiliar test banks, and never find their real one. The wizard now shows a warning encart on step 1 and forces the user to tick a "my application is in PRODUCTION mode" checkbox before submitting credentials on step 3.
-- **PSD2 scope is cash accounts**: PSD2 standardises consent for payment accounts (`CACC`). A bank may also share savings accounts (`SVGS`, such as a passbook), which are imported too (their type: see [account type detection](#account-type-detection)); whether it does depends on the bank. PEA, Assurance Vie and other investment products are out of scope — Enable Banking has no API for them. This is a permanent product limitation, not a Picsou bug. Users should be directed to the dedicated integrations (Trade Republic, BoursoBank sidecar, Finary) or manual entry. The wizard surfaces this on step 1, and `BankSyncTab` repeats the note above the connection list: current accounts, and savings accounts when the bank shares them.
+- **PSD2 scope is cash accounts**: PSD2 standardises consent for payment accounts (`CACC`). A bank may also share savings accounts (`SVGS`, such as a passbook), which are imported too (their type: see [account type detection](#account-type-detection)); whether it does depends on the bank. PEA, Assurance Vie and other investment products are out of scope — Enable Banking has no API for them. This is a permanent product limitation, not a Picsou bug. Users should be directed to the dedicated integrations (Trade Republic, BoursoBank sidecar, Finary) or manual entry. The wizard surfaces this on step 1, and `BankSyncTab` repeats the note under "Add a bank", above the search: current accounts, and savings accounts when the bank shares them.
 
 ## Enable Banking configuration: the configured pieces
 
@@ -854,7 +868,7 @@ Because the text fields (Application ID + Redirect URI) live in Postgres while t
 - `ReportConnectorIssueButton.test.tsx` (frontend) -- prefilled GitHub URL contains only connector id, typed error code, app version, and runtime; free-text bank errors and PII are dropped; dialog shows exact prefilled text with no network calls; hidden in demo mode; wired on sidecar panels and Enable Banking failed rows
 - `BankCountrySelect.test.tsx` (frontend) -- loading fallback (no error shown), live options with default-country-first ordering, `onChange` on selection, visible error on a failed fetch with no prior data, visible error on an empty-but-successful response, error suppressed when stale-but-real data is still shown during a failed background refetch, snap-to-first-available when the current value isn't in the loaded list
 - `InstitutionSearch.test.tsx` (frontend) -- the not-configured notice replaces the countries error and the search error (admin link, member wording), a transient countries error is rendered full-width, the restricted-mode note shows to an administrator only, and an empty search says no bank of that name serves the country
-- `BankSyncTab.test.tsx` (frontend) -- back from the bank, only the accounts it shared are listed with their switches, and Done goes to Accounts
+- `BankSyncTab.test.tsx` (frontend) -- back from the bank, only the accounts it shared are listed with their switches, and Done goes to Accounts; a failed return clears with Retry; an expired consent offers Reconnect only; the restricted-mode explanation goes to the administrator
 - `AdminControllerTest` -- `getSettings` reads the resolved provider; `updateEnableBanking` delegates the 2-arg writer
 - `IntegrationsServiceTest` -- `isEffectivelyEnabled` = stored flag OR detected config (env/DB/session presence)
 - Manual integration testing against real provider APIs

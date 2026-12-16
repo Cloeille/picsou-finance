@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
-import { Card as AstryxCard } from '@astryxdesign/core/Card'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
 import { Heading } from '@astryxdesign/core/Heading'
+import { Icon } from '@astryxdesign/core/Icon'
+import { StatusDot } from '@astryxdesign/core/StatusDot'
+import { Text } from '@astryxdesign/core/Text'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
-import { EmptyState } from '@/components/shared/EmptyState'
+import { SourceDisc } from '@/components/shared/AddAccountSourceList'
 import { ChooseAccounts } from '@/components/sync/ChooseAccounts'
+import { ConnectorErrorCard } from '@/components/sync/ConnectorDiagnostic'
+import { ConnectorWaiting } from '@/components/sync/ConnectorControls'
 import { InstitutionSearch } from '@/components/sync/InstitutionSearch'
 import { ReportConnectorIssueButton } from '@/components/sync/ReportConnectorIssueButton'
 import {
   ArrowsClockwise,
   Trash,
   Bank,
-  CircleNotch,
-  Warning,
   ArrowSquareOut,
   PiggyBank,
 } from '@phosphor-icons/react'
@@ -39,6 +40,7 @@ import {
   shouldUseDesktopEnableBankingWindow,
 } from '@/features/desktop/enable-banking'
 import { useAppStore } from '@/stores/app-store'
+import { useNoAccountsMessageKey } from '@/features/sync/use-no-accounts-message'
 
 type CallbackStatus = 'completing' | 'done' | 'error'
 
@@ -49,23 +51,14 @@ function redirectToAuthLink(authLink: string) {
   window.location.href = authLink
 }
 
-function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
+/** The dot beside a connection's state: red only for what failed, as everywhere in Picsou. */
+function statusDotVariant(status: string): 'success' | 'warning' | 'error' | 'neutral' {
   switch (status) {
-    case 'LINKED': return 'default'
-    case 'CREATED': return 'secondary'
-    case 'EXPIRED': return 'outline'
+    case 'LINKED': return 'success'
+    case 'EXPIRED': return 'warning'
     case 'FAILED':
-    case 'NO_ACCOUNTS': return 'destructive'
-    default: return 'outline'
-  }
-}
-
-function statusClasses(status: string): string {
-  switch (status) {
-    case 'EXPIRED': return 'bg-muted text-muted-foreground'
-    case 'FAILED':
-    case 'NO_ACCOUNTS': return 'bg-destructive/10 text-destructive'
-    default: return ''
+    case 'NO_ACCOUNTS': return 'error'
+    default: return 'neutral'
   }
 }
 
@@ -81,24 +74,24 @@ function WiseJarsHint({ onOpenWiseJars }: { onOpenWiseJars?: () => void }) {
   const { t } = useTranslation()
   const { data: wiseStatus } = useWiseStatus()
 
-  if (wiseStatus?.connected && wiseStatus.status === 'CONNECTED') {
-    return (
-      <p className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
-        <PiggyBank className="size-4 shrink-0" />
-        {t('sync.banks.wiseJarsConnected')}
-      </p>
-    )
-  }
-  const failed = wiseStatus?.connected ?? false
+  const connected = wiseStatus?.connected && wiseStatus.status === 'CONNECTED'
+  const failed = !connected && (wiseStatus?.connected ?? false)
   return (
-    <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground">
-      <PiggyBank className="size-4 shrink-0" />
-      <span>{t(failed ? 'sync.banks.wiseJarsFailed' : 'sync.banks.wiseJarsMissing')}</span>
-      {onOpenWiseJars && (
-        <Button variant="outline" size="xs" onClick={onOpenWiseJars}>
-          {t(failed ? 'sync.banks.wiseJarsOpen' : 'sync.banks.wiseJarsConnect')}
-        </Button>
-      )}
+    <div className="flex items-start gap-2">
+      <span aria-hidden className="mt-0.5 flex shrink-0 text-muted-foreground"><Icon icon={PiggyBank} size="sm" /></span>
+      <div className="flex min-w-0 flex-col items-start gap-2">
+        <Text type="supporting" color="secondary">
+          {t(connected ? 'sync.banks.wiseJarsConnected' : failed ? 'sync.banks.wiseJarsFailed' : 'sync.banks.wiseJarsMissing')}
+        </Text>
+        {!connected && onOpenWiseJars && (
+          <Button
+            label={t(failed ? 'sync.banks.wiseJarsOpen' : 'sync.banks.wiseJarsConnect')}
+            variant="secondary"
+            size="sm"
+            onClick={onOpenWiseJars}
+          />
+        )}
+      </div>
     </div>
   )
 }
@@ -113,6 +106,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
   const location = useLocation()
   const navigate = useNavigate()
   const desktopMode = useAppStore((s) => s.desktopMode)
+  const noAccountsKey = useNoAccountsMessageKey()
 
   const [deleteId, setDeleteId] = useState<number | null>(null)
   const [callbackStatus, setCallbackStatus] = useState<CallbackStatus | null>(null)
@@ -151,14 +145,14 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         const errorCode = extractTypedErrorCode(err)
         setCallbackStatus('error')
         if (errorCode === NO_ACCOUNTS_CODE) {
-          setCallbackError(t('sync.banks.noAccountsError'), errorCode)
+          setCallbackError(t(noAccountsKey), errorCode)
           cleanBankCallbackUrl()
         } else {
           setCallbackError(extractErrorMessage(err), errorCode)
         }
       },
     })
-  }, [completeSync, setCallbackError, cleanBankCallbackUrl, t])
+  }, [completeSync, setCallbackError, cleanBankCallbackUrl, t, noAccountsKey])
 
   useEffect(() => {
     const code = searchParams.get('code')
@@ -236,7 +230,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         onError: (err: unknown) => {
           const errorCode = extractTypedErrorCode(err)
           const message = errorCode === NO_ACCOUNTS_CODE
-            ? t('sync.banks.noAccountsError')
+            ? t(noAccountsKey)
             : formatApiError(err, t, 'sync.banks.callbackError')
           retryErr.setError(message, errorCode)
         },
@@ -286,10 +280,12 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
 
   const connectionToBeDeleted = connections?.find(c => c.id === deleteId)
 
+  const hasConnections = !!connections && connections.length > 0
+
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       {callbackStatus === 'done' && sharedIds && (
-        <AstryxCard padding={5}>
+        <Card padding={5}>
           <div className="flex flex-col gap-4">
             <Heading level={2}>{t('addAccount.chooseAccounts.title')}</Heading>
             <ChooseAccounts
@@ -300,204 +296,165 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
               }}
             />
           </div>
-        </AstryxCard>
-      )}
-
-      {/* OAuth callback status, while the code is exchanged and if that fails */}
-      {callbackStatus && callbackStatus !== 'done' && (
-        <Card className={
-          callbackStatus === 'error' ? 'border-destructive/30 bg-destructive/5' : 'border-border/60 bg-muted/40'
-        }>
-          <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-start">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              {callbackStatus === 'completing' && (
-                <CircleNotch className="mt-0.5 size-4 shrink-0 animate-spin text-primary" />
-              )}
-              {callbackStatus === 'error' && (
-                <Warning className="mt-0.5 size-4 shrink-0 text-destructive" />
-              )}
-              <span className="min-w-0 flex-1 text-sm font-medium">
-                {callbackStatus === 'completing' && t('sync.banks.callbackCompleting')}
-                {callbackStatus === 'error' && `${t('sync.banks.callbackError')}${callbackErr.error ? `: ${callbackErr.error}` : ''}`}
-              </span>
-            </div>
-            {callbackStatus === 'error' && (
-              <div className="flex shrink-0 flex-wrap items-center gap-2 sm:self-start">
-                <ReportConnectorIssueButton connectorId="enable-banking" errorCode={callbackErr.errorCode} />
-              </div>
-            )}
-          </CardContent>
         </Card>
       )}
 
-      {/* Initiate error */}
+      {/* Back from the bank: the code is exchanged for the accounts it shared. */}
+      {callbackStatus === 'completing' && (
+        <Card padding={5}>
+          <ConnectorWaiting title={t('sync.banks.callbackCompleting')} />
+        </Card>
+      )}
+
+      {callbackStatus === 'error' && (
+        <ConnectorErrorCard
+          message={callbackErr.error
+            ? `${t('common.labelColon', { label: t('sync.banks.callbackError') })} ${callbackErr.error}`
+            : t('sync.banks.callbackError')}
+          code={callbackErr.errorCode}
+          connectorId="enable-banking"
+          // Trying again starts from the search below: the bank's answer cannot be replayed.
+          onRetry={() => {
+            setCallbackStatus(null)
+            setCallbackError(null)
+          }}
+        />
+      )}
+
       {initiateErr.error && (
-        <Card className="border-destructive/30 bg-destructive/5">
-          <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-start">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              <Warning className="mt-0.5 size-4 shrink-0 text-destructive" />
-              <span className="min-w-0 flex-1 text-sm font-medium text-destructive">{initiateErr.error}</span>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2 sm:self-start">
-              <ReportConnectorIssueButton connectorId="enable-banking" errorCode={initiateErr.errorCode} />
-              <Button variant="outline" size="sm" onClick={() => initiateErr.setError(null)}>
-                {t('common.close')}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+        <ConnectorErrorCard
+          message={initiateErr.error}
+          code={initiateErr.errorCode}
+          connectorId="enable-banking"
+          onRetry={() => initiateErr.setError(null)}
+        />
       )}
 
-      {/* Retry error */}
       {retryErr.error && (
-        <Card className="border-destructive/30 bg-destructive/5">
-          <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-start">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              <Warning className="mt-0.5 size-4 shrink-0 text-destructive" />
-              <span className="min-w-0 flex-1 text-sm font-medium text-destructive">{retryErr.error}</span>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2 sm:self-start">
-              <ReportConnectorIssueButton connectorId="enable-banking" errorCode={retryErr.errorCode} />
-              <Button variant="outline" size="sm" onClick={() => retryErr.setError(null)}>
-                {t('common.close')}
-              </Button>
-            </div>
-          </CardContent>
+        <ConnectorErrorCard
+          message={retryErr.error}
+          code={retryErr.errorCode}
+          connectorId="enable-banking"
+          onRetry={() => retryErr.setError(null)}
+        />
+      )}
+
+      {/* The banks already connected come first: what the member has, then how to add more.
+          With none, the search stands alone rather than under an empty card. */}
+      {(connectionsLoading || hasConnections) && (
+        // The title inside its card, as the account groups and the Sync page's categories.
+        <Card padding={5} role="region" aria-labelledby="bank-connections-title">
+          <div className="flex flex-col gap-4">
+            <Heading level={2} id="bank-connections-title">{t('sync.banks.connected')}</Heading>
+            {connectionsLoading ? (
+              <Text type="supporting" color="secondary">{t('common.loading')}</Text>
+            ) : (
+              <ul className="flex flex-col divide-y divide-border">
+                {connections?.map((conn) => {
+                  const isNoAccounts = conn.errorCode === NO_ACCOUNTS_CODE
+                  const displayStatus = isNoAccounts ? 'NO_ACCOUNTS' : conn.status
+                  const statusLabel = t(`sync.connectionStatus.${displayStatus}`, { defaultValue: displayStatus })
+                  const isRetrying = retryingIds.has(conn.id)
+                  const isReconnecting =
+                    (reconnectMutation.isPending && reconnectMutation.variables === conn.id) ||
+                    reconnectingWindowId === conn.id
+                  const failed = conn.status === 'FAILED' && !isNoAccounts
+                  // An expired consent (PSD2 lasts 180 days) only comes back by signing in again.
+                  const expired = conn.status === 'EXPIRED'
+
+                  return (
+                    <li key={conn.id} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+                      {/* What follows the head starts under the name, past the disc (2.5rem)
+                          and its gap (0.75rem), so a row reads as one block. */}
+                      <div className="flex items-center gap-3">
+                        <SourceDisc><Bank className="size-5" /></SourceDisc>
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <Text weight="medium" display="block" maxLines={2}>{conn.institutionName}</Text>
+                          {/* The state in words; the dot only repeats it. */}
+                          <span className="flex items-center gap-1.5">
+                            <span aria-hidden className="flex"><StatusDot variant={statusDotVariant(displayStatus)} label={statusLabel} /></span>
+                            <Text type="supporting" color="secondary">{statusLabel}</Text>
+                          </span>
+                        </div>
+                        {/* Removing is not a failure: a quiet button, the dialog asks before. */}
+                        <Button
+                          label={t('sync.banks.delete')}
+                          icon={<Icon icon={Trash} />}
+                          isIconOnly
+                          variant="ghost"
+                          size="sm"
+                          tooltip={t('sync.banks.delete')}
+                          onClick={() => setDeleteId(conn.id)}
+                        />
+                      </div>
+
+                      {isNoAccounts && (
+                        <div role="alert" className="ps-13">
+                          <Text type="supporting" color="secondary">{t(noAccountsKey)}</Text>
+                        </div>
+                      )}
+
+                      {/* Named buttons rather than bare icons: a phone shows no tooltip, and
+                          retrying, signing in again and reporting are not one gesture. A bank that
+                          shared no account, or whose consent ran out, cannot be retried, only
+                          signed in to again; an expiry is no fault to report. */}
+                      {(isNoAccounts || failed || expired) && (
+                        <div className="flex flex-wrap gap-2 ps-13">
+                          {failed && (
+                            <Button
+                              label={t('sync.banks.retry')}
+                              icon={<Icon icon={ArrowsClockwise} />}
+                              variant="secondary"
+                              size="sm"
+                              isLoading={isRetrying}
+                              isDisabled={isReconnecting}
+                              onClick={() => void handleRetry(conn.id)}
+                            />
+                          )}
+                          <Button
+                            label={t('sync.banks.reconnect')}
+                            icon={<Icon icon={ArrowSquareOut} />}
+                            variant="secondary"
+                            size="sm"
+                            isLoading={isReconnecting}
+                            isDisabled={isRetrying}
+                            onClick={() => handleReconnect(conn.id)}
+                          />
+                          {!expired && (
+                            <ReportConnectorIssueButton
+                              connectorId="enable-banking"
+                              errorCode={isNoAccounts ? NO_ACCOUNTS_CODE : 'SYNC_FAILED'}
+                            />
+                          )}
+                        </div>
+                      )}
+
+                      {WISE_INSTITUTION.test(conn.institutionName) && (
+                        <div className="ps-13"><WiseJarsHint onOpenWiseJars={onOpenWiseJars} /></div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
         </Card>
       )}
 
-      <InstitutionSearch
-        layout="page"
-        onConnect={handleInitiate}
-        connecting={initiateMutation.isPending || authWindowOpen}
-      />
-
-      {/* Active connections */}
-      <div className="space-y-3">
-        <h3 className="text-sm font-medium">{t('sync.banks.connected')}</h3>
-
-        {connectionsLoading && <p className="text-sm text-muted-foreground">{t('common.loading')}</p>}
-
-        {!connectionsLoading && (!connections || connections.length === 0) && (
-          <Card>
-            <CardContent>
-              <EmptyState
-                className="py-8"
-                title={t('sync.banks.noConnections')}
-                icon={<Bank className="size-10" />}
-              />
-            </CardContent>
-          </Card>
-        )}
-
-        {!connectionsLoading && connections && connections.length > 0 && (
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {t('sync.banks.psd2ScopeNote')}
-            </p>
-            {connections.map(conn => {
-              const isNoAccounts = conn.errorCode === NO_ACCOUNTS_CODE
-              const displayStatus = isNoAccounts ? 'NO_ACCOUNTS' : conn.status
-              const isRetrying = retryingIds.has(conn.id)
-              const isReconnecting =
-                (reconnectMutation.isPending && reconnectMutation.variables === conn.id) ||
-                reconnectingWindowId === conn.id
-
-              return <div key={conn.id} className="space-y-2">
-                <Card size="sm">
-                  <CardContent className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-3">
-                        <span className="text-sm font-medium">{conn.institutionName}</span>
-                        <Badge
-                          variant={statusVariant(displayStatus)}
-                          className={statusClasses(displayStatus)}
-                        >
-                          {t(`sync.connectionStatus.${displayStatus}`, { defaultValue: displayStatus })}
-                        </Badge>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {isNoAccounts && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              title={t('sync.banks.reconnect')}
-                              onClick={() => handleReconnect(conn.id)}
-                              disabled={isReconnecting}
-                            >
-                              {isReconnecting
-                                ? <CircleNotch className="size-4 animate-spin" />
-                                : <ArrowSquareOut className="size-4" />}
-                              {t('sync.banks.reconnect')}
-                            </Button>
-                            <ReportConnectorIssueButton
-                              connectorId="enable-banking"
-                              errorCode={NO_ACCOUNTS_CODE}
-                              iconOnly
-                            />
-                          </>
-                        )}
-                        {conn.status === 'FAILED' && !isNoAccounts && (
-                          <>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              title={t('sync.banks.retry')}
-                              aria-label={t('sync.banks.retry')}
-                              onClick={() => void handleRetry(conn.id)}
-                              disabled={isRetrying || isReconnecting}
-                            >
-                              {isRetrying
-                                ? <CircleNotch className="size-4 animate-spin" />
-                                : <ArrowsClockwise className="size-4" />}
-                            </Button>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              title={t('sync.banks.reconnect')}
-                              aria-label={t('sync.banks.reconnect')}
-                              onClick={() => handleReconnect(conn.id)}
-                              disabled={isRetrying || isReconnecting}
-                            >
-                              {isReconnecting
-                                ? <CircleNotch className="size-4 animate-spin" />
-                                : <ArrowSquareOut className="size-4" />}
-                            </Button>
-                            <ReportConnectorIssueButton
-                              connectorId="enable-banking"
-                              errorCode="SYNC_FAILED"
-                              iconOnly
-                            />
-                          </>
-                        )}
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={t('sync.banks.delete')}
-                          onClick={() => setDeleteId(conn.id)}
-                        >
-                          <Trash className="size-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </div>
-                    {isNoAccounts && (
-                      <div
-                        role="alert"
-                        className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-sm text-foreground"
-                      >
-                        <Warning className="mt-0.5 size-4 shrink-0 text-destructive" />
-                        <span>{t('sync.banks.noAccountsError')}</span>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-                {WISE_INSTITUTION.test(conn.institutionName) && <WiseJarsHint onOpenWiseJars={onOpenWiseJars} />}
-              </div>
-            })}
+      <Card padding={5} role="region" aria-labelledby="bank-add-title">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1">
+            <Heading level={2} id="bank-add-title">{t('sync.banks.add')}</Heading>
+            {/* What the connection brings, read before choosing a bank rather than after. */}
+            <Text type="supporting" color="secondary">{t('sync.banks.psd2ScopeNote')}</Text>
           </div>
-        )}
-      </div>
+          <InstitutionSearch
+            layout="page"
+            onConnect={handleInitiate}
+            connecting={initiateMutation.isPending || authWindowOpen}
+          />
+        </div>
+      </Card>
 
       {/* Delete confirmation */}
       <ConfirmDialog
@@ -505,6 +462,8 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         onOpenChange={(open) => !open && setDeleteId(null)}
         title={t('sync.banks.delete')}
         description={connectionToBeDeleted ? t('sync.banks.deleteConfirm') : ''}
+        confirmLabel={t('sync.banks.delete')}
+        variant="destructive"
         onConfirm={handleDelete}
         loading={deleteMutation.isPending}
       />

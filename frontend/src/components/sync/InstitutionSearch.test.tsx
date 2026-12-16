@@ -170,6 +170,5 @@ describe('InstitutionSearch', () => {
     render(<InstitutionSearch layout="modal" initialQuery="zzz" onConnect={vi.fn()} connecting={false} />)
 
     expect(screen.getByText('sync.banks.noResults')).toBeInTheDocument()
-    expect(screen.queryByText('sync.banks.noConnections')).not.toBeInTheDocument()
   })
 })

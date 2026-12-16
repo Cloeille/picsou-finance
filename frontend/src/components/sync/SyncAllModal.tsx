@@ -9,6 +9,7 @@ import {
   shouldUseDesktopEnableBankingWindow,
 } from '@/features/desktop/enable-banking'
 import { useAppStore } from '@/stores/app-store'
+import { useNoAccountsMessageKey } from '@/features/sync/use-no-accounts-message'
 import { Badge, type BadgeVariant } from '@astryxdesign/core/Badge'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -286,6 +287,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const desktopMode = useAppStore((s) => s.desktopMode)
+  const noAccountsKey = useNoAccountsMessageKey()
   const [reconnectingBankWindowId, setReconnectingBankWindowId] = useState<number | null>(null)
 
   // Queries
@@ -610,7 +612,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
             onSuccess: clearRowError,
             onError: (err: unknown) => {
               // Refetching `/sync/status` transitions the row to `NO_ACCOUNTS`, which already
-              // renders `sync.banks.noAccountsError` — avoid duplicating it in `rowErrors`.
+              // renders the no-accounts note (`useNoAccountsMessageKey`) — avoid duplicating it in `rowErrors`.
               if (extractTypedErrorCode(err) === 'ENABLE_BANKING_NO_ACCOUNTS') {
                 clearRowError()
               } else {
@@ -1048,7 +1050,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
                   {/* What went wrong, under the name it belongs to and level with it. */}
                   <div className="flex flex-col gap-3 ps-[3.25rem] empty:hidden">
                     {connection.providerType === 'bank' && connection.status === 'NO_ACCOUNTS' && (
-                      <Text type="supporting">{t('sync.banks.noAccountsError')}</Text>
+                      <Text type="supporting">{t(noAccountsKey)}</Text>
                     )}
                     {typeof rowError === 'string' ? (
                       <Banner status="error" title={rowError} role="alert" />

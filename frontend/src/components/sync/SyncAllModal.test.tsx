@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { SIDECAR_PROVIDER_TO_CONNECTOR_ID } from '@/lib/connector-report'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { useAuthStore } from '@/stores/auth-store'
 
 const { apiGet, apiPost, apiDelete, navigate } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -1519,13 +1520,26 @@ describe('SyncAllModal Enable Banking NO_ACCOUNTS', () => {
     mockStatusEndpoints()
   })
 
+  it('explains restricted mode to the administrator who set Enable Banking up', async () => {
+    useAuthStore.getState().login({ username: 'admin', role: 'ADMIN', memberId: 1, displayName: 'Admin' })
+    try {
+      banksFixture = [NO_ACCOUNTS_BANK]
+      renderModal()
+      const row = (await screen.findByText('Test Bank')).closest('li') as HTMLElement
+      expect(within(row).getByText('sync.banks.noAccountsError')).toBeInTheDocument()
+      expect(within(row).queryByText('sync.banks.noAccountsShort')).not.toBeInTheDocument()
+    } finally {
+      useAuthStore.getState().logout()
+    }
+  })
+
   it('renders NO_ACCOUNTS with Reconnect only and excludes it from "Sync all"', async () => {
     banksFixture = [NO_ACCOUNTS_BANK]
     renderModal()
 
     const row = (await screen.findByText('Test Bank')).closest('li') as HTMLElement
     expect(within(row).getByText('sync.connectionStatus.NO_ACCOUNTS')).toBeInTheDocument()
-    expect(within(row).getAllByText('sync.banks.noAccountsError')).toHaveLength(1)
+    expect(within(row).getAllByText('sync.banks.noAccountsShort')).toHaveLength(1)
 
     const buttons = within(row).getAllByRole('button')
     expect(buttons).toHaveLength(1)
@@ -1572,7 +1586,7 @@ describe('SyncAllModal Enable Banking NO_ACCOUNTS', () => {
     fireEvent.click(retryButton)
 
     expect(await within(row).findByText('sync.connectionStatus.NO_ACCOUNTS')).toBeInTheDocument()
-    expect(within(row).getAllByText('sync.banks.noAccountsError')).toHaveLength(1)
+    expect(within(row).getAllByText('sync.banks.noAccountsShort')).toHaveLength(1)
   })
 
   it('clears a prior row error when Reconnect succeeds', async () => {
