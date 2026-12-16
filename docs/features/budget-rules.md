@@ -21,6 +21,7 @@ Picsou already has a categorization rules engine, but the only way to "teach" it
 - `RuleMatchType`: `COUNTERPARTY` (exact, case-insensitive on `counterparty`) and `KEYWORD` (case-insensitive substring on `counterparty` **or** `description`).
 - Precedence (`CategorizationService`): (1) `categoryRef != null` guard — never overrides an existing category; (2) USER/AUTO rules, `priority DESC, id ASC`, first match wins; (3) brand KB fallback; (4) uncategorized.
 - Today's learn flow: `PUT /transactions/{id}/category { categoryId, createRule }` → `learnRule()` creates an **AUTO COUNTERPARTY** rule on the whole counterparty, idempotently.
+- `PUT /transactions/{id}/category { categoryId: null }` puts the operation back among the ones to categorize (`category_id` and `category_manual` cleared, so the rules and the AI job may file it again): the client's undo of a first categorization. Leaving `categoryId` out is still a 422, and `createRule: true` with a `null` category is refused too.
 - Rules **do not** retro-apply: `recategorizeUncategorized()` only touches *uncategorized* rows.
 
 ### Backend additions
@@ -107,6 +108,7 @@ Conditions/actions model (store as Postgres `JSONB` columns on a rules table; th
 ## Tests
 
 - `CategorizationServiceTest` (extension) — `KEYWORDS_ALL` (all tokens required) and `KEYWORDS_ANY` (any token sufficient) matching, case-insensitive, order-independent; `merchantLabel` now matched by `KEYWORD`/`KEYWORDS_ALL`/`KEYWORDS_ANY`; precedence and manual guard unchanged.
+- `a_null_category_puts_the_operation_back_among_the_ones_to_categorize` (`backend-rs/tests/integration/budget.rs`) — `null` clears the category and the manual flag, the row is back in `/transactions/uncategorized`, a rule without a category and a missing field are refused, another member gets a 404.
 - `RulePreviewServiceTest` / endpoint test — preview returns `{ matchCount, transactions }` for rows where `category_ref IS NULL OR category_manual = false`; `applyToTransactionIds` scopes retro-apply to the given subset.
 - Retro-apply test — applies to matching uncategorized/auto rows, never overwrites manual categories; idempotent on re-run.
 - `learnRule` idempotency for `KEYWORDS_ALL`.
