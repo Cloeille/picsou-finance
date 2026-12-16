@@ -162,7 +162,9 @@ describe('fittedTickFormatter', () => {
 describe('calendar time axis', () => {
   const at = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime()
 
-  it('labels weeks up to a month and a half, months up to eighteen, years beyond', () => {
+  it('labels hours over a day, days over a week, weeks up to a month and a half, months up to eighteen, years beyond', () => {
+    expect(calendarUnit(at(2026, 12, 15), at(2026, 12, 16))).toBe('hour')
+    expect(calendarUnit(at(2026, 12, 9), at(2026, 12, 16))).toBe('day')
     expect(calendarUnit(at(2026, 11, 16), at(2026, 12, 16))).toBe('week')
     expect(calendarUnit(at(2026, 9, 16), at(2026, 12, 16))).toBe('month')
     expect(calendarUnit(at(2025, 12, 16), at(2026, 12, 16))).toBe('month')
@@ -179,6 +181,15 @@ describe('calendar time axis', () => {
     const ticks = calendarTicks(at(2026, 11, 16), at(2026, 12, 16), 0, 'week')
     expect(ticks.map((t) => new Date(t).getDay())).toEqual([1, 1, 1, 1, 1])
     expect(ticks[0]).toBe(at(2026, 11, 16))
+  })
+
+  it('puts day ticks on midnights and hour ticks on whole hours, by the local clock', () => {
+    const days = calendarTicks(at(2026, 12, 9) + 9 * 3_600_000, at(2026, 12, 16) + 9 * 3_600_000, 0, 'day')
+    expect(days).toEqual([10, 11, 12, 13, 14, 15, 16].map((d) => at(2026, 12, d)))
+    const t0 = at(2026, 12, 15) + 14.5 * 3_600_000
+    const hours = calendarTicks(t0, t0 + 3 * 3_600_000, 0, 'hour')
+    expect(hours.map((t) => new Date(t).getHours())).toEqual([15, 16, 17])
+    expect(hours.every((t) => new Date(t).getMinutes() === 0)).toBe(true)
   })
 
   it('drops a boundary too close to either end for its label to stay inside the plot', () => {
@@ -209,6 +220,8 @@ describe('calendar time axis', () => {
     expect(calendarTickLabel(at(2026, 9, 1), 'month', 'fr-FR')).toBe('sept.')
     expect(calendarTickLabel(at(2026, 12, 28), 'week', 'fr-FR')).toBe('28\u00a0déc.')
     expect(calendarTickLabel(at(2026, 1, 1), 'year', 'fr-FR')).toBe('2026')
+    expect(calendarTickLabel(at(2026, 12, 14), 'day', 'fr-FR')).toBe('14\u00a0déc.')
+    expect(calendarTickLabel(at(2026, 12, 14) + 14 * 3_600_000, 'hour', 'fr-FR')).toBe('14:00')
   })
 })
 
