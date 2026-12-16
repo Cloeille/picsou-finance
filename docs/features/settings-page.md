@@ -67,7 +67,11 @@ Sections:
   body: `DialogLayout` leaves it out when it has no children and no error. The switches between a
   code and a recovery code, and the show-passphrase toggles, are `FieldToggle` links that start on
   the fields' left edge.
-- **Applications**: its cards as before.
+- **Applications** (`sections/AccessKeysSection.tsx`, `ConnectedAppsSection.tsx`): the access keys,
+  the card that connects an assistant, then the apps approved over OAuth, each an Astryx `Card`
+  whose rows are `ActionRow`s with what the key or app may do in words and a revoke button named
+  after it. « Nouvelle clé » is the page's one primary button. The key's secret dialog closes only
+  through « Terminé » ([mcp-server.md](./mcp-server.md), [mcp-oauth-remote.md](./mcp-oauth-remote.md)).
 - **Budget**: the budget's preferences, rules and categories ([budget.md](./budget.md)).
 - **Space and system** (`SystemSection.tsx`): the household's sharing page, the deleted accounts
   that can be restored ([account-restore.md](./account-restore.md)), the exports
@@ -157,6 +161,8 @@ Sections:
 - `frontend/e2e/mobile-layout.spec.ts` and `narrow-cards.spec.ts` — nothing cut on the list and on
   the Appearance, Security and Space and system pages at 360 and 768 px.
 - `frontend/src/components/shared/DialogForm.test.tsx` — a question without content has no body.
+- `frontend/src/pages/settings/sections/AccessKeysSection.test.tsx`, `ConnectedAppsSection.test.tsx`
+  and `scope-summary.test.ts` — Applications ([mcp-server.md](./mcp-server.md#tests)).
 
 ## Links
 

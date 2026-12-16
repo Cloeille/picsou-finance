@@ -53,6 +53,9 @@ const PAGES = [
   // The situation's fields one to a row, and the sync times beside their remove buttons.
   ['/settings?tab=profile', 'Épargne et investissement'],
   ['/settings?tab=sync', 'Synchronisation bancaire quotidienne'],
+  // The keys' revoke buttons under their text, and the assistant commands that scroll sideways
+  // inside their block rather than widening the page.
+  ['/settings?tab=api', 'Applications connectées'],
   ['/settings/family', 'Sélectionner'],
   ['/analysis', 'Score de composition'],
   ['/accounts/2', 'Ajouter'],

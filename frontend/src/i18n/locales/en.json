@@ -3154,10 +3154,9 @@
     }
   },
   "accessKeys": {
-    "sectionTitle": "Access keys & MCP",
-    "sectionDescription": "Create keys so an AI assistant can read and manage your data over MCP",
+    "sectionTitle": "Access keys",
+    "sectionDescription": "Create keys so an AI assistant can read and manage your data over MCP.",
     "newKey": "New key",
-    "loading": "Loading…",
     "empty": "No access keys yet. Create one to connect an MCP client.",
     "statusActive": "Active",
     "statusExpired": "Expired",
@@ -3170,36 +3169,29 @@
     "createTitle": "Create access key",
     "createDescription": "Choose a name and the permissions this key may use. You can revoke it at any time.",
     "nameLabel": "Name",
-    "namePlaceholder": "e.g. Claude Desktop",
     "permissionsLabel": "Permissions",
     "groupRead": "Read",
     "groupWrite": "Write & actions",
-    "selectAll": "Select all",
-    "selectNone": "Clear selection",
     "selectScopeHint": "Select at least one permission.",
     "expiryLabel": "Expiration",
     "expiryDays": "{{count}} days",
     "expiryNever": "Never",
-    "cancel": "Cancel",
     "create": "Create key",
-    "creating": "Creating…",
     "error": "Could not create the key. Please try again.",
     "secretTitle": "Copy your key now",
     "secretWarning": "This is the only time the full key is shown. Store it somewhere safe — you won't be able to see it again.",
-    "copy": "Copy",
     "copied": "Copied!",
     "done": "Done",
-    "connectTitle": "Connect your MCP client",
-    "connectIntro": "Point any MCP client at this endpoint and send your key as a Bearer token:",
-    "connectEndpointLabel": "MCP endpoint",
-    "connectClientLabel": "MCP client",
-    "connectSnippetLabel": "Claude Desktop (mcp-remote)",
+    "connectTitle": "Connect an assistant",
+    "connectIntro": "Add Picsou to your assistant with the command below. Any other MCP client connects to the server address with a key sent as a Bearer token.",
+    "connectEndpointLabel": "MCP server address",
+    "connectClientLabel": "Your assistant",
     "connectQuickTitle": "Quick connect",
     "connectQuickHint": "Your key is already filled in below:",
     "connectQuickEnvHint": "Copy the key above into the PICSOU_API_KEY environment variable, then run the command below:",
     "connectCodexHint": "Set the PICSOU_API_KEY environment variable with your key in your shell profile (~/.zshrc, ~/.bashrc, or system environment variables) before running Codex.",
     "connectDesktopHint": "Add this block to your Claude Desktop configuration file (claude_desktop_config.json).",
-    "connectHttpsWarning": "Serve MCP over HTTPS in production — on plain HTTP your key travels in clear text.",
+    "connectHttpsWarning": "This page is served over plain HTTP.",
     "revokeTitle": "Revoke this key?",
     "revokeDescription": "Any MCP client using this key loses access immediately. This can't be undone.",
     "scopes": {
@@ -3307,7 +3299,16 @@
         "label": "AI categorization",
         "desc": "Start AI categorization of uncategorized transactions and read its progress"
       }
-    }
+    },
+    "nameHint": "To recognise it in the list, for example the name of the assistant that uses it.",
+    "groupCount": "{{count}} of {{total}}",
+    "summaryAll": "all",
+    "revokeNamed": "Revoke the {{name}} key",
+    "copyEndpoint": "Copy the address",
+    "copySecret": "Copy the key",
+    "revokedOn": "Revoked on {{value}}",
+    "expiredOn": "Expired on {{value}}",
+    "connectHttpsWarningDetail": "A key sent to this address would cross the network unencrypted. Serve Picsou over HTTPS before you connect an assistant."
   },
   "oauthConsent": {
     "title": "Allow {{app}} to access your Picsou data?",
@@ -3323,15 +3324,15 @@
   },
   "connectedApps": {
     "sectionTitle": "Connected apps",
-    "sectionDescription": "Third-party apps you've approved to access your data over MCP via OAuth",
-    "loading": "Loading…",
+    "sectionDescription": "Third-party apps you've approved to access your data over MCP via OAuth.",
     "empty": "No connected apps yet.",
-    "issued": "Connected {{value}}",
+    "issued": "Connected on {{value}}",
     "lastUsed": "Last used {{value}}",
     "lastUsedNever": "Never used",
     "revoke": "Revoke",
     "revokeTitle": "Revoke access for this app?",
-    "revokeDescription": "This app immediately loses access to your data. You can reconnect it later from the app."
+    "revokeDescription": "This app immediately loses access to your data. You can reconnect it later from the app.",
+    "revokeNamed": "Revoke access for {{name}}"
   },
   "telemetry": {
     "consent": {
@@ -4527,7 +4528,8 @@
     "oauthLogin": {
       "title": "Password lock required",
       "description": "Picsou Desktop is currently unlocked. To authorize an external application (such as an MCP client) from your browser, first enable Desktop password lock in Picsou Desktop under Settings > Security.",
-      "apiTabNote": "To authorize an external OAuth or MCP application in your browser, enable Desktop password lock in Settings > Security first."
+      "apiTabNote": "Turn on the app lock first.",
+      "apiTabNoteDetail": "An assistant or an OAuth application can be authorized from your browser only once Picsou is locked with a password. The lock is in Settings, Security."
     },
     "autologinFailed": {
       "title": "Could not sign you in",

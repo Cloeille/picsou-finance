@@ -136,12 +136,8 @@ function SectionContent({ section, label }: { section: SettingsSectionId; label:
 
       {section === 'api' && (
         <>
-          <SettingsCard title={t('accessKeys.sectionTitle')} hint={t('accessKeys.sectionDescription')}>
-            <AccessKeysSection />
-          </SettingsCard>
-          <SettingsCard title={t('connectedApps.sectionTitle')} hint={t('connectedApps.sectionDescription')}>
-            <ConnectedAppsSection />
-          </SettingsCard>
+          <AccessKeysSection />
+          <ConnectedAppsSection />
         </>
       )}
 

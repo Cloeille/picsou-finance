@@ -1,13 +1,20 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Trash } from '@phosphor-icons/react'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
+import { PlugsConnected, Prohibit } from '@phosphor-icons/react'
+import { CardHeader } from '@/components/shared/CardHeader'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { useConnectedApps, useRevokeConnectedApp } from '@/features/connectedApps/hooks'
 import { formatApiError } from '@/lib/errors'
 import { formatDate, formatSince } from '@/lib/utils'
-import { useConnectedApps, useRevokeConnectedApp } from '@/features/connectedApps/hooks'
+import { ActionRow } from '../security/ActionRow'
+import { scopeSummary } from './scope-summary'
 
+/** The apps a member approved on the consent screen, each with what it may do and a way to cut it off. */
 export function ConnectedAppsSection() {
   const { t } = useTranslation()
   const { data: apps, isLoading } = useConnectedApps()
@@ -21,47 +28,47 @@ export function ConnectedAppsSection() {
   }
 
   return (
-    <div className="space-y-4">
+    <Card padding={5}>
+      <CardHeader title={t('connectedApps.sectionTitle')} hint={t('connectedApps.sectionDescription')} />
       {isLoading ? (
-        <p className="text-sm text-muted-foreground">{t('connectedApps.loading')}</p>
+        <Skeleton height={64} />
       ) : !Array.isArray(apps) || apps.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('connectedApps.empty')}</p>
+        <Text type="supporting" color="secondary">{t('connectedApps.empty')}</Text>
       ) : (
-        <ul className="divide-y rounded-lg border">
-          {apps.map((a) => (
-            <li
-              key={a.id}
-              className="flex flex-col gap-3 p-3 sm:flex-row sm:items-start sm:justify-between"
-            >
-              <div className="min-w-0 space-y-1.5">
-                <span className="font-medium truncate">{a.clientName}</span>
-                <div className="flex flex-wrap gap-1">
-                  {a.scopes.map((s) => (
-                    <Badge key={s} variant="secondary" className="text-xs">
-                      {s}
-                    </Badge>
+        <div className="@container divide-y divide-border">
+          {apps.map((app) => (
+            <ActionRow
+              key={app.id}
+              icon={PlugsConnected}
+              label={app.clientName}
+              description={
+                <>
+                  {scopeSummary(app.scopes, t).map((line) => (
+                    <span key={line} className="block">{line}</span>
                   ))}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {t('connectedApps.issued', { value: formatDate(a.issuedAt) })}
-                  <span className="mx-2">·</span>
-                  {a.lastUsedAt
-                    ? t('connectedApps.lastUsed', { value: formatSince(a.lastUsedAt, t) })
-                    : t('connectedApps.lastUsedNever')}
-                </p>
-              </div>
+                  <span className="block">
+                    {t('connectedApps.issued', { value: formatDate(app.issuedAt) })}
+                    {' · '}
+                    {app.lastUsedAt
+                      ? t('connectedApps.lastUsed', { value: formatSince(app.lastUsedAt, t) })
+                      : t('connectedApps.lastUsedNever')}
+                  </span>
+                </>
+              }
+            >
               <Button
-                variant="ghost"
+                label={t('connectedApps.revoke')}
+                icon={<Icon icon={Prohibit} />}
+                variant="secondary"
                 size="sm"
-                className="shrink-0 text-destructive hover:text-destructive"
-                onClick={() => setRevokingId(a.id)}
-              >
-                <Trash className="size-3.5" />
-                {t('connectedApps.revoke')}
-              </Button>
-            </li>
+                // Several rows carry the same button: its name says which app loses its access.
+                aria-label={t('connectedApps.revokeNamed', { name: app.clientName })}
+                onClick={() => setRevokingId(app.id)}
+                className="picsou-touch-hit"
+              />
+            </ActionRow>
           ))}
-        </ul>
+        </div>
       )}
 
       <ConfirmDialog
@@ -75,6 +82,6 @@ export function ConnectedAppsSection() {
         error={revokeApp.isError ? formatApiError(revokeApp.error, t) : undefined}
         variant="destructive"
       />
-    </div>
+    </Card>
   )
 }

@@ -1,6 +1,6 @@
 # Feature: UI control shape (shadcn theme radius)
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -65,8 +65,8 @@ code must not re-shape a control with a local `rounded-*` className.
   match controls; cards are deliberately rounder than controls.
 - **The rule is honoured by the primitives, not yet by every call site.** Roughly 19 hardcoded
   `rounded-xl`/`rounded-2xl` controls predate the 2026-07-12 revert and are still there:
-  `AddAccountModal` and `FinaryTab` selects, `SettingsPage` controls, `AccessKeysSection` code
-  rows, and the setup layout. So `rounded-xl` on a select is what most of the app currently
+  `AddAccountModal` and `FinaryTab` selects, `SettingsPage` controls, and the setup layout
+  (`AccessKeysSection`'s code rows left the list when it moved to Astryx `CodeBlock`, 2026-12-17). So `rounded-xl` on a select is what most of the app currently
   *does*, while `rounded-lg` is what the charter *says* — copying a neighbouring form is how a
   new screen inherits the deviation, which is exactly how the property flow got it. Judge a new
   control against this document, not against the file next to it. Fixing the backlog is a

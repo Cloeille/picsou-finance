@@ -3154,52 +3154,44 @@
     }
   },
   "accessKeys": {
-    "sectionTitle": "Clés d'accès et MCP",
-    "sectionDescription": "Créez des clés pour qu'un assistant d'intelligence artificielle puisse lire et gérer vos données via MCP",
+    "sectionTitle": "Clés d'accès",
+    "sectionDescription": "Créez des clés pour qu'un assistant d'intelligence artificielle puisse lire et gérer vos données via MCP.",
     "newKey": "Nouvelle clé",
-    "loading": "Chargement…",
     "empty": "Aucune clé d'accès. Créez-en une pour connecter un client MCP.",
     "statusActive": "Active",
     "statusExpired": "Expirée",
     "statusRevoked": "Révoquée",
     "lastUsed": "Dernière utilisation {{value}}",
     "lastUsedNever": "Jamais utilisée",
-    "expires": "Expire {{value}}",
+    "expires": "Expire le {{value}}",
     "expiresNever": "N'expire jamais",
     "revoke": "Révoquer",
     "createTitle": "Créer une clé d'accès",
     "createDescription": "Choisissez un nom et les permissions que cette clé peut utiliser. Vous pouvez la révoquer à tout moment.",
     "nameLabel": "Nom",
-    "namePlaceholder": "ex. Claude Desktop",
     "permissionsLabel": "Permissions",
     "groupRead": "Lecture",
     "groupWrite": "Écriture et actions",
-    "selectAll": "Tout sélectionner",
-    "selectNone": "Tout désélectionner",
     "selectScopeHint": "Sélectionnez au moins une permission.",
     "expiryLabel": "Expiration",
     "expiryDays": "{{count}} jours",
     "expiryNever": "Jamais",
-    "cancel": "Annuler",
     "create": "Créer la clé",
-    "creating": "Création…",
     "error": "Impossible de créer la clé. Réessayez.",
     "secretTitle": "Copiez votre clé maintenant",
     "secretWarning": "C'est la seule fois que la clé complète est affichée. Conservez-la en lieu sûr, vous ne pourrez plus la consulter ensuite.",
-    "copy": "Copier",
     "copied": "Copié !",
     "done": "Terminé",
-    "connectTitle": "Connecter votre client MCP",
-    "connectIntro": "Pointez n'importe quel client MCP vers cette URL et envoyez votre clé comme jeton Bearer :",
-    "connectEndpointLabel": "URL MCP",
-    "connectClientLabel": "Client MCP",
-    "connectSnippetLabel": "Claude Desktop (mcp-remote)",
+    "connectTitle": "Connecter un assistant",
+    "connectIntro": "Ajoutez Picsou à votre assistant avec la commande ci-dessous. Tout autre client MCP se connecte à l'adresse du serveur avec une clé envoyée comme jeton Bearer.",
+    "connectEndpointLabel": "Adresse du serveur MCP",
+    "connectClientLabel": "Votre assistant",
     "connectQuickTitle": "Connexion rapide",
     "connectQuickHint": "Votre clé est déjà pré-remplie ci-dessous :",
     "connectQuickEnvHint": "Copiez la clé ci-dessus dans la variable d'environnement PICSOU_API_KEY, puis exécutez la commande ci-dessous :",
     "connectCodexHint": "Ajoutez la variable d'environnement PICSOU_API_KEY avec votre clé dans votre profil shell (~/.zshrc, ~/.bashrc ou variables système) avant de lancer Codex.",
     "connectDesktopHint": "Ajoutez ce bloc dans votre fichier de configuration Claude Desktop (claude_desktop_config.json).",
-    "connectHttpsWarning": "Servez MCP en HTTPS en production : en HTTP simple, votre clé circule en clair.",
+    "connectHttpsWarning": "Cette page est servie en HTTP simple.",
     "revokeTitle": "Révoquer cette clé ?",
     "revokeDescription": "Tout client MCP utilisant cette clé perd l'accès immédiatement. Action irréversible.",
     "scopes": {
@@ -3307,7 +3299,16 @@
         "label": "Catégorisation par intelligence artificielle",
         "desc": "Lancer la catégorisation par intelligence artificielle des transactions non catégorisées et suivre sa progression"
       }
-    }
+    },
+    "nameHint": "Pour la reconnaître dans la liste, par exemple le nom de l'assistant qui l'utilise.",
+    "groupCount": "{{count}} sur {{total}}",
+    "summaryAll": "toutes",
+    "revokeNamed": "Révoquer la clé {{name}}",
+    "copyEndpoint": "Copier l'adresse",
+    "copySecret": "Copier la clé",
+    "revokedOn": "Révoquée le {{value}}",
+    "expiredOn": "Expirée le {{value}}",
+    "connectHttpsWarningDetail": "Une clé envoyée à cette adresse circulerait en clair sur le réseau. Servez Picsou en HTTPS avant de connecter un assistant."
   },
   "oauthConsent": {
     "title": "Autoriser {{app}} à accéder à vos données Picsou ?",
@@ -3323,15 +3324,15 @@
   },
   "connectedApps": {
     "sectionTitle": "Applications connectées",
-    "sectionDescription": "Applications tierces autorisées à accéder à vos données via MCP par OAuth",
-    "loading": "Chargement…",
+    "sectionDescription": "Applications tierces autorisées à accéder à vos données via MCP par OAuth.",
     "empty": "Aucune application connectée.",
-    "issued": "Connectée {{value}}",
+    "issued": "Connectée le {{value}}",
     "lastUsed": "Dernière utilisation {{value}}",
     "lastUsedNever": "Jamais utilisée",
     "revoke": "Révoquer",
     "revokeTitle": "Révoquer l'accès de cette application ?",
-    "revokeDescription": "Cette application perd immédiatement l'accès à vos données. Vous pourrez la reconnecter plus tard depuis l'application."
+    "revokeDescription": "Cette application perd immédiatement l'accès à vos données. Vous pourrez la reconnecter plus tard depuis l'application.",
+    "revokeNamed": "Révoquer l'accès de {{name}}"
   },
   "telemetry": {
     "consent": {
@@ -4527,7 +4528,8 @@
     "oauthLogin": {
       "title": "Verrouillage par mot de passe requis",
       "description": "Picsou Desktop fonctionne sans mot de passe. Pour connecter une application externe (comme un client MCP) depuis votre navigateur, activez d'abord le verrouillage par mot de passe dans Picsou Desktop, rubrique Paramètres, onglet Sécurité.",
-      "apiTabNote": "Pour autoriser une application OAuth ou un client MCP depuis votre navigateur, activez d'abord le verrouillage par mot de passe dans Paramètres, onglet Sécurité."
+      "apiTabNote": "Activez d'abord le verrouillage de l'application.",
+      "apiTabNoteDetail": "Un assistant ou une application OAuth ne peut être autorisé depuis votre navigateur qu'une fois Picsou verrouillé par mot de passe. Le verrouillage se règle dans Paramètres, Sécurité."
     },
     "autologinFailed": {
       "title": "Ouverture de session impossible",

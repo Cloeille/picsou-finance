@@ -127,40 +127,6 @@ handlers.set(key('GET', '/auth/sign-in-methods'), () => ({
   hasPassword: true, mfaEnabled: demoMfa.enabled, identities: [], ssoEnabled: false, providerName: 'SSO', adminGroupManaged: false,
 }))
 
-// Access keys — demo shows one active key (read-only)
-handlers.set(key('GET', '/access-keys'), () => [
-  {
-    id: 1,
-    name: 'Demo key',
-    keyPrefix: 'psk_demo',
-    scopes: ['accounts:read', 'transactions:read'],
-    lastUsedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-    revokedAt: null,
-    createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
-  },
-])
-handlers.set(key('POST', '/access-keys'), (config) => {
-  const body = JSON.parse(config.data || '{}')
-  const secret = 'psk_demo_' + Math.random().toString(36).slice(2, 14)
-  return {
-    secret,
-    key: {
-      id: Date.now(),
-      name: body.name ?? 'New key',
-      keyPrefix: secret.slice(0, 12),
-      scopes: body.scopes ?? [],
-      lastUsedAt: null,
-      expiresAt: body.expiresAt ?? null,
-      revokedAt: null,
-      createdAt: new Date().toISOString(),
-    },
-  }
-})
-for (const id of [1]) {
-  handlers.set(key('DELETE', `/access-keys/${id}`), () => ({}))
-}
-
 // Family — the sidebar profile switcher fetches members on every authenticated
 // route, so an unhandled call here (which would fall back to `{}`) breaks the
 // whole shell via `members.filter`. Return a small, realistic family: the demo
@@ -2201,10 +2167,9 @@ handlers.set(key('DELETE', '/auth/sessions'), () => {
   return null
 })
 
-// Settings — access keys (MCP). One mutable array backs list/create/revoke so
-// the UI's refetch after a mutation actually reflects it (in-memory only,
-// resets on reload — fine for the demo).
-const demoAccessKeys: {
+// Settings — access keys (MCP). One list backs list/create/revoke, replaced on each change, so
+// the UI's refetch after a mutation reflects it (in memory only, reset on reload).
+let demoAccessKeys: {
   id: number
   name: string
   keyPrefix: string
@@ -2216,9 +2181,10 @@ const demoAccessKeys: {
 }[] = [
   {
     id: 1,
-    name: 'Demo MCP key',
-    keyPrefix: 'pk_demo_a1b2',
-    scopes: ['accounts_read', 'dashboard_read'],
+    name: 'Claude Code',
+    keyPrefix: 'psk_demo_a1b2',
+    // The server's scope ids, which the page turns into words.
+    scopes: ['accounts:read', 'dashboard:read'],
     lastUsedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
     expiresAt: null,
     revokedAt: null,
@@ -2231,25 +2197,21 @@ handlers.set(key('POST', '/access-keys'), (config) => {
   const newKey = {
     id: Math.max(0, ...demoAccessKeys.map((k) => k.id)) + 1,
     name: body.name ?? 'Demo key',
-    keyPrefix: 'pk_demo_c3d4',
+    keyPrefix: 'psk_demo_c3d4',
     scopes: body.scopes ?? [],
     lastUsedAt: null,
     expiresAt: body.expiresAt ?? null,
     revokedAt: null,
     createdAt: new Date().toISOString(),
   }
-  demoAccessKeys.push(newKey)
-  return { secret: 'pk_demo_secret_shown_once_0000000000000000', key: newKey }
+  demoAccessKeys = [...demoAccessKeys, newKey]
+  return { secret: 'psk_demo_secret_shown_once_0000000000000000', key: newKey }
 })
-// Routes are exact-match (no dynamic segments), so revocation is wired for the
-// first few ids — enough for a demo session.
-for (const id of [1, 2, 3, 4, 5]) {
-  handlers.set(key('DELETE', `/access-keys/${id}`), () => {
-    const k = demoAccessKeys.find((x) => x.id === id)
-    if (k) k.revokedAt = new Date().toISOString()
-    return null
-  })
-}
+handlers.set(key('DELETE', '/access-keys/:id'), (_config, { id }) => {
+  // A new object for the revoked key: the cached list keeps the previous one untouched.
+  demoAccessKeys = demoAccessKeys.map((k) => (String(k.id) === id ? { ...k, revokedAt: new Date().toISOString() } : k))
+  return null
+})
 
 // Settings — one MCP client approved through the consent screen. Mutable so a revoke sticks
 // until reload instead of reappearing on the refetch.
