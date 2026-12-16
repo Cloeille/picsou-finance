@@ -29,7 +29,7 @@ The model every domain track reads and writes: accounts, holdings, transactions,
 - **Holdings**: `holdings::{upsert_holding, prune_holdings, replace_all, insert, update, find_*}`; merging duplicate lines: `holding_dedup::vwap_merge`.
 - **Transactions**: `transactions::{insert(NewTransaction), update, find_*, sum_*, latest_synced_date}`.
 - **Ingestion**:
-  - Enable Banking: `bank_import::window_start`, fetch, then `bank_import::import_fetched` (EUR rows only). SimpleFIN: `bank_import::import_provided` (native currency kept). Neither edits an existing row.
+  - Enable Banking: `bank_import::window_start`, fetch, then `bank_import::import_fetched`. SimpleFIN: `bank_import::import_provided`. Both keep each row in the bank's native currency; neither edits an existing row.
   - Bank sidecars (Bnp, BoursoBank, Revolut): `sidecar_import::import(conn, &account, &rows, &ctx, provider, now)` with `SidecarProvider::{Bnp, Bourso, Revolut}` and `ctx = categorize::load_context(&db, kb, member_id, now)` loaded once per sync. `sidecar_import::is_sidecar_key` derives every recognised prefix from `SidecarProvider::ALL` and is shared with `bank_import`.
   - After the commit: `transfers::after_import(&db, &*state.ledger.dividends, member_id, today, now)` (dividends, then `paypal::leave_paypal_copies_out_of_budget`, then internal-transfer pairing, then the PayPal pass again; idempotent). Recategorizing runs `paypal::leave_all_paypal_copies_out_of_budget` over the whole history before its rules, then before and after `pair_all`.
   - Categorization: `categorize::{auto_categorize, enrich, apply, categories_by_slug, ensure_seeded, find_or_create_default}`; it never overrides an assigned category.
