@@ -102,18 +102,6 @@ export interface PropertyValuation {
   adjustments: PropertyAdjustment[]
 }
 
-export interface PropertyValuationHistoryEntry {
-  valuedAt: string
-  estimatedValue: number
-  lowValue: number | null
-  highValue: number | null
-  pricePerSqm: number | null
-  provider: string
-  confidence: ValuationConfidence | null
-  sampleSize: number | null
-  sourceYear: number | null
-}
-
 export interface MemberShare {
   memberId: number
   displayName: string

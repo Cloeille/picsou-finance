@@ -31,6 +31,7 @@ vi.mock('@/features/accounts/hooks', () => ({
   useDeleteHolding: () => idle,
   useUpdateHolding: () => idle,
   useImportTRTransactions: () => idle,
+  useRealEstateSummary: () => ({ data: undefined }),
 }))
 vi.mock('@/components/accounts/usePinToDashboardItem', () => ({
   usePinToDashboardItem: () => ({ label: 'pin-to-home', onClick: () => {} }),

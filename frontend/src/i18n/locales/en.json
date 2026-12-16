@@ -837,7 +837,6 @@
     "shareCount": "Share count",
     "subscriptionPrice": "Subscription price",
     "withdrawalPrice": "Withdrawal price",
-    "withdrawalValue": "Value at withdrawal price",
     "subscriptionHint": "Shown beside the balance, never as the balance. Entry fees sit in this price.",
     "corumFundCode": "CORUM fund code",
     "corumFundHint": "Optional. A CORUM sync links its funds on its own; type a code only to force a link.",
@@ -858,7 +857,6 @@
     "isin": "ISIN",
     "incomplete": "Withdrawal price missing: the previous balance is kept.",
     "position": "Position",
-    "edit": "Edit",
     "save": "Save",
     "summary": {
       "incomplete": "One share still uses its last known balance: the withdrawal price is missing."
@@ -891,7 +889,9 @@
     "seenFund": "Fund found by a sync",
     "seenFundNone": "None — manual entry",
     "seenFundHint": "Fills the name and the fund code, so the next sync updates this account.",
-    "seenFundIgnored": "ignored — picking it syncs it again"
+    "seenFundIgnored": "ignored — picking it syncs it again",
+    "editPosition": "Edit the position",
+    "annualDistributionPerShare": "Annual distribution per share"
   },
   "debt": {
     "borrowedAmount": "Borrowed amount",
@@ -3943,9 +3943,12 @@
     "details": {
       "title": "Characteristics",
       "costBasis": "Total cost",
-      "currentValue": "Current value",
-      "gain": "Gain",
-      "coOwnedNote": "You hold {{percent}} of this property. Totals count only your share."
+      "coOwnedNote": "You hold {{percent}} of this property. Totals count only your share.",
+      "yourShare": "Your share",
+      "gainHelp": "How much more the property is worth than you paid for it, purchase costs included. It is only yours once you sell.",
+      "netHelp": "What is yours: the value of the property minus the loan still to repay.",
+      "surfaceArea": "Living area",
+      "edit": "Edit the characteristics"
     },
     "valuation": {
       "title": "Valuation",
@@ -3980,14 +3983,13 @@
         "GEOCODING_FAILED": "The address could not be located. Check it and try again.",
         "NO_COMPARABLE_DATA": "No comparable transactions in this municipality.",
         "PROVIDER_UNAVAILABLE": "The data service is temporarily unavailable. The previous value is kept."
-      }
+      },
+      "lastValued": "Last estimated on {{date}}",
+      "applied": "The property's value has been updated."
     },
     "financing": {
       "title": "Financing",
-      "gross": "Gross value",
-      "debt": "Outstanding debt",
-      "net": "Net value",
-      "equityShare": "{{pct}} of the property is genuinely yours"
+      "until": "until {{date}}"
     },
     "summary": {
       "net": "Net value",
@@ -3999,15 +4001,12 @@
     },
     "ownership": {
       "title": "Ownership split",
+      "edit": "Edit the split",
       "hint": "Set each member's share. Everyone counts only their own part in their net worth.",
       "total": "Total assigned",
       "overAllocated": "The shares add up to more than 100%.",
       "unassigned": "{{percent}} is assigned to nobody: that part is held outside Picsou and counts towards no one's net worth.",
       "saveError": "Could not save the ownership split"
-    },
-    "chart": {
-      "title": "Estimate over time",
-      "costBasis": "Total cost"
     },
     "adjustments": {
       "NO_ELEVATOR": "High floor without a lift",
@@ -4046,7 +4045,8 @@
       "feesHint": "Fees make up the total cost: gain is measured against that, not against the purchase price alone.",
       "notEstimable": "This property type has no reliable price per m², so its value stays manually entered.",
       "error": "Could not create the property"
-    }
+    },
+    "estimatedValue": "Estimated value"
   },
   "export": {
     "sheet": {

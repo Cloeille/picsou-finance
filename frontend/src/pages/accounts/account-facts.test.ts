@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { TFunction } from 'i18next'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
-import { cardFacts, investmentFacts, monthFlowFacts, nativeBalanceFact } from './account-facts'
+import type { RealEstatePropertyLine } from '@/types/api'
+import { cardFacts, investmentFacts, monthFlowFacts, nativeBalanceFact, propertyFacts } from './account-facts'
 
 // The key, then what was interpolated: enough to see which text and which value were picked.
 const t = ((key: string, opts?: Record<string, unknown>) =>
@@ -67,5 +68,40 @@ describe('cardFacts', () => {
     const hidden = makeMoneyFormatter({ hidden: true, locale })
     const miles = cardFacts(card, '2026-12-16', locale, t, hidden).find((f) => f.id === 'miles')
     expect(miles?.value).not.toMatch(/\d/)
+  })
+})
+
+describe('propertyFacts', () => {
+  const line: RealEstatePropertyLine = {
+    accountId: 11, name: 'Maison', color: '#000000', propertyType: 'HOUSE', category: null, city: null,
+    sharePercent: 100, grossValue: 412_000, outstandingDebt: 168_400, netValue: 243_600,
+    costBasis: 368_800, unrealizedGain: 43_200, surfaceArea: 95, rentalIncome: null,
+    valuationMode: 'ESTIMATED', lastValuedAt: null, lastConfidence: null, loans: [],
+  }
+
+  it('gives the gain over its cost, what is owed and what is left, never the value itself', () => {
+    const { facts, footnote } = propertyFacts(line, t, money)
+    expect(facts.map((f) => f.id)).toEqual(['gain', 'debt', 'equity'])
+    expect(facts[0].percent).toMatch(/^\+11[,.]7/)
+    expect(facts[1].detail).toMatch(/^property\.summary\.debtShare\(41/)
+    expect(facts[2].value).toBe(money.amount(243_600))
+    // The value is the figure above the facts: the gross value is not among them.
+    expect(facts.map((f) => f.value)).not.toContain(money.amount(412_000))
+    expect(footnote).toBeUndefined()
+  })
+
+  it('says what a co-owned share is worth, and that the figures are that share', () => {
+    const { facts, footnote } = propertyFacts({ ...line, sharePercent: 50, grossValue: 206_000 }, t, money)
+    expect(facts[0]).toMatchObject({ id: 'share', value: money.amount(206_000) })
+    expect(footnote).toMatch(/^property\.details\.coOwnedNote\(50/)
+  })
+
+  it('claims no gain without a purchase price, and states the rent and nothing owed when free of loans', () => {
+    const { facts } = propertyFacts({ ...line, costBasis: 0, outstandingDebt: 0, netValue: 412_000, rentalIncome: 1100 }, t, money)
+    expect(facts.map((f) => f.id)).toEqual(['rent'])
+  })
+
+  it('waits for the summary rather than claiming nothing', () => {
+    expect(propertyFacts(undefined, t, money)).toEqual({ facts: [] })
   })
 })

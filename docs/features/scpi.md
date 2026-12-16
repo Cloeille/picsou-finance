@@ -1,6 +1,6 @@
 # Feature: SCPI shares
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -291,6 +291,9 @@ same `ScpiPositionService.save` and never sends a CORUM or Sofidy fund code. See
 - `ScpiSyncSessionPostgresTest#corumSyncCreatesTheAccountOnceAndDoesNotRecreateADeletedOne`
   — the same rules on the real schema
 - `ScpiSyncSummary.test.tsx` — per-fund counts, a run with nothing applied is a warning
+- `ScpiDetailSection.test.tsx` — the position without the value the page already states, a
+  fund code only once a sync set one, the distribution label without its input's unit, the date
+  of entitlement formatted; editing, linking and ignoring a fund
 - `ScpiPositionServiceSyncTest` — a synced share is valued at the withdrawal price, not
   CORUM's displayed figure
 - `RealEstateSummaryServiceTest` — a share stays out of the open-data gross

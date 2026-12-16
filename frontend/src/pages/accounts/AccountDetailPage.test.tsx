@@ -26,6 +26,8 @@ const hooks = vi.hoisted(() => ({
   useLoanSummary: vi.fn(),
   useOwnership: vi.fn(),
   useUpdateOwnership: vi.fn(),
+  // Defaults to nothing loaded: only the property tests give it a line.
+  useRealEstateSummary: vi.fn((): { data: unknown } => ({ data: undefined })),
 }))
 
 vi.mock('@/features/accounts/hooks', async (importOriginal) => {
@@ -51,6 +53,7 @@ vi.mock('@/features/accounts/hooks', async (importOriginal) => {
     useLoanSummary: hooks.useLoanSummary,
     useOwnership: hooks.useOwnership,
     useUpdateOwnership: hooks.useUpdateOwnership,
+    useRealEstateSummary: hooks.useRealEstateSummary,
   }
 })
 
@@ -467,7 +470,9 @@ describe('AccountDetailPage loan ownership editor', () => {
     expect(hooks.useOwnership).toHaveBeenCalledWith(7)
     expect(screen.getByText('property.ownership.title')).toBeInTheDocument()
     expect(screen.getByText('Alice')).toBeInTheDocument()
-    expect(screen.getByText('common.save')).toBeInTheDocument()
+    // The split is read on the page; changing it opens a dialog with its own Save.
+    expect(screen.getByRole('button', { name: 'property.ownership.edit' })).toBeInTheDocument()
+    expect(screen.queryByText('common.save')).not.toBeInTheDocument()
   })
 
   it('renders the editor read-only for a co-owner when the debt details fail', () => {
@@ -475,7 +480,7 @@ describe('AccountDetailPage loan ownership editor', () => {
     renderLoanPage()
 
     expect(screen.getByText('property.ownership.title')).toBeInTheDocument()
-    expect(screen.queryByText('common.save')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'property.ownership.edit' })).not.toBeInTheDocument()
   })
 })
 
@@ -957,8 +962,8 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
     }
   })
 
-  it('leads a loan, a property and a loan to a relative with their own section, without a balance card or a ledger', () => {
-    for (const type of ['LOAN', 'REAL_ESTATE', 'PEER_LOAN'] as const) {
+  it('leads a loan and a loan to a relative with their own section, without a balance card or a ledger', () => {
+    for (const type of ['LOAN', 'PEER_LOAN'] as const) {
       hooks.useAccount.mockReturnValue({ data: { ...PER_ACCOUNT, type, cashBalance: null }, isLoading: false })
       transactionsListProps.last = null
       const { unmount } = renderPath('/accounts/42')
@@ -967,5 +972,28 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
       expect(transactionsListProps.last).toBeNull()
       unmount()
     }
+  })
+
+  it('leads a property with its estimated value and the figures of its line, without a ledger', () => {
+    hooks.useAccount.mockReturnValue({ data: { ...PER_ACCOUNT, type: 'REAL_ESTATE', cashBalance: null }, isLoading: false })
+    hooks.useRealEstateSummary.mockReturnValue({
+      data: {
+        properties: [{
+          accountId: PER_ACCOUNT.id, sharePercent: 100, grossValue: 412_000, outstandingDebt: 168_400,
+          netValue: 243_600, costBasis: 368_800, unrealizedGain: 43_200, rentalIncome: null, loans: [],
+        }],
+      },
+    })
+    transactionsListProps.last = null
+    renderPath('/accounts/42')
+
+    // "Balance" called a house's value what a bank account holds.
+    expect(screen.getByText('property.estimatedValue')).toBeInTheDocument()
+    expect(screen.queryByText('accounts.balance')).not.toBeInTheDocument()
+    expect(fact('gain')).not.toBeNull()
+    expect(fact('equity')).not.toBeNull()
+    expect(transactionsListProps.last).toBeNull()
+    // Only a property's page asks for the real-estate summary.
+    expect(hooks.useRealEstateSummary).toHaveBeenLastCalledWith(true)
   })
 })

@@ -48,7 +48,7 @@ describe('ScpiDetailSection fund links', () => {
     render(<ScpiDetailSection account={account} />)
     expect(screen.getByText('FUND-42')).toBeInTheDocument()
     expect(screen.getByText('DY')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'scpi.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'scpi.editPosition' }))
     expect(screen.getByLabelText('scpi.corumFundCode')).toHaveValue('FUND-42')
     expect(screen.getByLabelText('scpi.sofidyFundCode')).toHaveValue('DY')
     fireEvent.change(screen.getByLabelText('scpi.shareCount'), { target: { value: '12' } })
@@ -69,7 +69,7 @@ describe('ScpiDetailSection fund links', () => {
     render(<ScpiDetailSection account={{
       ...account, scpi: { ...account.scpi!, corumFundCode: null, sofidyFundCode: null, louveFundCode: null },
     }} />)
-    fireEvent.click(screen.getByRole('button', { name: 'scpi.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'scpi.editPosition' }))
     fireEvent.change(screen.getByLabelText('scpi.corumFundCode'), { target: { value: ' FUND-99 ' } })
     fireEvent.change(screen.getByLabelText('scpi.sofidyFundCode'), { target: { value: ' DY ' } })
     fireEvent.click(screen.getByRole('button', { name: 'scpi.save' }))
@@ -86,7 +86,7 @@ describe('ScpiDetailSection fund links', () => {
 
   it.each(['corumFundCode', 'sofidyFundCode', 'louveFundCode'] as const)('detaches %s with an explicit empty string', async (field) => {
     render(<ScpiDetailSection account={account} />)
-    fireEvent.click(screen.getByRole('button', { name: 'scpi.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'scpi.editPosition' }))
     fireEvent.change(screen.getByLabelText(`scpi.${field}`), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: 'scpi.save' }))
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({
@@ -112,7 +112,7 @@ describe('ScpiDetailSection fund links', () => {
     render(<ScpiDetailSection account={{ ...account, isOwner: false }} />)
     expect(screen.getByText('FUND-42')).toBeInTheDocument()
     expect(screen.getByText('DY')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'scpi.edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'scpi.editPosition' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'scpi.ignoreFund' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'scpi.save' })).not.toBeInTheDocument()
     expect(mutateAsync).not.toHaveBeenCalled()
@@ -120,20 +120,20 @@ describe('ScpiDetailSection fund links', () => {
 
   it('starts a new edit from the latest synced position, not stale or cancelled values', () => {
     const { rerender } = render(<ScpiDetailSection account={account} />)
-    fireEvent.click(screen.getByRole('button', { name: 'scpi.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'scpi.editPosition' }))
     fireEvent.change(screen.getByLabelText('scpi.corumFundCode'), { target: { value: 'CANCELLED' } })
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
     rerender(<ScpiDetailSection account={{
       ...account, scpi: { ...account.scpi!, corumFundCode: 'FUND-99', shareCount: 12 },
     }} />)
-    fireEvent.click(screen.getByRole('button', { name: 'scpi.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'scpi.editPosition' }))
     expect(screen.getByLabelText('scpi.corumFundCode')).toHaveValue('FUND-99')
     expect(screen.getByLabelText('scpi.shareCount')).toHaveValue('12')
   })
 
   it('removes an open form when ownership becomes read-only', () => {
     const { rerender } = render(<ScpiDetailSection account={account} />)
-    fireEvent.click(screen.getByRole('button', { name: 'scpi.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'scpi.editPosition' }))
     rerender(<ScpiDetailSection account={{ ...account, isOwner: false }} />)
     expect(screen.queryByRole('button', { name: 'scpi.save' })).not.toBeInTheDocument()
     expect(mutateAsync).not.toHaveBeenCalled()
@@ -141,18 +141,19 @@ describe('ScpiDetailSection fund links', () => {
 
   it('disables save unless the amount and the frequency are both set or both empty', async () => {
     render(<ScpiDetailSection account={account} />)
-    fireEvent.click(screen.getByRole('button', { name: 'scpi.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'scpi.editPosition' }))
     const save = screen.getByRole('button', { name: 'scpi.save' })
-    expect(save).toBeEnabled()
+    expect(save).not.toHaveAttribute('aria-disabled')
     expect(screen.getByText('scpi.annualDistributionHint')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('scpi.annualDistribution'), { target: { value: '' } })
-    expect(save).toBeDisabled()
+    // Astryx keeps a disabled button focusable: aria-disabled, and the click is withheld.
+    expect(save).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(save)
     expect(mutateAsync).not.toHaveBeenCalled()
 
     chooseSelectOption(screen.getByLabelText('scpi.distributionFrequency'), '')
-    expect(save).toBeEnabled()
+    expect(save).not.toHaveAttribute('aria-disabled')
     fireEvent.click(save)
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({
       id: 42,
@@ -162,6 +163,23 @@ describe('ScpiDetailSection fund links', () => {
         dividendPolicy: 'REINVEST',
       }),
     }))
+  })
+
+  it('leaves the value to the page and states only what is set', () => {
+    render(<ScpiDetailSection account={{
+      ...account, scpi: { ...account.scpi!, corumFundCode: null, sofidyFundCode: null, louveFundCode: null },
+    }} />)
+    // Shares times the withdrawal price is the figure at the head of the page.
+    expect(screen.queryByText('scpi.withdrawalValue')).not.toBeInTheDocument()
+    expect(screen.queryByText(/8[\s\u202f.,]?800/)).not.toBeInTheDocument()
+    // A provider code no sync has set is not a row of dashes.
+    expect(screen.queryByText('scpi.corumFundCode')).not.toBeInTheDocument()
+    expect(screen.queryByText('—')).not.toBeInTheDocument()
+    // The amount carries its unit; the form's "(€)" label is for its input.
+    expect(screen.getByText('scpi.annualDistributionPerShare')).toBeInTheDocument()
+    // A date as the reader writes it, not the API's ISO string.
+    expect(screen.queryByText('2026-02-01')).not.toBeInTheDocument()
+    expect(screen.getByText('scpi.jouissanceDate').nextElementSibling).toHaveTextContent(/2026/)
   })
 
   it('masks share count when privacy mode hides amounts', () => {

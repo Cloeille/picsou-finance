@@ -159,20 +159,35 @@ curves of the same estimate and listed an empty ledger and monthly statements un
   `MoreMenu`: "Pin to Home" or "Unpin from Home" (`usePinToDashboardItem`; a co-owner has it too,
   as pinning is the viewer's own display), "Monthly snapshots" (not on a loan to a relative) and
   "Delete", both the owner's. The pin was a star button of its own whose fill alone said its state.
-- **Summary card.** Cash, investment, SCPI and card accounts open on `AccountsSummaryCard`, the
+- **Summary card.** Cash, investment, SCPI, card and property accounts open on `AccountsSummaryCard`, the
   Accounts page's card: the figure under its name, its curve over a period from the account's own
   line of `GET /api/history` (1200 months, filtered by the period instead of fetched again), and
   its facts (`account-facts.ts`). An investment account's are its gain and what went in, from the
   same history, and its cash or euro fund; an SCPI has none, being its own basis; a card's are its
   statement, due date, kind and miles, the date with its month abbreviated so two facts share a
-  phone's row. A converted account adds its balance in its own currency. The card's name, colour
-  dot and type badge are gone: the title already says them.
+  phone's row. A property's figure is its "Estimated value" and its facts (`propertyFacts`) come
+  from its line of the real-estate summary, share-weighted in euros as on the Accounts page: the
+  gain over its cost, what is still owed and its share of the value, the net value, the rent, and
+  for a co-owned property what the share is worth, with a footnote saying the figures are that
+  share. A converted account adds its balance in its own currency. The card's name, colour dot and
+  type badge are gone: the title already says them.
 - **No curve for a saw.** A current account's balance rises with each pay and falls through the
   month, and a card's debt resets on each statement: `drawsBalanceCurve` leaves their curve, period
   and change out, and a current account shows instead what came in and went out this month
   (`monthFlows`), counted in the account's currency once its ledger holds a transaction.
-- **Own section first.** A property, a loan and a loan to a relative open on their own section,
-  which holds their figures and their one curve, without a ledger or statements.
+- **Own section first.** A loan and a loan to a relative open on their own section, which holds
+  their figures and their one curve, without a ledger or statements. A property has no ledger
+  either; under its summary come its loans (`PropertyFinancingCard`, a link each, a balance only
+  when there are several, since one would be the "still owed" above), how its value is estimated
+  (`PropertyValuationCard`: typed by the owner, or the last estimate's date and reliability, and
+  "Re-estimate"), its characteristics and its owners. The estimate used to be stated three times
+  and drawn twice, the second curve from the monthly valuations.
+- **Ownership.** `OwnershipEditor` lists who holds the property or the loan and in what share;
+  "Edit" opens the split in an Astryx `Dialog` with its own Save. The form used to sit open on the
+  page with a Save of its own. Shares are written by `formatShare`: "100 %", "33,3 %".
+- **SCPI position.** The shares, the two prices, the dividends and the distribution, in an Astryx
+  `MetadataList`; the value at the withdrawal price is the figure above and is not repeated, a
+  provider's fund code shows only once a sync set one, and the date of entitlement is formatted.
 - **Order.** The summary, an assurance-vie's contract figures, the positions, the dividends, the
   realised gains, then the ledger.
 - **Positions and realised gains.** Tables whose columns follow the card's width
@@ -329,7 +344,7 @@ A property holds nothing, so `AccountService.valuation()` falls back to
 `invested = currentBalance` and the snapshot's `pnl` is structurally 0 — the Immobilier filter
 showed a total and no gain line for exactly that reason. Its real basis is the purchase price plus
 every acquisition fee, already on the wire as `RealEstateMetadataResponse.costBasis`, and already
-what the Real estate facts and `PropertyValuationChart` measure against.
+what the Real estate facts and a property's own gain measure against.
 
 `frontend/src/features/accounts/pnl.ts` substitutes it. Two pure helpers, used for the summary
 card's gain:
@@ -545,10 +560,13 @@ AccountsPage
 - `frontend/src/pages/accounts/AccountDetailPage.test.tsx` — Edit beside the title and the pin,
   statements and delete in the menu, a co-owner left the pin only; an investment account's value
   from its whole history with its gain beside what went in; a current account's month in and out
-  instead of a curve, none without a transaction, its ledger by month; a loan, a property and a
-  loan to a relative without a summary card or a ledger; the livret tabs from `?tab=`.
+  instead of a curve, none without a transaction, its ledger by month; a loan and a loan to a
+  relative without a summary card or a ledger; a property under its estimated value with its line's
+  figures and no ledger, the real-estate summary asked for on its page only; the livret tabs from
+  `?tab=`; the loan's split read on the page and changed from "Edit".
   `account-template.test.ts` checks each type's template, the curves left out and the month's
-  sums; `account-facts.test.ts` each fact; `AccountsSummaryCard.test.tsx` a card without a curve;
+  sums; `account-facts.test.ts` each fact, a property's without its value, with its share when
+  co-owned, without a gain when it has no purchase price; `AccountsSummaryCard.test.tsx` a card without a curve;
   `usePinToDashboardItem.test.tsx` the pin's label, call, error and wait.
 - `frontend/src/pages/accounts/summary-facts.test.ts` — what is owed and its share of buildings and
   shares together, the net value, both left out without a loan, a property without a purchase

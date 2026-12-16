@@ -1173,22 +1173,6 @@ handlers.set(key('GET', '/real-estate/summary'), () => ({
   }],
 }))
 
-handlers.set(key('GET', '/real-estate/11/valuations'), () => {
-  const points = [395000, 398000, 401500, 404000, 407500, 409000, 412000]
-  return points.map((value, i) => ({
-    valuedAt: monthStartFromToday(i - (points.length - 1)),
-    estimatedValue: value,
-    lowValue: Math.round(value * 0.88),
-    highValue: Math.round(value * 1.14),
-    pricePerSqm: Math.round(value / 95),
-    provider: 'CEREMA_DV3F',
-    confidence: 'HIGH',
-    sampleSize: 1048,
-    sourceYear: 2025,
-  })).reverse()
-})
-handlers.set(key('GET', '/real-estate/:id/valuations'), () => [])
-
 handlers.set(key('POST', '/accounts/11/valuation/refresh'), () => ({
   status: 'OK',
   mode: 'ESTIMATED',
