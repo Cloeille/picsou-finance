@@ -1,5 +1,6 @@
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type {
+  Account,
   CicSessionStatus,
   DeletedAccount,
   PeerLoanDetail,
@@ -386,46 +387,46 @@ handlers.set(key('PUT', '/accounts/display-order'), (config) => {
 // SCPI funds seen by a sync: the demo has no CORUM/Sofidy/Louve Invest connection.
 handlers.set(key('GET', '/scpi/funds'), () => [])
 
-// Account CRUD
-for (const account of mockAccounts.filter(account => account.type === 'SCPI')) {
-  handlers.set(key('PUT', `/accounts/${account.id}/scpi`), config => {
-    const data: ScpiPositionRequest = JSON.parse(config.data || '{}')
-    const current = _demoAccounts.find(a => a.id === account.id)!
-    const withdrawalValue = data.withdrawalPriceEur == null ? null : data.shareCount * data.withdrawalPriceEur
-    const scpi: ScpiPosition = {
-      isin: data.isin?.trim() || null,
-      managementCompany: data.managementCompany?.trim() || null,
-      corumFundCode: data.corumFundCode == null ? current.scpi?.corumFundCode ?? null : data.corumFundCode.trim() || null,
-      sofidyFundCode: data.sofidyFundCode == null ? current.scpi?.sofidyFundCode ?? null : data.sofidyFundCode.trim() || null,
-      louveFundCode: data.louveFundCode == null ? current.scpi?.louveFundCode ?? null : data.louveFundCode.trim() || null,
-      shareCount: data.shareCount,
-      subscriptionPriceEur: data.subscriptionPriceEur ?? null,
-      withdrawalPriceEur: data.withdrawalPriceEur ?? null,
-      withdrawalValueEur: withdrawalValue,
-      dividendPolicy: data.dividendPolicy ?? 'CASH',
-      jouissanceDate: data.jouissanceDate ?? null,
-      // Fund-code rule: a missing field leaves the stored value.
-      // Null clears, because a number has no blank string the way a fund code does.
-      annualDistributionPerShareEur: data.annualDistributionPerShareEur === undefined
-        ? current.scpi?.annualDistributionPerShareEur ?? null
-        : data.annualDistributionPerShareEur,
-      distributionFrequency: data.distributionFrequency === undefined
-        ? current.scpi?.distributionFrequency ?? null
-        : data.distributionFrequency,
-      valuationStatus: withdrawalValue == null ? 'PRICE_INCOMPLETE' : 'OK',
-    }
-    _demoAccounts = _demoAccounts.map(a => a.id === account.id ? {
-      ...a, scpi,
-      currentBalance: withdrawalValue ?? a.currentBalance,
-      currentBalanceEur: withdrawalValue ?? a.currentBalanceEur,
-    } : a)
-    return scpi
-  })
-}
+// Account CRUD. Any SCPI account, the fixture's or one added by hand, takes a position.
+handlers.set(key('PUT', '/accounts/:id/scpi'), (config, { id }) => {
+  const data: ScpiPositionRequest = JSON.parse(config.data || '{}')
+  const current = _demoAccounts.find(a => a.id === Number(id) && a.type === 'SCPI')
+  if (!current) return {}
+  const withdrawalValue = data.withdrawalPriceEur == null ? null : data.shareCount * data.withdrawalPriceEur
+  const scpi: ScpiPosition = {
+    isin: data.isin?.trim() || null,
+    managementCompany: data.managementCompany?.trim() || null,
+    corumFundCode: data.corumFundCode == null ? current.scpi?.corumFundCode ?? null : data.corumFundCode.trim() || null,
+    sofidyFundCode: data.sofidyFundCode == null ? current.scpi?.sofidyFundCode ?? null : data.sofidyFundCode.trim() || null,
+    louveFundCode: data.louveFundCode == null ? current.scpi?.louveFundCode ?? null : data.louveFundCode.trim() || null,
+    shareCount: data.shareCount,
+    subscriptionPriceEur: data.subscriptionPriceEur ?? null,
+    withdrawalPriceEur: data.withdrawalPriceEur ?? null,
+    withdrawalValueEur: withdrawalValue,
+    dividendPolicy: data.dividendPolicy ?? 'CASH',
+    jouissanceDate: data.jouissanceDate ?? null,
+    // Fund-code rule: a missing field leaves the stored value.
+    // Null clears, because a number has no blank string the way a fund code does.
+    annualDistributionPerShareEur: data.annualDistributionPerShareEur === undefined
+      ? current.scpi?.annualDistributionPerShareEur ?? null
+      : data.annualDistributionPerShareEur,
+    distributionFrequency: data.distributionFrequency === undefined
+      ? current.scpi?.distributionFrequency ?? null
+      : data.distributionFrequency,
+    valuationStatus: withdrawalValue == null ? 'PRICE_INCOMPLETE' : 'OK',
+  }
+  _demoAccounts = _demoAccounts.map(a => a.id === current.id ? {
+    ...a, scpi,
+    currentBalance: withdrawalValue ?? a.currentBalance,
+    currentBalanceEur: withdrawalValue ?? a.currentBalanceEur,
+  } : a)
+  return scpi
+})
 
+// An account made by hand joins the list, so the page the form opens next can read it back.
 handlers.set(key('POST', '/accounts'), (config) => {
   const body = JSON.parse(config.data || '{}')
-  return {
+  const account = {
     id: Date.now(),
     name: body.name ?? 'New Account',
     type: body.type ?? 'CHECKING',
@@ -437,8 +438,14 @@ handlers.set(key('POST', '/accounts'), (config) => {
     isManual: body.isManual ?? true,
     color: body.color ?? '#6366f1',
     ticker: body.ticker ?? null,
+    logoUrl: null,
+    logoKey: null,
     createdAt: new Date().toISOString(),
-  }
+    isOwner: true,
+    hidden: false,
+  } as Account
+  _demoAccounts = [..._demoAccounts, account]
+  return account
 })
 handlers.set(key('PUT', '/accounts/1'), (config) => {
   const body = JSON.parse(config.data || '{}')
@@ -912,6 +919,10 @@ handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
     }
   })
 })
+
+// An account the demo did not ship (one added by hand) has no ledger yet: an empty list, not
+// the adapter's {} fallback, which the ledger cannot iterate.
+handlers.set(key('GET', '/accounts/:id/transactions'), () => [])
 
 // Account details: transactions for all accounts
 for (let i = 1; i <= mockAccounts.length; i++) {

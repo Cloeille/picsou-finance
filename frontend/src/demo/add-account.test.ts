@@ -48,3 +48,19 @@ describe('demo accounts added and hidden from Add account', () => {
     expect((await call<Account[]>('GET', '/accounts')).some((a) => a.id === first.id)).toBe(true)
   })
 })
+
+describe('demo account added by hand', () => {
+  it('keeps it, opens it on an empty ledger, and stores the SCPI position it is given', async () => {
+    const created = await call<Account>('POST', '/accounts', { data: { name: 'Example SCPI', type: 'SCPI', currency: 'EUR', isManual: true } })
+
+    expect((await call<Account[]>('GET', '/accounts')).some((a) => a.id === created.id)).toBe(true)
+    // The ledger iterates what it gets: the adapter's {} fallback crashed the account page.
+    expect(await call('GET', `/accounts/${created.id}/transactions`)).toEqual([])
+
+    await call('PUT', `/accounts/${created.id}/scpi`, { data: { shareCount: 10, withdrawalPriceEur: 880, dividendPolicy: 'CASH' } })
+    expect(await call<Account>('GET', `/accounts/${created.id}`)).toMatchObject({
+      currentBalanceEur: 8800,
+      scpi: { shareCount: 10, withdrawalPriceEur: 880, valuationStatus: 'OK' },
+    })
+  })
+})
