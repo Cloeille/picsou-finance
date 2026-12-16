@@ -61,9 +61,9 @@ test.describe('Connections page', () => {
     })
 
     const previewButton = page.getByRole('button', { name: "Prévisualiser l'import" })
-    const currencyInput = page.getByLabel('Devise du QIF (ISO 4217)')
+    const currencyInput = page.getByLabel('Devise du compte')
     await expect(currencyInput).toBeVisible()
-    await expect(page.getByLabel('Mot de passe du fichier (si nécessaire)')).toHaveCount(0)
+    await expect(page.getByLabel('Mot de passe du fichier')).toHaveCount(0)
     await expect(previewButton).toBeDisabled()
 
     await currencyInput.fill('ABC')
@@ -76,22 +76,22 @@ test.describe('Connections page', () => {
       mimeType: 'application/octet-stream',
       buffer: Buffer.from('synthetic HomeBank backup fixture'),
     })
-    await expect(page.getByLabel('Mot de passe du fichier (si nécessaire)')).toBeVisible()
-    await expect(page.getByLabel('Devise du QIF (ISO 4217)')).toHaveCount(0)
+    await expect(page.getByLabel('Mot de passe du fichier')).toBeVisible()
+    await expect(page.getByLabel('Devise du compte')).toHaveCount(0)
 
     await fileInput.setInputFiles({
       name: 'sample.qif',
       mimeType: 'text/plain',
       buffer: qif,
     })
-    await expect(page.getByLabel('Devise du QIF (ISO 4217)')).toHaveValue('')
-    await expect(page.getByLabel('Mot de passe du fichier (si nécessaire)')).toHaveCount(0)
+    await expect(page.getByLabel('Devise du compte')).toHaveValue('')
+    await expect(page.getByLabel('Mot de passe du fichier')).toHaveCount(0)
   })
 
   test('should show the disconnected Fortuneo panel without a contract error', async ({ page }) => {
     await page.getByRole('link', { name: 'Fortuneo', exact: true }).click()
 
-    await expect(page.getByText('Aucune session active')).toBeVisible()
+    // With no session the panel opens on its sign-in form, which says so: no "no session" line.
     await expect(page.getByLabel('Identifiant')).toBeVisible()
     await expect(page.getByText(/Invalid input|syncStatus|ZodError/)).toHaveCount(0)
   })
@@ -101,7 +101,6 @@ test.describe('Connections page', () => {
 
     await expect(page.locator('#lbp-customer-id')).toBeVisible()
     await expect(page.getByLabel('Identifiant', { exact: true })).toBeVisible()
-    await expect(page.getByText('Aucune session active')).toBeVisible()
   })
 
   // Each connector is a page of its own: its address names it, and Back returns to the list.

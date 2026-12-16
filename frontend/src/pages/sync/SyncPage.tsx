@@ -61,12 +61,12 @@ const PANELS: Record<Exclude<SyncConnectorId, 'banks'>, LazyExoticComponent<Comp
 }
 
 /**
- * Connectors whose page is one panel: a sign-in, or a file import (Finary, HomeBank). The panel has
- * no box of its own: on the page it sits in a card, as it sits in the add-account dialog, and keeps
- * a form's width. The other pages are lists that bring their own cards.
+ * Connectors whose page is one panel: a sign-in, or a file import (Actual Budget, Finary, HomeBank).
+ * The panel has no box of its own: on the page it sits in a card, as it sits in the add-account
+ * dialog, and keeps a form's width. The other pages are lists that bring their own cards.
  */
 const SIGN_IN_PANELS = new Set<SyncConnectorId>([
-  'amex', 'amundi', 'banque-populaire', 'bnp', 'bourse-direct', 'bourso', 'caisse-epargne', 'cic', 'cmes',
+  'actual', 'amex', 'amundi', 'banque-populaire', 'bnp', 'bourse-direct', 'bourso', 'caisse-epargne', 'cic', 'cmes',
   'corum', 'degiro', 'finary', 'fortuneo', 'homebank', 'ibkr', 'lbp', 'louve', 'natixis', 'premiere-brique', 'revolut',
   'simplefin', 'sofidy', 'tr', 'wise', 'yomoni',
 ])
