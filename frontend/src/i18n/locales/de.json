@@ -2133,7 +2133,7 @@
     "remoteView": {
       "screen": "Remote-Browser",
       "input": "Tastatureingabe",
-      "placeholder": "Hier tippen, um zu schreiben",
+      "placeholder": "Hier tippen",
       "scrollUp": "Nach oben scrollen",
       "scrollDown": "Nach unten scrollen",
       "backspace": "Rücktaste",
@@ -2177,8 +2177,8 @@
       "webview": {
         "remoteWaiting": "Melde dich im Browser unten an.",
         "hint": "Melde dich direkt im offiziellen American Express Portal in einem eigenen Fenster an. Picsou sieht deine Zugangsdaten nie.",
-        "connect": "Bei American Express anmelden",
-        "reconnect": "American Express erneut verbinden",
+        "connect": "Bei Amex anmelden",
+        "reconnect": "Amex erneut verbinden",
         "waiting": "Melde dich im gerade geöffneten American Express-Fenster an…",
         "waitingHint": "Gib deine Zugangsdaten ein und schließe die zweistufige Bestätigung direkt auf der Website von American Express ab. Das Fenster schließt sich automatisch nach der Anmeldung.",
         "fetching": "Angemeldet — Konten werden abgerufen…"

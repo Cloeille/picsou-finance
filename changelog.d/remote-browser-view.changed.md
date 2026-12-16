@@ -1,0 +1,1 @@
+- The remote browser used to sign in to American Express shows its connection state over the screen, keeps its title readable on a phone, and names the card Amex on its sign-in button so the label is not cut.

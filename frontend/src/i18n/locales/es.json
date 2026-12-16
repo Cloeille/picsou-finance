@@ -2133,7 +2133,7 @@
     "remoteView": {
       "screen": "Navegador remoto",
       "input": "Entrada de teclado",
-      "placeholder": "Toca aquí para escribir",
+      "placeholder": "Escribe aquí",
       "scrollUp": "Desplazar hacia arriba",
       "scrollDown": "Desplazar hacia abajo",
       "backspace": "Retroceso",
@@ -2177,8 +2177,8 @@
       "webview": {
         "remoteWaiting": "Inicia sesión en el navegador de abajo.",
         "hint": "Inicia sesión directamente en el portal oficial de American Express en una ventana dedicada. Picsou nunca ve tus credenciales.",
-        "connect": "Conectar con American Express",
-        "reconnect": "Reconectar American Express",
+        "connect": "Conectar con Amex",
+        "reconnect": "Reconectar Amex",
         "waiting": "Inicia sesión en la ventana de American Express que se acaba de abrir…",
         "waitingHint": "Introduce tus credenciales y completa la verificación en dos pasos directamente en el sitio de American Express. La ventana se cerrará automáticamente al terminar.",
         "fetching": "Sesión iniciada — recuperando tus cuentas…"

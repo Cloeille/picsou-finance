@@ -2692,7 +2692,7 @@
     "remoteView": {
       "screen": "Remote browser",
       "input": "Keyboard input",
-      "placeholder": "Tap here to type",
+      "placeholder": "Type here",
       "scrollUp": "Scroll up",
       "scrollDown": "Scroll down",
       "backspace": "Backspace",
@@ -2736,8 +2736,8 @@
       "webview": {
         "remoteWaiting": "Sign in in the browser below.",
         "hint": "Sign in directly on the official American Express portal in a dedicated window. Picsou never sees your credentials.",
-        "connect": "Sign in to American Express",
-        "reconnect": "Reconnect American Express",
+        "connect": "Sign in to Amex",
+        "reconnect": "Reconnect Amex",
         "waiting": "Sign in using the American Express window that just opened…",
         "waitingHint": "Enter your credentials and complete two-step verification directly on American Express’s site. The window closes automatically once signed in.",
         "fetching": "Signed in — fetching your accounts…"

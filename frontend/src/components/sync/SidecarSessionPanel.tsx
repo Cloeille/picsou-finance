@@ -571,10 +571,13 @@ export function SidecarSessionPanel({
                 className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-3"
                 style={{ height: HEADER_PX }}
               >
-                <DialogPrimitive.Title className="truncate font-heading text-sm font-medium">
+                {/* Two lines fit the bar: the instruction is read whole, and Cancel keeps its size. */}
+                <DialogPrimitive.Title className="line-clamp-2 min-w-0 font-heading text-sm font-medium">
                   {t(key("webview.remoteWaiting"))}
                 </DialogPrimitive.Title>
-                <Button type="button" label={t("common.cancel")} variant="secondary" size="sm" onClick={cancelWebviewLogin} />
+                <span className="shrink-0">
+                  <Button type="button" label={t("common.cancel")} variant="secondary" size="sm" onClick={cancelWebviewLogin} />
+                </span>
               </div>
               <RemoteBrowserView processId={webviewProcessId} wsPath={remoteViewPath} />
             </DialogPrimitive.Content>

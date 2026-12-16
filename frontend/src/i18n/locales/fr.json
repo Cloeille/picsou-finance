@@ -2692,7 +2692,7 @@
     "remoteView": {
       "screen": "Navigateur distant",
       "input": "Saisie au clavier",
-      "placeholder": "Touchez ici pour taper",
+      "placeholder": "Taper ici",
       "scrollUp": "Défiler vers le haut",
       "scrollDown": "Défiler vers le bas",
       "backspace": "Effacer",
@@ -2736,8 +2736,8 @@
       "webview": {
         "remoteWaiting": "Connectez-vous dans le navigateur ci-dessous.",
         "hint": "Connectez-vous directement sur le portail officiel American Express dans une fenêtre dédiée. Picsou ne voit jamais vos identifiants.",
-        "connect": "Se connecter sur American Express",
-        "reconnect": "Reconnecter American Express",
+        "connect": "Se connecter sur Amex",
+        "reconnect": "Reconnecter Amex",
         "waiting": "Connectez-vous dans la fenêtre American Express qui vient de s’ouvrir…",
         "waitingHint": "Saisissez vos identifiants et validez la vérification en deux étapes directement sur le site American Express. La fenêtre se fermera automatiquement une fois la connexion établie.",
         "fetching": "Connexion réussie, récupération de vos comptes…"
