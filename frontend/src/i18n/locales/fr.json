@@ -39,7 +39,8 @@
       "KB": "{{value}} Ko",
       "MB": "{{value}} Mo",
       "GB": "{{value}} Go"
-    }
+    },
+    "undo": "Annuler"
   },
   "nav": {
     "dashboard": "Accueil",
@@ -231,7 +232,7 @@
     "filterTo": "Au",
     "allAccounts": "Tous les comptes",
     "allCategories": "Toutes les catégories",
-    "empty": "Aucune transaction sur cette période.",
+    "empty": "Aucune opération sur cette période.",
     "error": "Impossible de charger les transactions.",
     "viewAll": "Voir toutes les transactions",
     "deleteTitle": "Supprimer la transaction",
@@ -1177,7 +1178,8 @@
       "ytd": "Année",
       "prev": "Période précédente",
       "next": "Période suivante",
-      "label": "Période"
+      "label": "Période",
+      "dates": "Dates"
     },
     "asset": {
       "current": "Comptes courants",
@@ -1393,7 +1395,8 @@
       "outgoing": "Sortie",
       "incomeGroup": "Revenus",
       "expenseGroup": "Dépenses",
-      "automate": "Automatiser"
+      "automate": "Automatiser",
+      "transferGroup": "Épargne et virements"
     },
     "category": {
       "title": "Catégories",
@@ -1481,6 +1484,25 @@
       "toReview": "À classer",
       "toReviewCount_one": "{{count}} opération à classer",
       "toReviewCount_other": "{{count}} opérations à classer"
+    },
+    "operations": {
+      "date": "Date",
+      "operation": "Opération",
+      "amount": "Montant",
+      "categoryOf": "Catégorie de {{label}}",
+      "count_one": "{{count}} opération",
+      "count_other": "{{count}} opérations",
+      "selected_one": "{{count}} sélectionnée",
+      "selected_other": "{{count}} sélectionnées",
+      "total": "Total",
+      "clearSelection": "Tout désélectionner",
+      "bulkActions": "Actions sur la sélection",
+      "fileAs": "Classer dans…",
+      "filed": "{{label}} classée dans {{category}}",
+      "filedMany_one": "{{count}} opération classée dans {{category}}",
+      "filedMany_other": "{{count}} opérations classées dans {{category}}",
+      "undone": "Classement annulé",
+      "showMore": "Afficher {{count}} de plus"
     }
   },
   "addAccount": {
