@@ -2,7 +2,8 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import { setupLocale } from './helpers'
 
 // Cards are narrowest in the two-column grids at 768px and 1024px, where the sidebar takes a
-// third of the screen, and on phones. Names there must be shown in full rather than cut with an
+// third of the screen, and on phones. The account pages are checked there too: their header
+// sets the title beside up to three buttons. Names there must be shown in full rather than cut with an
 // ellipsis, amounts must stay inside their card and off other text, and a donut must shrink to
 // its card rather than lose its sides. French labels are the longest the app ships, so the checks
 // run in French.
@@ -22,8 +23,8 @@ async function expectWhole(text: Locator) {
 }
 
 /**
- * Text in <main> that a card cuts or that is drawn over other text, one "text (cut)" or
- * "a / b (overlap)" entry each.
+ * Text in <main> that a card cuts, that is drawn over other text or that a too narrow column
+ * squeezes, one "text (cut)", "a / b (overlap)" or "text (squeezed)" entry each.
  *
  * Cut: the text's line boxes reach past an ancestor that clips them, the way a card with
  * `overflow: hidden` hides what spills out. An element that clips its own text on purpose
@@ -33,6 +34,10 @@ async function expectWhole(text: Locator) {
  * Overlap: the line boxes of two elements' own text cross by more than 40% of the shorter line.
  * A line box spans the font's whole ascent and descent, so neighbouring lines of a tall face touch
  * without any glyph meeting; a real overlap covers most of a line.
+ *
+ * Squeezed: the text runs over three lines or more and none of them is 64px wide, a word or two a
+ * line, the way a title crushed by its row's buttons ends up a letter a line. Lines hidden by
+ * `line-clamp` still count, since the layout breaks them all the same.
  */
 function textProblems(page: Page) {
   return page.locator('main').evaluate((main) => {
@@ -69,11 +74,15 @@ function textProblems(page: Page) {
     }
     const problems: string[] = []
     for (const el of leaves) {
-      if (getComputedStyle(el).overflowX !== 'visible') continue
       const range = document.createRange()
       range.selectNodeContents(el)
       const rects = [...range.getClientRects()].filter((r) => r.width > 0)
       if (rects.length === 0) continue
+      // Fragments on one line share a top within a few pixels (a badge, a different font size).
+      const tops = rects.map((r) => r.top).sort((a, b) => a - b)
+      const lineCount = tops.filter((top, i) => i === 0 || top - tops[i - 1] > 4).length
+      if (lineCount >= 3 && Math.max(...rects.map((r) => r.width)) < 64) problems.push(`${label(el)} (squeezed)`)
+      if (getComputedStyle(el).overflowX !== 'visible') continue
       const left = Math.min(...rects.map((r) => r.left))
       const right = Math.max(...rects.map((r) => r.right))
       let lo = -Infinity
@@ -177,6 +186,13 @@ test.describe('Two-column cards at 768px', () => {
     })
   }
 
+  test('holding names keep their room beside the value', async ({ page }) => {
+    await open(page, '/')
+    const name = page.getByRole('main').getByRole('listitem').getByText('iShares Core S&P 500', { exact: true })
+    await name.scrollIntoViewIfNeeded()
+    await expectTextWhole(page, name)
+  })
+
   test('asset classes in the budget allocation are shown in full', async ({ page }) => {
     await open(page, '/budget/envelopes')
     for (const name of ['Comptes courants', 'Épargne', 'Investissement']) {
@@ -197,6 +213,32 @@ test.describe('Two-column cards at 768px', () => {
   test('the contributors podium fits the page', async ({ page }) => {
     await open(page, '/settings/contributors')
     await expectTextWhole(page, page.getByRole('list', { name: 'Les trois premiers contributeurs' }))
+  })
+
+  test('the instance settings fit their cards', async ({ page }) => {
+    await open(page, '/settings')
+    await page.getByRole('main').getByRole('tab', { name: 'Espace et système', exact: true }).click()
+    await expectTextWhole(page, page.getByRole('main').getByText("Gérer les réglages de l'instance Picsou", { exact: true }))
+  })
+
+  // Demo accounts, by id: a PEA with three header buttons and a current account.
+  for (const [path, title] of [['/accounts/2', 'PEA BoursoBank'], ['/accounts/4', 'Compte Courant BNP']]) {
+    test(`the title of ${title} keeps its room beside its buttons`, async ({ page }) => {
+      await open(page, path)
+      const heading = page.getByRole('heading', { level: 1, name: title })
+      await expectWhole(heading)
+      await expectTextWhole(page, heading)
+    })
+  }
+
+  test('the loan figures fit their cards', async ({ page }) => {
+    await open(page, '/accounts/15')
+    await expectTextWhole(page, page.getByRole('main').getByText('Synthèse', { exact: true }))
+  })
+
+  test('the repayments of a loan to a relative keep their dates whole', async ({ page }) => {
+    await open(page, '/accounts/17')
+    await expectTextWhole(page, page.getByRole('main').getByText('Prêté', { exact: true }))
   })
 })
 
@@ -227,6 +269,11 @@ test.describe('Two-column cards at 1024px', () => {
   test('the real-estate gain fits its card', async ({ page }) => {
     await open(page, '/')
     await expectTextWhole(page, page.getByRole('main').getByText('Plus-value', { exact: true }))
+  })
+
+  test('the credit card figures fit their card', async ({ page }) => {
+    await open(page, '/accounts/12')
+    await expectTextWhole(page, page.getByRole('main').getByText('Montant à payer', { exact: true }))
   })
 })
 

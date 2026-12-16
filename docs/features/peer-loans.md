@@ -1,6 +1,6 @@
 # Feature: Peer loans (receivables between individuals)
 
-> Last updated: 2026-11-12
+> Last updated: 2026-12-16
 > Status: ✅ v1 implemented. See
 > [the ADR](../decisions/2026-11-05-peer-loans-receivable.md).
 
@@ -295,7 +295,9 @@ not a side effect of a payment.
 ### Frontend
 
 - `components/peer-loan/PeerLoanDetailSection.tsx` renders in `AccountDetailPage` where
-  `LoanDetailSection` does for `LOAN`:
+  `LoanDetailSection` does for `LOAN`. Its figure grids and repayment rows read the section's
+  width (container queries), so a repayment's date keeps its line beside the amount and buttons
+  when the sidebar narrows the page:
   - "Loan summary" card (the borrower is already the page title), with the lent → expected
     back period: lent / repaid (%) / remaining / accrued interest / written off; "capital
     repaid" is hidden when it is 0 on a written-off loan;

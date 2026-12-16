@@ -1,6 +1,6 @@
 # Feature: Accounts Overview (PnL & balance history charts + summary card + asset type filters)
 
-> Last updated: 2026-11-29
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -11,6 +11,11 @@ The Accounts page (`/accounts`) shows a grid of account cards. Users need a visu
 ### Header actions
 
 The `PageHeader` actions container wraps its buttons (`flex flex-wrap items-center gap-2`, matching `AccountDetailPage`) so Export data, Add account, Reorder, and tab-specific buttons wrap onto multiple rows on narrow mobile viewports instead of overflowing a single line.
+
+The buttons sit beside the title only once the header itself is 40rem wide (a container query on
+`PageHeader`); below that they go under it. A viewport breakpoint put them beside the title from
+640px, and from 768px the sidebar leaves the content column about 420px: an account page's three
+buttons (pin, edit, more) then crushed its title to a letter a line.
 
 ### Account card anatomy
 
