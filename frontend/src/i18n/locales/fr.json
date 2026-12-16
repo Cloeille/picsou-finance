@@ -1457,10 +1457,8 @@
   },
   "addAccount": {
     "title": "Ajouter un compte",
+    "searchPlaceholder": "Rechercher un établissement",
     "manual": "Manuel",
-    "exchangeConnected": "Plateforme connectée !",
-    "walletConnected": "Portefeuille suivi !",
-    "trConnected": "Trade Republic connecté !",
     "desc": {
       "banks": "Connectez vos banques européennes en toute sécurité via Open Banking.",
       "exchanges": "Synchronisez vos plateformes d'échange crypto (Binance, Kraken, Meria et OKX).",
@@ -1490,12 +1488,28 @@
       "lbp": "Compte courant, Livret A et LEP à La Banque Postale",
       "bnp": "Synchronisez vos comptes courants, votre épargne et vos placements BNP Paribas ou Hello bank!."
     },
-    "categories": {
-      "all": "Tout",
-      "banks": "Banques",
-      "investing": "Bourse et épargne",
-      "crypto": "Crypto",
-      "manual": "Patrimoine et saisie manuelle"
+    "manualSource": "Saisie manuelle",
+    "otherWays": "Autres façons d'ajouter",
+    "searchEuropeanBanks": "Chercher « {{query}} » parmi les banques européennes",
+    "stepsLabel": "Étapes de l'ajout",
+    "steps": {
+      "source": "Établissement",
+      "connect": "Connexion",
+      "accounts": "Comptes"
+    },
+    "authorize": {
+      "title": "Autoriser l'accès à {{bank}}",
+      "redirect": "Picsou vous emmène sur le site de {{bank}} pour autoriser la lecture de vos comptes. Vous vous y connectez : Picsou ne voit jamais vos identifiants.",
+      "scope": "Picsou lit vos comptes courants, et vos livrets quand la banque les partage. Ajoutez vos PEA et assurances-vie avec leur propre connexion ou à la main.",
+      "continue": "Continuer vers {{bank}}"
+    },
+    "chooseAccounts": {
+      "title": "Vos comptes",
+      "intro": "Choisissez les comptes à afficher. Un compte masqué reste synchronisé, sans apparaître à l'écran.",
+      "looking": "Recherche des comptes ajoutés…",
+      "none": "Aucun nouveau compte pour le moment. S'il en reste à importer, ils apparaîtront dans Comptes une fois synchronisés.",
+      "show": "Afficher {{name}}",
+      "done": "Terminer"
     }
   },
   "sync": {
@@ -1543,17 +1557,17 @@
       "notConfigured": "Enable Banking n'est pas encore configuré. Activez-le dans Administration (onglet Banques et intégrations) pour rechercher et connecter vos banques.",
       "notConfiguredMember": "Enable Banking n'est pas encore configuré. Demandez à l'administrateur de Picsou de l'activer pour rechercher et connecter vos banques.",
       "configureEnableBanking": "Configurer",
-      "searchPlaceholder": "Ex. : BNP Paribas...",
+      "searchPlaceholder": "Ex. : BNP Paribas",
       "searchError": "Impossible de rechercher les banques pour le moment.",
       "connected": "Connexions actives",
       "noConnections": "Aucune connexion bancaire",
+      "noResults": "Aucune banque de ce nom dans ce pays.",
       "connect": "Connecter",
       "retry": "Réessayer",
       "reconnect": "Se reconnecter à la banque",
       "delete": "Supprimer",
       "deleteConfirm": "Supprimer cette connexion bancaire ?",
       "callbackCompleting": "Récupération des comptes...",
-      "callbackDone": "Comptes synchronisés !",
       "callbackError": "Erreur de synchronisation",
       "noAccountsError": "Enable Banking a autorisé la connexion mais n'a partagé aucun compte. En mode restreint, Enable Banking ne renvoie que les comptes liés dans le Control Panel Enable Banking à l'application configurée pour cette instance Picsou (un compte Enable Banking séparé ne fonctionne pas ; pour les comptes personnels d'autres membres, un accès production non restreint auprès d'Enable Banking est nécessaire). Liez les comptes éligibles puis reconnectez-vous. Cela peut aussi arriver si aucun compte n'a été sélectionné sur l'écran de consentement de la banque.",
       "restrictedModeNote": "En mode restreint, seuls les comptes liés dans le Control Panel Enable Banking à l'application configurée par l'administrateur Picsou sont accessibles ici.",
@@ -1565,7 +1579,8 @@
       "wiseJarsFailed": "La dernière synchronisation de vos Jars Wise a échoué.",
       "wiseJarsOpen": "Ouvrir Wise Jars",
       "proBadge": "Pro",
-      "proBadgeTitle": "Compte professionnel : cette banque est réservée aux professionnels."
+      "proBadgeTitle": "Compte professionnel : cette banque est réservée aux professionnels.",
+      "proDescription": "Comptes professionnels"
     },
     "tr": {
       "title": "Trade Republic",
@@ -4047,7 +4062,7 @@
       "EXTRA_BATHROOMS": "Plusieurs salles de bain"
     },
     "add": {
-      "source": "Immobilier",
+      "source": "Bien immobilier",
       "title": "Ajouter un bien immobilier",
       "action": "Ajouter un bien",
       "submit": "Créer le bien",

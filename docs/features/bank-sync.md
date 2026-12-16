@@ -1,6 +1,6 @@
 # Feature: Bank Sync
 
-> Last updated: 2026-12-14
+> Last updated: 2026-12-16
 
 > **Status (1.3.0).** Enable Banking is the only provider. The Powens adapter of
 > the Java backend was experimental and untested, and was not carried over to the
@@ -306,10 +306,11 @@ offers it — so every retail bank behaves exactly as before — otherwise the
 bank's first declared type, passed through verbatim rather than coerced to
 `business`, so an unrecognised provider value can't turn into an `/auth` the API
 rejects. The resolved type is carried on `InstitutionData.psuType`, surfaced in
-both bank pickers as a **Pro** badge, and echoed back on `/auth`. The badge is
+both bank pickers (a **Pro** badge on the Connections page, a "Business accounts"
+line under the name in the Add account dialog), and echoed back on `/auth`. The mark is
 keyed on `business` exactly, not on "not `personal`": the pass-through above means
 an unrecognised value can reach the picker, and it is not evidence that the bank is
-a professional one — so it renders unbadged.
+a professional one — so it stays unmarked.
 
 **Institution id format.** The id is an opaque round-trip token the client never
 parses, so the PSU type rides along inside it rather than as a second field the
@@ -713,7 +714,9 @@ SyncController.initiate() --> SyncService --> BankConnectorPort.initiateConnecti
         |
         v
 User authorizes in browser --> redirect to /sync/callback?code=xxx&state=yyy
-        |                      (frontend POSTs code + state to /api/sync/complete;
+        |                      (frontend POSTs code + state to /api/sync/complete,
+        |                       then lists the accounts it returns with a switch each
+        |                       and goes to /accounts on Done;
         |                       the requisition is resolved by its stored state nonce;
         |                       http::finish_login_completions runs it as its own task,
         |                       so it ends even when the phone's browser drops it, #920)
@@ -839,14 +842,15 @@ Because the text fields (Application ID + Redirect URI) live in Postgres while t
 - `EnableBankingAccountDataTest` -- card resources (type, nature per `details` token, name order, `legacyName`, `XXX` currency); a current account keeps its type and name order; a whole session shaped like a redacted live Boursorama capture (three current accounts, immediate cards with a lone `OTHR`, a deferred card with `OTHR` and `XPCD`)
 - `SyncServiceTest` -- unit tests for upsert logic, retry flow, checkpoint ordering on fetch/upsert failures, and logo matching for both the current and the legacy institution id format
 - `RequisitionLifecycleWriterTest` -- session/nonce transitions and `REQUIRES_NEW` propagation invariant
-- `AddAccountModal.test.tsx` -- the Pro badge shows for a business-only institution, and not for a retail one nor for an unrecognised PSU type
+- `AddAccountModal.test.tsx` -- the "Business accounts" line shows for a business-only institution, and not for a retail one nor for an unrecognised PSU type; the bank's link is asked for only after the authorize screen's Continue
 - `EnableBankingConfigProviderTest` -- DB/env resolution precedence, and `keyId()` falling back to the Application ID vs honoring an explicitly-configured value
 - `EnableBankingBankConnectorTest` -- JWT build / institution search against a mocked provider, plus the pure catalog helpers: `resolvePsuType` (business-only banks, the Swan regression), `toInstitutions` (composite id, de-duplication, country fallback) and `parseInstitutionId` (three-segment, legacy two-segment, unexpected PSU segment)
 - `BankConnectorPortTest` -- `parseInstitutionId` cases (name+country, three-segment id with a PSU type, blank country segment, no separator, name containing `"::"`, `null` input)
 - `SyncControllerTest` -- `GET /countries` returns the service result; rate-limit-exceeded returns 429 without calling the service; `/countries` and `/initiate` use independent buckets
 - `ReportConnectorIssueButton.test.tsx` (frontend) -- prefilled GitHub URL contains only connector id, typed error code, app version, and runtime; free-text bank errors and PII are dropped; dialog shows exact prefilled text with no network calls; hidden in demo mode; wired on sidecar panels and Enable Banking failed rows
 - `BankCountrySelect.test.tsx` (frontend) -- loading fallback (no error shown), live options with default-country-first ordering, `onChange` on selection, visible error on a failed fetch with no prior data, visible error on an empty-but-successful response, error suppressed when stale-but-real data is still shown during a failed background refetch, snap-to-first-available when the current value isn't in the loaded list
-- `InstitutionSearch.test.tsx` (frontend) -- the not-configured notice replaces the countries error and the search error (admin link, member wording), and a transient countries error is rendered full-width
+- `InstitutionSearch.test.tsx` (frontend) -- the not-configured notice replaces the countries error and the search error (admin link, member wording), a transient countries error is rendered full-width, the restricted-mode note shows to an administrator only, and an empty search says no bank of that name serves the country
+- `BankSyncTab.test.tsx` (frontend) -- back from the bank, only the accounts it shared are listed with their switches, and Done goes to Accounts
 - `AdminControllerTest` -- `getSettings` reads the resolved provider; `updateEnableBanking` delegates the 2-arg writer
 - `IntegrationsServiceTest` -- `isEffectivelyEnabled` = stored flag OR detected config (env/DB/session presence)
 - Manual integration testing against real provider APIs

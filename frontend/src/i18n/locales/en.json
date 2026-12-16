@@ -1457,10 +1457,8 @@
   },
   "addAccount": {
     "title": "Add account",
+    "searchPlaceholder": "Search for an institution",
     "manual": "Manual",
-    "exchangeConnected": "Exchange connected!",
-    "walletConnected": "Wallet tracked!",
-    "trConnected": "Trade Republic connected!",
     "desc": {
       "banks": "Connect your banks via OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
@@ -1490,12 +1488,28 @@
       "lbp": "Current account, Livret A and LEP at La Banque Postale",
       "bnp": "Current accounts, savings, securities and life insurance at BNP Paribas or Hello bank!"
     },
-    "categories": {
-      "all": "All",
-      "banks": "Banks",
-      "investing": "Brokerage & Savings",
-      "crypto": "Crypto",
-      "manual": "Wealth & Manual"
+    "manualSource": "Manual entry",
+    "otherWays": "Other ways to add",
+    "searchEuropeanBanks": "Search European banks for “{{query}}”",
+    "stepsLabel": "Steps to add an account",
+    "steps": {
+      "source": "Institution",
+      "connect": "Connection",
+      "accounts": "Accounts"
+    },
+    "authorize": {
+      "title": "Allow access to {{bank}}",
+      "redirect": "Picsou takes you to {{bank}}'s website to allow it to read your accounts. You sign in there: Picsou never sees your credentials.",
+      "scope": "Picsou reads your current accounts, and your savings accounts when the bank shares them. Add a PEA or a life insurance policy through its own connection or by hand.",
+      "continue": "Continue to {{bank}}"
+    },
+    "chooseAccounts": {
+      "title": "Your accounts",
+      "intro": "Choose the accounts to show. A hidden account keeps syncing without appearing on screen.",
+      "looking": "Looking for the new accounts…",
+      "none": "No new account for now. Any still being imported will appear in Accounts once synced.",
+      "show": "Show {{name}}",
+      "done": "Done"
     }
   },
   "sync": {
@@ -1543,17 +1557,17 @@
       "notConfigured": "Enable Banking is not configured yet. Set it up in Administration (Banks & integrations) to search and connect your banks.",
       "notConfiguredMember": "Enable Banking is not configured yet. Ask your Picsou administrator to set it up so you can search and connect your banks.",
       "configureEnableBanking": "Configure",
-      "searchPlaceholder": "e.g. BNP Paribas...",
+      "searchPlaceholder": "e.g. BNP Paribas",
       "searchError": "Unable to search banks right now.",
       "connected": "Active connections",
       "noConnections": "No bank connections",
+      "noResults": "No bank by that name in this country.",
       "connect": "Connect",
       "retry": "Retry",
       "reconnect": "Reconnect to bank",
       "delete": "Remove",
       "deleteConfirm": "Remove this bank connection?",
       "callbackCompleting": "Fetching accounts...",
-      "callbackDone": "Accounts synced!",
       "callbackError": "Sync error",
       "noAccountsError": "Enable Banking authorized the connection but shared no accounts. In restricted mode, Enable Banking only returns accounts linked in the Enable Banking Control Panel to the application configured for this Picsou instance (a separate Enable Banking account will not work, and syncing other members' personal accounts requires lifting the restriction with Enable Banking). Link eligible accounts there, then reconnect. This can also happen if no account was selected on the bank's consent screen.",
       "restrictedModeNote": "In restricted mode, only accounts linked in the Enable Banking Control Panel to the application configured by the Picsou administrator are accessible here.",
@@ -1565,7 +1579,8 @@
       "wiseJarsFailed": "The last sync of your Wise Jars failed.",
       "wiseJarsOpen": "Open Wise Jars",
       "proBadge": "Pro",
-      "proBadgeTitle": "Business account — this bank only serves professional customers"
+      "proBadgeTitle": "Business account — this bank only serves professional customers",
+      "proDescription": "Business accounts"
     },
     "tr": {
       "title": "Trade Republic",
@@ -4047,7 +4062,7 @@
       "EXTRA_BATHROOMS": "More than one bathroom"
     },
     "add": {
-      "source": "Real estate",
+      "source": "Property",
       "title": "Add a property",
       "action": "Add a property",
       "submit": "Create property",

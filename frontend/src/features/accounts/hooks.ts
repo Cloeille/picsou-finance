@@ -844,11 +844,17 @@ export function usePriceHistory(ticker: string | null, months: number, range: st
   })
 }
 
-export function useAllAccounts() {
+/**
+ * Every account, the hidden ones included. `refetchInterval` lets a screen poll while it waits
+ * for accounts a connection is still importing; the query is shared, so the poll refreshes every
+ * reader of the list.
+ */
+export function useAllAccounts({ refetchInterval }: { refetchInterval?: number | false } = {}) {
   return useQuery({
     queryKey: ['accounts', 'all'],
     queryFn: accountsApi.listAll,
     staleTime: QUERY_STALE_TIMES.accounts,
+    refetchInterval,
   })
 }
 

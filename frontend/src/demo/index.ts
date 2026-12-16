@@ -294,7 +294,24 @@ let _demoDeletedAccounts: DeletedAccount[] = [
   },
 ]
 
-handlers.set(key('GET', '/accounts'), () => _demoAccounts)
+// The real API leaves hidden accounts out unless asked: the add-account flow and the hidden
+// accounts list ask, every other screen does not.
+handlers.set(key('GET', '/accounts'), (config) =>
+  config.params?.includeHidden ? _demoAccounts : _demoAccounts.filter(a => !a.hidden))
+handlers.set(key('PUT', '/accounts/:id/visibility'), (config, { id }) => {
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : {}
+  const accountId = Number(id)
+  _demoAccounts = _demoAccounts.map(a => a.id === accountId ? { ...a, hidden: body.hidden === true } : a)
+  return _demoAccounts.find(a => a.id === accountId)
+})
+// An account a demo connector creates joins the mutable list, so the add-account flow finds it
+// at its last step and the Accounts page shows it, as a real connection would.
+function addDemoAccount<T extends { id: number }>(account: T): T {
+  const created = { hidden: false, listPosition: null, listCollapsed: false, isOwner: true, ...account }
+  _demoAccounts = [..._demoAccounts, created as unknown as (typeof _demoAccounts)[number]]
+  handlers.set(key('GET', `/accounts/${account.id}`), () => _demoAccounts.find(a => a.id === account.id))
+  return account
+}
 handlers.set(key('GET', '/accounts/deleted'), () => _demoDeletedAccounts)
 handlers.set(key('POST', '/accounts/:id/restore'), (_config, { id }) => {
   const accountId = Number(id)
@@ -1394,7 +1411,7 @@ handlers.set(key('POST', '/sync/initiate'), () => ({
 
 // Sync - complete (real backend: POST /api/sync/complete with { code, state })
 handlers.set(key('POST', '/sync/complete'), () => ([
-  { id: 100, name: 'Demo Bank Account', type: 'CHECKING' as const, provider: 'Demo Bank', currency: 'EUR', currentBalance: 5000, currentBalanceEur: 5000, lastSyncedAt: new Date().toISOString(), isManual: false, color: '#3b82f6', ticker: null, createdAt: new Date().toISOString() }
+  addDemoAccount({ id: Date.now(), name: 'Demo Bank Account', type: 'CHECKING' as const, provider: 'Demo Bank', currency: 'EUR', currentBalance: 5000, currentBalanceEur: 5000, lastSyncedAt: new Date().toISOString(), isManual: false, color: '#3b82f6', ticker: null, logoUrl: null, logoKey: null, createdAt: new Date().toISOString() })
 ]))
 
 // Sync - retry
@@ -1914,9 +1931,9 @@ handlers.set(key('DELETE', '/tr/session'), () => null)
 handlers.set(key('POST', '/crypto/exchange'), (config) => {
   const body = JSON.parse(config.data || '{}')
   const provider = body.type ?? 'BINANCE'
-  return {
+  return addDemoAccount({
     id: Date.now(), name: provider, type: 'CRYPTO' as const, provider, currency: 'EUR', currentBalance: 0, currentBalanceEur: 0, lastSyncedAt: null, isManual: false, color: '#f59e0b', ticker: null, logoUrl: null, logoKey: null, createdAt: new Date().toISOString()
-  }
+  })
 })
 
 // Crypto exchange - sync (one route per mockExchangeStatuses entry: an unmapped route resolves
@@ -1929,8 +1946,8 @@ handlers.set(key('DELETE', '/crypto/exchange/1'), () => null)
 handlers.set(key('DELETE', '/crypto/exchange/2'), () => null)
 
 // Crypto wallet - add
-handlers.set(key('POST', '/crypto/wallet'), () => ({
-  id: Date.now(), name: 'ETH Wallet', type: 'CRYPTO' as const, provider: null, currency: 'ETH', currentBalance: 0, currentBalanceEur: 0, lastSyncedAt: null, isManual: false, color: '#8b5cf6', ticker: 'ETH', createdAt: new Date().toISOString()
+handlers.set(key('POST', '/crypto/wallet'), () => addDemoAccount({
+  id: Date.now(), name: 'ETH Wallet', type: 'CRYPTO' as const, provider: null, currency: 'ETH', currentBalance: 0, currentBalanceEur: 0, lastSyncedAt: null, isManual: false, color: '#8b5cf6', ticker: 'ETH', logoUrl: null, logoKey: null, createdAt: new Date().toISOString()
 }))
 
 // Crypto wallet - sync

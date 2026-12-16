@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { useAppStore } from '@/stores/app-store'
@@ -25,7 +25,7 @@ vi.mock('@/lib/api-client', () => ({
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en', resolvedLanguage: 'en' } }),
 }))
 
 const { BankSyncTab } = await import('./BankSyncTab')
@@ -495,7 +495,41 @@ describe('BankSyncTab authorized empty session (#752)', () => {
     expect(bannerText).toBeInTheDocument()
     const bannerContent = bannerText.closest('[data-slot="card-content"]')
     expect(bannerContent).toHaveClass('flex-col', 'sm:flex-row')
-    expect(screen.queryByText('sync.banks.callbackDone')).not.toBeInTheDocument()
+    expect(screen.queryByText('addAccount.chooseAccounts.title')).not.toBeInTheDocument()
+  })
+
+  it('lists the accounts the bank shared once back from it, then goes to Accounts', async () => {
+    const shared = { id: 7, name: 'Shared account', type: 'CHECKING', currency: 'EUR', currentBalance: 12, hidden: false }
+    apiGet.mockImplementation((url: string) => {
+      if (url === '/sync/status') return Promise.resolve({ data: [] })
+      if (url === '/accounts') return Promise.resolve({ data: [{ id: 3, name: 'Older account', type: 'CHECKING', currency: 'EUR', currentBalance: 1, hidden: false }, shared] })
+      return Promise.reject(new Error(`Unexpected GET ${url}`))
+    })
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/sync/complete') return Promise.resolve({ data: [shared] })
+      return Promise.reject(new Error(`Unexpected POST ${url}`))
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <MemoryRouter initialEntries={['/sync/callback?code=eb-code&state=eb-state']}>
+        <QueryClientProvider client={client}>
+          <Routes>
+            <Route path="/accounts" element={<p>accounts-page</p>} />
+            <Route path="*" element={<BankSyncTab />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    // Only what this connection brought, not every account the member already had.
+    expect(await screen.findByRole('switch', { name: 'addAccount.chooseAccounts.show' })).toBeChecked()
+    expect(screen.getByText('Shared account')).toBeInTheDocument()
+    expect(screen.queryByText('Older account')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'addAccount.chooseAccounts.done' }))
+    expect(await screen.findByText('accounts-page')).toBeInTheDocument()
   })
 
   it.each(Object.entries({ fr, en, de, es }))(
