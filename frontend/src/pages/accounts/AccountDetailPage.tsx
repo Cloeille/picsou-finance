@@ -43,6 +43,7 @@ import { PropertyDetailSection } from '@/components/property/PropertyDetailSecti
 import { ScpiDetailSection } from '@/components/scpi/ScpiDetailSection'
 import { LifeContractSection } from '@/components/accounts/LifeContractSection'
 import { AccountDividendsSection } from '@/components/dividends/AccountDividendsSection'
+import { ASSET_GROUP_OF } from '@/features/accounts/asset-groups'
 import { usePinToDashboardItem } from '@/components/accounts/usePinToDashboardItem'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
@@ -525,6 +526,7 @@ export function AccountDetailPage() {
             <HoldingsTable
               key={`holdings-${accountId}`}
               holdings={holdings}
+              countsInCoins={account != null && ASSET_GROUP_OF[account.type] === 'CRYPTO'}
               onSelect={(h) => setSelectedTicker(h.ticker)}
               onEdit={canManageHoldings ? setEditingHolding : undefined}
               onClassify={canManageHoldings ? setClassifyingHolding : undefined}
