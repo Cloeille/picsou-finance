@@ -506,6 +506,9 @@ When a sidecar connector (`SidecarSessionPanel`, `BpceSessionPanel`, `BoursoPane
 - Before opening GitHub, a dialog shows the exact `title` and `body` text that will be prefilled. Picsou sends nothing itself; the primary action is a plain `target="_blank"` link to `https://github.com/Cloeille/picsou-finance/issues/new` with `title` and `body` query parameters (no `.github/ISSUE_TEMPLATE` exists on `release/1.4.0`).
 - Only four strictly allowlisted technical fields are included (`frontend/src/lib/connector-report.ts`): the canonical connector id (e.g. `bourso`, `enable-banking`), the typed error code (from the `SidecarErrorCode` / typed connector code allowlist, falling back to `UNKNOWN` or `SYNC_FAILED`), the frontend build version (`APP_VERSION`), and the runtime (`desktop` or `web`). Any free-text bank error message, account name, institution name, amount, IBAN, or username is excluded.
 - The action is hidden in demo mode.
+- The trigger is an Astryx button (secondary, or a ghost icon with a tooltip on dense rows) and
+  the preview an Astryx dialog. The dialog stays open when the link is followed: closing it would
+  unmount the anchor before the browser or the desktop WebView has opened GitHub.
 
 ### Account type detection
 
