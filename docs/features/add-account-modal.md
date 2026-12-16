@@ -116,7 +116,7 @@ Banking misconfiguration stay in the modal instead of sending the whole app to
 
 ### Currency field (validation & display resilience)
 
-The manual `AccountForm` currency field is a **curated `<select>`** (not free text), sourced from
+The manual `AccountForm` currency field is a **curated, searchable Astryx `Selector`** (not free text), sourced from
 `SUPPORTED_CURRENCIES` in `frontend/src/lib/constants.ts`. Option labels are rendered live with
 `Intl.DisplayNames` (locale-aware, e.g. "EUR — Euro"), so the list stays codes-only. When editing an
 account whose code isn't in the curated list (a legacy or previously-invalid value), that code is
@@ -152,6 +152,36 @@ account card displays the neutral color avatar fallback.
 It never blocks on the search. An unconfigured or failing catalog simply shows no Enable Banking
 suggestions, and the typed or picked name is saved as before.
 
+The suggestions open under the field they complete, an Astryx `List` whose rows show the logo,
+the name and the country (or "insurer"), and the list scrolls into view as it appears, since the
+form scrolls inside its dialog. When the provider covers more than one country, a **Country**
+field sits beside the bank field (under it on a phone). It is an Astryx `Selector` fed by
+`useBankCountryOptions` (`frontend/src/features/sync/bank-countries.ts`), the hook behind
+`BankCountrySelect`: a Radix select's list would open behind the Astryx dialog, out of reach.
+
+### The form itself
+
+`AccountForm` is an Astryx `Dialog` (640 px, `purpose="form"`) around `DialogForm`, the same
+frame as the other forms of the redesign (see `docs/conventions/frontend.md`):
+
+- **Types grouped as the Accounts page groups them**: the type `Selector` has one section per
+  asset group (`ASSET_GROUP_ORDER`, titled with `accounts.filters.*`) and a search, so "Livret A"
+  is found under the savings books rather than in a list of twenty-three.
+- **Fields on two columns**, one under the other on a phone: currency and balance, bank and
+  country, the loan's amounts and dates; the ticker takes half a row.
+- **Errors on the field they concern.** Amounts are typed as text and read like every amount in
+  Picsou (`parseAmount`: a comma or a point, spaces allowed); a negative amount, a rate outside
+  0 to 100 %, a missing or over-long name each say so under their field, and the first field in
+  error takes the focus.
+- **A refused save is said in the form**, which stays open with what was typed: creation
+  (`AddAccountModal`) and edit (`AccountDetailPage`) pass the formatted API error as `error`.
+  Creation errors used to be silent. A loan whose account was created but whose terms were not
+  saved closes anyway (saving again would create a second account) and says, in a toast, that the
+  terms can be entered from the loan's page.
+- **No colour field.** Accounts are drawn neutral in the redesigned screens, so the colour picker
+  went; the form carries the stored colour through unchanged.
+- The manual entry's dialog is titled "Add account", like the modal it comes from.
+
 ### Account type labels
 
 `ACCOUNT_TYPES` and `accountTypeLabelKey()` (`frontend/src/lib/constants.ts`) are the only
@@ -177,7 +207,7 @@ without one. The modal does not redirect there: all wizards are inline.
 |--------|-----|----------------------|
 | Flows live in `components/sync/` and are shared with the tabs | One copy to fix; `variant` props keep each screen's look | A modal-only copy of each flow (what this replaced) |
 | `InputOTP` for TR PIN and verification code | shadcn component, consistent UX for digit-only inputs | Regular password input |
-| `AccountForm` reused for manual | Already existed, handles validation and color picking | Inline form in the modal |
+| `AccountForm` reused for manual | Already existed, handles validation; one form for create and edit | Inline form in the modal |
 | Per-wizard error state (no global overlay) | Global `isPending` unmounts the wizard, losing error state (React no-op on unmounted setter) | Global `onPending` callback |
 | `mutation.isPending` on buttons for loading | Keeps the wizard mounted throughout; spinner is inline on the submit button | Parent-level overlay |
 
@@ -214,7 +244,9 @@ assurance-vie and carries an opening date.
 - `frontend/src/lib/utils.test.ts` — `formatCurrency` regression case: an invalid code does not throw
   and the raw code appears in the output (issue #9).
 - `frontend/src/features/sync/connector-catalog.test.ts` — locale parity for all catalog keys, search parity between SyncPage and AddAccountModal, case-insensitive `"ibkr"` and alias keyword matching, the dialog's groups and the order of "Other ways".
-- `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic, exchange, bank and Finary wizard cases; every panel connector goes to the Accounts step with only its new account, and Done closes; the switch's immediate move and its revert on failure; the wait for accounts still importing; the grouped list, descriptions on "Other ways" only, the European bank search row, the authorize screen before any link request, the stepper's step, reopening at the list, focus on open with a mouse and on a phone, the desktop app's unavailable rows.
+- `frontend/src/components/shared/AddAccountModal.test.tsx` — Trade Republic, exchange, bank and Finary wizard cases; every panel connector goes to the Accounts step with only its new account, and Done closes; the switch's immediate move and its revert on failure; the wait for accounts still importing; the grouped list, descriptions on "Other ways" only, the European bank search row, the authorize screen before any link request, the stepper's step, reopening at the list, focus on open with a mouse and on a phone, the desktop app's unavailable rows; the manual entry keeps what was typed and says a refused creation in the form, and closes on a loan whose terms failed to save, with the toast that says where to enter them.
+- `frontend/src/components/shared/AccountForm.test.tsx` — the bank picked or typed, the types grouped by asset group, a Gulf currency, a card's amount owed, the insurer list, the manual and take-over cases, a balance typed with a comma, a negative balance, a missing or too-long name and a rate above 100 % each said on their field, and the error the caller passes shown in the open form.
+- `frontend/src/pages/accounts/AccountDetailPage.test.tsx` (`edit form`) — a refused edit is given to the open form, and forgotten once it closes.
 - `frontend/src/components/shared/AddAccountWizards.test.tsx` — the bank link is followed only when it is `https:`, and only after Continue; Back from the authorize screen returns to the search.
 - `frontend/src/demo/add-account.test.ts` — a demo connection adds its account to the list, and a hidden account leaves the list unless `includeHidden` asks for it.
 - `frontend/e2e/add-account-source-list.spec.ts` — in four languages at 375, 768 and 1280 px: every row's arrow at the same place inside the dialog, no cut text, no sideways scroll, and the dialog keeps its height while the search narrows the list.

@@ -28,7 +28,7 @@
     "next": "Next",
     "close": "Close",
     "today": "Today",
-    "currency": "EUR",
+    "currency": "Currency",
     "category": "Category",
     "done": "Done",
     "labelColon": "{{label}}:",
@@ -437,6 +437,13 @@
       "amountInvalid": "Enter an amount other than zero.",
       "priceInvalid": "Enter a price of zero or more.",
       "feesInvalid": "Fees cannot be negative."
+    },
+    "form": {
+      "nameRequired": "Enter a name.",
+      "nameTooLong": "100 characters at most.",
+      "amountInvalid": "Enter an amount of zero or more.",
+      "rateInvalid": "Enter a rate between 0 and 100.",
+      "scpiInEuros": "An SCPI is tracked in euros."
     }
   },
   "analysis": {
@@ -1544,7 +1551,6 @@
   "addAccount": {
     "title": "Add account",
     "searchPlaceholder": "Search for an institution",
-    "manual": "Manual",
     "desc": {
       "banks": "Connect your banks via OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
@@ -1596,7 +1602,8 @@
       "none": "No new account for now. Any still being imported will appear in Accounts once synced.",
       "show": "Show {{name}}",
       "done": "Done"
-    }
+    },
+    "loanTermsFailed": "The loan was created, but its terms were not saved: enter them from its page."
   },
   "sync": {
     "failure": {

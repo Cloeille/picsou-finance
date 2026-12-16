@@ -1,15 +1,20 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { Selector } from '@astryxdesign/core/Selector'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { Bank } from '@phosphor-icons/react'
 import type { AccountType } from '@/types/api'
-import { Input } from '@/components/ui/input'
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar'
-import { BankCountrySelect, DEFAULT_BANK_COUNTRY } from '@/components/shared/BankCountrySelect'
-import { useBankCountries, useSearchInstitutions } from '@/features/sync/hooks'
+import { DEFAULT_BANK_COUNTRY, useBankCountryOptions } from '@/features/sync/bank-countries'
+import { useSearchInstitutions } from '@/features/sync/hooks'
 import { INSURER_ACCOUNT_TYPES, matchInsurerProviders } from '@/lib/provider-logos'
 
 interface BankPickerProps {
-  id?: string
+  /** The field's label: "Bank", or "Lender" on a loan. */
+  label: string
+  isOptional?: boolean
   /** The bank's name — what is stored on the account as `provider`. */
   value: string
   placeholder?: string
@@ -51,7 +56,7 @@ function normalizeName(value: string): string {
  * empty, failed or unconfigured catalog simply means no catalog suggestions, exactly the
  * behaviour this field had before. See `docs/features/bank-logos.md`.
  */
-export function BankPicker({ id, value, placeholder, accountType, onChange }: BankPickerProps) {
+export function BankPicker({ label, isOptional, value, placeholder, accountType, onChange }: BankPickerProps) {
   const { t } = useTranslation()
   const [country, setCountry] = useState(DEFAULT_BANK_COUNTRY)
   // Suggestions are dismissed on pick, and re-armed on the next keystroke (or focus for insurers):
@@ -59,8 +64,8 @@ export function BankPicker({ id, value, placeholder, accountType, onChange }: Ba
   const [showSuggestions, setShowSuggestions] = useState(false)
 
   const offersInsurers = accountType !== undefined && INSURER_ACCOUNT_TYPES.has(accountType)
-  const { data: countries } = useBankCountries()
-  const showCountryPicker = Array.isArray(countries) && countries.length > 1
+  const { options: countryOptions } = useBankCountryOptions(country, setCountry)
+  const showCountryPicker = countryOptions.length > 1
   const { data: institutions } = useSearchInstitutions(value.trim(), country)
 
   const suggestions = useMemo<PickerSuggestion[]>(() => {
@@ -95,66 +100,94 @@ export function BankPicker({ id, value, placeholder, accountType, onChange }: Ba
     return items
   }, [showSuggestions, offersInsurers, value, institutions, t])
 
+  // In a dialog the fields scroll: the list opens under the field, often below the fold, and
+  // would go unseen. It is brought into view as it appears.
+  const listRef = useRef<HTMLDivElement>(null)
+  const hasSuggestions = suggestions.length > 0
+  useEffect(() => {
+    if (hasSuggestions) listRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [hasSuggestions])
+
   return (
     <div
-      className="min-w-0 space-y-2"
+      className="grid min-w-0 grid-cols-1 items-start gap-4 sm:grid-cols-2"
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
           setShowSuggestions(false)
         }
       }}
     >
-      <div className="flex min-w-0 items-start gap-2">
-        <Input
-          id={id}
+      {/* Two columns, like the rest of the account form: the suggestions sit right under the
+          field they complete, the country, a field of its own, beside it, or under both on a
+          phone. */}
+      <div className="flex min-w-0 flex-col gap-2">
+        <TextInput
+          label={label}
+          isOptional={isOptional}
           value={value}
           placeholder={placeholder}
           autoComplete="off"
-          className="min-w-0 flex-1"
+          hasSpellCheck={false}
           onFocus={() => {
             if (offersInsurers) setShowSuggestions(true)
           }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') setShowSuggestions(false)
           }}
-          onChange={(e) => {
+          onChange={(next) => {
             setShowSuggestions(true)
             // The id belongs to the bank that was picked; the moment the text diverges from it
             // the account would otherwise be saved under one bank's name and another's logo.
-            onChange(e.target.value, undefined)
+            onChange(next, undefined)
           }}
         />
-        {showCountryPicker && (
-          <BankCountrySelect value={country} onChange={setCountry} silentFallback />
+        {hasSuggestions && (
+          <div
+            ref={listRef}
+            className="max-h-48 overflow-y-auto rounded-[10px] border border-[var(--color-border-control)] px-2"
+          >
+            <List density="compact" hasDividers>
+              {suggestions.map((item) => (
+                <ListItem
+                  key={item.key}
+                  // A node, not a string: Astryx cuts a string label on one line without a title.
+                  label={<span>{item.name}</span>}
+                  startContent={
+                    <Avatar className="size-5 shrink-0 rounded-sm after:rounded-sm">
+                      {item.logoUrl && (
+                        <AvatarImage src={item.logoUrl} alt="" className="rounded-sm object-contain" />
+                      )}
+                      <AvatarFallback className="rounded-sm bg-transparent">
+                        <Bank className="size-5 text-muted-foreground" />
+                      </AvatarFallback>
+                    </Avatar>
+                  }
+                  endContent={<Text type="supporting" color="secondary">{item.badge}</Text>}
+                  onClick={() => {
+                    setShowSuggestions(false)
+                    onChange(item.name, item.institutionId)
+                  }}
+                />
+              ))}
+            </List>
+          </div>
         )}
       </div>
-
-      {suggestions.length > 0 && (
-        <ul className="max-h-40 space-y-1 overflow-y-auto rounded-xl border p-1">
-          {suggestions.map((item) => (
-            <li key={item.key}>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted"
-                onClick={() => {
-                  setShowSuggestions(false)
-                  onChange(item.name, item.institutionId)
-                }}
-              >
-                <Avatar className="size-4 shrink-0 rounded-sm after:rounded-sm">
-                  {item.logoUrl && (
-                    <AvatarImage src={item.logoUrl} alt="" className="rounded-sm object-contain" />
-                  )}
-                  <AvatarFallback className="rounded-sm bg-transparent">
-                    <Bank className="size-4 text-muted-foreground" />
-                  </AvatarFallback>
-                </Avatar>
-                <span className="min-w-0 truncate">{item.name}</span>
-                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{item.badge}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      {showCountryPicker && (
+        // An Astryx Selector, not BankCountrySelect: the form is an Astryx dialog, and a Radix
+        // select's list would open behind it, out of reach.
+        <div className="min-w-0">
+          <Selector
+            label={t('sync.banks.country')}
+            options={countryOptions.map((o) => ({ value: o.code, label: o.label }))}
+            value={country}
+            onChange={setCountry}
+            hasSearch={countryOptions.length > 8}
+            searchPlaceholder={t('common.search')}
+            presentation="adaptive"
+            width="100%"
+          />
+        </div>
       )}
     </div>
   )

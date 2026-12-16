@@ -27,7 +27,7 @@
     "next": "Weiter",
     "close": "Schließen",
     "today": "Heute",
-    "currency": "EUR",
+    "currency": "Währung",
     "done": "Fertig",
     "labelColon": "{{label}}:",
     "errorTitle": "Error",
@@ -425,6 +425,13 @@
       "amountInvalid": "Geben Sie einen Betrag ungleich null ein.",
       "priceInvalid": "Geben Sie einen Preis von null oder mehr ein.",
       "feesInvalid": "Gebühren können nicht negativ sein."
+    },
+    "form": {
+      "nameRequired": "Geben Sie einen Namen ein.",
+      "nameTooLong": "Höchstens 100 Zeichen.",
+      "amountInvalid": "Geben Sie einen Betrag von null oder mehr ein.",
+      "rateInvalid": "Geben Sie einen Satz zwischen 0 und 100 ein.",
+      "scpiInEuros": "Eine SCPI wird in Euro geführt."
     }
   },
   "analysis": {
@@ -1173,7 +1180,6 @@
   "addAccount": {
     "title": "Konto hinzufügen",
     "searchPlaceholder": "Institut suchen",
-    "manual": "Manuell",
     "desc": {
       "banks": "Verbinde deine Banken per OAuth",
       "exchanges": "Binance, Kraken, Meria, OKX",
@@ -1225,7 +1231,8 @@
       "none": "Vorerst kein neues Konto. Konten, die noch importiert werden, erscheinen nach der Synchronisierung unter Konten.",
       "show": "{{name}} anzeigen",
       "done": "Fertig"
-    }
+    },
+    "loanTermsFailed": "Der Kredit wurde angelegt, seine Konditionen aber nicht gespeichert: Geben Sie sie auf seiner Seite ein."
   },
   "sync": {
     "failure": {

@@ -133,6 +133,7 @@ export function AccountDetailPage() {
 
   const [showHistory, setShowHistory] = useState(false)
   const [showEditForm, setShowEditForm] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showAddTx, setShowAddTx] = useState(false)
   const { data: deletionImpact } = useAccountDeletionImpact(showDeleteConfirm ? accountId : null)
@@ -170,6 +171,7 @@ export function AccountDetailPage() {
 
   async function handleEditSubmit(data: AccountFormData) {
     if (!account) return
+    setEditError(null)
     const request: AccountRequest = {
       name: data.name,
       type: data.type,
@@ -203,7 +205,8 @@ export function AccountDetailPage() {
       }
       setShowEditForm(false)
     } catch (err) {
-      toast.error(
+      // Said in the form, which stays open with the edits, so the member can retry.
+      setEditError(
         getErrorCode(err) === 'ACCOUNT_TAKE_OVER_UNSUPPORTED'
           ? t('accounts.takeOverUnsupported')
           : formatApiError(err, t),
@@ -244,6 +247,7 @@ export function AccountDetailPage() {
     setPrevAccountId(accountId)
     setShowHistory(false)
     setShowEditForm(false)
+    setEditError(null)
     setShowDeleteConfirm(false)
     setDeleteAccountError(null)
     setSelectedTicker(null)
@@ -813,8 +817,12 @@ export function AccountDetailPage() {
       <AccountForm
         key={account?.id}
         open={showEditForm}
-        onOpenChange={setShowEditForm}
+        onOpenChange={(next) => {
+          setShowEditForm(next)
+          setEditError(null)
+        }}
         onSubmit={handleEditSubmit}
+        error={editError}
         defaultValues={editDefaultValues}
         canTakeOver={account?.canTakeOver}
         accounts={accounts}

@@ -69,7 +69,8 @@ interface DialogFormProps {
   title: ReactNode
   subtitle?: ReactNode
   onClose: () => void
-  onSubmit: () => void
+  /** May return the save's promise: the focus then waits for it, as react-hook-form's checks do. */
+  onSubmit: () => void | Promise<unknown>
   submitLabel: string
   submitting?: boolean
   /** Greyed out, with the reason the fields give: nothing changed, a required value missing. */
@@ -109,11 +110,15 @@ export function DialogForm({
         // Enter in a field submits too, even while the button is greyed out or the save is under
         // way: nothing is sent then.
         if (!canSubmit || submitting) return
-        onSubmit()
         // A refused entry takes the focus to the first field it marked, so a keyboard or screen
         // reader user lands on what to fix. The fields re-render before the next frame.
         const form = e.currentTarget
-        requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+        const focusFirstInvalid = () =>
+          requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+        void Promise.resolve(onSubmit()).then(focusFirstInvalid, (err: unknown) => {
+          focusFirstInvalid()
+          throw err
+        })
       }}
     >
       <DialogLayout

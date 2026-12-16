@@ -700,6 +700,7 @@ Known gaps (#664 follow-ups):
 - `backend-rs/src/sync/enable_banking/` -- REST endpoints under `/api/sync/`
 - `backend-rs/src/sync/enable_banking/requisitions.rs` -- Tracks connection lifecycle (CREATED/LINKED/FAILED)
 - `frontend/src/components/shared/BankCountrySelect.tsx` -- Country picker, populated from `GET /api/sync/countries`
+- `frontend/src/features/sync/bank-countries.ts` -- `useBankCountryOptions`, the ordered countries and the snap to the first one, shared by `BankCountrySelect` and the account form's Astryx country field
 
 ### Flow
 
