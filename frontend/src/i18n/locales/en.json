@@ -301,7 +301,7 @@
     "description": "Description",
     "amount": "Amount",
     "tickerOrIsin": "Ticker or ISIN",
-    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC...",
+    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC…",
     "preciousMetalProduct": "Product",
     "preciousMetalProductPlaceholder": "Choose a product",
     "preciousMetalCatalogueLoading": "Loading catalogue…",
@@ -426,7 +426,18 @@
       "search": "Search holdings",
       "priceFrom": "Last known price: {{date}}"
     },
-    "deleteTitle": "Delete {{name}}?"
+    "deleteTitle": "Delete {{name}}?",
+    "transactionForm": {
+      "direction": "Direction",
+      "side": "Order",
+      "dateRequired": "Choose a date.",
+      "tickerRequired": "Enter a ticker or an ISIN.",
+      "productRequired": "Choose a product.",
+      "descriptionRequired": "Enter a description.",
+      "amountInvalid": "Enter an amount other than zero.",
+      "priceInvalid": "Enter a price of zero or more.",
+      "feesInvalid": "Fees cannot be negative."
+    }
   },
   "analysis": {
     "title": "Analysis",

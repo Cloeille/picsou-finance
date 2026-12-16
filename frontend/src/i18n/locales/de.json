@@ -287,7 +287,7 @@
     "description": "Beschreibung",
     "amount": "Betrag",
     "tickerOrIsin": "Ticker oder ISIN",
-    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC...",
+    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC…",
     "preciousMetalProduct": "Produkt",
     "preciousMetalProductPlaceholder": "Produkt wählen",
     "preciousMetalCatalogueLoading": "Katalog wird geladen…",
@@ -414,7 +414,18 @@
       "search": "Positionen durchsuchen",
       "priceFrom": "Letzter bekannter Kurs: {{date}}"
     },
-    "deleteTitle": "{{name}} löschen?"
+    "deleteTitle": "{{name}} löschen?",
+    "transactionForm": {
+      "direction": "Richtung",
+      "side": "Auftrag",
+      "dateRequired": "Wählen Sie ein Datum.",
+      "tickerRequired": "Geben Sie einen Ticker oder eine ISIN ein.",
+      "productRequired": "Wählen Sie ein Produkt.",
+      "descriptionRequired": "Geben Sie eine Beschreibung ein.",
+      "amountInvalid": "Geben Sie einen Betrag ungleich null ein.",
+      "priceInvalid": "Geben Sie einen Preis von null oder mehr ein.",
+      "feesInvalid": "Gebühren können nicht negativ sein."
+    }
   },
   "analysis": {
     "title": "Analyse",

@@ -289,8 +289,8 @@
     "transactions": "Transactions",
     "showMonth": "Voir {{month}}",
     "noTransactions": "Aucune transaction sur ce compte.",
-    "addTransaction": "Ajouter une transaction",
-    "editTransaction": "Modifier la transaction",
+    "addTransaction": "Ajouter une opération",
+    "editTransaction": "Modifier l'opération",
     "transactionDate": "Date",
     "buy": "Achat",
     "sell": "Vente",
@@ -301,7 +301,7 @@
     "description": "Description",
     "amount": "Montant",
     "tickerOrIsin": "Ticker ou ISIN",
-    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC...",
+    "tickerOrIsinPlaceholder": "IWDA.AS, IE00B4L5Y983, BTC…",
     "preciousMetalProduct": "Produit",
     "preciousMetalProductPlaceholder": "Choisir un produit",
     "preciousMetalCatalogueLoading": "Chargement du catalogue…",
@@ -426,7 +426,18 @@
       "search": "Rechercher une position",
       "priceFrom": "Dernier cours connu : {{date}}"
     },
-    "deleteTitle": "Supprimer {{name}} ?"
+    "deleteTitle": "Supprimer {{name}} ?",
+    "transactionForm": {
+      "direction": "Sens de l'opération",
+      "side": "Ordre",
+      "dateRequired": "Choisissez une date.",
+      "tickerRequired": "Saisissez un ticker ou un ISIN.",
+      "productRequired": "Choisissez un produit.",
+      "descriptionRequired": "Saisissez une description.",
+      "amountInvalid": "Saisissez un montant différent de zéro.",
+      "priceInvalid": "Saisissez un prix positif ou nul.",
+      "feesInvalid": "Les frais ne peuvent pas être négatifs."
+    }
   },
   "analysis": {
     "title": "Analyse",

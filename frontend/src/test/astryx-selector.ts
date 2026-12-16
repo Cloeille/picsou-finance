@@ -7,14 +7,19 @@ import { expect } from 'vitest'
  * finds it, not the element found before.
  */
 export async function chooseSelectorOption(trigger: () => HTMLElement, option: string | RegExp) {
-  fireEvent.click(trigger())
-  const listbox = await waitFor(() => {
-    const list = document.getElementById(trigger().getAttribute('aria-controls') ?? '')
-    expect(list).not.toBeNull()
-    return list as HTMLElement
-  })
+  const listbox = await openSelector(trigger)
   const choice = await within(listbox).findByRole('option', { name: option })
   await act(async () => {
     fireEvent.click(choice)
+  })
+}
+
+/** Opens an Astryx Selector and returns its list, to read the options it offers. */
+export async function openSelector(trigger: () => HTMLElement): Promise<HTMLElement> {
+  fireEvent.click(trigger())
+  return waitFor(() => {
+    const list = document.getElementById(trigger().getAttribute('aria-controls') ?? '')
+    expect(list).not.toBeNull()
+    return list as HTMLElement
   })
 }
