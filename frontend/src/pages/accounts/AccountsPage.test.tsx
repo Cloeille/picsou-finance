@@ -2,7 +2,13 @@ import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import type { Account, PeerLoansOverview, RealEstateMetadata } from '@/types/api'
+import type {
+  Account,
+  PeerLoanOverviewEntry,
+  PeerLoansOverview,
+  RealEstateMetadata,
+  RealEstateSummary,
+} from '@/types/api'
 import type { NetWorthPoint } from '@/features/history/api'
 import { makeMoneyFormatter } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
@@ -10,6 +16,7 @@ import { localeFromLanguage } from '@/lib/utils'
 const useAccounts = vi.fn()
 const useHistory = vi.fn()
 const usePeerLoansOverview = vi.fn<() => { data: PeerLoansOverview | undefined }>(() => ({ data: undefined }))
+const useRealEstateSummary = vi.fn<(enabled: boolean) => { data: RealEstateSummary | undefined }>(() => ({ data: undefined }))
 const useSavingsSuggestions = vi.fn<() => { data: Array<{ accountId: number; accountName: string; suggestedProduct: string; defaultAnnualRate: number }> | undefined }>(() => ({ data: undefined }))
 const navigateMock = vi.fn()
 const orderMutate = vi.fn()
@@ -29,6 +36,7 @@ vi.mock('@/features/accounts/hooks', async (importActual) => ({
   useUpdateDebtMetadata: () => ({ mutate: vi.fn(), isPending: false }),
   useSetDisplayOrder: () => ({ mutate: orderMutate, isPending: false }),
   useSetListCollapsed: () => ({ mutate: collapseMutate, isPending: false }),
+  useRealEstateSummary: (enabled: boolean) => useRealEstateSummary(enabled),
 }))
 
 // The savings-suggestion banner is a query of its own and has nothing to say about gain/loss.
@@ -56,12 +64,7 @@ vi.mock('@/components/shared/AddAccountModal', () => ({
   },
 }))
 vi.mock('@/components/property/AddPropertyModal', () => ({ AddPropertyModal: () => null }))
-// Both cards fetch on their own; these cases only decide where the page shows them.
-vi.mock('@/components/property/RealEstateSummaryCard', () => ({
-  RealEstateSummaryCard: ({ enabled }: { enabled?: boolean }) => (
-    <div data-testid="property-summary" data-enabled={String(enabled)} />
-  ),
-}))
+// It fetches on its own; these cases only decide where the page shows it.
 vi.mock('@/components/shared/HoldingsCard', () => ({
   HoldingsCard: () => <div data-testid="holdings-card" />,
 }))
@@ -155,6 +158,41 @@ function history(accounts: Account[]): NetWorthPoint[] {
   return [{ date: '2026-08-01', total: 0, invested: 0, pnl: 0, accounts: entries }]
 }
 
+// The figure as the page's own formatter prints it: the money guard keeps every currency
+// symbol in the formatter, tests too.
+const fr = makeMoneyFormatter({ hidden: false, locale: localeFromLanguage('fr') })
+// Testing Library reads the page's no-break spaces as plain ones, and compares a string as is.
+const shown = (value: number) => fr.amount(value).replace(/\s/g, ' ')
+
+// The property position is asked for under Real estate only; elsewhere it has nothing to give.
+beforeEach(() => {
+  useRealEstateSummary.mockReset()
+  useRealEstateSummary.mockImplementation(() => ({ data: undefined }))
+})
+
+/** One figure under the summary's curve, by its id: `gain`, `debt`, `equity`, `interest`. */
+const fact = (id: string) => document.querySelector(`[data-fact="${id}"]`)
+
+/** The server's property position: one property, a mortgage, no shares in a property company. */
+function realEstateSummary(overrides: Partial<RealEstateSummary> = {}): RealEstateSummary {
+  return {
+    grossValue: 300000,
+    outstandingDebt: 0,
+    netValue: 300000,
+    costBasis: 250000,
+    unrealizedGain: 50000,
+    unrealizedGainPercent: 20,
+    loanToValue: 0,
+    monthlyRentalIncome: 0,
+    properties: [{ accountId: 1, costBasis: 250000, unrealizedGain: 50000 } as RealEstateSummary['properties'][number]],
+    paperGross: 0,
+    paperDebt: 0,
+    paperNet: 0,
+    paper: [],
+    ...overrides,
+  }
+}
+
 /** Open the tab of one account type. */
 function selectTab(filter: string) {
   fireEvent.click(screen.getByRole('tab', { name: `accounts.filters.${filter}` }))
@@ -205,20 +243,56 @@ describe('AccountsPage - unrealised gain', () => {
     render(<AccountsPage />)
 
     // 300 000 - 250 000 = +50 000, i.e. +20.0 %
-    expect(screen.getByTestId('unrealised-gain')).toHaveTextContent('accounts.unrealisedGain')
-    expect(screen.getByTestId('unrealised-gain')).toHaveTextContent(/\(\+20[.,]0\s?%\)/)
+    expect(fact('gain')).toHaveTextContent('accounts.unrealisedGain')
+    expect(fact('gain')).toHaveTextContent(/\+20[.,]0\s?%/)
   })
 
-  it('leaves the gain to the property card under Real estate', () => {
+  it('takes the gain under Real estate from the property position, fetched before the tab opens', () => {
     const accounts = [property(1, 300000, 250000), investmentAccount(2, 'PEA', 1000)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+    useRealEstateSummary.mockImplementation((enabled) => ({ data: enabled ? realEstateSummary() : undefined }))
+
+    render(<AccountsPage />)
+    // Ready when the tab opens: arriving after the card, the figures pushed the list down.
+    expect(useRealEstateSummary).toHaveBeenLastCalledWith(true)
+    selectTab('REAL_ESTATE')
+
+    expect(fact('gain')).toHaveTextContent(/\+20[.,]0\s?%/)
+    expect(fact('gain')).toHaveTextContent('accounts.unrealisedGain')
+    // No loan: what is owed and what is left would both be the total above.
+    expect(fact('debt')).toBeNull()
+    expect(fact('equity')).toBeNull()
+  })
+
+  it('does not ask for a property position the member cannot have', () => {
+    const accounts = [investmentAccount(2, 'PEA', 1000)]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
     useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
 
     render(<AccountsPage />)
+
+    expect(useRealEstateSummary).toHaveBeenCalled()
+    expect(useRealEstateSummary.mock.calls.every(([enabled]) => enabled === false)).toBe(true)
+  })
+
+  it('states what a mortgaged property still owes and what is left, once', () => {
+    const accounts = [property(1, 300000, 250000)]
+    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
+    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
+    useRealEstateSummary.mockReturnValue({
+      data: realEstateSummary({ outstandingDebt: 120000, netValue: 180000, loanToValue: 40 }),
+    })
+
+    render(<AccountsPage />)
     selectTab('REAL_ESTATE')
 
-    expect(screen.queryByTestId('unrealised-gain')).not.toBeInTheDocument()
-    expect(screen.getByTestId('property-summary')).toBeInTheDocument()
+    expect(fact('debt')).toHaveTextContent('accounts.stillOwed')
+    expect(fact('debt')).toHaveTextContent(shown(120000))
+    expect(fact('equity')).toHaveTextContent(shown(180000))
+    // The old property card repeated the gross value, here the total, and listed the loan twice.
+    expect(screen.getAllByText(shown(300000))).toHaveLength(2) // the total, and the property's row
+    expect(screen.queryByText('property.summary.gross')).not.toBeInTheDocument()
   })
 
   it('stays silent for a property described but never given a purchase price', () => {
@@ -229,7 +303,7 @@ describe('AccountsPage - unrealised gain', () => {
 
     render(<AccountsPage />)
 
-    expect(screen.queryByTestId('unrealised-gain')).not.toBeInTheDocument()
+    expect(fact('gain')).toBeNull()
   })
 
   it('does not let a basis-less property inflate the gain of the one beside it', () => {
@@ -241,7 +315,7 @@ describe('AccountsPage - unrealised gain', () => {
 
     // Gain stays +50 000 over a 450 000 basis (250 000 + the second property's own value),
     // not +50 000 over 250 000 and certainly not +250 000.
-    expect(screen.getByTestId('unrealised-gain')).toHaveTextContent(/\(\+11[.,]1\s?%\)/)
+    expect(fact('gain')).toHaveTextContent(/\+11[.,]1\s?%/)
   })
 
   it('calls a negative one a loss', () => {
@@ -251,7 +325,7 @@ describe('AccountsPage - unrealised gain', () => {
 
     render(<AccountsPage />)
 
-    expect(screen.getByTestId('unrealised-gain')).toHaveTextContent('accounts.unrealisedLoss')
+    expect(fact('gain')).toHaveTextContent('accounts.unrealisedLoss')
   })
 
   it('publishes no partial gain when an investment account has unknown basis', () => {
@@ -273,7 +347,7 @@ describe('AccountsPage - unrealised gain', () => {
 
     render(<AccountsPage />)
 
-    expect(screen.queryByTestId('unrealised-gain')).not.toBeInTheDocument()
+    expect(fact('gain')).toBeNull()
   })
 })
 
@@ -317,7 +391,7 @@ describe('AccountsPage - the selection over time', () => {
     expect(screen.getByTestId('value-chart')).toHaveAttribute('data-totals', '2000,2500')
     expect(screen.getByTestId('value-chart')).toHaveAttribute('data-label', 'accounts.total')
     // Cash has no cost basis: no gain line.
-    expect(screen.queryByTestId('unrealised-gain')).not.toBeInTheDocument()
+    expect(fact('gain')).toBeNull()
     // One request for the whole page, pockets left out: a tab only reads it differently.
     expect(useHistory).toHaveBeenCalledWith([1, 2], 1200, true)
     expect(useHistory.mock.calls.every(([, , splitArg]) => splitArg === true)).toBe(true)
@@ -392,22 +466,23 @@ describe('AccountsPage - clean account cards without floating edit/delete overla
   })
 })
 
-describe('AccountsPage - closed peer loans', () => {
+describe('AccountsPage - loans to relatives', () => {
   beforeEach(() => {
     useAccounts.mockReset()
     useHistory.mockReset()
     usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
 
-  it('hides a closed loan by default and reveals it from the Receivables tab', async () => {
-    const closedLoan: Account = {
-      id: 99,
-      name: 'Camille',
+  /** A loan to a relative, as an account and as the overview describes it. */
+  function peerLoan(id: number, name: string, remaining: number, entry: Partial<PeerLoanOverviewEntry> = {}) {
+    const account = {
+      id,
+      name,
       type: 'PEER_LOAN',
       provider: null,
       currency: 'EUR',
-      currentBalance: 0,
-      currentBalanceEur: 0,
+      currentBalance: remaining,
+      currentBalanceEur: remaining,
       lastSyncedAt: null,
       isManual: true,
       color: '#0d9488',
@@ -418,45 +493,76 @@ describe('AccountsPage - closed peer loans', () => {
       hidden: false,
       listPosition: null,
       listCollapsed: false,
+    } as Account
+    const overview: PeerLoanOverviewEntry = {
+      accountId: id,
+      name,
+      principal: 3000,
+      principalRemaining: remaining,
+      repaidPct: 50,
+      interestAccrued: 0,
+      interestReceived: 0,
+      closedAt: null,
+      ...entry,
     }
-    useAccounts.mockReturnValue({ data: [closedLoan], isLoading: false })
-    useHistory.mockReturnValue({ data: history([closedLoan]), isLoading: false })
-    usePeerLoansOverview.mockReturnValue({
-      data: {
-        totalOutstanding: 0,
-        openCount: 0,
-        closedCount: 1,
-        interestAccrued: 0,
-        loans: [{
-          accountId: 99,
-          name: 'Camille',
-          principal: 300,
-          principalRemaining: 0,
-          repaidPct: 100,
-          interestAccrued: 0,
-          interestReceived: 0,
-          closedAt: '2026-11-05',
-        }],
-        history: [],
-      },
-    })
+    return { account, overview }
+  }
+
+  function overviewOf(loans: PeerLoanOverviewEntry[], interestAccrued = 0): PeerLoansOverview {
+    return {
+      totalOutstanding: loans.reduce((sum, loan) => sum + loan.principalRemaining, 0),
+      openCount: loans.filter((loan) => !loan.closedAt).length,
+      closedCount: loans.filter((loan) => loan.closedAt).length,
+      interestAccrued,
+      loans,
+      history: [],
+    }
+  }
+
+  it('hides a closed loan by default, and offers it back when every loan is closed', async () => {
+    const camille = peerLoan(99, 'Camille', 0, { repaidPct: 100, closedAt: '2026-11-05' })
+    useAccounts.mockReturnValue({ data: [camille.account], isLoading: false })
+    useHistory.mockReturnValue({ data: history([camille.account]), isLoading: false })
+    usePeerLoansOverview.mockReturnValue({ data: overviewOf([camille.overview]) })
 
     render(<AccountsPage />)
-
-    // Not an active card, and the Créances overview is not on screen yet.
+    // Not an active account.
     expect(screen.queryByText('Camille')).not.toBeInTheDocument()
 
     selectTab('RECEIVABLES')
-    // The overview table lists it even before the toggle: only the cards are filtered.
-    expect(screen.getAllByText('Camille')).toHaveLength(1)
-    expect(screen.getAllByText('peerLoan.overview.status.closed')).toHaveLength(1)
-    expect(screen.queryByText('peerLoan.summary.closed')).not.toBeInTheDocument()
+    // Rather than "no account", the tab says why it is empty.
+    expect(screen.queryByText('Camille')).not.toBeInTheDocument()
+    expect(screen.getByText('accounts.allLoansClosed')).toBeInTheDocument()
 
-    await chooseMoreAction('accounts.showClosedLoans')
-    // The closed loan now appears both in the overview table and on its account card.
-    expect(screen.getAllByText('Camille')).toHaveLength(2)
-    expect(screen.getAllByText('peerLoan.overview.status.closed')).toHaveLength(1)
-    expect(screen.getAllByText('peerLoan.summary.closed')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.showClosedLoans' }))
+    expect(screen.getByText('Camille')).toBeInTheDocument()
+    expect(screen.getByText('peerLoan.summary.closed')).toBeInTheDocument()
+    // The More menu hides it again.
+    await chooseMoreAction('accounts.hideClosedLoans')
+    expect(screen.queryByText('Camille')).not.toBeInTheDocument()
+  })
+
+  it('sums what relatives owe like any type, with a late loan flagged on its own row', () => {
+    const jean = peerLoan(16, 'Jean', 1500, { installmentsBehind: 2, expectedBack: '2027-02-01' })
+    const sophie = peerLoan(17, 'Sophie', 1000, { installmentsBehind: 0 })
+    useAccounts.mockReturnValue({ data: [jean.account, sophie.account], isLoading: false })
+    useHistory.mockReturnValue({ data: history([jean.account, sophie.account]), isLoading: false })
+    usePeerLoansOverview.mockReturnValue({ data: overviewOf([jean.overview, sophie.overview], 14.48) })
+
+    render(<AccountsPage />)
+    selectTab('RECEIVABLES')
+
+    expect(screen.getByText('accounts.owedToYou')).toBeInTheDocument()
+    expect(screen.getByText(shown(2500))).toBeInTheDocument()
+    expect(fact('interest')).toHaveTextContent(shown(14.48))
+    // Each amount once: the overview table repeated every row's.
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getAllByText(shown(1500))).toHaveLength(1)
+    // Only the loan behind its plan carries a state; one on time says nothing.
+    const late = screen.getAllByText('peerLoan.overview.status.behind')
+    expect(late).toHaveLength(1)
+    expect(late[0].closest('li')).toHaveTextContent('Jean')
+    expect(screen.getAllByText(/peerLoan\.row\.repaid/)).toHaveLength(2)
   })
 })
 
@@ -705,18 +811,6 @@ describe('AccountsPage - cards moved from the home page', () => {
     usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
 
-  it('shows the property position under Immobilier only', () => {
-    const accounts = [property(1, 300000, 250000), investmentAccount(2, 'PEA', 10000)]
-    useAccounts.mockReturnValue({ data: accounts, isLoading: false })
-    useHistory.mockReturnValue({ data: history(accounts), isLoading: false })
-
-    render(<AccountsPage />)
-    expect(screen.queryByTestId('property-summary')).not.toBeInTheDocument()
-
-    selectTab('REAL_ESTATE')
-    expect(screen.getByTestId('property-summary')).toHaveAttribute('data-enabled', 'true')
-  })
-
   it('lists every position under All, and not under a category', () => {
     const accounts = [property(1, 300000, 250000), investmentAccount(2, 'PEA', 10000)]
     useAccounts.mockReturnValue({ data: accounts, isLoading: false })
@@ -736,12 +830,6 @@ describe('AccountsPage - grouped account list', () => {
     useHistory.mockReset()
     usePeerLoansOverview.mockReturnValue({ data: undefined })
   })
-
-  // The figure as the page's own formatter prints it: the money guard keeps every currency
-  // symbol in the formatter, tests too.
-  const fr = makeMoneyFormatter({ hidden: false, locale: localeFromLanguage('fr') })
-  // Testing Library reads the page's no-break spaces as plain ones, and compares a string as is.
-  const shown = (value: number) => fr.amount(value).replace(/\s/g, ' ')
 
   it('files accounts under their family, current accounts first, and drops the headings under a filter', () => {
     const accounts = [investmentAccount(1, 'PEA', 1000), { ...investmentAccount(2, 'OTHER', 50), type: 'CHECKING' } as Account]

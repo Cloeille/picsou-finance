@@ -23,8 +23,16 @@ import { ASSET_GROUP_OF, type AssetGroup } from '@/features/accounts/asset-group
 import { SYNC_FRESHNESS_BOUNDS_MS, VALUATION_FRESHNESS_BOUNDS_MS, accountTypeLabelKey } from '@/lib/constants'
 import { logoKeyUrl, providerLogoUrl } from '@/lib/provider-logos'
 import { PROPERTY_KIND_ICONS } from '@/lib/property-icons'
-import { cn, FRESHNESS_TEXT_CLASS, formatDate, formatPercent, formatTimeAgo, freshnessLevel } from '@/lib/utils'
-import type { Account, AccountType } from '@/types/api'
+import {
+  cn,
+  FRESHNESS_TEXT_CLASS,
+  formatDate,
+  formatLocalDate,
+  formatPercent,
+  formatTimeAgo,
+  freshnessLevel,
+} from '@/lib/utils'
+import type { Account, AccountType, PeerLoanOverviewEntry } from '@/types/api'
 import { listedAmount } from './account-list'
 
 /** The mark of an account with no logo: what kind of money it holds, never a colour of its own. */
@@ -149,10 +157,28 @@ function useAccountSubtitle(account: Account, showType: boolean): string {
     .join(' · ')
 }
 
+/**
+ * How far a loan to a relative is repaid and when it is due back. The overview table that said so
+ * beside each loan repeated its amount, already on this row: the row now carries the rest.
+ */
+function PeerLoanProgress({ loan }: { loan: PeerLoanOverviewEntry }) {
+  const { t } = useTranslation()
+  const parts = [
+    t('peerLoan.row.repaid', { pct: formatPercent(loan.repaidPct, { fractionDigits: 0 }) }),
+    !loan.closedAt && loan.expectedBack && t('peerLoan.row.expectedBack', { date: formatLocalDate(loan.expectedBack) }),
+  ]
+  // Plain text flow: on a phone the date part alone is wider than the column, so keeping each
+  // part whole would only add a third line.
+  return <span>{parts.filter(Boolean).join(' · ')}</span>
+}
+
 interface AccountRowProps {
   account: Account
-  /** A closed loan to a relative: still listed under Receivables, no longer active. */
-  closed?: boolean
+  /**
+   * A loan to a relative, as the overview describes it: a closed one is still listed under
+   * Receivables, with a badge; one behind its plan says by how many instalments.
+   */
+  peerLoan?: PeerLoanOverviewEntry
   /** While the member arranges the list: the controls take the amount's place, the row no link. */
   controls?: ReactNode
   /** A collapsed account while arranging: shown, so it can be expanded again, but faded. */
@@ -161,7 +187,7 @@ interface AccountRowProps {
   showType?: boolean
 }
 
-export function AccountRow({ account, closed = false, controls, faded = false, showType = true }: AccountRowProps) {
+export function AccountRow({ account, peerLoan, controls, faded = false, showType = true }: AccountRowProps) {
   const { t } = useTranslation()
   const money = useMoney()
   const subtitle = useAccountSubtitle(account, showType)
@@ -185,12 +211,17 @@ export function AccountRow({ account, closed = false, controls, faded = false, s
               })}
             />
           )}
-          {closed && <Badge label={t('peerLoan.summary.closed')} />}
+          {peerLoan?.closedAt && <Badge label={t('peerLoan.summary.closed')} />}
+          {/* A delay is the one state worth a colour; a loan on time says nothing. */}
+          {!peerLoan?.closedAt && peerLoan?.installmentsBehind != null && peerLoan.installmentsBehind > 0 && (
+            <Badge variant="error" label={t('peerLoan.overview.status.behind', { count: peerLoan.installmentsBehind })} />
+          )}
         </span>
       }
       description={
         <span className="flex flex-col gap-0.5">
           {subtitle && <span>{subtitle}</span>}
+          {peerLoan && <PeerLoanProgress loan={peerLoan} />}
           {/* What was borrowed, beside what is left: how far along the loan is, in one glance. */}
           {account.type === 'LOAN' && account.debt && (
             <span>

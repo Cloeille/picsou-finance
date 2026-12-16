@@ -74,9 +74,11 @@ Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
 - `components/property/PropertyValuationCard.tsx` — estimate, band, method disclosure
 - `components/property/PropertyValuationChart.tsx` — value over time vs cost basis
 - `components/property/PropertyFinancingCard.tsx` — linked loans and equity
-- `components/property/RealEstateSummaryCard.tsx` — roll-up shown under the Accounts page's Real estate
-  filter (it left the home page in the 2026-12 redesign); four figures a row from a
-  44rem card (a container query), two below, and the gain's percentage wraps under a long gain
+- `pages/accounts/summary-facts.ts` (`realEstateFacts`) — the roll-up, as figures under the
+  Accounts page's Real estate total: still owed and its share of the value, net value, the gain
+  over the purchase price, the monthly rent (see
+  [accounts-overview.md](./accounts-overview.md#summary-card)); it replaced the home page's
+  property card, then the Accounts page's, in the 2026-12 redesign
 
 ### What the account list sees
 

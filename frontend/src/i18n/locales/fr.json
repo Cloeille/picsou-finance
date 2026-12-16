@@ -282,6 +282,7 @@
     "shareBadge": "Votre part : {{percent}}",
     "borrowed": "Emprunté",
     "stillOwed": "Restant dû",
+    "owedToYou": "À recevoir",
     "moreActions": "Plus d'actions",
     "unrealisedGain": "Plus-value latente",
     "unrealisedLoss": "Moins-value latente",
@@ -397,6 +398,7 @@
     },
     "showClosedLoans": "Afficher les prêts clôturés",
     "hideClosedLoans": "Masquer les prêts clôturés",
+    "allLoansClosed": "Tous vos prêts sont clôturés",
     "reorder": "Réorganiser",
     "doneReordering": "Terminer",
     "moveUp": "Monter",
@@ -767,27 +769,13 @@
       "remainingHint": "Reste dû (maximum par remboursement) :"
     },
     "overview": {
-      "title": "Prêts entre particuliers",
-      "subtitle": "Qui doit quoi, et où en sont les remboursements.",
-      "totalOutstanding": "Total restant dû",
-      "openLoans": "Prêts en cours",
       "interestAccrued": "Intérêts courus",
-      "curveTitle": "Encours total sur 12 mois",
-      "columns": {
-        "borrower": "Emprunteur",
-        "remaining": "Restant dû",
-        "repaid": "Remboursé",
-        "status": "Statut",
-        "lastPayment": "Dernier paiement",
-        "expectedBack": "Retour prévu"
-      },
       "status": {
-        "closed": "Clôturé",
         "behind_one": "{{count}} échéance de retard",
-        "behind_other": "{{count}} échéances de retard",
-        "onTime": "À jour",
-        "noPlan": "Sans plan"
-      }
+        "behind_other": "{{count}} échéances de retard"
+      },
+      "interestAccruedHelpLabel": "Que sont les intérêts courus ?",
+      "interestAccruedHelp": "Les intérêts que vos prêts ont produits et qui ne vous ont pas encore été versés."
     },
     "fromTransaction": {
       "action": "Créer un prêt entre particuliers",
@@ -835,6 +823,10 @@
       "simulation": "Impossible de calculer cette prévision.",
       "amount": "Le montant doit être supérieur à zéro.",
       "paidOn": "La date est requise."
+    },
+    "row": {
+      "repaid": "{{pct}} remboursé",
+      "expectedBack": "retour prévu le {{date}}"
     }
   },
   "scpi": {
@@ -872,11 +864,6 @@
     "edit": "Modifier",
     "save": "Enregistrer",
     "summary": {
-      "title": "Pierre-papier",
-      "gross": "Valeur brute",
-      "debt": "Crédit lié",
-      "net": "Valeur nette",
-      "hint": "Hors estimation au mètre carré. Le prix de souscription n'entre pas dans ce total.",
       "incomplete": "Une part utilise encore son dernier solde connu : le prix de retrait manque."
     },
     "sync": {
@@ -4006,13 +3993,12 @@
       "equityShare": "{{pct}} du bien vous appartient réellement"
     },
     "summary": {
-      "title": "Patrimoine immobilier",
-      "gross": "Valeur brute",
-      "debt": "Endettement",
       "net": "Valeur nette",
-      "gain": "Plus-value",
-      "loanToValue": "Taux d'endettement : {{pct}} de la valeur des biens",
-      "rentalIncome": "Revenus locatifs mensuels :"
+      "debtShare": "{{pct}} de la valeur",
+      "netHelpLabel": "Qu'est-ce que la valeur nette ?",
+      "netHelp": "Ce qui vous revient : la valeur de vos biens moins le crédit qu'il reste à rembourser.",
+      "gainHelp": "Ce que vos biens valent de plus que leur prix d'achat, frais d'acquisition compris. Elle ne vous est acquise qu'à la vente.",
+      "monthlyRent": "Loyers par mois"
     },
     "ownership": {
       "title": "Répartition",

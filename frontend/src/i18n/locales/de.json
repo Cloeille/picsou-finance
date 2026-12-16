@@ -269,6 +269,7 @@
     "shareBadge": "Ihr Anteil: {{percent}}",
     "borrowed": "Kreditsumme",
     "stillOwed": "Restschuld",
+    "owedToYou": "Noch zu erhalten",
     "moreActions": "Weitere Aktionen",
     "unrealisedGain": "Nicht realisierter Gewinn",
     "unrealisedLoss": "Nicht realisierter Verlust",
@@ -375,6 +376,7 @@
     },
     "showClosedLoans": "Geschlossene Darlehen anzeigen",
     "hideClosedLoans": "Geschlossene Darlehen ausblenden",
+    "allLoansClosed": "Alle Ihre Darlehen sind abgeschlossen",
     "reorder": "Neu anordnen",
     "doneReordering": "Fertig",
     "moveUp": "Nach oben",
@@ -754,27 +756,13 @@
       "remainingHint": "Restschuld (Höchstbetrag pro Rückzahlung):"
     },
     "overview": {
-      "title": "Privatdarlehen",
-      "subtitle": "Wer was schuldet und wie es mit den Rückzahlungen steht.",
-      "totalOutstanding": "Offener Gesamtbetrag",
-      "openLoans": "Laufende Darlehen",
       "interestAccrued": "Aufgelaufene Zinsen",
-      "curveTitle": "Offener Betrag über 12 Monate",
-      "columns": {
-        "borrower": "Kreditnehmer",
-        "remaining": "Offen",
-        "repaid": "Zurückgezahlt",
-        "status": "Status",
-        "lastPayment": "Letzte Zahlung",
-        "expectedBack": "Rückzahlung erwartet"
-      },
       "status": {
-        "closed": "Geschlossen",
         "behind_one": "{{count}} Rate im Rückstand",
-        "behind_other": "{{count}} Raten im Rückstand",
-        "onTime": "Aktuell",
-        "noPlan": "Kein Plan"
-      }
+        "behind_other": "{{count}} Raten im Rückstand"
+      },
+      "interestAccruedHelpLabel": "Was sind aufgelaufene Zinsen?",
+      "interestAccruedHelp": "Die Zinsen, die Ihre Darlehen erwirtschaftet haben und die Ihnen noch nicht gezahlt wurden."
     },
     "fromTransaction": {
       "action": "Privatdarlehen erstellen",
@@ -822,6 +810,10 @@
       "simulation": "Diese Prognose konnte nicht berechnet werden.",
       "amount": "Der Betrag muss größer als null sein.",
       "paidOn": "Das Datum ist erforderlich."
+    },
+    "row": {
+      "repaid": "{{pct}} zurückgezahlt",
+      "expectedBack": "Rückzahlung bis zum {{date}}"
     }
   },
   "scpi": {
@@ -859,11 +851,6 @@
     "edit": "Bearbeiten",
     "save": "Speichern",
     "summary": {
-      "title": "Papierimmobilie",
-      "gross": "Wert zum Rücknahmepreis",
-      "debt": "Verknüpfter Kredit",
-      "net": "Netto",
-      "hint": "Nicht in der Quadratmeter-Schätzung. Der Ausgabepreis steht nicht in dieser Summe.",
       "incomplete": "Ein Anteil nutzt noch den letzten bekannten Saldo: der Rücknahmepreis fehlt."
     },
     "sync": {
@@ -3623,13 +3610,12 @@
       "equityShare": "{{pct}} des Objekts gehören Ihnen tatsächlich"
     },
     "summary": {
-      "title": "Immobilienvermögen",
-      "gross": "Brutto",
-      "debt": "Schulden",
-      "net": "Netto",
-      "gain": "Wertzuwachs",
-      "loanToValue": "Beleihungsquote: {{pct}} des Objektwerts",
-      "rentalIncome": "Monatliche Mieteinnahmen:"
+      "net": "Nettowert",
+      "debtShare": "{{pct}} des Werts",
+      "netHelpLabel": "Was ist der Nettowert?",
+      "netHelp": "Was Ihnen gehört: der Wert Ihrer Immobilien abzüglich des noch zu tilgenden Kredits.",
+      "gainHelp": "Um wie viel Ihre Immobilien mehr wert sind als ihr Kaufpreis, Erwerbsnebenkosten eingeschlossen. Er gehört Ihnen erst beim Verkauf.",
+      "monthlyRent": "Miete pro Monat"
     },
     "ownership": {
       "title": "Eigentumsanteile",

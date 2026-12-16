@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { makeMoneyFormatter, NEGATIVE_AMOUNT_CLASS, POSITIVE_AMOUNT_CLASS } from '@/lib/money'
 import { localeFromLanguage } from '@/lib/utils'
@@ -67,7 +67,7 @@ describe('AccountsSummaryCard', () => {
       { date: '2026-03-01', total: 95000 },
       { date: '2026-12-16', total: 90000 },
     ]
-    render(<AccountsSummaryCard label="Restant dû" value={90000} history={owed} isDebt now={now} />)
+    render(<AccountsSummaryCard label="Restant dû" value={90000} history={owed} neutralChange now={now} />)
 
     const change = screen.getByText(`-${shown(5000, 0)} (-5.3%)`)
     expect(change).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
@@ -82,20 +82,50 @@ describe('AccountsSummaryCard', () => {
     expect(screen.queryByText(/dashboard\.periodChange/)).not.toBeInTheDocument()
   })
 
-  it('names a negative gain a loss, signed once', () => {
+  it('names the selection\'s own figures under the curve, a gain or a loss in its colour', () => {
     render(
       <AccountsSummaryCard
         label="Total"
         value={2500}
         history={history}
-        gain={{ amount: -300, percent: -10 }}
+        facts={[
+          { id: 'debt', label: 'Restant dû', value: shown(1000), detail: '40 % de la valeur' },
+          {
+            id: 'gain',
+            label: 'Moins-value latente',
+            value: shown(-300),
+            percent: '-10.0%',
+            sign: -300,
+            help: { label: 'Qu\'est-ce que c\'est ?', content: 'Une explication' },
+          },
+        ]}
+        footnote="Une part manque de prix"
         now={now}
       />,
     )
 
-    const gain = screen.getByTestId('unrealised-gain')
-    expect(gain).toHaveTextContent('accounts.unrealisedLoss')
-    expect(gain).toHaveTextContent(`${shown(-300)} (-10.0%)`)
-    expect(gain).not.toHaveTextContent(`+${shown(-300)}`)
+    const terms = screen.getAllByRole('term')
+    expect(terms).toHaveLength(2)
+    expect(terms[0]).toHaveTextContent(/^Restant dû$/)
+    // The tip's text lives beside its button, read on demand.
+    expect(terms[1]).toHaveTextContent(/^Moins-value latente/)
+    const [debt, gain] = screen.getAllByRole('definition')
+    expect(debt).toHaveTextContent(`${shown(1000)}40 % de la valeur`)
+    // A debt is not a loss: no sign given, no colour.
+    const owed = within(debt).getByText(shown(1000))
+    expect(owed).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(owed).not.toHaveClass(...POSITIVE_AMOUNT_CLASS.split(' '))
+    // The amount, then its share in brackets on the same line, both in the loss's colour.
+    expect(within(gain).getByText(shown(-300))).toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(within(gain).getByText('(-10.0%)')).toHaveClass(NEGATIVE_AMOUNT_CLASS)
+    expect(within(gain).getByText(shown(-300)).parentElement).toBe(within(gain).getByText('(-10.0%)').parentElement)
+    expect(within(terms[1]).getByRole('button', { name: 'Qu\'est-ce que c\'est ?' })).toBeInTheDocument()
+    expect(screen.getByText('Une part manque de prix')).toBeInTheDocument()
+  })
+
+  it('keeps the card to its figure and curve when the selection has nothing of its own', () => {
+    render(<AccountsSummaryCard label="Total" value={2500} history={history} now={now} />)
+
+    expect(screen.queryByRole('term')).not.toBeInTheDocument()
   })
 })

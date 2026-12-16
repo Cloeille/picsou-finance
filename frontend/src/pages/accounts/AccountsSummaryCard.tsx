@@ -12,27 +12,77 @@ import { signedAmountClass } from '@/lib/money'
 import { PERIODS, pointsInRange, type Period } from '@/lib/periods'
 import { cn, formatPercent } from '@/lib/utils'
 
+/** One figure under the curve that the headline does not already give: a gain, what is still owed. */
+export interface SummaryFact {
+  /** Stable across renders and languages. */
+  id: string
+  label: string
+  /** Already formatted. */
+  value: string
+  /** Its share, on the line under it and in its colour: "+12.3 %". */
+  percent?: string
+  /** The amount whose sign colours the figure as a gain or a loss; left out, it stays neutral. */
+  sign?: number
+  /** A short line under the figure: what share of the total a debt is. */
+  detail?: string
+  help?: { label: string; content: string }
+}
+
 interface AccountsSummaryCardProps {
   /** What the figure is: net worth under "All", a total under a type, what is owed under debts. */
   label: string
   value: number
   /** The same amount over time, oldest first, in the sign shown; null while it loads. */
   history: readonly { date: string; total: number }[] | null
-  /** A debt going down is good news: its change is not coloured as a loss. */
-  isDebt?: boolean
-  /** Value minus what was paid in, for a selection with a known cost basis. */
-  gain?: { amount: number; percent: number | null } | null
+  /** A debt or a loan to a relative going down is repayment, not a loss: its change is not coloured. */
+  neutralChange?: boolean
+  /** The selection's own figures (its gain, a property's debt and equity), in that order. */
+  facts?: readonly SummaryFact[]
+  /** A caveat on those figures, under them. */
+  footnote?: string
   /** Today, injected so the period's first day is the same for the figure and its tests. */
   now: Date
+}
+
+/**
+ * A fact's label, its help icon kept with the last word. In a phone's half-width column the label
+ * wraps, and the icon must not wrap alone: no-break characters do not hold in Chrome against an
+ * inline-flex box, so the last word and the icon share one unbreakable run.
+ */
+function FactLabel({ label, help }: Pick<SummaryFact, 'label' | 'help'>) {
+  if (!help) return <Text type="supporting">{label}</Text>
+  const cut = label.lastIndexOf(' ') + 1
+  return (
+    <>
+      {cut > 0 && <Text type="supporting">{label.slice(0, cut)}</Text>}
+      <span className="whitespace-nowrap">
+        <Text type="supporting">{label.slice(cut)}</Text>
+        <span className="ms-1.5 inline-flex align-middle">
+          <InfoTip label={help.label} content={help.content} />
+        </span>
+      </span>
+    </>
+  )
 }
 
 /**
  * The selection's figure, how it moved over a period the member picks and its curve, in one card,
  * as on the home page. It replaces a "Total" whose variation named no period and was in fact the
  * unrealised gain, beside a "Gain" chart with one colour per account family and no legend: the
- * curve now draws the figure above it, and the gain is a labelled line of its own.
+ * curve now draws the figure above it, and the gain is a labelled figure of its own.
+ *
+ * Under it, the figures only this selection has. A property's debt and equity, or the interest
+ * a relative owes, had a card each below, which repeated the total and the list's amounts.
  */
-export function AccountsSummaryCard({ label, value, history, isDebt = false, gain, now }: AccountsSummaryCardProps) {
+export function AccountsSummaryCard({
+  label,
+  value,
+  history,
+  neutralChange = false,
+  facts = [],
+  footnote,
+  now,
+}: AccountsSummaryCardProps) {
   const { t } = useTranslation()
   const money = useMoney()
   const [period, setPeriod] = useState<Period>('1Y')
@@ -43,8 +93,7 @@ export function AccountsSummaryCard({ label, value, history, isDebt = false, gai
   const delta = first != null ? value - first : null
   const deltaShare = first ? (value - first) / Math.abs(first) : null
   const sign = delta != null && delta > 0 ? '+' : delta != null && delta < 0 ? '-' : ''
-  const deltaClass = isDebt ? '' : signedAmountClass(delta)
-  const gainClass = gain ? signedAmountClass(gain.amount) : ''
+  const deltaClass = neutralChange ? '' : signedAmountClass(delta)
 
   return (
     <Card padding={5}>
@@ -94,20 +143,53 @@ export function AccountsSummaryCard({ label, value, history, isDebt = false, gai
           <ValueChart points={points} label={label} />
         )}
 
-        {/* Since the money went in, not over the period: its own line, named, so it is never
-            read as the period's change. */}
-        {gain && (
-          <div className="flex flex-col gap-0.5 border-t border-border pt-4" data-testid="unrealised-gain">
-            <div className="flex items-center gap-1.5">
-              <Text type="supporting">{t(gain.amount < 0 ? 'accounts.unrealisedLoss' : 'accounts.unrealisedGain')}</Text>
-              <InfoTip label={t('accounts.unrealisedGainHelpLabel')} content={t('accounts.unrealisedGainHelp')} />
-            </div>
-            <Text weight="semibold" size="lg" hasTabularNumbers>
-              <span className={gainClass}>
-                {gain.amount > 0 ? '+' : ''}{money.amount(gain.amount)}
-                {gain.percent != null && ` (${formatPercent(gain.percent, { signed: true })})`}
-              </span>
-            </Text>
+        {/* The selection's own figures, below the curve and named: a gain counts since the money
+            went in, not over the period, and must never read as the period's change. */}
+        {facts.length > 0 && (
+          <div className="border-t border-border pt-4">
+            {/* Two a row on a phone (a gain with its share takes one), four from a 34rem card.
+                A wrapping row rather than a grid:
+                a fact never narrows below its figure, so a seven-digit amount takes a row of its
+                own instead of spilling into its neighbour, and a fact left alone on its row grows
+                to fill it instead of wrapping its label beside an empty column. */}
+            <dl className="flex flex-wrap gap-x-6 gap-y-4">
+              {facts.map((fact) => (
+                <div
+                  key={fact.id}
+                  className={cn(
+                    'flex grow flex-col gap-0.5 @[34rem]:basis-[calc(25%-1.125rem)]',
+                    fact.percent ? 'basis-full' : 'basis-[calc(50%-0.75rem)]',
+                  )}
+                  data-fact={fact.id}
+                >
+                  <dt>
+                    <FactLabel label={fact.label} help={fact.help} />
+                  </dt>
+                  {/* A gain's share beside it in brackets, on its line, as the change above the
+                      curve reads; such a fact has a phone's row to itself to keep it there. A
+                      debt's part of the value is a sentence, on the line under it. */}
+                  <dd className="flex flex-col gap-0.5">
+                    <Text weight="semibold" size="lg" hasTabularNumbers>
+                      <span className="whitespace-nowrap">
+                        <span className={cn(fact.sign != null && signedAmountClass(fact.sign))}>{fact.value}</span>
+                        {fact.percent && (
+                          <>
+                            {' '}
+                            <span className={cn(fact.sign != null && signedAmountClass(fact.sign))}>({fact.percent})</span>
+                          </>
+                        )}
+                      </span>
+                    </Text>
+                    {fact.detail && <Text type="supporting" color="secondary">{fact.detail}</Text>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            {footnote && (
+              <p className="mt-3">
+                <Text type="supporting" color="secondary">{footnote}</Text>
+              </p>
+            )}
           </div>
         )}
       </div>
