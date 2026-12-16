@@ -448,3 +448,12 @@
     background-color: color-mix(in oklab, currentColor 6%, transparent);
   }
 }
+
+/* Astryx lays a field label out as one flex row: the label text, then « ∙ Facultatif ». A label
+   too long for a narrow field squeezed both into two columns, the mark stranded on the right of a
+   wrapped label. Wrapping sends the mark to the next line whole, under the label it belongs to. */
+@layer components {
+  .astryx-field-label {
+    flex-wrap: wrap;
+  }
+}
